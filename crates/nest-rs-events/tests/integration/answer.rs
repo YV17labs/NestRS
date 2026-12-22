@@ -16,10 +16,10 @@ struct Archived;
 macro_rules! declare_fragment_listeners {
     ($($answer:tt)*) => {
         #[injectable]
-        struct FragmentListeners;
+        struct FragmentListener;
 
         #[listeners]
-        impl FragmentListeners {
+        impl FragmentListener {
             #[on_event]
             async fn on_archived(&self, _event: Archived) -> $($answer)* {
                 Err(std::io::Error::other("the archive refused the note"))
@@ -30,7 +30,7 @@ macro_rules! declare_fragment_listeners {
 
 declare_fragment_listeners!(Result<(), std::io::Error>);
 
-#[module(imports = [EventsModule], providers = [FragmentListeners])]
+#[module(imports = [EventsModule], providers = [FragmentListener])]
 struct FragmentEventsModule;
 
 #[tokio::test]

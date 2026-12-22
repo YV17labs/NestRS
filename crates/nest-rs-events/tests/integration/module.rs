@@ -140,26 +140,26 @@ mod dropped_at_the_end {
     struct Receipted;
 
     #[injectable]
-    struct Receipts {
+    struct ReceiptsListener {
         #[inject]
         bus: Arc<EventBus>,
     }
 
-    impl Drop for Receipts {
+    impl Drop for ReceiptsListener {
         fn drop(&mut self) {
             DROPPED.store(true, Ordering::SeqCst);
         }
     }
 
     #[listeners]
-    impl Receipts {
+    impl ReceiptsListener {
         #[on_event]
         async fn on_paid(&self, _event: Paid) {
             self.bus.emit(Receipted).await;
         }
     }
 
-    #[module(imports = [EventsModule], providers = [Receipts])]
+    #[module(imports = [EventsModule], providers = [ReceiptsListener])]
     struct ReceiptsModule;
 
     #[tokio::test]
@@ -193,17 +193,17 @@ struct Audited;
 
 #[injectable]
 #[derive(Default)]
-struct TaggedTwiceListeners;
+struct TaggedTwiceListener;
 
 #[listeners]
 #[meta(Tag::new())]
 #[meta(Tag::new())]
-impl TaggedTwiceListeners {
+impl TaggedTwiceListener {
     #[on_event]
     async fn on_audited(&self, _event: Audited) {}
 }
 
-#[module(imports = [EventsModule], providers = [TaggedTwiceListeners])]
+#[module(imports = [EventsModule], providers = [TaggedTwiceListener])]
 struct TaggedTwiceModule;
 
 #[tokio::test]
@@ -213,7 +213,7 @@ async fn two_values_of_one_hidden_type_on_a_listener_host_fail_the_boot_naming_i
     };
     let chain = format!("{refused:#}");
     assert!(
-        chain.contains("two `Tag` values on `TaggedTwiceListeners`"),
+        chain.contains("two `Tag` values on `TaggedTwiceListener`"),
         "the refusal names the type as an app writes it and the host declaring it twice: \
          {chain}",
     );

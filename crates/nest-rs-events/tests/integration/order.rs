@@ -27,14 +27,14 @@ impl Trace {
 }
 
 #[injectable]
-struct FirstProvider {
+struct FirstListener {
     #[inject]
     trace: Arc<Trace>,
 }
 
 // Deliberately not in alphabetical order.
 #[listeners]
-impl FirstProvider {
+impl FirstListener {
     #[on_event]
     async fn zulu(&self, _event: Ping) {
         self.trace.record("a.zulu");
@@ -52,13 +52,13 @@ impl FirstProvider {
 }
 
 #[injectable]
-struct SecondProvider {
+struct SecondListener {
     #[inject]
     trace: Arc<Trace>,
 }
 
 #[listeners]
-impl SecondProvider {
+impl SecondListener {
     #[on_event]
     async fn only(&self, _event: Ping) {
         self.trace.record("b.only");
@@ -67,7 +67,7 @@ impl SecondProvider {
 
 #[module(
     imports = [EventsModule],
-    providers = [Trace, FirstProvider, SecondProvider],
+    providers = [Trace, FirstListener, SecondListener],
 )]
 struct OrderTestModule;
 

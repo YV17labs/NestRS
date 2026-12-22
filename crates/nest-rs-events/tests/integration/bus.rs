@@ -25,13 +25,13 @@ struct Ledger {
 }
 
 #[injectable]
-struct PointsListeners {
+struct PointsListener {
     #[inject]
     ledger: Arc<Ledger>,
 }
 
 #[listeners]
-impl PointsListeners {
+impl PointsListener {
     #[on_event]
     async fn on_awarded(&self, event: PointsAwarded) {
         self.ledger
@@ -63,7 +63,7 @@ impl Awarder {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ledger, PointsListeners, Awarder])]
+#[module(imports = [EventsModule], providers = [Ledger, PointsListener, Awarder])]
 struct EventsTestModule;
 
 #[tokio::test]
@@ -386,7 +386,7 @@ async fn a_stream_opened_before_a_commit_reads_an_emit_another_reader_heard() {
 }
 
 /// Reachable listeners in an app that never imported `EventsModule`.
-#[module(providers = [Ledger, PointsListeners])]
+#[module(providers = [Ledger, PointsListener])]
 struct BuslessModule;
 
 #[tokio::test]
@@ -439,10 +439,10 @@ static SHAPED: AtomicUsize = AtomicUsize::new(0);
 
 #[injectable]
 #[derive(Default)]
-struct ShapedListeners;
+struct ShapedListener;
 
 #[listeners]
-impl ShapedListeners {
+impl ShapedListener {
     #[expect(
         clippy::needless_arbitrary_self_type,
         reason = "the spelled-out receiver is the shape under test"
@@ -481,7 +481,7 @@ impl r#loop {
     async fn on_shaped(&self, _event: Shaped) {}
 }
 
-#[module(imports = [EventsModule], providers = [ShapedListeners])]
+#[module(imports = [EventsModule], providers = [ShapedListener])]
 struct ShapedModule;
 
 /// Compiling is the first half: a compiled-out listener names a method and an
@@ -502,15 +502,15 @@ async fn a_compiled_out_listener_is_skipped_and_the_spelled_out_shapes_are_serve
 
     let mut names: Vec<&str> = nest_rs_core::inventory::iter::<nest_rs_events::ListenerMethod>()
         .map(|listener| listener.name())
-        .filter(|name| name.starts_with("ShapedListeners::") || name.starts_with("loop::"))
+        .filter(|name| name.starts_with("ShapedListener::") || name.starts_with("loop::"))
         .collect();
     names.sort_unstable();
     assert_eq!(
         names,
         [
-            "ShapedListeners::match",
-            "ShapedListeners::on_shaped",
-            "ShapedListeners::through_its_arc",
+            "ShapedListener::match",
+            "ShapedListener::on_shaped",
+            "ShapedListener::through_its_arc",
             "loop::on_shaped",
         ]
     );
@@ -524,12 +524,12 @@ struct Restocked;
 
 #[injectable]
 #[derive(Default)]
-struct BorrowingListeners {
+struct BorrowingListener {
     heard: std::sync::Mutex<Vec<&'static str>>,
 }
 
 #[listeners]
-impl BorrowingListeners {
+impl BorrowingListener {
     #[on_event]
     async fn on_restocked<'a>(&'a self, _event: Restocked) {
         let heard: &'a std::sync::Mutex<Vec<&'static str>> = &self.heard;
@@ -539,14 +539,14 @@ impl BorrowingListeners {
 
 #[injectable]
 #[derive(Default)]
-struct FragmentBorrowingListeners {
+struct FragmentBorrowingListener {
     heard: std::sync::Mutex<Vec<&'static str>>,
 }
 
 macro_rules! declare_fragment_borrowing_listeners {
     ($($listeners:tt)*) => {
         #[listeners]
-        impl FragmentBorrowingListeners {
+        impl FragmentBorrowingListener {
             $($listeners)*
         }
     };
@@ -562,7 +562,7 @@ declare_fragment_borrowing_listeners! {
 
 #[module(
     imports = [EventsModule],
-    providers = [BorrowingListeners, FragmentBorrowingListeners],
+    providers = [BorrowingListener, FragmentBorrowingListener],
 )]
 struct BorrowingModule;
 
@@ -578,10 +578,10 @@ async fn a_listener_borrowing_through_the_lifetime_its_receiver_names_runs() {
     bus.emit(Restocked).await;
 
     let written = container
-        .get::<BorrowingListeners>()
+        .get::<BorrowingListener>()
         .expect("the module provides it");
     let fragment = container
-        .get::<FragmentBorrowingListeners>()
+        .get::<FragmentBorrowingListener>()
         .expect("the module provides it");
     assert_eq!(*written.heard.lock().expect("unpoisoned"), ["written out"]);
     assert_eq!(
@@ -603,7 +603,7 @@ struct TenantProbe {
 }
 
 #[injectable]
-struct TenantListeners {
+struct TenantListener {
     #[inject]
     probe: Arc<TenantProbe>,
 }
@@ -612,7 +612,7 @@ struct TenantListeners {
 struct TenantTouched;
 
 #[listeners]
-impl TenantListeners {
+impl TenantListener {
     #[on_event]
     async fn on_touched(&self, _event: TenantTouched) {
         let tenant = nest_rs_core::ambient::<Tenant>().map(|tenant| tenant.0);
@@ -624,7 +624,7 @@ impl TenantListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [TenantProbe, TenantListeners])]
+#[module(imports = [EventsModule], providers = [TenantProbe, TenantListener])]
 struct TenantEventsModule;
 
 async fn tenant_booted() -> (App, Arc<EventBus>, Arc<TenantProbe>) {
@@ -697,7 +697,7 @@ struct ExecutorProbe {
 }
 
 #[injectable]
-struct ExecutorListeners {
+struct ExecutorListener {
     #[inject]
     probe: Arc<ExecutorProbe>,
 }
@@ -706,7 +706,7 @@ struct ExecutorListeners {
 struct Recorded;
 
 #[listeners]
-impl ExecutorListeners {
+impl ExecutorListener {
     #[on_event]
     async fn on_recorded(&self, _event: Recorded) {
         let executor = nest_rs_database::current_executor().map(|executor| {
@@ -726,7 +726,7 @@ impl ExecutorListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [ExecutorProbe, ExecutorListeners])]
+#[module(imports = [EventsModule], providers = [ExecutorProbe, ExecutorListener])]
 struct ExecutorEventsModule;
 
 async fn executor_booted() -> (App, Arc<EventBus>, Arc<ExecutorProbe>) {
@@ -847,13 +847,13 @@ struct Refused;
 type Outcome = Result<(), std::io::Error>;
 
 #[injectable]
-struct FallibleListeners {
+struct FallibleListener {
     #[inject]
     ran: Arc<Ran>,
 }
 
 #[listeners]
-impl FallibleListeners {
+impl FallibleListener {
     #[on_event]
     async fn refuses(&self, _event: Refused) -> anyhow::Result<()> {
         use anyhow::Context as _;
@@ -870,7 +870,7 @@ impl FallibleListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, FallibleListeners])]
+#[module(imports = [EventsModule], providers = [Ran, FallibleListener])]
 struct FallibleEventsModule;
 
 #[tokio::test]
@@ -890,13 +890,13 @@ async fn a_listener_answering_an_error_is_filed_with_its_chain_and_the_next_one_
     assert_eq!(
         dispatch_outcomes(&logs),
         [
-            ("FallibleListeners::refuses".to_owned(), "error".to_owned()),
-            ("FallibleListeners::carries_on".to_owned(), "ok".to_owned()),
+            ("FallibleListener::refuses".to_owned(), "error".to_owned()),
+            ("FallibleListener::carries_on".to_owned(), "ok".to_owned()),
         ],
     );
     let failed = logs.expect_one(nest_rs_events::TARGET, LISTENER_FAILED);
     assert_eq!(failed.level, "error");
-    assert_eq!(failed.field("host").as_deref(), Some("FallibleListeners"));
+    assert_eq!(failed.field("host").as_deref(), Some("FallibleListener"));
     assert_eq!(failed.field("method").as_deref(), Some("refuses"));
     assert_eq!(
         failed.field("event").as_deref(),
@@ -915,13 +915,13 @@ async fn a_listener_answering_an_error_is_filed_with_its_chain_and_the_next_one_
 struct Stalled;
 
 #[injectable]
-struct StallingListeners {
+struct StallingListener {
     #[inject]
     ran: Arc<Ran>,
 }
 
 #[listeners]
-impl StallingListeners {
+impl StallingListener {
     #[on_event(timeout = "1s")]
     async fn stalls(&self, _event: Stalled) {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -934,7 +934,7 @@ impl StallingListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, StallingListeners])]
+#[module(imports = [EventsModule], providers = [Ran, StallingListener])]
 struct StallingEventsModule;
 
 #[tokio::test(start_paused = true)]
@@ -960,12 +960,12 @@ async fn a_listener_running_past_its_timeout_is_cut_there_and_the_next_one_runs(
     assert_eq!(
         dispatch_outcomes(&logs),
         [
-            ("StallingListeners::stalls".to_owned(), "error".to_owned()),
-            ("StallingListeners::after_it".to_owned(), "ok".to_owned()),
+            ("StallingListener::stalls".to_owned(), "error".to_owned()),
+            ("StallingListener::after_it".to_owned(), "ok".to_owned()),
         ],
     );
     let cut = logs.expect_one(nest_rs_events::TARGET, LISTENER_FAILED);
-    assert_eq!(cut.field("host").as_deref(), Some("StallingListeners"));
+    assert_eq!(cut.field("host").as_deref(), Some("StallingListener"));
     assert_eq!(cut.field("method").as_deref(), Some("stalls"));
     assert_eq!(
         cut.field("error").as_deref(),
@@ -1167,13 +1167,13 @@ fn listener_units(opened: &OpenedUnits) -> Vec<Opened> {
 struct Settling;
 
 #[injectable]
-struct SettlingListeners {
+struct SettlingListener {
     #[inject]
     ran: Arc<Ran>,
 }
 
 #[listeners]
-impl SettlingListeners {
+impl SettlingListener {
     #[on_event]
     async fn commits(&self, _event: Settling) -> anyhow::Result<()> {
         self.ran.record("commits");
@@ -1193,7 +1193,7 @@ impl SettlingListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, SettlingListeners])]
+#[module(imports = [EventsModule], providers = [Ran, SettlingListener])]
 struct SettlingEventsModule;
 
 #[tokio::test]
@@ -1229,7 +1229,7 @@ async fn each_listener_held_for_its_emitters_commit_settles_a_unit_of_its_own_on
     );
 }
 
-/// The app `binding` serves, with [`SettlingListeners`] on its bus.
+/// The app `binding` serves, with [`SettlingListener`] on its bus.
 async fn settling_on(binding: Arc<dyn nest_rs_database::UnitOfWork>) -> (App, Arc<EventBus>) {
     let app = App::builder()
         .module::<SettlingEventsModule>()
@@ -1292,7 +1292,7 @@ async fn a_listener_held_for_its_emitters_commit_opens_on_the_binding_its_emitte
 }
 
 #[injectable]
-struct CutInAUnitListeners {
+struct CutInAUnitListener {
     #[inject]
     ran: Arc<Ran>,
 }
@@ -1301,7 +1301,7 @@ struct CutInAUnitListeners {
 struct StalledInAUnit;
 
 #[listeners]
-impl CutInAUnitListeners {
+impl CutInAUnitListener {
     #[on_event(timeout = "1s")]
     async fn stalls(&self, _event: StalledInAUnit) -> anyhow::Result<()> {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -1315,7 +1315,7 @@ impl CutInAUnitListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, CutInAUnitListeners])]
+#[module(imports = [EventsModule], providers = [Ran, CutInAUnitListener])]
 struct CutInAUnitEventsModule;
 
 /// The deadline cuts the listener's body inside its unit, never the unit
@@ -1367,7 +1367,7 @@ async fn a_listener_cut_at_its_timeout_settles_its_unit_as_a_failure() {
 struct Queued;
 
 #[injectable]
-struct QueuedListeners {
+struct QueuedListener {
     #[inject]
     ran: Arc<Ran>,
 }
@@ -1375,7 +1375,7 @@ struct QueuedListeners {
 /// The second listener's 2 s would be spent before it starts, were it counted
 /// from the dispatch rather than from its own call.
 #[listeners]
-impl QueuedListeners {
+impl QueuedListener {
     #[on_event(timeout = "10s")]
     async fn slow(&self, _event: Queued) -> anyhow::Result<()> {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -1391,7 +1391,7 @@ impl QueuedListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, QueuedListeners])]
+#[module(imports = [EventsModule], providers = [Ran, QueuedListener])]
 struct QueuedEventsModule;
 
 /// Both listeners ran to their end and filed `ok`.
@@ -1400,8 +1400,8 @@ fn assert_both_ended(ran: &Ran, logs: &nest_rs_testing::LogCapture) {
     assert_eq!(
         dispatch_outcomes(logs),
         [
-            ("QueuedListeners::slow".to_owned(), "ok".to_owned()),
-            ("QueuedListeners::behind_it".to_owned(), "ok".to_owned()),
+            ("QueuedListener::slow".to_owned(), "ok".to_owned()),
+            ("QueuedListener::behind_it".to_owned(), "ok".to_owned()),
         ],
     );
 }
@@ -1454,13 +1454,13 @@ async fn a_listener_unit_queued_behind_a_slow_sibling_is_not_charged_for_it() {
 struct CommitHangs;
 
 #[injectable]
-struct HangingCommitListeners {
+struct HangingCommitListener {
     #[inject]
     ran: Arc<Ran>,
 }
 
 #[listeners]
-impl HangingCommitListeners {
+impl HangingCommitListener {
     #[on_event(timeout = "1s")]
     async fn answers_at_once(&self, _event: CommitHangs) -> anyhow::Result<()> {
         self.ran.record("answers_at_once");
@@ -1468,7 +1468,7 @@ impl HangingCommitListeners {
     }
 }
 
-#[module(imports = [EventsModule], providers = [Ran, HangingCommitListeners])]
+#[module(imports = [EventsModule], providers = [Ran, HangingCommitListener])]
 struct HangingCommitEventsModule;
 
 #[tokio::test(start_paused = true)]

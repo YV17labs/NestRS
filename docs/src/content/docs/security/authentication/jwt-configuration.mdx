@@ -64,6 +64,10 @@ could only mint tokens a resource server refuses, or verify tokens naming no
 one. A scaffolded app names both, its own origin, in `apps/<app>/.env` under
 the development and test profiles; a deployment sets its own.
 
+Every token names both, so an app whose key signs refuses at boot one written
+`https://user:password@…`, naming the setting. HS256's shared secret signs, even in
+an app that only verifies with it; a public key or a JWK Set does not.
+
 Under `OAuthResourceModule` both are read off the resource the app serves —
 its `RESOURCE` is the audience, its `AUTHORIZATION_SERVERS` the issuers a
 token may name — so a verifier there sets neither, and a scaffolded app taking

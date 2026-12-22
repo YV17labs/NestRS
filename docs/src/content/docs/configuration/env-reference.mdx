@@ -134,7 +134,7 @@ survives a swap of the backend underneath.
 | Key | Meaning |
 |---|---|
 | `URL` | the store, whose scheme picks the backend: `s3://<bucket>[/<prefix>]`, or `memory:///` in a declared development or test profile alone. No default names a store, in any profile, so an unset URL fails the boot by name; another scheme fails it naming the scheme, never quoting the URL. The boot proves the bucket: one that does not exist fails it naming this variable. Beside `memory:///`, any S3 key below set in the deployment fails the boot naming it |
-| `ENDPOINT` | S3 only: the server's endpoint (unset ⇒ AWS); an `https://` endpoint's certificate is verified against the system's authorities, or `TLS_CA_CERT`'s |
+| `ENDPOINT` | S3 only: the server's endpoint (unset ⇒ AWS); userinfo, which every presigned URL would hand on, fails the boot; an `https://` endpoint's certificate is verified against the system's authorities, or `TLS_CA_CERT`'s |
 | `TLS_CA_CERT` | S3 only: PEM certificates of the authorities the endpoint's certificate must chain to, replacing the system's; `TLS_CA_CERT_FILE` reads them from a path instead. Holding no certificate, or beside an `http://` endpoint, fails the boot |
 | `TLS_CERT` / `TLS_KEY` | refused: `object_store` presents no client certificate, so either fails the boot, naming it |
 | `REGION` | S3 only: the region requests are signed for |
@@ -173,8 +173,8 @@ it and kept fresh ([JWT](/security/authentication/jwt/#verifying-another-issuers
 | `ALGORITHMS` | comma-separated JOSE algorithms a token may be signed with, case-sensitive (`EdDSA,RS256`). Unset: `HS256` with `SECRET`, `EdDSA` with a PEM key, every asymmetric one (`RS256`–`RS512`, `PS256`–`PS512`, `ES256`, `ES384`, `EdDSA`) with `JWKS_URI`. A secret or a PEM key takes exactly one that fits it, a JWK Set never an `HS*` one; an unknown name, `none` included, fails the boot |
 | `TLS_CA_CERT` | PEM certificates of the authorities the `JWKS_URI` endpoint's certificate must chain to, replacing the system's; `TLS_CA_CERT_FILE` reads them from a path instead. Holding no certificate, or set without `JWKS_URI`, fails the boot |
 | `TLS_CERT` / `TLS_KEY` | PEM client certificate chain, leaf first, and its private key, presented to a `JWKS_URI` endpoint that requires one; `TLS_CERT_FILE` / `TLS_KEY_FILE` read them from a path instead. Both or neither; without `JWKS_URI`, they fail the boot |
-| `ISSUER` | the `iss` every token this app mints carries and every token it verifies must name. **Required** (RFC 9068 §2.2, §4): unset or blank, the boot fails naming it — but under `OAuthResourceModule`, where a token's `iss` must be one of its `AUTHORIZATION_SERVERS` and a set `ISSUER` must be one of them, or the boot fails naming both; unset there, the app mints no access token |
-| `AUDIENCE` | the `aud` this app requires, and the one a token it mints for itself carries — a token it mints for another resource names that resource. **Required** (RFC 9068 §2.2, §4): unset or blank, the boot fails naming it, and a token naming another audience or none is refused. Under `OAuthResourceModule`, unset is its `RESOURCE` |
+| `ISSUER` | the `iss` every token this app mints carries and every token it verifies must name. **Required** (RFC 9068 §2.2, §4): unset or blank, the boot fails naming it — but under `OAuthResourceModule`, where a token's `iss` must be one of its `AUTHORIZATION_SERVERS` and a set `ISSUER` must be one of them, or the boot fails naming both; unset there, the app mints no access token. Userinfo in it fails the boot of an app whose key signs, HS256's secret included |
+| `AUDIENCE` | the `aud` this app requires, and the one a token it mints for itself carries — a token it mints for another resource names that resource. **Required** (RFC 9068 §2.2, §4): unset or blank, the boot fails naming it, and a token naming another audience or none is refused. Under `OAuthResourceModule`, unset is its `RESOURCE`. Userinfo in it fails the boot of an app whose key signs, HS256's secret included |
 | `ALLOW_ANY_AUDIENCE` | opt out of the audience check and accept a token minted for another service (default `false`), in place of `AUDIENCE`: the app then mints only for a resource it names (`sign_for`). Refused beside `AUDIENCE` and beside `OAuthResourceModule`, and reported at `warn` once per boot |
 | `LEEWAY_SECS` | clock-skew leeway in seconds, `0` to `300` (default `30`) — RFC 7519 §4.1.4's "no more than a few minutes"; past it an expired token still verifies |
 | `EXPIRES_IN_SECS` | minted-token lifetime in seconds, `1` to `2592000` — thirty days (default `3600`) |
@@ -189,9 +189,9 @@ boot naming the field:
 | Key | Meaning |
 |---|---|
 | `CLIENT_ID` / `CLIENT_SECRET` | the registered OAuth2 client credentials |
-| `AUTH_URL` | provider authorization endpoint (where the user consents); `https` only (RFC 6749 §3.1) |
+| `AUTH_URL` | provider authorization endpoint (where the user consents); `https` only (RFC 6749 §3.1); userinfo fails the boot |
 | `TOKEN_URL` | provider token endpoint (code → tokens); `https` only (RFC 6749 §3.2) |
-| `REDIRECT_URL` | this app's callback the provider returns to; `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]` (RFC 8252 §7.3) in a declared development or test profile (`<PREFIX>_ENV`) alone |
+| `REDIRECT_URL` | this app's callback the provider returns to; `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]` (RFC 8252 §7.3) in a declared development or test profile (`<PREFIX>_ENV`) alone; userinfo fails the boot |
 | `USERINFO_URL` | provider endpoint the profile is fetched from; `https` only (RFC 6750 §5.3) |
 | `SCOPES` | comma-separated scopes requested at authorization (empty by default), each an RFC 6749 §3.3 `scope-token`: one holding a space or a `"` fails the boot |
 | `AUTHORIZATION_PARAMETERS` | a JSON object of strings the authorization request carries beside the client's own, under the provider's names (`{"access_type":"offline","prompt":"consent"}`); none by default. A name outside RFC 6749 §8.2's grammar (letters, digits, `-`, `.`, `_`), a parameter the client sends itself — `response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method`, `nonce`, `response_mode`, `request`, `request_uri` — or sends the token endpoint alone — `client_secret`, `client_assertion`, `client_assertion_type`, `code_verifier` — in any case, and one with no value or named twice fails the boot |
@@ -207,7 +207,7 @@ pins it), `P` the payload the app's own type carries:
 
 | Key | Meaning |
 |---|---|
-| `CLIENTS` | a JSON array of clients, each `client_id`, `client_secret`, `scopes` (the most it may be granted), `resources` (RFC 8707: what its tokens may be minted for) and the app's `payload`; `CLIENTS_FILE` reads it from a path instead. **At least one required**; a duplicate or empty id, an empty secret or a client registered for no resource fails the boot naming the client, never its secret |
+| `CLIENTS` | a JSON array of clients, each `client_id`, `client_secret`, `scopes` (the most it may be granted), `resources` (RFC 8707: what its tokens may be minted for) and the app's `payload`; `CLIENTS_FILE` reads it from a path instead. **At least one required**; a duplicate or empty id, an empty secret, or a client registered for no resource or for one carrying userinfo, fails the boot naming the client, never its secret |
 
 ## `oauth__resource` — `<PREFIX>_OAUTH__RESOURCE__*`
 
@@ -258,7 +258,7 @@ with a boot `warn`, partial ⇒ the boot fails naming the provider.
 | Key | Meaning |
 |---|---|
 | `CLIENT_ID` / `CLIENT_SECRET` | the provider's OAuth app credentials |
-| `REDIRECT_URL` | the registered callback this app is returned to |
+| `REDIRECT_URL` | the registered callback this app is returned to; userinfo fails the boot |
 | `SCOPES` | comma-separated scopes; each provider has a sensible default when unset. Each is an RFC 6749 §3.3 `scope-token`: one holding a space or a `"` fails the boot |
 | `AUTHORIZATION_PARAMETERS` | a JSON object of strings the provider's authorization request carries beside the client's own (`{"access_type":"offline","prompt":"consent"}` for a refresh token from Google); none by default, refused as the OAuth client's `AUTHORIZATION_PARAMETERS` is |
 

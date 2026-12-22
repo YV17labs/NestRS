@@ -1519,6 +1519,31 @@ under `"GRAPHQL"`, was dropped in silence, and is now refused as it is under `"h
 the key the message names: `<PREFIX>_HTTP__SECURITY_HEADERS_HSTS`, or
 `<PREFIX>_GRAPHQL__INTROSPECTION`, which is the old key's opposite.
 
+**A credential in a URL others are handed.** A user or a password in one booted, and left
+with it: in every presigned URL, in every token, to each browser signing in, or in a
+public document. The boot now refuses it in every profile, naming the setting and never
+the value. Name the host alone:
+
+```diff lang="bash" title=".env"
+-NESTRS_STORAGE__ENDPOINT=https://AKIAEXAMPLE:secret@minio.example:9000
++NESTRS_STORAGE__ENDPOINT=https://minio.example:9000
+```
+
+The store's pair goes in `<PREFIX>_STORAGE__ACCESS_KEY` and `SECRET_KEY`. Look for an `@`
+in these too, and in the configs you pin in code:
+
+- `<PREFIX>_OAUTH__CLIENT__AUTH_URL` and `REDIRECT_URL`, and a social provider's
+  `REDIRECT_URL`. A staging provider behind Basic auth is opened by an allowlist, or by
+  its proxy's own session.
+- `<PREFIX>_AUTHN__ISSUER` and `<PREFIX>_AUTHN__AUDIENCE` of an app whose key signs, and
+  each client's `resources` in `<PREFIX>_OAUTH__SERVER__CLIENTS`. An app holding HS256's
+  shared secret is one, even if it only verifies. A token's `iss` and `aud` are compared
+  as written, so change them at every verifier in the same deployment: a token minted
+  before answers `401` after.
+- `<PREFIX>_OPENAPI__TERMS_OF_SERVICE`, `CONTACT_URL` and `LICENSE_URL`.
+
+Rotate each credential you drop: every URL and every token already handed out holds it.
+
 ## What fails if you get it wrong
 
 - **A GraphQL client leaving a required variable out**, `$id: ID!` with no default,

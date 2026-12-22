@@ -204,7 +204,7 @@ pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
              (`post_types`, not `type`)"
         ));
     }
-    validate_not_reserved(&kebab)?;
+    validate_not_reserved(&snake)?;
     Ok(())
 }
 
@@ -220,15 +220,15 @@ pub(crate) fn is_keyword(word: &str) -> bool {
 
 /// Refuse a name the structural vocabulary has already spent — `ModuleModule`,
 /// or an `HttpModule` colliding with `nest_rs::http::HttpModule`.
-fn validate_not_reserved(kebab: &str) -> Result<(), String> {
-    let Some(category) = reserved_category(kebab) else {
+fn validate_not_reserved(snake: &str) -> Result<(), String> {
+    let Some(category) = reserved_category(snake) else {
         return Ok(());
     };
     Err(format!(
-        "`{kebab}` is reserved — the layout already spends it as {}, so a module of that name \
+        "`{snake}` is reserved — the layout already spends it as {}, so a module of that name \
          makes every path that mentions it ambiguous. Pick the domain word instead: a module \
          about desktop applications is `programs`, not `apps`.",
-        reserved_role(category, kebab),
+        reserved_role(category, snake),
     ))
 }
 
@@ -517,8 +517,15 @@ mod tests {
             ("service", "roles"),
             ("module", "roles"),
             ("entity", "roles"),
+            ("indicator", "roles"),
+            ("exception_filter", "roles"),
+            ("input", "singulars"),
             ("services", "plurals"),
             ("dtos", "plurals"),
+            ("inputs", "plurals"),
+            ("guards", "plurals"),
+            ("interceptors", "plurals"),
+            ("exception_filters", "plurals"),
             ("http", "edges"),
             ("graphql", "edges"),
             ("oauth", "families"),
@@ -532,8 +539,25 @@ mod tests {
         // `events` is an edge and never a plural folder: one folder name, one meaning.
         assert_eq!(reserved_category("events"), Some("edges"));
         assert_eq!(reserved_category("programs"), None);
+        assert_eq!(reserved_category("filter"), None);
         assert!(validate_not_reserved("apps").is_err());
         assert!(validate_not_reserved("programs").is_ok());
+    }
+
+    /// The rules file spells a word of two parts in snake case, and the kebab
+    /// form of a name never matches it.
+    #[test]
+    fn a_word_of_two_parts_is_reserved_however_it_is_written() {
+        for (name, word) in [
+            ("exception_filter", "exception_filter"),
+            ("exception-filter", "exception_filter"),
+            ("ExceptionFilter", "exception_filter"),
+            ("exception_filters", "exception_filters"),
+        ] {
+            let refused = validate_feature_name(name).expect_err(name);
+            assert!(refused.contains(&format!("`{word}`")), "{name}: {refused}");
+        }
+        assert!(validate_feature_name("filter").is_ok());
     }
 
     /// A family's first level is its members': a product module there would

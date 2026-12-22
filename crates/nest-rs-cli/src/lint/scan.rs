@@ -14,7 +14,6 @@ const NOT_VOCABULARY: &[&str] = &[
     "lib",
     "main",
     "build",
-    "exception_filter",
     "registry",
     "client",
     "store",

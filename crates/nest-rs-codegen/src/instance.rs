@@ -33,12 +33,13 @@ pub const RESERVED_VOCABULARY: &[&str] = &[
     "processor",
     "tasks",
     "listener",
+    "indicator",
     "guard",
     "strategy",
     "pipe",
     "config",
     "interceptor",
-    "filter",
+    "exception_filter",
     "entity",
     "error",
     "constants",
@@ -46,11 +47,16 @@ pub const RESERVED_VOCABULARY: &[&str] = &[
     "dto",
     "command",
     "event",
+    "input",
     "subject",
     "services",
     "entities",
     "dtos",
     "commands",
+    "inputs",
+    "guards",
+    "interceptors",
+    "exception_filters",
     "strategies",
     "pipes",
     "http",
@@ -120,6 +126,7 @@ mod tests {
             (parse_quote!(ReadReplica), "read_replica"),
             (parse_quote!(r#Lock), "lock"),
             (parse_quote!(EU2), "eu2"),
+            (parse_quote!(Filter), "filter"),
         ] {
             assert_eq!(instance_name(&ident).as_deref(), Ok(name));
         }
@@ -147,6 +154,8 @@ mod tests {
             parse_quote!(Queue),
             parse_quote!(Http),
             parse_quote!(Service),
+            parse_quote!(ExceptionFilter),
+            parse_quote!(Guards),
         ] {
             let refused = instance_name(&ident).unwrap_err();
             assert!(refused.contains("a word the layout reserves"), "{refused}");

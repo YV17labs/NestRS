@@ -15,10 +15,11 @@
 <WhatItBinds>Module      <name>/module.rs             a substrate
 ```
 
-**A name and its path say the same thing, and that is the whole law**: from a
-path you know the type, from a type the file, and a name in a stack trace
-identifies itself. **The stem is the crate's subject plus every folder below
-`src/`, joined.**
+**A name holds what it takes to find its file and to tell it from its
+siblings, and nothing more**: from a path you know the type, from a type the
+file, and a name in a stack trace identifies itself (*Naming tables* reads one
+from its end). **The stem of a module and of its config is the crate's subject
+plus every folder below `src/`, joined.**
 
 | path | type |
 |---|---|
@@ -67,13 +68,11 @@ port fail the boot.
 `audio/http/module.rs` is `AudioHttpModule`). **Every type in a `module.rs`
 shares the stem** (`OAuthResourceModule`, `OAuthResourceSetup`,
 `OAuthResourceWiring`); a `#[module]` lives only in a `module.rs`, and another
-provider gets a file named for it. `posts/http/controller.rs` is
-`PostsController`; an edge folder right under a framework crate's `src/` adapts
-the crate, and under a product crate's is refused. **The one precedence**: a
-role file whose subject is a capability keeps its name (`PostAuthorGuard`),
-never a `module.rs`. Nothing below the root carries the project's or the app's
-name. A module is plural for enumerable things (`users`), singular for a
-capability (`auth`) — the generator singularizes it into the entity.
+provider gets a file named for it. An edge folder right under a framework
+crate's `src/` adapts the crate, and under a product crate's is refused. Nothing
+below the root carries the project's or the app's name. A module is plural for
+enumerable things (`users`), singular for a capability (`auth`) — the generator
+singularizes it into the entity.
 
 ## Families — a shared prefix names a standard, never a theme
 
@@ -187,27 +186,62 @@ binary, and a second database is a second project.
 
 ## Naming tables
 
-File name = role, folder = module; snake_case; one role, one file per folder.
+Folder = module, file = role; snake_case; one role, one file per folder. **A
+type reads from its end**:
 
-| Role | File |
-|---|---|
-| DI module (exactly one `#[module]` struct per file) | `module.rs` |
-| Folder index (`pub use` / `mod` only) | `mod.rs` |
-| Service | `service.rs` / `services/` |
-| Controller (REST) / Resolver (GraphQL) / Gateway (WS) | `http/controller.rs` / `graphql/resolver.rs` / `ws/gateway.rs` |
-| Processor (queue) / Scheduled tasks / Tool (MCP) | `queue/processor.rs` / `schedule/tasks.rs` / `mcp/tool.rs` |
-| Event listener host | `events/listener.rs` |
-| Entity (ORM + `#[expose]`) | `entity.rs` / `entities/` |
-| Guard / Strategy / Pipe | `guard.rs` / `strategy.rs` / `pipe.rs` |
-| Interceptor / Exception filter | `interceptor.rs` / `exception_filter.rs` |
-| Module config (`#[config]`) | `config.rs` |
-| An edge's view of the unit it dispatches (`<Edge>View`, the crate's subject and the file) | `view.rs`, at the edge crate's root |
-| Error types (a crate's failures, public or crate-private; a wire error document a client parses, such as `ProblemDetails`, is named for its document, and a failure one concern's file alone raises may stay beside it) / Static constants | `error.rs` / `constants.rs` |
+1. **Its last word is its file**: `PostsController` is in `controller.rs`. A
+   provider always says its role, since `providers` lists every kind side by
+   side and a log line prints the name alone; what no module lists is bare where
+   its use says what it is: an entity, a subject, an argument's pipe.
+2. **The word before it is the folder, where several folders may hold that
+   file**: `AuditHttpInterceptor` is in `http/interceptor.rs`, `PostAuthorGuard`
+   at the module's root. A role one edge alone has names that edge, and never
+   says it again.
+3. **Its first word is its module**, as the folder spells it on a host, a
+   module, a config, a service and an indicator, plural or singular on the rest;
+   the module's singular alone is its entity. A word that is no module's takes a
+   file of its own in the role's plural folder, which says the role:
+   `strategies/jwt.rs` is `JwtStrategy`.
+4. **What is left tells it from its siblings, where it has any**: a layer is
+   bound beside others (`PostAuthorGuard`); alone in its file a host is its
+   module's word, and two are told apart (`PostsV1Controller`,
+   `PostsV2Controller`).
 
-An adapter role carries its folder (`schedule/tasks.rs`, `mcp/guard.rs`), as
-does a layer serving one transport; a crate whose subject is one edge keeps them
-at its root (`nest-rs-server-timing`). **Custom providers** are named for what
-they are, never folded into `service.rs`, a recognised word first.
+| Role | Name | File | Never |
+|---|---|---|---|
+| HTTP controller | `UsersController` | `http/controller.rs` | `UsersHttpController` |
+| GraphQL resolver | `UsersResolver` | `graphql/resolver.rs` | `UsersGraphqlResolver` |
+| WebSocket gateway | `ChatGateway` | `ws/gateway.rs` | `ChatWsGateway`, `ChatSocket` |
+| Queue processor | `AudioProcessor` | `queue/processor.rs` | `AudioWorker` |
+| Scheduled tasks | `AudioTasks` | `schedule/tasks.rs` | `AudioScheduler` |
+| MCP tool | `PostsTool` | `mcp/tool.rs` | `PostsTools`, `PostsHandler` |
+| Event listener | `PostsListener` | `events/listener.rs` | `PostsSubscriber` |
+| DI module (one `#[module]` per file) | `UsersModule`, `UsersHttpModule` | `module.rs` | `HttpUsersModule` |
+| Config (`#[config]`) | `AudioConfig` | `config.rs` | a nested struct named `…Config` |
+| Service | `UsersService`, `InputService` | `service.rs`, `services/input.rs` | a provider with no domain logic |
+| Health indicator | `UpstreamIndicator` | `indicator.rs` | a `health/` folder in a feature |
+| Guard | `PostAuthorGuard`, `SignInHttpGuard`, `ApiKeyGuard` | `guard.rs`, `guards/api_key.rs` | `SignInGuard` under `http/` |
+| Interceptor | `AuditHttpInterceptor` | `interceptor.rs`, `interceptors/` | `AuditInterceptor` under `http/` |
+| Exception filter | `DomainExceptionFilter` | `exception_filter.rs`, `exception_filters/` | `DomainFilter` |
+| Strategy | `AuthnStrategy`, `JwtStrategy` | `strategy.rs`, `strategies/jwt.rs` | `AuthnJwt` |
+| App-wide pipe (`GlobalPipe`) | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
+| An argument's pipe (`Piped<Trim, …>`) | `Trim` | `pipes/trim.rs` | `TrimPipe` |
+| Entity, the `Model`'s `#[expose]`d struct | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
+| Subject (`#[subject]`) | `City`; `Transcoding` | `subject.rs` for the port's; `transcoding.rs` for a capability | `blog/blog.rs`, a module inside its namesake |
+| Transfer object, queue payload, GraphQL input | `LoginDto`, `TranscodeCommand`, `NameInput` | `dto.rs`, `dtos/login.rs`, `commands/transcode.rs`, `graphql/inputs/name.rs` | `dtos/login_dto.rs` |
+| Published fact | `PostPublishedEvent` | `event.rs`, `<fact>_event.rs` each where several | a plural folder: `events/` is the edge |
+| Queue marker (`#[queue]`) | `AudioQueue`, for the queue named `audio` | beside the payload it carries | `TranscodeQueue` |
+| Error, public or crate-private | `PostError` | `error.rs`, or beside the one concern raising it | `PostFailure` |
+| Custom provider | `RedisThrottlerStore`, `PublicationStore` | `store.rs`, `publication_store.rs` | a `…Service` |
+| An edge's view of the unit it dispatches | `HttpView` | `view.rs`, at the edge crate's root | — |
+| Folder index (`mod`, `pub use` only); static constants | — | `mod.rs`; `constants.rs` | — |
+
+A crate whose subject is one edge keeps that edge's roles at its root
+(`nest-rs-server-timing`): the crate is the folder. A wire error document a
+client parses, such as `ProblemDetails`, is named for its document. **Custom
+providers** are named for what they are, never folded into `service.rs`, a
+recognised word first. A host says its role word in a test too: the decorator
+and the word are one thing.
 
 **Vocabulary** (an enum, struct, alias or constants) is named for what it
 declares, no role suffix: **the file and its folder, read together, spell the
@@ -238,18 +272,12 @@ holds no domain logic: a hook, listener or tick never renames a service.
 
 ## Several of the same role
 
-A plural folder carries several, one of a kind is a file (`dto.rs`), and the
-singular trait file stays at the parent.
-
-| Folder | File | Type |
-|---|---|---|
-| Providers — `services/`, `strategies/`, `pipes/` | bare: `input.rs` | `InputService` |
-| Entities — `entities/` | bare: `user.rs` | `User` |
-| Transfer objects — `dtos/`, `commands/` | suffixed: `login_dto.rs` | `LoginDto` |
-
-A transfer object keeps its suffix, read far from its folder. Events take no
-plural folder (`events/` is an edge): several sit at the port as
-`<fact>_event.rs`. A second service comes only after a factory, client or enum.
+Several of a role stand in its plural folder, one bare-named file each, and so
+does one whose word is no module's: `services/input.rs` is `InputService`,
+`entities/user.rs` is `User`, `dtos/login.rs` is `LoginDto`. The singular trait
+file stays at the parent. Events take no plural folder (`events/` is an edge):
+several sit at the port as `<fact>_event.rs`. A second service comes only after
+a factory, client or enum.
 
 ## Folders
 
@@ -277,11 +305,12 @@ word — pick the domain word (`programs`, not `apps`; `sign_in`, not `oauth`);
 ```
 structure   apps  crates  features  src  tests
 roles       mod  module  service  controller  resolver  gateway  tool
-            processor  tasks  listener  guard  strategy  pipe  config
-            interceptor  filter
+            processor  tasks  listener  indicator  guard  strategy  pipe
+            config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  subject
-plurals     services  entities  dtos  commands  strategies  pipes
+singulars   dto  command  event  input  subject
+plurals     services  entities  dtos  commands  inputs  guards
+            interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events
 families    oauth
 ```
@@ -294,7 +323,8 @@ families    oauth
 | Queue payload, imperative ("do X", verb-led) | `Command` — `TranscodeCommand` |
 | Published fact, on the event bus or a queue (past tense) | `Event` — `OrderPlacedEvent` |
 | WS message payload | `Dto` — `SendMessageDto` |
-| GraphQL input, hand-written | `Input` |
+| MCP parameters: a tool's, a prompt's, a resource's | `Dto` — `SearchPostsDto` |
+| GraphQL input, hand-written | `Input` — `NameInput` |
 
 A queue payload, a producer↔worker contract, lives at the port. The entity is
 `Model` in `entity.rs`; its `#[expose]`d struct and `Create<E>`/`Update<E>` are

@@ -7,9 +7,11 @@
 #
 # Protocol per tier: warmup (thrown away) → BENCH_RUNS measured runs → medians,
 # and the SUT's RSS once the tier's last run ends. One request of a measured run
-# refused, dropped or left hanging ends the script, and no result is written.
+# refused, dropped or left hanging ends the script, as a load cut short does, and
+# no result is written.
 # A result takes its name once whole, in place of the provider's earlier one: a
-# run that ends before that leaves every file of <results-dir> as it was.
+# run that ends before that, by Ctrl-C too, leaves every file of <results-dir> as
+# it was.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
 # they never share a core. Two regimes are published: per-core (SUT pinned to
 # one core — apples-to-apples efficiency) and all-cores (BENCH_SUT_CPUS=all —
@@ -168,6 +170,9 @@ cleanup() {
   rm -rf "$tmp" "$result.partial"
 }
 trap cleanup EXIT
+# oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on
+# but for a trap. The script dies of the signal, so a loop around it ends too.
+trap 'cleanup; trap - EXIT INT; kill -INT $$' INT
 
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
@@ -223,10 +228,13 @@ dropped() {
   tail -n 1000 "$tmp/sut.log" | grep -oE "\"?$1\"?[:=][0-9]+" | tail -1 | grep -oE '[0-9]+$' || echo 0
 }
 
-# load <seconds> <url> [oha args...] — that long a load, as oha's JSON: `-w` and
-# `-t` so every request sent is in it, the last waited for, a hung one given up on.
+# load <seconds> <url> <json> [oha args...] — that long a load, as oha's JSON: `-w`
+# and `-t` so every request sent is in it, the last waited for, a hung one given
+# up on. Interrupted, oha exits 0 all the same: its own clock says it was whole.
 load() {
-  pin "$LOAD_CPUS" oha -z "${1}s" -w -t "${ANSWER_WITHIN}s" -c "$CONNECTIONS" --no-tui --output-format json "${@:3}" "$2"
+  pin "$LOAD_CPUS" oha -z "${1}s" -w -t "${ANSWER_WITHIN}s" -c "$CONNECTIONS" --no-tui --output-format json "${@:4}" "$2" >"$3"
+  jq -e --argjson asked "$1" '.summary.total >= $asked' "$3" >/dev/null \
+    || { echo "FAIL $2 — the load ended after $(jq .summary.total "$3")s of the ${1}s asked"; exit 1; }
 }
 
 measured=()
@@ -236,10 +244,10 @@ measure_tier() {
   shift 2
   wanted "$tier" || return 0
   echo "=== $id — $tier: warmup ${WARMUP}s + ${RUNS}×${DURATION}s @ ${CONNECTIONS} conns"
-  load "$WARMUP" "$base$path" "$@" >"$tmp/$tier-warmup.json"
+  load "$WARMUP" "$base$path" "$tmp/$tier-warmup.json" "$@"
   for i in $(seq 1 "$RUNS"); do
     run="$tmp/$tier-run$i.json"
-    load "$DURATION" "$base$path" "$@" >"$run"
+    load "$DURATION" "$base$path" "$run" "$@"
     # A failure would read as speed: oha's rate counts a refusal and a reset, and
     # a request left hanging lowers the latency of the others.
     jq -e '(.statusCodeDistribution | keys) == ["200"] and .errorDistribution == {}' "$run" >/dev/null || {
@@ -272,9 +280,10 @@ bash "$BENCH_DIR/contract/conformance.sh" "$base"
 if [ -n "$reads_database" ]; then
   # As many at once as a measured run, so the SUT opens all its pool lets it. The
   # exit code beside the status: a 200 whose body hangs or is cut is still a 200.
+  # Counted, since a curl cut short prints fewer.
   curl -sS --parallel --parallel-immediate --parallel-max "$CONNECTIONS" --max-time "$ANSWER_WITHIN" \
     -o /dev/null -w '%{http_code} %{exitcode}\n' "$base/chirps?n=[1-256]" >"$tmp/burst" || true
-  [ "$(sort -u "$tmp/burst")" = "200 0" ] \
+  [ "$(grep -cx '200 0' "$tmp/burst")" = 256 ] \
     || { echo "FAIL database /chirps — 256 requests, $CONNECTIONS at once, were not all answered 200, whole and within ${ANSWER_WITHIN}s"; exit 1; }
   held=$(sql postgres -c "SELECT count(*), count(*) FILTER (WHERE ssl), max(version), max(cipher)
     FROM pg_stat_activity JOIN pg_stat_ssl USING (pid)

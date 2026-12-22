@@ -678,6 +678,14 @@ be used; a `static` store reads none of them.
 Thanks to HatemSaadallah, whose pull request (#35) brought the AWS default
 chain to the store.
 
+#### The benchmark contract reads a database
+
+`bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
+authors, T7 one chirp by its id. Each run makes a database of its own on the server it
+is given, over verified TLS, and drops it at its end; a result names the server, the
+pool and the rows it read
+([The database](https://github.com/YV17labs/NestRS/blob/main/bench/contract/CONTRACT.md#the-database)).
+
 ### Changed
 
 - **The queue's documentation is one page per capability.**

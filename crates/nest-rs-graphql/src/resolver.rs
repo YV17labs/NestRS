@@ -61,19 +61,19 @@ pub trait ResolverHost: Sized {
     /// Its `#[use_exception_filters(...)]`.
     fn exception_filter_specs() -> Vec<ExceptionFilterSpec>;
     /// The host, its `#[inject]` fields resolved.
-    fn __nestrs_from_container(container: &Container) -> Self;
+    fn from_container(container: &Container) -> Self;
     /// Its `#[meta(...)]` values.
-    fn __nestrs_host_meta() -> Vec<MetaValue>;
+    fn host_meta() -> Vec<MetaValue>;
     /// The key of each provider its fields and its own layers resolve.
-    fn __nestrs_injected() -> Vec<TypeId>;
+    fn injected() -> Vec<TypeId>;
     /// The label of each of those keys, in the same order.
-    fn __nestrs_injected_names() -> Vec<&'static str>;
+    fn injected_names() -> Vec<&'static str>;
     /// The key of each provider its `Option` fields resolve.
-    fn __nestrs_injected_optional() -> Vec<TypeId>;
+    fn injected_optional() -> Vec<TypeId>;
     /// The label of each of those keys, in the same order.
-    fn __nestrs_injected_optional_names() -> Vec<&'static str>;
+    fn injected_optional_names() -> Vec<&'static str>;
     /// The remedy each field's type carries.
-    fn __nestrs_injected_remedies() -> Vec<InjectedRemedy>;
+    fn injected_remedies() -> Vec<InjectedRemedy>;
 }
 
 /// Which root a resolver's methods contribute to.

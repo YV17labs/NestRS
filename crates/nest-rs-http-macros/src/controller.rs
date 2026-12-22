@@ -130,7 +130,7 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
         impl #impl_generics ::nest_rs_http::__private::ControllerHost for #name #ty_generics
         #where_clause
         {
-            const PATH: &'static str = #path_lit;
+            const PREFIX: &'static str = #path_lit;
             const VERSIONS: &'static [&'static str] = #versions_slice;
             const PATH_PARAMETERS: usize = #path_parameters;
 

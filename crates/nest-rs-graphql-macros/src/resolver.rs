@@ -16,7 +16,7 @@ use syn::{
 use nest_rs_codegen::__private::layers::{LayerScope, Layers, take_layers};
 use nest_rs_codegen::__private::{
     AUTHORIZED_NEEDS_BIND, BIND_NEEDS_AUTHORIZED, BIND_TAKES, Conditional, DispatchKeys,
-    HandlerSite, HostBorrow, HostMeta, HostMount, InjectableBody, SiteGuards, SiteItems,
+    HandlerSite, HostBorrow, HostFns, HostMeta, HostMount, InjectableBody, SiteGuards, SiteItems,
     SitePosture, TailParam, VersionedEdge, ambient_type_ids, answer_span, authorized_entity,
     await_if_async, build_injectable_body, camel_case, cfg_attrs, concrete_signature,
     delegated_attrs, exception_filter_specs, force_guard_typeids, forwarded_arg_idents,
@@ -937,7 +937,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let self_ty = item.self_ty.clone();
 
     let base = impl_self_ident(&self_ty, "#[operations]")?;
-    let host = resolver_host(&self_ty);
+    let host = HostFns::Edge(resolver_host(&self_ty));
 
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -1552,7 +1552,11 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         }
     }
 
-    let host = if serves { host } else { quote!(<#self_ty>) };
+    let host = if serves {
+        host
+    } else {
+        HostFns::Own(quote!(<#self_ty>))
+    };
 
     let query_block = root_object(
         &query_obj,
@@ -1791,7 +1795,7 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
 /// guard attached.
 fn field_method(
     self_ty: &Type,
-    host: &TokenStream2,
+    host: &HostFns,
     deleg_attrs: &[Attribute],
     sig: &Signature,
 ) -> syn::Result<FieldMethod> {
@@ -1878,6 +1882,7 @@ fn field_method(
     let where_clause = &sig.generics.where_clause;
     let output = wrapper_output(sig);
     let site = site_ref(self_ty, method_name);
+    let resolver = host.call("from_container", Some(quote!(__container)));
     let site_kind = ChainSite::Field.path();
     let tail_prelude = tail_bindings(&tail);
     let validate_prelude = validate_args(gql_args.iter().copied(), &[]);
@@ -1909,7 +1914,7 @@ fn field_method(
                 #(#tail_prelude)*
                 #(#validate_prelude)*
                 #(#dep_bindings)*
-                let __resolver = #host::__nestrs_from_container(__container);
+                let __resolver = #resolver;
                 #call
             })
             .await
@@ -2041,7 +2046,7 @@ const ENTITY_ROLE: &str = "entity";
 fn root_object(
     obj: &Ident,
     self_ty: &Type,
-    host: &TokenStream2,
+    host: &HostFns,
     methods: &[TokenStream2],
     kind: RootKind,
     entity_claims: &[TokenStream2],
@@ -2059,6 +2064,7 @@ fn root_object(
     let variant = kind.variant();
     let fake_type = kind.fake_type();
     let member = kind.member();
+    let resolver = host.call("from_container", Some(quote!(__c)));
     quote! {
         #[allow(non_camel_case_types)]
         pub struct #obj(::std::sync::Arc<#self_ty>);
@@ -2078,7 +2084,7 @@ fn root_object(
                 type_info: |__r| __r.#fake_type::<#obj>(),
                 build: |__c| ::nest_rs_graphql::__private::GraphqlRootMember::#member(
                     ::std::boxed::Box::new(
-                        #obj(::std::sync::Arc::new(#host::__nestrs_from_container(__c)))
+                        #obj(::std::sync::Arc::new(#resolver))
                     ),
                 ),
             }

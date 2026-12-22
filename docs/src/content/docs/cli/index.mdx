@@ -337,15 +337,21 @@ rewrites `super::` paths, SeaORM's strings included, and keeps
 `crate::posts::Entity` naming it; a reference it cannot rewrite with certainty
 refuses the run, naming its file and line.
 
-The entity names no service and carries no `graphql`. Once the service implements
-`CrudService` for it, `nestrs g graphql <feature>` writes both; in a feature that
-has its `graphql/` adapter already, the next steps spell the line to add by hand.
-Where a registered migration creates the table, they name its file instead of
-`g migration`.
+The entity names no service and carries no `graphql`. `nestrs g graphql <feature>`
+writes both on one entity, the one the feature's service implements `CrudService`
+for, wherever it moved; in a feature that has its `graphql/` adapter already, the
+next steps spell the line to add by hand. A further entity takes a service
+of its own, since a `CrudService` owns one entity, and `g graphql` leaves it
+alone: you write `graphql, service = …` in its `#[expose(...)]`, naming that
+service.
+
+Where a registered migration creates the table, the next steps name its file
+instead of `g migration`. A `crates/migrations/src/lib.rs` that is there and
+cannot be read refuses the run, naming it, and nothing is written.
 
 An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
 gate on `crate::posts::Entity`, the first entity, with no `#[subject]` beside
-it. `g graphql` flags the entity your `CrudService` names, wherever it moved.
+it.
 
 ### Adding the auth adapter
 

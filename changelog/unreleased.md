@@ -1279,7 +1279,8 @@ chain to the store.
   `Ok(false)` and `Ok(0)`.
 - Static files answer `404` for a socket or a device as for a FIFO, and open none of
   them: a socket answered `500`, and a request for a FIFO released the process
-  waiting to write to it.
+  waiting to write to it. A directory the process may enter but not list answers its
+  `index.html`, where it answered `500`.
   ([What is never served](https://nestrs.dev/main/static-files/#what-is-never-served))
 - A `#[crud]` on the other edge's struct — `nest_rs::http::crud` on a `#[resolver]`,
   `nest_rs::graphql::crud` on a `#[controller]` — is refused in one sentence naming
@@ -1292,6 +1293,9 @@ chain to the store.
   line, where the run wrote into it.
   ([Adding an edge to a port](https://nestrs.dev/main/cli/#adding-an-edge-to-a-port))
 - The next steps of `nestrs g feature` and `nestrs g entity` name no generator the
-  workspace refuses.
+  workspace refuses. `nestrs g entity` reads the registered migrations for it, so a
+  `crates/migrations/src/lib.rs` that cannot be read refuses the run, and nothing is
+  written.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
 - The architecture rules a scaffold writes say that the process's variables, never a
   `.env` file, overlay a `for_root` pin, and that `#[module]` refuses a turbofish.

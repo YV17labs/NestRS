@@ -2,8 +2,9 @@
 //! `g entity` both write.
 //!
 //! It names no `service`: the key goes beside `graphql`, and `g graphql` writes
-//! both. It names no `super::` path either, so it compiles at `entity.rs` or in
-//! `entities/`; `nestrs g migration create_<name>` reads its columns off it.
+//! both on the entity the port's service names. It names no `super::` path
+//! either, so it compiles at `entity.rs` or in `entities/`; `nestrs g migration
+//! create_<name>` reads its columns off it.
 
 pub(crate) const ENTITY: &str = r#"use nest_rs::seaorm::expose;
 use sea_orm::entity::prelude::*;

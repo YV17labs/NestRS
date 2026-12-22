@@ -16,6 +16,9 @@ if [ -z "$cpu_model" ] || [ "$cpu_model" = "-" ]; then
   cpu_model="${vendor:-unknown} $(uname -m)"
 fi
 
+# Each read stands alone in an assignment: `set -e` does not see one that fails
+# inside another command's arguments.
+host=$(hostname -s)
 # What the binary links, as cargo says it: a Cargo.lock also names crates that
 # no feature of the build turns on.
 linked=""
@@ -23,13 +26,16 @@ linked=""
 crate_version() { # crate_version <crate> — the one the SUT links, empty where it links none
   awk -v crate="$1" '$1 == crate && !n++ {print substr($2, 2)}' <<<"$linked"
 }
+locked=""
+[ ! -f package-lock.json ] || locked=$(jq -ce '.packages | objects' package-lock.json) \
+  || { echo "FAIL fingerprint — $PWD/package-lock.json names no packages" >&2; exit 1; }
 npm_version() { # npm_version <package> — the one `npm ci` installs, empty where it installs none
-  [ ! -f package-lock.json ] || jq -r --arg key "node_modules/$1" '.packages[$key].version // ""' package-lock.json
+  jq -r --arg key "node_modules/$1" '.[$key].version // ""' <<<"$locked"
 }
 
 jq -n \
   --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg host "$(hostname -s)" \
+  --arg host "$host" \
   --arg cpu "$cpu_model" \
   --argjson cores "$(nproc)" \
   --arg kernel "$(uname -r)" \

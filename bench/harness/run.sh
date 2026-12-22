@@ -12,6 +12,7 @@
 # A result takes its name once whole, in place of the provider's earlier one: a
 # run that ends before that, by a signal too, leaves every file of <results-dir> as
 # it was.
+# One run at a time on a machine: a second one is refused before its build.
 # Ctrl-Z suspends nothing from the first boot on: start the run with `&` to keep the
 # terminal.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
@@ -150,12 +151,12 @@ result="$RESULTS_DIR/$id.json"
 base="http://127.0.0.1:$port"
 
 # pin <cpuset> <cmd...> — the command in place of the subshell calling it, so `$!` is the
-# command, on those cores ("all": on any). Killed outright, this script runs no trap: the
-# kernel then kills the command with it.
+# command, on those cores ("all": on any). The kernel kills it with this script, whose trap
+# SIGKILL skips; a worker outliving both would hold the lock, descriptor 9.
 pin() {
   local cpus="$1"; shift
   [ "$cpus" = "all" ] || set -- taskset -c "$cpus" "$@"
-  exec setpriv --pdeathsig KILL "$@"
+  exec setpriv --pdeathsig KILL "$@" 9>&-
 }
 
 # detach <cpuset> <cmd...> — `pin`, and a session of its own, where no signal of the terminal
@@ -191,6 +192,11 @@ end() {
 
 # fail_with <failure> <log> — ends the run on the last lines of what failed.
 fail_with() { echo "$1 — $2:"; tail -20 "$2"; exit 1; }
+
+# Two runs at once would share cores, and rebuild a binary the other has yet to boot.
+# Refused before the cleanup is set, which would drop what the first one is writing.
+exec 9>/tmp/nestrs-bench.lock
+flock -n 9 || { echo "FAIL — another run is in progress on this machine: wait for its end"; exit 1; }
 
 # What ends a run from outside: a closed terminal, Ctrl-C, Ctrl-\, and `kill` or
 # `timeout`.
@@ -230,7 +236,7 @@ tmp="$(mktemp -d)"
 # environment or cargo's config names would leave them an earlier binary.
 export CARGO_TARGET_DIR="$PROVIDER_DIR/target"
 echo "=== $id — build"
-(cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
+(cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 9>&- \
   || fail_with "BUILD FAILED" "$tmp/build.log"
 
 # ── The run's database: made here, its tables by the provider's migrations ───
@@ -244,7 +250,7 @@ if [ ${#database_env[@]} -gt 0 ]; then
   # answer is noted by the command that waits for it, so no signal parts the two.
   database_made=$(sql postgres -c "CREATE DATABASE $DB_NAME" -c '\echo made') \
     || { echo "FAIL database — BENCH_DB_SERVER did not say it made $DB_NAME; where it holds one, another run is using it, or a run killed or left unanswered made it (RUNBOOK.md, The database)"; exit 1; }
-  (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
+  (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 9>&- \
     || fail_with "MIGRATE FAILED" "$tmp/migrate.log"
 fi
 

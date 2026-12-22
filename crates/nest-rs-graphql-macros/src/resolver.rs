@@ -221,6 +221,12 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
     .into()
 }
 
+/// `self_ty`, an impl block's own tokens, read through the trait `#[resolver]`
+/// implements on it: a host that is no resolver is refused at the type written.
+pub(crate) fn resolver_host(self_ty: &Type) -> TokenStream2 {
+    quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>)
+}
+
 /// `#[authorize(Action, Subject)]` or `#[public(Action, Subject)]` parsed off an
 /// operation: what its declared access posture gates on.
 struct AuthorizeSpec {
@@ -632,9 +638,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
         ambient,
     } = site;
     let class_gated = gate.is_some();
-    // Over the block's own tokens: a host that is no resolver is refused at the type
-    // written.
-    let host = quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>);
+    let host = resolver_host(self_ty);
     let (host_interceptors, host_exception_filters, global) = match kind {
         ChainSite::Field => (
             quote!(::std::vec::Vec::new()),
@@ -1011,6 +1015,7 @@ fn resolver_impl(item: ItemImpl) -> TokenStream {
 /// The mandatory-posture check is security-load-bearing.
 fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let self_ty = item.self_ty.clone();
+    let host = resolver_host(&self_ty);
 
     let base = impl_self_ident(&self_ty, "#[operations]")?;
 
@@ -1740,6 +1745,9 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         }
 
         #capability_bounds
+
+        // A block declaring no operation reads its struct nowhere else.
+        const _: bool = #host::SERVES_ROUTES;
 
         #crossings
 

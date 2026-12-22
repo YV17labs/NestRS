@@ -1,10 +1,12 @@
-//! GraphQL's `#[crud]` generates fields, which a `#[controller]` struct cannot
-//! answer: refused at the impl block's type, naming HTTP's `#[crud]`.
+//! GraphQL's `#[crud]` and `#[operations]` generate fields, which a
+//! `#[controller]` struct cannot answer: each refused at the impl block's type,
+//! beside an `api` only HTTP's `#[crud]` reads and over a block declaring no
+//! operation as over any other.
 
 use std::sync::Arc;
 
 use nest_rs::core::injectable;
-use nest_rs::graphql::crud;
+use nest_rs::graphql::{crud, operations};
 use nest_rs::http::controller;
 use nest_rs::seaorm::CrudService;
 
@@ -43,5 +45,24 @@ struct NotesController {
 
 #[crud(service = NotesService, ops = [get])]
 impl NotesController {}
+
+#[controller(path = "/documented-notes")]
+struct DocumentedNotesController {
+    #[inject]
+    svc: Arc<NotesService>,
+}
+
+#[crud(
+    service = NotesService,
+    ops = [get],
+    api(get(summary = "Read a note"), create(summary = "Write a note"))
+)]
+impl DocumentedNotesController {}
+
+#[controller(path = "/empty")]
+struct EmptyController;
+
+#[operations]
+impl EmptyController {}
 
 fn main() {}

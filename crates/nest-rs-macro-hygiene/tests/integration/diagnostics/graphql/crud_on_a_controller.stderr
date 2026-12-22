@@ -1,38 +1,38 @@
 error[E0277]: `NotesController` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:47:6
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:61:6
    |
-47 | impl NotesController {}
+61 | impl NotesController {}
    |      ^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
    |
 help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `NotesController`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:41:1
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:55:1
    |
-41 | struct NotesController {
+55 | struct NotesController {
    | ^^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
 error[E0277]: `DocumentedNotesController` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:60:6
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:74:6
    |
-60 | impl DocumentedNotesController {}
+74 | impl DocumentedNotesController {}
    |      ^^^^^^^^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
    |
 help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `DocumentedNotesController`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:50:1
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:64:1
    |
-50 | struct DocumentedNotesController {
+64 | struct DocumentedNotesController {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
 
 error[E0277]: `EmptyController` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:66:6
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:80:6
    |
-66 | impl EmptyController {}
+80 | impl EmptyController {}
    |      ^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
    |
 help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `EmptyController`
-  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:63:1
+  --> tests/integration/diagnostics/graphql/crud_on_a_controller.rs:77:1
    |
-63 | struct EmptyController;
+77 | struct EmptyController;
    | ^^^^^^^^^^^^^^^^^^^^^^
    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`

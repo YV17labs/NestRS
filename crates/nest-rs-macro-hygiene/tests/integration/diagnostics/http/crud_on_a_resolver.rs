@@ -1,7 +1,7 @@
 //! HTTP's `#[crud]` and `#[routes]` generate routes, which a `#[resolver]` struct
 //! cannot mount: each refused at the impl block's type, naming GraphQL's `#[crud]`.
-
-use std::sync::Arc;
+//! It is the block's one error over a service offering no write, which the struct
+//! does not inject: both are asked of a controller alone.
 
 use nest_rs::core::injectable;
 use nest_rs::graphql::resolver;
@@ -36,12 +36,9 @@ impl CrudService for NotesService {
 }
 
 #[resolver]
-struct NotesResolver {
-    #[inject]
-    svc: Arc<NotesService>,
-}
+struct NotesResolver;
 
-#[crud(service = NotesService, ops = [get])]
+#[crud(service = NotesService)]
 impl NotesResolver {}
 
 #[resolver]

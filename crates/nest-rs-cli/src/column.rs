@@ -550,6 +550,7 @@ pub(crate) fn read_model(file: &syn::File) -> Option<ModelColumns> {
     let Fields::Named(fields) = &model.fields else {
         return None;
     };
+    // One under a `#[cfg_attr]` seeds the key in its build alone, so the default stays.
     let exposed = model.attrs.iter().any(|attr| {
         attr.path()
             .segments
@@ -992,6 +993,10 @@ mod tests {
             "#[expose(name = \"Widget\")] pub struct Model {{ {key} }}"
         ));
         assert!(!exposed.contains("uuidv7"), "{exposed}");
+        let (in_one_build, _) = builder_of(&format!(
+            "#[cfg_attr(feature = \"api\", expose(name = \"Widget\"))] pub struct Model {{ {key} }}"
+        ));
+        assert!(in_one_build.contains("uuidv7"), "{in_one_build}");
         let entity = crate::scaffold::Renderer::new(&crate::naming::Names::parse("widgets"))
             .with("columns", fields(&[Column::placeholder()]))
             .render(crate::templates::entity::ENTITY);

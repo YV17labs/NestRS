@@ -1480,6 +1480,47 @@ fn generate_graphql_tells_an_entity_with_no_expose_from_one_already_flagged() {
     assert!(step.contains("posts/entity.rs"), "{step}");
 }
 
+/// An entity one build alone makes a GraphQL object is the developer's choice: the
+/// file is left as written, and the run names the two lines taking its condition.
+#[test]
+fn generate_graphql_over_an_entity_one_build_alone_flags_names_what_takes_its_condition() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+    run_ok(dir.path(), &["g", "resource", "posts", "-p", path]);
+    let port = dir.path().join("crates/features/src/posts");
+    let entity = port.join("entity.rs");
+    let generated = fs::read_to_string(&entity).unwrap();
+    let in_part = generated.replace(
+        "#[expose(name = \"Post\", soft_delete, timestamps)]",
+        r#"#[cfg_attr(
+    not(feature = "graphql"),
+    expose(name = "Post", soft_delete, timestamps)
+)]
+#[cfg_attr(
+    feature = "graphql",
+    expose(name = "Post", service = crate::posts::PostsService, graphql, soft_delete, timestamps)
+)]"#,
+    );
+    assert_ne!(in_part, generated);
+    fs::write(&entity, &in_part).unwrap();
+
+    let printed = run_ok(dir.path(), &["g", "graphql", "posts", "-p", path]);
+
+    assert_eq!(fs::read_to_string(&entity).unwrap(), in_part);
+    assert!(!printed.contains("#[expose(graphql)]"), "{printed}");
+    let step = printed
+        .lines()
+        .find(|line| line.contains("posts/entity.rs names `graphql` only under a condition"))
+        .unwrap_or_else(|| panic!("the run names the condition: {printed}"));
+    assert!(step.contains("crates/features/src/posts/mod.rs"), "{step}");
+    let index = fs::read_to_string(port.join("mod.rs")).unwrap();
+    for line in ["pub mod graphql;", "pub use graphql::PostsGraphqlModule;"] {
+        assert!(step.contains(&format!("`{line}`")), "{step}");
+        assert!(index.lines().any(|written| written == line), "{index}");
+    }
+}
+
 /// A port file that does not parse says nothing of what the port holds, so no
 /// adapter is written over a guess: the run names the file and its line, and leaves
 /// the tree as it found it — at any depth the port's module tree declares it.

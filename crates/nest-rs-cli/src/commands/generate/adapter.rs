@@ -30,7 +30,7 @@ use crate::error::{CliError, CliResult, read_if_exists};
 use crate::naming::{Names, Transport, command_file};
 use crate::scaffold::{
     Renderer, Scaffold, Transform, declares_expose, ensure_expose_graphql, ensure_lines,
-    ensure_module_imports, rel,
+    ensure_module_imports, exposes_graphql_in_part, rel,
 };
 use crate::templates::adapter;
 
@@ -161,10 +161,10 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     if let Some(authz) = authz {
         deps.extend(authz.deps);
     }
-    let mut unflagged = None;
+    let mut entity_step = None;
     if is_graphql && let Some(crud) = &port.crud {
         deps.extend(graphql_port_deps());
-        unflagged = flag_entity(&mut s, &names, crud, &ws.root)?;
+        entity_step = flag_entity(&mut s, &names, crud, &ws.root)?;
     }
     if scaffolded_auth {
         deps.extend(auth_deps());
@@ -246,7 +246,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
         },
         authz,
         grant,
-        unflagged.as_deref(),
+        entity_step.as_deref(),
     );
     if outbox {
         println!(
@@ -263,29 +263,45 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
 }
 
 /// Queue `#[expose(graphql)]`, which makes the entity `crud` names a GraphQL object,
-/// and beside it the entity's service; when it cannot take them, what the next step
-/// says of why: an `edit` on a missing path would fail the whole transaction, and one
-/// finding no attribute writes nothing.
+/// and beside it the entity's service. Answers the next step it leaves, if any: for an
+/// entity it cannot flag, since an `edit` on a missing path would fail the whole
+/// transaction and one finding no attribute writes nothing, and for one a build keeps
+/// out of the schema, where the adapter this run writes does not compile.
 fn flag_entity(
     s: &mut Scaffold,
     names: &Names,
     crud: &CrudPort,
     base: &Path,
 ) -> CliResult<Option<String>> {
+    let by_hand = |why: String| {
+        Some(format!(
+            "{why}: add `#[expose(graphql)]` to the entity, which the `#[crud]` resolver needs."
+        ))
+    };
     let source = match &crud.entity {
         Some(entity) => read_if_exists(entity)?,
         None => None,
     };
     let (Some(entity), Some(source)) = (&crud.entity, source) else {
-        return Ok(Some(format!(
+        return Ok(by_hand(format!(
             "{} names an entity this run could not follow to its file",
             rel(&crud.file, base)
         )));
     };
     if !declares_expose(&source) {
-        return Ok(Some(format!(
+        return Ok(by_hand(format!(
             "{} holds no `#[expose(...)]` for this run to flag",
             rel(entity, base)
+        )));
+    }
+    if exposes_graphql_in_part(&source) {
+        return Ok(Some(format!(
+            "{} names `graphql` only under a condition: put that condition, as a `#[cfg]`, on \
+             `pub mod graphql;` and `pub use graphql::{};` in crates/features/src/{}/mod.rs, or \
+             the features crate does not compile without it.",
+            rel(entity, base),
+            names.module_for(Transport::Graphql),
+            names.snake,
         )));
     }
     s.edit(
@@ -398,7 +414,7 @@ fn print_next_steps(
     placed: Placed<'_>,
     authz: Option<&'static auth::AuthzAdapter>,
     grant: Option<Grant>,
-    unflagged: Option<&str>,
+    entity_step: Option<&str>,
 ) {
     println!();
     println!("Next steps:");
@@ -427,11 +443,8 @@ fn print_next_steps(
         ),
         None => {}
     }
-    if let Some(why) = unflagged {
-        println!(
-            "  {why}: add `#[expose(graphql)]` to the entity, which the `#[crud]` resolver \
-             needs."
-        );
+    if let Some(step) = entity_step {
+        println!("  {step}");
     }
     if let Some(authz) = authz {
         println!();

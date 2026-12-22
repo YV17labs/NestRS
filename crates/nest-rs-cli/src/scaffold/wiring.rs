@@ -110,7 +110,7 @@ fn insert_module_import(lines: &mut Vec<String>, use_line: &str, ident: &str) ->
     changed
 }
 
-/// An entity's **struct-level** `#[expose(...)]`, a field's sitting inside the
+/// An `#[expose(...)]` written over an entity's struct, a field's sitting inside the
 /// struct's braces. Read as tokens, where a comment, a string and a path are never
 /// taken for a key.
 struct ExposeAttribute {
@@ -122,14 +122,28 @@ struct ExposeAttribute {
 }
 
 impl ExposeAttribute {
-    fn read(content: &str) -> Option<Self> {
-        let tokens: Vec<TokenTree> = content.parse::<TokenStream>().ok()?.into_iter().collect();
-        let list = tokens.windows(2).find_map(|pair| match pair {
-            [TokenTree::Punct(pound), TokenTree::Group(attribute)] if pound.as_char() == '#' => {
-                expose_list(attribute)
-            }
-            _ => None,
-        })?;
+    /// Each one `content` writes: one, or one per build, each under a condition.
+    fn read(content: &str) -> Vec<Self> {
+        let Ok(tokens) = content.parse::<TokenStream>() else {
+            return Vec::new();
+        };
+        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+        tokens
+            .windows(2)
+            .flat_map(|pair| match pair {
+                [TokenTree::Punct(pound), TokenTree::Group(attribute)]
+                    if pound.as_char() == '#' =>
+                {
+                    expose_lists(attribute.stream())
+                }
+                _ => Vec::new(),
+            })
+            .map(|list| Self::of(&list))
+            .collect()
+    }
+
+    /// The one whose parentheses are `list`.
+    fn of(list: &Group) -> Self {
         let inner = list.span_open().byte_range().end..list.span_close().byte_range().start;
         let mut pieces = Vec::new();
         let mut from = inner.start;
@@ -154,7 +168,7 @@ impl ExposeAttribute {
             key.get_or_insert_with(|| token.to_string());
         }
         pieces.push((key, from..inner.end));
-        Some(Self { inner, pieces })
+        Self { inner, pieces }
     }
 
     /// Where the argument `key` stands among them, when it is written.
@@ -163,44 +177,17 @@ impl ExposeAttribute {
             .iter()
             .position(|(named, _)| named.as_deref() == Some(key))
     }
-}
 
-/// The argument list of `attribute`, an attribute's brackets, when it is an
-/// `expose(...)`.
-fn expose_list(attribute: &Group) -> Option<Group> {
-    let mut inside = attribute.stream().into_iter();
-    match (inside.next()?, inside.next()?) {
-        (TokenTree::Ident(name), TokenTree::Group(list))
-            if name == "expose" && list.delimiter() == Delimiter::Parenthesis =>
-        {
-            Some(list)
-        }
-        _ => None,
-    }
-}
-
-/// Whether `content` holds the attribute [`ensure_expose_graphql`] flags, which a
-/// transform leaving a file unchanged would not tell from its being flagged already.
-pub(crate) fn declares_expose(content: &str) -> bool {
-    ExposeAttribute::read(content).is_some()
-}
-
-/// Turn on `#[expose(graphql)]` for an entity that does not carry it, so a
-/// resolver can name it as its output type, and name `service` beside it, the path
-/// its dataloaders are emitted on, where the attribute names none.
-pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
-    Box::new(move |content: &str| {
-        let attribute = ExposeAttribute::read(content)?;
-        if attribute.position("graphql").is_some() {
-            return None;
-        }
-        let names_service = attribute.position("service").is_some();
+    /// What stands between its parentheses in `content`, once it names `graphql` and,
+    /// where it names none, the `service` its dataloaders are emitted on.
+    fn flagged(&self, content: &str, service: &str) -> String {
+        let names_service = self.position("service").is_some();
         let mut added = vec!["graphql".to_string()];
         if !names_service {
             added.insert(0, format!("service = {service}"));
         }
-        let written = &content[attribute.inner.clone()];
-        let flagged = match written.split_once('\n') {
+        let written = &content[self.inner.clone()];
+        match written.split_once('\n') {
             // rustfmt leaves this attribute as written and refuses a trailing
             // space, so each argument takes a line of its own.
             Some((opening, lines)) if opening.trim().is_empty() => {
@@ -212,7 +199,11 @@ pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
                 format!("{opening}\n{opened}{lines}")
             }
             None if !names_service => {
-                let mut lines: Vec<String> = attribute
+                // Inside a `#[cfg_attr]` it may open on an indented line of its own.
+                let before = &content[..self.inner.start];
+                let line = before.rsplit('\n').next().unwrap_or(before);
+                let margin = &line[..line.len() - line.trim_start().len()];
+                let mut lines: Vec<String> = self
                     .pieces
                     .iter()
                     .map(|(key, text)| {
@@ -220,7 +211,7 @@ pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
                         format!("{}{comma}", content[text.clone()].trim())
                     })
                     .collect();
-                let after_name = attribute.position("name").map_or(0, |name| name + 1);
+                let after_name = self.position("name").map_or(0, |name| name + 1);
                 lines.splice(
                     after_name..after_name,
                     added.iter().map(|a| format!("{a},")),
@@ -228,15 +219,76 @@ pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
                 let opened: String = lines
                     .iter()
                     .filter(|line| !line.is_empty())
-                    .map(|line| format!("    {line}\n"))
+                    .map(|line| format!("{margin}    {line}\n"))
                     .collect();
-                format!("\n{opened}")
+                format!("\n{opened}{margin}")
             }
             _ => format!("{}, {written}", added.join(", ")),
-        };
-        let Range { start, end } = attribute.inner;
-        Some(format!("{}{flagged}{}", &content[..start], &content[end..]))
+        }
+    }
+}
+
+/// The argument list of every `expose(...)` in `attribute`, what stands inside an
+/// attribute's brackets: its own, by any path, or those of a `cfg_attr`'s entries, at
+/// any depth.
+fn expose_lists(attribute: TokenStream) -> Vec<Group> {
+    let tokens: Vec<TokenTree> = attribute.into_iter().collect();
+    match tokens.as_slice() {
+        [.., TokenTree::Ident(name), TokenTree::Group(list)]
+            if name == "expose" && list.delimiter() == Delimiter::Parenthesis =>
+        {
+            vec![list.clone()]
+        }
+        [TokenTree::Ident(name), TokenTree::Group(entries)] if name == "cfg_attr" => {
+            let entries: Vec<TokenTree> = entries.stream().into_iter().collect();
+            entries
+                .split(|token| matches!(token, TokenTree::Punct(p) if p.as_char() == ','))
+                .flat_map(|entry| expose_lists(entry.iter().cloned().collect()))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `content` holds the attribute [`ensure_expose_graphql`] flags, which a
+/// transform leaving a file unchanged would not tell from its being flagged already.
+pub(crate) fn declares_expose(content: &str) -> bool {
+    !ExposeAttribute::read(content).is_empty()
+}
+
+/// Turn on `#[expose(graphql)]` for an entity, so a resolver can name it as its output
+/// type, and name `service` beside it, the path its dataloaders are emitted on, where
+/// the attribute names none. An entity writing one attribute per build is flagged in
+/// each, unless one carries the flag already: which build has a GraphQL object is then
+/// the developer's line ([`exposes_graphql_in_part`]).
+pub(crate) fn ensure_expose_graphql(service: String) -> Transform {
+    Box::new(move |content: &str| {
+        let attributes = ExposeAttribute::read(content);
+        if attributes.iter().any(|a| a.position("graphql").is_some()) {
+            return None;
+        }
+        let mut flagged = String::with_capacity(content.len());
+        let mut from = 0;
+        for attribute in &attributes {
+            let Range { start, end } = attribute.inner;
+            flagged.push_str(&content[from..start]);
+            flagged.push_str(&attribute.flagged(content, &service));
+            from = end;
+        }
+        flagged.push_str(&content[from..]);
+        (!attributes.is_empty()).then_some(flagged)
     })
+}
+
+/// Whether one `#[expose(...)]` of `content` names `graphql` and another does not: the
+/// entity is a GraphQL object in one build and none in the other.
+pub(crate) fn exposes_graphql_in_part(content: &str) -> bool {
+    let attributes = ExposeAttribute::read(content);
+    let flagged = attributes
+        .iter()
+        .filter(|attribute| attribute.position("graphql").is_some())
+        .count();
+    flagged > 0 && flagged < attributes.len()
 }
 
 /// Two grouping buckets: module declarations (`mod`/`pub mod`) sit together,
@@ -504,6 +556,50 @@ mod tests {
         ] {
             assert_eq!(over_posts()(src).as_deref(), Some(flagged), "{src}");
         }
+    }
+
+    #[test]
+    fn ensure_expose_graphql_flags_the_header_of_every_build() {
+        for (src, flagged) in [
+            (
+                "#[cfg_attr(\n    feature = \"archive\",\n    expose(name = \"Post\", soft_delete)\n)]\n#[cfg_attr(not(feature = \"archive\"), expose(name = \"Post\"))]\npub struct Model;\n",
+                "#[cfg_attr(\n    feature = \"archive\",\n    expose(\n        name = \"Post\",\n        service = crate::posts::PostsService,\n        graphql,\n        soft_delete,\n    )\n)]\n#[cfg_attr(not(feature = \"archive\"), expose(\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n))]\npub struct Model;\n",
+            ),
+            (
+                "#[cfg_attr(unix, cfg_attr(feature = \"archive\", derive(Debug), expose(\n    name = \"Post\",\n)))]\npub struct Model;\n",
+                "#[cfg_attr(unix, cfg_attr(feature = \"archive\", derive(Debug), expose(\n    service = crate::posts::PostsService,\n    graphql,\n    name = \"Post\",\n)))]\npub struct Model;\n",
+            ),
+            (
+                "#[nest_rs::seaorm::expose(name = \"Post\", service = PostsService)]\npub struct Model;\n",
+                "#[nest_rs::seaorm::expose(graphql, name = \"Post\", service = PostsService)]\npub struct Model;\n",
+            ),
+            (
+                "#[cfg_attr(unix, expose(name = \"Post\", service = PostsService))]\n#[cfg_attr(not(unix), expose(name = \"Post\"))]\npub struct Model;\n",
+                "#[cfg_attr(unix, expose(graphql, name = \"Post\", service = PostsService))]\n#[cfg_attr(not(unix), expose(\n    name = \"Post\",\n    service = crate::posts::PostsService,\n    graphql,\n))]\npub struct Model;\n",
+            ),
+        ] {
+            assert_eq!(over_posts()(src).as_deref(), Some(flagged), "{src}");
+            assert!(over_posts()(flagged).is_none(), "idempotent: {flagged}");
+        }
+    }
+
+    #[test]
+    fn ensure_expose_graphql_leaves_every_header_once_one_build_has_the_flag() {
+        let in_part = "#[cfg_attr(not(feature = \"graphql\"), expose(name = \"Post\"))]\n#[cfg_attr(feature = \"graphql\", expose(name = \"Post\", graphql))]\npub struct Model;\n";
+        assert!(over_posts()(in_part).is_none(), "{in_part}");
+        assert!(declares_expose(in_part), "{in_part}");
+        assert!(exposes_graphql_in_part(in_part), "{in_part}");
+        for whole in [
+            "#[expose(name = \"Post\", graphql)]\npub struct Model;\n",
+            "#[expose(name = \"Post\")]\npub struct Model;\n",
+            "#[cfg_attr(unix, expose(name = \"Post\", graphql))]\n#[cfg_attr(not(unix), expose(graphql))]\npub struct Model;\n",
+            "pub struct Model;\n",
+        ] {
+            assert!(!exposes_graphql_in_part(whole), "{whole}");
+        }
+        assert!(!declares_expose(
+            "#[cfg_attr(feature = \"graphql\", derive(Debug))]\npub struct Model;\n"
+        ));
     }
 
     #[test]

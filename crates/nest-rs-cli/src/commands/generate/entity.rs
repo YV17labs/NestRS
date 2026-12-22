@@ -4,16 +4,16 @@
 //!
 //! The positional is the feature; the optional `/<name>` tail names the entity
 //! when the feature's singular is not it (`g entity posts/comment` ⇒ `Comment`).
-//! No entity yet ⇒ the lone `entity.rs`; an `entities/` folder ⇒ one more file in
-//! it, declared by its index, `entities/mod.rs` or `entities.rs`. What else the port
-//! holds is read off its module tree ([`Port`]), as an adapter reads it. A lone
-//! `entity.rs` becoming the first of several moves into `entities/`
-//! in the same transaction ([`Promotion`]), its paths rewritten — or the run is
-//! refused naming the reference it cannot rewrite with certainty. A port whose
-//! `#[subject]`, written by `g graphql|mcp`, holds the entity's name has it
-//! retired in the same transaction, every operation gated on it re-gated on
-//! the entity — or the run is refused naming the file edited beyond what the
-//! generator wrote.
+//! No entity yet ⇒ the lone `entity.rs`; an `entities` module its `mod.rs` declares ⇒
+//! one more file in its folder, declared by its index, `entities/mod.rs` or
+//! `entities.rs`. The layout and what else the port holds are read off its module tree
+//! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
+//! `entity.rs` becoming the first of several moves into `entities/` in the same
+//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming the
+//! reference it cannot rewrite with certainty. A port whose `#[subject]`, written by
+//! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
+//! operation gated on it re-gated on the entity — or the run is refused naming the file
+//! edited beyond what the generator wrote.
 
 use std::path::{Path, PathBuf};
 
@@ -45,11 +45,12 @@ pub(crate) struct EntityOptions {
 enum Placement {
     /// `<feature>/entity.rs`: the feature owns no entity yet.
     Lone,
-    /// `<feature>/entities/<stem>.rs`: the feature already owns several.
+    /// `<feature>/entities/<stem>.rs`: the port declares `entities`.
     Folder,
     /// `<feature>/entities/<stem>.rs`, the lone `entity.rs` moved beside it as
-    /// `entities/<moved>.rs`: the feature owned one.
-    Promote { moved: String },
+    /// `entities/<moved>.rs`: the feature owned one, `re_exported` where the port's
+    /// `mod.rs` re-exports it.
+    Promote { moved: String, re_exported: bool },
 }
 
 /// The two names a target carries: the feature it joins, and the entity itself.
@@ -119,8 +120,8 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
 
     let root = ws.feature_root(&target.feature.snake);
     let port = Port::read(&root, &target.feature)?;
-    let placement = placement(&root, &target.feature)?;
-    if let Placement::Promote { moved } = &placement
+    let placement = placement(&port, &root, &target.feature)?;
+    if let Placement::Promote { moved, .. } = &placement
         && *moved == target.stem()
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
@@ -147,16 +148,15 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
             port_lines.push("pub use entity::*;".to_owned());
             root.join("entity.rs")
         }
-        Placement::Promote { moved } => {
+        Placement::Promote { moved, .. } => {
             let index = format!("pub mod {moved};\npub mod {stem};\n");
             s.create(root.join("entities/mod.rs"), index);
             root.join(format!("entities/{stem}.rs"))
         }
         Placement::Folder => {
-            let index = root.join("entities/mod.rs");
-            match standing(&index) {
+            match port.index("entities") {
                 Some(index) => s.edit(index, ensure_decl(&format!("pub mod {stem};"))),
-                None => s.create(index, r.render(entity::ENTITIES_MOD)),
+                None => s.create(root.join("entities/mod.rs"), r.render(entity::ENTITIES_MOD)),
             };
             port_lines.push("mod entities;".to_owned());
             // The module, not a glob: two entities re-exported flat would collide on
@@ -168,7 +168,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     s.create(file, r.render(entity::ENTITY));
     match &placement {
         // The move folds the re-export into its own edit of `mod.rs`.
-        Placement::Promote { moved } => Promotion::new(&root, &target.feature.snake, moved)
+        Placement::Promote { moved, .. } => Promotion::new(&root, &target.feature.snake, moved)
             .queue(&mut s, vec![format!("pub use entities::{stem};")])?,
         Placement::Lone | Placement::Folder => match &retirement {
             Some(retirement) => retirement.queue(&mut s, &root, mod_rs, port_lines),
@@ -305,19 +305,20 @@ fn as_generated(file: &Path, written: &str) -> CliResult<bool> {
     Ok(on_disk == written || rustfmt_source(written).is_some_and(|formatted| on_disk == formatted))
 }
 
-/// Which of the two legal layouts this feature is in, and whether its lone
-/// entity moves to make room for a second.
-fn placement(root: &Path, feature: &Names) -> CliResult<Placement> {
+/// Which layout the port's `mod.rs` declares, and whether its lone entity moves to make
+/// room for a second. An index no `mod` declares is written as the run's own, which the
+/// scaffold refuses by the file that stands.
+fn placement(port: &Port, root: &Path, feature: &Names) -> CliResult<Placement> {
     let lone = root.join("entity.rs");
-    if lone.is_file() {
+    if port.index("entity") == Some(lone.as_path()) {
         return Ok(Placement::Promote {
             // The existing entity's new file name, read from its own `table_name`: the
             // feature's singular is wrong once someone renamed it.
             moved: existing_stem(&lone)?.unwrap_or_else(|| feature.table()),
+            re_exported: port.names_entity,
         });
     }
-    let folder = root.join("entities");
-    if folder.is_dir() || standing(&folder.join("mod.rs")).is_some() {
+    if port.declares("entities") || standing(&root.join("entities/mod.rs")).is_some() {
         return Ok(Placement::Folder);
     }
     Ok(Placement::Lone)
@@ -376,10 +377,14 @@ fn print_next_steps(
         );
         println!();
     }
-    if let Placement::Promote { moved } = placement {
+    if let Placement::Promote { moved, re_exported } = placement {
+        let named = if *re_exported {
+            format!(": `crate::{feature}::Entity` still names it")
+        } else {
+            String::new()
+        };
         println!(
-            "`{feature}`'s first entity moved to `entities/{moved}.rs`, its paths rewritten: \
-             `crate::{feature}::Entity` still names it."
+            "`{feature}`'s first entity moved to `entities/{moved}.rs`, its paths rewritten{named}."
         );
         println!();
     }

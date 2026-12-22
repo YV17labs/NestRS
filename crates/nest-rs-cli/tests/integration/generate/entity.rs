@@ -278,6 +278,106 @@ fn generate_entity_joins_an_entities_rs_index() {
     assert!(!feature.join("entity.rs").exists());
 }
 
+/// A file no `mod` declares is one no build reads: neither moved, joined nor written over.
+#[test]
+fn generate_entity_refuses_an_entity_or_an_index_no_mod_declares() {
+    let stale = "#[sea_orm(table_name = \"stale\")]\npub struct Model;\n";
+    for (module, file, source) in [
+        ("entity", "entity.rs", stale),
+        ("entities", "entities/mod.rs", "pub mod post;\n"),
+        ("entities", "entities.rs", "pub mod post;\n"),
+    ] {
+        for target in ["posts", "posts/comments"] {
+            let dir = tempfile::tempdir().unwrap();
+            write_fake_workspace(dir.path());
+            run_ok(dir.path(), &["g", "feature", "posts"]);
+            let written = dir.path().join("crates/features/src/posts").join(file);
+            fs::create_dir_all(written.parent().unwrap()).unwrap();
+            fs::write(written, source).unwrap();
+            let before = files_under(dir.path());
+
+            let refused = run_err(dir.path(), &["g", "entity", target]);
+
+            assert!(
+                refused.contains(&format!("module `{module}` already exists at"))
+                    && refused.contains(&format!("posts/{file}")),
+                "{target} over {file}: {refused}"
+            );
+            assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        }
+    }
+}
+
+#[test]
+fn generate_entity_refuses_an_entities_module_it_cannot_join() {
+    for (lines, files, form) in [
+        ("mod entities {\n    pub mod post;\n}\n", &[][..], "inline"),
+        (
+            "#[path = \"rows/mod.rs\"]\nmod entities;\n",
+            &[("rows/mod.rs", "pub mod post;\n"), ("rows/post.rs", "")][..],
+            "under a `#[path]`",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        let feature = dir.path().join("crates/features/src/posts");
+        for (file, source) in files {
+            let file = feature.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, source).unwrap();
+        }
+        declare(&feature, lines);
+        let index = fs::read_to_string(feature.join("mod.rs")).unwrap();
+        let at = index
+            .lines()
+            .position(|line| line.starts_with("mod entities"))
+            .unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments"]);
+
+        for said in [
+            "posts/mod.rs".to_owned(),
+            format!("line {}", at + 1),
+            format!("`entities` is declared here {form}"),
+        ] {
+            assert!(refused.contains(&said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// `crate::<feature>::Entity` names the moved entity through the port's re-export alone.
+#[test]
+fn generate_entity_says_the_flat_name_only_where_it_names_the_entity() {
+    let moved = "`posts`'s first entity moved to `entities/post.rs`, its paths rewritten";
+    for (re_exported, said) in [
+        (
+            true,
+            format!("{moved}: `crate::posts::Entity` still names it.\n"),
+        ),
+        (false, format!("{moved}.\n")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        run_ok(dir.path(), &["g", "entity", "posts"]);
+        if !re_exported {
+            let index = dir.path().join("crates/features/src/posts/mod.rs");
+            let written = fs::read_to_string(&index).unwrap();
+            let without = written.replace("pub use entity::*;\n", "");
+            assert_ne!(without, written);
+            fs::write(index, without).unwrap();
+        }
+
+        let printed = run_ok(dir.path(), &["g", "entity", "posts/comments"]);
+
+        assert!(printed.contains(&said), "{printed}");
+        assert_eq!(printed.contains("still names it"), re_exported, "{printed}");
+    }
+}
+
 /// `lines` below what `feature`'s `mod.rs` holds.
 fn declare(feature: &std::path::Path, lines: &str) {
     let index = feature.join("mod.rs");

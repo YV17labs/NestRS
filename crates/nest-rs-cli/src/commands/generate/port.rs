@@ -36,6 +36,8 @@ pub(super) struct Port {
     /// Whether an operation gates on the port's own `Entity`, rather than on a
     /// `#[subject]` written beside its service.
     pub(super) has_entity: bool,
+    /// Whether the port's `mod.rs` re-exports its entity, so `crate::<port>::Entity` names it.
+    pub(super) names_entity: bool,
     /// The port's module, as `crate::<name>` spells it.
     name: String,
     /// Every module its tree declares, the port's own first.
@@ -81,6 +83,7 @@ impl Port {
         Ok(Self {
             crud,
             has_entity,
+            names_entity: flat.is_some(),
             name: names.snake.clone(),
             modules,
         })
@@ -150,6 +153,13 @@ impl Port {
         let declares = |item: &Item| matches!(item, Item::Mod(child) if child.ident == name && in_its_own_file(child));
         let declared = self.modules.first()?.items.iter().any(declares);
         declared.then(|| self.child(name))?
+    }
+
+    /// Whether the port's `mod.rs` declares a module `name`, in whatever form.
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.modules
+            .first()
+            .is_some_and(|index| index.declares(name))
     }
 
     /// Whether the port's `mod.rs` names `name` from the module `subject`, where a run

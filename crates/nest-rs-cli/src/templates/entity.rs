@@ -30,7 +30,7 @@ pub struct Model {
 }
 "#;
 
-/// The index of a module that owns several entities, written only when the
-/// folder exists without one.
+/// The index of a module that owns several entities, written only where the port declares
+/// it and its file is gone.
 pub(crate) const ENTITIES_MOD: &str = r#"pub mod {{stem}};
 "#;

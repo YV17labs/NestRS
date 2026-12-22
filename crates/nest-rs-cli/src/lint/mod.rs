@@ -1,12 +1,14 @@
-//! The one naming rule of `architecture.md` that a path cannot derive.
+//! `architecture.md`'s naming law, held where a path and a source show it: a
+//! type's last word is its file, its edge is said where several edges may hold
+//! it, and its first word is its module.
 //!
-//! Every other rule is derivable from a path; the pairing between a vocabulary
-//! file's stem and the types it declares is not. It is refused in one shape: a
-//! stem that reaches **nothing** the file declares — a file named for a slot
-//! rather than a subject.
+//! What no role names is held in one shape: a stem that reaches **nothing** the
+//! file declares, a file named for a slot rather than a subject.
 
+mod evidence;
 mod finding;
+mod role;
 mod scan;
 
-pub use finding::Finding;
+pub use finding::{Breach, Fact, Finding, Home, Second};
 pub use scan::{Scan, scan};

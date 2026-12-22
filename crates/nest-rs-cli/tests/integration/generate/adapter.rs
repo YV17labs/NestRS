@@ -727,25 +727,26 @@ fn the_subject_of_a_port_named_by_its_own_singular_never_repeats_its_folder() {
 /// Every file an adapter generator writes at a port passes the `nestrs lint`
 /// the scaffold's `lint` and `ci` recipes run, whatever the port's plural:
 /// `cities` names its types `City`, which only the singular of its folder
-/// reaches.
+/// reaches, and `audit_queue` ends in an edge's word that names no edge there.
 #[test]
-fn every_adapter_over_a_port_whose_plural_hides_its_singular_passes_the_lint() {
+fn every_adapter_passes_the_lint_whatever_the_port_s_name() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
 
-    run_ok(dir.path(), &["g", "feature", "cities", "-p", path]);
-    for transport in [
-        "http", "graphql", "ws", "queue", "schedule", "mcp", "events",
-    ] {
-        run_ok(dir.path(), &["g", transport, "cities", "-p", path]);
+    for port in ["cities", "audit_queue"] {
+        run_ok(dir.path(), &["g", "feature", port, "-p", path]);
+        for transport in [
+            "http", "graphql", "ws", "queue", "schedule", "mcp", "events",
+        ] {
+            run_ok(dir.path(), &["g", transport, port, "-p", path]);
+        }
+        assert!(
+            dir.path()
+                .join(format!("crates/features/src/{port}/subject.rs"))
+                .is_file()
+        );
     }
-
-    assert!(
-        dir.path()
-            .join("crates/features/src/cities/subject.rs")
-            .is_file()
-    );
     let linted = run_ok(dir.path(), &["lint", "-p", path]);
     assert!(linted.contains("named for what it declares"), "{linted}");
 }

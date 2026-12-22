@@ -1,27 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use syn::Item;
-
-use super::Finding;
+use super::evidence::Source;
+use super::role::{Place, Role, judge};
+use super::{Breach, Finding};
 use crate::naming::{Names, reserved_category, to_kebab};
-
-/// Stems that are not vocabulary, so are not this rule's business.
-/// The role words and pluralized role folders are not listed: they are derived
-/// from `architecture.md`'s *Reserved vocabulary* through [`reserved_category`].
-/// What is left is Rust's own file names and the recognised custom-provider
-/// words, which take their own pairing (`<Subject>Registry`).
-const NOT_VOCABULARY: &[&str] = &[
-    "lib",
-    "main",
-    "build",
-    "registry",
-    "client",
-    "store",
-    "factory",
-    "source",
-    "bridge",
-    "inventory",
-];
 
 /// Directories a scan never descends into: sea-orm fixes migration filenames to
 /// `m<date>_<name>`.
@@ -32,21 +14,23 @@ const SKIPPED: &[&str] = &["target", ".git", "node_modules", "migrations"];
 /// `checked` tells an empty finding list apart from a walk that read nothing.
 #[derive(Debug, Default)]
 pub struct Scan {
-    /// Files that carried a declared type and were subject to the pairing.
+    /// Files read that declare a type, an alias included.
     pub checked: usize,
-    /// Every file whose stem reached nothing it declares.
+    /// Every type whose name and file do not lead to each other, and every file
+    /// that declares no type of its role, or nothing its stem reaches: by path,
+    /// then in source order.
     pub findings: Vec<Finding>,
     /// Every file or directory the walk could not read, with the system's
     /// answer: a file left unread is a file left unjudged.
     pub unreadable: Vec<(PathBuf, std::io::Error)>,
-    /// Every file the rule would judge that Rust's parser refuses, relative to
+    /// Every file the rules would judge that Rust's parser refuses, relative to
     /// the root the scan was given, with where it stopped: a file left unparsed
     /// is a file left unjudged.
     pub unparsable: Vec<(PathBuf, syn::Error)>,
 }
 
-/// Walk every `src/` file under `root` and pair each stem against what its file
-/// declares.
+/// Walk every `src/` file under `root` and read each type's name against the
+/// file it stands in.
 pub fn scan(root: &Path) -> Scan {
     let mut out = Scan::default();
     walk(root, root, false, &mut out);
@@ -90,21 +74,9 @@ fn walk(dir: &Path, root: &Path, in_src: bool, out: &mut Scan) {
 }
 
 fn inspect(path: &Path, root: &Path, out: &mut Scan) {
-    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+    let Some(place) = Place::of(path).filter(|place| !place.is_unread()) else {
         return;
     };
-    if NOT_VOCABULARY.contains(&stem) || reserved_category(stem) == Some("roles") {
-        return;
-    }
-    let folder = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    if reserved_category(folder) == Some("plurals") {
-        return;
-    }
-
     let source = match std::fs::read_to_string(path) {
         Ok(source) => source,
         Err(e) => {
@@ -112,31 +84,49 @@ fn inspect(path: &Path, root: &Path, out: &mut Scan) {
             return;
         }
     };
+    let relative = path.trim_prefix(root);
     // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
     // template string.
-    let file = match syn::parse_file(&source) {
-        Ok(file) => file,
+    let source = match syn::parse_file(&source) {
+        Ok(file) => Source::read(&file),
         Err(refused) => {
-            let relative = path.trim_prefix(root).to_path_buf();
-            out.unparsable.push((relative, refused));
+            out.unparsable.push((relative.to_path_buf(), refused));
             return;
         }
     };
-
-    let declared: Vec<String> = file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Struct(s) => Some(s.ident.to_string()),
-            Item::Enum(e) => Some(e.ident.to_string()),
-            Item::Trait(t) => Some(t.ident.to_string()),
-            _ => None,
-        })
-        .collect();
-    if declared.is_empty() {
+    if source.types.is_empty() {
         return;
     }
     out.checked += 1;
+
+    let mut breaches = judge(&place, &source.types, source.exports_fn);
+    if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
+        breaches.push(Breach::Slot {
+            declared: source.vocabulary,
+        });
+    }
+    out.findings
+        .extend(breaches.into_iter().map(|breach| Finding {
+            path: relative.to_path_buf(),
+            breach,
+        }));
+}
+
+/// Whether a vocabulary file's stem reaches nothing the file declares. A role's
+/// file and a plural folder's are [`judge`]'s.
+fn is_a_slot(path: &Path, stem: &str, source: &Source) -> bool {
+    let folder = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if Role::of_stem(stem).is_some()
+        || reserved_category(stem) == Some("roles")
+        || reserved_category(folder) == Some("plurals")
+        || source.vocabulary.is_empty()
+    {
+        return false;
+    }
 
     // A folder also reaches its singular, read by the singularizer a generator
     // names a port's types with: `cities/subject.rs` holds `City`.
@@ -146,29 +136,14 @@ fn inspect(path: &Path, root: &Path, out: &mut Scan) {
         subject.extend(folder.split('_'));
         subject.extend(singular.split('_'));
     }
-    let paired = declared.iter().any(|ty| {
+    let paired = source.vocabulary.iter().any(|ty| {
         words_of(ty)
             .iter()
             .any(|word| subject.iter().any(|stem_word| reach(stem_word, word)))
     });
-    if paired {
-        return;
-    }
-
-    // The stem names what a caller *calls*, and the types beside it are that
+    // Where the stem names what a caller *calls*, the types beside it are that
     // procedure's vocabulary rather than the file's subject.
-    if file
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Fn(f) if !matches!(f.vis, syn::Visibility::Inherited)))
-    {
-        return;
-    }
-
-    out.findings.push(Finding {
-        path: path.trim_prefix(root).to_path_buf(),
-        declared,
-    });
+    !paired && !source.exports_fn
 }
 
 /// `RedisQueueProducer` → `["redis", "queue", "producer"]`, through the same
@@ -205,6 +180,9 @@ fn abbreviates(short: &str, long: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use super::super::Home;
     use super::*;
 
     #[test]
@@ -267,11 +245,18 @@ mod tests {
     }
 
     #[test]
-    fn a_file_a_table_already_names_is_not_this_rules_business() {
+    fn a_role_file_holding_no_type_of_its_role_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let scan = scan_one(dir.path(), "registry.rs", "pub struct GuardSpec;");
-        assert_eq!(scan.checked, 0);
-        assert!(scan.findings.is_empty());
+        assert_eq!(scan.checked, 1);
+        let [finding] = scan.findings.as_slice() else {
+            panic!("one file refused: {:?}", scan.findings);
+        };
+        let said = finding.to_string();
+        assert!(
+            said.contains("`registry.rs` declares `GuardSpec`, and no type ending in `Registry`"),
+            "{said}"
+        );
     }
 
     fn scan_at(dir: &Path, folder: &str, name: &str, body: &str) -> Scan {
@@ -334,5 +319,318 @@ mod tests {
         );
         assert_eq!(scan.checked, 0);
         assert!(scan.findings.is_empty());
+    }
+
+    /// Where a file stands: below `crates/features/src/`, or from the
+    /// workspace's root where it opens with `@`. What it declares, a type's
+    /// items in one chunk. What is refused of it, the fact and the remedy
+    /// parted by ` => `, or nothing.
+    type Row = (&'static str, &'static [&'static str], &'static str);
+
+    /// Read with every name of the framework in scope.
+    #[rustfmt::skip]
+    const ROWS: &[Row] = &[
+        ("chat/ws/gateway.rs", &["#[gateway] pub struct ChatSocket;"], "`ChatSocket` carries `#[gateway]` and does not end in `Gateway` => name it `ChatGateway` — a name's last word is its file"),
+        ("chat/ws/gateway.rs", &["#[gateway] pub struct ChatWsGateway;"], "`ChatWsGateway` says its edge twice => name it `ChatGateway` — a gateway is the `ws` edge's alone"),
+        ("chat/ws/gateway.rs", &["pub struct ChatState;"], "`gateway.rs` declares `ChatState`, and no type ending in `Gateway` => name the file for what it declares, or the type for its role"),
+        ("chat/http/gateway.rs", &["#[gateway] pub struct ChatGateway;"], "`ChatGateway` stands in `http/` => move it to `chat/ws/gateway.rs` — a gateway is the `ws` edge's alone"),
+        ("chat/gateway.rs", &["#[gateway] pub struct ChatGateway;"], "`ChatGateway` stands in no `ws/` => move it to `chat/ws/gateway.rs` — a gateway is the `ws` edge's alone"),
+        ("users/http/controller.rs", &["#[controller] pub struct UsersHttpController;"], "`UsersHttpController` says its edge twice => name it `UsersController` — a controller is the `http` edge's alone"),
+        ("orders/http/controller.rs", &["#[controller] pub struct OrderController;"], "`OrderController` does not open with `Orders`, its module's word => name it `OrdersController` — a name's first word is its module"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsV1Controller;", "#[controller] pub struct PostsV2Controller;"], ""),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct PostsAdminController;"], ""),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsAdminController;"], "`PostsAdminController` says more than its module and stands alone in its file => name it `PostsController`, or move it to a module of its own, `posts_admin/http/controller.rs` — a name holds what it takes, and nothing more"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "#[controller] pub struct AdminController;"], "`AdminController` does not open with `Posts`, its module's word => name it `PostsAdminController`, or move it to a module of its own, `admin/http/controller.rs` — a name's first word is its module"),
+        ("posts/http/controller.rs", &["#[controller] pub struct Controller;"], "`Controller` does not open with `Posts`, its module's word => name it `PostsController` — a name's first word is its module"),
+        ("posts/http/controller.rs", &["#[controller] pub struct QueueController;"], "`QueueController` does not open with `Posts`, its module's word => name it `PostsController` — a name's first word is its module"),
+        ("posts/http/controller.rs", &["#[controller] pub struct HttpController;"], "`HttpController` says its edge twice => name it `PostsController` — a controller is the `http` edge's alone"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsHttpV2Controller;"], "`PostsHttpV2Controller` says its edge twice => name it `PostsV2Controller` — a controller is the `http` edge's alone"),
+        ("posts/http/controller.rs", &["#[controller] pub struct PostsController;", "pub struct TimingInterceptor; impl Interceptor for TimingInterceptor {}"], "`TimingInterceptor` stands in `controller.rs` => name it `TimingHttpInterceptor` in `posts/http/interceptors/timing.rs`, or name it `PostHttpInterceptor` in `posts/http/interceptor.rs` — a name's last word is its file"),
+        ("authn/http/controller.rs", &["#[controller] pub struct DevTokenController;"], "`DevTokenController` does not open with `Authn`, its module's word => name it `AuthnController`, or move it to a module of its own, `dev_token/http/controller.rs` — a name's first word is its module"),
+        ("posts/mcp/tool.rs", &["#[mcp] pub struct PostsTools;"], "`PostsTools` carries `#[mcp]` and does not end in `Tool` => name it `PostsTool` — a name's last word is its file"),
+        ("posts/mcp/tool.rs", &["#[mcp] pub struct SearchHandler;"], "`SearchHandler` carries `#[mcp]` and does not end in `Tool` => name it `PostsTool` — a name's last word is its file"),
+        ("posts/mcp/tool.rs", &["#[mcp] pub struct PostsTool;", "#[mcp] pub struct SearchHandler;"], "`SearchHandler` carries `#[mcp]` and does not end in `Tool` => name it `PostsSearchHandlerTool` — a name's last word is its file"),
+        ("posts/module.rs", &["#[module] pub struct PostsHttpModule;"], "`PostsHttpModule` says `Http` and stands in no `http/` => move it to `posts/http/module.rs`, or name it `PostsModule` — a name says the edge it stands in"),
+        ("posts/module.rs", &["#[module] pub struct PostsHttp;"], "`PostsHttp` carries `#[module]` and does not end in `Module` => name it `PostsHttpModule` in `posts/http/module.rs`, or `PostsModule` here — a name's last word is its file"),
+        ("@apps/api/src/module.rs", &["#[module] pub struct AppModule;"], "`AppModule` does not open with `Api`, its module's word => name it `ApiModule` — a name's first word is its module"),
+        ("audit/http/interceptor.rs", &["pub struct AuditHttpV1Interceptor; impl Interceptor for AuditHttpV1Interceptor {}"], ""),
+        ("audit/http/interceptor.rs", &["pub struct AuditInterceptor; impl Interceptor for AuditInterceptor {}"], "`AuditInterceptor` stands in `http/` and does not say so => name it `AuditHttpInterceptor` — any edge may hold an interceptor, so its name says which"),
+        ("audit/http/interceptor.rs", &["pub struct AuditWsInterceptor; impl Interceptor for AuditWsInterceptor {}"], "`AuditWsInterceptor` says `Ws` and stands in no `ws/` => move it to `audit/ws/interceptor.rs`, or name it `AuditHttpInterceptor` — a name says the edge it stands in"),
+        ("audit/interceptor.rs", &["pub struct AuditHttpInterceptor; impl Interceptor for AuditHttpInterceptor {}"], "`AuditHttpInterceptor` says `Http` and stands in no `http/` => move it to `audit/http/interceptor.rs`, or name it `AuditInterceptor` — a name says the edge it stands in"),
+        ("sign_in/http/guard.rs", &["pub type SocialGuard = nest_rs::authn::AuthnGuard<Scheme>;"], "`SocialGuard` stands in `http/` and does not say so => name it `SocialHttpGuard` in `sign_in/http/guards/social.rs`, or `SignInHttpGuard` here — any edge may hold a guard, so its name says which"),
+        ("sign_in/http/guard.rs", &["pub type SignInHttpGuard = nest_rs::authn::AuthnGuard<Scheme>;", "pub type SocialGuard = nest_rs::authn::AuthnGuard<Scheme>;"], "`SocialGuard` stands in `http/` and does not say so => name it `SocialHttpGuard` in `sign_in/http/guards/social.rs` — any edge may hold a guard, so its name says which"),
+        ("authn/strategy.rs", &["pub type AuthnGuard = nest_rs::authn::AuthnGuard<Scheme>;", "pub type AuthnStrategy = nest_rs::authn::JwtStrategy<Scheme>;"], "`AuthnGuard` stands in `strategy.rs` => move it to `authn/guard.rs` — a name's last word is its file"),
+        ("domain/exception_filter.rs", &["pub struct DomainErrorFilter; impl ExceptionFilter for DomainErrorFilter {}"], "`DomainErrorFilter` implements `ExceptionFilter` and does not end in `ExceptionFilter` => name it `DomainErrorExceptionFilter` — a name's last word is its file"),
+        ("users/pipes/non_empty.rs", &["pub struct NonEmptyPipe; impl Pipe for NonEmptyPipe {}"], "`NonEmptyPipe` is an argument's pipe, which `Piped<…>` already says => name it `NonEmpty`"),
+        ("sign_in/dtos/login_dto.rs", &["pub struct LoginDto;"], "`LoginDto` stands in `dtos/login_dto.rs` => move it to `sign_in/dtos/login.rs` — the folder says the rest"),
+        ("sign_in/http/dto.rs", &["pub struct LoginDto;"], "`LoginDto` stands in `http/` => move it to `sign_in/dtos/login.rs` — a transfer object lives at the port"),
+        ("users/dto.rs", &["pub struct PersonDto;"], "`PersonDto` does not open with `User`, its module's word => move it to `users/dtos/person.rs` — a word of its own takes a file of its own"),
+        ("posts/store.rs", &["pub struct PublicationStore;"], "`PublicationStore` does not open with `Post`, its module's word => move it to `posts/publication_store.rs` — a word of its own takes a file of its own"),
+        ("posts/service.rs", &["#[injectable] pub struct PostsService; impl Guard for PostsService {}"], ""),
+        ("posts/service.rs", &["#[injectable] pub struct PostsService; #[listeners] impl PostsService {}"], ""),
+        ("posts/service.rs", &["#[injectable] pub struct BillingService;"], "`BillingService` does not open with `Posts`, its module's word => move it to `posts/services/billing.rs`, or name it `PostsService` — a word of its own takes a file of its own"),
+        ("posts/service.rs", &["#[injectable] pub struct UpcomingEventsService;"], "`UpcomingEventsService` does not open with `Posts`, its module's word => move it to `posts/services/upcoming_events.rs`, or name it `PostsService` — a word of its own takes a file of its own"),
+        ("posts/service.rs", &["#[injectable] pub struct PostsHttpService;"], "`PostsHttpService` says more than its module => move it to `posts/services/posts_http.rs`, or name it `PostsService` — a word of its own takes a file of its own"),
+        ("users/graphql/resolver.rs", &["#[resolver] pub struct UsersResolver;", "pub struct NameInput;"], "`NameInput` stands in `resolver.rs` => move it to `users/graphql/inputs/name.rs` — a name's last word is its file"),
+        ("audit_queue/queue/processor.rs", &["pub struct AuditQueueProcessor; #[processor] impl AuditQueueProcessor {}"], ""),
+        ("@apps/api/src/status/controller.rs", &["#[controller] pub struct StatusController;"], ""),
+        ("@apps/api/src/status/controller.rs", &["#[controller] pub struct PingController;"], "`PingController` does not open with `Status`, its module's word => name it `StatusController`, or move it to a module of its own, `ping/controller.rs` — a name's first word is its module"),
+        ("posts/services/input.rs", &["#[injectable] pub struct InputService;"], ""),
+        ("posts/services/billing.rs", &["#[injectable] pub struct BillingService;"], ""),
+        ("sign_in/services/oauth_client.rs", &["#[injectable] pub struct OAuthClientService;"], ""),
+        ("audio/queue/processor.rs", &["#[injectable] pub struct AudioProcessor; #[scheduled] impl AudioProcessor {} #[processor] impl AudioProcessor {}"], ""),
+        ("trim_strings/pipe.rs", &["pub struct TrimStringsPipe; impl Pipe for TrimStringsPipe {} impl GlobalPipe for TrimStringsPipe {}"], ""),
+        ("trim_strings/pipe.rs", &["pub struct TrimStrings; impl GlobalPipe for TrimStrings {}"], "`TrimStrings` implements `GlobalPipe` and does not end in `Pipe` => name it `TrimStringsPipe` — a name's last word is its file"),
+        ("users/pipe.rs", &["pub struct NonEmpty; impl Pipe for NonEmpty {}"], "`NonEmpty` stands in `pipe.rs` => move it to `users/pipes/non_empty.rs` — an argument's pipe takes a file of its own in `pipes/`"),
+        ("users/service.rs", &["#[injectable] pub struct UsersService;", "pub struct NonEmpty; impl Pipe for NonEmpty {}"], "`NonEmpty` stands in `service.rs` => move it to `users/pipes/non_empty.rs` — an argument's pipe takes a file of its own in `pipes/`"),
+        ("posts/guard.rs", &["pub struct PostGuard; impl Guard for PostGuard {}", "#[cfg(test)] struct Deny; #[cfg(test)] impl Guard for Deny {}"], ""),
+        ("posts/guard.rs", &["pub struct Guarded; impl Guard for Guarded {}"], "`Guarded` implements `Guard` and does not end in `Guard` => name it `GuardedGuard` in `posts/guards/guarded.rs`, or `PostGuard` here — a name's last word is its file"),
+        ("posts/guard.rs", &["pub struct PrintQueue; impl Guard for PrintQueue {}"], "`PrintQueue` implements `Guard` and does not end in `Guard` => name it `PrintQueueGuard` in `posts/guards/print_queue.rs`, or `PostGuard` here — a name's last word is its file"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetry;"], ""),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct RetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetry` — a struct nested in a config is vocabulary"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct AudioRetryConfig;"], "`AudioRetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetry` — a struct nested in a config is vocabulary"),
+        ("audio/config.rs", &["#[config] pub struct TranscodeConfig;"], "`TranscodeConfig` does not open with `Audio`, its module's word => name it `AudioConfig` — a name's first word is its module"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "#[config] pub struct TranscodeConfig;"], "`TranscodeConfig` does not open with `Audio`, its module's word => move it to `transcode/config.rs` — a word of its own takes a file of its own"),
+        ("billing/invoices/module.rs", &["#[module] pub struct BillingInvoicesModule;"], ""),
+        ("billing/invoices/module.rs", &["#[module] pub struct InvoicesModule;"], ""),
+        ("billing/invoices/module.rs", &["#[module] pub struct InvoiceModule;"], "`InvoiceModule` does not open with `BillingInvoices`, its module's word => name it `BillingInvoicesModule` — a name's first word is its module"),
+        ("billing/invoices/module.rs", &["#[module] pub struct BillingModule;"], "`BillingModule` does not open with `BillingInvoices`, its module's word => name it `BillingInvoicesModule` — a name's first word is its module"),
+        ("billing/invoices/http/controller.rs", &["#[controller] pub struct BillingInvoicesController;"], ""),
+        ("billing/invoices/http/controller.rs", &["#[controller] pub struct InvoicesController;"], ""),
+        ("billing/invoices/http/controller.rs", &["#[controller] pub struct BillingController;"], "`BillingController` does not open with `Invoices`, its module's word => move it to `billing/http/controller.rs`, or name it `InvoicesController` — a name's first word is its module"),
+        ("upstream/indicator.rs", &["#[injectable] pub struct UpstreamIndicator;"], ""),
+        ("upstream/indicator.rs", &["#[injectable] pub struct SearchIndicator;"], "`SearchIndicator` does not open with `Upstream`, its module's word => name it `UpstreamIndicator` — a name's first word is its module"),
+        ("upstream/health/indicator.rs", &["#[injectable] pub struct UpstreamIndicator;"], "`UpstreamIndicator` does not open with `Health`, its module's word => move it to `upstream/indicator.rs`, or name it `HealthIndicator` — a name's first word is its module"),
+        ("posts/events/listener.rs", &["#[injectable] pub struct PostsListener; #[listeners] impl PostsListener {}", "pub struct PostDeletedEvent;"], "`PostDeletedEvent` stands in `listener.rs` => move it to `posts/event.rs` — a name's last word is its file"),
+        ("posts/event.rs", &["pub struct PostPublishedEvent;"], ""),
+        ("posts/event.rs", &["pub struct OrderPlacedEvent;"], "`OrderPlacedEvent` does not open with `Post`, its module's word => move it to `posts/order_placed_event.rs` — a word of its own takes a file of its own"),
+        ("posts/post_deleted_event.rs", &["pub struct PostDeletedEvent;"], ""),
+        ("posts/services/upcoming_events.rs", &["#[injectable] pub struct UpcomingEventsService;"], ""),
+        ("posts/guards/print_queue.rs", &["pub struct PrintQueueGuard; impl Guard for PrintQueueGuard {}"], ""),
+        ("posts/http/service.rs", &["#[injectable] pub struct PostsHttpService;"], ""),
+        ("posts/http/service.rs", &["#[injectable] pub struct PostsService;"], "`PostsService` stands in `http/` and does not say so => name it `PostsHttpService` — any edge may hold a service, so its name says which"),
+        ("posts/http/controllers/admin.rs", &["#[controller] pub struct AdminController;"], "`AdminController` stands in `controllers/admin.rs` => name it `PostsController` in `posts/http/controller.rs`, or move it to a module of its own, `admin/http/controller.rs` — a name's last word is its file"),
+        ("billing/http/invoices/controller.rs", &["#[controller] pub struct InvoicesController;"], "`InvoicesController` stands in `invoices/controller.rs` => name it `BillingController` in `billing/http/controller.rs`, or move it to a module of its own, `invoices/http/controller.rs` — a name's last word is its file"),
+        ("posts/http/interceptors/tracing.rs", &["pub struct TracingHttpInterceptor; impl Interceptor for TracingHttpInterceptor {}"], ""),
+        ("billing/invoices/service.rs", &["#[injectable] pub struct BillingService;"], "`BillingService` does not open with `Invoices`, its module's word => move it to `billing/service.rs`, or name it `InvoicesService` — a name's first word is its module"),
+        ("upstream/health/module.rs", &["#[module] pub struct UpstreamHealthModule;"], ""),
+        ("posts/error.rs", &["pub enum PostError {}"], ""),
+        ("posts/error.rs", &["pub enum PostFailure {}"], "`error.rs` declares `PostFailure`, and no type ending in `Error` => name the file for what it declares, or the type for its role"),
+        ("posts/client.rs", &["pub fn connect() {}", "pub struct Session;"], ""),
+        ("posts/client.rs", &["pub struct Session;"], "`client.rs` declares `Session`, and no type ending in `Client` => name the file for what it declares, or the type for its role"),
+        ("posts/dto.rs", &["pub struct Posting;"], "`dto.rs` declares `Posting`, and no type ending in `Dto` => name the file for what it declares, or the type for its role"),
+        ("posts/mod.rs", &["pub struct Posting;"], ""),
+        ("posts/mod.rs", &["#[injectable] pub struct PostsService;"], "`PostsService` stands in `mod.rs` => move it to `posts/service.rs` — a name's last word is its file"),
+        ("posts/http/module.rs", &["#[module] pub struct PostsModule;"], "`PostsModule` stands in `http/` and does not say so => name it `PostsHttpModule` — any edge may hold a module, so its name says which"),
+        ("posts/http/client.rs", &["pub struct PostClient;"], "`PostClient` stands in `http/` and does not say so => name it `PostHttpClient` — any edge may hold a client, so its name says which"),
+        ("posts/http/store.rs", &["pub struct PublicationStore;"], "`PublicationStore` does not open with `Post`, its module's word => move it to `posts/http/publication_store.rs` — a word of its own takes a file of its own"),
+        ("posts/guards/api_key_guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` stands in `guards/api_key_guard.rs` => move it to `posts/guards/api_key.rs` — the folder says the rest"),
+        ("posts/http/guards/social.rs", &["pub struct SocialHttpGuard; impl Guard for SocialHttpGuard {}"], ""),
+        ("@apps/api/src/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], ""),
+        ("@apps/api/src/config.rs", &["#[config] pub struct RelayConfig;"], ""),
+        ("@apps/my-api/src/module.rs", &["#[module] pub struct MyApiModule;"], ""),
+        ("@apps/api/src/status/http/controller.rs", &["#[controller] pub struct StatusController;"], ""),
+        ("@crates/nestrs-foo/src/input.rs", &["pub struct FooInput;"], ""),
+        ("@crates/nestrs-foo/src/interceptor.rs", &["pub struct FooHttpInterceptor; impl Interceptor for FooHttpInterceptor {}"], ""),
+        ("@crates/nestrs-foo/src/http/interceptor.rs", &["pub struct FooInterceptor; impl Interceptor for FooInterceptor {}"], "`FooInterceptor` stands in `http/` and does not say so => name it `FooHttpInterceptor` — any edge may hold an interceptor, so its name says which"),
+        ("@crates/nestrs-foo/src/controller.rs", &["#[controller] pub struct FooController;"], ""),
+        ("@crates/nestrs-foo/src/queue/module.rs", &["#[module] pub struct FooQueueModule;"], ""),
+        ("@crates/nestrs-foo/src/ws/controller.rs", &["#[controller] pub struct FooController;"], "`FooController` stands in `ws/` => move it to `http/controller.rs` — a controller is the `http` edge's alone"),
+        ("audit_queue/queue/module.rs", &["#[module] pub struct AuditQueueQueueModule;"], ""),
+        ("audit_queue/queue/module.rs", &["#[module] pub struct AuditQueueModule;"], "`AuditQueueModule` stands in `queue/` and does not say so => name it `AuditQueueQueueModule` — any edge may hold a module, so its name says which"),
+        ("audit_queue/queue/guard.rs", &["pub struct AuditQueueGuard; impl Guard for AuditQueueGuard {}"], "`AuditQueueGuard` stands in `queue/` and does not say so => name it `AuditQueueQueueGuard` — any edge may hold a guard, so its name says which"),
+        ("audit_queue/guard.rs", &["pub struct AuditQueueGuard; impl Guard for AuditQueueGuard {}"], ""),
+        ("print_queues/guard.rs", &["pub struct PrintQueueGuard; impl Guard for PrintQueueGuard {}"], ""),
+        ("sign_in/exception_filter.rs", &["pub struct SignInGraphql; impl ExceptionFilter for SignInGraphql {}"], "`SignInGraphql` implements `ExceptionFilter` and does not end in `ExceptionFilter` => name it `SignInGraphqlExceptionFilter` in `sign_in/graphql/exception_filter.rs`, or `SignInExceptionFilter` here — a name's last word is its file"),
+        ("posts/tests/guard.rs", &["pub struct Deny; impl Guard for Deny {}"], ""),
+        ("@crates/nestrs-print-queue/src/queue/processor.rs", &["pub struct PrintQueueProcessor; #[processor] impl PrintQueueProcessor {}"], ""),
+        ("@crates/nestrs-foo/src/queue/processor.rs", &["pub struct FooQueueProcessor; #[processor] impl FooQueueProcessor {}"], "`FooQueueProcessor` says its edge twice => name it `FooProcessor` — a processor is the `queue` edge's alone"),
+        ("@crates/nestrs-foo/src/http/service.rs", &["#[injectable] pub struct FooService;"], "`FooService` stands in `http/` and does not say so => name it `FooHttpService` — any edge may hold a service, so its name says which"),
+        ("statuses/service.rs", &["#[injectable] pub struct StatusService;"], "`StatusService` does not open with `Statuses`, its module's word => move it to `statuses/services/status.rs`, or name it `StatusesService` — a word of its own takes a file of its own"),
+        ("posts/queue/processor.rs", &["pub struct AuditProcessor; #[processor] impl AuditProcessor {}", "pub struct PostsProcessor; #[processor] impl PostsProcessor {}"], "`AuditProcessor` does not open with `Posts`, its module's word => name it `PostsAuditProcessor`, or move it to a module of its own, `audit/queue/processor.rs` — a name's first word is its module"),
+    ];
+
+    /// Read with the imports each writes alone.
+    #[rustfmt::skip]
+    const IMPORTED: &[Row] = &[
+        ("posts/guard.rs", &["use crate::rails::Guard;", "pub struct Fence; impl Guard for Fence {}", "pub struct PostAuthorGuard;"], ""),
+        ("posts/rails.rs", &["use nest_rs::core::*;", "pub trait Guard {}", "pub struct Rails; impl Guard for Rails {}"], ""),
+        ("posts/guard.rs", &["use nest_rs::guards::Guard as Fw;", "pub struct Fence; impl Fw for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
+        ("posts/guard.rs", &["use nest_rs::guards;", "pub struct Fence; impl guards::Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
+    ];
+
+    /// Each row's file and its chunks, the framework's glob first where the row
+    /// writes no import of its own, and what is refused of it.
+    fn rows() -> impl Iterator<Item = (String, Vec<String>, &'static str)> {
+        let glob = ROWS.iter().map(|row| (row, Some("use nest_rs::core::*;")));
+        let own = IMPORTED.iter().map(|row| (row, None));
+        glob.chain(own).map(|((path, chunks, refused), glob)| {
+            let path = match path.strip_prefix('@') {
+                Some(from_the_root) => from_the_root.to_owned(),
+                None => format!("crates/features/src/{path}"),
+            };
+            let chunks = glob.iter().chain(chunks.iter());
+            (
+                path,
+                chunks.map(|chunk| (*chunk).to_owned()).collect(),
+                *refused,
+            )
+        })
+    }
+
+    fn scan_tree(files: &BTreeMap<String, Vec<String>>) -> Scan {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, chunks) in files {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, chunks.join("\n")).unwrap();
+        }
+        let scan = scan(dir.path());
+        assert!(scan.unparsable.is_empty(), "{:?}", scan.unparsable);
+        scan
+    }
+
+    #[test]
+    fn a_name_that_does_not_lead_to_its_file_is_refused_with_the_one_that_does() {
+        let mut wrong = Vec::new();
+        for (path, chunks, refused) in rows() {
+            let scan = scan_tree(&BTreeMap::from([(path.clone(), chunks.clone())]));
+            let said: Vec<String> = scan
+                .findings
+                .iter()
+                .map(|finding| {
+                    let printed = finding.to_string();
+                    let (file, said) = printed.split_once("\n    ").unwrap();
+                    assert_eq!(file, path);
+                    said.replace("\n    ", " => ")
+                })
+                .collect();
+            if said.join("\n") != refused {
+                wrong.push(format!(
+                    "{path} {chunks:?}\n  said    {said:#?}\n  expected {refused}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    fn is_word(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    /// The type a chunk declares, `None` for an import or a function.
+    fn declares(chunk: &str) -> Option<&str> {
+        let mut words = chunk.split(|c| !is_word(c)).filter(|word| !word.is_empty());
+        words.find(|word| ["struct", "enum", "trait", "type"].contains(word))?;
+        words.next()
+    }
+
+    /// `chunk` with its type renamed, a path's segment of the same name left.
+    fn renamed(chunk: &str, from: &str, to: &str) -> String {
+        let mut out = String::new();
+        for piece in chunk.split_inclusive(|c| !is_word(c)) {
+            let word = piece.trim_end_matches(|c| !is_word(c));
+            let written = if word == from && !out.ends_with("::") {
+                to
+            } else {
+                word
+            };
+            out.push_str(written);
+            out.push_str(&piece[word.len()..]);
+        }
+        out
+    }
+
+    /// Take every first remedy of a file together, then each second one with
+    /// the others' first: what was taken is refused no more.
+    #[test]
+    fn every_remedy_taken_leaves_nothing_to_refuse() {
+        let mut left = Vec::new();
+        for (path, chunks, _) in rows() {
+            let (root, _) = path.split_once("/src/").unwrap();
+            let scan = scan_tree(&BTreeMap::from([(path.clone(), chunks.clone())]));
+            let remedies: Vec<(&str, &Home, Option<&Home>)> = scan
+                .findings
+                .iter()
+                .filter_map(|finding| match &finding.breach {
+                    Breach::Name {
+                        name, home, second, ..
+                    } => Some((
+                        name.as_str(),
+                        home,
+                        second.as_ref().map(|second| &second.home),
+                    )),
+                    Breach::Slot { .. } | Breach::Vacant { .. } => None,
+                })
+                .collect();
+            let firsts = (!remedies.is_empty()).then_some(None);
+            let seconds = (0..remedies.len()).filter(|&at| remedies[at].2.is_some());
+            for in_second in firsts.into_iter().chain(seconds.map(Some)) {
+                let taken: BTreeMap<&str, &Home> = remedies
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (name, home, second))| {
+                        let second = second.filter(|_| in_second == Some(at));
+                        (*name, second.unwrap_or(home))
+                    })
+                    .collect();
+                let imports = chunks.iter().filter(|chunk| chunk.starts_with("use "));
+                let mut files: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for chunk in chunks.iter().filter(|chunk| !chunk.starts_with("use ")) {
+                    let moved = declares(chunk).and_then(|name| Some((name, *taken.get(name)?)));
+                    let (file, chunk) = match moved {
+                        Some((name, home)) => (
+                            format!("{root}/src/{}", home.path),
+                            renamed(chunk, name, &home.name),
+                        ),
+                        None => (path.clone(), chunk.clone()),
+                    };
+                    files
+                        .entry(file)
+                        .or_insert_with(|| imports.clone().cloned().collect())
+                        .push(chunk);
+                }
+                for finding in scan_tree(&files).findings {
+                    if let Breach::Name { name, .. } = &finding.breach
+                        && taken.values().any(|home| home.name == *name)
+                    {
+                        left.push(format!(
+                            "{path} {chunks:?}\n  taken as {files:?}\n  {finding}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(left.is_empty(), "{}", left.join("\n"));
+    }
+
+    /// Where a file stands is read off its absolute path, so a scan given any
+    /// folder above `src/` refuses the same names in the same words.
+    #[test]
+    fn a_scan_answers_the_same_from_any_folder_above_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("crates/features/src/orders/http");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("controller.rs"),
+            "#[nest_rs::http::controller]\npub struct OrderController;",
+        )
+        .unwrap();
+        let said = |root: &Path| {
+            let scan = scan(root);
+            let [finding] = scan.findings.as_slice() else {
+                panic!("one name refused: {:?}", scan.findings);
+            };
+            let printed = finding.to_string();
+            printed.split_once('\n').unwrap().1.to_owned()
+        };
+        let from_the_root = said(dir.path());
+        assert!(
+            from_the_root.contains("`OrdersController`"),
+            "{from_the_root}"
+        );
+        for below in ["crates", "crates/features", "crates/features/src/.."] {
+            assert_eq!(said(&dir.path().join(below)), from_the_root, "{below}");
+        }
     }
 }

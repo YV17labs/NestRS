@@ -23,7 +23,8 @@ fn scaffold_write_and_check(generate: &[&[&str]], write: &[(&str, &str)], what: 
 
 /// The same, with the `nestrs new` invocation, the environment every `nestrs`
 /// runs under, and an inspection hook over the generated tree and what each
-/// generator printed.
+/// generator printed. The tree passes `nestrs lint` as generated, before a
+/// developer's line is in it.
 fn scaffold_write_and_check_in(
     new: &[&str],
     generate: &[&[&str]],
@@ -39,6 +40,7 @@ fn scaffold_write_and_check_in(
         .iter()
         .map(|args| nestrs(&workspace, args, env))
         .collect();
+    nestrs(&workspace, &["lint"], env);
     for (path, body) in write {
         std::fs::write(workspace.join(path), body).expect("the generated tree is writable");
     }

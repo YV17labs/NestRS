@@ -13,7 +13,9 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     let src = dir.path().join("crates/features/src");
     fs::create_dir_all(&src).unwrap();
     for (name, body) in files {
-        fs::write(src.join(name), body).unwrap();
+        let file = src.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body).unwrap();
     }
     dir
 }
@@ -48,6 +50,25 @@ fn a_file_named_for_a_slot_fails_the_command() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("principal"), "{said}");
     assert!(said.contains("DeskOperator"), "{said}");
+}
+
+/// The refusal and its remedy are the command's output, the count its error.
+#[test]
+fn a_name_that_does_not_lead_to_its_file_fails_the_command() {
+    let dir = project(&[(
+        "chat/ws/gateway.rs",
+        "use nest_rs::ws::gateway;\n#[gateway(path = \"/chat\")]\npub struct ChatSocket;",
+    )]);
+    let out = lint(&dir);
+
+    assert!(!out.status.success(), "a printed lint nobody's CI can fail");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("name it `ChatGateway`"), "{said}");
+    let counted = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        counted.contains("1 name breaks the naming law in 1 of the 1 files checked"),
+        "{counted}"
+    );
 }
 
 /// A file the rule reads and Rust's parser refuses is a file it could not

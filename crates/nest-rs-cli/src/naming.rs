@@ -45,6 +45,11 @@ impl Transport {
         }
     }
 
+    /// The transport whose adapters stand in `folder`.
+    pub(crate) fn of_folder(folder: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.folder() == folder)
+    }
+
     /// PascalCase infix used in the module name (`Users<Http>Module`).
     pub(crate) fn module_infix(self) -> &'static str {
         match self {
@@ -86,6 +91,19 @@ impl Transport {
             Self::Schedule => "Tasks",
             Self::Mcp => "Tool",
             Self::Events => "Listener",
+        }
+    }
+
+    /// Decorator that makes a type this transport's host (`#[controller]`, …).
+    pub(crate) fn host_decorator(self) -> &'static str {
+        match self {
+            Self::Http => "controller",
+            Self::Graphql => "resolver",
+            Self::Ws => "gateway",
+            Self::Queue => "processor",
+            Self::Schedule => "scheduled",
+            Self::Mcp => "mcp",
+            Self::Events => "listeners",
         }
     }
 

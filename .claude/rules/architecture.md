@@ -246,24 +246,25 @@ and the word are one thing.
 **Vocabulary** (an enum, struct, alias or constants) is named for what it
 declares, no role suffix: **the file and its folder, read together, spell the
 type** — `seaorm/src/repo.rs` is `Repo`, `redis/src/connection.rs` is
-`RedisConnection`, `authn/src/strategies/jwt.rs` is `JwtStrategy`. A
-`#[subject]` is vocabulary: a capability named for what it grants is a file of
-its own (`audio/transcoding.rs` is `Transcoding`), and the one named for its
-port, which `nestrs g` gates an operation on over a port with no entity, is
-`subject.rs` (`cities/subject.rs` is `City`), never `blog/blog.rs`, a module
-inside its namesake. **`nestrs lint` refuses one shape: a stem that appears
-nowhere in what the file declares**, a file named for a slot rather than a
-subject. A word shared through the folder or its singular
-(`throttler/store.rs` holds `RedisThrottler`, `cities/subject.rs` holds
-`City`), an inflection
-(`scope.rs` holds `Scoped`), a namespace file (`consume::attempt`) and the
-recognised provider words — `registry.rs`, `client.rs`, `store.rs`,
-`factory.rs`, `source.rs`, `bridge.rs`, `inventory.rs` — pass. Vocabulary sits
-flat at the module root, never in `types/` or `shared/`; a crowded root is a
-module to split. No crate is `shared` or `common`; `core` is the one every
-crate composes on and that composes on none. Test doubles are the one
-crate-root file: `testing.rs`, `#[cfg(test)]`, or behind a `test-support` feature where
-another crate's suite reads them.
+`RedisConnection`. A `#[subject]` is vocabulary: a capability named for what it
+grants is a file of its own (`audio/transcoding.rs` is `Transcoding`), and the
+one named for its port, which `nestrs g` gates an operation on over a port with
+no entity, is `subject.rs` (`cities/subject.rs` is `City`), never
+`blog/blog.rs`, a module inside its namesake. Vocabulary sits flat at the module
+root, never in `types/` or `shared/`; a crowded root is a module to split. No
+crate is `shared` or `common`; `core` is the one every crate composes on and
+that composes on none. Test doubles are the one crate-root file: `testing.rs`,
+`#[cfg(test)]`, or behind a `test-support` feature where another crate's suite
+reads them.
+
+**`nestrs lint` holds what a path and a source can show**: a host, a layer, a
+module, a config or a service whose last word is not its role, or whose file,
+edge or first word is another's; a file repeating its plural folder's word; a
+role file declaring no type of its role; and a vocabulary file whose stem
+reaches nothing it declares, where a word shared through the folder or its
+singular, an inflection (`scope.rs` holds `Scoped`), a function's namespace
+(`consume::attempt`) and `inventory.rs` pass. A queue marker, a sibling's word
+and a vocabulary file's exact pairing are review's.
 
 ## Precedence — when a type carries a primitive role *and* logic
 

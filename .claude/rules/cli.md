@@ -118,6 +118,12 @@ either marks the lines the reader writes or reads a file a generator wrote, so a
 generator that stops writing one fails its page. The integration suite's text
 assertions are not that proof: they read a wrong import as readily as a right one.
 
+**`nestrs lint` reads what a path and a source show, under `src/` alone, and
+every generator's output passes it**: the scaffold suite lints each tree it
+compiles, before a developer's line is added, so a template naming a type its
+file does not lead to fails there. A remedy it prints, taken, leaves that type
+nothing to refuse (`lint/role.rs`).
+
 **A generator wires what it wrote into the app that serves it**, from
 anywhere in the workspace, writing in one edit every import its code needs
 that the root does not name — the backends the root chooses included, and the

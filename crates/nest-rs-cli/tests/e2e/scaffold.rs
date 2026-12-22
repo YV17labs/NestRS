@@ -569,6 +569,7 @@ fn the_tutorial_reaches_a_protected_endpoint_as_written() {
             }
         }
     }
+    nestrs(&workspace, &["lint"], &[]);
     for expected in [
         "new blog",
         "g resource posts title:string body:text --app blog",

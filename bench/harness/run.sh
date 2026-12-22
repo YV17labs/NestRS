@@ -150,10 +150,12 @@ pin() { # pin <cpuset> <cmd...> — "all" means no pinning
   if [ "$cpus" = "all" ]; then "$@"; else taskset -c "$cpus" "$@"; fi
 }
 
-# sql <database> -c <statement> | -f <file> — what the run itself asks the server, rows unaligned.
+# sql <database> -c <statement> | -f <file> — what the run itself asks the server,
+# rows unaligned. In a session of its own, which Ctrl-C does not reach: interrupted,
+# psql may fail a statement the server carried out.
 sql() {
   PGOPTIONS='-c client_min_messages=warning' \
-    psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB_SERVER/$1?$DB_TLS" "${@:2}"
+    setsid -w psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$DB_SERVER/$1?$DB_TLS" "${@:2}"
 }
 
 tmp="$(mktemp -d)"
@@ -172,7 +174,8 @@ cleanup() {
 trap cleanup EXIT
 # oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on
 # but for a trap. The script dies of the signal, so a loop around it ends too.
-trap 'cleanup; trap - EXIT INT; kill -INT $$' INT
+interrupt() { cleanup; trap - EXIT INT; kill -INT $$; }
+trap interrupt INT
 
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
@@ -186,9 +189,14 @@ if [ ${#database_env[@]} -gt 0 ]; then
   [ "$DB_CPUS" = "all" ] || [ "$DB_CPUS" = "$server_cpus" ] \
     || { echo "FAIL database — the server runs on core(s) $server_cpus, BENCH_DB_CPUS says $DB_CPUS (RUNBOOK.md, The database)"; exit 1; }
   # Never dropped first: one already there is another run's, or a killed run's.
-  sql postgres -c "CREATE DATABASE $DB_NAME" \
+  # Ctrl-C waits for the answer, or the run would leave a database it made.
+  interrupted=""
+  trap interrupted=1 INT
+  if sql postgres -c "CREATE DATABASE $DB_NAME"; then database_made=1; fi
+  trap interrupt INT
+  [ -z "$interrupted" ] || interrupt
+  [ -n "$database_made" ] \
     || { echo "FAIL database — $DB_NAME was not created on BENCH_DB_SERVER; where it already exists, another run holds it or a killed one left it (RUNBOOK.md, The database)"; exit 1; }
-  database_made=1
   (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
     || { echo "MIGRATE FAILED — $tmp/migrate.log:"; tail -20 "$tmp/migrate.log"; exit 1; }
 fi

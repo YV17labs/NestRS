@@ -2,9 +2,9 @@
 
 use http::{HeaderMap, HeaderName, HeaderValue};
 
-/// Set `name` to `value` on an answer's `headers`. A value no header carries
-/// leaves them as they were and files one `error` naming the header, never the
-/// value, which may hold what a client sent.
+/// Set `name` to `value` on an answer's `headers`, in place of what stood under
+/// it. A value no header carries leaves none of that name and files one `error`
+/// naming the header, never the value, which may hold what a client sent.
 pub(crate) fn set_response_header(headers: &mut HeaderMap, name: HeaderName, value: &str) {
     // Bytes: a path is written as its caller spelled it, and `from_str` takes
     // ASCII alone since `http` 1.6.
@@ -12,12 +12,15 @@ pub(crate) fn set_response_header(headers: &mut HeaderMap, name: HeaderName, val
         Ok(value) => {
             headers.insert(name, value);
         }
-        Err(error) => tracing::error!(
-            target: crate::target::HTTP,
-            header = name.as_str(),
-            error = %nest_rs_core::error_message(&error),
-            "a response header is not a valid header value; the answer goes without it",
-        ),
+        Err(error) => {
+            headers.remove(&name);
+            tracing::error!(
+                target: crate::target::HTTP,
+                header = name.as_str(),
+                error = %nest_rs_core::error_message(&error),
+                "a response header is not a valid header value; the answer goes without it",
+            );
+        }
     }
 }
 
@@ -29,9 +32,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_value_no_header_carries_sets_nothing_and_is_said_without_it() {
+    fn a_value_no_header_carries_leaves_none_of_its_name_and_is_said() {
         let logs = LogCapture::install();
         let mut headers = HeaderMap::new();
+        headers.insert(LOCATION, HeaderValue::from_static("/mine"));
         set_response_header(&mut headers, LOCATION, "/boards/client-sent\nforged");
 
         assert!(headers.is_empty(), "{headers:?}");

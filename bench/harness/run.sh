@@ -70,9 +70,16 @@ DB_CPUS="${BENCH_DB_CPUS:-all}"
 # the server, its certificate and its name verified.
 DB_NAME=bench
 DB_TLS="sslmode=verify-full&sslrootcert=$DB_CA"
-server_alone='^postgres(ql)?://[^/?#[:space:]]+$'
+# The host by name or address: libpq reads an empty one, or a `%2F`, as a Unix
+# socket, over which it ignores `sslmode`.
+server_alone='^postgres(ql)?://([^/?#@[:space:]]+@)?[^/?#@%,:[:space:]][^/?#@%,[:space:]]*$'
 [[ $DB_SERVER =~ $server_alone ]] \
   || { echo "FAIL BENCH_DB_SERVER — write the server alone, postgres://<role>:<password>@<host>:<port>"; exit 1; }
+# It goes as it is into the URL's query, where a `&` would open a second
+# `sslmode`, the one read; and each client reads it from its own directory.
+ca_path='^/[A-Za-z0-9._/-]+$'
+[[ $DB_CA =~ $ca_path ]] \
+  || { echo "FAIL BENCH_DB_CA — write an absolute path, of letters, digits, '.', '_', '-' and '/' alone"; exit 1; }
 
 ECHO_BODY='{"message":"Hello World"}'
 BEARER='Authorization: Bearer bench'

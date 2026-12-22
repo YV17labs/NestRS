@@ -1,0 +1,158 @@
+error[E0119]: conflicting implementations of trait `Discoverable` for type `InjectableResolver`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:145:1
+    |
+141 | #[injectable]
+    | ------------- first implementation here
+...
+145 | #[operations]
+    | ^^^^^^^^^^^^^ conflicting implementation for `InjectableResolver`
+    |
+    = note: this error originates in the attribute macro `operations` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `Discoverable` for type `NotesTools`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:167:1
+    |
+154 | #[mcp(path = "/mcp/notes")]
+    | --------------------------- first implementation here
+...
+167 | #[crud(service = NotesService)]
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ conflicting implementation for `NotesTools`
+    |
+    = note: this error originates in the attribute macro `::nest_rs::graphql::operations` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `BareResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:57:6
+   |
+57 | impl BareResolver {
+   |      ^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `BareResolver`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:54:1
+   |
+54 | struct BareResolver;
+   | ^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `BareCrudResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:79:6
+   |
+79 | impl BareCrudResolver {}
+   |      ^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `BareCrudResolver`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:76:1
+   |
+76 | struct BareCrudResolver;
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `NotesTools` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:168:6
+    |
+168 | impl NotesTools {}
+    |      ^^^^^^^^^^ the host of these fields is no `#[resolver]`
+    |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `NotesTools`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:155:1
+    |
+155 | struct NotesTools;
+    | ^^^^^^^^^^^^^^^^^
+    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `EmptyResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:84:6
+   |
+84 | impl EmptyResolver {}
+   |      ^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `EmptyResolver`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:81:1
+   |
+81 | struct EmptyResolver;
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `GatedResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:89:6
+   |
+89 | impl GatedResolver {
+   |      ^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+   |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `GatedResolver`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:86:1
+   |
+86 | struct GatedResolver;
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `AttributedResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:108:6
+    |
+108 | impl AttributedResolver {
+    |      ^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+    |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `AttributedResolver`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:105:1
+    |
+105 | struct AttributedResolver;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `CompiledOutResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:120:6
+    |
+120 | impl CompiledOutResolver {
+    |      ^^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+    |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `CompiledOutResolver`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:117:1
+    |
+117 | struct CompiledOutResolver;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `HandWrittenResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:132:6
+    |
+132 | impl HandWrittenResolver {
+    |      ^^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+    |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `HandWrittenResolver`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:129:1
+    |
+129 | struct HandWrittenResolver;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+error[E0277]: `InjectableResolver` is no `#[resolver]` struct, which `#[operations]` and `nest_rs::graphql::crud` generate fields for: on a `#[controller]`, write `use nest_rs::http::crud;`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:146:6
+    |
+146 | impl InjectableResolver {
+    |      ^^^^^^^^^^^^^^^^^^ the host of these fields is no `#[resolver]`
+    |
+help: the trait `nest_rs::graphql::__private::ResolverHost` is not implemented for `InjectableResolver`
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:143:1
+    |
+143 | struct InjectableResolver;
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: an edge's two halves go together: `#[controller]` on the struct with `#[routes]` or HTTP's `#[crud]` on its impl block, `#[resolver]` with `#[operations]` or GraphQL's `#[crud]`
+
+warning: unreachable call
+   --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:157:1
+    |
+157 | #[tools]
+    | ^^^^^^^^
+    | |
+    | unreachable call
+    | any code following this expression is unreachable
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+    = note: this warning originates in the attribute macro `tools` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: unused variable: `parent`
+  --> tests/integration/diagnostics/graphql/operations_on_a_struct_of_no_edge.rs:71:28
+   |
+71 |     async fn length(&self, parent: &Title) -> i32 {
+   |                            ^^^^^^ help: if this is intentional, prefix it with an underscore: `_parent`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default

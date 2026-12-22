@@ -1061,14 +1061,14 @@ chain to the store.
   that was no header token was dropped from the header with nothing said, and every
   recorded entry now reaches it.
   ([Recording a sub-step](https://nestrs.dev/main/server-timing/#recording-a-sub-step))
-  **Breaking** for every call naming a string (upgrading, step 22).
+  **Breaking** for every call naming a string (upgrading, step 23).
 - **A required scope is a `Scope` on every edge**: `Denial::insufficient_scope`,
   `RequiredScopes::new` and `ProtectedResourceMetadata::insufficient_scope_challenge`
   take one, and `Denial::required_scopes`, `RequiredScopes::as_slice` and
   `Ability::missing_scopes` answer one. A string outside RFC 6749 §3.3's grammar was
   left out of the challenge with a `warn`, which is gone with the case it said.
   ([Refusing with a status](https://nestrs.dev/main/guards/#refusing-with-a-status))
-  **Breaking** for a guard or a test naming a scope as text (upgrading, step 24).
+  **Breaking** for a guard or a test naming a scope as text (upgrading, step 25).
 - **The protected resource and its issuers are written in RFC 3986's characters.** The
   boot refuses, naming the setting and never the value, a character no URI holds, a
   `%` that opens no escape and a percent-encoded host, and a resource whose path's
@@ -1076,13 +1076,13 @@ chain to the store.
   a `%` too, as the `const` compiles.
   ([Wire it in](https://nestrs.dev/main/oauth-resource/#wire-it-in))
   **Breaking** for a deployment setting such a URI, whose authorization server mints
-  the new spelling with it, and for such a `type` (upgrading, step 25).
+  the new spelling with it, and for such a `type` (upgrading, step 26).
 - **The test kit takes a header's value as its bytes**: `TestRequestBuilder::header`,
   `TestResponse::assert_header`, `TestResponse::assert_header_all` and
   `WsSocketBuilder::header` send and compare text outside ASCII, whatever release of
   `http` the app resolves.
   ([Sending a request](https://nestrs.dev/main/testing/#sending-a-request))
-  **Breaking** for an integer, written as its text (upgrading, step 26).
+  **Breaking** for an integer, written as its text (upgrading, step 27).
 
 ### Security
 
@@ -1232,7 +1232,7 @@ chain to the store.
   ([Naming why a credential was refused](https://nestrs.dev/main/guards/#naming-why-a-credential-was-refused))
   **Breaking:** `Denial::invalid_credential`, `stamp_bearer_error` and
   `bearer_error_described` take one, `Denial::bearer_error` and `AuthError::error_code`
-  answer one, and `nest_rs::http::challenge` declares no code (upgrading, step 23).
+  answer one, and `nest_rs::http::challenge` declares no code (upgrading, step 24).
 - **A config read through a reader built in another case runs the retired-key
   refusal.** `ConfigService::for_namespace("HTTP")` read `http`'s variables and
   skipped the check on the keys 7.0 retired, so a `<PREFIX>_HTTP__HSTS` still set
@@ -1332,9 +1332,15 @@ chain to the store.
   waiting to write to it. A directory the process may enter but not list answers its
   `index.html`, where it answered `500`.
   ([What is never served](https://nestrs.dev/main/static-files/#what-is-never-served))
-- A `#[crud]` on the other edge's struct — `nest_rs::http::crud` on a `#[resolver]`,
-  `nest_rs::graphql::crud` on a `#[controller]` — is refused in one sentence naming
-  the import to write, where rustc's errors named the macro's hidden items.
+- A `#[crud]`, a `#[routes]` or an `#[operations]` on a struct its edge does not
+  decorate — `nest_rs::http::crud` on a `#[resolver]`, `nest_rs::graphql::crud` on a
+  `#[controller]`, either edge's block on a bare struct — is one error at the type the
+  block names, saying the import or the decorator to write, whatever the block
+  declares and its service offers; rustc's errors named the macro's hidden items. On
+  an `#[injectable]` or `#[mcp]` struct, rustc's own `E0119` stays beside it.
+  **Breaking** for an `#[operations]` block, or GraphQL's `#[crud]`, left with no
+  operation on a controller or a gateway: it compiled and served nothing (upgrading,
+  step 22).
 - `nestrs g graphql` flags an entity whose `#[expose(...)]` is written by its path or
   under a `#[cfg_attr]`, each header of it, and leaves one that a build already
   flags, naming the lines that take its condition; it said the file held none and

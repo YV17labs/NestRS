@@ -269,21 +269,36 @@ impl CrudDeclaration {
     /// host named `host`: aliases of the projections off the service, and the
     /// one function reaching the service through the host's `#[inject]` field
     /// of its type, so a host injecting none is refused once, at the block.
+    /// The service is read through `edge`, a `usize` const of the trait the
+    /// edge's struct half implements on its host: on another edge's struct that
+    /// const is the block's one error, whatever the service offers.
     /// Only what a generated op reads is declared, so none is left unused.
-    pub fn types(&self, host: &Ident, self_ty: &Type, ops: GeneratedOps) -> CrudTypes {
+    pub fn types(
+        &self,
+        host: &Ident,
+        self_ty: &Type,
+        edge: &TokenStream2,
+        ops: GeneratedOps,
+    ) -> CrudTypes {
         let host = host.unraw();
         let alias = |what: &str| format_ident!("__NestrsCrud{}{}", host, what);
-        let service = &self.service;
+        let written = &self.service;
         let accessor = format_ident!(
             "__nestrs_crud_{}_service",
             crate::casing::snake_case(&host.to_string())
         );
+        let service = alias("Service");
         let entity = alias("Entity");
         let output = alias("Output");
         let create = alias("Create");
         let update = alias("Update");
+        // An array's length is a body of its own: a host with no `edge` is refused there,
+        // once, and rustc asks nothing of a type read off it. A reference, for a `dyn` service.
         let reached = ops.any().then(|| {
             quote! {
+                #[doc(hidden)]
+                type #service = <<[&'static #written; #edge] as ::core::iter::IntoIterator>::Item
+                    as ::core::ops::Deref>::Target;
                 #[doc(hidden)]
                 fn #accessor(host: &#self_ty) -> &#service {
                     <#self_ty as ::nest_rs_core::__private::Injects<#service>>::injected(host)
@@ -674,21 +689,32 @@ mod tests {
         let cfg = parse(quote! { service = UsersService }).expect("parses");
         let host: Ident = parse_quote!(UsersController);
         let self_ty: Type = parse_quote!(UsersController);
-        let types = cfg.types(&host, &self_ty, ALL);
+        let types = cfg.types(&host, &self_ty, &quote!(EDGE), ALL);
         let aliases = types.aliases.to_string();
+        let service = quote! {
+            type __NestrsCrudUsersControllerService =
+                <<[&'static UsersService; EDGE] as ::core::iter::IntoIterator>::Item
+                    as ::core::ops::Deref>::Target;
+        };
+        assert!(aliases.contains(&service.to_string()), "{aliases}");
+        assert_eq!(
+            aliases.matches("UsersService").count(),
+            1,
+            "nothing is read off the service as written: {aliases}"
+        );
         assert!(
             aliases.contains(
                 "fn __nestrs_crud_users_controller_service (host : & UsersController) -> & \
-                 UsersService { < UsersController as :: nest_rs_core :: __private :: Injects < \
-                 UsersService >> :: injected (host) }"
+                 __NestrsCrudUsersControllerService { < UsersController as :: nest_rs_core :: \
+                 __private :: Injects < __NestrsCrudUsersControllerService >> :: injected (host) }"
             ),
             "{aliases}",
         );
         for read in [
-            "< UsersService as :: nest_rs_seaorm :: CrudService > :: Entity",
+            "< __NestrsCrudUsersControllerService as :: nest_rs_seaorm :: CrudService > :: Entity",
             "< __NestrsCrudUsersControllerEntity as :: nest_rs_seaorm :: Exposed > :: Wire",
-            "< UsersService as :: nest_rs_seaorm :: Creatable > :: Create",
-            "< UsersService as :: nest_rs_seaorm :: Updatable > :: Update",
+            "< __NestrsCrudUsersControllerService as :: nest_rs_seaorm :: Creatable > :: Create",
+            "< __NestrsCrudUsersControllerService as :: nest_rs_seaorm :: Updatable > :: Update",
         ] {
             assert!(aliases.contains(read), "{read}: {aliases}");
         }
@@ -707,11 +733,16 @@ mod tests {
         let cfg = parse(quote! { service = crate::users::UsersService }).expect("parses");
         let host: Ident = parse_quote!(UsersController);
         let self_ty: Type = parse_quote!(super::http::UsersController);
-        let aliases = cfg.types(&host, &self_ty, ALL).aliases.to_string();
+        let aliases = cfg
+            .types(&host, &self_ty, &quote!(EDGE), ALL)
+            .aliases
+            .to_string();
+        let written = quote!([&'static crate::users::UsersService; EDGE]).to_string();
+        assert!(aliases.contains(&written), "{aliases}");
         assert!(
             aliases.contains(
                 "< super :: http :: UsersController as :: nest_rs_core :: __private :: Injects < \
-                 crate :: users :: UsersService >> :: injected (host)"
+                 __NestrsCrudUsersControllerService >> :: injected (host)"
             ),
             "{aliases}",
         );
@@ -744,7 +775,10 @@ mod tests {
             delete: false,
             ..ALL
         };
-        let aliases = cfg.types(&host, &self_ty, read_only).aliases.to_string();
+        let aliases = cfg
+            .types(&host, &self_ty, &quote!(EDGE), read_only)
+            .aliases
+            .to_string();
         assert!(aliases.contains("Exposed"), "{aliases}");
         assert!(!aliases.contains("Creatable") && !aliases.contains("Updatable"));
         let delete_only = GeneratedOps {
@@ -756,13 +790,20 @@ mod tests {
             delete: true,
             ..delete_only
         };
-        let aliases = cfg.types(&host, &self_ty, delete_only).aliases.to_string();
+        let aliases = cfg
+            .types(&host, &self_ty, &quote!(EDGE), delete_only)
+            .aliases
+            .to_string();
         assert!(aliases.contains("CrudService") && !aliases.contains("Exposed"));
         let none = GeneratedOps {
             delete: false,
             ..delete_only
         };
-        assert!(cfg.types(&host, &self_ty, none).aliases.is_empty());
+        assert!(
+            cfg.types(&host, &self_ty, &quote!(EDGE), none)
+                .aliases
+                .is_empty()
+        );
     }
 
     /// The names a GraphQL client asks for, pinned: a host named in the

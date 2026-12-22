@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use proc_macro2::{Group, Spacing, TokenStream as TokenStream2, TokenTree};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{Fields, FnArg, Ident, ItemStruct, Pat, Signature, Type};
 
 use crate::attrs::Conditional;
@@ -535,7 +535,7 @@ pub fn injected_optional_fns(
 ///
 /// One function over one [`LayerDeps`], so a key never goes without its label.
 pub fn injected_methods_with_layers<'a>(
-    self_ty: &impl quote::ToTokens,
+    host: &HostFns,
     layers: &LayerDeps,
     params: impl IntoIterator<Item = Conditional<'a, Type>>,
     resolved: impl IntoIterator<Item = Conditional<'a, Type>>,
@@ -552,30 +552,34 @@ pub fn injected_methods_with_layers<'a>(
         (cfgs, carried_remedy(item, &key))
     });
     let remedies = remedies_body(
-        quote! { <#self_ty>::__nestrs_injected_remedies() },
+        host.call("injected_remedies", None),
         param_asks.chain(resolved_asks),
     );
+    let injected = host.call("injected", None);
+    let injected_names = host.call("injected_names", None);
+    let injected_optional = host.call("injected_optional", None);
+    let injected_optional_names = host.call("injected_optional_names", None);
     quote! {
         fn injected() -> ::std::vec::Vec<::core::any::TypeId> {
-            let mut __keys = <#self_ty>::__nestrs_injected();
+            let mut __keys = #injected;
             let __layers: ::std::vec::Vec<::core::any::TypeId> = ::std::vec![ #(#keys),* ];
             __keys.extend(__layers);
             __keys
         }
 
         fn injected_names() -> ::std::vec::Vec<&'static str> {
-            let mut __names = <#self_ty>::__nestrs_injected_names();
+            let mut __names = #injected_names;
             let __layers: ::std::vec::Vec<&'static str> = ::std::vec![ #(#labels),* ];
             __names.extend(__layers);
             __names
         }
 
         fn injected_optional() -> ::std::vec::Vec<::core::any::TypeId> {
-            <#self_ty>::__nestrs_injected_optional()
+            #injected_optional
         }
 
         fn injected_optional_names() -> ::std::vec::Vec<&'static str> {
-            <#self_ty>::__nestrs_injected_optional_names()
+            #injected_optional_names
         }
 
         #injected_per_request
@@ -597,6 +601,63 @@ pub fn injected_remedies_fn(remedies: &[TokenStream2]) -> TokenStream2 {
         pub fn __nestrs_injected_remedies() -> ::std::vec::Vec<::nest_rs_core::InjectedRemedy> {
             #body
         }
+    }
+}
+
+/// The hidden functions an edge's struct half emits on its host, repeated in its
+/// impl of the edge's host trait (`ControllerHost`, `ResolverHost`): an impl half
+/// calling them through that trait is refused once on a struct it does not build.
+/// The trait names each without its `__nestrs_`: rustc offers a trait declaring the
+/// name a call misses, and an edge calling the struct's own is no reason to name one.
+pub fn host_trait_fns() -> TokenStream2 {
+    quote! {
+        fn from_container(container: &::nest_rs_core::Container) -> Self {
+            Self::__nestrs_from_container(container)
+        }
+
+        fn host_meta() -> ::std::vec::Vec<::nest_rs_core::__private::MetaValue> {
+            Self::__nestrs_host_meta()
+        }
+
+        fn injected() -> ::std::vec::Vec<::core::any::TypeId> {
+            Self::__nestrs_injected()
+        }
+
+        fn injected_names() -> ::std::vec::Vec<&'static str> {
+            Self::__nestrs_injected_names()
+        }
+
+        fn injected_optional() -> ::std::vec::Vec<::core::any::TypeId> {
+            Self::__nestrs_injected_optional()
+        }
+
+        fn injected_optional_names() -> ::std::vec::Vec<&'static str> {
+            Self::__nestrs_injected_optional_names()
+        }
+
+        fn injected_remedies() -> ::std::vec::Vec<::nest_rs_core::InjectedRemedy> {
+            Self::__nestrs_injected_remedies()
+        }
+    }
+}
+
+/// Where an impl half calls the functions its struct half generates on the host.
+#[non_exhaustive]
+pub enum HostFns {
+    /// On the struct, `<Host>`: its own hidden functions.
+    Own(TokenStream2),
+    /// Through its edge's host trait, `<Host as ControllerHost>` ([`host_trait_fns`]).
+    Edge(TokenStream2),
+}
+
+impl HostFns {
+    /// The call of `function`, named without its `__nestrs_`, on `argument`.
+    pub fn call(&self, function: &str, argument: Option<TokenStream2>) -> TokenStream2 {
+        let (host, function) = match self {
+            Self::Own(host) => (host, format_ident!("__nestrs_{function}")),
+            Self::Edge(host) => (host, format_ident!("{function}")),
+        };
+        quote!(#host::#function(#argument))
     }
 }
 
@@ -1025,7 +1086,7 @@ mod tests {
         let gated = [quote!(#[cfg(feature = "cache")])];
         let service: Type = parse_quote!(RedisConnection<Cache>);
         let emitted = injected_methods_with_layers(
-            &quote!(CacheController),
+            &HostFns::Own(quote!(<CacheController>)),
             &layer_deps(std::iter::empty::<&Type>()),
             [Conditional {
                 cfgs: &gated,

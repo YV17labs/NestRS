@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3, one entry each of
-steps 14, 17 and 25 and two of step 19 change behaviour alone, so no compiler sends you
+steps 14, 17 and 26 and two of step 19 change behaviour alone, so no compiler sends you
 there.
 
 ## 1. Move the manifest
@@ -1044,7 +1044,29 @@ told no client anything. The key marks the operation in the document and sends t
 
 **What to search for:** `cfg_attr` holding `deprecated` on a handler
 
-## 22. Name a timed step with a `MetricName`
+## 22. Keep `#[operations]` on a resolver
+
+### Moving a block that compiled to nothing
+
+Move an `#[operations]` block onto a `#[resolver]` struct, or delete it when it is empty:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+ #[operations]
+-impl PostsController {
++impl PostsResolver {
+     #[cfg(feature = "beta")]
+     #[query]
+     #[public]
+     async fn post_count(&self) -> i32 {
+```
+
+With `beta` off, the block compiled on a controller with no `#[routes]`, or on a gateway with no
+`#[messages]`, and served nothing. The build now stops at the type it names, whatever the block
+declares, and GraphQL's `#[crud]` follows.
+
+**What to search for:** `#[operations]`, `graphql::crud`
+
+## 23. Name a timed step with a `MetricName`
 
 ### Declaring the name
 
@@ -1063,7 +1085,7 @@ and now does not compile: what varies from one request to the next goes in
 
 **What to search for:** `timings.record(`, `record_with_desc(`
 
-## 23. Name a bearer error code by its type
+## 24. Name a bearer error code by its type
 
 A `BearerErrorCode` is held to RFC 6750 §3's grammar, so no code breaks out of the
 challenge naming it.
@@ -1109,7 +1131,7 @@ The old name is `E0425`, or `E0432` where it is imported. `INVALID_REQUEST` and
 
 **What to search for:** `challenge::INVALID_`, `challenge::INSUFFICIENT_SCOPE`
 
-## 24. Name a required scope by its `Scope`
+## 25. Name a required scope by its `Scope`
 
 A scope an operation requires stays a `Scope` up to the edge, so none leaves a
 challenge without its `scope`.
@@ -1145,7 +1167,7 @@ The old comparison is `E0277`. `as_str` reads one's text.
 
 **What to search for:** `missing_scopes(`, `required_scopes()`
 
-## 25. Percent-encode the URIs your app publishes
+## 26. Percent-encode the URIs your app publishes
 
 ### Writing the resource and its issuers
 
@@ -1182,7 +1204,7 @@ A `const` holding the old one is `E0080`, naming the rule.
 
 **What to search for:** `.with_type(` over a `%`
 
-## 26. Write a test header's value as its text
+## 27. Write a test header's value as its text
 
 ### Sending and asserting a number
 
@@ -1222,9 +1244,10 @@ number
 | A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 | The build stops at a key of an `#[expose]` | [Step 20](#20-drop-the-expose-keys-nothing-reads) |
 | The build stops at a handler's `#[cfg_attr(…, deprecated)]` | [Step 21](#21-deprecate-a-route-for-its-clients) |
-| A panic says a Server-Timing metric's name is a token | [Step 22](#22-name-a-timed-step-with-a-metricname) |
-| The boot refuses the resource or an issuer as no canonical resource URI | [Step 25](#25-percent-encode-the-uris-your-app-publishes) |
-| Every token answers `401` once the resource is respelled | [Step 25](#25-percent-encode-the-uris-your-app-publishes) |
+| The build says a struct is no `#[resolver]` | [Step 22](#22-keep-operations-on-a-resolver) |
+| A panic says a Server-Timing metric's name is a token | [Step 23](#23-name-a-timed-step-with-a-metricname) |
+| The boot refuses the resource or an issuer as no canonical resource URI | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
+| Every token answers `401` once the resource is respelled | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
 
 ## Going further
 

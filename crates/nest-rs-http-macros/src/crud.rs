@@ -44,6 +44,7 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     let ops = cfg.generated_ops(&existing, |op| op.name().to_owned())?;
     let prefix_check = by_id_path_check(&self_ty, ops);
 
+    let edge = controller_host(&self_ty);
     let CrudTypes {
         service,
         entity,
@@ -51,7 +52,7 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
         create,
         update,
         aliases,
-    } = cfg.types(&host, &self_ty, ops);
+    } = cfg.types(&host, &self_ty, &quote!(#edge::PATH_PARAMETERS), ops);
     let noun = resource_noun(&host, "Controller");
 
     // Emitted as a path, not interpolated: the loader `bind = Service` runs on
@@ -459,6 +460,7 @@ mod tests {
             assert!(out.contains(method), "{method}: {out}");
         }
         for alias in [
+            "type __NestrsCrudThingsService",
             "fn __nestrs_crud_things_service",
             "type __NestrsCrudThingsEntity",
             "type __NestrsCrudThingsOutput",

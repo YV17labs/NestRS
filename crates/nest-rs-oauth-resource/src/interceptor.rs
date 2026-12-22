@@ -61,37 +61,42 @@ impl ResourceChallenge {
         }
         // Never touch a non-`Bearer` scheme or a challenge already carrying the
         // pointer; otherwise merge the pointer in, keeping RFC 6750 §3.1's `error`.
+        let whole = self.metadata.challenge();
         let merged = match res.headers().get(header::WWW_AUTHENTICATE) {
-            // Nothing written yet (the guard-denial path): the full challenge,
-            // with the RFC 6750 §3.1 code the guard recorded on the request.
-            None => Cow::Borrowed(self.metadata.challenge()),
+            // Nothing written yet: the full challenge.
+            None => Cow::Borrowed(whole.as_bytes()),
             Some(existing) => {
-                let Ok(existing) = existing.to_str() else {
+                let Some(params) = bearer_params(existing) else {
                     return;
                 };
-                let existing = existing.trim();
-                let is_bearer = existing
-                    .get(..BEARER.len())
-                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case(BEARER));
-                if !is_bearer || existing.contains("resource_metadata") {
+                if holds(params, "resource_metadata") {
                     return;
                 }
-                let params = existing[BEARER.len()..].trim_start().trim_end_matches(',');
                 if params.is_empty() {
-                    Cow::Borrowed(self.metadata.challenge())
+                    Cow::Borrowed(whole.as_bytes())
                 } else {
                     // `challenge()` is `Bearer <params>`: this response's params go first.
-                    let pointer = self.metadata.challenge()[BEARER.len()..].trim_start();
-                    Cow::Owned(format!("{BEARER} {params}, {pointer}"))
+                    let pointer = whole[BEARER.len()..].trim_start();
+                    Cow::Owned(
+                        [
+                            BEARER.as_bytes(),
+                            b" ".as_slice(),
+                            params,
+                            b", ".as_slice(),
+                            pointer.as_bytes(),
+                        ]
+                        .concat(),
+                    )
                 }
             }
         };
-        match HeaderValue::from_str(&merged) {
+        match HeaderValue::from_bytes(&merged) {
             Ok(value) => {
                 res.headers_mut().insert(header::WWW_AUTHENTICATE, value);
             }
-            // Unreachable: every component was character-checked at boot. The
-            // challenge stays out of the line: its pointer holds the resource's URI.
+            // Unreachable: the pointer was character-checked at boot, and what it
+            // joins stood in a header. The challenge stays out of the line: its
+            // pointer holds the resource's URI.
             Err(error) => tracing::error!(
                 target: crate::TARGET,
                 %error,
@@ -160,20 +165,40 @@ impl ResourceChallenge {
 
 /// Whether `res` already carries RFC 6750 §3.1's `insufficient_scope` challenge.
 fn carries_step_up(res: &Response) -> bool {
-    let Some(Ok(existing)) = res
-        .headers()
+    res.headers()
         .get(header::WWW_AUTHENTICATE)
-        .map(HeaderValue::to_str)
-    else {
-        return false;
-    };
-    existing
-        .get(..BEARER.len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(BEARER))
-        && existing.contains(&format!(
-            r#"error="{}""#,
-            BearerErrorCode::INSUFFICIENT_SCOPE
-        ))
+        .and_then(bearer_params)
+        .is_some_and(|params| {
+            holds(
+                params,
+                &format!(r#"error="{}""#, BearerErrorCode::INSUFFICIENT_SCOPE),
+            )
+        })
+}
+
+/// The parameters of `challenge`, as the bytes it holds, where its scheme is
+/// `Bearer`: a quoted string may hold text outside ASCII (RFC 9110 §5.6.4),
+/// which `to_str` refuses.
+fn bearer_params(challenge: &HeaderValue) -> Option<&[u8]> {
+    let (scheme, params) = challenge
+        .as_bytes()
+        .trim_ascii()
+        .split_at_checked(BEARER.len())?;
+    if !scheme.eq_ignore_ascii_case(BEARER.as_bytes()) {
+        return None;
+    }
+    let mut params = params.trim_ascii_start();
+    while let Some(held) = params.strip_suffix(b",") {
+        params = held;
+    }
+    Some(params)
+}
+
+/// Whether `params` hold `text`, which is never empty.
+fn holds(params: &[u8], text: &str) -> bool {
+    params
+        .windows(text.len())
+        .any(|held| held == text.as_bytes())
 }
 
 #[cfg(test)]
@@ -184,7 +209,12 @@ mod tests {
         challenge_advertising(res, Vec::new())
     }
 
-    fn challenge_advertising(mut res: Response, scopes_supported: Vec<String>) -> Option<String> {
+    fn challenge_advertising(res: Response, scopes_supported: Vec<String>) -> Option<String> {
+        stamped(res, scopes_supported).map(|v| v.to_str().expect("ascii").to_owned())
+    }
+
+    /// The challenge `res` leaves with, as it stands.
+    fn stamped(mut res: Response, scopes_supported: Vec<String>) -> Option<HeaderValue> {
         let metadata = ProtectedResourceMetadata::new(
             "https://api.example.com".into(),
             vec!["https://auth.example.com".into()],
@@ -196,9 +226,7 @@ mod tests {
             metadata: Arc::new(metadata),
         }
         .stamp(&mut res);
-        res.headers()
-            .get(header::WWW_AUTHENTICATE)
-            .map(|v| v.to_str().expect("ascii").to_owned())
+        res.headers().get(header::WWW_AUTHENTICATE).cloned()
     }
 
     fn status(code: StatusCode) -> Response {
@@ -216,6 +244,32 @@ mod tests {
                 "Bearer resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\""
             ),
         );
+    }
+
+    /// RFC 9110 §5.6.4: a quoted string may hold text outside ASCII, a `realm`
+    /// an app writes, in UTF-8 or in Latin-1.
+    #[test]
+    fn a_bearer_challenge_quoting_text_outside_ascii_keeps_its_bytes_and_gains_the_pointer() {
+        for held in [
+            "Bearer realm=\"café\"".as_bytes(),
+            b"Bearer realm=\"caf\xe9\"".as_slice(),
+        ] {
+            let mut res = status(StatusCode::UNAUTHORIZED);
+            res.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_bytes(held).expect("a header value"),
+            );
+            let expected = [
+                held,
+                b", resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\"",
+            ]
+            .concat();
+            let challenge = stamped(res, Vec::new()).expect("a 401 carries a challenge");
+            assert_eq!(
+                challenge,
+                HeaderValue::from_bytes(&expected).expect("a header value")
+            );
+        }
     }
 
     #[test]
@@ -266,13 +320,18 @@ mod tests {
         let hand_built = challenge_for(outside()).expect("a step-up challenge");
         assert!(!hand_built.contains("scope=\""), "{hand_built}");
 
-        let mut stamped = outside();
-        stamped.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Bearer error=\"insufficient_scope\""),
-        );
-        let challenge = challenge_for(stamped).expect("a step-up challenge");
-        assert!(challenge.contains("resource_metadata="), "{challenge}");
+        for said in [
+            "Bearer error=\"insufficient_scope\"",
+            "Bearer error=\"insufficient_scope\", realm=\"café\"",
+        ] {
+            let mut said_already = outside();
+            said_already.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_bytes(said.as_bytes()).expect("a header value"),
+            );
+            let challenge = challenge_for(said_already).expect("a step-up challenge");
+            assert!(challenge.contains("resource_metadata="), "{challenge}");
+        }
 
         let event = logs.expect_one(crate::TARGET, LEFT_OUT);
         assert_eq!(event.level, "warn");

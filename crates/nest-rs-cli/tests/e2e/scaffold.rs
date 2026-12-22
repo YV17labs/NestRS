@@ -387,7 +387,7 @@ async fn the_generated_processor_tasks_and_listener_run_where_the_app_serves_the
     let heard = logs.find(operation_log::TARGET, nest_rs::events::unit::DISPATCH.name());
     assert!(
         heard.iter().any(|line| {
-            line.field("method").as_deref() == Some("on_changed")
+            line.field("method").as_deref() == Some("on_gauge_changed")
                 && line.field("outcome").as_deref() == Some(operation_log::OK)
         }),
         "{heard:#?}"

@@ -305,7 +305,7 @@ pub(crate) const EVENTS_LISTENER: &str = r#"use anyhow::Result;
 use nest_rs::core::injectable;
 use nest_rs::events::listeners;
 
-use crate::{{snake}}::{{event}};
+use {{event_use}};
 
 #[injectable]
 pub struct {{listener}};
@@ -316,7 +316,7 @@ impl {{listener}} {
     // its own: an `Err` rolls back what it wrote and is logged at `error`.
     // Cut after ten minutes unless `#[on_event(timeout = "…")]` says otherwise.
     #[on_event]
-    async fn on_changed(&self, event: {{event}}) -> Result<()> {
+    async fn {{on}}(&self, event: {{event}}) -> Result<()> {
         let _ = event;
         Ok(())
     }
@@ -326,7 +326,7 @@ impl {{listener}} {
 /// The published fact the `events/` listener receives — at the feature *port*,
 /// where the emitting service and every listener import it.
 pub(crate) const EVENTS_EVENT: &str = r#"/// A `{{kebab}}` fact, emitted on the event bus. Rename it to what happened
-/// (e.g. `PostPublishedEvent`).
+/// (`PostPublishedEvent`), and its file with it where the file is named for it.
 #[derive(Debug, Clone)]
 pub struct {{event}} {
     pub id: String,

@@ -684,6 +684,12 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
             &["module `event` already exists at", "posts/event/mod.rs"][..],
         ),
         (
+            "events",
+            &[("event.rs", PUBLISHED)][..],
+            "",
+            &["module `event` already exists at", "posts/event.rs"][..],
+        ),
+        (
             "queue",
             &[("commands/mod.rs", "")][..],
             "",
@@ -722,6 +728,128 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
         }
         assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
     }
+}
+
+const PUBLISHED: &str = "#[derive(Debug, Clone)]\npub struct PostPublishedEvent {\n    \
+                         pub id: String,\n}\n";
+
+/// A port publishing a fact has it listened for, never declared again.
+#[test]
+fn g_events_listens_for_the_fact_its_port_publishes() {
+    let inline = format!("pub mod event {{\n    {PUBLISHED}}}\n");
+    for (files, lines, import, declared_in) in [
+        (
+            &[("event.rs", PUBLISHED)][..],
+            "mod event;\npub use event::PostPublishedEvent;\n",
+            "use crate::posts::PostPublishedEvent;",
+            "posts/event.rs",
+        ),
+        (
+            &[
+                (
+                    "event/mod.rs",
+                    "mod post_published_event;\n\npub use post_published_event::PostPublishedEvent;\n",
+                ),
+                ("event/post_published_event.rs", PUBLISHED),
+            ][..],
+            "mod event;\n",
+            "use crate::posts::event::PostPublishedEvent;",
+            "posts/event/post_published_event.rs",
+        ),
+        (
+            &[][..],
+            inline.as_str(),
+            "use crate::posts::event::PostPublishedEvent;",
+            "posts/mod.rs",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let port = port_holding(dir.path(), files, lines);
+        let before = files_under(&port);
+
+        let printed = run_ok(dir.path(), &["g", "events", "posts"]);
+
+        let after = files_under(&port);
+        let added: Vec<&PathBuf> = after.keys().filter(|f| !before.contains_key(*f)).collect();
+        assert_eq!(
+            added,
+            ["events/listener.rs", "events/mod.rs", "events/module.rs"].map(Path::new),
+            "{lines}"
+        );
+        for (file, bytes) in &before {
+            let edited = ["mod.rs", "module.rs"]
+                .map(Path::new)
+                .contains(&file.as_path());
+            assert_eq!(&after[file] != bytes, edited, "{}", file.display());
+        }
+        let module = fs::read_to_string(port.join("module.rs")).unwrap();
+        assert!(module.contains("imports = [EventsModule]"), "{module}");
+        let listener = fs::read_to_string(port.join("events/listener.rs")).unwrap();
+        for held in [
+            import,
+            "async fn on_post_published(",
+            "event: PostPublishedEvent)",
+        ] {
+            assert!(listener.contains(held), "`{held}`: {listener}");
+        }
+        assert!(
+            printed.contains("listens for `PostPublishedEvent`")
+                && printed.contains(declared_in)
+                && printed.contains("no event was written"),
+            "{printed}"
+        );
+        run_ok(dir.path(), &["lint"]);
+    }
+}
+
+#[test]
+fn g_events_writes_its_own_event_beside_facts_it_cannot_choose_from() {
+    let two = format!("{PUBLISHED}\n#[derive(Clone)]\npub struct PostDeletedEvent;\n");
+    for source in [
+        two.as_str(),
+        "pub struct PostPublishedEvent {\n    pub id: String,\n}\n",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let port = port_holding(
+            dir.path(),
+            &[("event.rs", source)],
+            "mod event;\npub use event::*;\n",
+        );
+
+        let printed = run_ok(dir.path(), &["g", "events", "posts"]);
+
+        assert_eq!(fs::read_to_string(port.join("event.rs")).unwrap(), source);
+        let written = fs::read_to_string(port.join("post_changed_event.rs")).unwrap();
+        assert!(written.contains("pub struct PostChangedEvent"), "{written}");
+        let index = fs::read_to_string(port.join("mod.rs")).unwrap();
+        let (declared, bound) = index_of(&index);
+        assert!(
+            declared.iter().any(|name| name == "post_changed_event")
+                && bound.iter().any(|name| name == "PostChangedEvent"),
+            "{index}"
+        );
+        let listener = fs::read_to_string(port.join("events/listener.rs")).unwrap();
+        assert!(listener.contains("async fn on_post_changed("), "{listener}");
+        assert!(
+            printed.contains("crates/features/src/posts/post_changed_event.rs")
+                && printed.contains("crates/features/src/posts/mod.rs"),
+            "{printed}"
+        );
+        run_ok(dir.path(), &["lint"]);
+    }
+}
+
+#[test]
+fn an_events_adapter_deleted_is_generated_again_over_the_event_it_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = port_holding(dir.path(), &[], "");
+    run_ok(dir.path(), &["g", "events", "posts"]);
+    let whole = files_under(&port);
+    fs::remove_dir_all(port.join("events")).unwrap();
+
+    run_ok(dir.path(), &["g", "events", "posts"]);
+
+    assert_eq!(files_under(&port), whole);
 }
 
 /// What a refusal says to do, done, is refused no more.

@@ -1,14 +1,15 @@
 //! What a port's source says an adapter over it may name: its `CrudService`, the
 //! entity that service reads, whether `crate::<port>::Entity` resolves, the subject
-//! and the queue the port declares, its indexes and the names they hold. Read with
-//! `syn` over every file the port's module tree declares, as the compiler reads it,
-//! since a `use` tree names a file by more spellings than a text search follows. An
-//! item under `#[cfg(test)]` is not in it.
+//! and the queue the port declares, the fact it publishes, its indexes and the names
+//! they hold. Read with `syn` over every file the port's module tree declares, as the
+//! compiler reads it, since a `use` tree names a file by more spellings than a text
+//! search follows. An item under `#[cfg(test)]` is not in it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use syn::parse::ParseStream;
+use syn::punctuated::Punctuated;
 use syn::{
     Expr, ExprLit, Ident, ImplItem, Item, Lit, LitStr, Meta, MetaNameValue, Token, Type, UseTree,
     Visibility,
@@ -99,6 +100,17 @@ pub(super) struct QueuePort {
     pub(super) file: PathBuf,
 }
 
+/// A fact the port publishes, as the listener under `events/` names it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FactPort {
+    /// The event's type.
+    pub(super) event: String,
+    /// The module it is imported from, `crate::<port>` or one below it.
+    pub(super) from: String,
+    /// The file declaring it.
+    pub(super) file: PathBuf,
+}
+
 /// One struct under `#[queue]`, and the module declaring it.
 struct Marker<'a> {
     ident: String,
@@ -180,13 +192,7 @@ impl Port {
         } = marker.module;
         let processor =
             [Transport::Queue.folder(), Transport::Queue.handler_mod()].map(str::to_owned);
-        let it = Some(Named::Here(declared_in.clone(), marker.ident.clone()));
-        let Some(from) = (0..=declared_in.len())
-            .map(|depth| &declared_in[..depth])
-            .find(|from| {
-                self.opens(from, &processor) && self.named(&marker.ident, from, &processor) == it
-            })
-        else {
+        let Some(from) = self.reached(&marker.ident, declared_in, &processor) else {
             return Err(CliError::QueueUnreachable {
                 feature: self.name.clone(),
                 marker: marker.ident.clone(),
@@ -198,17 +204,64 @@ impl Port {
             matches!(declared, Some(Named::Here(..)))
                 && self.named(payload, from, &processor) == declared
         });
-        let from = ["crate", self.name.as_str()]
-            .into_iter()
-            .chain(from.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join("::");
         Ok(Some(QueuePort {
             marker: marker.ident.clone(),
             payload,
-            from,
+            from: self.spelled(from),
             file: file.clone(),
         }))
+    }
+
+    /// The fact the port publishes: the one named for it in any of its files, else the
+    /// only one its `event` and `<fact>_event` modules declare; `None` for none or several.
+    pub(super) fn fact(&self, names: &Names) -> Option<FactPort> {
+        let listener =
+            [Transport::Events.folder(), Transport::Events.handler_mod()].map(str::to_owned);
+        let mut in_an_event_module = Vec::new();
+        for module in &self.modules {
+            for event in module.items.iter().filter_map(published) {
+                let Some(from) = self.reached(&event, &module.path, &listener) else {
+                    continue;
+                };
+                let fact = FactPort {
+                    from: self.spelled(from),
+                    file: module.file.clone(),
+                    event,
+                };
+                if fact.event == names.event() {
+                    return Some(fact);
+                }
+                let of_events = |first: &String| first == "event" || first.ends_with("_event");
+                if module.path.first().is_some_and(of_events) {
+                    in_an_event_module.push(fact);
+                }
+            }
+        }
+        let [alone] = <[FactPort; 1]>::try_from(in_an_event_module).ok()?;
+        Some(alone)
+    }
+
+    /// The first module on the way to `declared_in`, the port's own first, that the module
+    /// `from` reaches and that names the item `ident` declared there.
+    fn reached<'a>(
+        &self,
+        ident: &str,
+        declared_in: &'a [String],
+        from: &[String],
+    ) -> Option<&'a [String]> {
+        let it = Some(Named::Here(declared_in.to_vec(), ident.to_owned()));
+        (0..=declared_in.len())
+            .map(|depth| &declared_in[..depth])
+            .find(|at| self.opens(at, from) && self.named(ident, at, from) == it)
+    }
+
+    /// The module `at` as the crate spells it, `crate::<port>` or one below it.
+    fn spelled(&self, at: &[String]) -> String {
+        ["crate", self.name.as_str()]
+            .into_iter()
+            .chain(at.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("::")
     }
 
     /// Every struct of the port under `#[queue]`; one whose arguments its macro would
@@ -352,6 +405,34 @@ impl Port {
             }
         }
     }
+}
+
+/// The fact `item` declares, by its name: a struct or an enum called for one, which a
+/// listener can take.
+fn published(item: &Item) -> Option<String> {
+    let (ident, generics, attributes) = match item {
+        Item::Struct(item) => (&item.ident, &item.generics, &item.attrs),
+        Item::Enum(item) => (&item.ident, &item.generics, &item.attrs),
+        _ => return None,
+    };
+    let name = ident.to_string();
+    let named = name
+        .strip_suffix("Event")
+        .is_some_and(|fact| !fact.is_empty());
+    // The bus takes an event that is `Clone + Send + 'static`.
+    let cloned = attributes.iter().any(|attribute| {
+        let derived = || {
+            attribute
+                .parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+                .unwrap_or_default()
+        };
+        attribute.path().is_ident("derive")
+            && derived()
+                .iter()
+                .filter_map(|path| path.segments.last())
+                .any(|last| last.ident == "Clone")
+    });
+    (named && cloned && generics.params.is_empty()).then_some(name)
 }
 
 /// What `item` declares by name, and how far it is seen.
@@ -1306,6 +1387,128 @@ mod tests {
         ] {
             let (_dir, port) = port(&[("mod.rs", index), (file, "pub struct Model;\n")]);
             assert_eq!(port.has_entity, held, "{index}");
+        }
+    }
+
+    #[test]
+    fn a_fact_is_the_port_s_by_its_name_or_alone_in_its_event_modules() {
+        const PUBLISHED: &str = "#[derive(Debug, Clone)]\npub struct PostPublishedEvent;\n";
+        const CHANGED: &str =
+            "#[derive(std::clone::Clone)]\npub enum PostChangedEvent {\n    Renamed,\n}\n";
+        let both = format!("{PUBLISHED}{CHANGED}");
+        let two = format!("{PUBLISHED}#[derive(Clone)]\npub struct PostDeletedEvent;\n");
+        let exported = "mod event;\npub use event::*;\n";
+        let inline = format!("pub mod event {{\n{PUBLISHED}}}\n");
+        let published = |from, file| Some(("PostPublishedEvent", from, file));
+        for (files, expected) in [
+            (
+                vec![("mod.rs", exported), ("event.rs", PUBLISHED)],
+                published("crate::posts", "event.rs"),
+            ),
+            (
+                vec![("mod.rs", "mod event;\n"), ("event.rs", PUBLISHED)],
+                published("crate::posts::event", "event.rs"),
+            ),
+            (
+                vec![
+                    ("mod.rs", "mod event;\n"),
+                    (
+                        "event/mod.rs",
+                        "mod published;\npub use published::PostPublishedEvent;\n",
+                    ),
+                    ("event/published.rs", PUBLISHED),
+                ],
+                published("crate::posts::event", "event/published.rs"),
+            ),
+            (
+                vec![("mod.rs", inline.as_str())],
+                published("crate::posts::event", "mod.rs"),
+            ),
+            (
+                vec![
+                    ("mod.rs", "mod post_published_event;\n"),
+                    ("post_published_event.rs", PUBLISHED),
+                ],
+                published(
+                    "crate::posts::post_published_event",
+                    "post_published_event.rs",
+                ),
+            ),
+            (vec![("mod.rs", exported), ("event.rs", two.as_str())], None),
+            (
+                vec![("mod.rs", exported), ("event.rs", both.as_str())],
+                Some(("PostChangedEvent", "crate::posts", "event.rs")),
+            ),
+            (
+                vec![
+                    ("mod.rs", "mod facts;\npub use facts::PostChangedEvent;\n"),
+                    ("facts.rs", CHANGED),
+                ],
+                Some(("PostChangedEvent", "crate::posts", "facts.rs")),
+            ),
+            (
+                vec![
+                    ("mod.rs", "mod facts;\npub use facts::*;\n"),
+                    ("facts.rs", PUBLISHED),
+                ],
+                None,
+            ),
+            // None the bus takes, or `events/` names.
+            (
+                vec![
+                    ("mod.rs", exported),
+                    (
+                        "event.rs",
+                        "#[derive(Debug)]\npub struct PostPublishedEvent;\n",
+                    ),
+                ],
+                None,
+            ),
+            (
+                vec![
+                    ("mod.rs", exported),
+                    (
+                        "event.rs",
+                        "#[derive(Clone)]\npub struct PostPublishedEvent<T>(pub T);\n",
+                    ),
+                ],
+                None,
+            ),
+            (
+                vec![
+                    ("mod.rs", exported),
+                    ("event.rs", "#[derive(Clone)]\nstruct PostPublishedEvent;\n"),
+                ],
+                None,
+            ),
+            (
+                vec![
+                    ("mod.rs", exported),
+                    (
+                        "event.rs",
+                        "#[cfg(test)]\n#[derive(Clone)]\npub struct PostPublishedEvent;\n",
+                    ),
+                ],
+                None,
+            ),
+            (
+                vec![
+                    ("mod.rs", exported),
+                    ("event.rs", "#[derive(Clone)]\npub struct Event;\n"),
+                ],
+                None,
+            ),
+        ] {
+            let (dir, port) = port(&files);
+            assert_eq!(
+                port.fact(&Names::parse("posts")),
+                expected.map(|(event, from, file): (&str, &str, &str)| FactPort {
+                    event: event.to_owned(),
+                    from: from.to_owned(),
+                    file: dir.path().join(file),
+                }),
+                "{files:?}"
+            );
         }
     }
 

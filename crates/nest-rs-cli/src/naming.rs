@@ -331,6 +331,11 @@ impl Names {
         format!("{}ChangedEvent", self.singular)
     }
 
+    /// Module of that fact's file beside a port's own `event` module.
+    pub(crate) fn event_mod(&self) -> String {
+        format!("{}_changed_event", self.table())
+    }
+
     /// Entity/wire-model name — singular Pascal (`users` → `User`).
     pub(crate) fn entity(&self) -> String {
         self.singular.clone()
@@ -433,6 +438,12 @@ pub(crate) fn migration_subject(raw: &str) -> Names {
     } else {
         Names::parse(&tokens.join("_"))
     }
+}
+
+/// The method a listener answers `event` with: `on_post_published`.
+pub(crate) fn listener_method(event: &str) -> String {
+    let fact = event.strip_suffix("Event").unwrap_or(event);
+    format!("on_{}", to_kebab(fact).replace('-', "_"))
 }
 
 /// `raw` in kebab case, a run of capitals one word (`GUARDS`, `HTTPServer`), as
@@ -795,6 +806,23 @@ mod tests {
         assert_eq!(migration_subject("create_add_ons").singular, "AddOn");
         assert_eq!(migration_subject("init").singular, "Init");
         assert_eq!(migration_subject("widgets").singular, "Widget");
+    }
+
+    #[test]
+    fn a_listener_answers_a_fact_by_what_happened() {
+        for (event, method) in [
+            ("PostPublishedEvent", "on_post_published"),
+            ("PostChangedEvent", "on_post_changed"),
+            ("OrderPlacedEvent", "on_order_placed"),
+        ] {
+            assert_eq!(listener_method(event), method);
+        }
+        for (port, module) in [
+            ("posts", "post_changed_event"),
+            ("blog_posts", "blog_post_changed_event"),
+        ] {
+            assert_eq!(Names::parse(port).event_mod(), module);
+        }
     }
 
     #[test]

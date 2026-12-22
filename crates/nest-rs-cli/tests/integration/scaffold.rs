@@ -417,8 +417,9 @@ fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
 
 /// A port laid out by hand takes the adapters over it: one whose `CrudService` moved
 /// into `services/` under a name of its own takes every one, each injecting the
-/// service by that name, and three declaring their queue, each where a port may, have
-/// it drained.
+/// service by that name, three declaring their queue, each where a port may, have it
+/// drained, and two publishing facts have the one alone listened for, or an event of
+/// their own beside several.
 #[test]
 fn every_adapter_compiles_over_a_port_laid_out_by_hand() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -447,8 +448,10 @@ pub struct {marker};
     let index = |marker: &str| {
         format!("mod publish;\n\npub use publish::{{\n    {marker},\n    PublishCommand,\n}};\n")
     };
-    for (name, files, lines) in [
+    let fact = |event: &str| format!("#[derive(Clone)]\npub struct {event};\n");
+    for (edge, name, files, lines) in [
         (
+            "queue",
             "notes",
             vec![
                 ("commands/mod.rs", index("NotesQueue")),
@@ -457,6 +460,7 @@ pub struct {marker};
             "mod commands;\npub use commands::{\n    NotesQueue,\n    PublishCommand,\n};\n",
         ),
         (
+            "queue",
             "labels",
             vec![(
                 "command.rs",
@@ -467,12 +471,34 @@ pub struct {marker};
             "mod command;\npub use command::LabelsQueue;\n",
         ),
         (
+            "queue",
             "tags",
             vec![
                 ("commands/mod.rs", index("TagsQueue")),
                 ("commands/publish.rs", publish("tags", "TagsQueue")),
             ],
             "mod commands;\n",
+        ),
+        (
+            "events",
+            "orders",
+            vec![("event.rs", fact("OrderPlacedEvent"))],
+            "mod event;\npub use event::OrderPlacedEvent;\n",
+        ),
+        (
+            "events",
+            "invoices",
+            vec![
+                (
+                    "event/mod.rs",
+                    "mod paid;\nmod voided;\n\npub use paid::InvoicePaidEvent;\n\
+                     pub use voided::InvoiceVoidedEvent;\n"
+                        .to_owned(),
+                ),
+                ("event/paid.rs", fact("InvoicePaidEvent")),
+                ("event/voided.rs", fact("InvoiceVoidedEvent")),
+            ],
+            "mod event;\npub use event::*;\n",
         ),
     ] {
         nestrs(&workspace, &["g", "feature", name], &[]);
@@ -485,7 +511,7 @@ pub struct {marker};
         let index = port.join("mod.rs");
         let written = std::fs::read_to_string(&index).expect("the port's index");
         std::fs::write(index, format!("{written}{lines}")).expect("written");
-        nestrs(&workspace, &["g", "queue", name], &[]);
+        nestrs(&workspace, &["g", edge, name], &[]);
     }
     patch_to_working_tree(&workspace);
 

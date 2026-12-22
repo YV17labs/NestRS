@@ -14,7 +14,8 @@
 //! for a port with none — so no generated operation is open by default: the
 //! workspace gets its auth adapter first when it has none.
 //!
-//! A queue the port declares is drained, never declared again ([`Port::queue`]).
+//! A queue the port declares is drained ([`Port::queue`]) and a fact it publishes is
+//! listened for ([`Port::fact`]), neither declared again.
 
 use std::path::{Path, PathBuf};
 
@@ -24,13 +25,13 @@ use super::cargo::{
     graphql_port_deps,
 };
 use super::migration::{OUTBOX_MIGRATION, queue_framework_entry};
-use super::port::{CrudPort, Port, QueuePort};
+use super::port::{CrudPort, FactPort, Port, QueuePort};
 use super::support::{Import, Wiring, data_layer, finish, wire_into_app, wiring_lines};
 use crate::commands::resolve_start;
 use crate::context::Context;
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::expose::{self, Exposure};
-use crate::naming::{Names, Transport};
+use crate::naming::{Names, Transport, listener_method};
 use crate::scaffold::{
     Renderer, Scaffold, Transform, above_every_item, ensure_lines, ensure_module_imports, rel,
 };
@@ -80,6 +81,11 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     } else {
         None
     };
+    let fact = if transport == Transport::Events {
+        port.fact(&names)
+    } else {
+        None
+    };
     let crud_port = port.crud.is_some();
     // What an operation's posture names: the port's entity, or the capability
     // a port with none declares, written once by the first adapter gating on it.
@@ -104,7 +110,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     if writes_subject {
         unheld(&[], names.entity())?;
     }
-    if transport == Transport::Events {
+    if transport == Transport::Events && fact.is_none() {
         unheld(&[], names.event())?;
     }
     if transport == Transport::Queue && drained.is_none() {
@@ -119,6 +125,9 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     }
     if let Some(queue) = &drained {
         r = draining(r, queue);
+    }
+    if let Some(fact) = &fact {
+        r = listening(r, fact);
     }
     let (handler_tmpl, module_tmpl) = templates_for(transport, crud_port);
     // A `#[crud]` handler runs every call in a unit of work, so the app gets the
@@ -201,13 +210,37 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // An event is a published fact, so it too is port vocabulary, with no plural
     // folder: `events/` is the edge. Its bus is the port's import, since the
     // service emitting the event injects it.
+    let mut port_step = None;
     if transport == Transport::Events {
-        s.create(
-            feature_root.join("event.rs"),
-            r.render(adapter::EVENTS_EVENT),
-        );
-        port_lines.push("mod event;".to_string());
-        port_lines.push(format!("pub use event::{};", names.event()));
+        let (listener, event) = (names.listener(), names.event());
+        if let Some(fact) = &fact {
+            port_step = Some(format!(
+                "`{listener}` listens for `{}`, which {} declares already, so no event was \
+                 written.",
+                fact.event,
+                rel(&fact.file, &ws.root),
+            ));
+        } else {
+            let beside = port.child("event").is_some();
+            let module = if beside {
+                names.event_mod()
+            } else {
+                "event".to_owned()
+            };
+            let file = feature_root.join(format!("{module}.rs"));
+            port_step = beside.then(|| {
+                format!(
+                    "`{event}` is written in {}, beside the port's `event` module: to listen \
+                     for one of the port's own facts, name it in `{listener}` and delete that \
+                     file and its two lines in {}.",
+                    rel(&file, &ws.root),
+                    rel(&feature_root.join("mod.rs"), &ws.root),
+                )
+            });
+            s.create(file, r.render(adapter::EVENTS_EVENT));
+            port_lines.push(format!("mod {module};"));
+            port_lines.push(format!("pub use {module}::{event};"));
+        }
         s.edit(
             feature_root.join("module.rs"),
             ensure_module_imports(&[("nest_rs::events::EventsModule", "EventsModule")]),
@@ -218,7 +251,6 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     if let Some(authz) = authz {
         deps.extend(authz.deps);
     }
-    let mut port_step = None;
     if is_graphql && let Some(crud) = &port.crud {
         deps.extend(graphql_port_deps());
         port_step = flag_entity(&mut s, &names, crud, &ws.root)?;
@@ -399,7 +431,9 @@ pub(crate) fn adapter_renderer(
         .with("tmodule", names.module_for(transport))
         .with("queue_use", "crate::{{snake}}::{{{command}}, {{queue}}}")
         .with("job", "{{command}}")
-        .with("job_body", adapter::QUEUE_JOB_SETTLED);
+        .with("job_body", adapter::QUEUE_JOB_SETTLED)
+        .with("event_use", "crate::{{snake}}::{{event}}")
+        .with("on", listener_method(&names.event()));
     for (key, value) in crate::templates::crud::crud_vars(crud_port, transport) {
         r = r.with(key, value);
     }
@@ -435,6 +469,13 @@ fn draining(r: Renderer, queue: &QueuePort) -> Renderer {
         .with("queue_use", format!("{}::{named}", queue.from))
         .with("job", job)
         .with("job_body", adapter::QUEUE_JOB_FAILED)
+}
+
+/// `r` over the fact the port publishes, imported from where `events/` names it.
+fn listening(r: Renderer, fact: &FactPort) -> Renderer {
+    r.with("event", fact.event.clone())
+        .with("event_use", format!("{}::{}", fact.from, fact.event))
+        .with("on", listener_method(&fact.event))
 }
 
 /// `target` above every item of a port's `mod.rs`, below its `//!`, and `lines` in

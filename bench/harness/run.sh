@@ -267,6 +267,9 @@ if [ "$h2c" = "true" ]; then
   echo "PASS h2c /hello — HTTP/2 with prior knowledge"
 fi
 
+# Read before anything is measured, so one that cannot be read costs no run.
+fingerprint=$(bash "$BENCH_DIR/harness/fingerprint.sh" "$PROVIDER_DIR" "$database")
+
 if [ "${GATE_ONLY:-0}" = "1" ]; then echo "=== $id — gate only, done"; exit 0; fi
 
 # ── Measure: the contract's tiers ────────────────────────────────────────────
@@ -393,7 +396,7 @@ tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's R
 for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s 'add // {}' >"$tmp/tiers.json"
 jq -n \
   --arg name "$name" --arg variant "$variant" --arg label "${BENCH_LABEL:-}" --arg runtime "$runtime" \
-  --argjson fingerprint "$(bash "$BENCH_DIR/harness/fingerprint.sh" "$database")" \
+  --argjson fingerprint "$fingerprint" \
   --argjson params "{\"warmup_s\":$WARMUP,\"runs\":$RUNS,\"duration_s\":$DURATION,\"connections\":$CONNECTIONS,\"sut_cpus\":\"$SUT_CPUS\",\"load_cpus\":\"$LOAD_CPUS\"}" \
   --argjson cold "$cold_ms" --argjson rss_idle "$rss_idle" --argjson rss_loaded "$rss_loaded" \
   --slurpfile tiers "$tmp/tiers.json" \

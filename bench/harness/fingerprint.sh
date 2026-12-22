@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Emit the environment fingerprint as JSON on stdout. A number without its
 # environment is not a result — every provider result embeds this object.
-#   usage: fingerprint.sh [database-json]
-# The argument is the database the run read, `null` where it read none.
+#   usage: fingerprint.sh <sut-dir> [database-json]
+# The second argument is the database the run read, `null` where it read none.
 set -euo pipefail
 
-BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# From where the SUT was built: one of another commit pins its own toolchain and
+# resolves its own versions, never this tree's.
+cd "${1:?usage: fingerprint.sh <sut-dir> [database-json]}"
 
 # "model name" is x86-only; on aarch64 fall back to lscpu vendor + arch.
 cpu_model=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null)
@@ -13,16 +15,16 @@ if [ -z "$cpu_model" ] || [ "$cpu_model" = "-" ]; then
   vendor=$(lscpu 2>/dev/null | awk -F': +' '/^Vendor ID/{print $2; exit}')
   cpu_model="${vendor:-unknown} $(uname -m)"
 fi
-nestrs_version=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' "$BENCH_DIR/../Cargo.toml" | head -1)
 
-nest_version() { # resolved @nestjs/core from a SUT's lockfile, if present
-  local lock="$BENCH_DIR/sut/$1/package-lock.json"
-  [ -f "$lock" ] && jq -r '.packages["node_modules/@nestjs/core"].version // "unresolved"' "$lock" || echo "unresolved"
+# What the binary links, as cargo says it: a Cargo.lock also names crates that
+# no feature of the build turns on.
+linked=""
+[ ! -f Cargo.toml ] || linked=$(cargo tree --locked --edges normal --prefix none)
+crate_version() { # crate_version <crate> — the one the SUT links, empty where it links none
+  awk -v crate="$1" '$1 == crate && !n++ {print substr($2, 2)}' <<<"$linked"
 }
-crate_version() { # crate_version <sut> <crate> — what the SUT's Cargo.lock resolves it to
-  local lock="$BENCH_DIR/sut/$1/Cargo.lock" found=""
-  [ -f "$lock" ] && found=$(sed -n "/^name = \"$2\"\$/{n;s/^version = \"\(.*\)\"\$/\1/p;q;}" "$lock")
-  echo "${found:-unresolved}"
+npm_version() { # npm_version <package> — the one `npm ci` installs, empty where it installs none
+  [ ! -f package-lock.json ] || jq -r --arg key "node_modules/$1" '.packages[$key].version // ""' package-lock.json
 }
 
 jq -n \
@@ -34,11 +36,12 @@ jq -n \
   --arg rustc "$(rustc --version 2>/dev/null || echo absent)" \
   --arg node "$(node --version 2>/dev/null || echo absent)" \
   --arg oha "$(oha --version 2>/dev/null || echo absent)" \
-  --arg nestrs "$nestrs_version" \
-  --arg nestjs "$(nest_version nestjs-node)" \
-  --arg sea_orm "$(crate_version nestrs sea-orm)" \
-  --argjson database "${1:-null}" \
+  --arg nestrs "$(crate_version nest-rs)" \
+  --arg sea_orm "$(crate_version sea-orm)" \
+  --arg nestjs "$(npm_version @nestjs/core)" \
+  --argjson database "${2:-null}" \
   '{date: $date, host: $host, cpu: $cpu, cores: $cores, kernel: $kernel,
     toolchain: {rustc: $rustc, node: $node, oha: $oha},
-    versions: {nestrs: $nestrs, nestjs: $nestjs, sea_orm: $sea_orm},
+    versions: ({nestrs: $nestrs, sea_orm: $sea_orm, nestjs: $nestjs}
+      | with_entries(select(.value != ""))),
     database: $database}'

@@ -314,10 +314,10 @@ async fn a_graphql_field_its_guards_refused_leaves_its_request_untimed() {
 
 #[nest_rs_mcp::mcp(path = "/mcp/limited")]
 #[derive(Clone, Default)]
-struct LimitedTools;
+struct LimitedTool;
 
 #[nest_rs_mcp::tools]
-impl LimitedTools {
+impl LimitedTool {
     /// Answers nothing: its guards refuse it first.
     #[tool]
     #[public]
@@ -328,7 +328,7 @@ impl LimitedTools {
 
 #[module(
     imports = [ServerTimingModule, nest_rs_mcp::McpModule],
-    providers = [OperationLimit, LimitedTools],
+    providers = [OperationLimit, LimitedTool],
 )]
 struct LimitedMcpModule;
 

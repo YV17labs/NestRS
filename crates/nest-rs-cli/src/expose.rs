@@ -95,25 +95,70 @@ fn entries(input: ParseStream<'_>) -> syn::Result<Punctuated<Meta, Token![,]>> {
     Punctuated::parse_terminated(input)
 }
 
-/// Read past one condition, as rustc spells them. No `Meta` reads it: `true` is no path,
-/// and a `Meta`'s value is any expression.
+/// Read past one condition, as rustc spells them: a list stands after its own predicates
+/// alone, so an entry a parenthesis closes in too late is refused, never read as one of
+/// them. No `Meta` reads it: `true` is no path, and a `Meta`'s value is any expression.
 fn condition(input: ParseStream<'_>) -> syn::Result<()> {
     if input.parse::<Option<LitBool>>()?.is_some() {
         return Ok(());
     }
-    let name = input.call(Path::parse_mod_style)?;
-    if input.parse::<Option<Token![=]>>()?.is_some() {
-        input.parse::<LitStr>()?;
-    } else if input.peek(token::Paren) {
-        let inner;
-        parenthesized!(inner in input);
-        if name.is_ident("version") {
-            inner.parse::<LitStr>()?;
-        } else {
-            inner.parse_terminated(condition, Token![,])?;
-        }
+    let name: Ident = input.parse()?;
+    if input.peek(Token![=]) {
+        return assigned_text(input);
     }
-    Ok(())
+    if !input.peek(token::Paren) {
+        return Ok(());
+    }
+    let list;
+    parenthesized!(list in input);
+    match name.unraw().to_string().as_str() {
+        "all" | "any" => list.parse_terminated(condition, Token![,]).map(drop),
+        "not" => alone(&list, condition),
+        "target" => list
+            .parse_terminated(
+                |pair| {
+                    pair.parse::<Ident>()?;
+                    assigned_text(pair)
+                },
+                Token![,],
+            )
+            .map(drop),
+        "version" => alone(&list, text),
+        _ => Err(syn::Error::new(
+            name.span(),
+            format!("`{name}` is no predicate a `#[cfg_attr]` condition takes a list after"),
+        )),
+    }
+}
+
+/// Read past the one argument a predicate takes.
+fn alone(
+    list: ParseStream<'_>,
+    argument: fn(ParseStream<'_>) -> syn::Result<()>,
+) -> syn::Result<()> {
+    argument(list)?;
+    list.parse::<Option<Token![,]>>()?;
+    if list.is_empty() {
+        Ok(())
+    } else {
+        Err(list.error("this predicate takes one argument"))
+    }
+}
+
+/// Read past a condition's `= "value"`.
+fn assigned_text(input: ParseStream<'_>) -> syn::Result<()> {
+    input.parse::<Token![=]>()?;
+    text(input)
+}
+
+/// Read past a string, whose suffix `syn` keeps and rustc refuses.
+fn text(input: ParseStream<'_>) -> syn::Result<()> {
+    let text: LitStr = input.parse()?;
+    if text.suffix().is_empty() {
+        Ok(())
+    } else {
+        Err(syn::Error::new(text.span(), "a string takes no suffix"))
+    }
 }
 
 /// An argument's key, its value read past: a literal, or the path `service` takes, whose
@@ -372,8 +417,12 @@ mod tests {
             "feature = \"api\"",
             "all()",
             "all(unix, not(feature = \"api\"), any(true, test,),)",
-            "target(os = \"linux\")",
-            "version(\"1.90\")",
+            "not(unix,)",
+            "r#not(r#unix)",
+            "any(not, all = \"x\", target, version)",
+            "target()",
+            "target(os = \"linux\", arch = \"x86_64\",)",
+            "version(\"1.90\",)",
         ] {
             assert_flagged(
                 &format!(
@@ -416,6 +465,41 @@ mod tests {
                 1,
             ),
             ("#[cfg_attr(\n    unix\n)]", 3),
+            (
+                "#[cfg_attr(\n    not(feature = \"api\",\n    expose(name = \"Post\", soft_delete, timestamps)),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(\n    not(unix,\n    expose(name = \"Post\"))\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(\n    all(unix,\n    expose(name = \"Post\")),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(\n    any(unix, not(test,\n    expose(soft_delete))),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(\n    target(os = \"linux\",\n    expose(name = \"Post\")),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(\n    version(\"1.90\",\n    expose(name = \"Post\")),\n)]",
+                3,
+            ),
+            ("#[cfg_attr(expose(soft_delete),)]", 1),
+            ("#[cfg_attr(unix(), expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(not(), expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(not(unix, test), expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(target(unix), expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(version(), expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(cfg::unix, expose(name = \"Post\"))]", 1),
+            (
+                "#[cfg_attr(feature = \"api\"x, expose(name = \"Post\"))]",
+                1,
+            ),
         ] {
             let source = format!(
                 "{attribute}\n#[cfg_attr(not(unix), expose(name = \"Post\"))]\npub struct Model;\n"

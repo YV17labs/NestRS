@@ -822,3 +822,45 @@ fn an_init_refused_for_an_installed_subscriber_leaves_no_recorder_seeded() {
     assert!(matches!(refused, Err(OpenTelemetryError::Init(_))));
     assert!(!nest_rs_core::client_operation::is_recorded());
 }
+
+/// The exported record and the JSON console's line type an integer alike:
+/// `logging.rs` holds the line to these same six values. Fails too the day the
+/// log bridge types one another way.
+#[cfg(feature = "otlp")]
+#[test]
+fn an_integer_is_exported_typed_as_the_json_line_writes_it() {
+    use opentelemetry_proto::tonic::common::v1::any_value::Value;
+
+    use crate::otlp::{Collector, LOGS_ALONE, record_of, trusting};
+
+    let collector = Collector::serving();
+    let otel = trusting(&collector, &LOGS_ALONE);
+    tracing::info!(
+        target: "probe",
+        elapsed = 5000_u128,
+        drift = -5000_i128,
+        held = i64::MAX.unsigned_abs(),
+        past = u64::MAX,
+        widest = u128::MAX,
+        lowest = i128::MIN,
+        "integers",
+    );
+    drop(otel);
+
+    let record = record_of(&collector, "integers");
+    for (name, expected) in [
+        ("elapsed", Value::IntValue(5000)),
+        ("drift", Value::IntValue(-5000)),
+        ("held", Value::IntValue(i64::MAX)),
+        ("past", Value::StringValue(u64::MAX.to_string())),
+        ("widest", Value::StringValue(u128::MAX.to_string())),
+        ("lowest", Value::StringValue(i128::MIN.to_string())),
+    ] {
+        let exported = record
+            .attributes
+            .iter()
+            .find(|attribute| attribute.key == name)
+            .and_then(|attribute| attribute.value.as_ref()?.value.as_ref());
+        assert_eq!(exported, Some(&expected), "{name}: {record:?}");
+    }
+}

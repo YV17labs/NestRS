@@ -133,9 +133,9 @@ pub mod __private {
         KEY, invalid_job_key, is_valid_job_key, key_value, key_without_replicas_one,
     };
     pub use crate::inject::{
-        InjectableBody, LayerDeps, build_injectable_body, dependencies_method,
+        HostFns, InjectableBody, LayerDeps, build_injectable_body, dependencies_method,
         dependency_names_method, forwarded_arg_idents, forwarded_idents, from_container_method,
-        from_scope_method, injected_keys_with_layers, injected_method,
+        from_scope_method, host_trait_fns, injected_keys_with_layers, injected_method,
         injected_methods_with_layers, injected_names_method, injected_names_with_layers,
         injected_optional_fns, injected_optional_method, injected_optional_names_method,
         injected_remedies_fn, injected_remedies_method, injects_impls, layer_deps,

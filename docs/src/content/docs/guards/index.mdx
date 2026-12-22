@@ -201,13 +201,13 @@ A denial is built by its class, and the class sets the status and the code a
 client branches on, on every edge:
 
 ```rust title="nest_rs::guards::Denial"
-Denial::unauthorized("no credential");                                // 401 UNAUTHENTICATED
-Denial::invalid_credential("the token expired", "invalid_token");     // 401 UNAUTHENTICATED
-Denial::forbidden("not yours");                                       // 403 FORBIDDEN
-Denial::insufficient_scope(["posts:write"], "too narrow");            // 403 INSUFFICIENT_SCOPE
-Denial::rate_limited(30, "slow down");                                // 429 RATE_LIMITED
-Denial::unavailable(Some(7), "the store did not answer");             // 503 UNAVAILABLE
-Denial::internal("the store at 10.0.0.1 refused");                    // 500 INTERNAL
+Denial::unauthorized("no credential");                                           // 401 UNAUTHENTICATED
+Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN); // 401 UNAUTHENTICATED
+Denial::forbidden("not yours");                                                  // 403 FORBIDDEN
+Denial::insufficient_scope([POSTS_WRITE], "too narrow");                         // 403 INSUFFICIENT_SCOPE
+Denial::rate_limited(30, "slow down");                                           // 429 RATE_LIMITED
+Denial::unavailable(Some(7), "the store did not answer");                        // 503 UNAVAILABLE
+Denial::internal("the store at 10.0.0.1 refused");                               // 500 INTERNAL
 ```
 
 `unavailable` is for a dependency that did not answer: the caller did nothing
@@ -217,6 +217,23 @@ On HTTP the denial is a problem document. A guard whose protocol fixes another
 answer writes it through `HttpView::respond` first, as
 `ClientAuthenticationGuard` does for a
 [token endpoint](/oauth-server/).
+
+### Naming why a credential was refused
+
+`invalid_credential` takes a
+[`BearerErrorCode`](https://docs.rs/nest-rs-guards/latest/nest_rs_guards/struct.BearerErrorCode.html),
+which HTTP writes as the `error` of its `Bearer` challenge (RFC 6750 §3). The type
+holds §3.1's three codes, and another registered one is a constant of yours:
+
+```rust title="nest_rs::guards::BearerErrorCode"
+const INSUFFICIENT_USER_AUTHENTICATION: BearerErrorCode =
+    BearerErrorCode::new("insufficient_user_authentication");
+
+Denial::invalid_credential("sign in again", INSUFFICIENT_USER_AUTHENTICATION);
+```
+
+A code outside the challenge's grammar does not compile. `insufficient_scope` takes
+the [`Scope` constants](/authz/#requiring-a-scope-on-a-rule) your rules require.
 
 ### Declaring the statuses a guard answers
 

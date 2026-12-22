@@ -46,6 +46,12 @@ Refused:
   server bounds is `MetricAttribute::bounded`; one the client chose is
   `MetricAttribute::known`, read through the set it may take and `_OTHER`
   otherwise.
+- **Keying by what an error says** (2026-12-22): tracing's default hands a visitor
+  an error as it displays itself, so an error value recorded in a keying field
+  became an attribute quoting the refused input, one series per value.
+  `error_message`'s sentence is still one series per sentence. An error value keys
+  as `_OTHER`, the conventions' fallback, or as the member of a
+  `MetricAttribute::known` set its sentence equals; the trace holds the sentence.
 - **A duration for GraphQL, WebSocket, scheduled and event units**: no
   convention names one, and a name the framework invented would be a lookup
   table no backend's dashboard reads. Their spans carry their timings.

@@ -238,7 +238,7 @@ it takes every row it matches:
 |---|---|
 | at `error` | on the span, status `Error`, with no description of its own |
 | with no message and an `error` field, at any level, whose value is no error value, boolean, float or signed integer up to 64 bits: `error = %e`, `error = ?e`, a string, an unsigned integer (`error = 503_u16`) | on the span, status `Error` described by the value, a string in its quotes; the event leaves named `exception`, the value in `exception.message` and no `error` attribute |
-| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | on the span and on the event, `exception.message` and `exception.stacktrace`, the error's source chain, the event keeping the field and its `error.chain`; no status of its own |
+| with a field holding an error value, `error = &e as &(dyn std::error::Error + 'static)`, at any level | on the span and on the event, `exception.message`, the sentence the line's field says, and `exception.stacktrace`, each cause beneath it said alone; the event keeps the field and its `error.chain`, which say the same; no status of its own |
 
 So a handler that opens no span of its own, logs a failure at `error` and
 answers `201` exports its request as `Error`. One that answers `404` exports
@@ -248,7 +248,9 @@ where the span's event limit dropped the line.
 A line at `error` holding an error value takes the first row and the third:
 its span is `Error` with no description, and holds the exception attributes. A
 field holding an error value is the third row's alone, named `error` and with
-no message included: it sets no status and names no event `exception`.
+no message included: it sets no status and names no event `exception`. An
+error value leaves in every export without the value a driver's error or a decode
+failure quotes, as on its line.
 
 A span exports one description: of two, a line's value and the framework's or
 another line's, the SDK keeps whichever sorts last. With a message, an
@@ -478,6 +480,7 @@ says what each status promises:
 | every unit is counted | the durations come from the unit's span under a filter of their own, so `RUST_LOG=warn` and a sampler keeping one trace in a hundred count every request |
 | a duration ends with the answer | it stops where the edge records the outcome, the instant of its line's `duration_ms`; work handed off past the answer keeps the span open, never the clock |
 | every key is the server's | `http.route` is the template; a method outside the known set, an MCP method only the client named, and a tool or prompt no host declares read `_OTHER`: a client cannot mint a series |
+| an error is a class | an error value recorded in a field keying the duration, `error.type` included, reads `_OTHER`, or the member it names of a set the key is read through, never its sentence, which the trace keeps |
 | a binary exporting no metric pays nothing | the layer is installed only when metrics export, under the instrumentation scope `nest-rs` and the framework's version |
 
 Each statement and Redis command is timed the same way in
@@ -590,6 +593,11 @@ attributes the other fields: an operation line's event name and fields are kept
 until the next major, any other line's are not
 ([Telemetry names](/semver/#telemetry-names)). Without an endpoint the bridge is
 skipped, and what the console writes is on [Logging](/logging/).
+
+A record says what its line does, whatever filed it. An error value leaves as
+`exception.message`, the whole chain, with no attribute under its field's name. A
+record of the `log` crate leaves under its own target, and an integer is typed as
+[on a JSON line](/logging/#picking-text-or-json).
 
 ## Encrypting the export
 

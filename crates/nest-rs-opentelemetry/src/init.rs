@@ -9,6 +9,8 @@ use nest_rs_core::__private::{ConsoleLayer, install_global_subscriber, log_filte
 
 use crate::config::{OpenTelemetryConfig, say_retired_variables};
 use crate::error::OpenTelemetryError;
+#[cfg(feature = "otlp")]
+use crate::said_errors::SaidErrors;
 
 const ALREADY_INSTALLED: &str = "a global subscriber is already installed, and is kept";
 
@@ -82,10 +84,13 @@ impl OpenTelemetry {
             let started = std::time::Instant::now();
             let exporters = crate::otlp::build(&config)?;
 
-            let appender_layer = exporters
-                .logger_provider
-                .as_ref()
-                .map(opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new);
+            let appender_layer = exporters.logger_provider.as_ref().map(|provider| {
+                SaidErrors(
+                    opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
+                        provider,
+                    ),
+                )
+            });
             // Every layer takes the log filter, the trace export every unit's
             // span besides and the durations every unit declaring one, whatever
             // the console writes: filters agreeing on a callsite the log filter
@@ -96,8 +101,7 @@ impl OpenTelemetry {
                 .and_then(appender_layer)
                 .with_filter(filter);
             let traces = exporters.traces_export.then(|| {
-                tracing_opentelemetry::layer()
-                    .with_tracer(exporters.tracer.clone())
+                SaidErrors(tracing_opentelemetry::layer().with_tracer(exporters.tracer.clone()))
                     .with_filter(log_filter(&console.filter).or(crate::unit_spans::UnitSpans))
             });
             let registry = Registry::default().with(logs);

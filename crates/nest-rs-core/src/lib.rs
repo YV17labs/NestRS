@@ -135,6 +135,7 @@ mod factory_inputs;
 mod fenced;
 mod handler;
 mod host_runtime;
+mod http_token;
 mod identifier;
 mod injected_factory;
 mod injects;
@@ -178,6 +179,7 @@ mod transport;
 mod type_name;
 pub mod unit;
 mod unit_context;
+mod uri;
 mod way_down;
 mod wiring;
 
@@ -279,7 +281,7 @@ pub mod __private {
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};
     pub use crate::env_prefix::__private::RETIRED_VARIABLE;
     pub use crate::error_message::__private::{
-        AnswerBoundary, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
+        AnswerBoundary, SaidChain, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
         find_in_chain, header_refused, held_by_io, link_as,
     };
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
@@ -290,6 +292,7 @@ pub mod __private {
     pub use crate::host_runtime::{
         HostMount, HostRuntime, RegisteredHost, RuntimeModule, import_host_runtime,
     };
+    pub use crate::http_token::{is_http_token, is_tchar};
     pub use crate::injected_factory::InjectedFactory;
     pub use crate::injects::Injects;
     pub use crate::instance::{InstanceDeclaration, InstanceSeal, instance_phrase, typed_import};
@@ -303,8 +306,8 @@ pub mod __private {
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{
-        ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat, filter_dispatch,
-        install_global_subscriber, log_filter,
+        BRIDGED_TARGET, ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat,
+        filter_dispatch, install_global_subscriber, is_bridged, log_filter,
     };
     pub use crate::meter_seat::__private::{meter_provider_seated, meter_providers_seated};
     pub use crate::millis::millis;
@@ -351,6 +354,7 @@ pub mod __private {
     pub use crate::unit_context::{
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
+    pub use crate::uri::is_uri_text;
     pub use crate::way_down::{MainCrate, main};
 
     pub use schemars;

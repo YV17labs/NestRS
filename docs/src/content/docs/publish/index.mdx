@@ -234,7 +234,8 @@ says why one replica always stays.
 | Left out a required secret or hostname | the install is refused, naming each one and the apps that need it |
 | Set a secret no app reads | the install is refused, naming the key |
 | Gave a social provider one of its two credentials | the install is refused, naming the missing one |
-| Enabled the Ingress with no TLS Secret behind it | the controller answers with a certificate of its own, which browsers refuse: [create the Secret](#getting-a-certificate) |
+| Enabled the Ingress with neither a TLS Secret nor an issuer named | the install is refused, naming both |
+| Named a TLS Secret that does not exist | the controller answers with a certificate of its own, which browsers refuse: [create the Secret](#getting-a-certificate) |
 | Left `ingress.className` out, in a cluster with no default class | no controller serves the Ingresses, and no hostname answers |
 | Left `config.HTTP__TRUSTED_PROXIES` out behind an Ingress | every caller counts as one: the eleventh sign-in of a minute answers `429`, whoever sends it |
 

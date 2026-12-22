@@ -74,9 +74,19 @@ impl Interceptor for ServerTiming {
         if UNTIMED.contains(&response.status()) || streams_events(response) {
             return outcome;
         }
-        if let Some(value) = format_header(&timings.drain(), total) {
-            // `append`: the handler may already have set a `Server-Timing`.
-            response.headers_mut().append(SERVER_TIMING, value);
+        match format_header(&timings.drain(), total) {
+            Ok(value) => {
+                // `append`: the handler may already have set a `Server-Timing`.
+                response.headers_mut().append(SERVER_TIMING, value);
+            }
+            // Unreachable: a name is a token by its type, and a control character in a
+            // description is written as a space.
+            Err(error) => tracing::error!(
+                target: crate::TARGET,
+                header = SERVER_TIMING.as_str(),
+                error = %nest_rs_core::error_message(&error),
+                "a response header is not a valid header value; the answer goes without it",
+            ),
         }
         outcome
     }

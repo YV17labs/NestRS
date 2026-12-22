@@ -1,7 +1,7 @@
 //! [`OAuthClientConfig`] — env-driven OAuth2 provider endpoints.
 
 use nest_rs_authn::AuthError;
-use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, carries_userinfo, is_loopback};
 use nest_rs_config::{ClientTls, ConfigService, Environment, Field, config, endpoint_shown};
 use nest_rs_core::Secret;
 use nest_rs_guards::__private::is_scope_token;
@@ -28,7 +28,9 @@ nest_rs_core::inventory::submit! {
 /// The provider's endpoints are `https` URLs, and the redirect an `https` URL,
 /// or `http` on a loopback address in a declared development or test profile:
 /// [`OAuthClient::new`](crate::OAuthClient::new) refuses any other, naming the
-/// setting and the RFC that requires TLS there.
+/// setting and the RFC that requires TLS there, and userinfo in
+/// [`auth_url`](Self::auth_url) or [`redirect_url`](Self::redirect_url), which a
+/// browser is sent to.
 ///
 /// `Debug` shows each URL through [`endpoint_shown`]: a userinfo or query part
 /// may carry a provider's API key.
@@ -164,11 +166,12 @@ impl OAuthClientConfig {
     }
 
     /// Refuse a URL that does not parse, a provider endpoint that is not
-    /// `https`, and a redirect that is neither `https` nor, in a profile that
-    /// is no deployment, `http` on a loopback address — naming the setting,
-    /// never the URL, which may carry userinfo. A setting is named by the
-    /// `variables` the config was read under, beside its field, or by its
-    /// field alone for a config its caller composed.
+    /// `https`, a redirect that is neither `https` nor, in a profile that is no
+    /// deployment, `http` on a loopback address, and userinfo in either address a
+    /// browser is sent to, the authorization endpoint or the redirect — naming the
+    /// setting, never the URL. A setting is named by the `variables` the config was
+    /// read under, beside its field, or by its field alone for a config its caller
+    /// composed.
     pub(crate) fn refuse_plaintext(
         &self,
         variables: Option<&ConfigService>,
@@ -196,8 +199,13 @@ impl OAuthClientConfig {
         ];
         for (raw, field, why) in endpoints {
             let setting = setting(variables, field);
-            if parsed(raw, &setting)?.scheme() != "https" {
+            let url = parsed(raw, &setting)?;
+            if url.scheme() != "https" {
                 return Err(refused(&setting, &format!("must be an https URL — {why}")));
+            }
+            // The one a browser is sent to: the server alone dials the others.
+            if field == Self::AUTH_URL {
+                refuse_userinfo(&url, &setting)?;
             }
         }
         refuse_plaintext_redirect_in(
@@ -211,7 +219,8 @@ impl OAuthClientConfig {
 /// Refuse a redirect URL that does not parse, or that is not `https` —
 /// plain `http` is accepted on a loopback address alone (RFC 8252 §7.3), and
 /// only in a declared development or test profile: the process's
-/// `<PREFIX>_ENV` decides. The sentence names the redirect as `setting` and
+/// `<PREFIX>_ENV` decides — or that carries userinfo, which the browser sent there
+/// would read, in every profile. The sentence names the redirect as `setting` and
 /// never quotes it.
 ///
 /// [`OAuthClient::new`](crate::OAuthClient::new) refuses
@@ -258,6 +267,19 @@ fn refuse_plaintext_redirect_in(
                 Environment::var_name(),
                 environment.as_str(),
             ),
+        ));
+    }
+    refuse_userinfo(&redirect, setting)
+}
+
+/// Refuse `url`, which a browser is sent to, when it carries userinfo: whoever holds
+/// the browser would read it. Named by `setting`, never quoted.
+fn refuse_userinfo(url: &Url, setting: &str) -> Result<(), AuthError> {
+    if carries_userinfo(url) {
+        return Err(refused(
+            setting,
+            "must carry no userinfo: a browser is sent there, and RFC 9110 §4.2.4 forbids a \
+             sender to generate one — name the host alone",
         ));
     }
     Ok(())
@@ -422,6 +444,65 @@ mod tests {
                     "{sentence}"
                 );
             }
+        }
+    }
+
+    /// A credential in an address a browser is sent to reaches whoever signs in:
+    /// refused in every profile, on loopback too, by its variable.
+    #[test]
+    fn an_address_a_browser_is_sent_to_carries_no_userinfo() {
+        let redirecting = |redirect: &str| OAuthClientConfig {
+            redirect_url: redirect.into(),
+            ..complete()
+        };
+        let authorizing = OAuthClientConfig {
+            auth_url: "https://u:s3cr3t@auth.example/authorize".into(),
+            ..complete()
+        };
+        let local = [Environment::Development, Environment::Test];
+        for (config, key, profiles) in [
+            (authorizing, "AUTH_URL", &PROFILES[..]),
+            (
+                redirecting("https://u:s3cr3t@app.example/callback"),
+                "REDIRECT_URL",
+                &PROFILES,
+            ),
+            (
+                redirecting("https://s3cr3t@app.example/callback"),
+                "REDIRECT_URL",
+                &PROFILES,
+            ),
+            (
+                redirecting("http://u:s3cr3t@localhost:3000/callback"),
+                "REDIRECT_URL",
+                &local,
+            ),
+        ] {
+            for &environment in profiles {
+                let refused = config
+                    .refuse_plaintext(Some(&variables()), environment)
+                    .expect_err(key);
+                let sentence = nest_rs_core::error_message(&refused);
+                assert!(
+                    sentence.contains(&nest_rs_config::var_name("oauth__client", key))
+                        && sentence.contains("userinfo"),
+                    "{environment:?}: {sentence}"
+                );
+                assert!(!sentence.contains("s3cr3t"), "{sentence}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_endpoint_the_server_alone_dials_keeps_its_userinfo() {
+        let config = OAuthClientConfig {
+            token_url: "https://u:s3cr3t@auth.example/token".into(),
+            userinfo_url: "https://u:s3cr3t@auth.example/userinfo".into(),
+            ..complete()
+        };
+        for environment in PROFILES {
+            let read = config.refuse_plaintext(Some(&variables()), environment);
+            assert!(read.is_ok(), "{environment:?}: {read:?}");
         }
     }
 

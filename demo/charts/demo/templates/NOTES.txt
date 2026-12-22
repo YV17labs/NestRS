@@ -2,7 +2,7 @@
 
 Image: {{ include "demo.image" . }}
 {{ range $app, $_ := .Values.apps }}{{ $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) }}{{ if eq $cfg.kind "job" }}  {{ printf "%-10s" $app }} /usr/local/bin/{{ $cfg.bin }}{{ with $cfg.args }} {{ join " " . }}{{ end }}  [job, before every deployment]
-{{ end }}{{ end }}{{ range $app, $_ := .Values.apps }}{{ $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) }}{{ if eq $cfg.kind "deployment" }}  {{ printf "%-10s" $app }} /usr/local/bin/{{ $cfg.bin }} :{{ $cfg.port }}{{ if and $.Values.ingress.enabled $cfg.ingress $cfg.host }}  →  {{ $.Values.scheme }}://{{ $cfg.host }}{{ end }}{{ if $cfg.keda.enabled }}  [KEDA {{ $cfg.keda.minReplicaCount }}–{{ $cfg.keda.maxReplicaCount }}]{{ else if $cfg.autoscaling.enabled }}  [HPA {{ $cfg.autoscaling.minReplicas }}–{{ $cfg.autoscaling.maxReplicas }}]{{ else }}  [{{ $cfg.replicas }} replica(s)]{{ end }}
+{{ end }}{{ end }}{{ range $app, $_ := .Values.apps }}{{ $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) }}{{ if eq $cfg.kind "deployment" }}  {{ printf "%-10s" $app }} /usr/local/bin/{{ $cfg.bin }} :{{ $cfg.port }}{{ if include "demo.exposed" (dict "ctx" $ "app" $app) }}  →  {{ $.Values.scheme }}://{{ $cfg.host }}{{ end }}{{ if $cfg.keda.enabled }}  [KEDA {{ $cfg.keda.minReplicaCount }}–{{ $cfg.keda.maxReplicaCount }}]{{ else if $cfg.autoscaling.enabled }}  [HPA {{ $cfg.autoscaling.minReplicas }}–{{ $cfg.autoscaling.maxReplicas }}]{{ else }}  [{{ $cfg.replicas }} replica(s)]{{ end }}
 {{ end }}{{ end }}
 Check the rollout:
 
@@ -15,6 +15,7 @@ No Ingress is enabled. Reach an app directly:
 
   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "demo.fullname" . }}-api {{ (fromYaml (include "demo.appConfig" (dict "ctx" . "app" "api"))).port }}
 {{- end }}
+{{- $unset := list }}
 {{- range $app, $_ := .Values.apps }}
 {{- $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) }}
 {{- if and $cfg.ingress (not $cfg.host) }}
@@ -25,6 +26,20 @@ No Ingress is enabled. Reach an app directly:
     could not run without one; set the hostname rather than pinning those URLs in
     `config`.
 {{- end }}
+{{- if include "demo.exposed" (dict "ctx" $ "app" $app) }}
+{{- $handed := fromYaml (include "demo.appHanded" (dict "ctx" $ "app" $app)) }}
+{{- if not (or (index $handed "HTTP__TRUSTED_PROXIES") (index $handed "HTTP__TRUSTED_PROXIES_FILE")) }}
+{{- $unset = append $unset $app }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with $unset }}
+
+  ! The chart sees no HTTP__TRUSTED_PROXIES for {{ join ", " . }}:
+    without it, every caller behind the Ingress has the controller's address, so
+    all share one rate limit, and an address an app records is never the caller's.
+    Set `config.HTTP__TRUSTED_PROXIES` to the range the controller's pods take,
+    such as 10.42.0.0/16: https://nestrs.dev/http/#trusting-a-proxy
 {{- end }}
 {{- $worker := fromYaml (include "demo.appConfig" (dict "ctx" . "app" "worker")) }}
 {{- if $worker.keda.enabled }}

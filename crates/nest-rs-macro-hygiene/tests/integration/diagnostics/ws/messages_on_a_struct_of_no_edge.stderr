@@ -1,0 +1,164 @@
+error[E0599]: no associated function or constant named `__nestrs_host_meta` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_host_meta` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_gateway_interceptor_specs` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_gateway_interceptor_specs` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_gateway_exception_filter_specs` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_gateway_exception_filter_specs` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_edge_guard_specs` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_edge_guard_specs` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `PATH` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `PATH` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_mount_path` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_mount_path` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_gateway_pipe_specs` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_gateway_pipe_specs` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__NESTRS_REGISTRY_LABEL` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__NESTRS_REGISTRY_LABEL` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_injected` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_injected` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_injected_names` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_injected_names` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_injected_optional` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_injected_optional` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_injected_optional_names` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_injected_optional_names` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_injected_remedies` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_injected_remedies` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_from_container` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_from_container` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no associated function or constant named `__nestrs_registry` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_registry` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)

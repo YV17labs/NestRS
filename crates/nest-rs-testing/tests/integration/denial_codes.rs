@@ -7,7 +7,7 @@ use nest_rs_core::{Code, Layer, UnitContext, injectable, module};
 use nest_rs_core::{async_trait, code};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
-use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
+use nest_rs_guards::{BearerErrorCode, Denial, GlobalGuards, Guard, GuardFor, Scope};
 use nest_rs_http::{HttpView, controller, routes};
 use nest_rs_mcp::{McpError, McpView, mcp, tools};
 use nest_rs_testing::TestApp;
@@ -25,13 +25,13 @@ fn denials() -> [(&'static str, Denial, Code); 7] {
         ),
         (
             "invalid_credential",
-            Denial::invalid_credential("the token expired", "invalid_token"),
+            Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN),
             code::UNAUTHENTICATED,
         ),
         ("forbidden", Denial::forbidden("not yours"), code::FORBIDDEN),
         (
             "insufficient_scope",
-            Denial::insufficient_scope(["posts:write"], "too narrow"),
+            Denial::insufficient_scope([Scope::new("posts:write")], "too narrow"),
             code::INSUFFICIENT_SCOPE,
         ),
         (

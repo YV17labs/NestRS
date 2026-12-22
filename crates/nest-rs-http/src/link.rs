@@ -1,28 +1,28 @@
 //! The `Link` response header (RFC 8288), for a list that has another page.
 
-use http::{HeaderValue, header::LINK};
+use http::header::LINK;
 
 use crate::response::Response;
+use crate::response_header::set_response_header;
 
 /// Stamp `Link: <collection_path?first=N&after=CURSOR>; rel="next"` onto a page
 /// another follows.
 ///
 /// A relative reference (RFC 8288 §3.1), resolved against the request: an
 /// absolute URI would name the client-controlled `Host`. The collection path
-/// is the one the caller addressed. A header value that will not build is
-/// dropped, never raised.
+/// is the one the caller addressed.
 pub(crate) fn set_next_link(resp: &mut Response, collection_path: &str, first: u64, after: &str) {
     let link = format!(
         "<{collection_path}?first={first}&after={}>; rel=\"next\"",
         crate::router::percent_encoded(after),
     );
-    if let Ok(value) = HeaderValue::from_str(&link) {
-        resp.headers_mut().insert(LINK, value);
-    }
+    set_response_header(resp.headers_mut(), LINK, &link);
 }
 
 #[cfg(test)]
 mod tests {
+    use http::HeaderValue;
+
     use super::*;
 
     fn link_of(collection_path: &str, after: &str) -> String {
@@ -45,6 +45,18 @@ mod tests {
         assert_eq!(
             link_of("/api/v1/posts", cursor),
             format!("</api/v1/posts?first=20&after={cursor}>; rel=\"next\""),
+        );
+    }
+
+    /// The bytes of the path are the caller's, a UTF-8 path included, which
+    /// `HeaderValue::from_str` refuses since `http` 1.6.
+    #[test]
+    fn the_next_link_spells_the_collection_path_as_its_caller_did() {
+        let mut resp = Response::builder().finish();
+        set_next_link(&mut resp, "/boards/café/cards", 20, "c1");
+        assert_eq!(
+            resp.headers().get(LINK).map(HeaderValue::as_bytes),
+            Some("</boards/café/cards?first=20&after=c1>; rel=\"next\"".as_bytes())
         );
     }
 

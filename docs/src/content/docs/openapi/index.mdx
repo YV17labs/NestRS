@@ -417,13 +417,13 @@ process's variables overlay field by field, never a `.env` file's. `ENABLED` and
 | `<PREFIX>_OPENAPI__VERSION` | the binary's package version | `info.version`, the API's own |
 | `<PREFIX>_OPENAPI__SUMMARY` | none | `info.summary` |
 | `<PREFIX>_OPENAPI__DESCRIPTION` | the package description | `info.description` |
-| `<PREFIX>_OPENAPI__TERMS_OF_SERVICE` | none | `info.termsOfService`, a URL |
+| `<PREFIX>_OPENAPI__TERMS_OF_SERVICE` | none | `info.termsOfService`, a URL with no userinfo |
 | `<PREFIX>_OPENAPI__CONTACT_NAME` | none | `info.contact.name`; any contact key makes the object |
-| `<PREFIX>_OPENAPI__CONTACT_URL` | none | `info.contact.url` |
+| `<PREFIX>_OPENAPI__CONTACT_URL` | none | `info.contact.url`, with no userinfo |
 | `<PREFIX>_OPENAPI__CONTACT_EMAIL` | none | `info.contact.email` |
 | `<PREFIX>_OPENAPI__LICENSE_NAME` | none | `info.license.name` |
 | `<PREFIX>_OPENAPI__LICENSE_IDENTIFIER` | none | an SPDX identifier, exclusive of the URL |
-| `<PREFIX>_OPENAPI__LICENSE_URL` | none | the license's URL, exclusive of the identifier |
+| `<PREFIX>_OPENAPI__LICENSE_URL` | none | the license's URL, with no userinfo, exclusive of the identifier |
 | `<PREFIX>_OPENAPI__EMIT` | open under a declared development profile | whether the boot writes the document `/api-json` serves |
 | `<PREFIX>_OPENAPI__EMIT_PATH` | `openapi.json` | where it writes, a relative path being the app crate's |
 
@@ -487,6 +487,7 @@ profile`. Writing the document there is said at `warn` too
 | Symptom | Cause | Fix |
 |---|---|---|
 | the boot fails naming `<PREFIX>_OPENAPI__LICENSE_URL`, `is exclusive of LICENSE_IDENTIFIER` | both an identifier and a URL | keep one (OpenAPI 3.1 §4.8.4) |
+| the boot fails naming `<PREFIX>_OPENAPI__TERMS_OF_SERVICE`, `__CONTACT_URL` or `__LICENSE_URL`, `carries userinfo` | a credential in a URL the public document publishes | name the host alone |
 | the boot fails naming `<PREFIX>_OPENAPI__LICENSE_NAME` | an identifier or a URL with no name | name the license |
 | no file is written, and the boot says `OpenAPI document not written: the documentation is disabled` | `EMIT` open with `ENABLED` closed | open both, or neither |
 | the committed-document test fails after a route change | the file predates the change | run the app once under a development profile and commit the diff |

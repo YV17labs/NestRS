@@ -60,7 +60,7 @@ impl AbilityBuilder {
 
     /// The scopes `required` names that this actor's credential does not carry,
     /// compared exactly (RFC 6749 §3.3: scopes are opaque tokens, never patterns).
-    fn missing_from_grant(&self, required: &[Scope]) -> Vec<String> {
+    fn missing_from_grant(&self, required: &[Scope]) -> Vec<Scope> {
         let Some(granted) = &self.granted_scopes else {
             return Vec::new();
         };
@@ -68,7 +68,6 @@ impl AbilityBuilder {
             .iter()
             .copied()
             .filter(|&scope| !granted.iter().any(|carried| *carried == scope))
-            .map(String::from)
             .collect()
     }
 
@@ -261,7 +260,7 @@ impl<S: Subject> RuleSpec<'_, S> {
     ///
     /// let posts = TypeId::of::<post::Entity>();
     /// assert!(!ability.can_class(Action::Read, posts));
-    /// assert_eq!(ability.missing_scopes(Action::Read, posts), ["posts:read"]);
+    /// assert_eq!(ability.missing_scopes(Action::Read, posts), [POSTS_READ]);
     /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
     /// ```
     ///
@@ -464,7 +463,7 @@ mod tests {
         );
         assert_eq!(
             ability.missing_scopes(Action::Read, subject()),
-            ["widgets:read"],
+            [Scope::new("widgets:read")],
         );
     }
 
@@ -475,7 +474,7 @@ mod tests {
         assert!(!ability.can_class(Action::Read, subject()));
         assert_eq!(
             ability.missing_scopes(Action::Read, subject()),
-            ["widgets:read"]
+            [Scope::new("widgets:read")]
         );
     }
 
@@ -493,7 +492,7 @@ mod tests {
         assert!(!ability.can_class(Action::Read, subject()));
         assert_eq!(
             ability.missing_scopes(Action::Read, subject()),
-            ["widgets:read"],
+            [Scope::new("widgets:read")],
         );
     }
 
@@ -511,7 +510,7 @@ mod tests {
         );
         assert_eq!(
             ability.missing_scopes(Action::Manage, subject()),
-            ["widgets:write"],
+            [Scope::new("widgets:write")],
             "the caller is only told about what they actually lack",
         );
     }
@@ -537,7 +536,7 @@ mod tests {
         assert!(!ability.can_class(Action::Read, subject()));
         assert_eq!(
             ability.missing_scopes(Action::Read, subject()),
-            ["widgets:write"],
+            [Scope::new("widgets:write")],
         );
     }
 
@@ -558,12 +557,12 @@ mod tests {
         assert!(!ability.can_class(Action::Read, subject()));
         assert_eq!(
             ability.missing_scopes(Action::Read, subject()),
-            ["widgets:read"],
+            [Scope::new("widgets:read")],
             "one grant's scopes, never the union of every grant's",
         );
         assert_eq!(
             ability.missing_scopes(Action::Manage, subject()),
-            ["widgets:write"],
+            [Scope::new("widgets:write")],
         );
     }
 

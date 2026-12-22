@@ -492,3 +492,30 @@ type and does not compile (`E0277`, a `compile_fail` doctest).
 
 **Limits, unchanged:** a pointer to a pointer of a claimed type, a reference handed out
 as the link and an `#[error(transparent)]` wrapper are read by no sayer.
+
+## 2026-12-22 — an exporter is handed an error value said
+
+Seen: tracing-opentelemetry 0.34 and opentelemetry-appender-tracing 0.33.1 write an
+error value recorded in a field by its own `Display`, and the first each of its
+sources', past every `SafeLink`. A driver's sentence quoting the input it refused, a
+decode failure's value and a joined task's panic left in the trace export and in the
+log export, while the console's line said none of them; `Timing`, which keys a unit's
+duration, read it the same way and sent it to the metrics export.
+
+- **Decided**: `SaidErrors` (`nest-rs-opentelemetry`) wraps each vendor layer and hands
+  it an error value as a `SaidChain` (`nest_rs_core::__private`): its `Display` is
+  `error_message`'s sentence, its sources each cause beneath said alone, down to the
+  link a `SafeLink` claims. It stays an error value, so the vendors' own mapping of one
+  (`exception.message`, `exception.stacktrace`, `<field>.chain`) is unchanged. An event
+  or a span holding no error value is handed on as it was filed. The lines written on
+  stderr before a subscriber stands and `LogCapture` say it through `error_message`.
+- **Refused**: an error with no source, which empties the stack trace; text in the
+  field's place, which loses the exception's attributes; a span or a log processor,
+  where the error is text already; the wrapper around the console, which says it
+  already and would pay for it twice.
+- **The metrics read a class, never the sentence**
+  (`unit-duration-from-its-span.md`, *Refused*).
+
+**The limit, stated:** an error an app turned into text before any layer reads it
+(`error = %e`, `?e`, `#[instrument(err)]`) is that text on every reader. No lint reads a
+`Display`: held by review (`rules/observability.md`).

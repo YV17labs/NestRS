@@ -66,6 +66,7 @@ mod raw_body;
 mod request;
 mod response;
 mod response_body;
+mod response_header;
 mod route_site;
 mod route_template;
 mod router;
@@ -291,6 +292,7 @@ pub mod __private {
     pub use crate::route_site::{
         RouteGuards, RoutePipes, RouteWrapper, mount_controller, mount_route, route_guard_stage,
     };
+    pub use crate::router::percent_decoded;
     pub use crate::transport::{
         join_path, literal_mount_path, normalize_mount_path, version_path, versions_declare,
     };

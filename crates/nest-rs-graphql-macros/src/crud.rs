@@ -45,6 +45,7 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let host = impl_self_ident(&item.self_ty, "#[crud]")?;
     let singular = resolver_singular(&host);
     let ops = cfg.generated_ops(&existing, |op| op.resolver_method(&singular))?;
+    let edge = resolver_host(&item.self_ty);
     let CrudTypes {
         service,
         entity,
@@ -52,7 +53,12 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
         create,
         update,
         aliases,
-    } = cfg.types(&host, &item.self_ty, ops);
+    } = cfg.types(
+        &host,
+        &item.self_ty,
+        &quote!(#edge::SERVES_ROUTES as usize),
+        ops,
+    );
     let list_op = format_ident!("{}", CrudOp::List.resolver_method(&singular));
     let get_op = format_ident!("{}", CrudOp::Get.resolver_method(&singular));
     let create_op = format_ident!("{}", CrudOp::Create.resolver_method(&singular));

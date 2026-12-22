@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, carries_userinfo};
 use nest_rs_config::{
     Bound, BoundedSetting, ClientTls, Config, ConfigError, ConfigField, ConfigService,
     DurationBounds, Environment, Field, Floor, Namespaced, Setting, Surface, config,
@@ -54,8 +54,8 @@ pub struct StorageConfig {
     /// process — development and tests alone, since a restart loses it. A
     /// prefix confines every key under it.
     pub url: String,
-    /// S3 only: an S3-compatible server's endpoint (`https://rustfs:9000`);
-    /// `None` ⇒ AWS's own.
+    /// S3 only: an S3-compatible server's endpoint (`https://rustfs:9000`), free of
+    /// userinfo, which every presigned URL would hand on; `None` ⇒ AWS's own.
     pub endpoint: Option<String>,
     /// S3 only: the region requests are signed for.
     #[validate(length(min = 1, message = "must not be empty"))]
@@ -372,7 +372,8 @@ impl StorageConfig {
 
     /// The address `bucket` is reached at, as object_store is handed it whole —
     /// the endpoint, or AWS's own built from the region — refused naming the
-    /// setting whose part it cannot hold.
+    /// setting whose part it cannot hold. An endpoint carrying userinfo is refused,
+    /// since object_store signs a URL over the endpoint whole.
     pub(crate) fn address(&self, bucket: &str) -> nest_rs_config::Result<Address> {
         let endpoint = self.endpoint_set();
         let of_bucket = |why: String| {
@@ -394,6 +395,13 @@ impl StorageConfig {
         };
         let base = Address::parse(endpoint)
             .map_err(|why| ConfigError::parse(Self::ENDPOINT.var(Self::NAMESPACE), why))?;
+        if carries_userinfo(base.dialed()) {
+            return Err(ConfigError::parse(
+                Self::ENDPOINT.var(Self::NAMESPACE),
+                "carries userinfo, which every presigned URL would hand the client it is given \
+                 to — name the host alone",
+            ));
+        }
         if !self.force_path_style {
             return Ok(base);
         }
@@ -1824,5 +1832,51 @@ mod tests {
             }),
             Err(crate::StorageError::Init(_))
         ));
+    }
+
+    /// object_store signs a URL over the endpoint whole, so its userinfo would leave
+    /// in every presigned URL.
+    #[test]
+    fn an_endpoint_carrying_a_credential_is_refused_however_the_bucket_is_addressed() {
+        let addressing = |path_style: bool| StorageConfig {
+            force_path_style: path_style,
+            ..paired()
+        };
+        let read = |endpoint: &str, path_style: bool| {
+            let env = ConfigService::with_vars("storage", [("ENDPOINT", endpoint)]);
+            StorageConfig::from_env(&env, addressing(path_style)).map(drop)
+        };
+        let pinned = |endpoint: &str, path_style: bool| {
+            StorageConfig {
+                endpoint: Some(endpoint.into()),
+                ..addressing(path_style)
+            }
+            .backend()
+            .map(drop)
+        };
+        for path_style in [true, false] {
+            for endpoint in [
+                "https://user:s3cr3t@minio:9000",
+                "https://s3cr3t@minio:9000",
+            ] {
+                for refused in [read(endpoint, path_style), pinned(endpoint, path_style)] {
+                    let said = refused.expect_err(endpoint).to_string();
+                    assert!(
+                        said.contains(&format!(
+                            "invalid value for {}:",
+                            nest_rs_config::var_name("storage", "ENDPOINT")
+                        )) && said.contains("presigned"),
+                        "path_style={path_style}: {said}"
+                    );
+                    assert!(!said.contains("s3cr3t"), "{said}");
+                }
+            }
+            for taken in [
+                read("https://minio:9000", path_style),
+                pinned("https://minio:9000", path_style),
+            ] {
+                taken.expect("the host alone");
+            }
+        }
     }
 }

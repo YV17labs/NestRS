@@ -1,9 +1,12 @@
 //! [`OAuthResourceConfig`] — who this resource server is, and which
 //! authorization servers issue tokens for it (RFC 9728 §2).
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback, value_carries_userinfo};
 use nest_rs_config::{Environment, Namespaced, config};
+use nest_rs_core::__private::is_uri_text;
 use nest_rs_guards::__private::is_scope_token;
+use nest_rs_http::__private::CanonicalHost;
+use url::{ParseError, Url};
 
 use crate::metadata::ProtectedResourceMetadata;
 use nest_rs_authn::AuthError;
@@ -18,6 +21,10 @@ const BEARER_METHODS_DEFINED: [&str; 3] = [BEARER_METHOD_HEADER, "body", "query"
 const USERINFO: &str = "it carries userinfo, which RFC 9110 §4.2.4 forbids a sender to generate \
                         in an http or https URI, and the document would publish it — name the \
                         host alone";
+
+/// Why a URI the document publishes is refused for being no web URL.
+const NO_WEB_URL: &str = "it is not an `https://` or `http://` URL naming a host (expected \
+                          something like https://api.example.com)";
 
 // A family puts its name first in its namespace: 6.x read `oauth_resource`.
 nest_rs_core::inventory::submit! {
@@ -39,14 +46,16 @@ nest_rs_core::inventory::submit! {
 #[derive(Clone, Debug, Default)]
 pub struct OAuthResourceConfig {
     /// The canonical URI clients name in their RFC 8707 `resource` parameter, and
-    /// the `aud` tokens must carry. Required, and refused at boot unless absolute
-    /// with a host, free of userinfo and fragment, and `https` — plain `http` only
-    /// on loopback under a declared development or test `<PREFIX>_ENV`; a
-    /// trailing slash is legal, and warned.
+    /// the `aud` tokens must carry, compared as written. Required, and refused at
+    /// boot unless absolute with a host, free of userinfo and fragment, written in
+    /// RFC 3986's characters (any other percent-encoded, as UTF-8 in the path, but a
+    /// host in its `xn--` form) and `https`: plain `http` only on loopback under a
+    /// declared development or test `<PREFIX>_ENV`. A trailing slash is legal, and
+    /// warned.
     pub resource: Option<String>,
     /// Issuers of the authorization servers that mint tokens for this resource; at
     /// least one is required (RFC 9728 §2), each held to
-    /// [`resource`](Self::resource)'s rules.
+    /// [`resource`](Self::resource)'s rules, what its path's escapes decode to aside.
     pub authorization_servers: Vec<String>,
     /// The minimal scope set, advertised in the metadata document and the
     /// `WWW-Authenticate` challenge; empty, the [`Scope`](nest_rs_guards::Scope)s
@@ -58,14 +67,15 @@ pub struct OAuthResourceConfig {
     pub bearer_methods_supported: Vec<String>,
     /// Human-readable name for a consent screen.
     pub resource_name: Option<String>,
-    /// URL of developer documentation for this resource; one carrying userinfo
-    /// fails the boot, since the document publishes it.
+    /// URL of developer documentation for this resource. The document publishes
+    /// it, so the boot refuses one carrying userinfo, or one that is no `https`
+    /// or `http` URL a client's parser opens.
     pub resource_documentation: Option<String>,
-    /// RFC 9728 §2 `resource_policy_uri`: how the resource's data may be used;
-    /// one carrying userinfo fails the boot, since the document publishes it.
+    /// RFC 9728 §2 `resource_policy_uri`: how the resource's data may be used,
+    /// held to [`resource_documentation`](Self::resource_documentation)'s rules.
     pub resource_policy_uri: Option<String>,
-    /// RFC 9728 §2 `resource_tos_uri`: the terms of service; one carrying
-    /// userinfo fails the boot, since the document publishes it.
+    /// RFC 9728 §2 `resource_tos_uri`: the terms of service, held to
+    /// [`resource_documentation`](Self::resource_documentation)'s rules.
     pub resource_tos_uri: Option<String>,
 }
 
@@ -160,15 +170,20 @@ impl OAuthResourceConfig {
             (&self.resource_policy_uri, Self::RESOURCE_POLICY_URI.key()),
             (&self.resource_tos_uri, Self::RESOURCE_TOS_URI.key()),
         ] {
-            if uri.as_deref().is_some_and(carries_userinfo) {
-                return Err(AuthError::failed(format!(
-                    "{} is not a URL the document may publish: {USERINFO}",
+            let Some(uri) = uri else { continue };
+            let refused = |why: &str| {
+                AuthError::failed(format!(
+                    "{} is not a URL the document may publish: {why}",
                     nest_rs_config::spellings(Self::NAMESPACE, key),
-                )));
+                ))
+            };
+            if carries_userinfo(uri) {
+                return Err(refused(USERINFO));
             }
+            refuse_unopened(uri).map_err(|why| refused(&why))?;
         }
 
-        Ok(ProtectedResourceMetadata::new(
+        ProtectedResourceMetadata::new(
             resource.to_owned(),
             authorization_servers,
             self.scopes_supported,
@@ -179,7 +194,13 @@ impl OAuthResourceConfig {
                 resource_policy_uri: self.resource_policy_uri,
                 resource_tos_uri: self.resource_tos_uri,
             },
-        ))
+        )
+        .ok_or_else(|| {
+            AuthError::failed(format!(
+                "{resource_setting} is not a canonical resource URI: the bytes its path \
+                 percent-encodes are not UTF-8, so no route serves its document",
+            ))
+        })
     }
 }
 
@@ -199,10 +220,24 @@ fn authority_of(rest: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-/// Whether `uri` has an authority carrying userinfo (RFC 3986 §3.2.1).
+/// Whether `uri` has an authority carrying userinfo (RFC 3986 §3.2.1), as
+/// written, a bare `@` included, or as a client's parser reads it, which opens
+/// `https:/user@host` too.
 fn carries_userinfo(uri: &str) -> bool {
     uri.split_once("://")
         .is_some_and(|(_, rest)| authority_of(rest).contains('@'))
+        || value_carries_userinfo(uri)
+}
+
+/// Refuse `uri`, which the document publishes, when a client's URL parser
+/// refuses it: RFC 9728 has each name something a client opens or compares. The
+/// reason quotes nothing of the value.
+fn refuse_unopened(uri: &str) -> Result<(), String> {
+    match Url::parse(uri) {
+        Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(()),
+        Ok(_) | Err(ParseError::RelativeUrlWithoutBase) => Err(NO_WEB_URL.to_owned()),
+        Err(unread) => Err(format!("a client's URL parser refuses it: {unread}")),
+    }
 }
 
 /// The host of an authority holding no userinfo, without its port: `[::1]`
@@ -241,6 +276,7 @@ fn validate_canonical_uri(
     if scheme.is_empty() || host.is_empty() {
         return Err(refused("a scheme and a host are both required"));
     }
+    refuse_unopened(uri).map_err(|why| refused(&why))?;
     let local = !environment.is_deployed() && is_loopback(host);
     if !scheme.eq_ignore_ascii_case("https") && !local {
         return Err(refused(&format!(
@@ -253,13 +289,19 @@ fn validate_canonical_uri(
     if uri.contains('#') {
         return Err(refused("a fragment is not allowed"));
     }
-    // These end up inside a quoted `WWW-Authenticate` parameter.
-    if uri
-        .chars()
-        .any(|c| c.is_ascii_control() || matches!(c, '"' | '\\' | ' '))
-    {
+    // The document publishes the URI, and the challenge quotes the resource's.
+    if !is_uri_text(uri.as_bytes()) {
         return Err(refused(
-            "it contains a space, a quote or a control character",
+            "it holds a character RFC 3986 gives no URI (a space, a quote, a control character, \
+             one outside ASCII) or a `%` no two hex digits follow: percent-encode it in the path \
+             or the query (`%25` for a `%`), and write an internationalized host in its `xn--` form",
+        ));
+    }
+    // The MCP allowlist admits the resource's host as this reads it.
+    if CanonicalHost::of(uri).is_none() {
+        return Err(refused(
+            "no request can name its host: write an internationalized one in its `xn--` form, \
+             never percent-encoded",
         ));
     }
     if uri.len() > 1 && uri.ends_with('/') {
@@ -299,6 +341,64 @@ mod tests {
         OAuthResourceConfig {
             authorization_servers: issuers.iter().map(|&issuer| issuer.into()).collect(),
             ..valid()
+        }
+    }
+
+    /// [`valid`] publishing `url` as each of its description URLs in turn, with
+    /// the setting it stands in.
+    fn describing(url: &str) -> [(OAuthResourceConfig, &'static str); 3] {
+        let url = Some(url.to_owned());
+        [
+            (
+                OAuthResourceConfig {
+                    resource_documentation: url.clone(),
+                    ..valid()
+                },
+                "RESOURCE_DOCUMENTATION",
+            ),
+            (
+                OAuthResourceConfig {
+                    resource_policy_uri: url.clone(),
+                    ..valid()
+                },
+                "RESOURCE_POLICY_URI",
+            ),
+            (
+                OAuthResourceConfig {
+                    resource_tos_uri: url,
+                    ..valid()
+                },
+                "RESOURCE_TOS_URI",
+            ),
+        ]
+    }
+
+    /// `config` refused under `environment` by `setting` and for `why`, with none
+    /// of `hidden` in the refusal or a log line.
+    #[track_caller]
+    fn refused_for(
+        config: OAuthResourceConfig,
+        environment: Environment,
+        setting: &str,
+        why: &str,
+        hidden: &[&str],
+    ) {
+        let logs = nest_rs_testing::LogCapture::install();
+        let refused = config
+            .metadata_in(environment)
+            .map_err(|e| nest_rs_core::error_message(&e))
+            .expect_err(why);
+        assert!(
+            refused.contains(&nest_rs_config::var_name(
+                OAuthResourceConfig::NAMESPACE,
+                setting
+            )),
+            "{refused}"
+        );
+        assert!(refused.contains(why), "{refused}");
+        for part in hidden {
+            assert!(!refused.contains(part), "{refused}");
+            assert!(!logs.quotes(part), "{:#?}", logs.events());
         }
     }
 
@@ -444,29 +544,18 @@ mod tests {
                     "AUTHORIZATION_SERVERS",
                 ),
                 (resource("https://s3cr3t@api.example.com/"), "RESOURCE"),
+                (resource("https:/admin:s3cr3t@api.example.com"), "RESOURCE"),
+                (
+                    issuers(&["https:////admin:s3cr3t@auth.example.com"]),
+                    "AUTHORIZATION_SERVERS",
+                ),
+                (
+                    resource("https://admin:s3/cr3t@api.example.com"),
+                    "RESOURCE",
+                ),
+                (resource("https://@api.example.com"), "RESOURCE"),
             ] {
-                let logs = nest_rs_testing::LogCapture::install();
-                let refused = config
-                    .metadata_in(environment)
-                    .map_err(|e| nest_rs_core::error_message(&e))
-                    .expect_err("userinfo is refused");
-                assert!(refused.contains("userinfo"), "{refused}");
-                assert!(
-                    refused.contains(&nest_rs_config::var_name(
-                        OAuthResourceConfig::NAMESPACE,
-                        setting
-                    )),
-                    "{refused}"
-                );
-                for half in ["admin", "s3cr3t"] {
-                    assert!(!refused.contains(half), "{refused}");
-                    for event in logs.events() {
-                        assert!(
-                            !format!("{event:?}").contains(half),
-                            "a log line carries the credential: {event:?}"
-                        );
-                    }
-                }
+                refused_for(config, environment, setting, USERINFO, &["admin", "cr3t"]);
             }
         }
     }
@@ -475,76 +564,93 @@ mod tests {
     /// in the resource: by its setting, with neither half shown.
     #[test]
     fn userinfo_in_a_published_description_url_is_refused_and_never_shown() {
-        const URL: &str = "https://admin:s3cr3t@docs.example.com/api";
-        for (config, setting) in [
-            (
-                OAuthResourceConfig {
-                    resource_documentation: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_DOCUMENTATION",
-            ),
-            (
-                OAuthResourceConfig {
-                    resource_policy_uri: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_POLICY_URI",
-            ),
-            (
-                OAuthResourceConfig {
-                    resource_tos_uri: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_TOS_URI",
-            ),
+        for url in [
+            "https://admin:s3cr3t@docs.example.com/api",
+            "https:/admin:s3cr3t@docs.example.com/api",
+            "https:////admin:s3cr3t@docs.example.com/api",
+            "https://admin:s3/cr3t@docs.example.com/api",
+            "https://@docs.example.com/api",
         ] {
-            let logs = nest_rs_testing::LogCapture::install();
-            let refused = config
-                .into_metadata()
-                .map_err(|e| nest_rs_core::error_message(&e))
-                .expect_err(setting);
-            assert!(refused.contains("userinfo"), "{refused}");
-            assert!(
-                refused.contains(&nest_rs_config::var_name(
-                    OAuthResourceConfig::NAMESPACE,
-                    setting
-                )),
-                "{refused}"
-            );
-            for half in ["admin", "s3cr3t"] {
-                assert!(!refused.contains(half), "{refused}");
-                for event in logs.events() {
-                    assert!(
-                        !format!("{event:?}").contains(half),
-                        "a log line carries the credential: {event:?}"
-                    );
-                }
+            for (config, setting) in describing(url) {
+                refused_for(
+                    config,
+                    Environment::Production,
+                    setting,
+                    USERINFO,
+                    &["admin", "cr3t"],
+                );
             }
         }
-        let published = serde_json::to_value(
-            OAuthResourceConfig {
-                resource_documentation: Some("https://docs.example.com/api".into()),
-                resource_policy_uri: Some("https://docs.example.com/policy".into()),
-                resource_tos_uri: Some("https://docs.example.com/terms".into()),
-                ..valid()
+    }
+
+    /// RFC 9728's document is read by clients: a URI a client's URL parser refuses
+    /// names nothing to one.
+    #[test]
+    fn a_uri_no_client_opens_is_refused_by_its_setting_and_never_quoted() {
+        for uri in [
+            "https://api.example.com:$PORT/x",
+            "https://api.example.com:99999/x",
+            "https://[tenant]/x",
+        ] {
+            let mut published = vec![
+                (resource(uri), "RESOURCE"),
+                (issuers(&[uri]), "AUTHORIZATION_SERVERS"),
+            ];
+            published.extend(describing(uri));
+            for (config, setting) in published {
+                refused_for(
+                    config,
+                    Environment::Development,
+                    setting,
+                    "a client's URL parser refuses it",
+                    &["api.example.com:", "$PORT", "99999", "tenant"],
+                );
             }
-            .into_metadata()
-            .expect("no userinfo"),
-        )
-        .expect("the document serializes");
-        assert_eq!(
-            published["resource_documentation"],
-            "https://docs.example.com/api"
+        }
+        for uri in [
+            "docs.example.com/terms",
+            "docs.example.com:8443/terms",
+            "admin:s3cr3t@docs.example.com/terms",
+            "mailto:legal@example.com",
+        ] {
+            for (config, setting) in describing(uri) {
+                refused_for(
+                    config,
+                    Environment::Development,
+                    setting,
+                    NO_WEB_URL,
+                    &["docs.example.com", "s3cr3t", "legal"],
+                );
+            }
+        }
+        // Loopback spares `https` in development, never the web.
+        refused_for(
+            resource("ftp://localhost"),
+            Environment::Development,
+            "RESOURCE",
+            NO_WEB_URL,
+            &["ftp"],
         );
-        assert_eq!(
-            published["resource_policy_uri"],
-            "https://docs.example.com/policy"
-        );
-        assert_eq!(
-            published["resource_tos_uri"],
-            "https://docs.example.com/terms"
-        );
+    }
+
+    /// Whatever spelling a client's parser repairs is published as written.
+    #[test]
+    fn a_description_url_a_client_opens_is_published_as_written() {
+        for uri in [
+            "https://docs.example.com:/x",
+            "https://docs.example.com/a/../b",
+            "https://docs.example.com/x?q='a'",
+            "https://docs.example.com/x#terms",
+            "https://hub.example:8443/@acme",
+            "http://docs.example.com/x",
+            "https://docs.example.com/api",
+        ] {
+            for (config, setting) in describing(uri) {
+                let published = serde_json::to_value(config.into_metadata().expect(uri))
+                    .expect("the document serializes");
+                assert_eq!(published[setting.to_lowercase()], uri, "{setting}");
+            }
+        }
     }
 
     /// RFC 9110 §4.2.2: an https URI names a host, the one the challenge's
@@ -641,15 +747,93 @@ mod tests {
         );
     }
 
+    /// RFC 9728 §1.2 and RFC 8707 §2 name a URI, which RFC 3986 §2 writes in a
+    /// closed set of ASCII: a quote would also end the challenge's parameter
+    /// early. Refused by setting, for the resource and an issuer alike.
     #[test]
-    fn a_quote_in_the_resource_cannot_escape_the_challenge_parameter() {
-        let err = resource("https://api.example.com/\"")
+    fn a_character_no_uri_holds_is_refused_and_its_percent_encoded_form_accepted() {
+        const TRUSTED: &str = "https://auth.example.com";
+        for uri in [
+            "https://api.example.com/café",
+            "https://café.example.com",
+            "https://api.example.com/mcp?tenant=é",
+            "https://api.example.com/{tenant}",
+            "https://api.example.com/a b",
+            "https://api.example.com/a\\b",
+            "https://api.example.com/\"",
+            "https://api.example.com/%TENANT%/mcp",
+            "https://api.example.com/100%",
+        ] {
+            for (config, setting) in [
+                (resource(uri), "RESOURCE"),
+                (issuers(&[TRUSTED, uri]), "AUTHORIZATION_SERVERS"),
+            ] {
+                let refused = config
+                    .into_metadata()
+                    .map_err(|e| nest_rs_core::error_message(&e))
+                    .expect_err(uri);
+                assert!(
+                    refused.contains(&nest_rs_config::var_name(
+                        OAuthResourceConfig::NAMESPACE,
+                        setting
+                    )),
+                    "{uri}: {refused}"
+                );
+                assert!(refused.contains("RFC 3986"), "{uri}: {refused}");
+                assert!(!refused.contains(uri), "{refused}");
+            }
+        }
+        for uri in [
+            "https://api.example.com/caf%C3%A9",
+            "https://xn--caf-dma.example.com",
+            "https://[2001:db8::1]:8443/mcp?tenant=a&b=(c)",
+        ] {
+            resource(uri).into_metadata().expect(uri);
+            issuers(&[TRUSTED, uri]).into_metadata().expect(uri);
+        }
+    }
+
+    /// RFC 3986 §3.2.2 lets a host be percent-encoded, and no request names one
+    /// so: refused by its setting, before the MCP allowlist reads the host.
+    #[test]
+    fn a_host_no_request_names_is_refused_by_its_setting() {
+        const ENCODED: &str = "https://caf%C3%A9.example.com";
+        for (config, setting) in [
+            (resource(ENCODED), "RESOURCE"),
+            (issuers(&[ENCODED]), "AUTHORIZATION_SERVERS"),
+        ] {
+            let refused = config
+                .into_metadata()
+                .map_err(|e| nest_rs_core::error_message(&e))
+                .expect_err(setting);
+            assert!(
+                refused.contains(&nest_rs_config::var_name(
+                    OAuthResourceConfig::NAMESPACE,
+                    setting
+                )),
+                "{refused}"
+            );
+            assert!(refused.contains("`xn--`"), "{refused}");
+            assert!(!refused.contains("caf"), "{refused}");
+        }
+    }
+
+    /// The router answers `400` to a path decoding to no UTF-8, so no request
+    /// could read the document.
+    #[test]
+    fn a_resource_whose_path_escapes_no_utf_8_is_refused_by_its_setting() {
+        let refused = resource("https://api.example.com/caf%E9")
             .into_metadata()
-            .expect_err("quote in the resource");
+            .map_err(|e| nest_rs_core::error_message(&e))
+            .expect_err("no route serves this path");
         assert!(
-            nest_rs_core::error_message(&err).contains("quote"),
-            "got: {err:?}"
+            refused.contains(&nest_rs_config::var_name(
+                OAuthResourceConfig::NAMESPACE,
+                "RESOURCE"
+            )),
+            "{refused}"
         );
+        assert!(!refused.contains("caf"), "{refused}");
     }
 
     #[test]

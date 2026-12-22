@@ -34,22 +34,38 @@ const NO_MESSAGE: &str = "an error with no message";
 /// wrapper wording the value its own way (`{0:?}`, a `format!` of the field,
 /// part of a driver's message) is not caught.
 pub fn error_message(error: &(dyn Error + 'static)) -> String {
+    one_sentence(said_links(error))
+}
+
+/// What each link of `error`'s chain says, `error` itself first, down to the
+/// link a driver claims, which says its causes too.
+fn said_links(error: &(dyn Error + 'static)) -> impl Iterator<Item = String> {
     let redactions = Redactions::of(Some(error));
-    let mut sentence = String::new();
     let mut link = Some(error);
-    while let Some(current) = link {
+    std::iter::from_fn(move || {
+        let current = link?;
         let (text, whole) = said(current, &redactions);
-        let inlined = sentence
-            .strip_suffix(text.as_str())
-            .is_some_and(|before| before.ends_with(": "));
-        let said = text.trim().is_empty() || sentence == text || inlined;
-        if !said {
-            if !sentence.is_empty() {
-                sentence.push_str(": ");
-            }
-            sentence.push_str(&text);
-        }
         link = if whole { None } else { current.source() };
+        Some(text)
+    })
+}
+
+/// `links` as one sentence, but a blank one and one the sentence so far
+/// already ends with.
+fn one_sentence(links: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    let mut sentence = String::new();
+    for link in links {
+        let text = link.as_ref();
+        let inlined = sentence
+            .strip_suffix(text)
+            .is_some_and(|before| before.ends_with(": "));
+        if text.trim().is_empty() || sentence == text || inlined {
+            continue;
+        }
+        if !sentence.is_empty() {
+            sentence.push_str(": ");
+        }
+        sentence.push_str(text);
     }
     if sentence.is_empty() {
         return NO_MESSAGE.to_owned();
@@ -428,6 +444,46 @@ pub(crate) mod __private {
 
     impl<E: AsRef<dyn Error + Send + Sync>> Error for SaidFailure<E> {}
 
+    /// An error value as an exporter's layer is handed it: its `Display` is what
+    /// [`error_message`](fn@crate::error_message) says of the whole chain, and its
+    /// sources are the causes beneath, each said alone, down to the link a driver
+    /// claims. For a reader that writes an error's `Display` and each of its
+    /// sources' apart: `error_message` of one would say its causes twice.
+    #[derive(Debug)]
+    pub struct SaidChain {
+        text: String,
+        beneath: Option<Box<Self>>,
+    }
+
+    impl SaidChain {
+        /// `error`'s chain, read once.
+        pub fn of(error: &(dyn Error + 'static)) -> Self {
+            let links: Vec<String> = super::said_links(error).collect();
+            Self {
+                text: super::one_sentence(&links),
+                beneath: links
+                    .into_iter()
+                    .skip(1)
+                    .filter(|cause| !cause.trim().is_empty())
+                    .rfold(None, |beneath, text| Some(Box::new(Self { text, beneath }))),
+            }
+        }
+    }
+
+    impl fmt::Display for SaidChain {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.text)
+        }
+    }
+
+    impl Error for SaidChain {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            self.beneath
+                .as_deref()
+                .map(|cause| cause as &(dyn Error + 'static))
+        }
+    }
+
     /// The first `T` in `error`'s chain, `error` itself first, down to an
     /// opaque failure's cause and, beneath a link an [`AnswerBoundary`]
     /// claims, the one link it hands on: how an edge finds the framework
@@ -494,6 +550,7 @@ pub(crate) mod __private {
 mod tests {
     use std::fmt;
 
+    use super::__private::SaidChain;
     use super::*;
 
     #[derive(Debug)]
@@ -986,6 +1043,66 @@ mod tests {
             error_message(&wrapped),
             "the import failed: row rejected R42"
         );
+    }
+
+    /// What `error`'s [`SaidChain`] says, then what each of its sources does.
+    fn chain_of(error: &(dyn Error + 'static)) -> (String, Vec<String>) {
+        let chain = SaidChain::of(error);
+        let beneath = std::iter::successors(chain.source(), |&cause| cause.source())
+            .map(ToString::to_string)
+            .collect();
+        (chain.to_string(), beneath)
+    }
+
+    #[test]
+    fn a_said_chain_says_the_sentence_then_hands_out_each_cause_alone() {
+        let error = Wrapped {
+            message: "the queue backend failed",
+            cause: Some(Box::new(Wrapped {
+                message: "pool timed out",
+                cause: Some(Box::new(Wrapped {
+                    message: " ",
+                    cause: Some(io("timed out")),
+                })),
+            })),
+        };
+        assert_eq!(
+            chain_of(&error),
+            (
+                error_message(&error),
+                vec!["pool timed out".to_owned(), "timed out".to_owned()]
+            )
+        );
+        let alone = std::io::Error::other("boom");
+        assert_eq!(chain_of(&alone), ("boom".to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn a_said_chain_quotes_no_value_a_link_holds() {
+        let claimed = Wrapped {
+            message: "the import failed",
+            cause: Some(Box::new(rejected())),
+        };
+        assert_eq!(
+            chain_of(&claimed),
+            (
+                "the import failed: row rejected R42".to_owned(),
+                vec!["row rejected R42".to_owned()]
+            ),
+            "it ends at the link its driver claims"
+        );
+        let undecoded = Wrapped {
+            message: "the job failed",
+            cause: Some(Box::new(secret())),
+        };
+        assert_eq!(
+            chain_of(&undecoded),
+            (format!("the job failed: {REPORT}"), vec![REPORT.to_owned()])
+        );
+        for (error, quoted) in [(&claimed, "secret"), (&undecoded, "sk_live")] {
+            let debugged = format!("{:?}", SaidChain::of(error));
+            assert!(!debugged.contains(quoted), "{debugged}");
+        }
     }
 
     #[test]

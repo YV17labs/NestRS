@@ -178,3 +178,40 @@ key, the earlier spelling, is refused naming the type to write.
 Refused: **keying by the field's type** (`Injects<Arc<S>>`): the refusal would
 print `std::sync::Arc<…>` in place of the service a developer names, and an
 `Option<Arc<S>>` field would take a key no `#[crud]` reads.
+
+## 2026-12-22 — the service is read once its host's edge is
+
+`#[crud]` of one edge on the other's struct is a one-word slip of an import. The
+struct half implements a hidden trait of its edge (`ControllerHost`,
+`ResolverHost`) whose refusal names the import to write, but the generated
+operations also named types read off the service, and rustc judged those whatever
+the struct is. An entity with no `graphql` key added async-graphql's `OutputType`
+and `InputType` errors, sending the developer to the entity; a service offering no
+write, or one the struct does not inject, did the same over HTTP.
+
+Decided, by correctness: **the operations read the service through an alias whose
+type depends on the host's edge**, the item of an array of `&'static S` whose length
+is a `usize` const of that trait. The length is a body of its own, so a host without
+the trait is refused there, once, and rustc asks nothing of a type read off it. On
+its own edge's struct the alias is `S`, a trait object included: the array holds
+references, since `[dyn Port; N]` is no type.
+
+The block reads everything else its struct half generates through that same trait,
+whatever it declares: an empty `#[operations]`, or one whose operations a `#[cfg]`
+compiles out, is refused on a struct that is no `#[resolver]`. The 7.x line, where
+7.0.4 compiled such a block on a controller or a gateway, lets it through and picks
+the path by the operations' conditions; that choice is not brought here.
+
+Refused:
+
+- **The trait's refusal alone, the types still read off the service as written**,
+  first built: the sentence came among the errors above.
+- **A bound on the generated `Discoverable`**, to silence the `E0119` a struct also
+  decorated `#[injectable]` or `#[mcp]` gets beside the sentence: it answers every
+  other struct at the module listing it, with the advice to add `#[injectable]`.
+
+The limit: that rustc stays silent past the refused length is its behaviour at the
+pinned 1.100, promised nowhere. A later compiler may add errors beside the sentence,
+never compile the block; the diagnostics snapshots
+(`crates/nest-rs-macro-hygiene/tests/integration/diagnostics/`) say so when the pin
+moves.

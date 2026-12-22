@@ -17,8 +17,11 @@ use std::time::Duration;
 use nest_rs_config::Environment;
 use nest_rs_core::Module;
 use nest_rs_http::{controller, routes};
-use nest_rs_server_timing::{ServerTimingModule, Timings};
+use nest_rs_server_timing::{MetricName, ServerTimingModule, Timings};
 use nest_rs_testing::{TestApp, TestResponse};
+
+/// The sub-step the probe records.
+const DB: MetricName = MetricName::new("db");
 
 #[controller(path = "/")]
 pub(crate) struct ProbeController;
@@ -30,7 +33,7 @@ impl ProbeController {
     #[public]
     async fn index(&self, req: &nest_rs_http::Request) -> String {
         if let Some(timings) = req.extensions().get::<Timings>() {
-            timings.record("db", Duration::from_millis(3));
+            timings.record(DB, Duration::from_millis(3));
         }
         "ok".into()
     }

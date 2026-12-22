@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use nest_rs_core::__private::is_http_token;
 use nest_rs_core::{AmbientValue, Continuation};
 
 /// The list-members W3C Baggage has every platform propagate: a list holding
@@ -76,22 +77,15 @@ fn list_member(member: &str) -> bool {
             let property = property.trim_matches(is_ows);
             match property.split_once('=') {
                 Some((key, value)) => key_value(key, value),
-                None => token(property),
+                None => is_http_token(property),
             }
         })
 }
 
 /// `key OWS "=" OWS value`, split at its `=`.
 fn key_value(key: &str, value: &str) -> bool {
-    token(key.trim_end_matches(is_ows)) && value.trim_matches(is_ows).bytes().all(baggage_octet)
-}
-
-/// RFC 9110's `token`: one `tchar` or more.
-fn token(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+    is_http_token(key.trim_end_matches(is_ows))
+        && value.trim_matches(is_ows).bytes().all(baggage_octet)
 }
 
 /// US-ASCII but controls, white space, `"`, `,`, `;` and `\`.

@@ -70,17 +70,15 @@ impl TestResponse {
         self.assert_status(StatusCode::OK);
     }
 
-    /// Asserts the header `name` is set, its first value `value`.
+    /// Asserts the header `name` is set, its first value `value`, compared as its
+    /// bytes, text outside ASCII included.
     ///
     /// # Panics
     ///
     /// When the header is missing or holds another value, naming it; or when
     /// `name` or `value` cannot be a header's.
     #[track_caller]
-    pub fn assert_header<V>(&self, name: impl AsRef<str>, value: V)
-    where
-        V: TryInto<HeaderValue>,
-    {
+    pub fn assert_header(&self, name: impl AsRef<str>, value: impl AsRef<[u8]>) {
         let name = header_name(name.as_ref());
         let expected = expected_value(&name, value);
         let actual = self
@@ -91,13 +89,14 @@ impl TestResponse {
         assert_eq!(actual, expected, "the `{name}` header");
     }
 
-    /// Asserts the header `name` holds exactly `values`, in any order.
+    /// Asserts the header `name` holds exactly `values`, in any order, each
+    /// compared as its bytes, text outside ASCII included.
     #[track_caller]
-    pub fn assert_header_all<V, I>(&self, name: impl AsRef<str>, values: I)
-    where
-        V: TryInto<HeaderValue>,
-        I: IntoIterator<Item = V>,
-    {
+    pub fn assert_header_all(
+        &self,
+        name: impl AsRef<str>,
+        values: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) {
         let name = header_name(name.as_ref());
         let mut expected: Vec<HeaderValue> = values
             .into_iter()
@@ -179,8 +178,8 @@ impl TestResponse {
 }
 
 /// `value` as the value the header `name` is expected to hold.
-fn expected_value<V: TryInto<HeaderValue>>(name: &HeaderName, value: V) -> HeaderValue {
-    value.try_into().unwrap_or_else(|_| {
+fn expected_value(name: &HeaderName, value: impl AsRef<[u8]>) -> HeaderValue {
+    HeaderValue::from_bytes(value.as_ref()).unwrap_or_else(|_| {
         panic!("the value expected of the `{name}` header is not a header value")
     })
 }
@@ -529,6 +528,23 @@ mod tests {
     #[should_panic(expected = "the response has a `x-brew` header")]
     async fn a_header_that_should_be_absent_names_the_header() {
         answered(teapot).await.assert_header_is_not_exist("x-brew");
+    }
+
+    #[test]
+    fn a_header_is_compared_as_its_bytes_text_outside_ascii_included() {
+        const LOCATION: &str = "/boards/café/cards/7";
+        let resp = TestResponse(
+            Response::builder()
+                .header(
+                    header::LOCATION,
+                    HeaderValue::from_bytes(LOCATION.as_bytes()).expect("a header value"),
+                )
+                .body(""),
+        );
+        let owned = LOCATION.to_owned();
+        resp.assert_header(header::LOCATION, LOCATION);
+        resp.assert_header(header::LOCATION, owned);
+        resp.assert_header_all(header::LOCATION, [LOCATION]);
     }
 
     #[test]

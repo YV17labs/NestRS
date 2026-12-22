@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The chart's lint and render cases: what each app's Secret holds, and what the chart
-# refuses at install because an app would not run on it. Needs helm 4 and yq 4 (mikefarah's).
+# The chart's lint and render cases: what each app's Secret holds, what the chart refuses
+# at install because an app would not run on it, and what its notes warn of. Needs helm 4
+# and yq 4 (mikefarah's).
 set -euo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,13 +21,14 @@ hosts=(
   --set apps.assistant.host=assistant.example.com
   --set apps.live.host=live.example.com
 )
+# Nothing publishes the image, so every render but the one proving that names one.
+named_image=(--set image.repository=registry.example.com/publish)
 settings=(
-  --set image.repository=registry.example.com/publish
+  "${named_image[@]}"
   --set image.tag=1.0.0
   --set ingress.enabled=true
   --set ingress.className=nginx
   --set ingress.tls.secretName=publish-tls
-  --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16
   --set config.STORAGE__URL=s3://publish
   --set config.STORAGE__ENDPOINT=https://s3.example.com
 )
@@ -61,8 +63,9 @@ without() {
 
 without
 line_secrets=("${secrets[@]}")
-# The line the READMEs print.
-install=("${settings[@]}" "${hosts[@]}" "${line_secrets[@]}")
+# The line the READMEs print, first without its trusted proxies.
+untrusted=("${settings[@]}" "${hosts[@]}" "${line_secrets[@]}")
+install=("${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16)
 
 fail() {
   echo "FAIL $current: $*"
@@ -97,6 +100,28 @@ refuses() {
     echo "ok   $current"
   else
     fail "refused without saying: $pattern — $(cat "$work/err.txt")"
+  fi
+}
+
+# notes <case> <apps> <helm args…>: the notes an install prints, on one line in
+# $work/notes.txt, warn of no trusted proxies for exactly these apps, comma-separated.
+# `helm template` prints no notes; a client dry run does, reading no cluster.
+notes() {
+  current="$1"
+  local want="$2" got
+  shift 2
+  if ! helm install demo "$chart" --dry-run=client "$@" > "$work/out.yaml" 2> "$work/err.txt"; then
+    fail "refused: $(cat "$work/err.txt")"
+    return
+  fi
+  sed -n '/^NOTES:$/,$p' "$work/out.yaml" | tr -s ' \n' ' ' > "$work/notes.txt"
+  got="$(sed -n 's/.*The chart sees no HTTP__TRUSTED_PROXIES for \([^:]*\):.*/\1/p' "$work/notes.txt")"
+  if [ ! -s "$work/notes.txt" ]; then
+    fail "the install prints no notes"
+  elif [ "$got" = "$want" ]; then
+    echo "ok   $current"
+  else
+    fail "the notes warn for [$got], expected [$want]"
   fi
 }
 
@@ -154,6 +179,14 @@ ingresses() {
   yq 'select(.kind == "Ingress") | .spec.rules[0].host + "=" + (.spec.ingressClassName // "") + "/" + (.spec.tls[0].secretName // "")' "$work/out.yaml" | words
 }
 
+# ingresses_are <host=class/Secret…>: the last render's Ingresses are exactly these.
+ingresses_are() {
+  local want got
+  want="$(printf '%s\n' "$@" | words)"
+  got="$(ingresses)"
+  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+}
+
 # needs <key> <app>: the pattern of the refusal's line naming a setting an app cannot run without.
 needs() {
   echo "- $1, which [a-z., ]*apps\\.$2[ ,]"
@@ -191,9 +224,7 @@ if renders "the install line renders" "${install[@]}"; then
   done
   image="$(yq ea 'select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[0].image' "$work/out.yaml" | words | tr ' ' '\n' | uniq)"
   [ "$image" = registry.example.com/publish:1.0.0 ] || fail "the workloads run [$image], expected the one image named"
-  got="$(ingresses)"
-  want="$(printf '%s.example.com=nginx/publish-tls\n' api assistant auth live | words)"
-  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  ingresses_are {api,assistant,auth,live}.example.com=nginx/publish-tls
   # Every Deployment reads the ConfigMap (`reads` above), so each app trusts the same proxies.
   [ "$(configmap HTTP__TRUSTED_PROXIES)" = 10.42.0.0/16 ] || fail "no app is handed the trusted proxies"
   [ "$(configmap STORAGE__URL)" = s3://publish ] || fail "the bucket is not the one named"
@@ -202,9 +233,8 @@ fi
 
 if renders "an issuer's annotation leaves each app its own TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
   --set 'ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt'; then
-  got="$(ingresses)"
-  want="$(for app in api assistant auth live; do echo "$app.example.com=nginx/demo-$app-tls"; done | words)"
-  [ "$got" = "$want" ] || fail "Ingresses [$got], expected [$want]"
+  ingresses_are api.example.com=nginx/demo-api-tls assistant.example.com=nginx/demo-assistant-tls \
+    auth.example.com=nginx/demo-auth-tls live.example.com=nginx/demo-live-tls
   [ "$(yq ea 'select(.kind == "Ingress") | .metadata.annotations["cert-manager.io/cluster-issuer"]' "$work/out.yaml" | words)" \
     = "letsencrypt letsencrypt letsencrypt letsencrypt " ] || fail "an Ingress names no issuer"
 fi
@@ -221,6 +251,26 @@ if renders "the signing key is in every pod's checksum" "${install[@]}" --set-fi
   done
 fi
 
+# --- an image nobody named --------------------------------------------------------
+refuses "no image refuses, saying how to build it" \
+  'demo: `image\.repository` is empty.*`docker build -f demo/Dockerfile -t registry\.example\.com/publish:1\.0\.0 \.`.*`image\.repository=registry\.example\.com/publish`' \
+  "${hosts[@]}" "${line_secrets[@]}"
+
+# --- an Ingress over TLS with no certificate behind it ------------------------------
+no_certificate='demo: `ingress\.tls\.enabled` .*`ingress\.tls\.secretName`.*`cert-manager\.io/issuer` or `cert-manager\.io/cluster-issuer`'
+refuses "neither a TLS Secret nor an issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName=
+refuses "an annotation naming no issuer refuses" "$no_certificate" "${install[@]}" --set ingress.tls.secretName= \
+  --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/ssl-redirect=true' \
+  --set 'ingress.annotations.cert-manager\.io/issuer=' \
+  --set-string 'ingress.annotations.kubernetes\.io/tls-acme=false'
+renders "a namespaced issuer's annotation stands for the TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
+  --set 'ingress.annotations.cert-manager\.io/issuer=letsencrypt' || true
+renders "cert-manager's default issuer stands for the TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
+  --set-string 'ingress.annotations.kubernetes\.io/tls-acme=true' || true
+if renders "an Ingress without TLS needs no certificate" "${install[@]}" --set ingress.tls.secretName= --set ingress.tls.enabled=false; then
+  ingresses_are {api,assistant,auth,live}.example.com=nginx/
+fi
+
 # --- each key an app requires refuses the install --------------------------------
 for entry in \
   "SEAORM__URL:api assistant auth live worker migrate" \
@@ -234,12 +284,12 @@ for entry in \
   key="${entry%%:*}"
   for app in ${entry#*:}; do
     without "$key"
-    refuses "no $key refuses $app" "$(needs $key $app)" "${hosts[@]}" "${secrets[@]}"
+    refuses "no $key refuses $app" "$(needs $key $app)" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}"
   done
 done
 
-refuses "no hostname refuses auth" "$(needs SIGN_IN__RESOURCES auth)" "${line_secrets[@]}"
-refuses "no hostname refuses the assistant's resource" "$(needs OAUTH__RESOURCE__RESOURCE assistant)" "${line_secrets[@]}"
+refuses "no hostname refuses auth" "$(needs SIGN_IN__RESOURCES auth)" "${named_image[@]}" "${line_secrets[@]}"
+refuses "no hostname refuses the assistant's resource" "$(needs OAUTH__RESOURCE__RESOURCE assistant)" "${named_image[@]}" "${line_secrets[@]}"
 refuses "no issuer's hostname refuses the assistant" "$(needs OAUTH__RESOURCE__AUTHORIZATION_SERVERS assistant)" \
   "${install[@]}" --set apps.auth.host=
 for app in api auth live; do
@@ -249,7 +299,7 @@ for app in api auth live; do
 done
 renders "an audience pinned on live stands for its hostname" "${install[@]}" --set apps.live.host= \
   --set apps.live.config.AUTHN__AUDIENCE=https://live.example.com || true
-renders "pinned settings stand for the hostnames" "${line_secrets[@]}" \
+renders "pinned settings stand for the hostnames" "${named_image[@]}" "${line_secrets[@]}" \
   --set config.SIGN_IN__RESOURCES=https://api.example.com \
   --set config.OAUTH__RESOURCE__RESOURCE=https://assistant.example.com \
   --set config.OAUTH__RESOURCE__AUTHORIZATION_SERVERS=https://auth.example.com \
@@ -262,14 +312,14 @@ refuses "an empty secret is no secret" "$(needs REDIS__URL api)" "${install[@]}"
 
 # --- a value the chart cannot see is no refusal ----------------------------------
 without OAUTH__SERVER__CLIENTS
-renders "a key handed through extraEnv is seen" "${hosts[@]}" "${secrets[@]}" \
+renders "a key handed through extraEnv is seen" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}" \
   --set apps.auth.extraEnv[0].name=NESTRS_OAUTH__SERVER__CLIENTS \
   --set apps.auth.extraEnv[0].valueFrom.secretKeyRef.name=clients \
   --set apps.auth.extraEnv[0].valueFrom.secretKeyRef.key=clients.json || true
 without AUTHN__PRIVATE_KEY
-renders "a key read from a file is seen" "${hosts[@]}" "${secrets[@]}" \
+renders "a key read from a file is seen" "${named_image[@]}" "${hosts[@]}" "${secrets[@]}" \
   --set apps.auth.config.AUTHN__PRIVATE_KEY_FILE=/vault/secrets/signing.pem || true
-if renders "a Secret of your own replaces the chart's for every app" "${hosts[@]}" --set defaults.existingSecret=mine; then
+if renders "a Secret of your own replaces the chart's for every app" "${named_image[@]}" "${hosts[@]}" --set defaults.existingSecret=mine; then
   secrets_are
   for app in api assistant auth live worker; do
     reads "Deployment/demo-$app" mine
@@ -277,9 +327,9 @@ if renders "a Secret of your own replaces the chart's for every app" "${hosts[@]
   done
   reads Job/demo-migrate mine
 fi
-renders "a blank secrets beside a Secret of your own" "${hosts[@]}" --set defaults.existingSecret=mine --set secrets=null || true
+renders "a blank secrets beside a Secret of your own" "${named_image[@]}" "${hosts[@]}" --set defaults.existingSecret=mine --set secrets=null || true
 without AUTHN__PRIVATE_KEY OAUTH__SERVER__CLIENTS
-auth_own=("${hosts[@]}" "${secrets[@]}" --set apps.auth.existingSecret=auth-own)
+auth_own=("${named_image[@]}" "${hosts[@]}" "${secrets[@]}" --set apps.auth.existingSecret=auth-own)
 if renders "one app brings its own Secret" "${auth_own[@]}"; then
   secrets_are demo-api demo-assistant demo-live demo-migrate demo-worker
   reads Deployment/demo-auth auth-own
@@ -290,7 +340,7 @@ fi
 refuses "a secret no app reads refuses" "secrets.SIGN_IN__TYPO reaches no app" "${install[@]}" --set secrets.SIGN_IN__TYPO=x
 refuses "a secret only an app with its own Secret reads refuses" "secrets.OAUTH__SERVER__CLIENTS reaches no app" \
   "${install[@]}" --set apps.auth.existingSecret=auth-own
-refuses "the chart-wide existingSecret is refused naming its place" "defaults.existingSecret" "${hosts[@]}" --set existingSecret=mine
+refuses "the chart-wide existingSecret is refused naming its place" "defaults.existingSecret" "${named_image[@]}" "${hosts[@]}" --set existingSecret=mine
 
 # --- a social provider is whole or absent -----------------------------------------
 if renders "a provider named whole is on" "${install[@]}" \
@@ -348,6 +398,18 @@ refuses "a setting handed under both spellings refuses" "- SEAORM__URL, handed t
   "${install[@]}" --set apps.api.config.SEAORM__URL_FILE=/vault/database-url
 refuses "a derived setting handed to one app as a file refuses" "- OAUTH__RESOURCE__RESOURCE, handed to apps\.assistant both as" \
   "${install[@]}" --set apps.assistant.config.OAUTH__RESOURCE__RESOURCE_FILE=/vault/resource
+
+# --- the trusted proxies, which have no default, are in the notes ---------------------
+notes "an Ingress with no trusted proxy is noted" "api, assistant, auth, live" "${untrusted[@]}"
+grep -qF 'Set `config.HTTP__TRUSTED_PROXIES` to the range the controller'"'"'s pods take, such as 10.42.0.0/16: https://nestrs.dev/http/#trusting-a-proxy' \
+  "$work/notes.txt" || fail "the notes name neither the value to set nor its page"
+notes "an empty list is noted" "api, assistant, auth, live" "${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES=
+notes "the install line is not noted" "" "${install[@]}"
+notes "a list read from a file is not noted" "" "${untrusted[@]}" --set config.HTTP__TRUSTED_PROXIES_FILE=/etc/proxies
+notes "no Ingress is not noted" "" "${untrusted[@]}" --set ingress.enabled=false
+notes "a list in one app's config or extraEnv is noted for the others" "assistant, live" "${untrusted[@]}" \
+  --set apps.api.config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
+  --set apps.auth.extraEnv[0].name=NESTRS_HTTP__TRUSTED_PROXIES --set apps.auth.extraEnv[0].value=10.42.0.0/16
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures case(s) failed"

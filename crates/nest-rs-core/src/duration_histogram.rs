@@ -88,6 +88,11 @@ impl Eq for DurationHistogram {}
 /// Each value of a metric attribute is a series a backend keeps, so only a
 /// value from a set the server bounds keys one: a field holding what a client
 /// sent is read through the set it may take, anything else as [`OTHER`].
+///
+/// An error value is a sentence, never a value from such a set: recorded in a
+/// field a unit's duration is keyed by, its `error.type` included, it keys the
+/// duration as [`OTHER`], or as the member of a [`known`](Self::known) set that
+/// [`error_message`](fn@crate::error_message) says it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetricAttribute {
     field: &'static str,

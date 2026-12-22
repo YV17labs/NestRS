@@ -642,9 +642,20 @@ pub(crate) mod __private {
         super::say_retired_filter();
         true
     }
+
+    /// The field `tracing-log` keeps a `log` record's own target in.
+    pub const BRIDGED_TARGET: &str = "log.target";
+
+    /// Whether an event under `target` and `name` is one `tracing-log` files a
+    /// record of the `log` crate as, its own target in [`BRIDGED_TARGET`].
+    pub fn is_bridged(target: &str, name: &str) -> bool {
+        target == "log" && name == "log event"
+    }
 }
 
-use __private::{ConsoleLayer, LibraryClamp, ProfileSource, TextFormat, log_filter};
+use __private::{
+    BRIDGED_TARGET, ConsoleLayer, LibraryClamp, ProfileSource, TextFormat, is_bridged, log_filter,
+};
 
 inventory::collect!(LibraryClamp);
 
@@ -1364,6 +1375,19 @@ impl JsonFieldWriter<'_> {
             self.writer.write_char('"')
         });
     }
+
+    /// A JSON number where an `i64` holds it, else its digits as a string: how the
+    /// log bridge types the exported record's.
+    fn integer<I>(&mut self, field: &Field, value: I)
+    where
+        I: fmt::Display + Copy,
+        i64: TryFrom<I>,
+    {
+        match i64::try_from(value) {
+            Ok(held) => self.raw(field, held),
+            Err(_) => self.string(field, value),
+        }
+    }
 }
 
 impl Visit for JsonFieldWriter<'_> {
@@ -1372,7 +1396,15 @@ impl Visit for JsonFieldWriter<'_> {
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
-        self.raw(field, value);
+        self.integer(field, value);
+    }
+
+    fn record_i128(&mut self, field: &Field, value: i128) {
+        self.integer(field, value);
+    }
+
+    fn record_u128(&mut self, field: &Field, value: u128) {
+        self.integer(field, value);
     }
 
     fn record_bool(&mut self, field: &Field, value: bool) {
@@ -1460,7 +1492,7 @@ impl EventSource {
             line: meta.line(),
             want_location: source_location,
         };
-        if meta.target() == "log" && meta.name() == "log event" {
+        if is_bridged(meta.target(), meta.name()) {
             event.record(&mut source);
         }
         source
@@ -1482,7 +1514,7 @@ impl EventSource {
 impl Visit for EventSource {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
-            "log.target" => self.target = Cow::Owned(value.to_owned()),
+            BRIDGED_TARGET => self.target = Cow::Owned(value.to_owned()),
             "log.file" if self.want_location => {
                 self.file = Some(Cow::Owned(value.to_owned()));
             }
@@ -2175,6 +2207,42 @@ mod tests {
         assert!(parsed["fields"]["nan"].is_null(), "{line}");
         assert_eq!(parsed["fields"]["a"].as_u64(), Some(2), "{line}");
         assert_eq!(line.matches("\"a\":").count(), 1, "{line}");
+    }
+
+    #[test]
+    fn a_json_integer_is_a_number_where_an_i64_holds_it_and_its_digits_past_it() {
+        let captured = Captured::default();
+        let layer = tracing_subscriber::fmt::layer()
+            .json()
+            .event_format(JsonFormat::new(false))
+            .with_writer(captured.clone());
+        tracing::subscriber::with_default(Registry::default().with(layer), || {
+            tracing::info!(
+                target: "fixture::lane",
+                elapsed = 5000_u128,
+                drift = -5000_i128,
+                held = i64::MAX.unsigned_abs(),
+                past = u64::MAX,
+                widest = u128::MAX,
+                lowest = i128::MIN,
+                "integers"
+            );
+        });
+        let line = captured.take();
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(line.trim()).unwrap_or_else(|err| panic!("{err}\n{line}"));
+        let fields = &parsed["fields"];
+        assert_eq!(fields["elapsed"].as_i64(), Some(5000), "{line}");
+        assert_eq!(fields["drift"].as_i64(), Some(-5000), "{line}");
+        assert_eq!(fields["held"].as_i64(), Some(i64::MAX), "{line}");
+        for (name, digits) in [
+            ("past", u64::MAX.to_string()),
+            ("widest", u128::MAX.to_string()),
+            ("lowest", i128::MIN.to_string()),
+        ] {
+            assert_eq!(fields[name].as_str(), Some(digits.as_str()), "{line}");
+        }
     }
 
     #[test]

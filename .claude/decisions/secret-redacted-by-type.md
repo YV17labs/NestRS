@@ -119,3 +119,9 @@ is a compile error on the DTO, so it fails safe.
 itself, which would spare that line. It is additive, so it can land in a minor if the
 line proves a cost; it also has to read `Option<Secret<T>>` and whatever else a field
 wraps it in, where the attribute already works on any shape.
+
+## 2026-12-22 — a URL holding an `@` after its host is shown by its scheme alone
+
+A password whose `/` is not percent-encoded ends the authority early, and
+`endpoint_shown` printed its rest as a path; what a setting may hand on is
+`handed-url-carries-no-credential.md`.

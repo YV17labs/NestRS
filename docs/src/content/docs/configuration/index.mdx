@@ -836,7 +836,9 @@ lists every other reader.
 
 Your reason says what was expected, never what was given. A URL is shown through
 `nest_rs::config::endpoint_shown`, which drops the userinfo, the query and the
-fragment.
+fragment. A URL holding an `@` after its host is shown by its scheme alone: a password
+whose `/` is not percent-encoded reads as a host and a path. One naming no host is shown
+as `a URL naming no host`, since its scheme may be the credential.
 
 ### Validating across fields
 

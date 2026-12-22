@@ -1555,20 +1555,17 @@ from, and carries the same challenge on WS and MCP:
 
 ```http
 HTTP/1.1 403 Forbidden
-WWW-Authenticate: Bearer error="insufficient_scope",
-  resource_metadata="https://api.example.com/.well-known/oauth-protected-resource",
-  scope="posts:write"
+WWW-Authenticate: Bearer error="insufficient_scope", scope="posts:write",
+  resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"
 ```
 
 An **ordinary** `403` — the caller may not do this at all, no grant or a `cannot`
 with no `when` — deliberately carries no challenge, even beside a grant the token's
 scopes withhold: advertising a recovery that cannot succeed is worse than a plain
-refusal. A rule cannot name a scope outside RFC 6749 §3.3's grammar, but a guard's
-own `Denial::insufficient_scope` can — a space, a quote — and that cannot ride the
-quoted attribute: the challenge goes out without `scope`, and a `warn` names the
-scopes, `a required scope is not a scope-token; the challenge is sent without its
-scope attribute`. On GraphQL there is no `403` to enrich, so the same facts ride
-the error frame the transport already speaks:
+refusal. A rule and a guard's own `Denial::insufficient_scope` both name a scope by
+its `Scope`, so one outside RFC 6749 §3.3's grammar does not compile. On GraphQL
+there is no `403` to enrich, so the same facts ride the error frame the transport
+already speaks:
 
 ```json
 {

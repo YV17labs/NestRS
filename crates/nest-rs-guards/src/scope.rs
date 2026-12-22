@@ -7,6 +7,7 @@
 //! they carry the evidence to the edge, which renders the RFC 6750
 //! `insufficient_scope` challenge once for every transport.
 
+use std::borrow::Borrow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -72,6 +73,12 @@ impl From<Scope> for String {
     }
 }
 
+impl Borrow<str> for Scope {
+    fn borrow(&self) -> &str {
+        self.0
+    }
+}
+
 impl PartialEq<Scope> for String {
     fn eq(&self, scope: &Scope) -> bool {
         self == scope.0
@@ -133,16 +140,32 @@ impl AmbientValue for GrantedScopes {}
 /// Read at the transport edge to build RFC 6750 §3.1's `insufficient_scope`
 /// challenge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RequiredScopes(Vec<String>);
+pub struct RequiredScopes(Vec<Scope>);
 
 impl RequiredScopes {
     /// Record the scopes the refused operation needs.
-    pub fn new(scopes: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self(scopes.into_iter().map(Into::into).collect())
+    ///
+    /// ```
+    /// use nest_rs_guards::{RequiredScopes, Scope};
+    ///
+    /// const POSTS_WRITE: Scope = Scope::new("posts:write");
+    ///
+    /// assert_eq!(RequiredScopes::new([POSTS_WRITE]).as_slice(), [POSTS_WRITE]);
+    /// ```
+    ///
+    /// A string is no scope:
+    ///
+    /// ```compile_fail,E0271
+    /// use nest_rs_guards::RequiredScopes;
+    ///
+    /// let required = RequiredScopes::new(["posts write"]);
+    /// ```
+    pub fn new(scopes: impl IntoIterator<Item = Scope>) -> Self {
+        Self(scopes.into_iter().collect())
     }
 
     /// The required scopes.
-    pub fn as_slice(&self) -> &[String] {
+    pub fn as_slice(&self) -> &[Scope] {
         &self.0
     }
 
@@ -166,6 +189,10 @@ mod tests {
         assert_eq!(String::from(POSTS_READ), "posts:read");
         assert!(String::from("posts:read") == POSTS_READ);
         assert!(String::from("posts:write") != POSTS_READ);
+        assert_eq!(
+            [POSTS_READ, Scope::new("posts:write")].join(" "),
+            "posts:read posts:write"
+        );
     }
 
     #[test]

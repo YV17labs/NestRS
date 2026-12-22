@@ -34,6 +34,9 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+# RFC 9728 publishes the document for clients to read: a URI the URL standard's
+# parser refuses is refused at the boot.
+url.workspace = true
 
 [dev-dependencies]
 # The discovery-flow proof boots a real app and walks 401 → metadata → AS.

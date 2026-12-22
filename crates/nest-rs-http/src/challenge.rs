@@ -4,6 +4,7 @@ use http::{HeaderValue, header};
 use nest_rs_guards::__private::is_scope_token;
 
 use crate::response::Response;
+use crate::response_header::set_response_header;
 
 pub use crate::problem::BEARER;
 
@@ -50,14 +51,9 @@ pub fn bearer_error_described(code: &str, why: &str) -> String {
     format!(r#"{BEARER} error="{code}", error_description="{why}""#)
 }
 
-/// The same value as a [`HeaderValue`], or `None` when it could not be encoded.
-fn bearer_error_value(code: &str) -> Option<HeaderValue> {
-    bearer_error(code).parse().ok()
-}
-
 /// Write `WWW-Authenticate: Bearer error="<code>"` onto a refusal, replacing
-/// whatever stood there; a code that cannot be encoded leaves the response
-/// untouched.
+/// whatever stood there; a code no header carries is said at `error` and
+/// leaves the response as it was.
 pub fn stamp_bearer_error(res: &mut Response, code: &str) {
     stamp_bearer_error_on(res.headers_mut(), code);
 }
@@ -91,9 +87,7 @@ pub(crate) fn stamp_insufficient_scope(res: &mut Response, scopes: &[String]) {
 
 /// [`stamp_bearer_error`] on a head's headers, whichever response holds them.
 pub(crate) fn stamp_bearer_error_on(headers: &mut http::HeaderMap, code: &str) {
-    if let Some(value) = bearer_error_value(code) {
-        headers.insert(header::WWW_AUTHENTICATE, value);
-    }
+    set_response_header(headers, header::WWW_AUTHENTICATE, &bearer_error(code));
 }
 
 #[cfg(test)]
@@ -140,6 +134,21 @@ mod tests {
             assert_eq!(filed.level, "warn");
             assert_eq!(filed.field("scopes"), Some(refused.join(" ")));
         }
+    }
+
+    #[test]
+    fn a_code_no_header_carries_leaves_no_challenge_and_is_said() {
+        let logs = LogCapture::install();
+        let mut res = Response::builder().finish();
+        stamp_bearer_error(&mut res, "invalid\ntoken");
+
+        assert!(res.headers().get(header::WWW_AUTHENTICATE).is_none());
+        let filed = logs.expect_one(
+            crate::target::HTTP,
+            "a response header is not a valid header value; the answer goes without it",
+        );
+        assert_eq!(filed.level, "error");
+        assert_eq!(filed.field("header").as_deref(), Some("www-authenticate"));
     }
 
     /// No scope to name is no malformed one: the bare challenge, filed nowhere.

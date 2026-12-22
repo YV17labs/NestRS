@@ -8,6 +8,8 @@
 # Protocol per tier: warmup (thrown away) → BENCH_RUNS measured runs → medians,
 # and the SUT's RSS once the tier's last run ends. One request of a measured run
 # refused, dropped or left hanging ends the script, and no result is written.
+# A result takes its name once whole, in place of the provider's earlier one: a
+# run that ends before that leaves every file of <results-dir> as it was.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
 # they never share a core. Two regimes are published: per-core (SUT pinned to
 # one core — apples-to-apples efficiency) and all-cores (BENCH_SUT_CPUS=all —
@@ -122,6 +124,7 @@ if wanted t6 || wanted t7; then
 fi
 database=null
 id="$name-$variant${BENCH_LABEL:+-$BENCH_LABEL}"
+result="$RESULTS_DIR/$id.json"
 base="http://127.0.0.1:$port"
 
 pin() { # pin <cpuset> <cmd...> — "all" means no pinning
@@ -146,7 +149,7 @@ cleanup() {
     sql postgres -c "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE)" \
       || echo "the database $DB_NAME is still on BENCH_DB_SERVER: drop it before the next run"
   fi
-  rm -rf "$tmp"
+  rm -rf "$tmp" "$result.partial"
 }
 trap cleanup EXIT
 
@@ -284,6 +287,11 @@ fingerprint=$(bash "$BENCH_DIR/harness/fingerprint.sh" "$PROVIDER_DIR" "$databas
 
 if [ "${GATE_ONLY:-0}" = "1" ]; then echo "=== $id — gate only, done"; exit 0; fi
 
+# Opened before anything is measured too: a label holding a `/`, or a directory
+# this run may not write in, costs no run.
+mkdir -p "$RESULTS_DIR"
+: >"$result.partial"
+
 # ── Measure: the contract's tiers ────────────────────────────────────────────
 measure_tier t0 /ping
 measure_tier t1 /hello
@@ -374,7 +382,8 @@ if [ -n "$exported_env" ]; then
 fi
 
 # ── Assemble provider result ─────────────────────────────────────────────────
-mkdir -p "$RESULTS_DIR"
+[ ${#measured[@]} -gt 0 ] \
+  || { echo "FAIL BENCH_TIERS — it names no tier of the contract, so nothing was measured"; exit 1; }
 tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's RSS
   local spans=null requests=null records=null points=null spans_dropped=null records_dropped=null
   if [ -f "$tmp/$1.spans" ]; then # an exported tier: what the collector took of what was sent
@@ -405,9 +414,7 @@ tier_json() { # runs[] + medians, straight from oha's own JSON, and the tier's R
 }
 # Through a file, never an argument: Linux caps one argument at 128 KiB, which
 # a provider's tiers of oha runs outgrow.
-for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s 'add // {}' >"$tmp/tiers.json"
-# A report already there was rendered without this result.
-rm -f "$RESULTS_DIR/REPORT.md"
+for tier in "${measured[@]}"; do tier_json "$tier"; done | jq -s add >"$tmp/tiers.json"
 jq -n \
   --arg name "$name" --arg variant "$variant" --arg label "${BENCH_LABEL:-}" --arg runtime "$runtime" \
   --argjson fingerprint "$fingerprint" \
@@ -418,6 +425,10 @@ jq -n \
     runtime: $runtime, fingerprint: $fingerprint,
     params: $params, cold_start_ms: $cold, rss_idle_kb: $rss_idle, rss_loaded_kb: $rss_loaded,
     tiers: $tiers[0]}' \
-  >"$RESULTS_DIR/$id.json"
+  >"$result.partial"
+# A rename, so a write cut short leaves the earlier result whole. The report goes
+# last: one already there was rendered without this result.
+mv -f "$result.partial" "$result"
+rm -f "$RESULTS_DIR/REPORT.md"
 
-echo "=== $id — done → $RESULTS_DIR/$id.json"
+echo "=== $id — done → $result"

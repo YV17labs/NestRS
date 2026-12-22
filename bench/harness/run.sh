@@ -10,7 +10,7 @@
 # refused, dropped or left hanging ends the script, as a load cut short or a
 # database server that stops answering does, and no result is written.
 # A result takes its name once whole, in place of the provider's earlier one: a
-# run that ends before that, by Ctrl-C too, leaves every file of <results-dir> as
+# run that ends before that, by a signal too, leaves every file of <results-dir> as
 # it was.
 # The SUT is pinned to BENCH_SUT_CPUS, the load generator to BENCH_LOAD_CPUS —
 # they never share a core. Two regimes are published: per-core (SUT pinned to
@@ -177,15 +177,18 @@ end() {
   wait "$1" 2>/dev/null
 }
 
-tmp="$(mktemp -d)"
-pid=""
-collector=""
+# What ends a run from outside: a closed terminal, Ctrl-C, Ctrl-\, and `kill` or
+# `timeout`.
+ENDING_SIGNALS=(HUP INT QUIT TERM)
+
+tmp=""
 database_made=""
 cleanup() {
   # From here nothing cuts it short or starts it over, what it runs included.
-  trap '' INT
-  if [ -n "$pid" ]; then end "$pid" || true; fi
-  if [ -n "$collector" ]; then end "$collector" || true; fi
+  trap '' "${ENDING_SIGNALS[@]}"
+  local child
+  # Off bash's own list: a signal may part a start from the `pid=$!` after it.
+  for child in $(jobs -p); do end "$child" || true; done
   rm -rf "$tmp" "$result.partial" || true
   if [ -n "$database_made" ]; then
     # On stderr: a signal under load finds stdout still on the load's own file.
@@ -194,10 +197,17 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-# oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on
-# but for a trap. The script dies of the signal, so a loop around it ends too.
-interrupt() { cleanup; trap - EXIT INT; kill -INT $$; }
-trap interrupt INT
+# oha takes Ctrl-C as the end of its load and exits 0, after which bash goes on but
+# for a trap. Bash also waits for the command under way, a CREATE DATABASE included,
+# only for a signal that has one. The script dies of it, so a loop around it ends too.
+# The signal is sent by the `kill` program, in bash's place: bash itself ignores
+# SIGQUIT once its trap is gone.
+interrupt() { cleanup; trap - EXIT "$1"; exec kill -"$1" $$; }
+for signal in "${ENDING_SIGNALS[@]}"; do
+  # shellcheck disable=SC2064 # expanded now: each trap names its own signal
+  trap "interrupt $signal" "$signal"
+done
+tmp="$(mktemp -d)"
 
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
@@ -210,14 +220,9 @@ if [ ${#database_env[@]} -gt 0 ]; then
   server_cpus=$(sql postgres -c "SELECT (regexp_match(pg_read_file('/proc/self/status'), 'Cpus_allowed_list:\s+(\S+)'))[1]")
   [ "$DB_CPUS" = "all" ] || [ "$DB_CPUS" = "$server_cpus" ] \
     || { echo "FAIL database — the server runs on core(s) $server_cpus, BENCH_DB_CPUS says $DB_CPUS (RUNBOOK.md, The database)"; exit 1; }
-  # Never dropped first: one already there is another run's, or a killed run's.
-  # Ctrl-C waits for the answer, or the run would leave a database it made.
-  interrupted=""
-  trap interrupted=1 INT
-  if sql postgres -c "CREATE DATABASE $DB_NAME"; then database_made=1; fi
-  trap interrupt INT
-  [ -z "$interrupted" ] || interrupt
-  [ -n "$database_made" ] \
+  # Never dropped first: one already there is another run's, or a killed run's. The
+  # answer is noted by the command that waits for it, so no signal parts the two.
+  database_made=$(sql postgres -c "CREATE DATABASE $DB_NAME" -c '\echo made') \
     || { echo "FAIL database — BENCH_DB_SERVER did not say it made $DB_NAME; where it holds one, another run is using it, or a run killed or left unanswered made it (RUNBOOK.md, The database)"; exit 1; }
   (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
     || { echo "MIGRATE FAILED — $tmp/migrate.log:"; tail -20 "$tmp/migrate.log"; exit 1; }
@@ -250,7 +255,6 @@ boot() {
 # stop — end the SUT; sets `sut_exit`, its status.
 stop() {
   sut_exit=0; end "$pid" || sut_exit=$?
-  pid=""
   [ "$sut_exit" != 137 ] || echo "the SUT was killed: it had not exited ${ANSWER_WITHIN}s after SIGTERM"
 }
 
@@ -442,7 +446,7 @@ if [ -n "$exported_env" ]; then
   accepted spans >"$tmp/t1-exported.spans"
   accepted log_records >"$tmp/t1-exported.log_records"
   accepted metric_points >"$tmp/t1-exported.metric_points"
-  end "$collector" || true; collector=""
+  end "$collector" || true
 fi
 
 # ── Assemble provider result ─────────────────────────────────────────────────

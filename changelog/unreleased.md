@@ -790,8 +790,11 @@ chain to the store.
   Each upgrade guide, [from 6.x](https://nestrs.dev/main/upgrading/),
   [to the unreleased changes](https://nestrs.dev/main/upgrading-unreleased/) and
   [for the queues](https://nestrs.dev/main/queue/upgrading/), gives every break
-  as a before and after with what to search for. Every earlier route redirects,
-  and `nestrs docs` follows the same redirects.
+  as a before and after with what to search for.
+  [Decorators](https://nestrs.dev/main/decorators/) opens each family on code
+  using it, and [Publish](https://nestrs.dev/main/publish/) runs the demo, then
+  deploys it a command at a time. Every earlier route redirects, and
+  `nestrs docs` follows the same redirects.
 - **An upload takes a `Put`.** `Storage::put_bytes(key, bytes, &put)`,
   `put_stream(key, &put, stream)` and `presign_put(key, &put, expires)` take
   one `Put`, where the first two took a content type and the third a

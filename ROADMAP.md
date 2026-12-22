@@ -489,7 +489,8 @@ move. Ours is held to semver from its first release: each design is settled befo
   - MariaDB's `max_statement_time` bounds every statement, MySQL's `max_execution_time` a `SELECT` alone: a write there
     is bounded by the client, which stops it on the server (`KILL QUERY`), proved by a test;
   - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
-    so.
+    so;
+  - the benchmark's two database tiers then read MySQL too, on every provider (`bench/contract/CONTRACT.md`).
 - **History**: the owner said yes on 2026-12-02.
 
 ### 16. Notifications — `nest-rs-notifications`

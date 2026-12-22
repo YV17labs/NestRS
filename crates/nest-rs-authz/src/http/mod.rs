@@ -1,6 +1,6 @@
 //! HTTP bindings (feature `http`) — the per-route analog of `crate::mcp`.
 //!
-//! In request order: [`AbilityGuard`](crate::AbilityGuard) builds the request
+//! In request order: [`AuthzGuard`](crate::AuthzGuard) builds the request
 //! `Ability` from the actor an authn guard attached; `#[authorize(A, S)]` or
 //! `#[public(A, S)]` beside a route makes `#[routes]` emit the class gate
 //! ([`class_gate`](crate::class_gate), every edge's), run with the route's

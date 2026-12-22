@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Manage, subject};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Manage, subject};
 use nest_rs_core::{injectable, module};
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec};
 use nest_rs_http::{Json, StatusCode, controller, routes};
@@ -88,7 +88,7 @@ impl AbilityFactory for Reporter {
 }
 
 #[controller(path = "/reports")]
-#[use_guards(AlwaysAuthenticated, AbilityGuard<Reporter>)]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<Reporter>)]
 struct ReportsController {
     #[inject]
     svc: Arc<NotesService>,
@@ -138,7 +138,7 @@ fn reply(written: Result<note::Model, nest_rs_seaorm::RepoError>) -> Value {
     providers = [
         NotesService,
         Reporter,
-        AbilityGuard<Reporter>,
+        AuthzGuard<Reporter>,
         AlwaysAuthenticated,
         ReportsController,
     ],

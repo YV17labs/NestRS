@@ -2,7 +2,7 @@
 //! the database refuses, logs the `DbErr` and answers a bare `internal error`,
 //! GraphQL having no rendering choke point.
 
-use nest_rs_authz::AbilityGuard;
+use nest_rs_authz::AuthzGuard;
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Read};
 use nest_rs_core::{injectable, module};
 use nest_rs_graphql::GraphqlView;
@@ -73,7 +73,7 @@ impl AbilityFactory for ReadEverything {
     }
 }
 
-type GhostAbilityGuard = AbilityGuard<ReadEverything>;
+type GhostAuthzGuard = AuthzGuard<ReadEverything>;
 
 #[resolver]
 struct GhostsResolver;
@@ -101,9 +101,9 @@ impl GhostsResolver {
     providers = [
         GhostsService,
         ReadEverything,
-        GhostAbilityGuard,
+        GhostAuthzGuard,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, GhostAbilityGuard)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, GhostAuthzGuard)>,
         GhostsResolver,
     ],
 )]

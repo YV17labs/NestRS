@@ -5,7 +5,7 @@
 //! fields, the migration's columns and the round trip's body alike.
 //!
 //! **Guards are not optional**: `Repo` filters every read by the ambient
-//! `Ability` only an `AbilityGuard` installs, so the generator emits the guarded
+//! `Ability` only an `AuthzGuard` installs, so the generator emits the guarded
 //! shape and bootstraps `g auth` when the workspace has none.
 
 use std::path::PathBuf;

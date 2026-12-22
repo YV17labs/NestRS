@@ -1,10 +1,10 @@
-//! Covers `src/guard.rs` — the events `AbilityGuard` files when it denies,
+//! Covers `src/guard.rs` — the events `AuthzGuard` files when it denies,
 //! run through the HTTP edge's guard stage as the unit a route declares.
 
 use std::sync::Arc;
 
 use nest_rs_authz::__private::AmbientAbility;
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
 use nest_rs_core::{AmbientValue, Container, Discoverable, Handler, Posture, with_ambient};
 use nest_rs_guards::{Denial, Guard};
@@ -43,7 +43,7 @@ static IN_BAND: Handler = declare_handler::<Routes>(HandlerDeclaration {
 
 /// Run `guard` on `req` as the HTTP edge runs it on the route `site`.
 async fn check(guard: &dyn Guard, site: &'static Handler, req: &mut Request) -> Result<(), Denial> {
-    check_request(site, [("AbilityGuard", guard)], req).await
+    check_request(site, [("AuthzGuard", guard)], req).await
 }
 
 /// Grants nothing and never fails: enough to reach the no-actor branch.
@@ -74,12 +74,12 @@ impl AbilityFactory for Malformed {
 
 /// The guard takes its factory by injection, so a test builds it the way the
 /// boot does — registered into a container holding that factory.
-fn guard_over<F: AbilityFactory>(factory: F) -> Arc<AbilityGuard<F>> {
+fn guard_over<F: AbilityFactory>(factory: F) -> Arc<AuthzGuard<F>> {
     let builder = Container::builder().provide_arc(Arc::new(factory));
-    <AbilityGuard<F> as Discoverable>::register(builder)
+    <AuthzGuard<F> as Discoverable>::register(builder)
         .build()
         .expect("the container builds")
-        .get::<AbilityGuard<F>>()
+        .get::<AuthzGuard<F>>()
         .expect("the guard registers over its factory")
 }
 

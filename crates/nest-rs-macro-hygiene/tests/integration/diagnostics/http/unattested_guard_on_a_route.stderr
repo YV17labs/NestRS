@@ -19,8 +19,8 @@ help: the following other types implement trait `GuardFor<V>`
    |
   ::: $WORKSPACE/crates/nest-rs-authz/src/guard.rs
    |
-   | impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AbilityGuard<F> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AbilityGuard<F>`
+   | impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AuthzGuard<F> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AuthzGuard<F>`
    |
   ::: $WORKSPACE/crates/nest-rs-authn/src/guards/development_only.rs
    |

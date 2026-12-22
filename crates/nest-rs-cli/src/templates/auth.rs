@@ -285,13 +285,11 @@ use crate::authn::AuthnModule;
 pub struct AuthzModule;
 "#;
 
-/// At the `authz/` root, not under `authz/http/`: `AbilityGuard` answers every
-/// transport.
-pub(crate) const AUTHZ_GUARD: &str = r#"use nest_rs::authz::AbilityGuard;
+/// At the `authz/` root, not under `authz/http/`: the framework's `AuthzGuard`
+/// answers every transport.
+pub(crate) const AUTHZ_GUARD: &str = r#"use crate::authz::AuthzAbility;
 
-use crate::authz::AuthzAbility;
-
-pub type AuthzGuard = AbilityGuard<AuthzAbility>;
+pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;
 "#;
 
 // authz/graphql/ — the guards at `/graphql`'s request (`nestrs g graphql`);

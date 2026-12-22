@@ -34,7 +34,7 @@ fn generate_auth_scaffolds_the_adapter_once() {
         "the scaffolded policy carries both branches: {ability}"
     );
     let guard = fs::read_to_string(src.join("authz/guard.rs")).unwrap();
-    assert!(guard.contains("AbilityGuard<AuthzAbility>"));
+    assert!(guard.contains("nest_rs::authz::AuthzGuard<AuthzAbility>"));
 
     let authn = |file: &str| fs::read_to_string(src.join("authn").join(file)).unwrap();
     assert!(

@@ -2,7 +2,7 @@
 //! `AbilityFactory::define_visitor` scopes `Repo`'s `SELECT` and judges each wire
 //! row the route answers.
 
-use nest_rs_authz::AbilityGuard;
+use nest_rs_authz::AuthzGuard;
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Read};
 use nest_rs_core::module;
 use nest_rs_guards::GlobalGuards;
@@ -82,7 +82,7 @@ macro_rules! visitor_app {
                 $define_visitor
             }
 
-            pub(super) type VisitorGuard = AbilityGuard<$factory>;
+            pub(super) type VisitorGuard = AuthzGuard<$factory>;
 
             #[controller(path = "/posts")]
             #[use_guards(VisitorGuard)]
@@ -283,7 +283,7 @@ async fn the_unexposed_column_never_reaches_a_visitor() {
 /// names answers the published rows and the granted field alone, and a bare
 /// `#[public]` reading them answers nothing, with the `warn` naming that line.
 mod every_edge {
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read};
     use nest_rs_core::{injectable, module};
     use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
     use nest_rs_http::{EndpointGuards, Json, StatusCode, controller, routes};
@@ -380,7 +380,7 @@ mod every_edge {
         }
     }
 
-    type VisitorGuard = AbilityGuard<Rules>;
+    type VisitorGuard = AuthzGuard<Rules>;
 
     /// The one `warn` a read no ability reaches files, naming the line to write.
     fn assert_the_read_said_so(logs: &LogCapture) {

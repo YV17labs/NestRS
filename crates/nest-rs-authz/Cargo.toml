@@ -19,10 +19,10 @@ all-features = true
 
 [features]
 default = []
-# HTTP surface: the `AbilityGuard`'s HTTP entry. The class gate a route's
+# HTTP surface: the `AuthzGuard`'s HTTP entry. The class gate a route's
 # posture declares is `class_gate`, every edge's, at the crate root.
 # The row `#[authorize(A, bind = S)]` loads is `nest-rs-seaorm`'s (it must use
-# the data layer). `AbilityGuard` itself is at the crate root and every
+# the data layer). `AuthzGuard` itself is at the crate root and every
 # transport feature turns it on, because it answers all four; its
 # `GuardFor<HttpView>` comes with it, since every edge runs `check_http` on an
 # HTTP request, and each in-band feature declares its own edge's view.
@@ -35,19 +35,19 @@ http = [
 # field is `nest-rs-seaorm`'s.
 graphql = [
     "dep:nest-rs-graphql",
-    # The root `AbilityGuard` is what `/graphql`'s request runs, through its
+    # The root `AuthzGuard` is what `/graphql`'s request runs, through its
     # `check_http` entry — so this surface needs `nest-rs-http`, which the
     # GraphQL bindings alone never named.
     "dep:nest-rs-http",
 ]
-# MCP surface: the `AbilityGuard`'s `GuardFor<McpView>`; the edge opens each
+# MCP surface: the `AuthzGuard`'s `GuardFor<McpView>`; the edge opens each
 # operation's unit of work through the bound `UnitOfWork`.
 mcp = [
     "dep:nest-rs-mcp",
     # Same as GraphQL: the root guard's `check_http` is what `/mcp`'s request runs.
     "dep:nest-rs-http",
 ]
-# WebSocket surface: the `AbilityGuard`'s `GuardFor<WsView>`, beside the class
+# WebSocket surface: the `AuthzGuard`'s `GuardFor<WsView>`, beside the class
 # gate every edge shares. A gateway's upgrade runs the HTTP chain, and what a
 # message needs re-established is the ambient ability, which the connection
 # carries.

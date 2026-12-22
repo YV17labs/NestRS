@@ -1,10 +1,10 @@
-//! `AbilityGuard`'s unit entry on a GraphQL operation (`src/guard.rs`), through the
+//! `AuthzGuard`'s unit entry on a GraphQL operation (`src/guard.rs`), through the
 //! real decorators: bound at the resolver alone, with nothing at the `/graphql`
 //! request, a `#[public]` operation reads the visitor's rules, and a gated one or a
 //! field resolver refuses the boot; a visitor's ability reaches no federation root
 //! field.
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Delete, Read};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Delete, Read};
 use nest_rs_core::{AmbientValue, Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
@@ -37,7 +37,7 @@ impl AbilityFactory for Rules {
     }
 }
 
-type AuthzGuard = AbilityGuard<Rules>;
+type AuthzGuard = nest_rs_authz::AuthzGuard<Rules>;
 
 #[resolver]
 #[use_guards(AuthzGuard)]

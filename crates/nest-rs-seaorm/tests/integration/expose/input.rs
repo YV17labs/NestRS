@@ -353,7 +353,7 @@ impl nest_rs_authz::AbilityFactory for WritesLedgers {
 #[controller(path = "/ledgers")]
 #[use_guards(
     crate::always_authenticated::AlwaysAuthenticated,
-    nest_rs_authz::AbilityGuard<WritesLedgers>
+    nest_rs_authz::AuthzGuard<WritesLedgers>
 )]
 struct LedgersController {
     #[inject]
@@ -397,13 +397,13 @@ impl HeldLedgerResolver {
     providers = [
         ledger::LedgersService,
         WritesLedgers,
-        nest_rs_authz::AbilityGuard<WritesLedgers>,
+        nest_rs_authz::AuthzGuard<WritesLedgers>,
         crate::always_authenticated::AlwaysAuthenticated,
         nest_rs_http::EndpointGuards<
             nest_rs_graphql::GraphqlView,
             (
                 crate::always_authenticated::AlwaysAuthenticated,
-                nest_rs_authz::AbilityGuard<WritesLedgers>,
+                nest_rs_authz::AuthzGuard<WritesLedgers>,
             ),
         >,
         LedgersController,

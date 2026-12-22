@@ -1,7 +1,7 @@
 //! An `#[entity]` resolved by reference is scoped and judged like any other
 //! operation: a row the ability does not reach is not reachable by key either.
 
-use nest_rs_authz::AbilityGuard;
+use nest_rs_authz::AuthzGuard;
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Read};
 use nest_rs_core::{injectable, module};
 use nest_rs_graphql::GraphqlView;
@@ -65,7 +65,7 @@ impl AbilityFactory for PublishedOnly {
     }
 }
 
-type PostsAbilityGuard = AbilityGuard<PublishedOnly>;
+type PostsAuthzGuard = AuthzGuard<PublishedOnly>;
 
 #[resolver]
 struct PostsResolver;
@@ -109,9 +109,9 @@ impl PostsResolver {
     ],
     providers = [
         PublishedOnly,
-        PostsAbilityGuard,
+        PostsAuthzGuard,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, PostsAbilityGuard)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, PostsAuthzGuard)>,
         PostsResolver,
     ],
 )]
@@ -125,7 +125,7 @@ const REFERENCE: &str = r#"
 
 #[module(
     imports = [FederatedModule],
-    providers = [GlobalGuards<(AlwaysAuthenticated, PostsAbilityGuard)>],
+    providers = [GlobalGuards<(AlwaysAuthenticated, PostsAuthzGuard)>],
 )]
 struct BootApp;
 

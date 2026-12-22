@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read};
 use nest_rs_core::{Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_database::{Executor, OpenUnit, Settlement, Unhonoured, UnitOfWork, UnitSpec};
 use nest_rs_guards::{Denial, Guard, GuardFor};
@@ -383,7 +383,7 @@ impl AbilityFactory for VisitorGrants {
     }
 }
 
-type VisitorGuard = AbilityGuard<VisitorGrants>;
+type VisitorGuard = AuthzGuard<VisitorGrants>;
 
 const VISITED_PATH: &str = "/mcp/visited";
 

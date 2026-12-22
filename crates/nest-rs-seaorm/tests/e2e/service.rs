@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{code, injectable, module};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
@@ -94,7 +94,7 @@ impl AbilityFactory for TitlesOnly {
 }
 
 #[controller(path = "/articles")]
-#[use_guards(AlwaysAuthenticated, AbilityGuard<TitlesOnly>)]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<TitlesOnly>)]
 struct ArticlesController {
     #[inject]
     svc: Arc<ArticlesService>,
@@ -124,9 +124,9 @@ impl ArticlesResolver {}
     providers = [
         ArticlesService,
         TitlesOnly,
-        AbilityGuard<TitlesOnly>,
+        AuthzGuard<TitlesOnly>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<TitlesOnly>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<TitlesOnly>)>,
         ArticlesController,
         ArticlesResolver,
     ],

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{code, injectable, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
 use nest_rs_http::{EndpointGuards, StatusCode, controller};
@@ -82,7 +82,7 @@ impl AbilityFactory for TitlesOnly {
 }
 
 #[controller(path = "/notes")]
-#[use_guards(AlwaysAuthenticated, AbilityGuard<TitlesOnly>)]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<TitlesOnly>)]
 struct NotesController {
     #[inject]
     svc: Arc<NotesService>,
@@ -92,7 +92,7 @@ struct NotesController {
 impl NotesController {}
 
 #[controller(path = "/stamps")]
-#[use_guards(AlwaysAuthenticated, AbilityGuard<TitlesOnly>)]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<TitlesOnly>)]
 struct StampsController {
     #[inject]
     svc: Arc<NotesService>,
@@ -124,9 +124,9 @@ impl NotesResolver {}
     providers = [
         NotesService,
         TitlesOnly,
-        AbilityGuard<TitlesOnly>,
+        AuthzGuard<TitlesOnly>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<TitlesOnly>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<TitlesOnly>)>,
         NotesController,
         StampsController,
         NotesResolver,

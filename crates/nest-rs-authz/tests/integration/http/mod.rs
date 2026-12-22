@@ -373,7 +373,7 @@ mod gate_order {
 /// the same guards and no posture read alike, whatever trait a parameter's type
 /// implements.
 mod a_parameters_type {
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, current_ability};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, current_ability};
     use nest_rs_core::{AmbientValue, Layer, UnitContext, async_trait, injectable, module};
     use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
     use nest_rs_http::{FromRequest, HttpView, Json, Request, RequestBody, controller, routes};
@@ -440,7 +440,7 @@ mod a_parameters_type {
     }
 
     #[controller(path = "/reads")]
-    #[use_guards(CallerGuard, AbilityGuard<Rules>)]
+    #[use_guards(CallerGuard, AuthzGuard<Rules>)]
     #[derive(Default)]
     struct ReadsController;
 
@@ -457,7 +457,7 @@ mod a_parameters_type {
         }
     }
 
-    #[module(providers = [ReadsController, CallerGuard, Rules, AbilityGuard<Rules>])]
+    #[module(providers = [ReadsController, CallerGuard, Rules, AuthzGuard<Rules>])]
     struct ReadsModule;
 
     #[tokio::test]

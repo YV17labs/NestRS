@@ -11,7 +11,7 @@
 //! [`#[subject]`](macro@subject) declares, which a rule grants whole and a posture
 //! gates. Either posture opens its unit's reads to the caller's ability.
 //!
-//! `AbilityGuard` is the one guard, answering all four edges; each binding's
+//! `AuthzGuard` is the one guard, answering all four edges; each binding's
 //! feature turns it on.
 //!
 //! Bindings: `http`, `graphql`, `ws`, `mcp`. The data-coupled binding — the
@@ -44,7 +44,7 @@ pub use error::{ColumnsRefused, MalformedRuleError};
 pub use factory::AbilityFactory;
 pub use gate::class_gate;
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
-pub use guard::AbilityGuard;
+pub use guard::AuthzGuard;
 pub use predicate::{Predicate, PredicateBuilder};
 pub use subject::{RowSubject, Subject};
 

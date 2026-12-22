@@ -8,9 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nest_rs_authz::{
-    Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, current_ability,
-};
+use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, Read, current_ability};
 use nest_rs_core::{AmbientValue, Discovery, Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::async_graphql::dataloader::DataLoader;
@@ -165,7 +163,7 @@ impl AbilityFactory for Rules {
     }
 }
 
-type AuthzGuard = AbilityGuard<Rules>;
+type AuthzGuard = nest_rs_authz::AuthzGuard<Rules>;
 
 /// Whether the running unit's reads would run under an ability.
 fn reads_under_an_ability() -> bool {

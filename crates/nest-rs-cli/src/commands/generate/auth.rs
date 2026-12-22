@@ -364,7 +364,7 @@ pub(super) fn authz_for(transport: Transport) -> Option<&'static AuthzAdapter> {
     }
 }
 
-/// The base adapter, with no folder of its own: `AbilityGuard` answers every
+/// The base adapter, with no folder of its own: `AuthzGuard` answers every
 /// transport, so its guard and `AuthzModule` sit at the `authz/` root, written
 /// by `g auth` itself — and a gateway imports it too, since a WS upgrade is an
 /// HTTP `GET` whose ability crosses the connection into every message. `dir`

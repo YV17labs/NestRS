@@ -51,7 +51,7 @@ impl Guard for PassGuard {
     }
 }
 
-/// Stands in for the `AbilityGuard` slot: reads the caller's role from a
+/// Stands in for the `AuthzGuard` slot: reads the caller's role from a
 /// header and builds the matching `Ability` onto the request. An admin gets a
 /// Read grant on widgets; anyone else gets nothing.
 ///

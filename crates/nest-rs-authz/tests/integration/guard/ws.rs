@@ -1,8 +1,8 @@
-//! `AbilityGuard`'s unit entry on a WebSocket message (`src/guard.rs`), through the
+//! `AuthzGuard`'s unit entry on a WebSocket message (`src/guard.rs`), through the
 //! real decorators: a `#[public]` message under an upgrade no guard runs at reads
 //! the visitor's rules, and a gated one refuses the boot, posture stated or not.
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Delete, Read};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Delete, Read};
 use nest_rs_core::{AmbientValue, injectable, module};
 use nest_rs_testing::TestApp;
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
@@ -34,7 +34,7 @@ impl AbilityFactory for Rules {
     }
 }
 
-type AuthzGuard = AbilityGuard<Rules>;
+type AuthzGuard = nest_rs_authz::AuthzGuard<Rules>;
 
 #[gateway(path = "/ws/guard/visitor")]
 struct VisitorGateway;

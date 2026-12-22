@@ -1,4 +1,4 @@
-//! [`AbilityGuard<F>`] — request-scoped bridge from the authenticated actor to
+//! [`AuthzGuard<F>`] — request-scoped bridge from the authenticated actor to
 //! the [`Ability`] the enforcement layers read. Generic over
 //! the app's [`AbilityFactory`].
 
@@ -13,7 +13,7 @@ use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardPhase, PrincipalClaim};
 use crate::gate::reason;
 use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 
-/// Bind after the auth guard: `#[use_guards(AuthnGuard, AbilityGuard<AuthzAbility>)]`.
+/// Bind after the auth guard: `#[use_guards(AuthnGuard, AuthzGuard<AuthzAbility>)]`.
 /// `F::Actor` is the principal the authentication guard attached; its absence
 /// on a non-public route is a `500` (an authn guard must run first). On a
 /// `#[public]` unit of any edge, and on an in-band endpoint (`/graphql`) whose
@@ -26,16 +26,16 @@ use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 /// it scopes run where the unit's posture names a subject, and nowhere else, and
 /// each wire row the unit answers is judged under it where it is built.
 ///
-/// `AuthzGuard` is not a framework type: an app aliases it once at its authz
-/// module root, `pub type AuthzGuard = AbilityGuard<AuthzAbility>;`.
+/// An app aliases it once at its authz module's root, as it does `AuthnGuard`:
+/// `pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;`.
 #[injectable]
 #[derive(Layer)]
-pub struct AbilityGuard<F: AbilityFactory> {
+pub struct AuthzGuard<F: AbilityFactory> {
     #[inject]
     factory: Arc<F>,
 }
 
-impl<F: AbilityFactory> AbilityGuard<F> {
+impl<F: AbilityFactory> AuthzGuard<F> {
     /// The rules of the actor a guard ahead of this one identified, if any.
     fn actor(&self, cx: &UnitContext<'_>) -> Option<Result<Ability, MalformedRuleError>> {
         let actor = cx.ambient::<F::Actor>()?;
@@ -95,7 +95,7 @@ fn attach(
 /// Layer-System impl — bound after the authentication guard, on a host or in an
 /// endpoint's `EndpointGuards`.
 #[async_trait]
-impl<F: AbilityFactory> Guard for AbilityGuard<F> {
+impl<F: AbilityFactory> Guard for AuthzGuard<F> {
     async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
         let built = match self.actor(cx) {
             Some(built) => built,
@@ -171,26 +171,26 @@ impl<F: AbilityFactory> Guard for AbilityGuard<F> {
     }
 }
 
-/// `AbilityGuard` checks HTTP: [`check_http`](Guard::check_http) attaches the
+/// `AuthzGuard` checks HTTP: [`check_http`](Guard::check_http) attaches the
 /// caller's ability. Declared under every transport feature, since each one
 /// runs it on an HTTP request: a `#[controller]` binds it, a `#[gateway]`
 /// struct on its upgrade, `/graphql` and `/mcp` on theirs.
-impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AbilityGuard<F> {}
+impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AuthzGuard<F> {}
 
-/// `AbilityGuard` checks GraphQL: [`check`](Guard::check) refuses a gated
+/// `AuthzGuard` checks GraphQL: [`check`](Guard::check) refuses a gated
 /// operation no ability reaches. Declared so a resolver may bind it.
 #[cfg(feature = "graphql")]
-impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_graphql::GraphqlView> for AbilityGuard<F> {}
+impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_graphql::GraphqlView> for AuthzGuard<F> {}
 
 /// And WebSocket messages, for the same reason: `check` refuses a gated message
 /// whose connection never authenticated.
 #[cfg(feature = "ws")]
-impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_ws::WsView> for AbilityGuard<F> {}
+impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_ws::WsView> for AuthzGuard<F> {}
 
 /// And MCP operations: [`check`](Guard::check) refuses a gated operation no
 /// ability reaches.
 #[cfg(feature = "mcp")]
-impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_mcp::McpView> for AbilityGuard<F> {}
+impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_mcp::McpView> for AuthzGuard<F> {}
 
 #[cfg(test)]
 mod tests {
@@ -264,8 +264,8 @@ mod tests {
         fn define(&self, _actor: &Caller, _builder: &mut AbilityBuilder) {}
     }
 
-    fn guard() -> AbilityGuard<NoRules> {
-        AbilityGuard {
+    fn guard() -> AuthzGuard<NoRules> {
+        AuthzGuard {
             factory: Arc::new(NoRules),
         }
     }
@@ -293,11 +293,11 @@ mod tests {
     /// Run `guard`'s HTTP entry on a request to `route`: the ability it
     /// attached, or its denial.
     async fn ability_on<F: AbilityFactory>(
-        guard: &AbilityGuard<F>,
+        guard: &AuthzGuard<F>,
         route: &'static Handler,
     ) -> Result<Option<Arc<Ability>>, Denial> {
         let mut req = Request::builder().finish();
-        check_request(route, [("AbilityGuard", guard as &dyn Guard)], &mut req).await?;
+        check_request(route, [("AuthzGuard", guard as &dyn Guard)], &mut req).await?;
         Ok(attached::<AmbientAbility>(&req).and_then(|held| held.ability()))
     }
 
@@ -327,7 +327,7 @@ mod tests {
             }
         }
 
-        let guard = AbilityGuard {
+        let guard = AuthzGuard {
             factory: Arc::new(PublicReads),
         };
         let ability = ability_on(&guard, &PUBLIC_ROUTE)
@@ -390,12 +390,12 @@ mod tests {
         }
 
         let mut req = Request::builder().finish();
-        let guard = AbilityGuard {
+        let guard = AuthzGuard {
             factory: Arc::new(MalformedVisitor),
         };
         let denial = check_request(
             &PUBLIC_ROUTE,
-            [("AbilityGuard", &guard as &dyn Guard)],
+            [("AuthzGuard", &guard as &dyn Guard)],
             &mut req,
         )
         .await

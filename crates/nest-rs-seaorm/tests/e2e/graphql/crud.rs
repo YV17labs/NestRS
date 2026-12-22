@@ -10,7 +10,7 @@ use nest_rs_graphql::GraphqlView;
 use nest_rs_http::EndpointGuards;
 use std::sync::Arc;
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{OPAQUE_CLIENT_MESSAGE, code, injectable, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, crud, resolver};
 use nest_rs_http::StatusCode;
@@ -113,9 +113,9 @@ impl GizmosResolver {}
     providers = [
         GizmosService,
         EveryGizmo,
-        AbilityGuard<EveryGizmo>,
+        AuthzGuard<EveryGizmo>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<EveryGizmo>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<EveryGizmo>)>,
         GizmosResolver,
     ],
 )]
@@ -133,9 +133,9 @@ struct GizmosModule;
     providers = [
         GizmosService,
         BarredGizmo,
-        AbilityGuard<BarredGizmo>,
+        AuthzGuard<BarredGizmo>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<BarredGizmo>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<BarredGizmo>)>,
         GizmosResolver,
     ],
 )]
@@ -209,9 +209,9 @@ impl PlatesResolver {}
     providers = [
         PlatesService,
         EveryPlate,
-        AbilityGuard<EveryPlate>,
+        AuthzGuard<EveryPlate>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<EveryPlate>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<EveryPlate>)>,
         PlatesResolver,
     ],
 )]

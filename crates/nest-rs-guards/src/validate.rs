@@ -291,7 +291,7 @@ impl CarriedUnit<'_> {
             };
             format!(
                 "its endpoint is opened, so no guard runs at its request, and every call would \
-                 answer `401` — {public}, or stop opening the endpoint and bind `AbilityGuard` \
+                 answer `401` — {public}, or stop opening the endpoint and bind `AuthzGuard` \
                  over your `AbilityFactory` at its request, in `GlobalGuards<(...)>` or \
                  `EndpointGuards<View, (...)>`"
             )
@@ -303,7 +303,7 @@ impl CarriedUnit<'_> {
             };
             format!(
                 "no guard ahead of it or at its request attaches it, so every call would answer \
-                 `401` — bind `AbilityGuard` over your `AbilityFactory` at its request, in \
+                 `401` — bind `AuthzGuard` over your `AbilityFactory` at its request, in \
                  `EndpointGuards<View, (...)>`, `GlobalGuards<(...)>` or a gateway's \
                  `#[use_guards]`{or_public}"
             )
@@ -330,7 +330,7 @@ impl CarriedUnit<'_> {
         format!(
             "{} declares a class gate (`#[authorize]` or `#[public(Action, Subject)]`), and no \
              guard in its chain attaches the ability the gate reads, its endpoint opened so that \
-             no guard runs at its request: every call would answer `500` — bind `AbilityGuard` \
+             no guard runs at its request: every call would answer `500` — bind `AuthzGuard` \
              over your `AbilityFactory` at the unit, with `#[use_guards]` or \
              `GlobalGuards<(...)>`{public}, or stop opening the endpoint and bind it at its \
              request, in `GlobalGuards<(...)>` or `EndpointGuards<View, (...)>`",
@@ -344,7 +344,7 @@ fn unreached(label: &str) -> String {
     format!(
         "{label} declares a class gate (`#[authorize]` or `#[public(Action, Subject)]`), and no \
          guard in its chain or at its request attaches the ability the gate reads, so every call \
-         would answer `500`: bind `AbilityGuard` over your `AbilityFactory` with `#[use_guards]`, \
+         would answer `500`: bind `AuthzGuard` over your `AbilityFactory` with `#[use_guards]`, \
          `GlobalGuards<(...)>` or, on an in-band endpoint, `EndpointGuards<View, (...)>`"
     )
 }
@@ -626,7 +626,7 @@ mod tests {
     }
 
     /// Attaches it at the request, and at a carried unit only when it is `#[public]`,
-    /// as `AbilityGuard` does.
+    /// as `AuthzGuard` does.
     #[derive(Layer)]
     struct PublicAbility;
     #[async_trait]
@@ -696,7 +696,7 @@ mod tests {
         let refused = reached(&[entry(Authn, "Authn")], || Ok(vec![entry(Authz, "Authz")]))
             .expect_err("neither attaches the ability");
         assert!(
-            refused.contains("field") && refused.contains("AbilityGuard"),
+            refused.contains("field") && refused.contains("AuthzGuard"),
             "{refused}"
         );
         assert!(refused.contains("`500`"), "{refused}");

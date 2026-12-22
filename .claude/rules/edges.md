@@ -121,7 +121,7 @@ guard, filter or interceptor loop of its own.
    rate limit, which identify no one, it stays the opening it says, and on HTTP
    an authentication guard reads it and admits the visitor. No gateway opens
    beneath the pool: its upgrade is `Gated`, so the refusal says to move the guard
-   onto the hosts it should cover. `AbilityGuard` reads
+   onto the hosts it should cover. `AuthzGuard` reads
    it on every edge: a `#[public]` unit no ability reached takes its actor's rules,
    or the visitor's where no guard identified one, as a `#[public]` route does, so a
    tool of an opened endpoint under the pool serves; a gated unit reads the one its

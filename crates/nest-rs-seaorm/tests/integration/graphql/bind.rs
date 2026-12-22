@@ -4,7 +4,7 @@
 //! the operator's line. A visitor's `#[public(A, bind = S)]` loads and judges by
 //! its grant, as `#[authorize]`'s does a principal's.
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, Update};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, Update};
 use nest_rs_core::{AccessGraphError, Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
@@ -192,7 +192,7 @@ async fn a_bind_no_ability_guard_reaches_refuses_the_boot() {
     };
     let said = format!("{refused:#}");
     assert!(
-        said.contains("query listed_note") && said.contains("AbilityGuard"),
+        said.contains("query listed_note") && said.contains("AuthzGuard"),
         "{said}"
     );
 }
@@ -270,9 +270,9 @@ impl CancelledResolver {
     providers = [
         CancelledService,
         EveryNote,
-        AbilityGuard<EveryNote>,
+        AuthzGuard<EveryNote>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<EveryNote>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<EveryNote>)>,
         CancelledResolver,
     ],
 )]
@@ -369,8 +369,8 @@ impl VisitedResolver {
     providers = [
         VisitedService,
         VisitorGrants,
-        AbilityGuard<VisitorGrants>,
-        EndpointGuards<GraphqlView, (AbilityGuard<VisitorGrants>,)>,
+        AuthzGuard<VisitorGrants>,
+        EndpointGuards<GraphqlView, (AuthzGuard<VisitorGrants>,)>,
         VisitedResolver,
     ],
 )]

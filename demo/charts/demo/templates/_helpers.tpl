@@ -131,6 +131,25 @@ cannot read a Secret it does not write.
 {{- end }}
 
 {{/*
+What the chart sees one app handed, unprefixed: `demo.appSets`, then the shared `config`.
+The settings the chart derives are not among them, being derived from these. Callers read
+it back with `fromYaml`.
+*/}}
+{{- define "demo.appHanded" -}}
+{{- merge (fromYaml (include "demo.appSets" .)) (default dict .ctx.Values.config) | toYaml -}}
+{{- end }}
+
+{{/*
+Whether an app has an Ingress: "true", or "" when it has none.
+*/}}
+{{- define "demo.exposed" -}}
+{{- $cfg := fromYaml (include "demo.appConfig" (dict "ctx" .ctx "app" .app)) -}}
+{{- if and .ctx.Values.ingress.enabled (eq $cfg.kind "deployment") $cfg.ingress $cfg.host -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 The public origin of an app, or "" when it has no hostname.
 */}}
 {{- define "demo.origin" -}}
@@ -163,7 +182,7 @@ either spelling (`demo.sharedConfig`).
 {{- if $auth -}}
 {{- $_ := set $derived "AUTHN__ISSUER" $auth -}}
 {{- $_ := set $derived "OAUTH__RESOURCE__AUTHORIZATION_SERVERS" $auth -}}
-{{- $readable := merge (fromYaml (include "demo.appSets" (dict "ctx" $ "app" "auth"))) (default dict $.Values.config) -}}
+{{- $readable := fromYaml (include "demo.appHanded" (dict "ctx" $ "app" "auth")) -}}
 {{- range $provider := list "github" "google" -}}
 {{- $namespace := printf "SOCIAL__%s" (upper $provider) -}}
 {{- if or (index $readable (printf "%s__CLIENT_ID" $namespace)) (index $readable (printf "%s__CLIENT_ID_FILE" $namespace)) -}}
@@ -222,7 +241,7 @@ Callers read it back with `fromYaml`.
 */}}
 {{- define "demo.appDerived" -}}
 {{- $origin := include "demo.origin" (dict "ctx" .ctx "app" .app) -}}
-{{- $pins := merge (fromYaml (include "demo.appSets" .)) (default dict .ctx.Values.config) -}}
+{{- $pins := fromYaml (include "demo.appHanded" .) -}}
 {{- $derived := dict -}}
 {{- if and $origin (not (or (hasKey $pins "AUTHN__AUDIENCE") (index $pins "AUTHN__AUDIENCE_FILE"))) -}}
 {{- $_ := set $derived "AUTHN__AUDIENCE" $origin -}}
@@ -310,6 +329,16 @@ whose apps would refuse to boot on what it renders (`demo.validateReads`).
 {{- define "demo.validate" -}}
 {{- if hasKey .Values "existingSecret" -}}
 {{- fail "demo: `existingSecret` is set per app, so that each app holds only what it reads: `apps.<app>.existingSecret` hands one app a Secret of yours, `defaults.existingSecret` hands every app the same one." -}}
+{{- end -}}
+{{- if not .Values.image.repository -}}
+{{- fail "demo: `image.repository` is empty, and nothing publishes this image: build it from the repository's root with `docker build -f demo/Dockerfile -t registry.example.com/publish:1.0.0 .`, push it, and set `image.repository=registry.example.com/publish` and `image.tag=1.0.0`." -}}
+{{- end -}}
+{{- if and .Values.ingress.enabled .Values.ingress.tls.enabled (not .Values.ingress.tls.secretName) -}}
+{{- $annotations := default dict .Values.ingress.annotations -}}
+{{- $default := eq (toString (index $annotations "kubernetes.io/tls-acme")) "true" -}}
+{{- if not (or $default (index $annotations "cert-manager.io/issuer") (index $annotations "cert-manager.io/cluster-issuer")) -}}
+{{- fail "demo: `ingress.tls.enabled` serves each hostname with a certificate, and nothing here provides one, so the controller would answer with its own, which browsers refuse. Name the TLS Secret you created in `ingress.tls.secretName`, or have cert-manager create one per app by naming your issuer in `ingress.annotations`, as `cert-manager.io/issuer` or `cert-manager.io/cluster-issuer`." -}}
+{{- end -}}
 {{- end -}}
 {{- range $app, $_ := .Values.apps -}}
 {{- $cfg := fromYaml (include "demo.appConfig" (dict "ctx" $ "app" $app)) -}}

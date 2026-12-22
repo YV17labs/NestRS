@@ -10,7 +10,7 @@
       "type": "object",
       "required": ["repository", "pullPolicy"],
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string" },
         "tag": { "type": "string" },
         "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] },
         "pullSecrets": { "type": "array", "items": { "type": "object" } }

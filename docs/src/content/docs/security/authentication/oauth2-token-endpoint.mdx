@@ -24,7 +24,8 @@ authenticates the client, `AccessTokenRequest` reads the request, and
 array, or its `_FILE` — generic over the payload `P` each client carries,
 your own type: `OAuthServerModule::<P>` registers it, and the
 boot refuses a registry that could serve no token or the wrong one (none, a
-client with no resource, a duplicate or empty id, an empty secret), naming
+client with no resource or one carrying userinfo, which its tokens would
+name, a duplicate or empty id, an empty secret), naming
 each client by its id. The import also provides what authenticates a client
 against that registry, `ClientGuard<P>`, so the demo's endpoint is the whole
 protocol bound, with no guard of its own declared:

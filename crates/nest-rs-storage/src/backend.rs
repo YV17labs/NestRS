@@ -1,6 +1,7 @@
 //! [`Backend`] — the store `<PREFIX>_STORAGE__URL` names: its scheme picks the
 //! object_store backend, as a Redis URL's scheme picks its topology.
 
+use nest_rs_config::__private::carries_userinfo;
 use object_store::path::Path;
 
 /// The schemes this release opens, as a refusal lists them.
@@ -93,7 +94,7 @@ impl Backend {
         if parsed.cannot_be_a_base() {
             return Err(Unopened::Unparsable);
         }
-        if !parsed.username().is_empty() || parsed.password().is_some() {
+        if carries_userinfo(&parsed) {
             return Err(Unopened::Extra("a credential"));
         }
         if parsed.port().is_some() {

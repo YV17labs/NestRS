@@ -287,6 +287,10 @@ mod tests {
                 "RFC 8252 §7.3",
             ),
             ("http://u:s3cr3t@[::1", "does not parse as a URL"),
+            (
+                "https://u:s3cr3t@app.example/social/github/callback",
+                "userinfo",
+            ),
         ] {
             let Err(sentence @ AuthError::Failed { .. }) = GithubSocialConfig {
                 redirect_url: redirect.into(),

@@ -47,7 +47,8 @@ Each provider reads its credentials from the dual-path config
 (`<PREFIX>_SOCIAL__<PROVIDER>__*` env **or** a provided struct). Only the
 client id, secret, and redirect URL are deployment config — the
 auth/token/userinfo endpoints are provider constants, and scopes
-default to each provider's canonical login set.
+default to each provider's canonical login set. The browser is sent to the
+redirect URL, so one carrying userinfo fails the boot, naming the variable.
 
 ```bash
 NESTRS_SOCIAL__GITHUB__CLIENT_ID=…

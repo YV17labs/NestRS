@@ -561,7 +561,8 @@ impl OAuthClient {
     /// Builds a client from a validated `config`; its backend follows no redirect
     /// (an SSRF risk in a token exchange, per `oauth2`), bounds every call and
     /// trusts what `config.tls` names. A provider endpoint that is not `https`,
-    /// a redirect that is not `https` — plain `http` on loopback is accepted in
+    /// userinfo in `auth_url` or `redirect_url`, which a browser is sent to, a
+    /// redirect that is not `https` — plain `http` on loopback is accepted in
     /// a declared development or test profile alone, as the process's
     /// `<PREFIX>_ENV` says — and TLS material no handshake could use are
     /// refused, naming the field: `config` may be a sign-in provider's, read

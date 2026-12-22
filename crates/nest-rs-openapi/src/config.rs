@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys};
-use nest_rs_config::{ConfigError, ConfigService, Field, Result, Surface, config};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, value_carries_userinfo};
+use nest_rs_config::{ConfigError, ConfigField, ConfigService, Field, Result, Surface, config};
 use nest_rs_core::AppIdentity;
 
 use crate::contact::OpenApiContact;
@@ -41,7 +41,9 @@ pub struct OpenApiConfig {
     /// Long-form API description for the `info` block; defaults to the
     /// binary's package description, when its manifest has one.
     pub description: Option<String>,
-    /// A URL to the API's terms of service.
+    /// A URL to the API's terms of service; one carrying userinfo fails the
+    /// boot, since the public document publishes it.
+    #[config(with = terms_of_service)]
     pub terms_of_service: Option<String>,
     /// Who answers for the API.
     #[config(with = contact)]
@@ -123,6 +125,17 @@ impl OpenApiConfig {
     }
 }
 
+/// The terms of service, refused when they carry userinfo.
+fn terms_of_service(
+    env: &ConfigService,
+    field: Field,
+    base: Option<String>,
+) -> Result<Option<String>> {
+    let terms = <Option<String> as ConfigField>::overlay(env, field.key(), base)?;
+    refuse_userinfo(env, field.key(), terms.as_deref())?;
+    Ok(terms)
+}
+
 /// The contact, its vocabulary's `CONTACT_*` keys; none when every part is unset.
 fn contact(
     env: &ConfigService,
@@ -140,6 +153,7 @@ fn contact(
         url: env.get("CONTACT_URL")?.or(base.url),
         email: env.get("CONTACT_EMAIL")?.or(base.email),
     };
+    refuse_userinfo(env, "CONTACT_URL", contact.url.as_deref())?;
     Ok((contact != OpenApiContact::default()).then_some(contact))
 }
 
@@ -188,7 +202,26 @@ fn license(
              its SPDX identifier or by a URL to its text, not both",
         ));
     }
+    refuse_userinfo(
+        env,
+        "LICENSE_URL",
+        license.as_ref().and_then(|license| license.url.as_deref()),
+    )?;
     Ok(license)
+}
+
+/// Refuse `url`, which the document publishes and `key` sets, when it carries
+/// userinfo: named by its variable, never quoted. A relative reference and a
+/// `mailto:`, which OpenAPI allows, carry none.
+fn refuse_userinfo(env: &ConfigService, key: &str, url: Option<&str>) -> Result<()> {
+    if url.is_some_and(value_carries_userinfo) {
+        return Err(ConfigError::parse(
+            env.var_name(key),
+            "carries userinfo, which the public document would hand to anyone — name the \
+             host alone",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -325,6 +358,96 @@ mod tests {
             matches!(err, nest_rs_config::ConfigError::Parse { ref var, .. } if *var == nest_rs_config::var_name("openapi", "LICENSE_URL")),
             "{err}",
         );
+    }
+
+    /// The three URLs the document publishes, set each by its variable, with
+    /// `url` read from the environment and pinned in code.
+    fn published(url: &str) -> [(&'static str, [Result<OpenApiConfig>; 2]); 3] {
+        let pinned = |base: OpenApiConfig| {
+            OpenApiConfig::from_env(&ConfigService::with_vars("openapi", []), base)
+        };
+        let read = |key: &str| {
+            OpenApiConfig::from_env(
+                &ConfigService::with_vars("openapi", [("LICENSE_NAME", "MIT"), (key, url)]),
+                OpenApiConfig::default(),
+            )
+        };
+        [
+            (
+                "TERMS_OF_SERVICE",
+                [
+                    read("TERMS_OF_SERVICE"),
+                    pinned(OpenApiConfig {
+                        terms_of_service: Some(url.into()),
+                        ..OpenApiConfig::default()
+                    }),
+                ],
+            ),
+            (
+                "CONTACT_URL",
+                [
+                    read("CONTACT_URL"),
+                    pinned(OpenApiConfig {
+                        contact: Some(OpenApiContact {
+                            url: Some(url.into()),
+                            ..OpenApiContact::default()
+                        }),
+                        ..OpenApiConfig::default()
+                    }),
+                ],
+            ),
+            (
+                "LICENSE_URL",
+                [
+                    read("LICENSE_URL"),
+                    pinned(OpenApiConfig {
+                        license: Some(OpenApiLicense::new("MIT").with_url(url)),
+                        ..OpenApiConfig::default()
+                    }),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_published_url_carrying_a_credential_is_refused_by_its_variable_and_never_quoted() {
+        for url in [
+            "https://admin:s3cr3t@publish.example/terms",
+            "https://s3cr3t@publish.example/terms",
+            "https://admin:s3/cr3t@publish.example/terms",
+        ] {
+            for (key, set) in published(url) {
+                for config in set {
+                    let refused = config.expect_err(key);
+                    assert!(
+                        matches!(refused, ConfigError::Parse { ref var, .. } if *var == nest_rs_config::var_name("openapi", key)),
+                        "{refused}",
+                    );
+                    let said = refused.to_string();
+                    assert!(said.contains("userinfo"), "{said}");
+                    for half in ["admin", "cr3t", "publish.example"] {
+                        assert!(!said.contains(half), "{said}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// OpenAPI takes a relative reference, and an `@` the parser reads
+    /// in a path is no credential.
+    #[test]
+    fn a_published_url_carrying_none_is_taken_as_written() {
+        for url in [
+            "/terms",
+            "mailto:legal@example.com",
+            "https://hub.example:8443/@acme",
+        ] {
+            for (key, set) in published(url) {
+                for config in set {
+                    assert!(config.is_ok(), "{key}={url}: {config:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use jsonwebtoken::{
     DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode, errors::ErrorKind,
     get_current_timestamp,
 };
+use nest_rs_config::__private::value_carries_userinfo;
 use nest_rs_config::{Namespaced, endpoint_shown};
 use nest_rs_core::Secret;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -394,9 +395,10 @@ impl JwtService {
     /// RFC 9068 §4 has a resource server check — each required present and
     /// equal to the configured one, so a token naming another or none fails
     /// closed. Errors on an issuer or an audience unset or blank (RFC 9068 §2.2
-    /// has every access token carry both), on unparseable PEM key material, on
-    /// an HMAC secret shorter than its hash, on an algorithm that does not fit
-    /// the key, on a JWK Set URI that is not `https`, and on the
+    /// has every access token carry both), on one carrying userinfo when the
+    /// service signs, since its tokens name both, on unparseable PEM key
+    /// material, on an HMAC secret shorter than its hash, on an algorithm that
+    /// does not fit the key, on a JWK Set URI that is not `https`, and on the
     /// [`allow_any_audience`](JwtOptions::allow_any_audience) contradiction.
     ///
     /// A JWK Set is not fetched here: the first token that needs it fetches it.
@@ -580,6 +582,9 @@ impl JwtService {
 
         if matches!(holds, Holds::Rfc9068) {
             names_what_it_checks(&options, issuers)?;
+            if signer.is_some() {
+                names_no_credential(&options)?;
+            }
         }
         Ok(Self {
             signer,
@@ -993,6 +998,25 @@ fn names_what_it_checks(options: &JwtOptions, issuers: &[String]) -> Result<(), 
     )))
 }
 
+/// Refused, naming the setting and never its value, when the issuer or the audience is a
+/// URL carrying userinfo: every token this service mints names both, and whoever holds
+/// one reads them.
+fn names_no_credential(options: &JwtOptions) -> Result<(), AuthError> {
+    for (named, field) in [
+        (&options.issuer, AuthnConfig::ISSUER),
+        (&options.audience, AuthnConfig::AUDIENCE),
+    ] {
+        if named.as_deref().is_some_and(value_carries_userinfo) {
+            return Err(AuthError::failed(format!(
+                "{}, carries userinfo, which every token this app mints would hand its holder — \
+                 name the host alone",
+                crate::config::spellings(field),
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The one claim a bearer token's verification reads besides what the claims
 /// type does.
 #[derive(Deserialize)]
@@ -1155,5 +1179,79 @@ mod tests {
             jwt.verify_handshake::<serde_json::Value>("oauth-tx", "a.b.c"),
             Err(AuthError::Failed { .. })
         ));
+    }
+
+    /// Every token minted names both, so a credential in either reaches whoever holds
+    /// one; a service that only verifies hands its settings to no one.
+    #[test]
+    fn a_service_that_signs_names_no_credential_in_its_tokens() {
+        type Setter = fn(&mut JwtOptions, &str);
+        let settings: [(Setter, &str); 2] = [
+            (|o, url| o.issuer = Some(url.into()), "ISSUER"),
+            (|o, url| o.audience = Some(url.into()), "AUDIENCE"),
+        ];
+        for (set, key) in settings {
+            for url in [
+                "https://admin:s3cr3t@auth.example",
+                "https://s3cr3t@auth.example",
+                "https://admin:s3/cr3t@auth.example",
+            ] {
+                let mut signing = named(JwtOptions::new(SECRET));
+                set(&mut signing, url);
+                let refused = refusal(signing);
+                assert!(
+                    refused.contains(&nest_rs_config::var_name("authn", key))
+                        && refused.contains("userinfo"),
+                    "{refused}"
+                );
+                assert!(!refused.contains("cr3t"), "{refused}");
+
+                let mut verifying = named(JwtOptions::jwks("https://auth.example/jwks"));
+                set(&mut verifying, url);
+                assert!(JwtService::new(verifying).is_ok(), "{key}={url}");
+            }
+        }
+    }
+
+    /// Bound to a protected resource, a service that signs takes its audience from the
+    /// binding, where `AUDIENCE` stands when it is set: held to the same rule.
+    #[test]
+    fn a_service_bound_to_a_resource_names_no_credential_in_its_tokens() {
+        let bound = |audience: &str| {
+            JwtService::bound(
+                JwtOptions::new(SECRET),
+                &ResourceBinding {
+                    audience: audience.into(),
+                    issuers: vec!["https://auth.example".into()],
+                },
+            )
+        };
+        let Err(refused) = bound("https://admin:s3cr3t@api.example") else {
+            panic!("every token it signs would name the credential");
+        };
+        let refused = nest_rs_core::error_message(&refused);
+        assert!(
+            refused.contains(&nest_rs_config::var_name("authn", "AUDIENCE"))
+                && refused.contains("userinfo"),
+            "{refused}"
+        );
+        assert!(!refused.contains("s3cr3t"), "{refused}");
+        assert!(bound("https://api.example").is_ok());
+    }
+
+    /// RFC 7519 §2 lets `iss` be any string: one that is no URL holds no userinfo, nor
+    /// does an `@` the parser reads in a path.
+    #[test]
+    fn an_issuer_holding_no_userinfo_still_names_a_signing_service() {
+        for issuer in [
+            "acme",
+            "urn:acme:auth",
+            "mailto:auth@acme.example",
+            "https://auth.example:8443/@acme",
+        ] {
+            let mut options = named(JwtOptions::new(SECRET));
+            options.issuer = Some(issuer.into());
+            assert!(JwtService::new(options).is_ok(), "{issuer}");
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! [`OAuthResourceConfig`] — who this resource server is, and which
 //! authorization servers issue tokens for it (RFC 9728 §2).
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback, value_carries_userinfo};
 use nest_rs_config::{Environment, Namespaced, config};
 use nest_rs_guards::__private::is_scope_token;
 
@@ -160,11 +160,15 @@ impl OAuthResourceConfig {
             (&self.resource_policy_uri, Self::RESOURCE_POLICY_URI.key()),
             (&self.resource_tos_uri, Self::RESOURCE_TOS_URI.key()),
         ] {
-            if uri.as_deref().is_some_and(carries_userinfo) {
-                return Err(AuthError::failed(format!(
-                    "{} is not a URL the document may publish: {USERINFO}",
+            let Some(uri) = uri else { continue };
+            let refused = |why: &str| {
+                AuthError::failed(format!(
+                    "{} is not a URL the document may publish: {why}",
                     nest_rs_config::spellings(Self::NAMESPACE, key),
-                )));
+                ))
+            };
+            if carries_userinfo(uri) {
+                return Err(refused(USERINFO));
             }
         }
 
@@ -199,10 +203,13 @@ fn authority_of(rest: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-/// Whether `uri` has an authority carrying userinfo (RFC 3986 §3.2.1).
+/// Whether `uri` has an authority carrying userinfo (RFC 3986 §3.2.1), as
+/// written, a bare `@` included, or as a client's parser reads it, which opens
+/// `https:/user@host` too.
 fn carries_userinfo(uri: &str) -> bool {
     uri.split_once("://")
         .is_some_and(|(_, rest)| authority_of(rest).contains('@'))
+        || value_carries_userinfo(uri)
 }
 
 /// The host of an authority holding no userinfo, without its port: `[::1]`
@@ -299,6 +306,64 @@ mod tests {
         OAuthResourceConfig {
             authorization_servers: issuers.iter().map(|&issuer| issuer.into()).collect(),
             ..valid()
+        }
+    }
+
+    /// [`valid`] publishing `url` as each of its description URLs in turn, with
+    /// the setting it stands in.
+    fn describing(url: &str) -> [(OAuthResourceConfig, &'static str); 3] {
+        let url = Some(url.to_owned());
+        [
+            (
+                OAuthResourceConfig {
+                    resource_documentation: url.clone(),
+                    ..valid()
+                },
+                "RESOURCE_DOCUMENTATION",
+            ),
+            (
+                OAuthResourceConfig {
+                    resource_policy_uri: url.clone(),
+                    ..valid()
+                },
+                "RESOURCE_POLICY_URI",
+            ),
+            (
+                OAuthResourceConfig {
+                    resource_tos_uri: url,
+                    ..valid()
+                },
+                "RESOURCE_TOS_URI",
+            ),
+        ]
+    }
+
+    /// `config` refused under `environment` by `setting` and for `why`, with none
+    /// of `hidden` in the refusal or a log line.
+    #[track_caller]
+    fn refused_for(
+        config: OAuthResourceConfig,
+        environment: Environment,
+        setting: &str,
+        why: &str,
+        hidden: &[&str],
+    ) {
+        let logs = nest_rs_testing::LogCapture::install();
+        let refused = config
+            .metadata_in(environment)
+            .map_err(|e| nest_rs_core::error_message(&e))
+            .expect_err(why);
+        assert!(
+            refused.contains(&nest_rs_config::var_name(
+                OAuthResourceConfig::NAMESPACE,
+                setting
+            )),
+            "{refused}"
+        );
+        assert!(refused.contains(why), "{refused}");
+        for part in hidden {
+            assert!(!refused.contains(part), "{refused}");
+            assert!(!logs.quotes(part), "{:#?}", logs.events());
         }
     }
 
@@ -444,29 +509,18 @@ mod tests {
                     "AUTHORIZATION_SERVERS",
                 ),
                 (resource("https://s3cr3t@api.example.com/"), "RESOURCE"),
+                (resource("https:/admin:s3cr3t@api.example.com"), "RESOURCE"),
+                (
+                    issuers(&["https:////admin:s3cr3t@auth.example.com"]),
+                    "AUTHORIZATION_SERVERS",
+                ),
+                (
+                    resource("https://admin:s3/cr3t@api.example.com"),
+                    "RESOURCE",
+                ),
+                (resource("https://@api.example.com"), "RESOURCE"),
             ] {
-                let logs = nest_rs_testing::LogCapture::install();
-                let refused = config
-                    .metadata_in(environment)
-                    .map_err(|e| nest_rs_core::error_message(&e))
-                    .expect_err("userinfo is refused");
-                assert!(refused.contains("userinfo"), "{refused}");
-                assert!(
-                    refused.contains(&nest_rs_config::var_name(
-                        OAuthResourceConfig::NAMESPACE,
-                        setting
-                    )),
-                    "{refused}"
-                );
-                for half in ["admin", "s3cr3t"] {
-                    assert!(!refused.contains(half), "{refused}");
-                    for event in logs.events() {
-                        assert!(
-                            !format!("{event:?}").contains(half),
-                            "a log line carries the credential: {event:?}"
-                        );
-                    }
-                }
+                refused_for(config, environment, setting, USERINFO, &["admin", "cr3t"]);
             }
         }
     }
@@ -475,76 +529,38 @@ mod tests {
     /// in the resource: by its setting, with neither half shown.
     #[test]
     fn userinfo_in_a_published_description_url_is_refused_and_never_shown() {
-        const URL: &str = "https://admin:s3cr3t@docs.example.com/api";
-        for (config, setting) in [
-            (
-                OAuthResourceConfig {
-                    resource_documentation: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_DOCUMENTATION",
-            ),
-            (
-                OAuthResourceConfig {
-                    resource_policy_uri: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_POLICY_URI",
-            ),
-            (
-                OAuthResourceConfig {
-                    resource_tos_uri: Some(URL.into()),
-                    ..valid()
-                },
-                "RESOURCE_TOS_URI",
-            ),
+        for url in [
+            "https://admin:s3cr3t@docs.example.com/api",
+            "https:/admin:s3cr3t@docs.example.com/api",
+            "https:////admin:s3cr3t@docs.example.com/api",
+            "https://admin:s3/cr3t@docs.example.com/api",
+            "https://@docs.example.com/api",
         ] {
-            let logs = nest_rs_testing::LogCapture::install();
-            let refused = config
-                .into_metadata()
-                .map_err(|e| nest_rs_core::error_message(&e))
-                .expect_err(setting);
-            assert!(refused.contains("userinfo"), "{refused}");
-            assert!(
-                refused.contains(&nest_rs_config::var_name(
-                    OAuthResourceConfig::NAMESPACE,
-                    setting
-                )),
-                "{refused}"
-            );
-            for half in ["admin", "s3cr3t"] {
-                assert!(!refused.contains(half), "{refused}");
-                for event in logs.events() {
-                    assert!(
-                        !format!("{event:?}").contains(half),
-                        "a log line carries the credential: {event:?}"
-                    );
-                }
+            for (config, setting) in describing(url) {
+                refused_for(
+                    config,
+                    Environment::Production,
+                    setting,
+                    USERINFO,
+                    &["admin", "cr3t"],
+                );
             }
         }
-        let published = serde_json::to_value(
-            OAuthResourceConfig {
-                resource_documentation: Some("https://docs.example.com/api".into()),
-                resource_policy_uri: Some("https://docs.example.com/policy".into()),
-                resource_tos_uri: Some("https://docs.example.com/terms".into()),
-                ..valid()
+    }
+
+    #[test]
+    fn a_description_url_carrying_no_userinfo_is_published_as_written() {
+        for uri in [
+            "https://hub.example:8443/@acme",
+            "http://docs.example.com/x",
+            "https://docs.example.com/api",
+        ] {
+            for (config, setting) in describing(uri) {
+                let published = serde_json::to_value(config.into_metadata().expect(uri))
+                    .expect("the document serializes");
+                assert_eq!(published[setting.to_lowercase()], uri, "{setting}");
             }
-            .into_metadata()
-            .expect("no userinfo"),
-        )
-        .expect("the document serializes");
-        assert_eq!(
-            published["resource_documentation"],
-            "https://docs.example.com/api"
-        );
-        assert_eq!(
-            published["resource_policy_uri"],
-            "https://docs.example.com/policy"
-        );
-        assert_eq!(
-            published["resource_tos_uri"],
-            "https://docs.example.com/terms"
-        );
+        }
     }
 
     /// RFC 9110 §4.2.2: an https URI names a host, the one the challenge's

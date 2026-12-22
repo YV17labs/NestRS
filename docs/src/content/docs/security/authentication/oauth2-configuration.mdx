@@ -24,9 +24,9 @@ follow the dual-path rule.
 |-------|---------|------------|
 | `client_id` | `<PREFIX>_OAUTH__CLIENT__CLIENT_ID` | length ≥ 1 |
 | `client_secret` | `<PREFIX>_OAUTH__CLIENT__CLIENT_SECRET` | length ≥ 1 |
-| `auth_url` | `<PREFIX>_OAUTH__CLIENT__AUTH_URL` | an `https` URL |
+| `auth_url` | `<PREFIX>_OAUTH__CLIENT__AUTH_URL` | an `https` URL, with no userinfo |
 | `token_url` | `<PREFIX>_OAUTH__CLIENT__TOKEN_URL` | an `https` URL |
-| `redirect_url` | `<PREFIX>_OAUTH__CLIENT__REDIRECT_URL` | an `https` URL, or `http` on a loopback address in a development or test profile |
+| `redirect_url` | `<PREFIX>_OAUTH__CLIENT__REDIRECT_URL` | an `https` URL, or `http` on a loopback address in a development or test profile, with no userinfo |
 | `userinfo_url` | `<PREFIX>_OAUTH__CLIENT__USERINFO_URL` | an `https` URL |
 | `scopes` | `<PREFIX>_OAUTH__CLIENT__SCOPES` | comma-separated list, each an RFC 6749 §3.3 `scope-token` |
 | `authorization_parameters` | `<PREFIX>_OAUTH__CLIENT__AUTHORIZATION_PARAMETERS` | a JSON object of strings, under the provider's parameter names — `{"access_type":"offline"}`; none the client sends itself (`state`, `redirect_uri`, …) or sends the token endpoint alone (`client_secret`, `code_verifier`, …), none empty or named twice |
@@ -46,6 +46,10 @@ RFC and the profile, never the URL, which may carry credentials. An
 `OAuthClient::new` over a config you composed in code names the field
 instead, `OAuthClientConfig::redirect_url`: no variable of the client's
 was read for it.
+
+The browser is sent to the authorization endpoint and the redirect, so
+neither carries userinfo, in any profile: one that does fails the boot
+naming its variable or its field.
 
 The provider's certificate is verified against the system's authorities,
 or against the ones `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` names, which

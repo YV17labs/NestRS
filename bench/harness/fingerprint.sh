@@ -46,12 +46,13 @@ jq -n \
   --arg oha "$(oha --version 2>/dev/null || echo absent)" \
   --arg nestrs "$(crate_version nest-rs)" \
   --arg sea_orm "$(crate_version sea-orm)" \
+  --arg laravel_rust "$(crate_version laravel-rust)" \
   --arg nestjs "$(npm_version @nestjs/core)" \
   --arg drizzle_orm "$(npm_version drizzle-orm)" \
   --arg pg "$(npm_version pg)" \
   --argjson database "${2:-null}" \
   '{date: $date, host: $host, cpu: $cpu, cores: $cores, kernel: $kernel,
     toolchain: {rustc: $rustc, node: $node, oha: $oha},
-    versions: ({nestrs: $nestrs, sea_orm: $sea_orm, nestjs: $nestjs, drizzle_orm: $drizzle_orm, pg: $pg}
+    versions: ({nestrs: $nestrs, sea_orm: $sea_orm, laravel_rust: $laravel_rust, nestjs: $nestjs, drizzle_orm: $drizzle_orm, pg: $pg}
       | with_entries(select(.value != ""))),
     database: $database}'

@@ -73,7 +73,8 @@ pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
 /// - `#[api(summary, description, tags(...), response, multipart,
 ///   response_content_type, error(...), deprecated)]` — OpenAPI facets;
 ///   `deprecated = "YYYY-MM-DD"` also stamps the `Deprecation` header (RFC 9745)
-///   on every answer. Rust's own `#[deprecated]` on a handler is refused.
+///   on every answer. Rust's own `#[deprecated]` on a handler is refused, plain
+///   or under a `#[cfg_attr]`.
 ///
 /// The schema of a `Json<T>` request body is recorded into the route's
 /// `HttpRouteMeta` (`T: nest_rs_http::schemars::JsonSchema`), and so is the

@@ -16,6 +16,7 @@
 use syn::{Attribute, LitStr};
 
 use crate::args::takes_value;
+use crate::attrs::written_attr;
 
 /// The `Deprecation` header value for `since`: an sf-date, `@` and the date's
 /// Unix time at midnight UTC.
@@ -35,10 +36,11 @@ pub fn deprecation_header(since: &LitStr) -> syn::Result<String> {
         })
 }
 
-/// Refuse Rust's `#[deprecated]` among `attrs`, on `item` — `a #[routes]
-/// handler` or `a #[controller]` — naming the form a route's deprecation takes.
+/// Refuse Rust's `#[deprecated]` among `attrs`, plain or under a `#[cfg_attr]`,
+/// on `item` — `a #[routes] handler` or `a #[controller]` — naming the form a
+/// route's deprecation takes.
 pub fn refuse_rust_deprecated(attrs: &[Attribute], item: &str) -> syn::Result<()> {
-    match attrs.iter().find(|a| a.path().is_ident("deprecated")) {
+    match written_attr(attrs, "deprecated") {
         Some(attr) => Err(syn::Error::new_spanned(
             attr,
             format!(
@@ -121,16 +123,41 @@ mod tests {
     }
 
     #[test]
-    fn rusts_deprecated_is_refused_naming_the_route_form() {
-        let method: syn::ImplItemFn = parse_quote! {
-            #[deprecated(since = "2.1.0")]
-            async fn list(&self) {}
+    fn rusts_deprecated_is_refused_plain_or_under_any_condition() {
+        let refusal = |method: syn::ImplItemFn| {
+            refuse_rust_deprecated(&method.attrs, "a `#[routes]` handler")
         };
-        let err = refuse_rust_deprecated(&method.attrs, "a `#[routes]` handler")
-            .expect_err("refused")
-            .to_string();
-        assert!(err.contains("#[api(deprecated = "), "{err}");
-        let plain: syn::ImplItemFn = parse_quote! { async fn list(&self) {} };
-        assert!(refuse_rust_deprecated(&plain.attrs, "a `#[routes]` handler").is_ok());
+        for written in [
+            parse_quote! {
+                #[deprecated]
+                async fn list(&self) {}
+            },
+            parse_quote! {
+                #[deprecated(since = "2.1.0")]
+                async fn list(&self) {}
+            },
+            parse_quote! {
+                #[cfg_attr(feature = "next", must_use, deprecated(note = "moved"))]
+                async fn list(&self) {}
+            },
+            parse_quote! {
+                #[cfg_attr(a, cfg_attr(b, deprecated))]
+                async fn list(&self) {}
+            },
+        ] {
+            let err = refusal(written).expect_err("refused").to_string();
+            assert!(err.contains("#[api(deprecated = "), "{err}");
+        }
+        for accepted in [
+            parse_quote! {
+                #[cfg_attr(deprecated, must_use)]
+                async fn list(&self) {}
+            },
+            parse_quote! {
+                async fn list(&self) {}
+            },
+        ] {
+            assert!(refusal(accepted).is_ok());
+        }
     }
 }

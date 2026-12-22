@@ -122,9 +122,9 @@ fn unfold_cfg_attr(
     Ok(())
 }
 
-/// Whether an item is written `#[name]`, plainly or as an entry of a
+/// The attribute of an item written `#[name]`, plainly or as an entry of a
 /// `#[cfg_attr]` at any depth, whatever its arguments.
-pub fn is_written(attrs: &[Attribute], name: &str) -> bool {
+pub fn written_attr<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a Attribute> {
     fn among(arguments: TokenStream, name: &str) -> bool {
         split_at_commas(arguments).into_iter().skip(1).any(|entry| {
             let mut tokens = ungrouped_tokens(entry).into_iter();
@@ -142,7 +142,7 @@ pub fn is_written(attrs: &[Attribute], name: &str) -> bool {
             }
         })
     }
-    attrs.iter().any(|attr| {
+    attrs.iter().find(|attr| {
         attr.path().is_ident(name)
             || (attr.path().is_ident("cfg_attr")
                 && matches!(&attr.meta, syn::Meta::List(list) if among(list.tokens.clone(), name)))
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn an_attribute_is_found_written_plainly_or_under_any_condition() {
-        let written = |method: syn::ImplItemFn| is_written(&method.attrs, "deprecated");
+        let written = |method: syn::ImplItemFn| written_attr(&method.attrs, "deprecated").is_some();
         assert!(written(parse_quote! {
             #[deprecated]
             fn run(&self) {}

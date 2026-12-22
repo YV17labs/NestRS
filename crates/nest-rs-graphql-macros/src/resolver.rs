@@ -23,11 +23,11 @@ use nest_rs_codegen::__private::{
     forwarded_idents, from_container_method, guard_capability_bounds, handler_const, host_meta_fn,
     host_runtime_entry, impl_self_ident, injected_keys_with_layers, injected_methods_with_layers,
     injected_names_with_layers, injected_optional_fns, injected_remedies_fn, injects_impls,
-    interceptor_specs, is_written, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
+    interceptor_specs, key_as_written, layer_deps, mixed_site_ident, no_row_answered,
     no_tail_decoded, normalize_forwarded_args, nth_generic_type, one_role_per_method, piped_input,
     reject_meta_on_operations, return_type, scoped_specs, shared_receiver, site_items, site_ref,
     spelled, tail_param, take_posture, takes_value, type_label, unit_of_work_required,
-    unknown_argument, validate_argument, withheld,
+    unknown_argument, validate_argument, withheld, written_attr,
 };
 
 pub(crate) fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -2022,10 +2022,7 @@ const GRAPHQL: &str = "graphql";
 /// method for its Rust callers, and its one caller is the field `#[operations]`
 /// generates, while a client reads a field's deprecation off the schema.
 fn refuse_deprecated_method(attrs: &[Attribute]) -> syn::Result<()> {
-    match attrs
-        .iter()
-        .find(|attr| is_written(std::slice::from_ref(*attr), "deprecated"))
-    {
+    match written_attr(attrs, "deprecated") {
         Some(attr) => Err(syn::Error::new_spanned(
             attr,
             "`#[deprecated]` on an `#[operations]` method deprecates Rust code, whose only caller \

@@ -221,7 +221,8 @@ mod tests {
             scopes_supported,
             vec!["header".into()],
             Default::default(),
-        );
+        )
+        .expect("the path decodes");
         ResourceChallenge {
             metadata: Arc::new(metadata),
         }

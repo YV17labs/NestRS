@@ -3,7 +3,7 @@
 
 use nest_rs_guards::__private::is_scope_token;
 use nest_rs_guards::BearerErrorCode;
-use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload};
+use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload, percent_decoded};
 use nest_rs_http::challenge::BEARER;
 use nest_rs_http::schemars::JsonSchema;
 use nest_rs_http::{HeaderValue, IntoResponse, Response, StatusCode};
@@ -52,8 +52,9 @@ pub struct ProtectedResourceMetadata {
     /// Absolute URL of this document (RFC 9728 §3.1), which the challenge advertises.
     #[serde(skip)]
     metadata_url: String,
-    /// The resource's path without its leading slash, empty for a bare origin; the
-    /// path-aware route serves only this.
+    /// The resource's path as the path-aware route is handed it: percent-decoded,
+    /// without its leading slash and the slashes ending it, empty for a bare
+    /// origin; that route serves only this.
     #[serde(skip)]
     resource_path: String,
     /// Pre-rendered `WWW-Authenticate` value, built once rather than per 401.
@@ -64,13 +65,16 @@ pub struct ProtectedResourceMetadata {
 impl ProtectedResourceMetadata {
     /// Freeze a configuration validated by
     /// [`OAuthResourceConfig::into_metadata`](super::OAuthResourceConfig::into_metadata).
+    /// `None` when the bytes the resource's path percent-encodes are not UTF-8:
+    /// the router answers `400` to such a path, so no request could read the
+    /// document.
     pub(crate) fn new(
         resource: String,
         authorization_servers: Vec<String>,
         scopes_supported: Vec<String>,
         bearer_methods_supported: Vec<String>,
         description: ResourceDescription,
-    ) -> Self {
+    ) -> Option<Self> {
         let ResourceDescription {
             resource_name,
             resource_documentation,
@@ -80,15 +84,14 @@ impl ProtectedResourceMetadata {
         let (origin, path) = split_resource(&resource);
         // RFC 9728 §3.1: the well-known string goes between the authority and the path.
         let metadata_url = format!("{origin}{WELL_KNOWN_PATH}{path}");
-        // A route's path never carries the query: keeping it would advertise a URL that 404s.
-        let resource_path = path
-            .split('?')
-            .next()
-            .unwrap_or(path)
-            .trim_start_matches('/')
+        // The route is handed its tail decoded once and without the query, and
+        // the edge trims the slashes ending a path.
+        let (path, _) = path.split_once('?').unwrap_or((path, ""));
+        let resource_path = percent_decoded(path.strip_prefix('/').unwrap_or(path))?
+            .trim_end_matches('/')
             .to_owned();
         let challenge = build_challenge(&metadata_url, &scopes_supported, None);
-        Self {
+        Some(Self {
             resource,
             authorization_servers,
             resource_policy_uri,
@@ -100,7 +103,7 @@ impl ProtectedResourceMetadata {
             metadata_url,
             resource_path,
             challenge,
-        }
+        })
     }
 
     /// The canonical URI clients name in their RFC 8707 `resource` parameter —
@@ -130,7 +133,7 @@ impl ProtectedResourceMetadata {
         &self.metadata_url
     }
 
-    /// The resource's path component without its leading slash, empty for a bare origin.
+    /// The path the path-aware route serves, percent-decoded, empty for a bare origin.
     pub(crate) fn resource_path(&self) -> &str {
         &self.resource_path
     }
@@ -248,6 +251,7 @@ mod tests {
             vec!["header".into()],
             Default::default(),
         )
+        .expect("the path decodes")
     }
 
     #[test]
@@ -370,6 +374,32 @@ mod tests {
             split_resource("https://api.example.com/mcp?tenant=a"),
             ("https://api.example.com", "/mcp?tenant=a"),
         );
+    }
+
+    /// The router hands the route its tail decoded once, without the query, and
+    /// the published URL keeps the resource as written.
+    #[test]
+    fn the_path_the_route_serves_is_held_as_the_route_reads_it() {
+        for (resource, published, served) in [
+            (
+                "https://api.example.com/caf%C3%A9/mcp",
+                "/caf%C3%A9/mcp",
+                "café/mcp",
+            ),
+            ("https://api.example.com/a%2Fb", "/a%2Fb", "a/b"),
+            (
+                "https://api.example.com/mcp/?tenant=a",
+                "/mcp/?tenant=a",
+                "mcp",
+            ),
+        ] {
+            let meta = meta(resource, &[]);
+            assert_eq!(
+                meta.metadata_url(),
+                format!("https://api.example.com{WELL_KNOWN_PATH}{published}"),
+            );
+            assert_eq!(meta.resource_path(), served, "{resource}");
+        }
     }
 
     #[test]

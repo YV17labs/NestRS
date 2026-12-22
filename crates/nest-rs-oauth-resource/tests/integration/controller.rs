@@ -14,7 +14,9 @@ use nest_rs_authn::{AuthnConfig, AuthnModule};
 use nest_rs_config::Surface;
 use nest_rs_core::module;
 use nest_rs_http::{StatusCode, controller, header, routes};
-use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule, WELL_KNOWN_PATH};
+use nest_rs_oauth_resource::{
+    OAuthResourceConfig, OAuthResourceModule, OAuthResourceSetup, WELL_KNOWN_PATH,
+};
 use nest_rs_openapi::{OpenApiConfig, OpenApiModule};
 use nest_rs_testing::TestApp;
 use serde_json::Value;
@@ -284,28 +286,75 @@ async fn a_bearer_method_the_framework_does_not_honour_is_refused() {
     assert!(err.contains("RFC 9728 §2"), "got: {err}");
 }
 
-/// The route matches the URL path, which never carries the query a `metadata_url`
-/// may (RFC 9728 §3.1).
+/// [`resource`]'s module, at `uri`.
+fn resource_at(uri: &str) -> OAuthResourceSetup {
+    OAuthResourceModule::for_root(OAuthResourceConfig {
+        resource: Some(uri.into()),
+        ..resource()
+    })
+}
+
+/// RFC 9728 §3.1: a client follows the URL the challenge holds, whatever the
+/// resource's path escapes, its query or the slash before it.
 #[tokio::test]
-async fn a_resource_with_a_query_serves_the_url_its_challenge_advertises() {
-    #[module(imports = [
-        AuthnModule::for_root(authn()),
-        OAuthResourceModule::for_root(OAuthResourceConfig {
-            resource: Some("https://api.example.com/mcp?tenant=a".into()),
-            authorization_servers: vec!["https://auth.example.com".into()],
-            ..OAuthResourceConfig::default()
-        }),
-    ])]
-    struct QueryResource;
+async fn a_resource_serves_its_document_at_the_url_its_challenge_advertises() {
+    #[module(
+        imports = [
+            AuthnModule::for_root(authn()),
+            resource_at("http://localhost/mcp?tenant=a"),
+        ],
+        providers = [PostsController, AlwaysUnauthorized],
+    )]
+    struct Queried;
 
-    let app = TestApp::for_module::<QueryResource>().await.expect("boots");
+    #[module(
+        imports = [
+            AuthnModule::for_root(authn()),
+            resource_at("http://localhost/caf%C3%A9"),
+        ],
+        providers = [PostsController, AlwaysUnauthorized],
+    )]
+    struct Escaped;
 
-    let response = app
-        .http()
-        .get(format!("{WELL_KNOWN_PATH}/mcp"))
-        .send()
-        .await;
-    response.assert_status_is_ok();
+    #[module(
+        imports = [
+            AuthnModule::for_root(authn()),
+            resource_at("http://localhost/mcp/?tenant=a"),
+        ],
+        providers = [PostsController, AlwaysUnauthorized],
+    )]
+    struct QueriedPastASlash;
+
+    for (booted, resource) in [
+        (
+            TestApp::for_module::<Queried>().await,
+            "http://localhost/mcp?tenant=a",
+        ),
+        (
+            TestApp::for_module::<Escaped>().await,
+            "http://localhost/caf%C3%A9",
+        ),
+        (
+            TestApp::for_module::<QueriedPastASlash>().await,
+            "http://localhost/mcp/?tenant=a",
+        ),
+    ] {
+        let app = booted.expect("boots");
+        let denied = app.http().get("/posts").send().await;
+        let advertised = challenge_param(&crate::challenge(&denied.0), "resource_metadata")
+            .expect("the challenge points at the document");
+
+        let served = app.http().get(path_of(&advertised, RESOURCE)).send().await;
+        served.assert_status_is_ok();
+        assert_eq!(json_of(served).await["resource"], resource);
+
+        let another = app
+            .http()
+            .get(format!("{WELL_KNOWN_PATH}/another"))
+            .send()
+            .await;
+        another.assert_status(StatusCode::NOT_FOUND);
+    }
 }
 
 #[module(

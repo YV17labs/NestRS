@@ -168,7 +168,7 @@ impl OAuthResourceConfig {
             }
         }
 
-        Ok(ProtectedResourceMetadata::new(
+        ProtectedResourceMetadata::new(
             resource.to_owned(),
             authorization_servers,
             self.scopes_supported,
@@ -179,7 +179,13 @@ impl OAuthResourceConfig {
                 resource_policy_uri: self.resource_policy_uri,
                 resource_tos_uri: self.resource_tos_uri,
             },
-        ))
+        )
+        .ok_or_else(|| {
+            AuthError::failed(format!(
+                "{resource_setting} is not a canonical resource URI: the bytes its path \
+                 percent-encodes are not UTF-8, so no route serves its document",
+            ))
+        })
     }
 }
 
@@ -650,6 +656,24 @@ mod tests {
             nest_rs_core::error_message(&err).contains("quote"),
             "got: {err:?}"
         );
+    }
+
+    /// The router answers `400` to a path decoding to no UTF-8, so no request
+    /// could read the document.
+    #[test]
+    fn a_resource_whose_path_escapes_no_utf_8_is_refused_by_its_setting() {
+        let refused = resource("https://api.example.com/caf%E9")
+            .into_metadata()
+            .map_err(|e| nest_rs_core::error_message(&e))
+            .expect_err("no route serves this path");
+        assert!(
+            refused.contains(&nest_rs_config::var_name(
+                OAuthResourceConfig::NAMESPACE,
+                "RESOURCE"
+            )),
+            "{refused}"
+        );
+        assert!(!refused.contains("caf"), "{refused}");
     }
 
     #[test]

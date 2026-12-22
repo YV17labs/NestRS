@@ -197,13 +197,15 @@ fail_with() { echo "$1 — $2:"; tail -20 "$2"; exit 1; }
 ENDING_SIGNALS=(HUP INT QUIT TERM)
 
 tmp=""
+pid="" collector=""
 database_made=""
 cleanup() {
   # From here nothing cuts it short or starts it over, what it runs included.
   trap '' "${ENDING_SIGNALS[@]}"
   local child
-  # Off bash's own list: a signal may part a start from the `pid=$!` after it.
-  for child in $(jobs -p); do end "$child" || true; done
+  # Off bash's own list, since a signal may part a start from the `pid=$!` after it, and by
+  # name, since bash drops from that list one a signal killed, whose group may live on.
+  for child in $(jobs -p) $pid $collector; do end "$child" || true; done
   rm -rf "$tmp" "$result.partial" || true
   if [ -n "$database_made" ]; then
     # On stderr: a signal under load finds stdout still on the load's own file.
@@ -274,9 +276,11 @@ boot() {
   fail_with "SUT never answered 200 on $base/ping within ${ANSWER_WITHIN}s, from the process \`start\` launches (a wrapper must exec its server)" "$tmp/sut.log"
 }
 
-# stop — end the SUT; sets `sut_exit`, its status.
+# stop — end the SUT; sets `sut_exit`, its status, and empties `pid`, a number the kernel
+# may now give another process.
 stop() {
   sut_exit=0; end "$pid" || sut_exit=$?
+  pid=""
   [ "$sut_exit" != 137 ] || echo "the SUT was killed: it had not exited ${ANSWER_WITHIN}s after SIGTERM"
 }
 
@@ -295,6 +299,9 @@ boot_collector() {
   done
   fail_with "COLLECTOR never listened on 4318 and 8888 within ${ANSWER_WITHIN}s" "$tmp/otelcol.log"
 }
+
+# stop_collector — end the collector; empties `collector`, as `stop` does `pid`.
+stop_collector() { end "$collector" || true; collector=""; }
 
 # dropped <field> — the count the SDK's shutdown line carries on the SUT's
 # console, where its exit ends: 0 where it filed none, as it files none for an
@@ -400,7 +407,7 @@ if [ "${GATE_ONLY:-0}" = "1" ]; then echo "=== $id — gate only, done"; exit 0;
 
 # The collector too is started before anything is measured, and stopped: none on PATH, or a
 # port of its own another process holds, costs no run.
-if [ -n "$exported_env" ]; then boot_collector; end "$collector" || true; fi
+if [ -n "$exported_env" ]; then boot_collector; stop_collector; fi
 
 # Opened before anything is measured too: a label holding a `/`, or a directory
 # this run may not write in, costs no run.
@@ -484,7 +491,7 @@ if [ -n "$exported_env" ]; then
   accepted metric_points "$ANSWER_WITHIN" >"$tmp/t1-exported.metric_points"
   # Alive still, it has held its port since it was up: every count read there is its own.
   kill -0 "$collector" 2>/dev/null || fail_with "COLLECTOR DIED" "$tmp/otelcol.log"
-  end "$collector" || true
+  stop_collector
 fi
 
 # ── Assemble provider result ─────────────────────────────────────────────────

@@ -193,12 +193,7 @@ fn sets_a_path(tokens: proc_macro2::TokenStream) -> bool {
 /// predicate the item may build into the binary.
 #[cfg(test)]
 fn gates_on_test_alone(attributes: &[syn::Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        attribute.path().is_ident("cfg")
-            && attribute
-                .parse_args::<syn::Ident>()
-                .is_ok_and(|predicate| predicate == "test")
-    })
+    attributes.iter().any(crate::lint::is_cfg_test)
 }
 
 /// Refuses the item at `line` of the index: text it held would be a template

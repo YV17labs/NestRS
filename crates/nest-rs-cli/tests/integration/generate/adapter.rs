@@ -380,6 +380,311 @@ fn generate_queue_adapter_adds_to_the_commands_a_port_already_holds() {
     }
 }
 
+/// `files`, each by its path in the port `posts` of a fake workspace holding it, then
+/// `lines` below what `g feature` wrote in its `mod.rs`. Answers the port.
+fn port_holding(root: &Path, files: &[(&str, &str)], lines: &str) -> PathBuf {
+    write_fake_workspace(root);
+    run_ok(root, &["g", "feature", "posts"]);
+    let port = root.join("crates/features/src/posts");
+    for (file, source) in files {
+        let file = port.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    let index = port.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    fs::write(index, format!("{written}{lines}")).unwrap();
+    port
+}
+
+const PUBLISH: &str = r#"use nest_rs::queue::queue;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishCommand {
+    pub id: String,
+}
+
+#[queue(name = "posts", job = PublishCommand)]
+pub struct PostsQueue;
+"#;
+
+const PUBLISH_INDEX: &str = "mod publish;\n\npub use publish::{PostsQueue, PublishCommand};\n";
+
+/// A port declaring its queue has it drained, never declared again: the processor
+/// imports the marker from where it stands, and fails each job until its work is
+/// written, since one may be pushed already.
+#[test]
+fn generate_queue_adapter_drains_the_queue_its_port_declares() {
+    let in_a_folder = &[
+        ("commands/mod.rs", PUBLISH_INDEX),
+        ("commands/publish.rs", PUBLISH),
+    ][..];
+    let index_queue = "#[nest_rs::queue::queue(name = \"posts\", job = Vec<String>)]\n\
+                       pub struct IndexQueue;\n";
+    for (files, lines, import, named, job, marker, declared_in) in [
+        (
+            in_a_folder,
+            "mod commands;\npub use commands::{PostsQueue, PublishCommand};\n",
+            "use crate::posts::{",
+            &["PostsQueue", "PublishCommand"][..],
+            "job: PublishCommand",
+            "PostsQueue",
+            "posts/commands/publish.rs",
+        ),
+        (
+            &[("command.rs", PUBLISH)][..],
+            "mod command;\npub use command::*;\n",
+            "use crate::posts::{",
+            &["PostsQueue", "PublishCommand"][..],
+            "job: PublishCommand",
+            "PostsQueue",
+            "posts/command.rs",
+        ),
+        (
+            in_a_folder,
+            "mod commands;\n",
+            "use crate::posts::commands::{",
+            &["PostsQueue", "PublishCommand"][..],
+            "job: PublishCommand",
+            "PostsQueue",
+            "posts/commands/publish.rs",
+        ),
+        (
+            &[("command.rs", index_queue)][..],
+            "mod command;\npub use command::IndexQueue;\n",
+            "use crate::posts::IndexQueue;",
+            &["IndexQueue"][..],
+            "job: <IndexQueue as nest_rs::queue::Queue>::Job",
+            "IndexQueue",
+            "posts/command.rs",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let port = port_holding(dir.path(), files, lines);
+        let before = files_under(&port);
+
+        let printed = run_ok(dir.path(), &["g", "queue", "posts"]);
+
+        let after = files_under(&port);
+        let added: Vec<&PathBuf> = after.keys().filter(|f| !before.contains_key(*f)).collect();
+        assert_eq!(
+            added,
+            ["queue/mod.rs", "queue/module.rs", "queue/processor.rs"].map(Path::new),
+            "{lines}"
+        );
+        for (file, bytes) in &before {
+            if file != Path::new("mod.rs") {
+                assert_eq!(&after[file], bytes, "{} is left as it was", file.display());
+            }
+        }
+        let sorted = |files: &BTreeMap<PathBuf, Vec<u8>>, added: &[&str]| {
+            let index = String::from_utf8(files[Path::new("mod.rs")].clone()).unwrap();
+            let mut lines: Vec<String> = index
+                .lines()
+                .chain(added.iter().copied())
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
+            lines.sort();
+            lines
+        };
+        assert_eq!(
+            sorted(&after, &[]),
+            sorted(
+                &before,
+                &["pub mod queue;", "pub use queue::PostsQueueModule;"]
+            )
+        );
+        let declared: usize = after
+            .values()
+            .map(|bytes| String::from_utf8_lossy(bytes).matches("queue(name").count())
+            .sum();
+        assert_eq!(declared, 1, "one queue");
+        let processor = fs::read_to_string(port.join("queue/processor.rs")).unwrap();
+        let imported = processor
+            .lines()
+            .find(|line| line.starts_with(import))
+            .unwrap_or_else(|| panic!("`{import}`: {processor}"));
+        for name in named {
+            assert!(imported.contains(name), "{imported}");
+        }
+        for held in [
+            job,
+            &format!("#[process(queue = {marker}"),
+            "Err(anyhow::anyhow!(",
+        ] {
+            assert!(processor.contains(held), "`{held}`: {processor}");
+        }
+        assert!(
+            printed.contains(&format!("`jobs.push({marker}, job)`"))
+                && printed.contains(declared_in)
+                && printed.contains("each job fails"),
+            "{printed}"
+        );
+        if declared_in == "posts/commands/publish.rs" {
+            run_ok(dir.path(), &["lint"]);
+        }
+    }
+}
+
+/// A type an adapter writes at the port never takes a name the port holds, declared,
+/// imported or brought in by a glob: the run is refused naming it and its file.
+#[test]
+fn an_adapter_never_declares_at_the_port_a_type_it_names_already() {
+    let process = "pub struct ProcessPostCommand;\n";
+    let post = "pub struct Post;\n";
+    for (generator, files, lines, held, file) in [
+        (
+            "queue",
+            &[][..],
+            "pub struct PostsQueue;\n",
+            "PostsQueue",
+            "posts/mod.rs",
+        ),
+        (
+            "queue",
+            &[
+                ("commands/mod.rs", "mod process;\npub use process::*;\n"),
+                ("commands/process.rs", process),
+            ][..],
+            "mod commands;\npub use commands::*;\n",
+            "ProcessPostCommand",
+            "posts/commands/process.rs",
+        ),
+        (
+            "queue",
+            &[("commands.rs", process)][..],
+            "mod commands;\n",
+            "ProcessPostCommand",
+            "posts/commands.rs",
+        ),
+        (
+            "events",
+            &[("facts.rs", "pub struct PostChangedEvent;\n")][..],
+            "mod facts;\npub use facts::PostChangedEvent;\n",
+            "PostChangedEvent",
+            "posts/facts.rs",
+        ),
+        (
+            "graphql",
+            &[("author.rs", post)][..],
+            "mod author;\npub use author::Post;\n",
+            "Post",
+            "posts/author.rs",
+        ),
+        (
+            "mcp",
+            &[("author.rs", post)][..],
+            "mod author;\npub use author::Post;\n",
+            "Post",
+            "posts/author.rs",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        port_holding(dir.path(), files, lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", generator, "posts"]);
+
+        assert!(
+            refused.contains(&format!("already names `{held}`")) && refused.contains(file),
+            "`{held}` in {file}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+#[test]
+fn g_queue_refuses_a_queue_its_processor_cannot_name_or_read() {
+    for (command, said) in [
+        (
+            "#[queue(name = \"posts\", job = String)]\nstruct PostsQueue;\n",
+            &["cannot name it", "PostsQueue", "posts/command.rs"][..],
+        ),
+        (
+            "use nest_rs::queue::queue;\n\n#[queue(name = \"posts\")]\npub struct PostsQueue;\n",
+            &["posts/command.rs", "line 3"][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        port_holding(dir.path(), &[("command.rs", command)], "mod command;\n");
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "queue", "posts"]);
+
+        for said in said {
+            assert!(refused.contains(said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+#[test]
+fn an_adapter_over_an_edge_the_port_holds_in_a_file_is_refused() {
+    for (files, lines, file) in [
+        (&[("queue.rs", "")][..], "mod queue;\n", "posts/queue.rs"),
+        (&[][..], "mod queue {}\n", "posts/mod.rs"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        port_holding(dir.path(), files, lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "queue", "posts"]);
+
+        assert!(
+            refused.contains("queue adapter for `posts` already exists") && refused.contains(file),
+            "{refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// What a `use` of a deleted module names is nothing, so the port takes its adapter
+/// again without a line moving.
+#[test]
+fn an_adapter_deleted_is_generated_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = port_holding(dir.path(), &[], "");
+    run_ok(dir.path(), &["g", "queue", "posts"]);
+    let index = fs::read(port.join("mod.rs")).unwrap();
+    fs::remove_dir_all(port.join("queue")).unwrap();
+    fs::remove_dir_all(port.join("commands")).unwrap();
+
+    run_ok(dir.path(), &["g", "queue", "posts"]);
+
+    assert_eq!(fs::read(port.join("mod.rs")).unwrap(), index);
+    assert!(port.join("commands/process_post.rs").is_file());
+}
+
+#[test]
+fn g_queue_joins_a_commands_rs_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = port_holding(
+        dir.path(),
+        &[
+            (
+                "commands.rs",
+                "mod archive;\n\npub use archive::ArchivePostCommand;\n",
+            ),
+            ("commands/archive.rs", "pub struct ArchivePostCommand;\n"),
+        ],
+        "mod commands;\npub use commands::ArchivePostCommand;\n",
+    );
+
+    run_ok(dir.path(), &["g", "queue", "posts"]);
+
+    assert!(!port.join("commands/mod.rs").exists());
+    let (declared, bound) = index_of(&fs::read_to_string(port.join("commands.rs")).unwrap());
+    assert_eq!(declared, ["archive", "process_post"]);
+    for name in ["ArchivePostCommand", "PostsQueue", "ProcessPostCommand"] {
+        assert!(bound.iter().any(|bound| bound == name), "{name}: {bound:?}");
+    }
+    let (declared, _) = index_of(&fs::read_to_string(port.join("mod.rs")).unwrap());
+    let commands = declared.iter().filter(|name| *name == "commands").count();
+    assert_eq!(commands, 1, "{declared:?}");
+}
+
 /// The modules an index declares, and the names its `use` trees bind.
 fn index_of(source: &str) -> (Vec<String>, Vec<String>) {
     fn bind(tree: &syn::UseTree, out: &mut Vec<String>) {
@@ -1392,6 +1697,19 @@ fn only_a_feature_that_logs_declares_its_target() {
 
     run_ok(dir.path(), &["g", "ws", "orders", "-p", path]);
     assert_eq!(declares("orders"), 1, "declared once, by the gateway's run");
+
+    run_ok(dir.path(), &["g", "feature", "notes", "-p", path]);
+    let notes = src.join("notes/mod.rs");
+    let written = fs::read_to_string(&notes).unwrap();
+    let own = "pub(crate) const TARGET: &str = \"features::notes\";";
+    fs::write(&notes, format!("{own}\n\n{written}")).unwrap();
+    run_ok(dir.path(), &["g", "ws", "notes", "-p", path]);
+    let index = fs::read_to_string(&notes).unwrap();
+    assert_eq!(
+        index.matches("const TARGET").count(),
+        1,
+        "the port's own, in any visibility: {index}"
+    );
 }
 
 /// A port keeping its entities in `entities/` has an entity, and `crate::blog::Entity`

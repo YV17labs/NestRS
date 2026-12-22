@@ -10,7 +10,9 @@
 //! `{{op_value}}` ([`crud_vars`](super::crud::crud_vars)); GraphQL gets a
 //! second template here ([`GRAPHQL_RESOLVER_CRUD`]) and HTTP takes
 //! [`resource::HTTP_CONTROLLER`](super::resource::HTTP_CONTROLLER), each the
-//! full `#[crud]` block.
+//! full `#[crud]` block. The queue processor takes its body as `{{job_body}}`:
+//! [`QUEUE_JOB_SETTLED`] over the queue its own run declares, [`QUEUE_JOB_FAILED`]
+//! over one the port declared before it.
 
 /// `mod.rs` for an adapter folder: `mod <handler>; mod module;` + re-exports.
 /// `{{handler_mod}}`/`{{handler}}`/`{{tmodule}}` are layered per transport.
@@ -202,7 +204,7 @@ pub(crate) const QUEUE_PROCESSOR: &str = r#"use anyhow::Result;
 use nest_rs::core::injectable;
 use nest_rs::queue::processor;
 
-use crate::{{snake}}::{{{command}}, {{queue}}};
+use {{queue_use}};
 
 #[injectable]
 pub struct {{processor}};
@@ -215,12 +217,23 @@ impl {{processor}} {
     // carrying a `Problem` with a 4xx other than 408 and 429 dead-letters the
     // job at once, since no retry clears a client's error.
     #[process(queue = {{queue}}, retries = 3)]
-    async fn handle(&self, job: {{command}}) -> Result<()> {
-        let _ = job;
-        Ok(())
+    async fn handle(&self, job: {{job}}) -> Result<()> {
+{{job_body}}
     }
 }
 "#;
+
+/// What `handle` does with a job of the queue its own run declared: nothing pushes to it
+/// yet, so one answered `Ok` loses nothing.
+pub(crate) const QUEUE_JOB_SETTLED: &str = r#"        let _ = job;
+        Ok(())"#;
+
+/// What it does with a job of a queue the port declared before it.
+pub(crate) const QUEUE_JOB_FAILED: &str = r#"        // The port declared its queue before this processor, so jobs may be pushed
+        // already: one answered `Ok` is settled and gone, so each fails until its
+        // work is written here.
+        let _ = job;
+        Err(anyhow::anyhow!("`{{processor}}` does not do its job yet"))"#;
 
 /// The queue payload **and its `#[queue]` marker**, at the feature *port*: they
 /// are the producer↔worker contract, and the marker outside the private

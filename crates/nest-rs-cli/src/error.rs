@@ -237,6 +237,30 @@ pub enum CliError {
         path: PathBuf,
     },
 
+    /// A type an adapter writes at a port under a name the port holds already.
+    #[error(
+        "`{feature}` already names `{name}`, in {}: this adapter writes a type of that name \
+         at the port — rename yours, then re-run",
+        path.display()
+    )]
+    PortTypeExists {
+        feature: String,
+        name: String,
+        path: PathBuf,
+    },
+
+    /// A port's own `#[queue]` marker, standing where no processor of its can import it.
+    #[error(
+        "`{feature}` declares its queue `{marker}` in {}, where `{feature}/queue/` cannot name \
+         it — make it `pub` and re-export it from `{feature}/mod.rs`, then re-run",
+        path.display()
+    )]
+    QueueUnreachable {
+        feature: String,
+        marker: String,
+        path: PathBuf,
+    },
+
     /// A file the command reads or writes, named with what it was doing.
     #[error("cannot {action} `{}`", path.display())]
     File {

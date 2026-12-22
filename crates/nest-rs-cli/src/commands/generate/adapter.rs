@@ -13,6 +13,8 @@
 //! port's subject — its entity, or a `#[subject]` written beside the service
 //! for a port with none — so no generated operation is open by default: the
 //! workspace gets its auth adapter first when it has none.
+//!
+//! A queue the port declares is drained, never declared again ([`Port::queue`]).
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +24,7 @@ use super::cargo::{
     graphql_port_deps,
 };
 use super::migration::{OUTBOX_MIGRATION, queue_framework_entry};
-use super::port::{CrudPort, Port};
+use super::port::{CrudPort, Port, QueuePort};
 use super::support::{Import, Wiring, data_layer, finish, wire_into_app, wiring_lines};
 use crate::commands::resolve_start;
 use crate::context::Context;
@@ -57,17 +59,27 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
 
     let feature_root = ws.feature_root(&names.snake);
     let dir = feature_root.join(transport.folder());
+    let stands = |path: PathBuf| CliError::AdapterExists {
+        transport: transport.folder(),
+        name: names.snake.clone(),
+        path,
+    };
     if dir.exists() {
-        return Err(CliError::AdapterExists {
-            transport: transport.folder(),
-            name: names.snake.clone(),
-            path: dir,
-        });
+        return Err(stands(dir));
     }
 
     let tmodule = names.module_for(transport);
     let is_graphql = transport == Transport::Graphql;
     let port = Port::read(&feature_root, &names)?;
+    // A port may hold the edge in a file, `queue.rs`, or inline.
+    if let Some(held) = port.child(transport.folder()) {
+        return Err(stands(held.to_path_buf()));
+    }
+    let drained = if transport == Transport::Queue {
+        port.queue(&names)?
+    } else {
+        None
+    };
     let crud_port = port.crud.is_some();
     // What an operation's posture names: the port's entity, or the capability
     // a port with none declares, written once by the first adapter gating on it.
@@ -76,9 +88,35 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // hold `blog/blog.rs`, a module of its own name.
     let subject_file = feature_root.join("subject.rs");
     let writes_subject = gated_operation && !port.has_entity && !subject_file.exists();
+    // A type of this run's own never takes a name the port holds: beside a declaration or
+    // a `use` it does not compile, and over a glob's it changes in silence what the name
+    // means.
+    let unheld = |index: &[&str], name: String| match port.holder(index, &name) {
+        Some(file) => Err(CliError::PortTypeExists {
+            feature: names.snake.clone(),
+            path: file.to_path_buf(),
+            name,
+        }),
+        None => Ok(()),
+    };
+    if writes_subject {
+        unheld(&[], names.entity())?;
+    }
+    if transport == Transport::Events {
+        unheld(&[], names.event())?;
+    }
+    if transport == Transport::Queue && drained.is_none() {
+        for name in [names.command(), names.queue()] {
+            unheld(&[], name.clone())?;
+            unheld(&["commands"], name)?;
+        }
+    }
     let mut r = adapter_renderer(&names, transport, crud_port, port.has_entity);
     if let Some(crud) = &port.crud {
         r = r.with("service", crud.service.clone());
+    }
+    if let Some(queue) = &drained {
+        r = draining(r, queue);
     }
     let (handler_tmpl, module_tmpl) = templates_for(transport, crud_port);
     // A `#[crud]` handler runs every call in a unit of work, so the app gets the
@@ -129,7 +167,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // The payload and its `#[queue]` marker are a producer↔worker contract, so
     // they live at the port; re-exporting the marker keeps the typed
     // `push(Q, job, ..)` reachable from outside the private `queue::processor`.
-    if transport == Transport::Queue {
+    if transport == Transport::Queue && drained.is_none() {
         let commands = feature_root.join("commands");
         let module = names.command_mod();
         let exports = format!("{{{}, {}}}", names.command(), names.queue());
@@ -137,19 +175,25 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
             commands.join(format!("{module}.rs")),
             r.render(adapter::QUEUE_COMMAND),
         );
-        let index = commands.join("mod.rs");
-        if index.exists() {
-            s.edit(
-                index,
-                ensure_lines(vec![
-                    format!("mod {module};"),
-                    format!("pub use {module}::{exports};"),
-                ]),
-            );
-        } else {
-            s.create(index, r.render(adapter::COMMANDS_MOD));
-            port_lines.push("mod commands;".to_string());
+        let folder_index = commands.join("mod.rs");
+        let held = [folder_index.clone(), feature_root.join("commands.rs")]
+            .into_iter()
+            .find(|index| index.is_file());
+        match held {
+            Some(index) => {
+                s.edit(
+                    index,
+                    ensure_lines(vec![
+                        format!("mod {module};"),
+                        format!("pub use {module}::{exports};"),
+                    ]),
+                );
+            }
+            None => {
+                s.create(folder_index, r.render(adapter::COMMANDS_MOD));
+            }
         }
+        port_lines.push("mod commands;".to_string());
         port_lines.push(format!("pub use commands::{exports};"));
     }
     // An event is a published fact, so it too is port vocabulary, with no plural
@@ -172,10 +216,20 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     if let Some(authz) = authz {
         deps.extend(authz.deps);
     }
-    let mut entity_step = None;
+    let mut port_step = None;
     if is_graphql && let Some(crud) = &port.crud {
         deps.extend(graphql_port_deps());
-        entity_step = flag_entity(&mut s, &names, crud, &ws.root)?;
+        port_step = flag_entity(&mut s, &names, crud, &ws.root)?;
+    }
+    if let Some(queue) = &drained {
+        port_step = Some(format!(
+            "`{processor}` drains `{marker}`, which {file} declares already, so no payload was \
+             written: each job fails, retried then dead-lettered, until `{processor}::handle` \
+             does its work.",
+            processor = names.processor(),
+            marker = queue.marker,
+            file = rel(&queue.file, &ws.root),
+        ));
     }
     if scaffolded_auth {
         deps.extend(auth_deps());
@@ -202,8 +256,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     // that logs names its feature's target, declared here when the port has none.
     port_lines.push(format!("pub mod {};", transport.folder()));
     port_lines.push(format!("pub use {}::{};", transport.folder(), tmodule));
-    let log_target = transport
-        .logs()
+    let log_target = (transport.logs() && port.holder(&[], "TARGET").is_none())
         .then(|| r.render(crate::templates::feature::TARGET));
     s.edit(
         feature_root.join("mod.rs"),
@@ -247,9 +300,10 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
             Grant::Read(r.render("{{granted}}"))
         }
     });
+    let marker = drained.map_or_else(|| names.queue(), |queue| queue.marker);
     print_next_steps(
         transport,
-        &names,
+        &marker,
         Placed {
             wiring: &wiring,
             edge: &edge,
@@ -257,7 +311,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
         },
         authz,
         grant,
-        entity_step.as_deref(),
+        port_step.as_deref(),
     );
     if outbox {
         println!(
@@ -336,7 +390,10 @@ pub(crate) fn adapter_renderer(
     let mut r = Renderer::new(names)
         .with("handler", names.handler_for(transport))
         .with("handler_mod", transport.handler_mod())
-        .with("tmodule", names.module_for(transport));
+        .with("tmodule", names.module_for(transport))
+        .with("queue_use", "crate::{{snake}}::{{{command}}, {{queue}}}")
+        .with("job", "{{command}}")
+        .with("job_body", adapter::QUEUE_JOB_SETTLED);
     for (key, value) in crate::templates::crud::crud_vars(crud_port, transport) {
         r = r.with(key, value);
     }
@@ -358,19 +415,32 @@ pub(crate) fn adapter_renderer(
     }
 }
 
-/// `target` above every item of a port's `mod.rs` that declares none, below its
-/// `//!`, and `lines` in place — one transform, since the file takes one edit.
+/// `r` over the queue the port declares: its marker and its payload, imported from where
+/// `queue/` names them, and each job failed until its work is written.
+fn draining(r: Renderer, queue: &QueuePort) -> Renderer {
+    let (named, job) = match &queue.payload {
+        Some(payload) => (format!("{{{payload}, {}}}", queue.marker), payload.clone()),
+        None => (
+            queue.marker.clone(),
+            format!("<{} as nest_rs::queue::Queue>::Job", queue.marker),
+        ),
+    };
+    r.with("queue", queue.marker.clone())
+        .with("queue_use", format!("{}::{named}", queue.from))
+        .with("job", job)
+        .with("job_body", adapter::QUEUE_JOB_FAILED)
+}
+
+/// `target` above every item of a port's `mod.rs`, below its `//!`, and `lines` in
+/// place — one transform, since the file takes one edit.
 fn ensure_target_and_lines(target: Option<String>, lines: Vec<String>) -> Transform {
     let lines = ensure_lines(lines);
     Box::new(move |current: &str| {
         let wired = lines(current)?;
-        let declared = current
-            .lines()
-            .any(|line| line.trim_start().starts_with("pub const TARGET:"));
-        match target.as_ref().filter(|_| !declared) {
-            Some(target) => above_every_item(wired.as_deref().unwrap_or(current), target).map(Some),
-            None => Ok(wired),
-        }
+        let Some(target) = &target else {
+            return Ok(wired);
+        };
+        above_every_item(wired.as_deref().unwrap_or(current), target).map(Some)
     })
 }
 
@@ -421,11 +491,11 @@ struct Placed<'a> {
 
 fn print_next_steps(
     transport: Transport,
-    names: &Names,
+    marker: &str,
     placed: Placed<'_>,
     authz: Option<&'static auth::AuthzAdapter>,
     grant: Option<Grant>,
-    entity_step: Option<&str>,
+    port_step: Option<&str>,
 ) {
     println!();
     println!("Next steps:");
@@ -435,9 +505,8 @@ fn print_next_steps(
     if transport == Transport::Queue {
         println!(
             "  Push from a provider injecting Arc<nest_rs::queue::Jobs>: \
-             `jobs.push({}, job)`. The app that pushes imports \
-             nest_rs::redis::RedisQueueModule.",
-            names.queue()
+             `jobs.push({marker}, job)`. The app that pushes imports \
+             nest_rs::redis::RedisQueueModule."
         );
     }
     match grant {
@@ -454,7 +523,7 @@ fn print_next_steps(
         ),
         None => {}
     }
-    if let Some(step) = entity_step {
+    if let Some(step) = port_step {
         println!("  {step}");
     }
     if let Some(authz) = authz {

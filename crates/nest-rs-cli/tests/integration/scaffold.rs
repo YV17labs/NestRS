@@ -415,10 +415,12 @@ fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
     }
 }
 
-/// A port whose `CrudService` moved into `services/` under a name of its own takes
-/// every adapter over it, each injecting the service by that name.
+/// A port laid out by hand takes the adapters over it: one whose `CrudService` moved
+/// into `services/` under a name of its own takes every one, each injecting the
+/// service by that name, and three declaring their queue, each where a port may, have
+/// it drained.
 #[test]
-fn every_adapter_compiles_over_a_port_keeping_its_service_in_a_folder() {
+fn every_adapter_compiles_over_a_port_laid_out_by_hand() {
     let dir = tempfile::tempdir().expect("a temp dir");
     nestrs(dir.path(), &["new", "acme"], &[]);
     let workspace = dir.path().join("acme");
@@ -427,10 +429,68 @@ fn every_adapter_compiles_over_a_port_keeping_its_service_in_a_folder() {
     for edge in ["graphql", "ws", "queue", "schedule", "mcp", "events"] {
         nestrs(&workspace, &["g", edge, "posts"], &[]);
     }
+    let publish = |name: &str, marker: &str| {
+        format!(
+            r#"use nest_rs::queue::queue;
+use serde::{{Deserialize, Serialize}};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishCommand {{
+    pub id: String,
+}}
+
+#[queue(name = "{name}", job = PublishCommand)]
+pub struct {marker};
+"#
+        )
+    };
+    let index = |marker: &str| {
+        format!("mod publish;\n\npub use publish::{{\n    {marker},\n    PublishCommand,\n}};\n")
+    };
+    for (name, files, lines) in [
+        (
+            "notes",
+            vec![
+                ("commands/mod.rs", index("NotesQueue")),
+                ("commands/publish.rs", publish("notes", "NotesQueue")),
+            ],
+            "mod commands;\npub use commands::{\n    NotesQueue,\n    PublishCommand,\n};\n",
+        ),
+        (
+            "labels",
+            vec![(
+                "command.rs",
+                "use nest_rs::queue::queue;\n\n\
+                 #[queue(name = \"labels\", job = Vec<String>)]\npub struct LabelsQueue;\n"
+                    .to_owned(),
+            )],
+            "mod command;\npub use command::LabelsQueue;\n",
+        ),
+        (
+            "tags",
+            vec![
+                ("commands/mod.rs", index("TagsQueue")),
+                ("commands/publish.rs", publish("tags", "TagsQueue")),
+            ],
+            "mod commands;\n",
+        ),
+    ] {
+        nestrs(&workspace, &["g", "feature", name], &[]);
+        let port = workspace.join("crates/features/src").join(name);
+        for (file, source) in files {
+            let file = port.join(file);
+            std::fs::create_dir_all(file.parent().expect("a parent")).expect("its folder");
+            std::fs::write(file, source).expect("written");
+        }
+        let index = port.join("mod.rs");
+        let written = std::fs::read_to_string(&index).expect("the port's index");
+        std::fs::write(index, format!("{written}{lines}")).expect("written");
+        nestrs(&workspace, &["g", "queue", name], &[]);
+    }
     patch_to_working_tree(&workspace);
 
     if let Err(stderr) = cargo_check(&workspace) {
-        panic!("the adapters over a folder of services do not compile:\n{stderr}");
+        panic!("the adapters over ports laid out by hand do not compile:\n{stderr}");
     }
 }
 

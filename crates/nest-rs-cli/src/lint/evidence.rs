@@ -27,11 +27,7 @@ impl Source {
         if file.attrs.iter().any(is_cfg_test) {
             return source;
         }
-        let items = || {
-            file.items
-                .iter()
-                .filter(|item| !attrs_of(item).iter().any(is_cfg_test))
-        };
+        let items = || file.items.iter().filter(|item| !is_test_only(item));
 
         let mut imports = Imports::default();
         for item in items() {
@@ -268,11 +264,17 @@ fn declared_by(item: &Item) -> Option<(String, bool)> {
     Some((ident.unraw().to_string(), vocabulary))
 }
 
-fn is_cfg_test(attr: &Attribute) -> bool {
+/// Whether `attr` is `#[cfg(test)]`, written so.
+pub(crate) fn is_cfg_test(attr: &Attribute) -> bool {
     attr.path().is_ident("cfg")
         && attr
             .parse_args::<syn::Path>()
             .is_ok_and(|predicate| predicate.is_ident("test"))
+}
+
+/// Whether `#[cfg(test)]` keeps `item` out of what its crate builds.
+pub(crate) fn is_test_only(item: &Item) -> bool {
+    attrs_of(item).iter().any(is_cfg_test)
 }
 
 fn attrs_of(item: &Item) -> &[Attribute] {
@@ -285,7 +287,11 @@ fn attrs_of(item: &Item) -> &[Attribute] {
         Item::Impl(item) => &item.attrs,
         Item::Use(item) => &item.attrs,
         Item::Fn(item) => &item.attrs,
-        // No other item gives a type its name or its role.
+        Item::Mod(item) => &item.attrs,
+        Item::Const(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        // No other item declares, imports or implements what a reader asks for.
         _ => &[],
     }
 }

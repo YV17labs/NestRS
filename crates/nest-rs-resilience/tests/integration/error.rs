@@ -367,13 +367,13 @@ mod mcp {
 
     #[mcp(path = "/mcp/previews")]
     #[derive(Clone)]
-    struct PreviewTools {
+    struct PreviewTool {
         #[inject]
         upstream: Arc<ResiliencePolicy>,
     }
 
     #[tools]
-    impl PreviewTools {
+    impl PreviewTool {
         /// Preview a link through the upstream.
         #[tool]
         #[public]
@@ -389,7 +389,7 @@ mod mcp {
             McpModule::for_root(McpAccess::Public),
             ResilienceModule::for_root(opening_on_the_first_failure()),
         ],
-        providers = [PreviewTools],
+        providers = [PreviewTool],
     )]
     struct PreviewMcpModule;
 

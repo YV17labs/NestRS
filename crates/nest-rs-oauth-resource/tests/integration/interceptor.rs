@@ -12,7 +12,7 @@ use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{StatusCode, header};
 use nest_rs_http::{controller, routes};
 use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule, WELL_KNOWN_PATH};
-use nest_rs_testing::TestApp;
+use nest_rs_testing::{LogCapture, TestApp};
 use nest_rs_ws::{WsModule, gateway, messages};
 
 use crate::{EchoTool, challenge};
@@ -54,6 +54,20 @@ fn scoped_resource_server() -> nest_rs_oauth_resource::OAuthResourceSetup {
 
 #[module(imports = [authn(), discovery()], providers = [EchoTool])]
 struct McpResourceServer;
+
+#[tokio::test]
+async fn the_boot_names_the_interceptor_the_import_brings() {
+    let logs = LogCapture::install();
+    TestApp::for_module::<McpResourceServer>()
+        .await
+        .expect("boots");
+
+    let registered = logs.expect_one(nest_rs_core::target::LAYERS, "interceptor registered");
+    assert_eq!(
+        registered.field("layer").as_deref(),
+        Some("OAuthResourceChallengeInterceptor")
+    );
+}
 
 #[tokio::test]
 async fn an_mcp_endpoint_refusing_an_unauthenticated_call_carries_the_pointer() {
@@ -254,7 +268,7 @@ struct DriftedResourceServer;
 
 #[tokio::test]
 async fn a_scope_the_document_never_advertises_is_reported_at_warn() {
-    let logs = nest_rs_testing::LogCapture::install();
+    let logs = LogCapture::install();
     let app = TestApp::for_module::<DriftedResourceServer>()
         .await
         .expect("boots");

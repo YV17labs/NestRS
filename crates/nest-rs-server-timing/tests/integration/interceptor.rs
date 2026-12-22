@@ -10,7 +10,7 @@ use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{controller, routes};
 use nest_rs_server_timing::ServerTimingModule;
-use nest_rs_testing::TestApp;
+use nest_rs_testing::{LogCapture, TestApp};
 
 use crate::{BareModule, in_profile, probe_timing, server_timing};
 
@@ -25,6 +25,20 @@ async fn the_documented_import_puts_the_header_on_a_response() {
     assert!(
         timing.contains("db;dur="),
         "the sub-step a handler recorded reaches the wire: {timing}",
+    );
+}
+
+#[tokio::test]
+async fn the_boot_names_the_interceptor_the_import_brings() {
+    let logs = LogCapture::install();
+    TestApp::for_module::<BareModule>()
+        .await
+        .expect("the import boots");
+
+    let registered = logs.expect_one(nest_rs_core::target::LAYERS, "interceptor registered");
+    assert_eq!(
+        registered.field("layer").as_deref(),
+        Some("ServerTimingInterceptor")
     );
 }
 

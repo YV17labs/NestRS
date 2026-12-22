@@ -5,11 +5,10 @@
 
 use std::ops::Range;
 
-use proc_macro2::TokenTree;
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
-use syn::{Ident, Item, Lit, Meta, MetaList, Path, Token};
+use syn::{Ident, Item, Lit, LitBool, LitStr, Meta, MetaList, Path, Token, parenthesized, token};
 
 /// Whether `path` names the attribute: imported, or written out
 /// (`nest_rs::seaorm::expose`).
@@ -89,14 +88,32 @@ fn read(meta: &Meta, headers: &mut Vec<Header>) -> syn::Result<()> {
     Ok(())
 }
 
-/// What a `#[cfg_attr]` writes past its condition, which is passed over as tokens: `true`
-/// is one, and no path.
+/// What a `#[cfg_attr]` writes past its condition.
 fn entries(input: ParseStream<'_>) -> syn::Result<Punctuated<Meta, Token![,]>> {
-    while !input.is_empty() && !input.peek(Token![,]) {
-        input.parse::<TokenTree>()?;
-    }
+    condition(input)?;
     input.parse::<Token![,]>()?;
     Punctuated::parse_terminated(input)
+}
+
+/// Read past one condition, as rustc spells them. No `Meta` reads it: `true` is no path,
+/// and a `Meta`'s value is any expression.
+fn condition(input: ParseStream<'_>) -> syn::Result<()> {
+    if input.parse::<Option<LitBool>>()?.is_some() {
+        return Ok(());
+    }
+    let name = input.call(Path::parse_mod_style)?;
+    if input.parse::<Option<Token![=]>>()?.is_some() {
+        input.parse::<LitStr>()?;
+    } else if input.peek(token::Paren) {
+        let inner;
+        parenthesized!(inner in input);
+        if name.is_ident("version") {
+            inner.parse::<LitStr>()?;
+        } else {
+            inner.parse_terminated(condition, Token![,])?;
+        }
+    }
+    Ok(())
 }
 
 /// An argument's key, its value read past: a literal, or the path `service` takes, whose
@@ -344,6 +361,68 @@ mod tests {
             ),
         ] {
             assert_flagged(source, flagged);
+        }
+    }
+
+    #[test]
+    fn a_header_under_any_condition_rustc_reads_is_flagged() {
+        for condition in [
+            "true",
+            "unix",
+            "feature = \"api\"",
+            "all()",
+            "all(unix, not(feature = \"api\"), any(true, test,),)",
+            "target(os = \"linux\")",
+            "version(\"1.90\")",
+        ] {
+            assert_flagged(
+                &format!(
+                    "#[cfg_attr({condition}, expose(service = PostsService),)]\npub struct Model;\n"
+                ),
+                &format!(
+                    "#[cfg_attr({condition}, expose(graphql, service = PostsService),)]\npub struct Model;\n"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn a_cfg_attr_that_does_not_parse_is_refused_at_the_line_it_stops_at() {
+        for (attribute, line) in [
+            (
+                "#[cfg_attr(\n    feature = \"api\"\n    expose(name = \"Post\"),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(unix expose(name = \"Post\"), derive(Debug))]",
+                1,
+            ),
+            ("#[cfg_attr(, expose(name = \"Post\"))]", 1),
+            ("#[cfg_attr(\"unix\", expose(name = \"Post\"))]", 1),
+            (
+                "#[cfg_attr(\n    feature = api,\n    expose(name = \"Post\"),\n)]",
+                2,
+            ),
+            (
+                "#[cfg_attr(\n    all(\n        unix\n        test,\n    ),\n    expose(name = \"Post\"),\n)]",
+                4,
+            ),
+            (
+                "#[cfg_attr(\n    unix,\n    cfg_attr(test expose(name = \"Post\"), derive(Debug)),\n)]",
+                3,
+            ),
+            (
+                "#[cfg_attr(unix, expose(name = \"Post\") derive(Debug))]",
+                1,
+            ),
+            ("#[cfg_attr(\n    unix\n)]", 3),
+        ] {
+            let source = format!(
+                "{attribute}\n#[cfg_attr(not(unix), expose(name = \"Post\"))]\npub struct Model;\n"
+            );
+            let refused = flag(&source, "crate::posts::PostsService")
+                .expect_err(&format!("rustc refuses {attribute}"));
+            assert_eq!(refused.span().start().line, line, "{attribute}: {refused}");
         }
     }
 

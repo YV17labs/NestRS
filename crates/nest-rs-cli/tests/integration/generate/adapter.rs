@@ -1586,16 +1586,24 @@ fn an_adapter_refuses_a_port_file_that_does_not_parse() {
 /// tree as it found it.
 #[test]
 fn generate_graphql_refuses_an_entity_whose_expose_does_not_parse() {
-    for broken in [
-        r#"#[expose(name = "Post" soft_delete, timestamps)]"#,
-        r#"#[cfg_attr(unix expose(name = "Post", soft_delete, timestamps))]"#,
+    for (broken, stopped) in [
+        (r#"#[expose(name = "Post" soft_delete, timestamps)]"#, 0),
+        (
+            r#"#[cfg_attr(unix expose(name = "Post", soft_delete, timestamps))]"#,
+            0,
+        ),
+        (
+            "#[cfg_attr(\n    feature = \"graphql\"\n    expose(name = \"Post\", graphql, soft_delete, timestamps),\n)]",
+            2,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         write_fake_workspace(dir.path());
         run_ok(dir.path(), &["g", "resource", "posts"]);
         let entity = dir.path().join(ENTITY);
         let source = fs::read_to_string(&entity).unwrap().replace(HEADER, broken);
-        let line = source.lines().position(|line| line == broken).unwrap() + 1;
+        let (before_header, _) = source.split_once(broken).unwrap();
+        let line = before_header.lines().count() + 1 + stopped;
         fs::write(&entity, source).unwrap();
         let before = files_under(dir.path());
 

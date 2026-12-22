@@ -34,8 +34,8 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
-# The URIs the document publishes are read by the URL standard's parser, as an
-# MCP client reads them: one it refuses costs the client the whole document.
+# RFC 9728 publishes the document for clients to read: a URI the URL standard's
+# parser refuses is refused at the boot.
 url.workspace = true
 
 [dev-dependencies]

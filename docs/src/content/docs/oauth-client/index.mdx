@@ -257,13 +257,14 @@ exception of RFC 8252 §7.3, which keeps a local `http://localhost:3000/callback
 working — in a declared development or test profile (`<PREFIX>_ENV`) alone, so
 staging and production take the code back over `https`, loopback included.
 
-The browser is sent to the authorization endpoint and the redirect, so neither carries
-userinfo, in any profile.
-
 Anything else fails the boot naming the variable, the RFC and the profile, never the
 URL, which may carry credentials. An `OAuthClient::new` over a config you composed in
 code names the field instead, `OAuthClientConfig::redirect_url`: no variable of the
 client's was read for it.
+
+The browser is sent to the authorization endpoint and the redirect, so neither carries
+userinfo, in any profile: one that does fails the boot naming its variable or its
+field.
 
 The provider's certificate is verified against the system's authorities, or against
 the ones `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` names, which replace them, so an

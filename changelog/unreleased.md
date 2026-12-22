@@ -1077,11 +1077,11 @@ chain to the store.
   ([Wire it in](https://nestrs.dev/main/oauth-resource/#wire-it-in))
   **Breaking** for a deployment setting such a URI, whose authorization server mints
   the new spelling with it, and for such a `type` (upgrading, step 26).
-- **Each URI of the protected resource's document is a URL a client opens.** An MCP client
-  drops the whole document over one its URL parser refuses, so the boot refuses, in the
-  resource, each issuer and the documentation, policy and terms URLs, a port or an IPv6
-  host that parser cannot read (an unfilled `$PORT`), and, in the last three, a value that
-  is no `https` or `http` URL.
+- **Each URI of the protected resource's document is a URL a client can open.** RFC 9728
+  publishes them for clients, so the boot refuses a URI a client's URL parser refuses, in
+  the resource, each issuer and the documentation, policy and terms URLs: a port or an
+  IPv6 host it cannot read (an unfilled `$PORT`), and, in the last three, a value that is
+  no `https` or `http` URL.
   ([Describing the resource](https://nestrs.dev/main/oauth-resource/#describing-the-resource))
   **Breaking** for a description URL written without its scheme, or as a `mailto:`
   (upgrading, step 26).
@@ -1258,7 +1258,8 @@ chain to the store.
   `/`, `?`, `#` or `\` unencoded, `https://svc:2024/s3cr3t@idp.example/token` reads as
   the host `svc`, a port and a path, and a line showed the rest of the password as that
   path. A URL holding an `@` after its host is now shown by its scheme alone,
-  `a https: URL`. A deployment that set such a URL, which never reached its host, looks in
+  `a https: URL`, and one naming no host as `a URL naming no host`, since what reads as
+  its scheme may be the credential. A deployment that set such a URL, which never reached its host, looks in
   its logs for an endpoint holding an `@` — the OAuth client's, the JWK Set's and storage's
   failure lines, and the OTLP boot line, at `info` on each start — and rotates what it
   finds.
@@ -1267,7 +1268,7 @@ chain to the store.
   one booted, and left with it: to each browser signing in, from the OAuth client's
   `AUTH_URL` and `REDIRECT_URL` and a social provider's `REDIRECT_URL`; in every presigned
   URL, from storage's `ENDPOINT`; in every token, from the `ISSUER` and the `AUDIENCE` of
-  an app that signs and from a registered client's `resources`; to anyone, from OpenAPI's
+  an app whose key signs, HS256's shared secret included, and from a registered client's `resources`; to anyone, from OpenAPI's
   `TERMS_OF_SERVICE`, `CONTACT_URL` and `LICENSE_URL`. The boot refuses each in every
   profile, read or pinned, naming the setting and never the value. RFC 9728's document
   already refused one, and now does however it is written, `https:/user:password@host`

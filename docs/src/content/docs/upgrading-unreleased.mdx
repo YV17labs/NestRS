@@ -1265,8 +1265,9 @@ its proxy's own session.
 
 ### Respelling what a token names
 
-An app that signs refuses a credential in its issuer or its audience, and an
-authorization server in a client's `resources`:
+An app whose key signs refuses a credential in its issuer or its audience, and an
+authorization server in a client's `resources`. An app holding HS256's shared secret is
+one, even if it only verifies:
 
 ```diff lang="bash" title=".env"
 -NESTRS_AUTHN__ISSUER=https://admin:secret@auth.example.com

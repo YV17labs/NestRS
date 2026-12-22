@@ -229,9 +229,9 @@ fn carries_userinfo(uri: &str) -> bool {
         || value_carries_userinfo(uri)
 }
 
-/// Refuse `uri`, which the document publishes, when a client's URL parser does
-/// not open it: one such value costs the client the whole document. The reason
-/// quotes nothing of the value.
+/// Refuse `uri`, which the document publishes, when a client's URL parser
+/// refuses it: RFC 9728 has each name something a client opens or compares. The
+/// reason quotes nothing of the value.
 fn refuse_unopened(uri: &str) -> Result<(), String> {
     match Url::parse(uri) {
         Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(()),
@@ -583,8 +583,8 @@ mod tests {
         }
     }
 
-    /// An MCP client reads each as a URL, and drops the whole document over one
-    /// its parser refuses.
+    /// RFC 9728's document is read by clients: a URI a client's URL parser refuses
+    /// names nothing to one.
     #[test]
     fn a_uri_no_client_opens_is_refused_by_its_setting_and_never_quoted() {
         for uri in [

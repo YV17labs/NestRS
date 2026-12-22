@@ -30,7 +30,9 @@ the text beside it, which refuses the bare `@` RFC 9110 forbids too.
 
 **The display is broader than the boot.** `endpoint_shown` shows a URL holding an `@`
 after its authority by its scheme alone, `https://hub.example/@acme` included: a line
-that shows less costs nothing, a boot refused costs a deployment.
+that shows less costs nothing, a boot refused costs a deployment. It reads the `@` in the
+text as written, since the parser drops a segment before `..`; and a URL naming no host is
+shown as that alone, since its scheme may be the credential.
 
 **Refused: every guess at a credential the parser does not see.** Each refused values
 that are correct:
@@ -53,10 +55,13 @@ that are correct:
 **Refused: `validator` for OpenAPI's three.** It adds public impls and a dependency, and
 its refusal says a code where the hand reader says a sentence.
 
-**The document's five are also URLs a client opens.** An MCP client parses them and drops
-the whole RFC 9728 document over one its parser refuses, so each is an `https` or `http`
+**The document's five are also URLs a client opens.** RFC 9728 publishes them for clients,
+and a URI a client's URL parser refuses names nothing to one, so each is an `https` or `http`
 URL naming a host, its port and IPv6 literal read by the URL standard's parser. That is
-correctness, not this rule: OpenAPI's three take a relative reference.
+correctness, not this rule: OpenAPI's three take a relative reference. What an MCP client
+does over such a URI was read in two SDKs' sources, and not run: the Python one requires a
+URL of all five, the TypeScript one of four, and each drops the document over one that is
+none.
 
 **Limits — what still boots:** a password starting with digits and a slash
 (`https://admin:2024/ss@auth.example`), which the parser reads as a port and a path; a

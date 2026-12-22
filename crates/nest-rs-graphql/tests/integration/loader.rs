@@ -808,10 +808,10 @@ mod root_parameter {
         struct LedgerModule;
 
         #[resolver]
-        struct QueryReader;
+        struct QueryReaderResolver;
 
         #[operations]
-        impl QueryReader {
+        impl QueryReaderResolver {
             #[query]
             #[public]
             async fn line(&self, id: i32, lines: &DataLoader<LedgerLines>) -> String {
@@ -820,14 +820,14 @@ mod root_parameter {
             }
         }
 
-        #[module(imports = [GraphqlModule], providers = [QueryReader])]
+        #[module(imports = [GraphqlModule], providers = [QueryReaderResolver])]
         struct QueryReaderApp;
 
         #[resolver]
-        struct MutationReader;
+        struct MutationReaderResolver;
 
         #[operations]
-        impl MutationReader {
+        impl MutationReaderResolver {
             #[query]
             #[public]
             async fn mutation_reader_up(&self) -> bool {
@@ -842,14 +842,14 @@ mod root_parameter {
             }
         }
 
-        #[module(imports = [GraphqlModule], providers = [MutationReader])]
+        #[module(imports = [GraphqlModule], providers = [MutationReaderResolver])]
         struct MutationReaderApp;
 
         #[resolver]
-        struct SubscriptionReader;
+        struct SubscriptionReaderResolver;
 
         #[operations]
-        impl SubscriptionReader {
+        impl SubscriptionReaderResolver {
             #[query]
             #[public]
             async fn subscription_reader_up(&self) -> bool {
@@ -868,7 +868,7 @@ mod root_parameter {
             }
         }
 
-        #[module(imports = [GraphqlModule], providers = [SubscriptionReader])]
+        #[module(imports = [GraphqlModule], providers = [SubscriptionReaderResolver])]
         struct SubscriptionReaderApp;
 
         #[derive(Clone, SimpleObject)]
@@ -877,10 +877,10 @@ mod root_parameter {
         }
 
         #[resolver]
-        struct EntityReader;
+        struct EntityReaderResolver;
 
         #[operations]
-        impl EntityReader {
+        impl EntityReaderResolver {
             #[query]
             #[public]
             async fn entity_reader_up(&self) -> Line {
@@ -905,7 +905,7 @@ mod root_parameter {
                 federation_sdl: nest_rs_config::Surface::Open,
                 ..GraphqlConfig::default()
             })],
-            providers = [EntityReader],
+            providers = [EntityReaderResolver],
         )]
         struct EntityReaderApp;
 
@@ -922,22 +922,22 @@ mod root_parameter {
                 (
                     refusal_of::<QueryReaderApp>().await,
                     "`query line`",
-                    "QueryReader",
+                    "QueryReaderResolver",
                 ),
                 (
                     refusal_of::<MutationReaderApp>().await,
                     "`mutation post_line`",
-                    "MutationReader",
+                    "MutationReaderResolver",
                 ),
                 (
                     refusal_of::<SubscriptionReaderApp>().await,
                     "`subscription line_feed`",
-                    "SubscriptionReader",
+                    "SubscriptionReaderResolver",
                 ),
                 (
                     refusal_of::<EntityReaderApp>().await,
                     "`entity find_line_by_id`",
-                    "EntityReader",
+                    "EntityReaderResolver",
                 ),
             ] {
                 let declared = format!("(declared on `{resolver}`)");
@@ -967,10 +967,10 @@ mod root_parameter {
         #[tokio::test]
         async fn a_root_field_whose_resolver_is_not_reached_refuses_nothing() {
             #[resolver]
-            struct Elsewhere;
+            struct ElsewhereResolver;
 
             #[operations]
-            impl Elsewhere {
+            impl ElsewhereResolver {
                 #[query]
                 #[public]
                 async fn elsewhere_up(&self) -> bool {
@@ -978,7 +978,7 @@ mod root_parameter {
                 }
             }
 
-            #[module(imports = [GraphqlModule], providers = [Elsewhere])]
+            #[module(imports = [GraphqlModule], providers = [ElsewhereResolver])]
             struct ElsewhereApp;
 
             TestApp::for_module::<ElsewhereApp>()

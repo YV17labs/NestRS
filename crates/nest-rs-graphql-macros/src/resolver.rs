@@ -102,7 +102,7 @@ fn reject_resolver_args(args: &TokenStream2) -> syn::Result<()> {
 }
 
 /// `#[resolver]` on the struct: construction + provider-scope layer
-/// declarations, read back by `#[operations]` through `__nestrs_resolver_*_specs()`.
+/// declarations, read back by `#[operations]` through `ResolverHost`.
 fn resolver_struct(mut item: ItemStruct) -> TokenStream {
     let Layers {
         guards,
@@ -195,23 +195,21 @@ fn resolver_struct(mut item: ItemStruct) -> TokenStream {
             #injected_optional
 
             #injected_remedies
+        }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_guard_specs()
-                -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec>
-            {
+        #[diagnostic::do_not_recommend]
+        impl #impl_generics ::nest_rs_graphql::__private::ResolverHost for #name #ty_generics
+        #where_clause
+        {
+            fn guard_specs() -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec> {
                 #guard_specs
             }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_interceptor_specs()
-                -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec>
-            {
+            fn interceptor_specs() -> ::std::vec::Vec<::nest_rs_core::__private::InterceptorSpec> {
                 #interceptor_specs
             }
 
-            #[doc(hidden)]
-            pub fn __nestrs_resolver_exception_filter_specs()
+            fn exception_filter_specs()
                 -> ::std::vec::Vec<::nest_rs_core::__private::ExceptionFilterSpec>
             {
                 #exception_filter_specs
@@ -634,6 +632,9 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
         ambient,
     } = site;
     let class_gated = gate.is_some();
+    // Over the block's own tokens: a host that is no resolver is refused at the type
+    // written.
+    let host = quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>);
     let (host_interceptors, host_exception_filters, global) = match kind {
         ChainSite::Field => (
             quote!(::std::vec::Vec::new()),
@@ -641,8 +642,8 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
             quote!(::nest_rs_core::__private::GlobalLayers::NONE),
         ),
         ChainSite::Operation | ChainSite::Entity => (
-            quote!(<#self_ty>::__nestrs_resolver_interceptor_specs()),
-            quote!(<#self_ty>::__nestrs_resolver_exception_filter_specs()),
+            quote!(#host::interceptor_specs()),
+            quote!(#host::exception_filter_specs()),
             quote!(::nest_rs_graphql::__private::ROOT_FIELD),
         ),
     };
@@ -663,7 +664,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
             build: quote!(::nest_rs_graphql::__private::field_guard_stage),
             declaration: quote! {
                 ::nest_rs_graphql::__private::FieldGuards {
-                    host: <#self_ty>::__nestrs_resolver_guard_specs(),
+                    host: #host::guard_specs(),
                     method: #method_guards,
                     force: #force,
                     site: #site_kind,

@@ -58,7 +58,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
-use crate::uri::is_uri_byte;
+use crate::uri::is_uri_text;
 
 /// A stable, machine-readable outcome class a client branches on:
 /// SCREAMING_SNAKE ASCII, checked when it is declared.
@@ -255,9 +255,9 @@ impl Problem {
     ///
     /// # Panics
     ///
-    /// When `uri` is empty or holds a character no URI reference does (RFC
-    /// 3986 §2), or `title` is empty. Declared in a `const`, the panic is a
-    /// compile error:
+    /// When `uri` is empty, holds a character no URI reference does (RFC 3986
+    /// §2) or a `%` no two hex digits follow (§2.1), or `title` is empty.
+    /// Declared in a `const`, the panic is a compile error:
     ///
     /// ```compile_fail,E0080
     /// use nest_rs_core::{Problem, code};
@@ -270,19 +270,14 @@ impl Problem {
         reason = "evaluated in a const, where a panic is the compile error naming the refused type"
     )]
     pub const fn with_type(mut self, uri: &'static str, title: &'static str) -> Self {
-        let bytes = uri.as_bytes();
-        if bytes.is_empty() {
+        if uri.is_empty() {
             panic!("a problem `type` is a URI reference, not empty");
         }
-        let mut i = 0;
-        while i < bytes.len() {
-            if !is_uri_byte(bytes[i]) {
-                panic!(
-                    "a problem `type` is a URI reference (RFC 3986 §2): letters, digits, \
-                     `-._~:/?#[]@!$&'()*+,;=` and percent-encoded bytes"
-                );
-            }
-            i += 1;
+        if !is_uri_text(uri.as_bytes()) {
+            panic!(
+                "a problem `type` is a URI reference (RFC 3986 §2): letters, digits, \
+                 `-._~:/?#[]@!$&'()*+,;=` and `%` before two hex digits"
+            );
         }
         if title.is_empty() {
             panic!("a problem `title` summarizes its type, not empty");
@@ -729,7 +724,16 @@ mod tests {
                 Some(accepted),
             );
         }
-        for refused in ["", "out of credit", "https://example.com/é", "a\"b", "a<b>"] {
+        for refused in [
+            "",
+            "out of credit",
+            "https://example.com/é",
+            "a\"b",
+            "a<b>",
+            "https://example.com/100%",
+            "https://example.com/%TENANT%/x",
+            "caf%C3%",
+        ] {
             let outcome = std::panic::catch_unwind(|| {
                 Problem::new(400, code::INVALID_ARGUMENT).with_type(refused, "Out of credit")
             });

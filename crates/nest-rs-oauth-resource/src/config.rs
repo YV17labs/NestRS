@@ -3,7 +3,7 @@
 
 use nest_rs_config::__private::{RetiredKey, RetiredKeys, is_loopback};
 use nest_rs_config::{Environment, Namespaced, config};
-use nest_rs_core::__private::is_uri_byte;
+use nest_rs_core::__private::is_uri_text;
 use nest_rs_guards::__private::is_scope_token;
 use nest_rs_http::__private::CanonicalHost;
 
@@ -264,11 +264,11 @@ fn validate_canonical_uri(
         return Err(refused("a fragment is not allowed"));
     }
     // The document publishes the URI, and the challenge quotes the resource's.
-    if !uri.bytes().all(is_uri_byte) {
+    if !is_uri_text(uri.as_bytes()) {
         return Err(refused(
             "it holds a character RFC 3986 gives no URI (a space, a quote, a control character, \
-             one outside ASCII): percent-encode it in the path or the query, and write an \
-             internationalized host in its `xn--` form",
+             one outside ASCII) or a `%` no two hex digits follow: percent-encode it in the path \
+             or the query (`%25` for a `%`), and write an internationalized host in its `xn--` form",
         ));
     }
     // The MCP allowlist admits the resource's host as this reads it.
@@ -671,6 +671,8 @@ mod tests {
             "https://api.example.com/a b",
             "https://api.example.com/a\\b",
             "https://api.example.com/\"",
+            "https://api.example.com/%TENANT%/mcp",
+            "https://api.example.com/100%",
         ] {
             for (config, setting) in [
                 (resource(uri), "RESOURCE"),

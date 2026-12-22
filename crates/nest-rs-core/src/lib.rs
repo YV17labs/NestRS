@@ -354,7 +354,7 @@ pub mod __private {
     pub use crate::unit_context::{
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
-    pub use crate::uri::is_uri_byte;
+    pub use crate::uri::is_uri_text;
     pub use crate::way_down::{MainCrate, main};
 
     pub use schemars;

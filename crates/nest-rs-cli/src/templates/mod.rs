@@ -946,6 +946,27 @@ mod tests {
         );
     }
 
+    /// A pinned base is read under the process's variables alone: a rule saying
+    /// otherwise sends the reader to a `.env` line nothing reads.
+    #[test]
+    fn the_shipped_rules_say_what_overlays_a_pin() {
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let on_a_pin: Vec<String> = super::shared::AGENTS_BODY
+            .split("\n\n")
+            .flat_map(|block| match block.trim_start().starts_with('|') {
+                true => block.lines().map(words).collect(),
+                false => vec![words(block)],
+            })
+            .filter(|passage| passage.contains("for_root") && passage.contains("overlay"))
+            .collect();
+
+        // Finding none reads exactly like finding nothing wrong.
+        assert!(on_a_pin.len() >= 2, "{on_a_pin:#?}");
+        for passage in &on_a_pin {
+            assert!(passage.contains("never a `.env` file's"), "{passage}");
+        }
+    }
+
     /// The 1-based lines of `text` holding `repository`, whatever its case: GitHub
     /// matches an owner and a repository's name without it.
     fn lines_naming(text: &str, repository: &str) -> Vec<usize> {

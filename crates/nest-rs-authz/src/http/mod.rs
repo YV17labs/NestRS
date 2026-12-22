@@ -1,6 +1,6 @@
 //! HTTP bindings (feature `http`) — the per-route analog of `crate::mcp`.
 //!
-//! In request order: [`AbilityGuard`](crate::AbilityGuard) builds the request
+//! In request order: [`AuthzGuard`](crate::AuthzGuard) builds the request
 //! `Ability` from the actor an authn guard attached; `#[authorize(A, S)]` or
 //! `#[public(A, S)]` beside a route makes `#[routes]` emit the class gate
 //! ([`class_gate`](crate::class_gate), every edge's), run with the route's
@@ -52,9 +52,9 @@
 //! # }
 //! # #[injectable]
 //! # #[derive(Default, Layer)]
-//! # struct Grants;
+//! # struct GrantsGuard;
 //! # #[async_trait]
-//! # impl Guard for Grants {
+//! # impl Guard for GrantsGuard {
 //! #     fn __attaches_ability(&self) -> bool {
 //! #         true
 //! #     }
@@ -71,9 +71,9 @@
 //! #         Ok(())
 //! #     }
 //! # }
-//! # impl GuardFor<nest_rs_http::HttpView> for Grants {}
+//! # impl GuardFor<nest_rs_http::HttpView> for GrantsGuard {}
 //! # #[controller(path = "/users")]
-//! # #[use_guards(Grants)]
+//! # #[use_guards(GrantsGuard)]
 //! # #[derive(Default)]
 //! # struct UsersController;
 //! # #[routes]
@@ -84,7 +84,7 @@
 //!     Ok(Json(User::from(input)))
 //! }
 //! # }
-//! # #[module(providers = [Grants, UsersController])]
+//! # #[module(providers = [GrantsGuard, UsersController])]
 //! # struct UsersModule;
 //! # #[nest_rs_core::main]
 //! # async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {

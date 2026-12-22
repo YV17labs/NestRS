@@ -23,7 +23,8 @@ fn scaffold_write_and_check(generate: &[&[&str]], write: &[(&str, &str)], what: 
 
 /// The same, with the `nestrs new` invocation, the environment every `nestrs`
 /// runs under, and an inspection hook over the generated tree and what each
-/// generator printed.
+/// generator printed. The tree passes `nestrs lint` as generated, before a
+/// developer's line is in it.
 fn scaffold_write_and_check_in(
     new: &[&str],
     generate: &[&[&str]],
@@ -39,6 +40,7 @@ fn scaffold_write_and_check_in(
         .iter()
         .map(|args| nestrs(&workspace, args, env))
         .collect();
+    nestrs(&workspace, &["lint"], env);
     for (path, body) in write {
         std::fs::write(workspace.join(path), body).expect("the generated tree is writable");
     }
@@ -413,10 +415,13 @@ fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
     }
 }
 
-/// A port whose `CrudService` moved into `services/` under a name of its own takes
-/// every adapter over it, each injecting the service by that name.
+/// A port laid out by hand takes the adapters over it: one whose `CrudService` moved
+/// into `services/` under a name of its own takes every one, each injecting the
+/// service by that name, three declaring their queue, each where a port may, have it
+/// drained, and two publishing facts have the one alone listened for, or an event of
+/// their own beside several.
 #[test]
-fn every_adapter_compiles_over_a_port_keeping_its_service_in_a_folder() {
+fn every_adapter_compiles_over_a_port_laid_out_by_hand() {
     let dir = tempfile::tempdir().expect("a temp dir");
     nestrs(dir.path(), &["new", "acme"], &[]);
     let workspace = dir.path().join("acme");
@@ -425,10 +430,93 @@ fn every_adapter_compiles_over_a_port_keeping_its_service_in_a_folder() {
     for edge in ["graphql", "ws", "queue", "schedule", "mcp", "events"] {
         nestrs(&workspace, &["g", edge, "posts"], &[]);
     }
+    let publish = |name: &str, marker: &str| {
+        format!(
+            r#"use nest_rs::queue::queue;
+use serde::{{Deserialize, Serialize}};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishCommand {{
+    pub id: String,
+}}
+
+#[queue(name = "{name}", job = PublishCommand)]
+pub struct {marker};
+"#
+        )
+    };
+    let index = |marker: &str| {
+        format!("mod publish;\n\npub use publish::{{\n    {marker},\n    PublishCommand,\n}};\n")
+    };
+    let fact = |event: &str| format!("#[derive(Clone)]\npub struct {event};\n");
+    for (edge, name, files, lines) in [
+        (
+            "queue",
+            "notes",
+            vec![
+                ("commands/mod.rs", index("NotesQueue")),
+                ("commands/publish.rs", publish("notes", "NotesQueue")),
+            ],
+            "mod commands;\npub use commands::{\n    NotesQueue,\n    PublishCommand,\n};\n",
+        ),
+        (
+            "queue",
+            "labels",
+            vec![(
+                "command.rs",
+                "use nest_rs::queue::queue;\n\n\
+                 #[queue(name = \"labels\", job = Vec<String>)]\npub struct LabelsQueue;\n"
+                    .to_owned(),
+            )],
+            "mod command;\npub use command::LabelsQueue;\n",
+        ),
+        (
+            "queue",
+            "tags",
+            vec![
+                ("commands/mod.rs", index("TagsQueue")),
+                ("commands/publish.rs", publish("tags", "TagsQueue")),
+            ],
+            "mod commands;\n",
+        ),
+        (
+            "events",
+            "orders",
+            vec![("event.rs", fact("OrderPlacedEvent"))],
+            "mod event;\npub use event::OrderPlacedEvent;\n",
+        ),
+        (
+            "events",
+            "invoices",
+            vec![
+                (
+                    "event/mod.rs",
+                    "mod paid;\nmod voided;\n\npub use paid::InvoicePaidEvent;\n\
+                     pub use voided::InvoiceVoidedEvent;\n"
+                        .to_owned(),
+                ),
+                ("event/paid.rs", fact("InvoicePaidEvent")),
+                ("event/voided.rs", fact("InvoiceVoidedEvent")),
+            ],
+            "mod event;\npub use event::*;\n",
+        ),
+    ] {
+        nestrs(&workspace, &["g", "feature", name], &[]);
+        let port = workspace.join("crates/features/src").join(name);
+        for (file, source) in files {
+            let file = port.join(file);
+            std::fs::create_dir_all(file.parent().expect("a parent")).expect("its folder");
+            std::fs::write(file, source).expect("written");
+        }
+        let index = port.join("mod.rs");
+        let written = std::fs::read_to_string(&index).expect("the port's index");
+        std::fs::write(index, format!("{written}{lines}")).expect("written");
+        nestrs(&workspace, &["g", edge, name], &[]);
+    }
     patch_to_working_tree(&workspace);
 
     if let Err(stderr) = cargo_check(&workspace) {
-        panic!("the adapters over a folder of services do not compile:\n{stderr}");
+        panic!("the adapters over ports laid out by hand do not compile:\n{stderr}");
     }
 }
 

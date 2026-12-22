@@ -1,11 +1,11 @@
-//! `AbilityGuard`'s MCP entry (`src/guard.rs`) through the real
+//! `AuthzGuard`'s MCP entry (`src/guard.rs`) through the real
 //! decorators: `#[use_guards(AuthzGuard)]` on an `#[mcp]` host, which is the
 //! symmetric binding its HTTP, GraphQL and WS siblings already carry.
 //!
 //! Both directions are asserted: only the pair tells a working check from a
 //! deny-all and from a no-op.
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Delete, Read};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Delete, Read};
 use nest_rs_core::{Layer, async_trait, injectable, module};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::EndpointGuards;
@@ -23,7 +23,7 @@ struct Actor;
 
 impl nest_rs_core::AmbientValue for Actor {}
 
-/// Stands in for the app's authn guard: attaches the principal `AbilityGuard`
+/// Stands in for the app's authn guard: attaches the principal `AuthzGuard`
 /// builds the caller's rules from, and names it as the authn guard does.
 #[injectable]
 #[derive(Default, Layer)]
@@ -63,7 +63,7 @@ impl AbilityFactory for Rules {
 }
 
 /// The alias an app writes, bound here on an MCP host.
-type AuthzGuard = AbilityGuard<Rules>;
+type AuthzGuard = nest_rs_authz::AuthzGuard<Rules>;
 
 #[mcp(path = "/mcp/guard")]
 #[use_guards(AuthzGuard)]

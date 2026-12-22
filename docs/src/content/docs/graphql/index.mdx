@@ -356,7 +356,7 @@ Primitives map to their scalars: `i32` is `Int`, `String` is `String`, `bool` is
 An argument is held to the `validator` rules of
 [every value it carries](/pipes/#validating-input):
 
-```rust title="crates/features/src/users/graphql/resolver.rs"
+```rust title="crates/features/src/users/graphql/inputs/name.rs"
 use async_graphql::InputObject;
 use nest_rs::core::input;
 
@@ -364,8 +364,12 @@ use nest_rs::core::input;
 #[input]
 pub struct NameInput {
     #[validate(length(min = 1))]
-    name: String,
+    pub name: String,
 }
+```
+
+```rust title="crates/features/src/users/graphql/resolver.rs"
+use super::inputs::NameInput;
 
 #[query]
 #[public]
@@ -597,7 +601,7 @@ side, where `from` already names the column.
 
 A `#[field_resolver]` adds a field to a wire type:
 
-```rust title="crates/features/src/users/graphql/resolver.rs"
+```rust title="crates/features/src/profiles/graphql/resolver.rs"
 use async_graphql::SimpleObject;
 use nest_rs::graphql::{operations, resolver};
 
@@ -630,7 +634,7 @@ The parent is the first argument after the receiver, by reference, and an option
 `ctx` comes after it. A plain argument is a GraphQL argument, and a reference never
 is:
 
-```rust title="crates/features/src/users/graphql/resolver.rs"
+```rust title="crates/features/src/profiles/graphql/resolver.rs"
 #[field_resolver]
 async fn initials(
     &self,
@@ -662,7 +666,7 @@ or put the field on a sibling type.
 
 A field resolver injects services like any operation:
 
-```rust title="crates/features/src/users/graphql/resolver.rs"
+```rust title="crates/features/src/profiles/graphql/resolver.rs"
 use std::sync::Arc;
 
 use nest_rs::graphql::{operations, resolver};
@@ -960,7 +964,7 @@ first:
 
 ```rust title="crates/features/src/posts/graphql/exception_filter.rs"
 #[async_trait]
-impl ExceptionFilter for IndexConflict {
+impl ExceptionFilter for PostIndexGraphqlExceptionFilter {
     type Exception = IndexRefused;
 
     async fn catch(&self, _: &IndexRefused, _: &mut UnitContext<'_>) -> Caught {
@@ -1572,10 +1576,10 @@ use nest_rs::http::HttpView;
 
 #[injectable]
 #[derive(Layer)]
-pub struct RequireApiKey;
+pub struct ApiKeyGuard;
 
 #[async_trait]
-impl Guard for RequireApiKey {
+impl Guard for ApiKeyGuard {
     fn phase(&self) -> GuardPhase {
         GuardPhase::Authentication
     }
@@ -1592,7 +1596,7 @@ impl Guard for RequireApiKey {
     }
 }
 
-impl GuardFor<HttpView> for RequireApiKey {}
+impl GuardFor<HttpView> for ApiKeyGuard {}
 ```
 
 - The pool is the whole chain on `_entities`: a pooled `AuthnGuard` refuses an

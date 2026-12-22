@@ -10,7 +10,9 @@
 //! `{{op_value}}` ([`crud_vars`](super::crud::crud_vars)); GraphQL gets a
 //! second template here ([`GRAPHQL_RESOLVER_CRUD`]) and HTTP takes
 //! [`resource::HTTP_CONTROLLER`](super::resource::HTTP_CONTROLLER), each the
-//! full `#[crud]` block.
+//! full `#[crud]` block. The queue processor takes its body as `{{job_body}}`:
+//! [`QUEUE_JOB_SETTLED`] over the queue its own run declares, [`QUEUE_JOB_FAILED`]
+//! over one the port declared before it.
 
 /// `mod.rs` for an adapter folder: `mod <handler>; mod module;` + re-exports.
 /// `{{handler_mod}}`/`{{handler}}`/`{{tmodule}}` are layered per transport.
@@ -202,7 +204,7 @@ pub(crate) const QUEUE_PROCESSOR: &str = r#"use anyhow::Result;
 use nest_rs::core::injectable;
 use nest_rs::queue::processor;
 
-use crate::{{snake}}::{{{command}}, {{queue}}};
+use {{queue_use}};
 
 #[injectable]
 pub struct {{processor}};
@@ -215,12 +217,23 @@ impl {{processor}} {
     // carrying a `Problem` with a 4xx other than 408 and 429 dead-letters the
     // job at once, since no retry clears a client's error.
     #[process(queue = {{queue}}, retries = 3)]
-    async fn handle(&self, job: {{command}}) -> Result<()> {
-        let _ = job;
-        Ok(())
+    async fn handle(&self, job: {{job}}) -> Result<()> {
+{{job_body}}
     }
 }
 "#;
+
+/// What `handle` does with a job of the queue its own run declared: nothing pushes to it
+/// yet, so one answered `Ok` loses nothing.
+pub(crate) const QUEUE_JOB_SETTLED: &str = r#"        let _ = job;
+        Ok(())"#;
+
+/// What it does with a job of a queue the port declared before it.
+pub(crate) const QUEUE_JOB_FAILED: &str = r#"        // The port declared its queue before this processor, so jobs may be pushed
+        // already: one answered `Ok` is settled and gone, so each fails until its
+        // work is written here.
+        let _ = job;
+        Err(anyhow::anyhow!("`{{processor}}` does not do its job yet"))"#;
 
 /// The queue payload **and its `#[queue]` marker**, at the feature *port*: they
 /// are the producer↔worker contract, and the marker outside the private
@@ -229,7 +242,8 @@ pub(crate) const QUEUE_COMMAND: &str = r#"use nest_rs::queue::queue;
 use serde::{Deserialize, Serialize};
 
 /// Imperative payload for the `{{kebab}}` queue — "do this work", handled by one
-/// processor. Rename it to the action it commands (e.g. `GenerateMediaVariantCommand`).
+/// processor. Rename it to the action it commands, and its file with it
+/// (`GenerateMediaVariantCommand` in `commands/generate_media_variant.rs`).
 ///
 /// Plain `serde` derives rather than `#[input]`, and the difference is not
 /// stylistic: `#[input]` carries `deny_unknown_fields`, which is right at an
@@ -249,6 +263,12 @@ pub struct {{command}} {
 /// `jobs: Arc<Jobs>`; it answers the job's `PushReceipt`.
 #[queue(name = "{{kebab}}", job = {{command}})]
 pub struct {{queue}};
+"#;
+
+/// The index of a port's queue payloads, each in a file of its own.
+pub(crate) const COMMANDS_MOD: &str = r#"mod {{command_mod}};
+
+pub use {{command_mod}}::{{{command}}, {{queue}}};
 "#;
 
 pub(crate) const SCHEDULE_TASKS: &str = r#"use std::sync::Arc;
@@ -285,7 +305,7 @@ pub(crate) const EVENTS_LISTENER: &str = r#"use anyhow::Result;
 use nest_rs::core::injectable;
 use nest_rs::events::listeners;
 
-use crate::{{snake}}::{{event}};
+use {{event_use}};
 
 #[injectable]
 pub struct {{listener}};
@@ -296,7 +316,7 @@ impl {{listener}} {
     // its own: an `Err` rolls back what it wrote and is logged at `error`.
     // Cut after ten minutes unless `#[on_event(timeout = "…")]` says otherwise.
     #[on_event]
-    async fn on_changed(&self, event: {{event}}) -> Result<()> {
+    async fn {{on}}(&self, event: {{event}}) -> Result<()> {
         let _ = event;
         Ok(())
     }
@@ -306,7 +326,7 @@ impl {{listener}} {
 /// The published fact the `events/` listener receives — at the feature *port*,
 /// where the emitting service and every listener import it.
 pub(crate) const EVENTS_EVENT: &str = r#"/// A `{{kebab}}` fact, emitted on the event bus. Rename it to what happened
-/// (e.g. `PostPublishedEvent`).
+/// (`PostPublishedEvent`), and its file with it where the file is named for it.
 #[derive(Debug, Clone)]
 pub struct {{event}} {
     pub id: String,

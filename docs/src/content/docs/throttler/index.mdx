@@ -361,7 +361,7 @@ The proxies are `<PREFIX>_HTTP__TRUSTED_PROXIES`, the transport's.
   shards. A full shard drops the buckets whose window ended, then its oldest that
   never refused, and a shard of refusals alone refuses a new caller for the
   window, so no flood of fresh addresses resets a denial
-  ([`InMemoryThrottler`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.InMemoryThrottler.html)).
+  ([`InMemoryThrottlerStore`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.InMemoryThrottlerStore.html)).
 - **A reconnecting socket starts a bucket afresh.** The limit bounds one
   connection; the upgrade, under the global binding, meters reconnections.
 - **A moved or renamed host starts its buckets afresh** at the deploy, as does a

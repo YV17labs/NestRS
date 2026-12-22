@@ -12,7 +12,7 @@ use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{Container, ContainerBuilder, FactoryInputs};
 use tokio::time::Instant;
 
-use crate::error::Unhonoured;
+use crate::error::UnhonouredError;
 use crate::executor::{Executor, ExecutorScope, install_unit};
 
 /// What one unit of work is, as the edge running it declares it.
@@ -96,7 +96,7 @@ impl JobRef {
 /// decorator (`transactional = …`).
 ///
 /// It can grow in a minor release, so a driver's `match` keeps a `_` arm that refuses
-/// the unit, answering [`Unhonoured::deterministic`]:
+/// the unit, answering [`UnhonouredError::deterministic`]:
 ///
 /// ```compile_fail,E0004
 /// use nest_rs_database::TransactionPolicy;
@@ -191,11 +191,11 @@ pub trait UnitOfWork: Any + Send + Sync {
     /// Open the unit `spec` declares — sending nothing to the database yet — or
     /// refuse it before its body runs, saying why (a policy the driver does not
     /// support).
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured>;
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError>;
 
     /// How long a unit's settle waits, at most, for the database to answer its
     /// commit or rollback: past it [`OpenUnit::settle`] answers
-    /// [`Unhonoured::IN_DOUBT`] for a commit. Above every bound the database
+    /// [`UnhonouredError::IN_DOUBT`] for a commit. Above every bound the database
     /// holds a statement to — SeaORM's is its statement budget plus a second —
     /// so it fires only on a database that stopped bounding itself.
     ///
@@ -226,7 +226,7 @@ pub trait OpenUnit: Send {
     ///   so a client gone, a stopped operation or a deadline never cuts a
     ///   `COMMIT` mid-flight.
     /// - **It answers within [`settle_net`](UnitOfWork::settle_net)** of the
-    ///   commit being sent, and [`Unhonoured::IN_DOUBT`] past it — a commit that
+    ///   commit being sent, and [`UnhonouredError::IN_DOUBT`] past it — a commit that
     ///   did not answer may have landed, so it is never retried.
     /// - **It waits for the work held for a commit until the unit's deadline**
     ///   ([`UnitSpec::deadline`]), then answers and lets that work run on: a
@@ -234,7 +234,7 @@ pub trait OpenUnit: Send {
     ///
     /// [`run_unit`] waits for a failed unit's rollback until the deadline at
     /// most, and the failure stands unless the driver answers
-    /// [`Unhonoured::IN_DOUBT`]: a commit the body set off before it was cut
+    /// [`UnhonouredError::IN_DOUBT`]: a commit the body set off before it was cut
     /// (an [`atomic`](fn@crate::atomic) block's own) still running on the
     /// driver's task.
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>>;
@@ -261,10 +261,10 @@ pub enum Settlement {
     /// The unit's outcome stands: committed, rolled back, or nothing to settle.
     Settled,
     /// The unit succeeded and the driver could **not** honour it — nothing it
-    /// wrote stands: it becomes the failure the [`Unhonoured`] describes. A
-    /// failed unit answered [`Unhonoured::IN_DOUBT`] becomes it too, since a
+    /// wrote stands: it becomes the failure the [`UnhonouredError`] describes. A
+    /// failed unit answered [`UnhonouredError::IN_DOUBT`] becomes it too, since a
     /// commit it set off may have landed.
-    Unhonoured(Unhonoured),
+    Unhonoured(UnhonouredError),
 }
 
 /// The binding a unit was opened by, ambient for its body and for the
@@ -300,7 +300,7 @@ impl Bound {
 /// job unit is an edge's, opened on a task of its own. Once the
 /// body ended and was dropped, the unit settles on `ok(&outcome)`: a unit the
 /// driver could not honour turns a success into `unhonoured(why)`, and a
-/// failure stands unless the driver answers it [`Unhonoured::IN_DOUBT`].
+/// failure stands unless the driver answers it [`UnhonouredError::IN_DOUBT`].
 ///
 /// The spec's deadline is ambient inside `body` (`nest_rs_core::Deadline`),
 /// bound or bare, so work there can stop waiting before the cut. The edge cuts
@@ -337,7 +337,7 @@ pub fn run_unit<T, B>(
     spec: UnitSpec,
     body: B,
     ok: fn(&T) -> bool,
-    unhonoured: fn(Unhonoured) -> T,
+    unhonoured: fn(UnhonouredError) -> T,
 ) -> impl Future<Output = T> + Send
 where
     T: Send,
@@ -367,7 +367,7 @@ where
 /// deadline: `body` is cut at `deadline`, answered by `cut`, and the whole unit
 /// is waited on at most its binding's [`settle_net`](UnitOfWork::settle_net)
 /// past it. A unit still unsettled then holds a commit that never answered and
-/// may have landed: it is answered `unhonoured(Unhonoured::IN_DOUBT)`, never a
+/// may have landed: it is answered `unhonoured(UnhonouredError::IN_DOUBT)`, never a
 /// retryable timeout. With no binding the body runs bare, cut alone.
 pub fn run_unit_bounded<T, B, C>(
     unit: Option<&Arc<dyn UnitOfWork>>,
@@ -375,7 +375,7 @@ pub fn run_unit_bounded<T, B, C>(
     deadline: Instant,
     body: B,
     ok: fn(&T) -> bool,
-    unhonoured: fn(Unhonoured) -> T,
+    unhonoured: fn(UnhonouredError) -> T,
     cut: C,
 ) -> impl Future<Output = T> + Send
 where
@@ -389,8 +389,9 @@ where
     let ran = run_unit(unit, spec.with_deadline(deadline), cut_body, ok, unhonoured);
     match net {
         Some(net) => Either::Left(
-            tokio::time::timeout_at(deadline + net, ran)
-                .map(move |settled| settled.unwrap_or_else(|_| unhonoured(Unhonoured::IN_DOUBT))),
+            tokio::time::timeout_at(deadline + net, ran).map(move |settled| {
+                settled.unwrap_or_else(|_| unhonoured(UnhonouredError::IN_DOUBT))
+            }),
         ),
         None => Either::Right(ran),
     }
@@ -402,7 +403,7 @@ async fn settle<T>(
     open: Box<dyn OpenUnit>,
     outcome: T,
     ok: fn(&T) -> bool,
-    unhonoured: fn(Unhonoured) -> T,
+    unhonoured: fn(UnhonouredError) -> T,
     deadline: Option<tokio::time::Instant>,
 ) -> T {
     let succeeded = ok(&outcome);
@@ -415,7 +416,9 @@ async fn settle<T>(
             None => Some(settling.await),
         };
         return match settled {
-            Some(Settlement::Unhonoured(why)) if why == Unhonoured::IN_DOUBT => unhonoured(why),
+            Some(Settlement::Unhonoured(why)) if why == UnhonouredError::IN_DOUBT => {
+                unhonoured(why)
+            }
             _ => outcome,
         };
     }

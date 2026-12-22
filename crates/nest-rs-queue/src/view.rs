@@ -23,12 +23,12 @@ use crate::Attempt;
 /// # struct Inbox;
 /// # impl Inbox { async fn first_time(&self, _: &JobId) -> bool { true } }
 /// #[derive(Layer)]
-/// struct Deduplicating {
+/// struct DeduplicatingInterceptor {
 ///     inbox: Inbox,
 /// }
 ///
 /// #[async_trait]
-/// impl Interceptor for Deduplicating {
+/// impl Interceptor for DeduplicatingInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         if let Some(job) = cx.switch_to_mut::<QueueView>()
 ///             && !self.inbox.first_time(job.attempt().job_id()).await

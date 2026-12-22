@@ -54,9 +54,9 @@
 //! # impl GuardFor<nest_rs_http::HttpView> for PassGuard {}
 //! # #[injectable]
 //! # #[derive(Default, Layer)]
-//! # struct Grants;
+//! # struct GrantsGuard;
 //! # #[async_trait]
-//! # impl Guard for Grants {
+//! # impl Guard for GrantsGuard {
 //! #     fn __attaches_ability(&self) -> bool {
 //! #         true
 //! #     }
@@ -76,7 +76,7 @@
 //! #         Ok(())
 //! #     }
 //! # }
-//! # impl GuardFor<nest_rs_http::HttpView> for Grants {}
+//! # impl GuardFor<nest_rs_http::HttpView> for GrantsGuard {}
 //! # #[mcp(path = "/mcp")]
 //! # #[derive(Clone, Default)]
 //! # struct UsersTool;
@@ -92,8 +92,8 @@
 //! }
 //! # #[module(providers = [
 //! #     PassGuard,
-//! #     Grants,
-//! #     EndpointGuards<McpView, (PassGuard, Grants)>,
+//! #     GrantsGuard,
+//! #     EndpointGuards<McpView, (PassGuard, GrantsGuard)>,
 //! #     UsersTool,
 //! # ])]
 //! # struct UsersModule;

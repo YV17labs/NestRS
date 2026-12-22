@@ -5,16 +5,16 @@ use nest_rs::core::{
 use nest_rs::http::HttpView;
 
 #[injectable]
-pub struct AuditInterceptor;
+pub struct AuditHttpInterceptor;
 
-impl Layer for AuditInterceptor {
+impl Layer for AuditHttpInterceptor {
     fn serves(&self, unit: Unit) -> bool {
         unit.edge() == Some(Edge::Http)
     }
 }
 
 #[async_trait]
-impl Interceptor for AuditInterceptor {
+impl Interceptor for AuditHttpInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         let handler = cx.handler();
@@ -24,7 +24,7 @@ impl Interceptor for AuditInterceptor {
             tracing::info!(
                 target: crate::audit::TARGET,
                 host = handler.host_name(),
-                handler = handler.method(),
+                method = handler.method(),
                 status = view.response().map(|resp| resp.status().as_u16()),
                 "write audited",
             );

@@ -248,7 +248,7 @@ impl nest_rs_authz::AbilityFactory for OrgSeven {
 #[nest_rs_http::controller(path = "/handles")]
 #[use_guards(
     crate::always_authenticated::AlwaysAuthenticated,
-    nest_rs_authz::AbilityGuard<OrgSeven>
+    nest_rs_authz::AuthzGuard<OrgSeven>
 )]
 struct HandlesController {
     #[inject]
@@ -263,7 +263,7 @@ impl HandlesController {}
     providers = [
         HandlesService,
         OrgSeven,
-        nest_rs_authz::AbilityGuard<OrgSeven>,
+        nest_rs_authz::AuthzGuard<OrgSeven>,
         crate::always_authenticated::AlwaysAuthenticated,
         HandlesController,
     ],
@@ -462,7 +462,7 @@ impl nest_rs_authz::AbilityFactory for EveryBespoke {
 #[nest_rs_http::controller(path = "/bespoke")]
 #[use_guards(
     crate::always_authenticated::AlwaysAuthenticated,
-    nest_rs_authz::AbilityGuard<EveryBespoke>
+    nest_rs_authz::AuthzGuard<EveryBespoke>
 )]
 struct BespokeController {
     #[inject]
@@ -477,7 +477,7 @@ impl BespokeController {}
     providers = [
         BespokeService,
         EveryBespoke,
-        nest_rs_authz::AbilityGuard<EveryBespoke>,
+        nest_rs_authz::AuthzGuard<EveryBespoke>,
         crate::always_authenticated::AlwaysAuthenticated,
         BespokeController,
     ],

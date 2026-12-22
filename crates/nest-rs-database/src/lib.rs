@@ -55,7 +55,7 @@
 //!    unit is filed after its commit and never on its rollback: implement
 //!    [`OutboxStore`] over a table of your own, bind it as
 //!    `Arc<dyn OutboxStore>` beside your unit of work and import the queue
-//!    port's `OutboxModule`, which attaches the relay draining it; then answer
+//!    port's `QueueOutboxModule`, which attaches the relay draining it; then answer
 //!    an [`Outbox`] from every handle holding a transaction, writing on that
 //!    transaction once the store is armed, and an [`OutboxKept`] from the pool
 //!    handles your units install too, for a cancel there. A handle answering
@@ -74,7 +74,7 @@ mod outbox;
 mod unit;
 
 pub use atomic::{AtomicBlock, atomic};
-pub use error::{AtomicError, OutboxError, Unhonoured};
+pub use error::{AtomicError, OutboxError, UnhonouredError};
 pub use executor::{
     Deferred, Executor, ExecutorScope, HeldPool, HeldTransaction, Holds, after_commit,
     current_executor, current_executor_scope,

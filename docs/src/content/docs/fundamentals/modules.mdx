@@ -82,7 +82,7 @@ listing what that edge serves:
 // …
 #[module(
     imports = [PostsModule, AuthzModule],
-    providers = [PostsController, PostAuditInterceptor],
+    providers = [PostsController, PostAuditHttpInterceptor],
 )]
 pub struct PostsHttpModule;
 ```
@@ -245,22 +245,22 @@ rather than activate everything linked.
 Two branches reaching one module, a **diamond**, build it once:
 
 ```rust title="a diamond in the import graph"
-#[module(imports = [Common])]
-pub struct B;
+#[module(imports = [AuthzModule])]
+pub struct PostsHttpModule;
 
-#[module(imports = [Common])]
-pub struct C;
+#[module(imports = [AuthzModule])]
+pub struct UsersHttpModule;
 
-#[module(imports = [B, C])]
-pub struct A;
+#[module(imports = [PostsHttpModule, UsersHttpModule])]
+pub struct ApiModule;
 ```
 
 ```mermaid
 flowchart TB
-  A --> B
-  A --> C
-  B --> Common
-  C --> Common
+  ApiModule --> PostsHttpModule
+  ApiModule --> UsersHttpModule
+  PostsHttpModule --> AuthzModule
+  UsersHttpModule --> AuthzModule
 ```
 
 The same holds for a module you configure. Every controller brings a bare

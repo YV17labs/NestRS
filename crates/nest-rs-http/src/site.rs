@@ -15,7 +15,7 @@ use nest_rs_core::{
     Failure, Handler, Outcome, Peer, Problem, ServedAddress, Settled, UnitContext, UnitView as _,
 };
 use nest_rs_database::{
-    ExecutorScope, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec, run_unit,
+    ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
 use nest_rs_guards::Denial;
 
@@ -149,7 +149,7 @@ fn commits(answered: &Answered) -> bool {
 
 /// What a unit whose binding could not honour it answers: the opaque `500`,
 /// the driver having said why.
-fn unhonoured(_: Unhonoured) -> Answered {
+fn unhonoured(_: UnhonouredError) -> Answered {
     Answered {
         response: Ok(ProblemDetails::internal().into_response()),
         commits: false,
@@ -502,7 +502,7 @@ mod tests {
     }
 
     impl UnitOfWork for Recording {
-        fn open(&self, spec: &UnitSpec) -> std::result::Result<Box<dyn OpenUnit>, Unhonoured> {
+        fn open(&self, spec: &UnitSpec) -> std::result::Result<Box<dyn OpenUnit>, UnhonouredError> {
             self.units
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -680,7 +680,7 @@ mod tests {
     async fn a_commit_in_doubt_answers_500_without_a_retry_after() {
         let unit = Recording::new(
             Duration::from_millis(100),
-            Settlement::Unhonoured(Unhonoured::IN_DOUBT),
+            Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
         );
         let (req, _) = under_a_deadline(Method::POST);
         let answered = site(

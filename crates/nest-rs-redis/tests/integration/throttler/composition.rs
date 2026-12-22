@@ -59,6 +59,6 @@ async fn a_root_binding_supersedes_the_store_an_adapter_brings_in_either_order()
         store_name::<AdapterThenBinding>(&server).await,
         store_name::<BindingThenAdapter>(&server).await,
     ] {
-        assert!(name.contains("RedisThrottler"), "{name}");
+        assert!(name.contains("RedisThrottlerStore"), "{name}");
     }
 }

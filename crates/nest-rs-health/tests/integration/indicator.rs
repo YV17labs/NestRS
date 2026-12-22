@@ -1,6 +1,6 @@
 //! The `#[indicators]` expansion, executed through the probe body.
 //!
-//! `inventory` is process-wide; `Sensors` is reachable only from this file's
+//! `inventory` is process-wide; `SensorsIndicator` is reachable only from this file's
 //! `AppModule`, so the sibling suites' probes never run it.
 
 use nest_rs_core::{injectable, module};
@@ -9,10 +9,10 @@ use nest_rs_testing::TestApp;
 
 #[injectable]
 #[derive(Default)]
-struct Sensors;
+struct SensorsIndicator;
 
 #[indicators]
-impl Sensors {
+impl SensorsIndicator {
     #[readiness]
     async fn upstream_reachable(&self) -> Result<(), std::io::Error> {
         Ok(())
@@ -46,7 +46,7 @@ impl Sensors {
     async fn compiled_out(&self) {}
 }
 
-#[module(imports = [HealthModule], providers = [Sensors])]
+#[module(imports = [HealthModule], providers = [SensorsIndicator])]
 struct AppModule;
 
 async fn probe(path: &str) -> (u16, String) {

@@ -4,29 +4,32 @@
 //!
 //! The positional is the feature; the optional `/<name>` tail names the entity
 //! when the feature's singular is not it (`g entity posts/comment` ⇒ `Comment`).
-//! No entity yet ⇒ the lone `entity.rs`; an `entities/` folder ⇒ one more file in
-//! it. A lone `entity.rs` becoming the first of several moves into `entities/`
-//! in the same transaction ([`Promotion`]), its paths rewritten — or the run is
-//! refused naming the reference it cannot rewrite with certainty. A port whose
-//! `#[subject]`, written by `g graphql|mcp`, holds the entity's name has it
-//! retired in the same transaction, every operation gated on it re-gated on
-//! the entity — or the run is refused naming the file edited beyond what the
-//! generator wrote.
+//! No entity yet ⇒ the lone `entity.rs`; an `entities` module its `mod.rs` declares ⇒
+//! one more file in its folder, declared by its index, `entities/mod.rs` or
+//! `entities.rs`. The layout and what else the port holds are read off its module tree
+//! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
+//! `entity.rs` becoming the first of several moves into `entities/` in the same
+//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming the
+//! reference it cannot rewrite with certainty. A port whose `#[subject]`, written by
+//! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
+//! operation gated on it re-gated on the entity — or the run is refused naming the file
+//! edited beyond what the generator wrote.
 
 use std::path::{Path, PathBuf};
 
 use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
 use super::migration::{refuse_reserved, repeated_by};
+use super::port::Port;
 use super::promotion::Promotion;
-use super::support::{declares_mod, finish};
+use super::support::finish;
 use crate::column::{self, Column, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, read_if_exists};
 use crate::naming::{Names, Transport};
 use crate::scaffold::{
-    Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source,
+    Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source, standing,
 };
 use crate::templates::{entity, feature};
 
@@ -42,11 +45,12 @@ pub(crate) struct EntityOptions {
 enum Placement {
     /// `<feature>/entity.rs`: the feature owns no entity yet.
     Lone,
-    /// `<feature>/entities/<stem>.rs`: the feature already owns several.
+    /// `<feature>/entities/<stem>.rs`: the port declares `entities`.
     Folder,
     /// `<feature>/entities/<stem>.rs`, the lone `entity.rs` moved beside it as
-    /// `entities/<moved>.rs`: the feature owned one.
-    Promote { moved: String },
+    /// `entities/<moved>.rs`: the feature owned one, `re_exported` where the port's
+    /// `mod.rs` re-exports it.
+    Promote { moved: String, re_exported: bool },
 }
 
 /// The two names a target carries: the feature it joins, and the entity itself.
@@ -92,10 +96,11 @@ struct Existing {
 }
 
 impl Existing {
-    fn read(ws: &NestrsWorkspace, root: &Path, entity: &Names) -> CliResult<Self> {
+    fn read(ws: &NestrsWorkspace, root: &Path, port: &Port, entity: &Names) -> CliResult<Self> {
+        let edge = Transport::Graphql.folder();
         let create = Names::parse(&format!("create_{}", entity.snake));
         Ok(Self {
-            graphql: root.join(Transport::Graphql.folder()).exists(),
+            graphql: root.join(edge).exists() || port.child(edge).is_some(),
             migration: repeated_by(ws, &create)?.map(|repeated| repeated.path),
         })
     }
@@ -114,18 +119,19 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     }
 
     let root = ws.feature_root(&target.feature.snake);
-    let placement = placement(&root, &target.feature)?;
-    if let Placement::Promote { moved } = &placement
+    let port = Port::read(&root, &target.feature)?;
+    let placement = placement(&port, &root, &target.feature)?;
+    if let Placement::Promote { moved, .. } = &placement
         && *moved == target.stem()
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
     }
-    let retirement =
-        if placement == Placement::Lone && subject_declares(&root, &target.entity.entity())? {
-            Some(Retirement::read(&root, &ws.root, &target.feature)?)
-        } else {
-            None
-        };
+    let retirement = if placement == Placement::Lone && port.holds_subject(&target.entity.entity())
+    {
+        Some(Retirement::read(&root, &ws.root, &port, &target.feature)?)
+    } else {
+        None
+    };
     let stem = target.stem();
 
     let r = Renderer::new(&target.entity)
@@ -133,35 +139,26 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         .with("columns", column::fields(&[Column::placeholder()]));
     let mut s = Scaffold::new();
 
-    // Read up front: `ensure_lines` compares verbatim, so an existing
-    // `pub mod entities;` would gain a duplicate `mod entities;`.
     let mod_rs = root.join("mod.rs");
-    let mod_src = read_if_exists(&mod_rs)?.unwrap_or_default();
     let mut port_lines = Vec::new();
 
     let file = match &placement {
         Placement::Lone => {
-            if !declares_mod(&mod_src, "entity") {
-                port_lines.push("mod entity;".to_owned());
-            }
+            port_lines.push("mod entity;".to_owned());
             port_lines.push("pub use entity::*;".to_owned());
             root.join("entity.rs")
         }
-        Placement::Promote { moved } => {
+        Placement::Promote { moved, .. } => {
             let index = format!("pub mod {moved};\npub mod {stem};\n");
             s.create(root.join("entities/mod.rs"), index);
             root.join(format!("entities/{stem}.rs"))
         }
         Placement::Folder => {
-            let index = root.join("entities/mod.rs");
-            if index.is_file() {
-                s.edit(index, ensure_decl(&format!("pub mod {stem};")));
-            } else {
-                s.create(index, r.render(entity::ENTITIES_MOD));
-            }
-            if !declares_mod(&mod_src, "entities") {
-                port_lines.push("mod entities;".to_owned());
-            }
+            match port.index("entities") {
+                Some(index) => s.edit(index, ensure_decl(&format!("pub mod {stem};"))),
+                None => s.create(root.join("entities/mod.rs"), r.render(entity::ENTITIES_MOD)),
+            };
+            port_lines.push("mod entities;".to_owned());
             // The module, not a glob: two entities re-exported flat would collide on
             // `Entity`, `Model` and `Column`.
             port_lines.push(format!("pub use entities::{stem};"));
@@ -171,7 +168,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     s.create(file, r.render(entity::ENTITY));
     match &placement {
         // The move folds the re-export into its own edit of `mod.rs`.
-        Placement::Promote { moved } => Promotion::new(&root, &target.feature.snake, moved)
+        Placement::Promote { moved, .. } => Promotion::new(&root, &target.feature.snake, moved)
             .queue(&mut s, vec![format!("pub use entities::{stem};")])?,
         Placement::Lone | Placement::Folder => match &retirement {
             Some(retirement) => retirement.queue(&mut s, &root, mod_rs, port_lines),
@@ -187,8 +184,12 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         ensure_workspace_deps(deps.clone()),
     );
     s.edit_manifest(ws.features_cargo(), ensure_features_deps(deps));
+    s.edit(
+        ws.features_lib(),
+        ensure_decl(&format!("pub mod {};", target.feature.snake)),
+    );
 
-    let existing = Existing::read(&ws, &root, &target.entity)?;
+    let existing = Existing::read(&ws, &root, &port, &target.entity)?;
     finish(
         s,
         opts.dry_run,
@@ -216,10 +217,10 @@ struct Retirement {
 }
 
 impl Retirement {
-    /// What retiring `feature`'s subject takes, read off the port at `root`;
-    /// refused, naming the file, when the subject, its lines in `mod.rs` or a
-    /// handler gated on it is no longer what the generator wrote.
-    fn read(root: &Path, ws_root: &Path, feature: &Names) -> CliResult<Self> {
+    /// What retiring `feature`'s subject takes, read off its `port` at `root`;
+    /// refused, naming the file, when the subject, its lines in `mod.rs` or an
+    /// edge gating operations on it is no longer what the generator wrote.
+    fn read(root: &Path, ws_root: &Path, port: &Port, feature: &Names) -> CliResult<Self> {
         let name = feature.entity();
         let edited = |file: &Path| CliError::SubjectEdited {
             feature: feature.snake.clone(),
@@ -229,8 +230,9 @@ impl Retirement {
 
         let subject = root.join("subject.rs");
         let written = Renderer::new(feature).render(feature::SUBJECT);
-        if !as_generated(&subject, &written)? {
-            return Err(edited(&subject));
+        let held = port.child("subject").unwrap_or(&subject);
+        if held != subject || !as_generated(&subject, &written)? {
+            return Err(edited(held));
         }
         let lines = [
             "mod subject;".to_owned(),
@@ -246,9 +248,13 @@ impl Retirement {
 
         let mut regated = Vec::new();
         for transport in [Transport::Graphql, Transport::Mcp] {
-            let handler = root.join(transport.folder()).join(transport.handler_file());
-            if !handler.is_file() {
+            let Some(held) = port.child(transport.folder()) else {
                 continue;
+            };
+            let folder = root.join(transport.folder());
+            let handler = folder.join(transport.handler_file());
+            if held != folder.join("mod.rs") || !handler.is_file() {
+                return Err(edited(held));
             }
             let (template, _) = templates_for(transport, false);
             let on_subject = adapter_renderer(feature, transport, false, false).render(template);
@@ -271,7 +277,8 @@ impl Retirement {
         let retired = self.lines.clone();
         let declare = ensure_lines(port_lines);
         let index: Transform = Box::new(move |current: &str| {
-            let kept: Vec<&str> = current
+            let declared = declare(current)?.unwrap_or_else(|| current.to_owned());
+            let kept: Vec<&str> = declared
                 .lines()
                 .filter(|line| !retired.iter().any(|r| line.trim() == r))
                 .collect();
@@ -279,12 +286,12 @@ impl Retirement {
             if current.ends_with('\n') {
                 kept.push('\n');
             }
-            Some(declare(&kept).unwrap_or(kept))
+            Ok(Some(kept))
         });
         s.edit(mod_rs, index);
         for (handler, on_entity) in &self.regated {
             let on_entity = on_entity.clone();
-            s.edit(handler, Box::new(move |_| Some(on_entity.clone())));
+            s.edit(handler, Box::new(move |_| Ok(Some(on_entity.clone()))));
         }
     }
 }
@@ -298,18 +305,23 @@ fn as_generated(file: &Path, written: &str) -> CliResult<bool> {
     Ok(on_disk == written || rustfmt_source(written).is_some_and(|formatted| on_disk == formatted))
 }
 
-/// Which of the two legal layouts this feature is in, and whether its lone
-/// entity moves to make room for a second.
-fn placement(root: &Path, feature: &Names) -> CliResult<Placement> {
+/// Which layout the port's `mod.rs` declares, and whether its lone entity moves to make
+/// room for a second. An index no `mod` declares is written as the run's own, which the
+/// scaffold refuses by the file that stands.
+fn placement(port: &Port, root: &Path, feature: &Names) -> CliResult<Placement> {
     let lone = root.join("entity.rs");
-    if lone.is_file() {
+    // An `entities` no run can write into is refused by the line declaring it, which a
+    // promotion would turn into a second `mod entities;`.
+    let unwritable = port.declares("entities") && port.index("entities").is_none();
+    if !unwritable && port.index("entity") == Some(lone.as_path()) {
         return Ok(Placement::Promote {
             // The existing entity's new file name, read from its own `table_name`: the
             // feature's singular is wrong once someone renamed it.
             moved: existing_stem(&lone)?.unwrap_or_else(|| feature.table()),
+            re_exported: port.names_entity,
         });
     }
-    if root.join("entities").is_dir() {
+    if port.declares("entities") || standing(&root.join("entities/mod.rs")).is_some() {
         return Ok(Placement::Folder);
     }
     Ok(Placement::Lone)
@@ -322,19 +334,6 @@ fn existing_stem(entity_rs: &Path) -> CliResult<Option<String>> {
         return Ok(None);
     };
     Ok(table_name(&source))
-}
-
-/// Whether the port's `subject.rs`, written by `g graphql|mcp` over a port with
-/// no entity, declares `name`: a lone entity's glob re-export of its wire type
-/// would then lose to the subject's explicit one, with no error.
-fn subject_declares(root: &Path, name: &str) -> CliResult<bool> {
-    Ok(
-        super::port::parse(&root.join("subject.rs"))?.is_some_and(|file| {
-            file.items
-                .iter()
-                .any(|item| matches!(item, syn::Item::Struct(s) if s.ident == name))
-        }),
-    )
 }
 
 fn print_next_steps(
@@ -381,10 +380,14 @@ fn print_next_steps(
         );
         println!();
     }
-    if let Placement::Promote { moved } = placement {
+    if let Placement::Promote { moved, re_exported } = placement {
+        let named = if *re_exported {
+            format!(": `crate::{feature}::Entity` still names it")
+        } else {
+            String::new()
+        };
         println!(
-            "`{feature}`'s first entity moved to `entities/{moved}.rs`, its paths rewritten: \
-             `crate::{feature}::Entity` still names it."
+            "`{feature}`'s first entity moved to `entities/{moved}.rs`, its paths rewritten{named}."
         );
         println!();
     }
@@ -487,14 +490,5 @@ mod tests {
             Target::parse("posts/"),
             Err(CliError::InvalidFeatureName(_))
         ));
-    }
-
-    #[test]
-    fn a_module_declaration_is_recognised_in_any_visibility() {
-        assert!(declares_mod("mod entities;\n", "entities"));
-        assert!(declares_mod("pub mod entities;\n", "entities"));
-        assert!(declares_mod("pub(crate) mod entities;\n", "entities"));
-        assert!(!declares_mod("mod entity;\n", "entities"));
-        assert!(!declares_mod("pub use entities::post;\n", "entities"));
     }
 }

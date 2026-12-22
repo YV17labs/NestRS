@@ -11,17 +11,17 @@ const UNSERVED: &str = "host not served: the health probes are not mounted";
 
 #[injectable]
 #[derive(Default)]
-struct CacheProbe;
+struct CacheIndicator;
 
 #[indicators]
-impl CacheProbe {
+impl CacheIndicator {
     #[readiness]
     async fn cache(&self) -> anyhow::Result<()> {
         Ok(())
     }
 }
 
-#[module(providers = [CacheProbe])]
+#[module(providers = [CacheIndicator])]
 struct CacheProbeModule;
 
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn an_indicator_the_app_reaches_without_the_health_module_is_named_at_run(
 
     let unserved = logs.expect_one(target::APP, UNSERVED);
     assert_eq!(unserved.level, "warn");
-    assert_eq!(unserved.field("host").as_deref(), Some("CacheProbe"));
+    assert_eq!(unserved.field("host").as_deref(), Some("CacheIndicator"));
     assert_eq!(
         unserved.field("module").as_deref(),
         Some("CacheProbeModule")
@@ -59,7 +59,7 @@ async fn an_indicator_the_app_reaches_without_the_health_module_is_named_at_run(
             ..nest_rs_http::HttpConfig::default()
         }),
     ],
-    providers = [CacheProbe],
+    providers = [CacheIndicator],
 )]
 struct ServedCacheProbeModule;
 

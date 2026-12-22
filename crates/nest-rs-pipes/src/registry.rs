@@ -38,11 +38,11 @@ pub fn pipe<P: GlobalPipe + 'static>() -> PipeSpec {
 ///
 /// #[injectable]
 /// #[derive(Layer)]
-/// struct StripUnknownFields;
+/// struct StripUnknownFieldsPipe;
 ///
-/// impl GlobalPipe for StripUnknownFields {}
+/// impl GlobalPipe for StripUnknownFieldsPipe {}
 ///
-/// #[module(providers = [GlobalPipes<(StripUnknownFields,)>])]
+/// #[module(providers = [GlobalPipes<(StripUnknownFieldsPipe,)>])]
 /// struct AppModule;
 ///
 /// # #[nest_rs_core::main]
@@ -53,7 +53,7 @@ pub fn pipe<P: GlobalPipe + 'static>() -> PipeSpec {
 /// ```
 pub struct GlobalPipes<P: GlobalPipeList>(PhantomData<fn() -> P>);
 
-/// A tuple of global pipes — `(StripUnknownFields,)` to eight of them — folded
+/// A tuple of global pipes — `(StripUnknownFieldsPipe,)` to eight of them — folded
 /// in the order written. Sealed: only tuples are lists.
 pub trait GlobalPipeList: listed::Listed + 'static {
     /// Each pipe's spec, in order.

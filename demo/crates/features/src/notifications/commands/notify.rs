@@ -9,4 +9,4 @@ pub struct NotifyCommand {
 }
 
 #[queue(name = "notifications", job = NotifyCommand)]
-pub struct NotifyQueue;
+pub struct NotificationsQueue;

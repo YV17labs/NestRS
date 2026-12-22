@@ -19,10 +19,10 @@ use crate::response::Response;
 /// use nest_rs_http::HttpView;
 ///
 /// #[derive(Layer)]
-/// struct SignedBody;
+/// struct SignedBodyGuard;
 ///
 /// #[async_trait]
-/// impl Guard for SignedBody {
+/// impl Guard for SignedBodyGuard {
 ///     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
 ///         let request = HttpView::of(cx)?.request_mut();
 ///         let body = request
@@ -36,7 +36,7 @@ use crate::response::Response;
 ///     }
 /// }
 ///
-/// impl GuardFor<HttpView> for SignedBody {}
+/// impl GuardFor<HttpView> for SignedBodyGuard {}
 /// ```
 ///
 /// An interceptor reads the answer once the rest of the unit ran, or answers
@@ -47,10 +47,10 @@ use crate::response::Response;
 /// use nest_rs_http::{HeaderValue, HttpView, Response, StatusCode};
 ///
 /// #[derive(Layer)]
-/// struct Maintenance;
+/// struct MaintenanceInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Maintenance {
+/// impl Interceptor for MaintenanceInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         let http = HttpView::of(cx)?;
 ///         if http.request().header("x-maintenance").is_some() {

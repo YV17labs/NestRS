@@ -448,6 +448,7 @@ async fn every_write_the_api_admits_is_audited_once_and_nothing_else_is() {
     let audited = logs.find(features::audit::TARGET, "write audited");
     assert_eq!(audited.len(), 1, "the admitted create alone: {audited:#?}");
     assert_eq!(audited[0].field("host").as_deref(), Some("OrgsController"));
+    assert_eq!(audited[0].field("method").as_deref(), Some("create"));
     assert_eq!(audited[0].field("status").as_deref(), Some("201"));
 }
 ```

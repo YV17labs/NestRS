@@ -226,7 +226,7 @@ A resource opened [per instance](#instances) names the import for the one you
 asked:
 
 ```text frame="terminal"
-unmet dependency: `CacheService` (in module `CatalogModule`) depends on `RedisConnection<Cache>`, which no module this app imports provides. Import `nest_rs::redis::RedisModule<Cache>`, which opens the Redis connection every binding of the `cache` instance shares.
+unmet dependency: `CatalogService` (in module `CatalogModule`) depends on `RedisConnection<Cache>`, which no module this app imports provides. Import `nest_rs::redis::RedisModule<Cache>`, which opens the Redis connection every binding of the `cache` instance shares.
 ```
 
 A crate of your own writes that line for a type it owns with
@@ -340,14 +340,16 @@ pub struct Cache;
 The module takes the marker where it is imported, and the provider where it
 injects:
 
-```rust title="crates/features/src/catalog/module.rs"
+```rust title="crates/features/src/catalog/service.rs"
 #[injectable]
-pub struct CacheService {
+pub struct CatalogService {
     #[inject]
     cache: Arc<RedisConnection<Cache>>,
 }
+```
 
-#[module(imports = [RedisModule<Cache>], providers = [CacheService])]
+```rust title="crates/features/src/catalog/module.rs"
+#[module(imports = [RedisModule<Cache>], providers = [CatalogService])]
 pub struct CatalogModule;
 ```
 

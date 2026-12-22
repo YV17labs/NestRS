@@ -5,8 +5,8 @@ mod error;
 mod event;
 mod guard;
 mod module;
+mod publication_store;
 mod service;
-mod store;
 
 pub mod graphql;
 pub mod http;

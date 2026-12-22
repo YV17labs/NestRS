@@ -84,7 +84,7 @@ fn on_the_pool<'a>(
 
 /// A binding that refused the socket at `served_at` its pool: the socket closes
 /// unserved.
-fn refused(served_at: &ServedPath, why: &nest_rs_database::Unhonoured) {
+fn refused(served_at: &ServedPath, why: &nest_rs_database::UnhonouredError) {
     tracing::error!(
         target: crate::TARGET,
         host = ENDPOINT.host_name(),
@@ -1237,7 +1237,8 @@ mod tests {
         fn open(
             &self,
             spec: &nest_rs_database::UnitSpec,
-        ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+        ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError>
+        {
             Ok(Box::new(Opened(spec.policy)))
         }
 

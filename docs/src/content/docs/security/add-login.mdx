@@ -18,7 +18,7 @@ Three pieces, two of which you already have:
 |---|---|---|
 | `POST /login` — verify credentials, sign a JWT | **app code** — no generator emits it | the DTOs, the service method, and a thin handler |
 | `AuthnGuard` — bearer JWT → principal | alias over the shipped `JwtStrategy` | one `type` line |
-| `AuthzGuard` — principal → `Ability` | alias over the shipped `AbilityGuard` | one `type` line + your policy |
+| `AuthzGuard` — principal → `Ability` | alias over the shipped `nest_rs::authz::AuthzGuard` | one `type` line + your policy |
 
 <Steps>
 
@@ -30,7 +30,8 @@ Three pieces, two of which you already have:
    own guarded routes from the first minute. That route refuses to boot outside
    development and test, which is exactly why it is not the login: what counts as
    a credential, where users live and what the token carries are domain decisions.
-   Delete `crates/features/src/authn/http/` once the route below exists.
+   Once the route below exists, delete `crates/features/src/dev_token/`, its `mod`
+   line in `lib.rs` and the app's `DevTokenHttpModule` import.
 
    **What keeps it out of production is `<PREFIX>_ENV`, and absence counts as
    production.** The route arms only when the variable positively reads `development` or
@@ -124,21 +125,22 @@ Three pieces, two of which you already have:
    use super::Claims;
 
    pub type AuthnStrategy = JwtStrategy<Claims>;
+   ```
+
+   ```rust title="crates/features/src/authn/guard.rs (from the demo)"
+   use super::strategy::AuthnStrategy;
 
    pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
    ```
 
    ```rust title="crates/features/src/authz/guard.rs (from the demo)"
-   use nest_rs::authz::AbilityGuard;
-
    use crate::authz::AuthzAbility;
 
-   pub type AuthzGuard = AbilityGuard<AuthzAbility>;
+   pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;
    ```
 
-   `AbilityGuard` lives at `nest_rs::authz`, at the crate root — not under
-   `http` — because it answers every transport. [`nestrs g auth`](/cli/#adding-the-auth-adapter)
-   writes both files, their modules, and the `Claims` they name.
+   [`nestrs g auth`](/cli/#adding-the-auth-adapter) writes these files, their modules,
+   and the `Claims` they name.
 
    Then protecting a controller is one attribute — `AuthnGuard` turns the
    bearer token into a principal, `AuthzGuard` turns the principal into the
@@ -213,7 +215,7 @@ or short signing key answers are on
 - **The feature's HTTP module does not import `AuthzModule`.** The guard bound
   on the controller is then unreachable through the access graph, and the boot
   names it. The route is never served unprotected.
-- **`crates/features/src/authn/http/` shipped to production.**
+- **`crates/features/src/dev_token/` shipped to production.**
   `DevelopmentOnlyGuard` refuses the boot wherever `<PREFIX>_ENV` does not
   positively read `development` or `test` — `DevelopmentOnlyGuard guards a
   route only development and test serve, and <PREFIX>_ENV declares production`

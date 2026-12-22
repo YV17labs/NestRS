@@ -1247,7 +1247,7 @@ impl nest_rs_database::UnitOfWork for RecordingUnits {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         OPENED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

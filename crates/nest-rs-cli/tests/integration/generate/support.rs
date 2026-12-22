@@ -107,3 +107,36 @@ fn a_manifest_that_does_not_parse_fails_the_run_naming_where() {
         "a refused run writes nothing"
     );
 }
+
+/// A line added over a guess could land inside a declaration: a Rust source a
+/// generator edits and cannot parse fails the run by its file and line.
+#[test]
+fn a_source_that_does_not_parse_fails_the_run_naming_where() {
+    for (file, args) in [
+        ("crates/features/src/lib.rs", ["g", "feature", "orders"]),
+        ("apps/blog/src/module.rs", ["g", "schedule", "posts"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        write_fake_app(dir.path(), "blog");
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        let source = fs::read_to_string(dir.path().join(file)).unwrap();
+        let line = source.lines().count() + 1;
+        fs::write(dir.path().join(file), format!("{source}fn half(\n")).unwrap();
+        let before = files_under(dir.path());
+
+        let stderr = run_err(dir.path(), &args);
+
+        assert!(
+            stderr.contains("cannot edit the source `")
+                && stderr.contains(file)
+                && stderr.contains(&format!("line {line}")),
+            "the refusal names `{file}`, line {line}: {stderr}"
+        );
+        assert_eq!(
+            files_under(dir.path()),
+            before,
+            "a refused run writes nothing"
+        );
+    }
+}

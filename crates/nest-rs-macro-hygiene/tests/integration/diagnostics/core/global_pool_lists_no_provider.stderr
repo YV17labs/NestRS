@@ -11,8 +11,8 @@ help: the trait `Discoverable` is not implemented for `Audit`
    | ^^^^^^^^^^^^
    = note: add `#[injectable]` to the struct, or implement `Discoverable` when what it registers is more than a decorator can say
    = help: the following other types implement trait `Discoverable`:
-             AbilityGuard<F>
              AuthnGuard<S>
+             AuthzGuard<F>
              DevelopmentOnlyGuard
              EndpointGuards<V, G>
              GlobalExceptionFilters<L>

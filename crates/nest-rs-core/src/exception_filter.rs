@@ -35,10 +35,10 @@ use crate::unit_context::UnitContext;
 /// struct AlreadyPaid;
 ///
 /// #[derive(Layer)]
-/// struct PaymentFilter;
+/// struct PaymentExceptionFilter;
 ///
 /// #[async_trait]
-/// impl ExceptionFilter for PaymentFilter {
+/// impl ExceptionFilter for PaymentExceptionFilter {
 ///     type Exception = AlreadyPaid;
 ///
 ///     async fn catch(&self, _: &AlreadyPaid, _: &mut UnitContext<'_>) -> Caught {
@@ -150,10 +150,10 @@ fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionF
 ///
 /// #[injectable]
 /// #[derive(Layer)]
-/// struct Logged;
+/// struct LoggedExceptionFilter;
 ///
 /// #[async_trait]
-/// impl ExceptionFilter for Logged {
+/// impl ExceptionFilter for LoggedExceptionFilter {
 ///     type Exception = dyn Error + Send + Sync;
 ///
 ///     async fn catch(&self, _: &Self::Exception, _: &mut UnitContext<'_>) -> Caught {
@@ -161,7 +161,7 @@ fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionF
 ///     }
 /// }
 ///
-/// #[module(providers = [GlobalExceptionFilters<(Logged,)>])]
+/// #[module(providers = [GlobalExceptionFilters<(LoggedExceptionFilter,)>])]
 /// struct AppModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> anyhow::Result<()> {
@@ -172,7 +172,7 @@ fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionF
 /// ```
 pub struct GlobalExceptionFilters<F: GlobalExceptionFilterList>(PhantomData<fn() -> F>);
 
-/// A tuple of exception filters — `(Logged,)` to eight of them — tried in the
+/// A tuple of exception filters — `(LoggedExceptionFilter,)` to eight of them — tried in the
 /// order written. Sealed: only tuples are lists.
 pub trait GlobalExceptionFilterList: listed::Listed + 'static {
     /// Each filter's spec, in order.

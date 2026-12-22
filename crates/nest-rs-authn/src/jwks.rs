@@ -44,7 +44,7 @@ use crate::AuthnConfig;
 use crate::config::jwks_uri_setting;
 use crate::error::AuthError;
 use crate::jwk_set::{JwkSet, Selection};
-use crate::service::one_of;
+use crate::services::one_of;
 
 /// How long reaching the JWK Set endpoint — name lookup, TCP and the TLS
 /// handshake — may take before a fetch fails, naming the endpoint.

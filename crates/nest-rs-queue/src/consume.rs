@@ -1019,7 +1019,7 @@ async fn ran(
         |why| Err(Failure::from(JobError::unhonoured(why))),
         move || {
             Err(Failure::from(JobError::retry(
-                nest_rs_core::JobTimedOut::new(timeout),
+                nest_rs_core::JobTimeoutError::new(timeout),
             )))
         },
     )

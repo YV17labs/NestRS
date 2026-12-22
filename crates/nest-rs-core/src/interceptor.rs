@@ -42,10 +42,10 @@ use crate::unit_context::{UnitContext, take_pending};
 /// };
 ///
 /// #[derive(Layer)]
-/// struct Audit;
+/// struct AuditInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Audit {
+/// impl Interceptor for AuditInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         let outcome = next.run(cx).await;
 ///         nest_rs_core::tracing::info!(
@@ -59,10 +59,10 @@ use crate::unit_context::{UnitContext, take_pending};
 /// }
 ///
 /// #[derive(Layer)]
-/// struct Opaque;
+/// struct OpaqueExceptionFilter;
 ///
 /// #[async_trait]
-/// impl ExceptionFilter for Opaque {
+/// impl ExceptionFilter for OpaqueExceptionFilter {
 ///     type Exception = dyn Error + Send + Sync;
 ///
 ///     async fn catch(&self, _: &Self::Exception, _: &mut UnitContext<'_>) -> Caught {
@@ -94,8 +94,8 @@ use crate::unit_context::{UnitContext, take_pending};
 /// # });
 /// # fn layers() -> SiteLayers {
 /// #     SiteLayers {
-/// #         method_interceptors: vec![interceptor::<Audit>(), interceptor::<Arc<Audit>>(), interceptor::<Arc<Arc<Audit>>>()],
-/// #         method_exception_filters: vec![exception_filter::<Opaque>()],
+/// #         method_interceptors: vec![interceptor::<AuditInterceptor>(), interceptor::<Arc<AuditInterceptor>>(), interceptor::<Arc<Arc<AuditInterceptor>>>()],
+/// #         method_exception_filters: vec![exception_filter::<OpaqueExceptionFilter>()],
 /// #         ..SiteLayers::default()
 /// #     }
 /// # }
@@ -108,10 +108,10 @@ use crate::unit_context::{UnitContext, take_pending};
 /// # #[nest_rs_core::main]
 /// # async fn main() -> anyhow::Result<()> {
 /// # let container = nest_rs_core::Container::builder()
-/// #     .provide(Audit)
-/// #     .provide(Arc::new(Audit))
-/// #     .provide(Arc::new(Arc::new(Audit)))
-/// #     .provide(Opaque)
+/// #     .provide(AuditInterceptor)
+/// #     .provide(Arc::new(AuditInterceptor))
+/// #     .provide(Arc::new(Arc::new(AuditInterceptor)))
+/// #     .provide(OpaqueExceptionFilter)
 /// #     .build()?;
 /// # let chains = SITE.chains(&container)?;
 /// # let unit = tokio::spawn(async move {
@@ -164,10 +164,10 @@ impl<T: Interceptor + ?Sized> Interceptor for Arc<T> {
 /// use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait};
 ///
 /// #[derive(Layer)]
-/// struct Retry;
+/// struct RetryInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Retry {
+/// impl Interceptor for RetryInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         match next.run(cx).await {
 ///             Ok(settled) => Ok(settled),
@@ -308,16 +308,16 @@ fn layer_spec<I: Interceptor>() -> LayerSpec<dyn Interceptor> {
 ///
 /// #[injectable]
 /// #[derive(Layer)]
-/// struct Audit;
+/// struct AuditInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Audit {
+/// impl Interceptor for AuditInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         next.run(cx).await
 ///     }
 /// }
 ///
-/// #[module(providers = [GlobalInterceptors<(Audit,)>])]
+/// #[module(providers = [GlobalInterceptors<(AuditInterceptor,)>])]
 /// struct AppModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> anyhow::Result<()> {
@@ -328,7 +328,7 @@ fn layer_spec<I: Interceptor>() -> LayerSpec<dyn Interceptor> {
 /// ```
 pub struct GlobalInterceptors<I: GlobalInterceptorList>(PhantomData<fn() -> I>);
 
-/// A tuple of interceptors — `(Audit,)` to eight of them — run in the order
+/// A tuple of interceptors — `(AuditInterceptor,)` to eight of them — run in the order
 /// written. Sealed: only tuples are lists.
 pub trait GlobalInterceptorList: listed::Listed + 'static {
     /// Each interceptor's spec, in order.

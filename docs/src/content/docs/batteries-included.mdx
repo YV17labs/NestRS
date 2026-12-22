@@ -263,7 +263,7 @@ use features::posts::{PostsGraphqlModule, PostsHttpModule};
         PostsGraphqlModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
 )]
 pub struct ApiModule;
 ```

@@ -1,10 +1,10 @@
-//! [`InMemoryThrottler`] — the in-process fixed-window counter, plus the
+//! [`InMemoryThrottlerStore`] — the in-process fixed-window counter, plus the
 //! [`ThrottlerStore`] trait every backend implements.
 //!
 //! Each bucket expires against **its own** window, never the current caller's,
 //! so a short-window route cannot purge a long-window route's counter; a
 //! refusal's wait is what is left of that window too. Which bucket a full
-//! table drops is [`InMemoryThrottler`]'s to say.
+//! table drops is [`InMemoryThrottlerStore`]'s to say.
 //!
 //! **Scope is per-process**: N replicas give a client up to N× the configured
 //! limit; a shared store the app binds counts across them.
@@ -71,14 +71,14 @@ impl Decision {
 ///
 /// **A net under the store, never the store's budget**: past it the guard denies
 /// for the whole window, fail closed, and says so at `warn`. It sits above
-/// `RedisThrottler`'s per-command budget (`<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`,
+/// `RedisThrottlerStore`'s per-command budget (`<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS`,
 /// 10 s by default), so it never pre-empts a named cause, and below the HTTP
 /// request timeout (`<PREFIX>_HTTP__REQUEST_TIMEOUT_SECS`, 20 s), so a hung store
 /// reads the same on every edge.
 pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 
 /// Contract a rate-limit backend fulfils for [`crate::ThrottlerGuard`]. The
-/// in-process [`InMemoryThrottler`] is the default; a shared-store implementor
+/// in-process [`InMemoryThrottlerStore`] is the default; a shared-store implementor
 /// swaps in through its own module.
 ///
 /// **`hit` answers within [`HIT_TIMEOUT`], or is treated as unable to**: a
@@ -95,9 +95,9 @@ pub const HIT_TIMEOUT: Duration = Duration::from_secs(18);
 /// **A connection's bucket comes under a key each reconnect mints anew**, and
 /// its hits reach a store through [`hit`](Self::hit) like any other caller's. A
 /// store that cannot tell them apart holds every live bucket to its window's
-/// end, as `RedisThrottler` does: a bounded table refusing a new key once full
+/// end, as `RedisThrottlerStore` does: a bounded table refusing a new key once full
 /// lets one client refuse every other caller by reconnecting.
-/// [`InMemoryThrottler`] counts connections in a table of their own.
+/// [`InMemoryThrottlerStore`] counts connections in a table of their own.
 #[async_trait]
 pub trait ThrottlerStore: Send + Sync + 'static {
     /// Count one hit for `key` under `limit`. Answers whether the request is
@@ -121,7 +121,7 @@ pub trait ThrottlerStore: Send + Sync + 'static {
     }
 
     /// Count one hit of a caller that is a connection, as [`hit`](Self::hit)
-    /// does unless the store says otherwise, as [`InMemoryThrottler`] does by
+    /// does unless the store says otherwise, as [`InMemoryThrottlerStore`] does by
     /// counting connections in a table of their own.
     #[doc(hidden)]
     async fn __hit_for_connection(
@@ -206,7 +206,7 @@ enum Victim {
 ///   key for want of room. A reconnect opens a new bucket, so a dropped refusal
 ///   gives its caller nothing a reconnect does not; past about ten thousand live
 ///   connection buckets, the oldest that never refused start their count afresh.
-pub struct InMemoryThrottler {
+pub struct InMemoryThrottlerStore {
     /// Every bucket but a connection's.
     shards: Box<[Shard]>,
     /// The connections' buckets, apart, so they fill no shard another caller needs.
@@ -230,13 +230,13 @@ impl Default for Shard {
     }
 }
 
-impl Default for InMemoryThrottler {
+impl Default for InMemoryThrottlerStore {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl InMemoryThrottler {
+impl InMemoryThrottlerStore {
     /// An empty store.
     pub fn new() -> Self {
         let table = || (0..SHARDS).map(|_| Shard::default()).collect();
@@ -330,7 +330,7 @@ impl InMemoryThrottler {
 }
 
 #[async_trait]
-impl ThrottlerStore for InMemoryThrottler {
+impl ThrottlerStore for InMemoryThrottlerStore {
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
         Ok(Self::hit(self, key, limit))
     }
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn allows_up_to_the_limit_then_denies_within_the_window() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let limit = Throttle::new(2, Duration::from_secs(60));
 
         assert!(throttler.hit("k", limit).allowed);
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn count_saturates_without_panicking_and_denies_at_u32_max() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let limit = Throttle::new(u32::MAX, Duration::from_secs(60));
 
         // One shy of saturation, set directly: billions of real hits would dominate
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn a_short_window_hit_does_not_evict_a_long_window_bucket() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let long = Throttle::new(2, Duration::from_secs(60));
         let short = Throttle::new(100, Duration::from_millis(10));
 
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn eviction_skips_a_denying_bucket_and_removes_an_allowed_one() {
         // The OLDEST bucket is the denying one.
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
         // Capacity is per shard, so fill the shard the newcomer will land in.
         let shard = throttler.shard("newcomer");
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_full_table_of_denying_buckets_refuses_new_keys_fail_closed() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
         let shard = throttler.shard("newcomer");
         {
@@ -527,9 +527,9 @@ mod tests {
 
     #[test]
     fn a_full_shard_of_connections_keeps_a_refusal_while_a_bucket_that_never_refused_can_go() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
-        let shard = InMemoryThrottler::shard_in(&throttler.connections, "newcomer");
+        let shard = InMemoryThrottlerStore::shard_in(&throttler.connections, "newcomer");
         {
             let mut windows = shard.windows.lock();
             windows.insert(
@@ -585,9 +585,9 @@ mod tests {
 
     #[test]
     fn a_full_shard_of_connection_refusals_drops_its_oldest_and_refuses_no_connection() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
-        let shard = InMemoryThrottler::shard_in(&throttler.connections, "newcomer");
+        let shard = InMemoryThrottlerStore::shard_in(&throttler.connections, "newcomer");
         {
             let mut windows = shard.windows.lock();
             windows.insert(
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_connection_s_bucket_and_another_caller_s_under_one_key_are_two() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let once = Throttle::new(1, Duration::from_secs(60));
 
         assert!(throttler.hit("k", once).allowed);
@@ -643,7 +643,7 @@ mod tests {
 
         for shard in [
             throttler.shard("k"),
-            InMemoryThrottler::shard_in(&throttler.connections, "k"),
+            InMemoryThrottlerStore::shard_in(&throttler.connections, "k"),
         ] {
             let windows = shard.windows.lock();
             assert_eq!(windows.len(), 1);
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_new_key_meeting_a_full_shard_sweeps_the_elapsed_buckets_first() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
         let shard = throttler.shard("newcomer");
         // Off the sweep's turn: only a full shard may run it.
@@ -686,7 +686,7 @@ mod tests {
 
     #[test]
     fn a_hit_on_the_sweep_s_turn_drops_the_shard_s_elapsed_buckets() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let now = Instant::now();
         let shard = throttler.shard("newcomer");
         shard.hits.store(SWEEP_INTERVAL, Ordering::Relaxed);
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn a_refusal_tells_the_wait_of_the_bucket_s_own_window() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
 
         assert!(
             throttler
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn a_bucket_that_refused_survives_eviction_whatever_limit_opened_it() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let lenient = Throttle::new(100, Duration::from_secs(60));
         let strict = Throttle::new(1, Duration::from_secs(60));
 
@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn a_bucket_reopened_takes_the_handed_window_and_forgets_its_refusal() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let shard = throttler.shard("k");
         // Off the sweep's turn, which would drop the elapsed bucket before its hit reopens it.
         shard.hits.store(1, Ordering::Relaxed);
@@ -812,7 +812,7 @@ mod tests {
 
     #[test]
     fn resets_after_the_window_elapses() {
-        let throttler = InMemoryThrottler::new();
+        let throttler = InMemoryThrottlerStore::new();
         let limit = Throttle::new(1, Duration::from_millis(20));
 
         assert!(throttler.hit("k", limit).allowed);

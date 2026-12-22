@@ -221,7 +221,7 @@ pub use detached::DetachedWork;
 pub use endpoint::{BoxEndpoint, Endpoint, HttpEndpointMeta, declare_endpoint, endpoint_fn};
 pub use endpoint_guards::{CarriedView, EndpointGuards, GuardList};
 pub use error::{
-    BodyError, HttpError, NotATrustedProxy, ResponseError, Result, RouteTemplateError,
+    BodyError, HttpError, ResponseError, Result, RouteTemplateError, TrustedProxyError,
 };
 pub use fallback::HttpFallbackMeta;
 pub use form::Form;

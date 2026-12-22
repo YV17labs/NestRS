@@ -106,12 +106,12 @@ type Check<'fut> = Pin<Box<dyn Future<Output = Result<(), Denial>> + Send + 'fut
 /// use nest_rs_guards::{Denial, Guard};
 ///
 /// #[derive(Layer)]
-/// struct Maintenance {
+/// struct MaintenanceGuard {
 ///     closed: bool,
 /// }
 ///
 /// #[async_trait]
-/// impl Guard for Maintenance {
+/// impl Guard for MaintenanceGuard {
 ///     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
 ///         if self.closed {
 ///             return Err(Denial::forbidden("closed for maintenance"));
@@ -173,7 +173,7 @@ pub trait Guard: Layer {
 
     /// Whether this guard attaches the caller's ability, which a class gate
     /// reads: the boot refuses a gate no guard answering `true` reaches, in its
-    /// chain or at its request. `nest_rs::authz::AbilityGuard` does, and nothing
+    /// chain or at its request. `nest_rs::authz::AuthzGuard` does, and nothing
     /// else builds that ability, so an app lists that guard and answers nothing here.
     #[doc(hidden)]
     fn __attaches_ability(&self) -> bool {
@@ -182,7 +182,7 @@ pub trait Guard: Layer {
 
     /// Whether this guard's `check` attaches the caller's ability on a unit an in-band
     /// edge carries, declaring `posture`: by default what it answers for the request.
-    /// `nest_rs::authz::AbilityGuard` builds one on a `#[public]` unit alone, a gated
+    /// `nest_rs::authz::AuthzGuard` builds one on a `#[public]` unit alone, a gated
     /// unit reading the one its request attached.
     #[doc(hidden)]
     fn __attaches_ability_to(&self, _posture: Posture) -> bool {
@@ -207,10 +207,10 @@ pub trait Guard: Layer {
     /// # use nest_rs_core::{Layer, UnitContext, async_trait};
     /// # use nest_rs_guards::{Denial, Guard};
     /// #[derive(Layer)]
-    /// struct OfficeOnly;
+    /// struct OfficeOnlyGuard;
     ///
     /// #[async_trait]
-    /// impl Guard for OfficeOnly {
+    /// impl Guard for OfficeOnlyGuard {
     ///     # async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
     ///     #     Err(Denial::forbidden("outside the office network"))
     ///     # }

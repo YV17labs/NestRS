@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::error::{CliError, CliResult, FileAction};
@@ -9,12 +10,12 @@ pub(crate) struct LintOptions {
     pub path: Option<PathBuf>,
 }
 
-/// Read every `src/` file under the given root and report each one whose stem
-/// reaches nothing it declares.
+/// Read every `src/` file under the given root and report each name that does
+/// not lead to its file, and each file whose stem reaches nothing it declares.
 ///
 /// A caller that wants the findings as data calls [`crate::lint::scan`].
 pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
-    let scan = scan(&resolve_start(opts.path));
+    let scan = scan(&resolve_start(opts.path))?;
 
     println!("nestrs lint");
     println!();
@@ -43,7 +44,7 @@ pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
         let at = refused.span().start();
         println!(
             "  {}:{}:{}\n    does not parse: {refused}\n    \
-             a file the parser refuses is a file this rule could not judge",
+             a file the parser refuses is a file no rule could judge",
             path.display(),
             at.line,
             at.column + 1,
@@ -53,10 +54,12 @@ pub(crate) fn run(opts: LintOptions) -> CliResult<()> {
     let mut failed = Vec::new();
     let n = scan.findings.len();
     if n > 0 {
+        let files: BTreeSet<_> = scan.findings.iter().map(|f| &f.path).collect();
         failed.push(format!(
-            "{n} of {} files {} named for a slot rather than a subject",
+            "{n} {} the naming law in {} of the {} files checked",
+            if n == 1 { "name breaks" } else { "names break" },
+            files.len(),
             scan.checked,
-            if n == 1 { "is" } else { "are" },
         ));
     }
     let unparsable = scan.unparsable.len();

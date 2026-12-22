@@ -10,10 +10,10 @@ use nest_rs_schedule::{CronJobMeta, Replicas, RunFn, ScheduledMethod, Trigger, s
 
 #[injectable]
 #[derive(Default)]
-struct LedgerSweeps;
+struct LedgerSweepTasks;
 
 #[scheduled]
-impl LedgerSweeps {
+impl LedgerSweepTasks {
     #[every("90s", replicas = "one", key = "ledger::sweep", timeout = "20s")]
     async fn sweep(&self) -> anyhow::Result<()> {
         Ok(())
@@ -30,7 +30,7 @@ const NOTHING: RunFn = |_container| Box::pin(async { Ok(()) });
 fn declared(method: &str) -> &'static ScheduledMethod {
     nest_rs_core::inventory::iter::<ScheduledMethod>()
         .find(|entry| {
-            entry.host_type_id() == TypeId::of::<LedgerSweeps>() && entry.method() == method
+            entry.host_type_id() == TypeId::of::<LedgerSweepTasks>() && entry.method() == method
         })
         .expect("`#[scheduled]` submitted the method")
 }
@@ -67,7 +67,7 @@ fn a_job_built_by_hand_starts_where_a_trigger_without_keys_does() {
     let close = declared("close");
     let by_hand = CronJobMeta::new(
         module_path!(),
-        "LedgerSweeps",
+        "LedgerSweepTasks",
         "close",
         close.trigger(),
         NOTHING,
@@ -80,7 +80,7 @@ fn a_job_built_by_hand_starts_where_a_trigger_without_keys_does() {
     assert_eq!(by_hand.key(), close.key());
     assert_eq!(
         (by_hand.origin(), by_hand.host(), by_hand.method()),
-        (module_path!(), "LedgerSweeps", "close")
+        (module_path!(), "LedgerSweepTasks", "close")
     );
 }
 
@@ -88,7 +88,7 @@ fn a_job_built_by_hand_starts_where_a_trigger_without_keys_does() {
 fn each_key_a_job_built_by_hand_sets_reads_back() {
     let job = CronJobMeta::new(
         module_path!(),
-        "LedgerSweeps",
+        "LedgerSweepTasks",
         "sweep",
         Trigger::Interval(Duration::from_secs(90)),
         NOTHING,

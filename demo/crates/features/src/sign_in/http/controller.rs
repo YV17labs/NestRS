@@ -7,7 +7,7 @@ use nest_rs::pipes::{Lowercase, Piped};
 use nest_rs::social::SocialRedirect;
 use nest_rs::throttler::{Throttle, ThrottlerGuard};
 
-use super::guard::SocialGuard;
+use super::guard::SignInHttpGuard;
 use crate::sign_in::{
     AuthenticatedClient, AuthorizeDto, Caller, ClientPayload, LoginDto, SignInService,
 };
@@ -53,7 +53,7 @@ impl SignInController {
     }
 
     #[get("/social/{provider}/callback")]
-    #[use_guards(ThrottlerGuard, SocialGuard)]
+    #[use_guards(ThrottlerGuard, SignInHttpGuard)]
     #[meta(Throttle::per_minute(10))]
     #[api(
         summary = "Social login redirect URI — issues this app's token",

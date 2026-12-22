@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 
 use super::cargo::{auth_deps, ensure_features_deps, ensure_workspace_deps};
+use super::port::Port;
 use super::support::{Import, Wiring, finish, wire_into_app, wiring_lines};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult};
-use crate::naming::Transport;
+use crate::naming::{Names, Transport};
 use crate::scaffold::{Scaffold, ensure_lines};
 use crate::templates::auth;
 
@@ -61,6 +62,7 @@ pub(super) fn lib_decls() -> Vec<String> {
     [
         "pub mod authn;",
         "pub mod authz;",
+        "pub mod dev_token;",
         "pub use authn::{Claims, Role, Subject};",
     ]
     .map(str::to_owned)
@@ -78,14 +80,20 @@ pub(super) fn queue(
 ) -> CliResult<Secrets> {
     let src = ws.features_root();
 
-    const FILES: [(&str, &str); 10] = [
+    const FILES: [(&str, &str); 13] = [
         ("authn/claims.rs", auth::AUTHN_CLAIMS),
+        ("authn/guard.rs", auth::AUTHN_GUARD),
         ("authn/mod.rs", auth::AUTHN_MOD),
         ("authn/module.rs", auth::AUTHN_MODULE),
         ("authn/strategy.rs", auth::AUTHN_STRATEGY),
-        ("authn/http/mod.rs", auth::AUTHN_HTTP_MOD),
-        ("authn/http/controller.rs", auth::AUTHN_HTTP_CONTROLLER),
-        ("authn/http/module.rs", auth::AUTHN_HTTP_MODULE),
+        ("dev_token/mod.rs", auth::DEV_TOKEN_MOD),
+        ("dev_token/dto.rs", auth::DEV_TOKEN_DTO),
+        ("dev_token/http/mod.rs", auth::DEV_TOKEN_HTTP_MOD),
+        (
+            "dev_token/http/controller.rs",
+            auth::DEV_TOKEN_HTTP_CONTROLLER,
+        ),
+        ("dev_token/http/module.rs", auth::DEV_TOKEN_HTTP_MODULE),
         ("authz/ability.rs", auth::AUTHZ_ABILITY),
         ("authz/guard.rs", auth::AUTHZ_GUARD),
         ("authz/module.rs", auth::AUTHZ_MODULE),
@@ -94,9 +102,11 @@ pub(super) fn queue(
         s.create(src.join(path), body.to_string());
     }
 
-    let authz_mod =
-        ensure_lines(authz_decls)(auth::AUTHZ_MOD).unwrap_or_else(|| auth::AUTHZ_MOD.to_string());
-    s.create(src.join("authz/mod.rs"), authz_mod);
+    let index = src.join("authz/mod.rs");
+    let authz_mod = ensure_lines(authz_decls)(auth::AUTHZ_MOD)
+        .map_err(CliError::invalid_source(&index))?
+        .unwrap_or_else(|| auth::AUTHZ_MOD.to_string());
+    s.create(index, authz_mod);
 
     queue_secrets(s, &ws.root)
 }
@@ -205,7 +215,7 @@ fn queue_secrets(s: &mut Scaffold, root: &Path) -> CliResult<Secrets> {
         s.edit(
             path,
             Box::new(move |content: &str| {
-                (!content.contains(&marker)).then(|| format!("{content}{block}"))
+                Ok((!content.contains(&marker)).then(|| format!("{content}{block}")))
             }),
         );
     }
@@ -221,7 +231,7 @@ fn queue_secrets(s: &mut Scaffold, root: &Path) -> CliResult<Secrets> {
         if path.is_file() {
             s.edit_secret(
                 path,
-                Box::new(move |content: &str| Some(format!("{content}{block}"))),
+                Box::new(move |content: &str| Ok(Some(format!("{content}{block}")))),
             );
         } else {
             s.create(path, block.trim_start().to_owned());
@@ -283,15 +293,16 @@ pub(super) fn print_bootstrapped(secrets: &Secrets) {
     println!();
     println!("It includes `POST /auth/dev-token`, which mints a token with no credential so");
     println!("your guarded routes are callable at once. It refuses to boot outside");
-    println!("development and test: delete `crates/features/src/authn/http/`, and its");
-    println!("`AuthnHttpModule` import, when you write the real login route.");
+    println!("development and test: when you write the real login route, delete");
+    println!("`crates/features/src/dev_token/`, its `mod` line in `lib.rs` and the app's");
+    println!("`DevTokenHttpModule` import.");
 }
 
 /// The app import `g auth` wires: the development token route, the one edge it
 /// serves. The authn and authz ports reach the app through every adapter that
 /// binds their guards, which imports them where the access graph checks it.
 pub(super) fn app_import() -> Import {
-    Import::new("features::authn::AuthnHttpModule")
+    Import::new("features::dev_token::DevTokenHttpModule")
 }
 
 pub(super) fn exists(ws: &NestrsWorkspace) -> bool {
@@ -320,9 +331,10 @@ pub(super) struct AuthzAdapter {
 }
 
 impl AuthzAdapter {
-    /// Already on disk — a second `g <transport>` must not re-create it.
-    pub(super) fn exists(&self, ws: &NestrsWorkspace) -> bool {
-        ws.features_root().join("authz").join(self.dir).is_dir()
+    /// Whether `authz/mod.rs` names this adapter's module, from whatever file declares it.
+    pub(super) fn exists(&self, ws: &NestrsWorkspace) -> CliResult<bool> {
+        let policy = Port::read(&ws.features_root().join("authz"), &Names::parse("authz"))?;
+        Ok(policy.holder(&[], self.module).is_some())
     }
 
     /// The `authz/mod.rs` index lines this adapter adds, for a caller to fold into
@@ -356,7 +368,7 @@ pub(super) fn authz_for(transport: Transport) -> Option<&'static AuthzAdapter> {
     }
 }
 
-/// The base adapter, with no folder of its own: `AbilityGuard` answers every
+/// The base adapter, with no folder of its own: `AuthzGuard` answers every
 /// transport, so its guard and `AuthzModule` sit at the `authz/` root, written
 /// by `g auth` itself — and a gateway imports it too, since a WS upgrade is an
 /// HTTP `GET` whose ability crosses the connection into every message. `dir`
@@ -426,8 +438,9 @@ fn print_next_steps(secrets: &Secrets, wiring: &Wiring, edge: &Import) {
     }
     println!("     Every adapter binding the guards imports AuthnModule or AuthzModule itself.");
     println!("  3. `POST /auth/dev-token` mints a bearer token to call your guarded routes");
-    println!("     with. It refuses to boot outside development and test — delete");
-    println!("     `crates/features/src/authn/http/` when you write the real login.");
+    println!("     with. It refuses to boot outside development and test — when you write the");
+    println!("     real login, delete `crates/features/src/dev_token/`, its `mod` line in");
+    println!("     `lib.rs` and the app's `DevTokenHttpModule` import.");
     for (i, line) in secrets.lines().iter().enumerate() {
         let lead = if i == 0 { "  4. " } else { "     " };
         println!("{lead}{line}");

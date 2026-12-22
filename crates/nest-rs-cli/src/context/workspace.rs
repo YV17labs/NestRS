@@ -54,13 +54,47 @@ impl NestrsWorkspace {
             .canonicalize()
             .map_err(CliError::file(FileAction::Resolve, start))?;
         loop {
-            if let Some(ws) = read_workspace(&dir)? {
+            if let Some(ws) = Self::at(&dir)? {
                 return Ok(Some(ws));
             }
             if !dir.pop() {
                 return Ok(None);
             }
         }
+    }
+
+    /// The nestrs workspace whose root is `dir`, `None` when no manifest there names one.
+    pub(crate) fn at(dir: &Path) -> CliResult<Option<Self>> {
+        let Some(doc) = read_manifest(dir)? else {
+            return Ok(None);
+        };
+
+        let Some(workspace) = doc.get("workspace").and_then(Item::as_table) else {
+            return Ok(None);
+        };
+
+        let Some(members) = workspace.get("members").and_then(Item::as_array) else {
+            return Ok(None);
+        };
+
+        let member_strings: Vec<String> = members
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect();
+
+        let is_nestrs = NESTRS_WORKSPACE_MARKERS
+            .iter()
+            .all(|marker| member_strings.iter().any(|member| member == marker));
+
+        if !is_nestrs {
+            return Ok(None);
+        }
+
+        Ok(Some(Self {
+            root: dir.to_path_buf(),
+            metadata: read_metadata(workspace),
+            lints: workspace.contains_key("lints"),
+        }))
     }
 
     pub(crate) fn require(start: &Path) -> CliResult<Self> {
@@ -384,39 +418,6 @@ fn parse_toml(path: &Path, source: &str) -> CliResult<DocumentMut> {
             toml_refusal(source, &refused)
         ))
     })
-}
-
-fn read_workspace(dir: &Path) -> CliResult<Option<NestrsWorkspace>> {
-    let Some(doc) = read_manifest(dir)? else {
-        return Ok(None);
-    };
-
-    let Some(workspace) = doc.get("workspace").and_then(Item::as_table) else {
-        return Ok(None);
-    };
-
-    let Some(members) = workspace.get("members").and_then(Item::as_array) else {
-        return Ok(None);
-    };
-
-    let member_strings: Vec<String> = members
-        .iter()
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect();
-
-    let is_nestrs = NESTRS_WORKSPACE_MARKERS
-        .iter()
-        .all(|marker| member_strings.iter().any(|member| member == marker));
-
-    if !is_nestrs {
-        return Ok(None);
-    }
-
-    Ok(Some(NestrsWorkspace {
-        root: dir.to_path_buf(),
-        metadata: read_metadata(workspace),
-        lints: workspace.contains_key("lints"),
-    }))
 }
 
 /// Read `[workspace.metadata.nestrs]` off the `workspace` table.

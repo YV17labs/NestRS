@@ -19,9 +19,9 @@
 //!
 //! #[injectable]
 //! #[derive(Layer)]
-//! pub struct StripUnknownFields;
+//! pub struct StripUnknownFieldsPipe;
 //!
-//! impl GlobalPipe for StripUnknownFields {
+//! impl GlobalPipe for StripUnknownFieldsPipe {
 //!     fn transform(
 //!         &self,
 //!         _cx: &UnitContext<'_>,

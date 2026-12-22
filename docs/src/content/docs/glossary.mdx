@@ -96,15 +96,19 @@ Each term of these docs in one line, with a link to the page that holds it.
 
 - **[Transport](/fundamentals/request-lifecycle/)** — what serves the app: the HTTP
   server, the queue worker, the scheduler.
-- **[Self-mount](/ws/)** — an edge served by the HTTP transport, such as a gateway,
-  `/graphql` or MCP.
-- **[Controller (HTTP)](/http/#declaring-a-route)** — a struct under `#[controller]`,
+- **[Self-mount](/ws/)** — an edge served by the HTTP transport: WebSockets, `/graphql`
+  or MCP.
+- **[Controller](/http/#declaring-a-route)** — the HTTP host, a struct under `#[controller]`,
   whose `#[routes]` block holds its routes.
-- **[Resolver (GraphQL)](/graphql/#writing-operations)** — a struct under `#[resolver]`,
+- **[Resolver](/graphql/#writing-operations)** — the GraphQL host, a struct under `#[resolver]`,
   whose `#[operations]` block holds its queries and mutations.
-- **[Gateway (WS)](/ws/#handling-messages)** — a struct under `#[gateway]`, whose
-  `#[messages]` block handles a socket's events.
-- **[Processor (queue)](/queue/)** — a provider whose `#[process]` methods consume jobs.
+- **[Gateway](/ws/#handling-messages)** — the WebSocket host and nothing else, a struct
+  under `#[gateway]`, whose `#[messages]` block handles a socket's events.
+- **[Processor](/queue/)** — the queue host, whose `#[process]` methods consume jobs.
+- **[Tasks](/schedule/)** — the schedule host, whose methods fire on a clock.
+- **[Tool](/mcp/)** — the MCP host, whose `#[tool]` methods a model calls.
+- **[Listener](/events/)** — the event bus host, whose `#[on_event]` methods react to a
+  fact.
 - **[Scheduler](/schedule/)** — the transport that fires `#[every]`, `#[cron]` and
   `#[after]` methods.
 

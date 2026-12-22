@@ -114,13 +114,13 @@ async fn an_attempt_ends_by_the_requests_deadline_and_its_breaker_counts_it() {
 }
 
 #[injectable]
-struct SilentDependency {
+struct SilentDependencyIndicator {
     #[inject]
     upstream: Arc<ResiliencePolicy>,
 }
 
 #[indicators]
-impl SilentDependency {
+impl SilentDependencyIndicator {
     #[readiness]
     #[resilient(upstream)]
     async fn dependency_answers(&self) -> Result<(), ResilienceError<Silent>> {
@@ -142,7 +142,7 @@ const OPEN: Duration = Duration::from_secs(30);
             ..ResilienceConfig::default()
         }),
     ],
-    providers = [SilentDependency],
+    providers = [SilentDependencyIndicator],
 )]
 struct SilentHealthModule;
 

@@ -21,7 +21,7 @@ const PATH: &str = "/mcp/decorated";
 
 #[mcp(path = "/mcp/decorated")]
 #[derive(Clone)]
-struct DecoratedTools {
+struct DecoratedTool {
     #[inject]
     upstream: Arc<ResiliencePolicy>,
     #[inject]
@@ -29,7 +29,7 @@ struct DecoratedTools {
 }
 
 #[tools]
-impl DecoratedTools {
+impl DecoratedTool {
     /// Preview a link through the upstream, under its policy.
     #[tool]
     #[public]
@@ -61,7 +61,7 @@ impl DecoratedTools {
         McpModule::for_root(McpAccess::Public),
         ResilienceModule::for_root(opening_on_the_first_failure()),
     ],
-    providers = [DecoratedTools, Attempts],
+    providers = [DecoratedTool, Attempts],
 )]
 struct DecoratedMcpModule;
 
@@ -120,7 +120,7 @@ const RETRIED: &str = "/mcp/retried";
 
 #[mcp(path = "/mcp/retried")]
 #[derive(Clone)]
-struct RetriedTools {
+struct RetriedTool {
     #[inject]
     upstream: Arc<ResiliencePolicy>,
     #[inject]
@@ -128,7 +128,7 @@ struct RetriedTools {
 }
 
 #[tools]
-impl RetriedTools {
+impl RetriedTool {
     /// Track a parcel through the carrier, under its policy.
     #[tool]
     #[public]
@@ -181,7 +181,7 @@ impl RetriedTools {
         McpModule::for_root(McpAccess::Public),
         ResilienceModule::for_root(retrying_once()),
     ],
-    providers = [RetriedTools, Attempts],
+    providers = [RetriedTool, Attempts],
 )]
 struct RetriedMcpModule;
 
@@ -214,7 +214,7 @@ async fn a_tool_failing_once_answers_on_its_retry_within_its_one_call() {
 
     let attempts = app.container().get::<Attempts>().expect("provided");
     assert_eq!(attempts.made(), 2, "the failed attempt and its retry");
-    retried_once(&logs, "RetriedTools", "track");
+    retried_once(&logs, "RetriedTool", "track");
     let mut calls = logs.find(OPERATIONS, nest_rs_mcp::unit::OPERATION.name());
     calls.retain(|line| line.field("tool").as_deref() == Some("track"));
     assert_eq!(calls.len(), 1, "one call of the tool: {calls:#?}");

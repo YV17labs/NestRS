@@ -16,8 +16,8 @@ use nest_rs_database::{
 use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_http::{Response, StatusCode};
 use nest_rs_queue::{
-    Capabilities, Capability, Envelope, JobId, JobProducer, Jobs, OutboxConfig, OutboxRelay,
-    PushOptions, PushReceipt, QueueBackend, QueueError, QueueName, TARGET,
+    Capabilities, Capability, Envelope, JobId, JobProducer, Jobs, OutboxRelay, PushOptions,
+    PushReceipt, QueueBackend, QueueError, QueueName, QueueOutboxConfig, TARGET,
 };
 use nest_rs_seaorm::SeaOrmDatabaseModule;
 use nest_rs_seaorm::queue::OutboxMigration;
@@ -238,13 +238,13 @@ impl OutboxController {
 struct NoteAsked;
 
 #[injectable]
-struct NotingListeners {
+struct NotingListener {
     #[inject]
     jobs: Arc<Jobs>,
 }
 
 #[listeners]
-impl NotingListeners {
+impl NotingListener {
     #[on_event]
     async fn pushes_a_note(&self, _: NoteAsked) -> anyhow::Result<()> {
         self.jobs.push(NoteQueue, Note { n: 7 }).await?;
@@ -254,7 +254,7 @@ impl NotingListeners {
 
 #[module(
     imports = [SeaOrmDatabaseModule, EventsModule],
-    providers = [OutboxController, NotingListeners],
+    providers = [OutboxController, NotingListener],
 )]
 struct OutboxAppModule;
 
@@ -276,10 +276,10 @@ fn app_of(filing: &Arc<Filing>, pushing: Pushing) -> TestAppBuilder {
 async fn app_over(filing: &Arc<Filing>, pushing: Pushing) -> TestApp {
     app_of(filing, pushing)
         .ephemeral_database::<OutboxMigrator>()
-        .provide(OutboxConfig {
+        .provide(QueueOutboxConfig {
             sweep_interval: Duration::from_millis(100),
             stall_warning: Duration::from_secs(1),
-            ..OutboxConfig::default()
+            ..QueueOutboxConfig::default()
         })
         .build()
         .await
@@ -929,10 +929,10 @@ async fn a_backend_refusing_every_call_keeps_the_records_and_says_so_at_warn_the
 #[tokio::test]
 async fn two_relays_on_one_table_never_file_one_record_twice() {
     let filing = Arc::new(Filing::default());
-    let config = OutboxConfig {
+    let config = QueueOutboxConfig {
         sweep_interval: Duration::from_millis(100),
         batch_size: 10,
-        ..OutboxConfig::default()
+        ..QueueOutboxConfig::default()
     };
     let replica = || {
         app_of(

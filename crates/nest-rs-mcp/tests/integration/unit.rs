@@ -18,10 +18,10 @@ struct Unread;
 #[meta(Audit("host"))]
 #[meta(Cost(1))]
 #[derive(Clone, Default)]
-struct MeteredTools;
+struct MeteredTool;
 
 #[tools]
-impl MeteredTools {
+impl MeteredTool {
     #[tool(name = "quote_price", description = "Quote a price.")]
     #[public]
     #[meta(Cost(5))]
@@ -39,9 +39,9 @@ impl MeteredTools {
 
 #[test]
 fn a_tool_declares_its_unit_address_and_metadata() {
-    let handler = MeteredTools::__NESTRS_HANDLER_PRICE;
+    let handler = MeteredTool::__NESTRS_HANDLER_PRICE;
     assert_eq!(handler.unit(), nest_rs_mcp::unit::OPERATION);
-    assert_eq!(handler.host_name(), "MeteredTools");
+    assert_eq!(handler.host_name(), "MeteredTool");
     assert_eq!(handler.method(), "price");
     assert_eq!(handler.address(), "quote_price", "the name a client calls");
     assert_eq!(handler.posture(), Posture::Public);

@@ -13,7 +13,7 @@ redirect leg answers the `302` the browser follows, and the callback leg validat
 the `state`, exchanges the code for an access token and hands you the provider's
 user info. A controller exposes the two legs:
 
-```rust title="crates/features/src/authn/http/controller.rs"
+```rust title="crates/features/src/sign_in/http/controller.rs"
 use std::sync::Arc;
 
 use nest_rs::authn::JwtService;
@@ -23,7 +23,7 @@ use nest_rs::oauth::client::{AuthorizationRedirect, OAuthClient};
 use nest_rs::oauth::server::AccessTokenResponse;
 
 #[controller(path = "/")]
-pub struct OAuthController {
+pub struct SignInController {
     #[inject]
     client: Arc<OAuthClient>,
     #[inject]
@@ -33,19 +33,19 @@ pub struct OAuthController {
 }
 
 #[routes]
-impl OAuthController {
+impl SignInController {
     #[get("/authorize")]
     #[public]
     async fn authorize(&self) -> Result<AuthorizationRedirect> {
         Ok(self.client.authorize(&self.jwt, "github", None)?)
     }
 
-    // NOT `#[public]`: `OAuthGuard` authenticates *from* `code`/`state`, so it
+    // NOT `#[public]`: `SignInHttpGuard` authenticates *from* `code`/`state`, so it
     // must be allowed to reject. A forged callback is then the documented
     // `401`; marked public, the guard would absorb the denial and the handler
     // would fail on the missing principal instead.
     #[get("/callback")]
-    #[use_guards(OAuthGuard)]
+    #[use_guards(SignInHttpGuard)]
     async fn callback(&self, caller: Ambient<Caller>) -> Result<AccessTokenResponse> {
         Ok(self
             .issuer
@@ -57,7 +57,7 @@ impl OAuthController {
 The flow uses PKCE end to end and keeps the CSRF state in a signed cookie: no
 server-side session, no Redis lookup, no in-memory map. The client wraps the
 [`oauth2`](https://docs.rs/oauth2) crate, and profile mapping stays in your app's
-[strategy](/authn/writing-a-strategy/), `OAuthGuard` here, so the client itself
+[strategy](/authn/writing-a-strategy/), `SignInHttpGuard` here, so the client itself
 never sees your principal type.
 
 ## Install
@@ -89,7 +89,7 @@ pins the config in code:
 #[module(
     imports = [
         OAuthClientModule,
-        AuthnHttpModule,
+        SignInHttpModule,
     ],
 )]
 pub struct AuthModule;
@@ -97,7 +97,7 @@ pub struct AuthModule;
 
 Only `/authorize` is `#[public]`: it runs before any credential exists, and it binds
 no guard because there is nothing yet to authenticate. `/callback` is the opposite —
-`code` and `state` *are* the credential, and `OAuthGuard` (your app's
+`code` and `state` *are* the credential, and `SignInHttpGuard` (your app's
 `Strategy<Principal = Caller>`) is what verifies them. Marking it `#[public]` tells
 `AuthnGuard` to admit a rejected credential as anonymous, which turns a
 forged-callback `401` into a failure on the missing principal, invisible to any
@@ -138,7 +138,7 @@ cache-control: no-store
 `authorize` produces the answer a handler returns: the URL the browser follows and
 the signed transaction cookie that ties the round trip together:
 
-```rust title="crates/features/src/authn/http/controller.rs"
+```rust title="crates/features/src/sign_in/http/controller.rs"
 Ok(self.client.authorize(&self.jwt, "github", Some("https://api.example.com"))?)
 ```
 
@@ -200,7 +200,7 @@ CSRF state to the query's in constant time before it reads anything else there, 
 answers the provider's refusal or the matched `AuthorizationResponse`, the only value
 `exchange` trades for a `TokenSet`:
 
-```rust title="crates/features/src/authn/http/controller.rs"
+```rust title="crates/features/src/sign_in/http/controller.rs"
 let transaction_cookie = OAuthClient::transaction_from(
     req.headers()
         .get_all(header::COOKIE)
@@ -231,7 +231,7 @@ so it can read identity from the id_token rather than a userinfo call.
 `userinfo<T>` fetches the provider's profile endpoint with the access token as a
 bearer and deserializes the body into your app's provider-specific shape:
 
-```rust title="crates/features/src/authn/http/controller.rs"
+```rust title="crates/features/src/sign_in/http/controller.rs"
 #[derive(Debug, Deserialize)]
 struct GoogleUser {
     sub: String,

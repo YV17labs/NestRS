@@ -19,7 +19,7 @@ pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
         .await
         .map_err(ServiceError::from)?;
     // …
-    let receipt = self.jobs.push(NotifyQueue, notification).await?;
+    let receipt = self.jobs.push(NotificationsQueue, notification).await?;
 
     self.publications
         .create(publication::ActiveModel {
@@ -116,7 +116,7 @@ HTTP request
 unit of work          ──→ installs the pool (GET/HEAD/OPTIONS/TRACE)
                       ──→ installs a lazy transaction (POST/PUT/PATCH/DELETE)
   ↓
-guards (AuthnGuard, AbilityGuard, ...)
+guards (AuthnGuard, AuthzGuard, ...)
   ↓
 interceptors, handler
   ↓
@@ -235,7 +235,7 @@ opaque `INTERNAL` error: no answer reports a write that did not land.
 
 A request's timeout, a message's, an MCP operation's or a job's rolls its body
 back and answers at once: `503`, an `UNAVAILABLE` error with
-`reason: "timeout"`, or a retryable `JobTimedOut`. In a request holding a
+`reason: "timeout"`, or a retryable `JobTimeoutError`. In a request holding a
 mutation, an operation still running is cut in band as `UNAVAILABLE`, and one
 already committing is waited for.
 

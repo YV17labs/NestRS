@@ -1486,7 +1486,7 @@ impl nest_rs_database::UnitOfWork for RecordingUnitOfWork {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(RecordingUnit {
             unit: spec.unit.name(),
             settled: false,
@@ -1580,7 +1580,7 @@ impl nest_rs_database::UnitOfWork for HeldRollback {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(HeldRollbackUnit))
     }
 

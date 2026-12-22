@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use features::notifications::{Column, Entity, NotifyCommand, NotifyQueue};
+use features::notifications::{Column, Entity, NotificationsQueue, NotifyCommand};
 use features::testing::{RedisDatabase, connection};
 use nest_rs::core::module;
 use nest_rs::queue::{Jobs, PushReceipt, QueueWorker};
@@ -24,7 +24,7 @@ fn jobs(app: &HeadlessApp) -> Arc<Jobs> {
 async fn notify(app: &HeadlessApp, org_id: Uuid) -> PushReceipt {
     jobs(app)
         .push(
-            NotifyQueue,
+            NotificationsQueue,
             NotifyCommand {
                 org_id,
                 message: format!("for {org_id}"),

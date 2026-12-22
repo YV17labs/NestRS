@@ -4,14 +4,14 @@ use nest_rs::authz::Update;
 use nest_rs::http::{Json, Result, controller, crud};
 use nest_rs::seaorm::Authorized;
 
-use super::interceptor::PostAuditInterceptor;
+use super::interceptor::PostAuditHttpInterceptor;
 use crate::authn::AuthnGuard;
 use crate::authz::AuthzGuard;
 use crate::posts::{Entity as PostEntity, Post, PostAuthorGuard, PostError, PostsService};
 
 #[controller(path = "/posts")]
 #[use_guards(AuthnGuard, AuthzGuard)]
-#[use_interceptors(PostAuditInterceptor)]
+#[use_interceptors(PostAuditHttpInterceptor)]
 pub struct PostsController {
     #[inject]
     svc: Arc<PostsService>,

@@ -27,8 +27,9 @@ pub(crate) fn nestrs(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String 
         .expect("the nestrs binary runs");
     assert!(
         output.status.success(),
-        "`nestrs {}` failed:\n{}",
+        "`nestrs {}` failed:\n{}{}",
         args.join(" "),
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
     String::from_utf8_lossy_owned(output.stdout)

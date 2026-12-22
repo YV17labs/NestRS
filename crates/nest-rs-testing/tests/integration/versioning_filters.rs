@@ -155,10 +155,10 @@ impl ExceptionFilter for CountingFilter {
 
 #[controller(path = "/dup-global-ctrl")]
 #[use_exception_filters(CountingFilter)]
-struct DupGlobalCtrl;
+struct DupGlobalController;
 
 #[routes]
-impl DupGlobalCtrl {
+impl DupGlobalController {
     #[get("/boom")]
     #[public]
     async fn dup_global_ctrl_boom(&self) -> nest_rs_http::Result<&'static str> {
@@ -169,10 +169,10 @@ impl DupGlobalCtrl {
 }
 
 #[controller(path = "/dup-global-method")]
-struct DupGlobalMethod;
+struct DupGlobalMethodController;
 
 #[routes]
-impl DupGlobalMethod {
+impl DupGlobalMethodController {
     #[get("/boom")]
     #[public]
     #[use_exception_filters(CountingFilter)]
@@ -185,10 +185,10 @@ impl DupGlobalMethod {
 
 #[controller(path = "/dup-ctrl-method")]
 #[use_exception_filters(CountingFilter)]
-struct DupCtrlMethod;
+struct DupCtrlMethodController;
 
 #[routes]
-impl DupCtrlMethod {
+impl DupCtrlMethodController {
     #[get("/boom")]
     #[public]
     #[use_exception_filters(CountingFilter)]
@@ -201,9 +201,9 @@ impl DupCtrlMethod {
 
 #[module(providers = [
     CountingFilter,
-    DupGlobalCtrl,
-    DupGlobalMethod,
-    DupCtrlMethod,
+    DupGlobalController,
+    DupGlobalMethodController,
+    DupCtrlMethodController,
 ])]
 struct DedupFilterModule;
 

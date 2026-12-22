@@ -5,7 +5,7 @@
 //! fields, the migration's columns and the round trip's body alike.
 //!
 //! **Guards are not optional**: `Repo` filters every read by the ambient
-//! `Ability` only an `AbilityGuard` installs, so the generator emits the guarded
+//! `Ability` only an `AuthzGuard` installs, so the generator emits the guarded
 //! shape and bootstraps `g auth` when the workspace has none.
 
 use std::path::PathBuf;
@@ -215,7 +215,7 @@ impl RoundTrip {
             }
             MainBody::Replace(body) => {
                 let body = body.clone();
-                s.edit(&self.main, Box::new(move |_| Some(body.clone())));
+                s.edit(&self.main, Box::new(move |_| Ok(Some(body.clone()))));
             }
             MainBody::Gains { module, boot } => {
                 let lines = ensure_decl(module);
@@ -223,12 +223,12 @@ impl RoundTrip {
                 s.edit(
                     &self.main,
                     Box::new(move |current: &str| {
-                        let declared = lines(current).unwrap_or_else(|| current.to_owned());
+                        let declared = lines(current)?.unwrap_or_else(|| current.to_owned());
                         let out = match &boot {
                             Some(boot) => format!("{declared}{boot}"),
                             None => declared,
                         };
-                        (out != current).then_some(out)
+                        Ok((out != current).then_some(out))
                     }),
                 );
             }

@@ -61,10 +61,10 @@ impl GuardFor<nest_rs_http::HttpView> for CountingGuard {}
 
 #[controller(path = "/pool")]
 #[use_guards(CountingGuard)]
-struct ControllerGuarded;
+struct ControllerGuardedController;
 
 #[routes]
-impl ControllerGuarded {
+impl ControllerGuardedController {
     #[get("/c")]
     async fn c(&self) -> &'static str {
         "ok"
@@ -78,10 +78,10 @@ impl ControllerGuarded {
 }
 
 #[controller(path = "/pool-m")]
-struct MethodGuarded;
+struct MethodGuardedController;
 
 #[routes]
-impl MethodGuarded {
+impl MethodGuardedController {
     #[get("/m")]
     #[use_guards(CountingGuard)]
     async fn m(&self) -> &'static str {
@@ -96,7 +96,7 @@ impl MethodGuarded {
     }
 }
 
-#[module(providers = [CountingGuard, ControllerGuarded, MethodGuarded])]
+#[module(providers = [CountingGuard, ControllerGuardedController, MethodGuardedController])]
 struct PoolModule;
 
 /// controller, method, and controller+method — no global seeding.

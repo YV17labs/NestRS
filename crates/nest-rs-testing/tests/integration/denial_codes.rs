@@ -194,10 +194,10 @@ impl RefusedResolver {
 
 #[mcp]
 #[derive(Clone, Default)]
-struct RefusedTools;
+struct RefusedTool;
 
 #[tools]
-impl RefusedTools {
+impl RefusedTool {
     /// Refused unauthenticated.
     #[tool]
     #[public]
@@ -298,7 +298,7 @@ impl RefusedGateway {
 
 #[module(
     imports = [GraphqlModule, WsModule],
-    providers = [Refusing, RefusedController, RefusedResolver, RefusedTools, RefusedGateway],
+    providers = [Refusing, RefusedController, RefusedResolver, RefusedTool, RefusedGateway],
 )]
 struct EveryEdgeModule;
 

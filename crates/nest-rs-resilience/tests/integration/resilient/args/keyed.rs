@@ -1067,12 +1067,12 @@ mod tools {
 
     #[mcp(path = "/mcp/keyed")]
     #[derive(Clone)]
-    struct KeyedTools {
+    struct KeyedTool {
         #[inject]
         upstream: Arc<ResiliencePolicy>,
     }
 
-    impl KeyedTools {
+    impl KeyedTool {
         async fn cached(
             &self,
             _error: ResilienceError<UpstreamDown>,
@@ -1090,7 +1090,7 @@ mod tools {
     }
 
     #[tools]
-    impl KeyedTools {
+    impl KeyedTool {
         /// Preview a link through the upstream, or from the cache.
         #[tool]
         #[public]
@@ -1117,7 +1117,7 @@ mod tools {
             McpModule::for_root(McpAccess::Public),
             ResilienceModule::for_root(counting()),
         ],
-        providers = [KeyedTools],
+        providers = [KeyedTool],
     )]
     struct KeyedMcpModule;
 

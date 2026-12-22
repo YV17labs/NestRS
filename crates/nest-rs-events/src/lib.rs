@@ -70,12 +70,12 @@ pub mod __private {
 /// #     fn balance(&self, user_id: u64) -> i64 { self.balances.lock().get(&user_id).copied().unwrap_or_default() }
 /// # }
 /// #[injectable]
-/// pub struct PointsHandlers {
+/// pub struct PointsListener {
 ///     #[inject] svc: std::sync::Arc<Ledger>,
 /// }
 ///
 /// #[listeners]
-/// impl PointsHandlers {
+/// impl PointsListener {
 ///     #[on_event]
 ///     async fn on_awarded(&self, e: PointsAwarded) {
 ///         self.svc.credit(e.user_id, e.amount).await;
@@ -88,7 +88,7 @@ pub mod __private {
 ///         Ok(())
 ///     }
 /// }
-/// # #[module(imports = [EventsModule], providers = [Ledger, PointsHandlers])]
+/// # #[module(imports = [EventsModule], providers = [Ledger, PointsListener])]
 /// # struct AppModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> anyhow::Result<()> {
@@ -101,7 +101,7 @@ pub mod __private {
 /// assert_eq!(ledger.balance(1), 7);
 ///
 /// let wired: Vec<_> = nest_rs_core::inventory::iter::<ListenerMethod>().map(|l| l.name()).collect();
-/// assert!(wired.contains(&"PointsHandlers::on_awarded"));
+/// assert!(wired.contains(&"PointsListener::on_awarded"));
 /// # Ok(())
 /// # }
 /// ```

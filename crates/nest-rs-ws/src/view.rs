@@ -23,10 +23,10 @@ use crate::envelope::{Rendered, WsReply};
 /// use nest_rs_ws::{WsReply, WsView};
 ///
 /// #[derive(Layer)]
-/// struct Maintenance;
+/// struct MaintenanceInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Maintenance {
+/// impl Interceptor for MaintenanceInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         if let Some(message) = cx.switch_to_mut::<WsView>() {
 ///             return Ok(message.respond(WsReply::error("down for maintenance")));

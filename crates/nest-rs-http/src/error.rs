@@ -1394,7 +1394,7 @@ pub(crate) enum NotAnOrigin {
 /// deployment's data and is never said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum NotATrustedProxy {
+pub enum TrustedProxyError {
     /// Neither an IP address nor one and a prefix length.
     Grammar,
     /// A prefix length past the bits its address holds.
@@ -1406,7 +1406,7 @@ pub enum NotATrustedProxy {
     BitsPastPrefix,
 }
 
-impl NotATrustedProxy {
+impl TrustedProxyError {
     /// What the value is, to read after the words naming it: `entry 2 of the
     /// list`, at a boot's refusal.
     pub(crate) const fn predicate(self) -> &'static str {
@@ -1445,13 +1445,13 @@ impl NotATrustedProxy {
     }
 }
 
-/// The site every [`NotATrustedProxy::literal_refusal`] opens with.
+/// The site every [`TrustedProxyError::literal_refusal`] opens with.
 const LITERAL_SITE: &str = "`trusted_proxy!`: ";
 
-/// The words every [`NotATrustedProxy::sentence`] opens with.
+/// The words every [`TrustedProxyError::sentence`] opens with.
 const REFUSED_ENTRY: &str = "this trusted proxy entry ";
 
-impl fmt::Display for NotATrustedProxy {
+impl fmt::Display for TrustedProxyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.sentence())
     }

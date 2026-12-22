@@ -17,22 +17,22 @@ pub const JOB_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// this, however long its commit takes.
 ///
 /// It can grow in a minor release: read its field, and build one through
-/// [`JobTimedOut::new`].
+/// [`JobTimeoutError::new`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct JobTimedOut {
+pub struct JobTimeoutError {
     /// The timeout the attempt's body ran past.
     pub timeout: Duration,
 }
 
-impl JobTimedOut {
+impl JobTimeoutError {
     /// The attempt's body ran past `timeout`.
     pub const fn new(timeout: Duration) -> Self {
         Self { timeout }
     }
 }
 
-impl std::fmt::Display for JobTimedOut {
+impl std::fmt::Display for JobTimeoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -43,4 +43,4 @@ impl std::fmt::Display for JobTimedOut {
     }
 }
 
-impl std::error::Error for JobTimedOut {}
+impl std::error::Error for JobTimeoutError {}

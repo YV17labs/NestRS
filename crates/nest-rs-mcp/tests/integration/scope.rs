@@ -42,10 +42,10 @@ const BASKET: &str = "/mcp/basket";
 
 #[mcp(path = "/mcp/basket")]
 #[derive(Clone, Default)]
-struct BasketTools;
+struct BasketTool;
 
 #[tools]
-impl BasketTools {
+impl BasketTool {
     /// Say which basket the operation reads, twice.
     #[tool]
     #[public]
@@ -58,7 +58,7 @@ impl BasketTools {
     }
 }
 
-#[module(imports = [crate::open_mcp(), BasketModule], providers = [BasketTools])]
+#[module(imports = [crate::open_mcp(), BasketModule], providers = [BasketTool])]
 struct BasketToolsModule;
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn a_scoped_parameter_resolves_the_operations_request_scoped_provider() {
 }
 
 /// The tools' module reaches the basket's only through a sibling.
-#[module(providers = [BasketTools])]
+#[module(providers = [BasketTool])]
 struct StrayBasketToolsModule;
 
 #[module(imports = [crate::open_mcp(), BasketModule, StrayBasketToolsModule])]
@@ -112,7 +112,7 @@ async fn a_scoped_parameter_whose_module_is_not_imported_fails_the_boot() {
     let access = refused
         .downcast::<AccessGraphError>()
         .unwrap_or_else(|refused| panic!("not the access refusal: {refused:#}"));
-    assert_eq!(access.consumer, "BasketTools");
+    assert_eq!(access.consumer, "BasketTool");
     assert_eq!(access.owner, "BasketModule");
 }
 
@@ -123,10 +123,10 @@ struct Coupon;
 
 #[mcp(path = "/mcp/coupon")]
 #[derive(Clone, Default)]
-struct CouponTools;
+struct CouponTool;
 
 #[tools]
-impl CouponTools {
+impl CouponTool {
     /// Redeem the coupon.
     #[tool]
     #[public]
@@ -135,7 +135,7 @@ impl CouponTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [CouponTools])]
+#[module(imports = [crate::open_mcp()], providers = [CouponTool])]
 struct CouponToolsModule;
 
 #[tokio::test]
@@ -146,7 +146,7 @@ async fn a_scoped_parameter_no_module_offers_fails_the_boot_naming_it() {
             .downcast::<MissingDependencyError>()
             .unwrap_or_else(|refused| panic!("not the unmet dependency: {refused:#}")),
     };
-    assert_eq!(missing.consumer, "CouponTools");
+    assert_eq!(missing.consumer, "CouponTool");
     assert_eq!(
         missing.dependency, "Coupon",
         "a refusal names a type by its short name, never its path"
@@ -161,7 +161,7 @@ async fn a_scoped_parameter_that_resolves_nothing_answers_opaquely_and_names_it_
     let container = nest_rs_core::Container::builder()
         .build()
         .expect("the container builds");
-    let inner = endpoint(McpMount::public(), || CouponTools);
+    let inner = endpoint(McpMount::public(), || CouponTool);
     let scoped = endpoint_fn(move |req| {
         let inner = inner.clone();
         let scope = Arc::new(nest_rs_core::RequestScope::new(container.clone()));

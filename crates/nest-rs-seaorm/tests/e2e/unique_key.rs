@@ -68,7 +68,7 @@ impl nest_rs_authz::AbilityFactory for EveryHandle {
 #[nest_rs_http::controller(path = "/handles")]
 #[use_guards(
     crate::always_authenticated::AlwaysAuthenticated,
-    nest_rs_authz::AbilityGuard<EveryHandle>
+    nest_rs_authz::AuthzGuard<EveryHandle>
 )]
 struct HandlesController {
     #[inject]
@@ -83,7 +83,7 @@ impl HandlesController {}
     providers = [
         HandlesService,
         EveryHandle,
-        nest_rs_authz::AbilityGuard<EveryHandle>,
+        nest_rs_authz::AuthzGuard<EveryHandle>,
         crate::always_authenticated::AlwaysAuthenticated,
         HandlesController,
     ],

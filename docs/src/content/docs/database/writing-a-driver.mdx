@@ -14,7 +14,7 @@ the reference driver, or the port itself; yours starts here:
 
 ```rust title="crates/nestrs-<storage>/src/database/unit.rs"
 impl UnitOfWork for StorageUnitOfWork {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> { todo!() }
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> { todo!() }
     fn settle_net(&self) -> Duration { todo!() }
 }
 
@@ -113,7 +113,7 @@ Your binding opens it, and refuses a policy it does not know:
 
 ```rust title="from nest-rs-seaorm's unit of work, abridged"
 impl UnitOfWork for SeaOrmUnitOfWork {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         // …
         match spec.policy {
             TransactionPolicy::Pool => Ok(Box::new(OnPool {
@@ -124,7 +124,7 @@ impl UnitOfWork for SeaOrmUnitOfWork {
                 // …
             })),
             // A policy this driver does not know is refused before the body runs.
-            _ => Err(Unhonoured::deterministic(UNSUPPORTED_POLICY)),
+            _ => Err(UnhonouredError::deterministic(UNSUPPORTED_POLICY)),
         }
     }
 
@@ -159,15 +159,15 @@ What your binding owes:
 
 - **Settle on the outcome you are handed.** `Settlement::Unhonoured` turns a
   success you could not keep into the edge's failure; a failure stands unless
-  you answer it `Unhonoured::IN_DOUBT`.
+  you answer it `UnhonouredError::IN_DOUBT`.
 - **Answer within `settle_net`.** Past it with no answer to a commit, answer
-  `Unhonoured::IN_DOUBT`: the commit may have landed, so the unit is never
+  `UnhonouredError::IN_DOUBT`: the commit may have landed, so the unit is never
   retried.
 - **Wait for the held work until the unit's deadline**, then answer and let it
   run on: a slow listener never fails a committed unit.
 - **Fail closed on an escaped handle.** `settle` is called once the body and its
   executor are dropped, so a handle still alive was carried off by a spawned
-  task: answer `Unhonoured` on a success.
+  task: answer `Settlement::Unhonoured` on a success.
 - **Honour `TransactionPolicy::Pool`**, whose unit may be dropped unsettled: a
   streaming body or a DataLoader batch runs on one.
 
@@ -219,7 +219,7 @@ A block owes, worst first when it is missing:
    answer leaves it as it was.
 4. Nothing is sent before the block's first statement.
 5. A block on a pool unit commits on your settle task, and the unit answers
-   `Unhonoured::IN_DOUBT` when its body was cut before that commit answered.
+   `UnhonouredError::IN_DOUBT` when its body was cut before that commit answered.
 
 `crates/nest-rs-seaorm/src/savepoint.rs` and `turn.rs` are the reference shape.
 
@@ -243,7 +243,7 @@ pub trait HeldTransaction: Any + Send + Sync {
 
 `None` says the handle keeps none: its jobs are filed at once, and a rollback
 leaves them behind. To keep one, bind a `nest_rs::database::OutboxStore` over a
-table of your own and import `nest_rs::queue::OutboxModule`, whose relay drains
+table of your own and import `nest_rs::queue::QueueOutboxModule`, whose relay drains
 it; answer the outbox once the store is armed.
 
 | Call | What it owes |
@@ -350,10 +350,10 @@ the whole job body, side effects included.
 
 | What failed | Answer |
 |---|---|
-| a serialization conflict, a deadlock | `Unhonoured::retryable` |
-| a connection lost inside an open transaction, where nothing is durable yet | `Unhonoured::retryable` |
-| a constraint violation | `Unhonoured::deterministic` |
-| a connection lost at the commit, which may have landed | `Unhonoured::deterministic` |
+| a serialization conflict, a deadlock | `UnhonouredError::retryable` |
+| a connection lost inside an open transaction, where nothing is durable yet | `UnhonouredError::retryable` |
+| a constraint violation | `UnhonouredError::deterministic` |
+| a connection lost at the commit, which may have landed | `UnhonouredError::deterministic` |
 
 SeaORM splits the two lost connections as `retry::is_transient_failure` against
 `retry::is_retryable_conflict`.
@@ -533,7 +533,7 @@ a database per test, never in the one a deployment's URL names:
 | Two database drivers imported side by side | the boot fails naming both, its message ending in `BACKEND_REMEDY` |
 | A handle or a held type leaving out a method | your crate does not compile |
 | Two sayers claiming one error type | the boot fails with `ContestedSafeLinkError`, naming the type and both functions |
-| A `TransactionPolicy` your `open` does not know | the unit is refused with `Unhonoured` before its body runs |
+| A `TransactionPolicy` your `open` does not know | the unit is refused with `UnhonouredError` before its body runs |
 | A `settle` silent past your `settle_net` | the edge answers a commit in doubt, never retried |
 | A mode that encrypts without verifying | the boot refuses the URL, naming the mode and the one to write |
 

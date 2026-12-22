@@ -5,7 +5,7 @@
 //! [`ThrottlerGuard`] per route with
 //! `#[use_guards(ThrottlerGuard)]`, optionally override per route with
 //! `#[meta(Throttle::...)]`. Over-limit requests get `429 Too Many Requests`.
-//! Backed by an in-memory fixed-window counter ([`InMemoryThrottler`]).
+//! Backed by an in-memory fixed-window counter ([`InMemoryThrottlerStore`]).
 
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
@@ -25,5 +25,5 @@ pub use config::ThrottlerConfig;
 pub use error::ThrottlerStoreError;
 pub use guard::ThrottlerGuard;
 pub use module::{ThrottlerModule, ThrottlerSetup};
-pub use store::{BACKEND_REMEDY, Decision, HIT_TIMEOUT, InMemoryThrottler, ThrottlerStore};
+pub use store::{BACKEND_REMEDY, Decision, HIT_TIMEOUT, InMemoryThrottlerStore, ThrottlerStore};
 pub use throttle::{DEFAULT_THROTTLE, Throttle};

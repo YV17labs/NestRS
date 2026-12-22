@@ -1,7 +1,7 @@
 //! [`RedisThrottlerModule`] — the Redis binding of the throttler port. A bare
 //! import at the root of an app reaching `ThrottlerModule` (the policy and the
 //! guard), which imports the [`RedisModule`] opening its connection: it declares
-//! [`RedisThrottler`] as the `dyn ThrottlerStore`, which supersedes the port's
+//! [`RedisThrottlerStore`] as the `dyn ThrottlerStore`, which supersedes the port's
 //! in-process default wherever the two fall in the app's imports. Enabled by the
 //! `throttler` feature.
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use nest_rs_core::{Collecting, ContainerBuilder, Instance, Module, Registering, Unnamed};
 use nest_rs_throttler::ThrottlerStore;
 
-use crate::throttler::RedisThrottler;
+use crate::throttler::RedisThrottlerStore;
 use crate::{RedisConnection, RedisModule};
 
 /// Cross-process rate-limit store. Import it at the root to share the counters
@@ -34,7 +34,7 @@ impl<I: Instance> Module for RedisThrottlerModule<I> {
                 nest_rs_throttler::BACKEND_REMEDY,
                 |container| async move {
                     let conn = RedisConnection::<I>::of(&container, "RedisThrottlerModule")?;
-                    Ok(Arc::new(RedisThrottler::new(conn)) as Arc<dyn ThrottlerStore>)
+                    Ok(Arc::new(RedisThrottlerStore::new(conn)) as Arc<dyn ThrottlerStore>)
                 },
             )
             .import::<RedisModule<I>>()

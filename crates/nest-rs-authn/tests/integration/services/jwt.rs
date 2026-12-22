@@ -1,4 +1,4 @@
-//! Covers `src/service.rs` — `JwtService` sign/verify and decode error mapping.
+//! Covers `src/services/jwt.rs` — `JwtService` sign/verify and decode error mapping.
 
 use std::time::Duration;
 

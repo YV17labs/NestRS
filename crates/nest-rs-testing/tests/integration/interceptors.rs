@@ -174,10 +174,10 @@ impl Interceptor for CounterInterceptor {
 
 #[controller(path = "/dup-global-ctrl")]
 #[use_interceptors(CounterInterceptor)]
-struct DupGlobalCtrl;
+struct DupGlobalController;
 
 #[routes]
-impl DupGlobalCtrl {
+impl DupGlobalController {
     #[get("/echo")]
     #[public]
     async fn echo_dup_global_ctrl(&self) -> &'static str {
@@ -186,10 +186,10 @@ impl DupGlobalCtrl {
 }
 
 #[controller(path = "/dup-global-method")]
-struct DupGlobalMethod;
+struct DupGlobalMethodController;
 
 #[routes]
-impl DupGlobalMethod {
+impl DupGlobalMethodController {
     #[get("/echo")]
     #[public]
     #[use_interceptors(CounterInterceptor)]
@@ -200,10 +200,10 @@ impl DupGlobalMethod {
 
 #[controller(path = "/dup-ctrl-method")]
 #[use_interceptors(CounterInterceptor)]
-struct DupCtrlMethod;
+struct DupCtrlMethodController;
 
 #[routes]
-impl DupCtrlMethod {
+impl DupCtrlMethodController {
     #[get("/echo")]
     #[public]
     #[use_interceptors(CounterInterceptor)]
@@ -214,9 +214,9 @@ impl DupCtrlMethod {
 
 #[module(providers = [
     CounterInterceptor,
-    DupGlobalCtrl,
-    DupGlobalMethod,
-    DupCtrlMethod,
+    DupGlobalController,
+    DupGlobalMethodController,
+    DupCtrlMethodController,
 ])]
 struct DedupModule;
 

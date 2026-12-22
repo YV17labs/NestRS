@@ -9,15 +9,15 @@ Every layer is handed one `UnitContext`, whatever the unit it runs around. It sa
 which unit this is, which handler it reaches, what that handler declared and what the
 unit carries:
 
-```rust title="crates/features/src/posts/interceptor.rs"
+```rust title="crates/features/src/timing/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
 
 #[injectable]
 #[derive(Layer)]
-pub struct Timed;
+pub struct TimingInterceptor;
 
 #[async_trait]
-impl Interceptor for Timed {
+impl Interceptor for TimingInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let started = std::time::Instant::now();
         let outcome = next.run(cx).await;
@@ -67,7 +67,7 @@ A client's address is personal data: no line the framework writes holds it.
 `switch_to::<V>()` answers `None` on any other edge, so one layer serves the edges it
 knows and lets the others pass:
 
-```rust title="crates/features/src/posts/interceptor.rs"
+```rust title="crates/features/src/timing/interceptor.rs"
 use nest_rs::graphql::GraphqlView;
 use nest_rs::ws::WsView;
 
@@ -99,7 +99,7 @@ should never see another edge says so once, [with
 [`#[meta(EXPR)]`](/guards/#declaring-a-routes-policy) declares a typed value on a host
 or a method, and a layer reads it through the reflector:
 
-```rust title="crates/features/src/posts/guard.rs"
+```rust title="crates/features/src/roles/guard.rs"
 #[async_trait]
 impl Guard for RolesGuard {
     fn phase(&self) -> GuardPhase {

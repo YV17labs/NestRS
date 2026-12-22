@@ -93,6 +93,8 @@ fn generate_resource_emits_the_guarded_form_and_bootstraps_auth() {
 
     let src = dir.path().join("crates/features/src");
     assert!(src.join("authn/strategy.rs").is_file());
+    assert!(src.join("authn/guard.rs").is_file());
+    assert!(src.join("dev_token/http/controller.rs").is_file());
     assert!(src.join("authz/ability.rs").is_file());
     assert!(src.join("authz/guard.rs").is_file());
     assert!(src.join("authn/claims.rs").is_file());
@@ -139,7 +141,10 @@ fn generate_resource_from_the_root_wires_everything_its_code_needs() {
             "nest_rs::seaorm::SeaOrmDatabaseModule",
             "SeaOrmDatabaseModule",
         ),
-        ("features::authn::AuthnHttpModule", "AuthnHttpModule"),
+        (
+            "features::dev_token::DevTokenHttpModule",
+            "DevTokenHttpModule",
+        ),
     ] {
         assert!(
             module.contains(&format!("use {use_path};"))
@@ -150,7 +155,7 @@ fn generate_resource_from_the_root_wires_everything_its_code_needs() {
     assert!(
         printed.contains(
             "PostsHttpModule is wired into `api`, beside SeaOrmDatabaseModule and \
-             AuthnHttpModule."
+             DevTokenHttpModule."
         ),
         "{printed}"
     );
@@ -530,7 +535,7 @@ fn generate_resource_in_a_workspace_of_several_apps_wires_the_named_one() {
     assert!(
         printed.contains(
             "Import `features::posts::PostsHttpModule`, `nest_rs::seaorm::SeaOrmDatabaseModule` \
-             and `features::authn::AuthnHttpModule` in the one that serves it"
+             and `features::dev_token::DevTokenHttpModule` in the one that serves it"
         ),
         "{printed}"
     );

@@ -23,10 +23,10 @@ pub type Outcome = Result<Settled, Failure>;
 /// use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait};
 ///
 /// #[derive(Layer)]
-/// struct Forgetful;
+/// struct ForgetfulInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for Forgetful {
+/// impl Interceptor for ForgetfulInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         Ok(())
 ///     }

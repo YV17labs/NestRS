@@ -424,7 +424,7 @@ fn assert_refused_naming(boot: nest_rs_core::anyhow::Result<impl Sized>, site: &
     let refused = format!("{refused:#}");
     assert!(refused.contains(site), "{refused}");
     assert!(refused.contains("attaches the ability"), "{refused}");
-    assert!(refused.contains("AbilityGuard"), "{refused}");
+    assert!(refused.contains("AuthzGuard"), "{refused}");
 }
 
 #[controller(path = "/unreached")]

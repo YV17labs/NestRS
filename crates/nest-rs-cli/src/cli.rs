@@ -97,10 +97,12 @@ pub enum Command {
         path: Option<PathBuf>,
     },
 
-    /// Check that every file is named for what it declares.
+    /// Check that every name leads to its file.
     ///
-    /// One shape is refused: a file whose stem reaches nothing it declares.
-    /// That file was named for a slot rather than a subject, and a slot fills.
+    /// A controller, a guard, a module or a service is refused where its last
+    /// word, its file, its edge or its first word is another's, and so is any
+    /// file whose stem reaches nothing it declares. Each refusal prints the
+    /// right name, or the right path below `src/`.
     #[command(verbatim_doc_comment)]
     Lint {
         /// Project directory to inspect (default: current directory).

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{injectable, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
 use nest_rs_http::{EndpointGuards, HttpModule, StatusCode, controller, header};
@@ -89,7 +89,7 @@ impl AbilityFactory for EveryAlbum {
 }
 
 #[controller(path = "/albums")]
-#[use_guards(AlwaysAuthenticated, AbilityGuard<EveryAlbum>)]
+#[use_guards(AlwaysAuthenticated, AuthzGuard<EveryAlbum>)]
 struct AlbumsController {
     #[inject]
     svc: Arc<AlbumsService>,
@@ -132,9 +132,9 @@ impl ShelfResolver {
         AlbumsService,
         TracksService,
         EveryAlbum,
-        AbilityGuard<EveryAlbum>,
+        AuthzGuard<EveryAlbum>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<EveryAlbum>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<EveryAlbum>)>,
         AlbumsController,
         AlbumsResolver,
         ShelfResolver,

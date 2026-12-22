@@ -48,8 +48,10 @@ cargo add nest-rs --features redis-queue
 ```
 
 `redis-queue` implies `queue`, the port, and `redis`, the
-[Valkey connection](/redis/). A job payload declares `serde` itself, and
-`nestrs g queue <feature>` writes the stanza for you.
+[Valkey connection](/redis/). `nestrs g queue <feature>` writes the payload and its
+queue, or, over a feature that declares its queue, the processor alone
+([Taking the contract a port declares](/cli/#taking-the-contract-a-port-declares)). It adds the `serde` line a
+payload needs.
 
 ## Wire it in
 
@@ -145,7 +147,7 @@ nor a `mounted` line on `nest_rs::queue`.
 A queue is a type. `#[queue(name, job)]` on a unit struct at the feature's port
 pairs the wire name with the payload, and producer and worker both import it:
 
-```rust title="crates/features/src/audio/command.rs (from the demo)"
+```rust title="crates/features/src/audio/commands/transcode.rs (from the demo)"
 use nest_rs::queue::{Queue, queue};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -177,9 +179,9 @@ many consumers is an `Event`.
 A queue whose worker runs in another binary takes a marker of its own on this
 side, naming that queue and the payload both sides agree on:
 
-```rust title="crates/features/src/notifications/command.rs"
+```rust title="crates/features/src/notifications/commands/digest.rs"
 #[queue(name = "digests", job = DigestCommand)]
-pub struct DigestQueue;
+pub struct DigestsQueue;
 ```
 
 The push is then as typed as any other. Keep the payload in a crate both
@@ -233,7 +235,7 @@ once each and in any order:
 ```rust title="crates/features/src/notifications/queue/processor.rs"
 use nest_rs::queue::Attempt;
 
-#[process(queue = NotifyQueue, retries = 3)]
+#[process(queue = NotificationsQueue, retries = 3)]
 async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
     self.svc.send(&job, &attempt.job_id().to_string()).await
 }
@@ -252,7 +254,7 @@ is the wire payload, a `String` here:
 ```rust title="crates/features/src/notifications/queue/processor.rs"
 use nest_rs::pipes::{Piped, Trim};
 
-#[process(queue = AnnounceQueue, retries = 3)]
+#[process(queue = AnnouncementsQueue, retries = 3)]
 async fn announce(&self, message: Piped<Trim>) -> Result<()> {
     self.svc.announce(message.into_inner()).await
 }
@@ -268,10 +270,10 @@ block's and the method's:
 
 ```rust title="crates/features/src/audio/queue/processor.rs"
 #[processor]
-#[use_interceptors(TranscodeMetrics)]
+#[use_interceptors(MetricsInterceptor)]
 impl AudioProcessor {
     #[process(queue = AudioQueue, retries = 3)]
-    #[use_exception_filters(UnsupportedFormatFilter)]
+    #[use_exception_filters(AudioFormatExceptionFilter)]
     async fn transcode(&self, job: TranscodeCommand) -> Result<()> {
         self.svc.transcode(job.file).await?;
         Ok(())
@@ -323,7 +325,7 @@ use nest_rs::queue::Jobs;
 // …
 use uuid::Uuid;
 
-use super::command::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
+use super::commands::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
 use super::error::AudioError;
 // …
 
@@ -587,7 +589,7 @@ A `Problem` carrying `with_retry_after` holds the next attempt back at least
 that long, so a refusing upstream does not spend the budget:
 
 ```rust title="crates/features/src/notifications/queue/processor.rs"
-#[process(queue = NotifyQueue, retries = 3)]
+#[process(queue = NotificationsQueue, retries = 3)]
 async fn notify(&self, job: NotifyCommand) -> Result<()> {
     if self.svc.provider_throttled().await {
         return Err(Problem::new(429, code::RATE_LIMITED).with_retry_after(30).into());
@@ -754,7 +756,7 @@ an autoscaler adds:
 ```rust title="crates/features/src/notifications/queue/processor.rs"
 #[processor]
 impl NotificationsProcessor {
-    #[process(queue = NotifyQueue, retries = 3, concurrency = 4, throttle(limit = 120, window = "1m"))]
+    #[process(queue = NotificationsQueue, retries = 3, concurrency = 4, throttle(limit = 120, window = "1m"))]
     async fn notify(&self, job: NotifyCommand) -> Result<()> {
         self.svc.persist(job).await?;
         Ok(())
@@ -854,7 +856,7 @@ The job's id is the same on every attempt and redelivery, so a provider given
 it as an idempotency key refuses to act twice:
 
 ```rust title="crates/features/src/notifications/queue/processor.rs"
-#[process(queue = NotifyQueue, retries = 3)]
+#[process(queue = NotificationsQueue, retries = 3)]
 async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
     self.svc.send(&job, &attempt.job_id().to_string()).await
 }
@@ -1037,7 +1039,7 @@ answers `409` leaves no job, and the one that committed runs once.
 ## Configuration
 
 A bare import reads these, and `QueueModule::for_root(QueueConfig { .. })` and
-`OutboxModule::for_root(OutboxConfig { .. })` pin a base the process's variables
+`QueueOutboxModule::for_root(QueueOutboxConfig { .. })` pin a base the process's variables
 overlay, never a `.env` file's
 ([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
 [environment reference](/configuration/env-reference/#queue--prefix_queue__):

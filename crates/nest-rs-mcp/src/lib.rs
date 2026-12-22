@@ -193,26 +193,26 @@ pub use rmcp;
 /// #
 /// # #[injectable]
 /// # #[derive(Default)]
-/// # struct MyService;
+/// # struct NotesService;
 /// #
 /// # #[injectable]
 /// # #[derive(Default)]
 /// # struct PostsService;
 ///
 /// #[mcp]
-/// struct MyHandler {
+/// struct NotesTool {
 ///     #[inject]
-///     svc: Arc<MyService>,
+///     svc: Arc<NotesService>,
 /// }
 ///
 /// #[mcp(path = "/mcp/posts", name = "assistant-posts")]
-/// struct PostsHandler {
+/// struct PostsTool {
 ///     #[inject]
 ///     svc: Arc<PostsService>,
 /// }
 /// #
 /// # #[tools]
-/// # impl MyHandler {
+/// # impl NotesTool {
 /// #     #[tool(description = "Answer a ping.")]
 /// #     #[public]
 /// #     async fn ping(&self) -> Result<String, McpError> {
@@ -221,7 +221,7 @@ pub use rmcp;
 /// # }
 /// #
 /// # #[tools]
-/// # impl PostsHandler {
+/// # impl PostsTool {
 /// #     #[tool(description = "Count the posts.")]
 /// #     #[public]
 /// #     async fn count_posts(&self) -> Result<String, McpError> {
@@ -239,17 +239,17 @@ pub use rmcp;
 /// #         },
 /// #     )),
 /// # ], providers = [
-/// #     MyService,
+/// #     NotesService,
 /// #     PostsService,
-/// #     MyHandler,
-/// #     PostsHandler,
+/// #     NotesTool,
+/// #     PostsTool,
 /// # ])]
 /// # struct AppModule;
 ///
 /// fn implements<T: Discoverable>() {}
 /// # #[nest_rs_core::main]
 /// # async fn main() -> nest_rs_core::anyhow::Result<()> {
-/// implements::<MyHandler>();
+/// implements::<NotesTool>();
 /// # let app = nest_rs_testing::TestApp::for_module::<AppModule>().await?;
 ///
 /// let hosts = Discovery::new(app.container()).meta::<McpHostMeta>();
@@ -284,7 +284,7 @@ pub use nest_rs_mcp_macros::mcp;
 /// #
 /// # #[injectable]
 /// # #[derive(Default)]
-/// # struct MyService;
+/// # struct NotesService;
 ///
 /// #[input]
 /// struct FindDto {
@@ -293,14 +293,14 @@ pub use nest_rs_mcp_macros::mcp;
 /// }
 ///
 /// #[mcp]
-/// struct MyHandler {
+/// struct NotesTool {
 ///     #[inject]
-///     svc: Arc<MyService>,
+///     svc: Arc<NotesService>,
 /// }
 ///
 /// #[tools]
-/// impl MyHandler {
-///     #[tool(description = "Find a user by name.")]
+/// impl NotesTool {
+///     #[tool(description = "Find a note by name.")]
 ///     #[public]
 ///     async fn find(&self, Parameters(p): Parameters<FindDto>) -> Result<String, McpError> {
 ///         Ok(p.name)
@@ -308,12 +308,12 @@ pub use nest_rs_mcp_macros::mcp;
 /// }
 ///
 /// fn implements<T: ServerHandler>() {}
-/// # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [MyService, MyHandler])]
+/// # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [NotesService, NotesTool])]
 /// # struct AppModule;
 /// #
 /// # #[nest_rs_core::main]
 /// # async fn main() -> nest_rs_core::anyhow::Result<()> {
-/// implements::<MyHandler>();
+/// implements::<NotesTool>();
 /// # let app = nest_rs_testing::TestApp::for_module::<AppModule>().await?;
 ///
 /// let hosts = Discovery::new(app.container()).meta::<McpHostMeta>();
@@ -342,17 +342,17 @@ pub use nest_rs_mcp_macros::mcp;
 ///
 /// #[mcp]
 /// #[derive(Default)]
-/// struct NotesHost;
+/// struct NotesTool;
 ///
 /// #[tools]
-/// impl NotesHost {
+/// impl NotesTool {
 ///     #[resource(template = "note://{id}", description = "One note's text.")]
 ///     #[public]
 ///     async fn note(&self, id: u32) -> Result<Option<String>, McpError> {
 ///         Ok((id == 1).then(|| "the first note".to_owned()))
 ///     }
 /// }
-/// # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [NotesHost])]
+/// # #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [NotesTool])]
 /// # struct AppModule;
 /// #
 /// # #[nest_rs_core::main]

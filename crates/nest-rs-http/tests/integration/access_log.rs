@@ -180,9 +180,9 @@ impl nest_rs_database::OpenUnit for RefusedUnit {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = nest_rs_database::Settlement> + Send>>
     {
         Box::pin(std::future::ready(
-            nest_rs_database::Settlement::Unhonoured(nest_rs_database::Unhonoured::deterministic(
-                "refused by the test",
-            )),
+            nest_rs_database::Settlement::Unhonoured(
+                nest_rs_database::UnhonouredError::deterministic("refused by the test"),
+            ),
         ))
     }
 }
@@ -191,7 +191,7 @@ impl nest_rs_database::UnitOfWork for Refusing {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(RefusedUnit))
     }
 

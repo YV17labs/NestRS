@@ -39,6 +39,15 @@ pub enum CliError {
     #[error("path already exists: {}", .0.display())]
     AlreadyExists(PathBuf),
 
+    /// A module's file a run writes, where that module stands already in either form
+    /// rustc reads it by.
+    #[error(
+        "module `{name}` already exists at {}, and this run writes it — declare yours if no \
+         `mod` line does yet, else rename it or delete it, then re-run",
+        path.display()
+    )]
+    ModuleExists { name: String, path: PathBuf },
+
     #[error("app `{name}` already exists at {path}")]
     AppExists { name: String, path: PathBuf },
 
@@ -210,6 +219,17 @@ pub enum CliError {
     #[error("cannot edit the manifest `{}`, {reason}", path.display())]
     InvalidManifest { path: PathBuf, reason: String },
 
+    /// A Rust source a generator edits that `syn` does not read: a line added over a
+    /// guess could land inside a declaration; or one that makes a line the run adds in a
+    /// form serving none of it.
+    #[error("cannot edit the source `{}`, line {line}", path.display())]
+    InvalidSource {
+        path: PathBuf,
+        line: usize,
+        #[source]
+        source: syn::Error,
+    },
+
     /// A migration's name, or the table a migration, a resource or an entity
     /// writes, taking the framework's `nestrs_` prefix for a migration the
     /// framework does not ship.
@@ -224,6 +244,44 @@ pub enum CliError {
     AdapterExists {
         transport: &'static str,
         name: String,
+        path: PathBuf,
+    },
+
+    /// A type an adapter writes at a port under a name the port holds already.
+    #[error(
+        "`{feature}` already names `{name}`, in {}: this adapter writes a type of that name \
+         at the port — rename yours, and its file where that is named for it, then re-run",
+        path.display()
+    )]
+    PortTypeExists {
+        feature: String,
+        name: String,
+        path: PathBuf,
+    },
+
+    /// A port's own `#[queue]` marker, standing where no processor of its can import it.
+    #[error(
+        "`{feature}` declares its queue `{marker}` in {}, where `{feature}/queue/` cannot name \
+         it — make it `pub` and re-export it from `{feature}/mod.rs`, then re-run",
+        path.display()
+    )]
+    QueueUnreachable {
+        feature: String,
+        marker: String,
+        path: PathBuf,
+    },
+
+    /// A port's own `<Entity>ChangedEvent`, which no listener of its can take.
+    #[error(
+        "`{feature}` declares its fact `{event}` in {}, which no listener under \
+         `{feature}/events/` can take — derive `Clone` on it, with no generic parameter, make it \
+         `pub` and re-export it from `{feature}/mod.rs`, or rename it, and its file where that \
+         is named for it, then re-run",
+        path.display()
+    )]
+    FactUntaken {
+        feature: String,
+        event: String,
         path: PathBuf,
     },
 
@@ -270,6 +328,16 @@ impl CliError {
     /// `map_err`.
     pub(crate) fn invalid_port_file(path: &Path) -> impl FnOnce(syn::Error) -> Self {
         move |source| Self::InvalidPortFile {
+            path: path.to_path_buf(),
+            line: source.span().start().line,
+            source,
+        }
+    }
+
+    /// The [`CliError::InvalidSource`] `syn`'s refusal of an edited `path` becomes, for a
+    /// `map_err`.
+    pub(crate) fn invalid_source(path: &Path) -> impl FnOnce(syn::Error) -> Self {
+        move |source| Self::InvalidSource {
             path: path.to_path_buf(),
             line: source.span().start().line,
             source,

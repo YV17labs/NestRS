@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::support::{declares_mod, is_ident_char, words};
+use super::support::{is_ident_char, words};
 use crate::error::{CliError, CliResult, FileAction};
-use crate::scaffold::{Scaffold, Transform, ensure_decl, ensure_lines};
+use crate::scaffold::{Scaffold, Transform, ensure_lines};
 
 /// The move of `<feature>/entity.rs` to `<feature>/entities/<stem>.rs`.
 #[derive(Clone)]
@@ -105,7 +105,11 @@ impl Promotion {
         for (path, depth) in edits {
             if depth == 0 {
                 let promotion = self.clone();
-                let lines = ensure_lines(mod_lines.clone());
+                let lines = ensure_lines(
+                    std::iter::once("mod entities;".to_owned())
+                        .chain(mod_lines.clone())
+                        .collect(),
+                );
                 s.edit(
                     path,
                     Box::new(move |current: &str| {
@@ -114,9 +118,8 @@ impl Promotion {
                             .ok()
                             .flatten()
                             .unwrap_or_else(|| current.to_owned());
-                        let declared = declare_entities(&rewritten);
-                        let out = lines(&declared).unwrap_or(declared);
-                        (out != current).then_some(out)
+                        let out = lines(&rewritten)?.unwrap_or(rewritten);
+                        Ok((out != current).then_some(out))
                     }),
                 );
             } else {
@@ -139,7 +142,7 @@ impl Promotion {
                 Some(f) => f(&rewritten),
                 None => rewritten,
             };
-            (out != current).then_some(out)
+            Ok((out != current).then_some(out))
         })
     }
 
@@ -313,14 +316,6 @@ fn deepen(source: &str) -> String {
     }
     out.push_str(&source[last..]);
     out
-}
-
-/// `mod entities;` declared once, for a `mod.rs` that declared no `entity`.
-fn declare_entities(source: &str) -> String {
-    if declares_mod(source, "entities") {
-        return source.to_owned();
-    }
-    ensure_decl("mod entities;")(source).unwrap_or_else(|| source.to_owned())
 }
 
 #[cfg(test)]

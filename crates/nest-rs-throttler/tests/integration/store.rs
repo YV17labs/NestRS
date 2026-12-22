@@ -1,12 +1,12 @@
-//! Counting behaviour of [`InMemoryThrottler`] (`src/store.rs`) keyed by client.
+//! Counting behaviour of [`InMemoryThrottlerStore`] (`src/store.rs`) keyed by client.
 
 use std::time::Duration;
 
-use nest_rs_throttler::{InMemoryThrottler, Throttle};
+use nest_rs_throttler::{InMemoryThrottlerStore, Throttle};
 
 #[test]
 fn distinct_keys_have_independent_windows() {
-    let store = InMemoryThrottler::new();
+    let store = InMemoryThrottlerStore::new();
     let limit = Throttle::new(1, Duration::from_secs(60));
 
     assert!(store.hit("alice", limit).allowed);
@@ -16,7 +16,7 @@ fn distinct_keys_have_independent_windows() {
 
 #[test]
 fn retry_after_is_within_the_configured_window_when_denied() {
-    let store = InMemoryThrottler::new();
+    let store = InMemoryThrottlerStore::new();
     let limit = Throttle::new(1, Duration::from_secs(30));
 
     assert!(store.hit("k", limit).allowed);

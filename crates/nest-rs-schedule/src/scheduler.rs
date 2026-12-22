@@ -16,11 +16,11 @@ use nest_rs_core::__private::{
 };
 use nest_rs_core::operation_log::{FiledOnce, Line, Unwinding};
 use nest_rs_core::{
-    Container, Correlation, Discovery, Edge, Failure, Handler, JobTimedOut, Outcome, Posture,
+    Container, Correlation, Discovery, Edge, Failure, Handler, JobTimeoutError, Outcome, Posture,
     ReachableProviders, Transport, Unanswered, UnitContext, inventory, within,
 };
 use nest_rs_database::__private::run_unit_bounded;
-use nest_rs_database::{ExecutorScope, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec};
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use tokio_util::sync::CancellationToken;
@@ -1480,7 +1480,7 @@ impl Runner {
             // A transaction that could not settle wrote nothing: a failed tick.
             // Its retryability is reported, not acted on: a schedule has no budget.
             |why| Err(Failure::from(why)),
-            move || Err(Failure::from(JobTimedOut::new(timeout))),
+            move || Err(Failure::from(JobTimeoutError::new(timeout))),
         ))
         .await;
         let said = match &outcome {
@@ -1539,9 +1539,9 @@ impl Runner {
                     method = id.method,
                     error = %said,
                     retryable = failure
-                        .find::<Unhonoured>()
+                        .find::<UnhonouredError>()
                         .map(|why| why.retryable)
-                        .or_else(|| failure.find::<JobTimedOut>().map(|_| true)),
+                        .or_else(|| failure.find::<JobTimeoutError>().map(|_| true)),
                     "scheduled job failed",
                 );
             }

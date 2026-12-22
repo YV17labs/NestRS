@@ -1,6 +1,6 @@
 pub const TARGET: &str = "features::users";
 
-mod dto;
+mod dtos;
 mod entities;
 mod module;
 mod service;
@@ -10,7 +10,7 @@ pub mod http;
 pub mod mcp;
 pub mod ws;
 
-pub use dto::PersonDto;
+pub use dtos::PersonDto;
 pub use entities::user::*;
 pub use module::UsersModule;
 pub use service::{SocialIdentity, UsersService};

@@ -40,6 +40,7 @@ impl Renderer {
         put("create_op", names.create_op());
         put("update_op", names.update_op());
         put("command", names.command());
+        put("command_mod", names.command_mod());
         put("http_module", names.module_for(Transport::Http));
         put("graphql_module", names.module_for(Transport::Graphql));
         put("ws_module", names.module_for(Transport::Ws));

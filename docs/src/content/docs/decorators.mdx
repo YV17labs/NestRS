@@ -160,7 +160,7 @@ either. `#[use_filters]` is refused everywhere, naming `#[use_exception_filters]
 
 ## Wire types
 
-```rust title="crates/features/src/users/dto.rs (from the demo)"
+```rust title="crates/features/src/users/dtos/person.rs (from the demo)"
 use nest_rs::core::output;
 use uuid::Uuid;
 
@@ -346,13 +346,13 @@ impl PostsTool {
 
 ## Health
 
-```rust title="crates/features/src/upstream/health/indicator.rs"
+```rust title="crates/features/src/upstream/indicator.rs"
 use nest_rs::core::anyhow;
 use nest_rs::health::indicators;
 // …
 
 #[indicators]
-impl UpstreamHealthIndicator {
+impl UpstreamIndicator {
     #[readiness]
     async fn upstream(&self) -> anyhow::Result<()> {
         self.client.ping().await?;

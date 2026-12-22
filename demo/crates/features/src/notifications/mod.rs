@@ -1,6 +1,6 @@
 pub const TARGET: &str = "features::notifications";
 
-mod command;
+mod commands;
 mod entity;
 mod module;
 mod service;
@@ -10,7 +10,7 @@ pub mod queue;
 pub mod schedule;
 pub mod ws;
 
-pub use command::{NotifyCommand, NotifyQueue};
+pub use commands::{NotificationsQueue, NotifyCommand};
 pub use entity::*;
 pub use module::NotificationsModule;
 pub use service::*;

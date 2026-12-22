@@ -90,10 +90,10 @@ struct TextArgs {
 
 #[mcp]
 #[derive(Clone, Default)]
-struct PipedTools;
+struct PipedTool;
 
 #[tools]
-impl PipedTools {
+impl PipedTool {
     /// Refused with a field map.
     #[tool]
     #[public]
@@ -141,7 +141,7 @@ fn open_mcp() -> nest_rs_mcp::McpSetup {
 
 #[module(
     imports = [GraphqlModule, WsModule, open_mcp()],
-    providers = [PipedController, PipedResolver, PipedTools, PipedGateway],
+    providers = [PipedController, PipedResolver, PipedTool, PipedGateway],
 )]
 struct EveryEdgeModule;
 

@@ -19,15 +19,15 @@ use crate::{JobId, QueueName};
 /// # #[input]
 /// # #[derive(Clone)]
 /// # pub struct NotifyCommand { pub to: String }
-/// # #[queue(name = "notify", job = NotifyCommand)]
-/// # pub struct NotifyQueue;
+/// # #[queue(name = "notifications", job = NotifyCommand)]
+/// # pub struct NotificationsQueue;
 /// # #[injectable]
 /// # #[derive(Default)]
-/// # pub struct NotifyProcessor;
+/// # pub struct NotificationsProcessor;
 /// # async fn send(to: &str, idempotency_key: &str) -> Result<()> { Ok(()) }
 /// # #[processor]
-/// # impl NotifyProcessor {
-/// #[process(queue = NotifyQueue)]
+/// # impl NotificationsProcessor {
+/// #[process(queue = NotificationsQueue)]
 /// async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
 ///     send(&job.to, &attempt.job_id().to_string()).await
 /// }

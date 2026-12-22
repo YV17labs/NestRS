@@ -45,28 +45,33 @@ like.
 [validator](https://docs.rs/validator) rules on the DTO are the whole
 declaration:
 
-```rust title="crates/features/src/users/http/controller.rs"
-use nest_rs::http::{Created, Json, Result};
+```rust title="crates/features/src/users/dtos/create_user.rs"
 use nest_rs::core::{Secret, input};
 
 #[input]
-pub struct CreateUser {
+pub struct CreateUserDto {
     #[validate(email)]
-    email: String,
+    pub email: String,
     #[validate(length(min = 8))]
     #[schemars(with = "String")]
-    password: Secret<String>,
+    pub password: Secret<String>,
 }
+```
+
+```rust title="crates/features/src/users/http/controller.rs"
+use nest_rs::http::{Created, Json, Result};
+
+use crate::users::{CreateUserDto, User};
 
 #[post("/")]
-async fn create(&self, Json(input): Json<CreateUser>) -> Result<Created<Json<User>>> {
+async fn create(&self, Json(input): Json<CreateUserDto>) -> Result<Created<Json<User>>> {
     let user = self.svc.create(input).await?;
     Ok(Created::at(user.id, Json(User::from(&user))))
 }
 ```
 
 The check goes down to every value the argument carries: a
-`Json<HashMap<String, CreateUser>>` holds each user to `CreateUser`'s rules.
+`Json<HashMap<String, CreateUserDto>>` holds each user to `CreateUserDto`'s rules.
 Inside a struct `validator` decides, and a field reaches its own type's rules
 only through `#[validate(nested)]`. A rule of your own is a function
 `custom(function = "…")` names, returning the `ValidationError` of
@@ -156,7 +161,7 @@ pub trait Pipe {
 `PipeError::new` refuses with a sentence, and `PipeError::with_details` adds
 structured field errors:
 
-```rust title="crates/features/src/pipes/non_empty.rs"
+```rust title="crates/features/src/users/pipes/non_empty.rs"
 use nest_rs::pipes::{Pipe, PipeError};
 
 pub struct NonEmpty;
@@ -226,16 +231,16 @@ behind a type alias does not compile rather than skip those rules.
 A global pipe shapes every input of the app at once. It is a provider, reading
 the raw JSON before anything decodes it:
 
-```rust title="crates/features/src/pipes/trim_strings.rs"
+```rust title="crates/features/src/trim_strings/pipe.rs"
 use nest_rs::core::{Layer, UnitContext, injectable};
 use nest_rs::pipes::{ArgumentKind, GlobalPipe, PipeError};
 use serde_json::Value;
 
 #[injectable]
 #[derive(Layer)]
-pub struct TrimStrings;
+pub struct TrimStringsPipe;
 
-impl GlobalPipe for TrimStrings {
+impl GlobalPipe for TrimStringsPipe {
     fn transform(
         &self,
         _cx: &UnitContext<'_>,
@@ -262,12 +267,12 @@ already does:
 
 ```rust title="apps/blog/src/module.rs"
 use nest_rs::pipes::GlobalPipes;
-use features::pipes::TrimStrings;
+use features::trim_strings::TrimStringsPipe;
 use nest_rs::core::module;
 
 #[module(
     imports = [/* … */],
-    providers = [GlobalPipes<(TrimStrings,)>],
+    providers = [GlobalPipes<(TrimStringsPipe,)>],
 )]
 pub struct BlogModule;
 ```
@@ -294,7 +299,7 @@ included, or to one method:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
-#[use_pipes(TrimStrings)]
+#[use_pipes(TrimStringsPipe)]
 pub struct PostsController {
     // …
 }
@@ -302,7 +307,7 @@ pub struct PostsController {
 
 ```rust title="crates/features/src/orgs/http/controller.rs"
 #[post("/")]
-#[use_pipes(TrimStrings)]
+#[use_pipes(TrimStringsPipe)]
 async fn create(&self, Json(input): Json<CreateOrg>) -> Result<Json<Org>> { /* … */ }
 ```
 

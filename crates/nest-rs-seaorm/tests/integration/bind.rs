@@ -6,9 +6,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read};
 use nest_rs_core::{Layer, UnitContext, async_trait, injectable, module};
-use nest_rs_database::{Executor, OpenUnit, Settlement, Unhonoured, UnitOfWork, UnitSpec};
+use nest_rs_database::{Executor, OpenUnit, Settlement, UnhonouredError, UnitOfWork, UnitSpec};
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
@@ -139,10 +139,10 @@ const PATH: &str = "/mcp/bound";
 
 #[mcp(path = "/mcp/bound")]
 #[derive(Clone, Default)]
-struct BoundTools;
+struct BoundTool;
 
 #[tools]
-impl BoundTools {
+impl BoundTool {
     /// A note, loaded and authorized.
     #[resource(template = "note://{id}")]
     #[authorize(Read, bind = NotesService)]
@@ -166,7 +166,7 @@ impl BoundTools {
     }
 }
 
-#[module(providers = [NotesService, RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [NotesService, RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct BoundModule;
 
 /// A binding whose every unit commits, on no database.
@@ -175,7 +175,7 @@ pub(crate) struct Committing;
 struct CommittingUnit;
 
 impl UnitOfWork for Committing {
-    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(CommittingUnit))
     }
 
@@ -339,7 +339,7 @@ async fn a_statement_cancelled_at_its_bound_answers_unavailable_filed_at_warn() 
     );
 }
 
-#[module(providers = [RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct UnimportedServiceModule;
 
 #[tokio::test]
@@ -356,7 +356,7 @@ async fn a_bound_service_no_module_provides_refuses_the_boot() {
     assert!(said.contains("NotesService"), "{said}");
 }
 
-#[module(providers = [NotesService, RoleGrants, BoundTools, EndpointGuards<McpView, (RoleGrants,)>])]
+#[module(providers = [NotesService, RoleGrants, BoundTool, EndpointGuards<McpView, (RoleGrants,)>])]
 struct NoBindingModule;
 
 #[tokio::test]
@@ -383,16 +383,16 @@ impl AbilityFactory for VisitorGrants {
     }
 }
 
-type VisitorGuard = AbilityGuard<VisitorGrants>;
+type VisitorGuard = AuthzGuard<VisitorGrants>;
 
 const VISITED_PATH: &str = "/mcp/visited";
 
 #[mcp(path = "/mcp/visited")]
 #[derive(Clone, Default)]
-struct VisitedTools;
+struct VisitedTool;
 
 #[tools]
-impl VisitedTools {
+impl VisitedTool {
     /// A note a caller with no credential reads, loaded and judged by its grant.
     #[resource(template = "note://{id}")]
     #[public(Read, bind = NotesService)]
@@ -408,7 +408,7 @@ impl VisitedTools {
 
 #[module(
     imports = [McpModule::for_root(McpAccess::Public)],
-    providers = [NotesService, VisitorGrants, VisitorGuard, VisitedTools],
+    providers = [NotesService, VisitorGrants, VisitorGuard, VisitedTool],
 )]
 struct VisitedModule;
 

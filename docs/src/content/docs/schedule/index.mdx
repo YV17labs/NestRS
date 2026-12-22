@@ -317,10 +317,10 @@ block's and the trigger's:
 
 ```rust title="crates/features/src/notifications/schedule/tasks.rs"
 #[scheduled]
-#[use_interceptors(PurgeMetrics)]
+#[use_interceptors(MetricsInterceptor)]
 impl NotificationsTasks {
     #[every("1h", replicas = "one")]
-    #[use_exception_filters(PurgeUnavailableFilter)]
+    #[use_exception_filters(NotificationPurgeExceptionFilter)]
     async fn purge_expired(&self) -> Result<()> {
         self.svc.purge_expired().await?;
         Ok(())

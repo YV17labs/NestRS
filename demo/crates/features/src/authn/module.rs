@@ -1,6 +1,7 @@
 use nest_rs::core::module;
 
-use super::strategy::{AuthnGuard, AuthnStrategy};
+use super::guard::AuthnGuard;
+use super::strategy::AuthnStrategy;
 
 #[module(
     imports = [nest_rs::authn::AuthnModule],

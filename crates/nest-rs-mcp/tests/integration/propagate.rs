@@ -636,10 +636,10 @@ const CONVENTIONS: &str = "/mcp/conventions";
 
 #[mcp(path = "/mcp/conventions")]
 #[derive(Clone, Default)]
-struct WeatherHost;
+struct WeatherTool;
 
 #[tools]
-impl WeatherHost {
+impl WeatherTool {
     #[tool(description = "Tells the weather.")]
     #[public]
     async fn forecast(&self) -> Result<String, McpError> {
@@ -664,7 +664,7 @@ impl WeatherHost {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [WeatherHost])]
+#[module(imports = [crate::open_mcp()], providers = [WeatherTool])]
 struct WeatherModule;
 
 /// Each operation's span carries what OpenTelemetry's MCP conventions give its
@@ -783,10 +783,10 @@ const REFUSALS: &str = "/mcp/refusals";
 
 #[mcp(path = "/mcp/refusals")]
 #[derive(Clone, Default)]
-struct DraftPrompts;
+struct DraftPromptTool;
 
 #[tools]
-impl DraftPrompts {
+impl DraftPromptTool {
     /// Draft a note.
     #[prompt]
     #[public]
@@ -798,7 +798,7 @@ impl DraftPrompts {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [DraftPrompts])]
+#[module(imports = [crate::open_mcp()], providers = [DraftPromptTool])]
 struct DraftModule;
 
 /// A prompt's line names it as its `mounted` line does, and `_OTHER` for a name
@@ -953,10 +953,10 @@ const SPOKEN: [&str; 3] = ["2025-06-18", "2025-11-25", MODERN_VERSION];
 
 #[mcp(path = "/mcp/class/lone")]
 #[derive(Clone, Default)]
-struct LoneClass;
+struct LoneClassTool;
 
 #[tools]
-impl LoneClass {
+impl LoneClassTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn lone_ping(&self) -> Result<String, McpError> {
@@ -976,10 +976,10 @@ impl LoneClass {
 
 #[mcp(path = "/mcp/class/shared")]
 #[derive(Clone, Default)]
-struct SharedClassFirst;
+struct SharedClassFirstTool;
 
 #[tools]
-impl SharedClassFirst {
+impl SharedClassFirstTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn first_ping(&self) -> Result<String, McpError> {
@@ -999,10 +999,10 @@ impl SharedClassFirst {
 
 #[mcp(path = "/mcp/class/shared")]
 #[derive(Clone, Default)]
-struct SharedClassSecond;
+struct SharedClassSecondTool;
 
 #[tools]
-impl SharedClassSecond {
+impl SharedClassSecondTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn second_ping(&self) -> Result<String, McpError> {
@@ -1012,10 +1012,10 @@ impl SharedClassSecond {
 
 #[mcp(path = "/mcp/class/unread")]
 #[derive(Clone, Default)]
-struct ReadClass;
+struct ReadClassTool;
 
 #[tools]
-impl ReadClass {
+impl ReadClassTool {
     #[tool(description = "Answers at once.")]
     #[public]
     async fn read_ping(&self) -> Result<String, McpError> {
@@ -1023,11 +1023,11 @@ impl ReadClass {
     }
 }
 
-task_host!(UnreadClass, "/mcp/class/unread", "start_unread");
+task_host!(UnreadClassTool, "/mcp/class/unread", "start_unread");
 
 #[module(
     imports = [crate::open_mcp()],
-    providers = [LoneClass, SharedClassFirst, SharedClassSecond, ReadClass, UnreadClass],
+    providers = [LoneClassTool, SharedClassFirstTool, SharedClassSecondTool, ReadClassTool, UnreadClassTool],
 )]
 struct ClassModule;
 
@@ -1294,10 +1294,10 @@ const STOPPING: &str = "/mcp/stopping";
 
 #[mcp(path = "/mcp/stopping")]
 #[derive(Clone, Default)]
-struct StoppingTools;
+struct StoppingTool;
 
 #[tools]
-impl StoppingTools {
+impl StoppingTool {
     #[tool(description = "Outlasts the shutdown window it is served under.")]
     #[public]
     async fn slow(&self) -> Result<String, McpError> {
@@ -1319,7 +1319,7 @@ impl StoppingTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [StoppingTools])]
+#[module(imports = [crate::open_mcp()], providers = [StoppingTool])]
 struct StoppingModule;
 
 /// The one `mcp.operation` line filed for `operation`, once it is filed.
@@ -1463,10 +1463,10 @@ const EXPLODING: &str = "/mcp/exploding";
 
 #[mcp(path = "/mcp/exploding")]
 #[derive(Clone, Default)]
-struct ExplodingTools;
+struct ExplodingTool;
 
 #[tools]
-impl ExplodingTools {
+impl ExplodingTool {
     #[tool(description = "Unwinds instead of answering.")]
     #[public]
     async fn boom(&self) -> Result<String, McpError> {
@@ -1475,7 +1475,7 @@ impl ExplodingTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [ExplodingTools])]
+#[module(imports = [crate::open_mcp()], providers = [ExplodingTool])]
 struct ExplodingModule;
 
 /// rmcp runs a tool on a task of its own: a panic there answers nothing unless
@@ -1566,10 +1566,10 @@ struct AmountArgs {
 
 #[mcp(path = "/mcp/reporting")]
 #[derive(Clone, Default)]
-struct ReportingTools;
+struct ReportingTool;
 
 #[tools]
-impl ReportingTools {
+impl ReportingTool {
     #[tool(description = "Echoes an amount.")]
     #[public]
     async fn amount(
@@ -1588,7 +1588,7 @@ impl ReportingTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [ReportingTools])]
+#[module(imports = [crate::open_mcp()], providers = [ReportingTool])]
 struct ReportingModule;
 
 /// A tool's error in band — rmcp's answer to arguments that do not decode, or
@@ -1673,10 +1673,10 @@ const FAILING: &str = "/mcp/failing";
 
 #[mcp(path = "/mcp/failing")]
 #[derive(Clone, Default)]
-struct FailingTools;
+struct FailingTool;
 
 #[tools]
-impl FailingTools {
+impl FailingTool {
     #[tool(description = "Fails in a way its client is not told of.")]
     #[public]
     async fn broken(&self) -> Result<String, std::io::Error> {
@@ -1703,7 +1703,7 @@ impl FailingTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [FailingTools])]
+#[module(imports = [crate::open_mcp()], providers = [FailingTool])]
 struct FailingModule;
 
 /// An operation answered with a JSON-RPC error files its line `error`, its
@@ -1828,13 +1828,13 @@ const SUBSCRIBED: &str = "/mcp/subscribed";
 /// cancellation and nothing else, as rmcp's own default does.
 #[mcp(path = "/mcp/subscribed")]
 #[derive(Clone)]
-struct SubscribedHost;
+struct SubscribedTool;
 
 #[nest_rs_mcp::rmcp::tool_router(allow_empty)]
-impl SubscribedHost {}
+impl SubscribedTool {}
 
 #[nest_rs_mcp::rmcp::tool_handler]
-impl ServerHandler for SubscribedHost {
+impl ServerHandler for SubscribedTool {
     fn accepted_subscription_filter(
         &self,
         requested: &SubscriptionFilter,
@@ -1851,7 +1851,7 @@ impl ServerHandler for SubscribedHost {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [SubscribedHost])]
+#[module(imports = [crate::open_mcp()], providers = [SubscribedTool])]
 struct SubscribedModule;
 
 /// The 2026-07-28 schema's graceful teardown is the final
@@ -1925,10 +1925,10 @@ static STALLED_STARTED: Notify = Notify::const_new();
 
 #[mcp(path = "/mcp/stalled")]
 #[derive(Clone, Default)]
-struct StalledTools;
+struct StalledTool;
 
 #[tools]
-impl StalledTools {
+impl StalledTool {
     /// Handles a failure, whose chain the operation keeps, then never answers.
     #[tool(description = "Never answers.")]
     #[public]
@@ -1961,7 +1961,7 @@ fn opened(config: nest_rs_mcp::McpConfig) -> (nest_rs_mcp::McpAccess, nest_rs_mc
 
 #[module(
     imports = [nest_rs_mcp::McpModule::for_root(opened(without_keep_alive()))],
-    providers = [StalledTools],
+    providers = [StalledTool],
 )]
 struct StalledModule;
 
@@ -2110,7 +2110,7 @@ async fn a_session_tool_call_past_the_request_timeout_is_cut_at_the_operation_de
         legacy_session_mode: false,
         ..without_keep_alive()
     }))],
-    providers = [StalledTools],
+    providers = [StalledTool],
 )]
 struct StatelessStalledModule;
 
@@ -2240,7 +2240,7 @@ impl nest_rs_database::UnitOfWork for RecordingUnitOfWork {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(RecordingUnit { settled: false }))
     }
 
@@ -2275,7 +2275,7 @@ impl Drop for RecordingUnit {
 #[module(
     imports = [nest_rs_mcp::McpModule::for_root(opened(without_keep_alive()))],
     providers = [
-        StalledTools,
+        StalledTool,
         RecordingUnitOfWork as dyn nest_rs_database::UnitOfWork],
 )]
 struct StalledInUnitModule;
@@ -2324,10 +2324,10 @@ const SETTLING: &str = "/mcp/settling";
 
 #[mcp(path = "/mcp/settling")]
 #[derive(Clone, Default)]
-struct SettlingTools;
+struct SettlingTool;
 
 #[tools]
-impl SettlingTools {
+impl SettlingTool {
     #[tool(description = "Answers at once; its unit takes its time to commit.")]
     #[public]
     async fn quick(&self) -> Result<String, McpError> {
@@ -2360,7 +2360,7 @@ impl nest_rs_database::UnitOfWork for HeldCommit {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(HeldCommitUnit {
             operation: spec.unit.name() != nest_rs_http::unit::REQUEST.name(),
         }))
@@ -2397,7 +2397,7 @@ impl nest_rs_database::OpenUnit for HeldCommitUnit {
 
 #[module(
     imports = [crate::open_mcp()],
-    providers = [SettlingTools, HeldCommit as dyn nest_rs_database::UnitOfWork],
+    providers = [SettlingTool, HeldCommit as dyn nest_rs_database::UnitOfWork],
 )]
 struct SettlingModule;
 
@@ -2484,10 +2484,10 @@ const UNIT_STAGED: &str = "/mcp/unit-staged";
 
 #[mcp(path = "/mcp/unit-staged")]
 #[derive(Clone, Default)]
-struct UnitStagedTools;
+struct UnitStagedTool;
 
 #[tools]
-impl UnitStagedTools {
+impl UnitStagedTool {
     /// Answer with a constant.
     #[tool]
     #[public]
@@ -2496,7 +2496,7 @@ impl UnitStagedTools {
     }
 }
 
-#[module(imports = [crate::open_mcp()], providers = [UnitStagedTools, OperationUnit])]
+#[module(imports = [crate::open_mcp()], providers = [UnitStagedTool, OperationUnit])]
 struct UnitStagedModule;
 
 /// Every request is one operation unit, and the unit stage runs once around

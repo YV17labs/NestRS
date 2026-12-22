@@ -24,7 +24,7 @@ default = []
 # runs each request's unit of work through the port itself. A headless app — a
 # worker, a scheduler — leaves it off and links no HTTP stack.
 # `nest-rs-authz/http` is forwarded because a bound route's posture gates on
-# the ability `AbilityGuard`'s HTTP entry attaches.
+# the ability `AuthzGuard`'s HTTP entry attaches.
 http = [
     "dep:nest-rs-http",
     "nest-rs-authz/http",
@@ -48,7 +48,7 @@ graphql = [
 health = ["dep:nest-rs-health"]
 # The queue port's transactional outbox in the app's Postgres: `SeaOrmOutbox`,
 # which `SeaOrmDatabaseModule` binds as `dyn OutboxStore` beside the relay's
-# `OutboxModule`, and `OutboxMigration`, which creates its table. The
+# `QueueOutboxModule`, and `OutboxMigration`, which creates its table. The
 # umbrella's `queue` feature forwards it, so an app binding a database and a
 # queue backend files a job pushed inside a transaction after its commit.
 queue = ["dep:nest-rs-queue", "dep:sea-orm-migration", "dep:futures-util"]
@@ -123,7 +123,7 @@ tokio-util.workspace = true
 async-graphql = { workspace = true, optional = true, features = ["uuid", "chrono"] }
 nest-rs-graphql = { workspace = true, optional = true }
 nest-rs-health = { workspace = true, optional = true }
-# Behind `queue`: the relay's `OutboxModule`, which the binding imports beside
+# Behind `queue`: the relay's `QueueOutboxModule`, which the binding imports beside
 # the store it binds.
 nest-rs-queue = { workspace = true, optional = true }
 # Behind `schedule`: the `dyn OccurrenceLock` seam the lock binding declares,
@@ -144,7 +144,7 @@ nest-rs-seaorm = { path = ".", features = ["full"] }
 # deadline, and a doctest mounts a `#[crud]` controller.
 nest-rs-http = { path = "../nest-rs-http" }
 # The `public_visitor` e2e boots a real app: a `#[public]` controller behind
-# `AbilityGuard`, driven through the in-process harness. `#[routes]` expands to
+# `AuthzGuard`, driven through the in-process harness. `#[routes]` expands to
 # `::nest_rs_guards::` paths, so a crate defining a controller owns that dep
 # directly (same reason `nest-rs-authz`'s own edge tests do).
 # `graphql` because the `federation` e2e writes a `#[resolver]`: `#[operations]`

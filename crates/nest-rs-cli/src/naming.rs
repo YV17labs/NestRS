@@ -45,6 +45,11 @@ impl Transport {
         }
     }
 
+    /// The transport whose adapters stand in `folder`.
+    pub(crate) fn of_folder(folder: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.folder() == folder)
+    }
+
     /// PascalCase infix used in the module name (`Users<Http>Module`).
     pub(crate) fn module_infix(self) -> &'static str {
         match self {
@@ -86,6 +91,19 @@ impl Transport {
             Self::Schedule => "Tasks",
             Self::Mcp => "Tool",
             Self::Events => "Listener",
+        }
+    }
+
+    /// Decorator that makes a type this transport's host (`#[controller]`, …).
+    pub(crate) fn host_decorator(self) -> &'static str {
+        match self {
+            Self::Http => "controller",
+            Self::Graphql => "resolver",
+            Self::Ws => "gateway",
+            Self::Queue => "processor",
+            Self::Schedule => "scheduled",
+            Self::Mcp => "mcp",
+            Self::Events => "listeners",
         }
     }
 
@@ -204,8 +222,9 @@ pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
              (`post_types`, not `type`)"
         ));
     }
-    validate_not_reserved(&kebab)?;
-    Ok(())
+    validate_not_reserved(&snake)?;
+    // `OAuth` splits as `o_auth`, and is the family's word all the same.
+    validate_not_reserved(&trimmed.to_lowercase().replace('-', "_"))
 }
 
 /// The keywords edition 2024, the scaffold's, reserves beyond those `syn`
@@ -220,15 +239,15 @@ pub(crate) fn is_keyword(word: &str) -> bool {
 
 /// Refuse a name the structural vocabulary has already spent — `ModuleModule`,
 /// or an `HttpModule` colliding with `nest_rs::http::HttpModule`.
-fn validate_not_reserved(kebab: &str) -> Result<(), String> {
-    let Some(category) = reserved_category(kebab) else {
+fn validate_not_reserved(snake: &str) -> Result<(), String> {
+    let Some(category) = reserved_category(snake) else {
         return Ok(());
     };
     Err(format!(
-        "`{kebab}` is reserved — the layout already spends it as {}, so a module of that name \
+        "`{snake}` is reserved — the layout already spends it as {}, so a module of that name \
          makes every path that mentions it ambiguous. Pick the domain word instead: a module \
          about desktop applications is `programs`, not `apps`.",
-        reserved_role(category, kebab),
+        reserved_role(category, snake),
     ))
 }
 
@@ -312,6 +331,11 @@ impl Names {
         format!("{}ChangedEvent", self.singular)
     }
 
+    /// Module of that fact's file beside the facts a port declares already.
+    pub(crate) fn event_mod(&self) -> String {
+        format!("{}_changed_event", self.table())
+    }
+
     /// Entity/wire-model name — singular Pascal (`users` → `User`).
     pub(crate) fn entity(&self) -> String {
         self.singular.clone()
@@ -319,7 +343,15 @@ impl Names {
 
     /// SQL table name — singular snake (`users` → `user`, `blog_posts` → `blog_post`).
     pub(crate) fn table(&self) -> String {
-        to_kebab(&self.singular).replace('-', "_")
+        // `pascal` writes one capital a word, so a run of them is words of one letter.
+        let mut out = String::new();
+        for ch in self.singular.chars() {
+            if ch.is_uppercase() && !out.is_empty() {
+                out.push('_');
+            }
+            out.extend(ch.to_lowercase());
+        }
+        out
     }
 
     /// Create form derived from the entity (`CreatePost`), bare: it is the
@@ -338,6 +370,12 @@ impl Names {
     /// **`Command`** the developer renames to the real action.
     pub(crate) fn command(&self) -> String {
         format!("Process{}Command", self.singular)
+    }
+
+    /// Module of the queue payload's file, `commands/<module>.rs`: the payload's
+    /// name without its role word, which the folder says.
+    pub(crate) fn command_mod(&self) -> String {
+        format!("process_{}", self.table())
     }
 
     /// `Users<Transport>Module`, e.g. `UsersHttpModule`.
@@ -402,27 +440,18 @@ pub(crate) fn migration_subject(raw: &str) -> Names {
     }
 }
 
-/// Placement for a boundary object at the feature **port**: one lives in
-/// `<role>.rs`; two or more in `<role>s/<stem>_<role>.rs`, re-exported flat by
-/// `<role>s/mod.rs`. `stem` is the snake_case type name without the role suffix
-/// (`LoginDto` → `login`).
-fn port_role_file(role: &str, stem: &str, total: usize) -> String {
-    if total <= 1 {
-        format!("{role}.rs")
-    } else {
-        format!("{role}s/{stem}_{role}.rs")
-    }
+/// The method a listener answers `event` with: `on_post_published`.
+pub(crate) fn listener_method(event: &str) -> String {
+    let fact = event.strip_suffix("Event").unwrap_or(event);
+    format!("on_{}", to_kebab(fact).replace('-', "_"))
 }
 
-/// File holding an **imperative queue payload**, at the port: one →
-/// `command.rs`, 2+ → `commands/<stem>_command.rs`.
-pub(crate) fn command_file(stem: &str, total: usize) -> String {
-    port_role_file("command", stem, total)
-}
-
+/// `raw` in kebab case, a run of capitals one word (`GUARDS`, `HTTPServer`), as
+/// `#[instance]` splits an ident.
 pub(crate) fn to_kebab(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
-    for (i, ch) in raw.chars().enumerate() {
+    for (i, &ch) in chars.iter().enumerate() {
         if ch.is_whitespace() || ch == '_' {
             if !out.ends_with('-') && !out.is_empty() {
                 out.push('-');
@@ -430,7 +459,10 @@ pub(crate) fn to_kebab(raw: &str) -> String {
             continue;
         }
         if ch.is_uppercase() {
-            if i > 0 && !out.ends_with('-') {
+            let in_a_run = i > 0
+                && chars[i - 1].is_uppercase()
+                && !chars.get(i + 1).is_some_and(|next| next.is_lowercase());
+            if i > 0 && !in_a_run && !out.ends_with('-') {
                 out.push('-');
             }
             out.extend(ch.to_lowercase());
@@ -514,11 +546,21 @@ mod tests {
         for (word, category) in [
             ("apps", "structure"),
             ("crates", "structure"),
+            ("bin", "structure"),
+            ("lib", "roles"),
+            ("main", "roles"),
             ("service", "roles"),
             ("module", "roles"),
             ("entity", "roles"),
+            ("indicator", "roles"),
+            ("exception_filter", "roles"),
+            ("input", "singulars"),
             ("services", "plurals"),
             ("dtos", "plurals"),
+            ("inputs", "plurals"),
+            ("guards", "plurals"),
+            ("interceptors", "plurals"),
+            ("exception_filters", "plurals"),
             ("http", "edges"),
             ("graphql", "edges"),
             ("oauth", "families"),
@@ -532,8 +574,61 @@ mod tests {
         // `events` is an edge and never a plural folder: one folder name, one meaning.
         assert_eq!(reserved_category("events"), Some("edges"));
         assert_eq!(reserved_category("programs"), None);
+        assert_eq!(reserved_category("filter"), None);
         assert!(validate_not_reserved("apps").is_err());
         assert!(validate_not_reserved("programs").is_ok());
+        for name in ["bin", "lib", "main"] {
+            assert!(validate_feature_name(name).is_err(), "{name}");
+        }
+    }
+
+    /// The rules file spells a word of two parts in snake case, and the kebab
+    /// form of a name never matches it.
+    #[test]
+    fn a_word_of_two_parts_is_reserved_however_it_is_written() {
+        for (name, word) in [
+            ("exception_filter", "exception_filter"),
+            ("exception-filter", "exception_filter"),
+            ("ExceptionFilter", "exception_filter"),
+            ("exception_filters", "exception_filters"),
+            ("EXCEPTION_FILTER", "exception_filter"),
+            ("EXCEPTION-FILTER", "exception_filter"),
+            ("GUARDS", "guards"),
+            ("Inputs", "inputs"),
+            ("BIN", "bin"),
+            ("LIB", "lib"),
+            ("Main", "main"),
+            ("OAuth", "oauth"),
+            ("OAUTH", "oauth"),
+        ] {
+            let refused = validate_feature_name(name).expect_err(name);
+            assert!(refused.contains(&format!("`{word}`")), "{name}: {refused}");
+        }
+        assert!(validate_feature_name("filter").is_ok());
+    }
+
+    /// A run of capitals is one word, as `#[instance]` reads an ident; the words of a
+    /// table are the name's own, one of a single letter included.
+    #[test]
+    fn a_run_of_capitals_is_one_word_and_a_letter_between_two_is_another() {
+        for (raw, snake, table) in [
+            ("ORDERS", "orders", "order"),
+            ("HTTPServer", "http_server", "http_server"),
+            ("BlogPosts", "blog_posts", "blog_post"),
+            ("a_b_tests", "a_b_tests", "a_b_test"),
+            ("x_y", "x_y", "x_y"),
+        ] {
+            let names = Names::parse(raw);
+            assert_eq!(names.snake, snake, "{raw}");
+            assert_eq!(names.table(), table, "{raw}");
+        }
+        for ident in ["GUARDS", "HTTPServer", "ReadReplica", "ExceptionFilter"] {
+            assert_eq!(
+                Names::parse(ident).snake,
+                nest_rs_codegen::snake_case(ident),
+                "{ident}"
+            );
+        }
     }
 
     /// A family's first level is its members': a product module there would
@@ -549,10 +644,12 @@ mod tests {
     /// scaffold's clippy refuses (`module_inception`).
     #[test]
     fn every_file_a_generator_writes_at_a_port_takes_a_word_no_port_may_take() {
-        for stem in ["module", "service", "entity", "command", "event", "subject"] {
+        for stem in [
+            "module", "service", "entity", "commands", "event", "subject",
+        ] {
             assert!(
                 validate_feature_name(stem).is_err(),
-                "a generator writes `<port>/{stem}.rs`, so no port may be `{stem}`",
+                "a generator writes `{stem}` at a port, so no port may be `{stem}`",
             );
         }
     }
@@ -712,15 +809,29 @@ mod tests {
     }
 
     #[test]
-    fn command_file_layout_mirrors_the_dto_rule() {
-        assert_eq!(command_file("transcode", 1), "command.rs");
-        assert_eq!(
-            command_file("transcode", 2),
-            "commands/transcode_command.rs"
-        );
-        assert_eq!(
-            command_file("generate_media_variant", 2),
-            "commands/generate_media_variant_command.rs"
-        );
+    fn a_listener_answers_a_fact_by_what_happened() {
+        for (event, method) in [
+            ("PostPublishedEvent", "on_post_published"),
+            ("PostChangedEvent", "on_post_changed"),
+            ("OrderPlacedEvent", "on_order_placed"),
+        ] {
+            assert_eq!(listener_method(event), method);
+        }
+        for (port, module) in [
+            ("posts", "post_changed_event"),
+            ("blog_posts", "blog_post_changed_event"),
+        ] {
+            assert_eq!(Names::parse(port).event_mod(), module);
+        }
+    }
+
+    #[test]
+    fn a_queue_payloads_file_drops_the_word_its_folder_says() {
+        for (port, module) in [
+            ("posts", "process_post"),
+            ("blog_posts", "process_blog_post"),
+        ] {
+            assert_eq!(Names::parse(port).command_mod(), module);
+        }
     }
 }

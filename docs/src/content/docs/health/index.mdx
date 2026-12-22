@@ -10,7 +10,7 @@ import { Aside } from '@astrojs/starlight/components';
 A health indicator is a method on an `#[injectable]` provider, tagged with the
 probe it answers. It returns `Ok(())` for `up` and an error for `down`:
 
-```rust title="crates/features/src/upstream/health/indicator.rs"
+```rust title="crates/features/src/upstream/indicator.rs"
 use std::sync::Arc;
 
 use nest_rs::core::{anyhow, injectable};
@@ -19,13 +19,13 @@ use nest_rs::health::indicators;
 use crate::upstream::UpstreamClient;
 
 #[injectable]
-pub struct UpstreamHealthIndicator {
+pub struct UpstreamIndicator {
     #[inject]
     client: Arc<UpstreamClient>,
 }
 
 #[indicators]
-impl UpstreamHealthIndicator {
+impl UpstreamIndicator {
     #[readiness]
     async fn upstream(&self) -> anyhow::Result<()> {
         self.client.ping().await?;
@@ -76,25 +76,28 @@ resource the app opens joins them with no import of its own.
 
 ### Importing a feature's indicators
 
-A feature's indicators sit in its `health` adapter, a module of their own:
+A feature lists its indicators beside its service, in the module every one of its
+adapters imports:
 
-```rust title="crates/features/src/upstream/health/module.rs"
+```rust title="crates/features/src/upstream/module.rs"
 use nest_rs::core::module;
 
-use crate::upstream::health::indicator::UpstreamHealthIndicator;
+use super::client::UpstreamClient;
+use super::indicator::UpstreamIndicator;
 
-#[module(providers = [UpstreamHealthIndicator])]
-pub struct UpstreamHealthModule;
+#[module(providers = [UpstreamClient, UpstreamIndicator])]
+pub struct UpstreamModule;
 ```
 
-The app root imports it beside `HealthModule`:
+An app reaching that module, itself or through an adapter, checks the indicator once it
+imports `HealthModule`:
 
 ```rust title="apps/api/src/module.rs"
-use features::upstream::UpstreamHealthModule;
+use features::posts::PostsHttpModule; // imports `UpstreamModule`
 use nest_rs::core::module;
 use nest_rs::health::HealthModule;
 
-#[module(imports = [HealthModule, UpstreamHealthModule])]
+#[module(imports = [HealthModule, PostsHttpModule])]
 pub struct ApiModule;
 ```
 
@@ -225,7 +228,7 @@ use sea_orm::DatabaseConnection;
 use crate::upstream::UpstreamClient;
 
 #[injectable]
-pub struct AppHealth {
+pub struct AppHealthIndicator {
     #[inject]
     db: Arc<DatabaseConnection>,
     #[inject]
@@ -233,7 +236,7 @@ pub struct AppHealth {
 }
 
 #[indicators]
-impl AppHealth {
+impl AppHealthIndicator {
     #[readiness]
     async fn upstream(&self) -> anyhow::Result<()> {
         self.upstream.ping().await?;
@@ -255,10 +258,12 @@ method with no return is always `up`. The method stays callable like any other.
 
 ### Choosing where it lives
 
-An indicator is an adapter, so it sits in its feature's `health` folder:
+An indicator serves no edge, so it sits at its feature's root, never in a `health/`
+folder:
 
 ```text
-crates/features/src/upstream/health/
+crates/features/src/upstream/
+├── client.rs
 ├── indicator.rs
 └── module.rs
 ```
@@ -269,8 +274,8 @@ A file lives in `crates/features/` once another app could reuse it, and under
 | Scope | Home | Example |
 |---|---|---|
 | Framework primitive (any nestrs project) | `crates/nest-rs-<concern>/` behind a Cargo feature | `redis`, from `RedisModule` |
-| Product feature (any app of this repo) | `crates/features/<feature>/health/` | `UpstreamHealthIndicator` |
-| App-specific glue (this binary only) | `apps/<x>/<feature>/health/` (exception) | a deployment-quirk check |
+| Product feature (any app of this repo) | `crates/features/src/<feature>/indicator.rs` | `UpstreamIndicator` |
+| App-specific glue (this binary only) | `apps/<x>/src/<feature>/indicator.rs` (exception) | a deployment-quirk check |
 
 A loose `health.rs` in `apps/<x>/src/` would belong to no `#[module]`
 ([a feature of its own](/fundamentals/modules/#a-feature-of-its-own)).
@@ -280,7 +285,7 @@ A loose `health.rs` in `apps/<x>/src/` would belong to no `#[module]`
 An indicator under [`#[resilient]`](/resilience/) reports `down` on its probe
 while its policy refuses it:
 
-```rust title="crates/features/src/upstream/health/indicator.rs"
+```rust title="crates/features/src/upstream/indicator.rs"
 use std::sync::Arc;
 
 use nest_rs::core::injectable;
@@ -290,7 +295,7 @@ use nest_rs::resilience::{ResilienceError, ResiliencePolicy, resilient};
 use crate::upstream::{Upstream, UpstreamClient, UpstreamError};
 
 #[injectable]
-pub struct UpstreamHealthIndicator {
+pub struct UpstreamIndicator {
     #[inject]
     client: Arc<UpstreamClient>,
     #[inject]
@@ -298,7 +303,7 @@ pub struct UpstreamHealthIndicator {
 }
 
 #[indicators]
-impl UpstreamHealthIndicator {
+impl UpstreamIndicator {
     #[readiness]
     #[resilient(upstream, timeout = "200ms")]
     async fn upstream(&self) -> Result<(), ResilienceError<UpstreamError>> {
@@ -361,21 +366,27 @@ check, since their outage must not take every replica out of rotation.
 
 An indicator runs only in an app whose root imports its module, directly or
 through another, as every discovered unit does
-([module-gating](/fundamentals/modules/)). A worker linking the `upstream`
-feature but not importing `UpstreamHealthModule` runs no `upstream` check, and
-says so once at boot:
+([module-gating](/fundamentals/modules/)). A worker linking the `features` crate but
+reaching no module that imports `UpstreamModule` runs no `upstream` check, and says so
+once at boot:
 
 ```text
- WARN nest_rs::health: skipped indicator: no instance of the provider in this
-      app's container indicator="upstream" kind="readiness"
-      origin="api::upstream::health" cause="module_not_imported"
-      hint="its module `UpstreamHealthModule` is not imported by this app: import
-      it, or delete the methods"
+DEBUG nest_rs::health: skipped indicator: not this app's to run
+      indicator="upstream" kind="readiness" origin="features::upstream::indicator"
+      cause="dependency" hint=a host of a dependency whose module `UpstreamModule`
+      this app does not import
 ```
 
-That line is a `warn` for your app's own indicator, and `debug`
-(`cause="dependency"`) for one a crate it depends on ships. A key under
-`details` is the other proof:
+The line is a `warn` when the indicator is in the app's own crate. An app reaching
+`UpstreamModule` that does not import `HealthModule` warns too:
+
+```text
+ WARN nest_rs::app: host not served: the health probes are not mounted
+      host="UpstreamIndicator" module="UpstreamModule"
+      import="nest_rs::health::HealthModule"
+```
+
+A key under `details` is the other proof:
 
 ```console
 $ curl -s http://localhost:3000/health/ready | jq '.details | keys'

@@ -1,19 +1,38 @@
 ---
 title: Architecture and naming
-description: "Where a file goes and what it may be called: five naming levels, two kinds of module file, and a three-question test for naming any provider."
+description: "Where a file goes and what its types are called: a name read from its end, a table of every role, and the words a module may not take."
 ---
 
-From a path you know the type, and from a type its file:
+**A name holds what it takes to find its file and to tell it from its siblings, and
+nothing more.** From a path you know the type, and from a type its file:
 
 ```text
 users/http/controller.rs     UsersController
 audio/queue/processor.rs     AudioProcessor
-audio/schedule/tasks.rs      AudioTasks
-authz/module.rs              AuthzModule
+http/interceptor.rs          AuditHttpInterceptor
+posts/guard.rs               PostAuthorGuard
+audio/dtos/transcode.rs      TranscodeDto
 ```
 
-`#[module]` lists `imports` and `providers`, and nothing says which provider is a
-controller or a guard. The name says it.
+## Reading a name
+
+Read it from its end:
+
+1. **Its last word is its file.** `PostsController` is in `controller.rs`. A provider
+   always ends in its role. An entity or a subject has no role word: `User`, `City`.
+2. **The word before it is the folder, where several folders may hold that file.** A
+   guard may stand in any edge or at the module's root, so `SignInHttpGuard` is in
+   `sign_in/http/guard.rs` and `PostAuthorGuard` in `posts/guard.rs`. Only `http/` holds
+   a controller, so nobody writes `PostsHttpController`.
+3. **Its first word is its module.** A host such as a controller, a module, a config, a
+   service and an indicator spell it as the folder does; any other type may use the
+   singular. A type whose first word is no module's takes its own file in the role's
+   plural folder: `JwtStrategy` is in `strategies/jwt.rs`.
+4. **What is left tells it from its siblings, where it has any.** `PostsController`
+   stands alone; `PostsV1Controller` and `PostsV2Controller` stand side by side.
+
+[`nestrs lint`](/cli/#checking-the-names) holds your code to this and prints the name and
+the file to move to.
 
 ## Five levels of name, and none overflows
 
@@ -68,7 +87,7 @@ It writes `crates/features/src/cities/` and the entity `City`.
 and no other crate can inject it:
 
 ```rust title="crates/features/src/users/mod.rs (from the demo, abridged)"
-mod dto;
+mod dtos;
 mod entities;
 mod module;
 mod service;
@@ -148,23 +167,41 @@ policy, in `ability.rs`, named for what it is.
 
 ## The role table
 
-| Role | File |
-|---|---|
-| DI module | `module.rs` |
-| Folder index | `mod.rs` |
-| Service | `service.rs` / `services/` |
-| Controller / Resolver / Gateway | `http/controller.rs` / `graphql/resolver.rs` / `ws/gateway.rs` |
-| Processor / Scheduled tasks / Tool | `queue/processor.rs` / `schedule/tasks.rs` / `mcp/tool.rs` |
-| Event listener host | `events/listener.rs` |
-| Entity | `entity.rs` / `entities/` |
-| Guard / Strategy / Pipe | `guard.rs` / `strategy.rs` / `pipe.rs` |
-| Interceptor / Exception filter | `interceptor.rs` / `exception_filter.rs` |
-| Module config | `config.rs` |
-| An edge's view of its unit, `<Edge>View` | `view.rs`, at the edge crate's root |
-| Shared test doubles | `testing.rs`, at the crate's root, under `#[cfg(test)]` or a `test-support` feature |
-| Error types / Constants | `error.rs` / `constants.rs` |
+| Role | Name | File | Never |
+|---|---|---|---|
+| HTTP controller | `UsersController` | `http/controller.rs` | `UsersHttpController` |
+| GraphQL resolver | `UsersResolver` | `graphql/resolver.rs` | `UsersGraphqlResolver` |
+| WebSocket gateway | `ChatGateway` | `ws/gateway.rs` | `ChatSocket` |
+| Queue processor | `AudioProcessor` | `queue/processor.rs` | `AudioWorker` |
+| Scheduled tasks | `AudioTasks` | `schedule/tasks.rs` | `AudioScheduler` |
+| MCP tool | `PostsTool` | `mcp/tool.rs` | `PostsTools` |
+| Event listener | `PostsListener` | `events/listener.rs` | `PostsSubscriber` |
+| DI module | `UsersModule`, `UsersHttpModule` | `module.rs` | `HttpUsersModule` |
+| Module config | `AudioConfig` | `config.rs` | a nested struct named `…Config` |
+| Service | `UsersService`, `InputService` | `service.rs`, `services/input.rs` | a provider with no domain logic |
+| Health indicator | `UpstreamIndicator` | `indicator.rs` | a `health/` folder in a feature |
+| Guard | `PostAuthorGuard`, `SignInHttpGuard`, `ApiKeyGuard` | `guard.rs`, `guards/api_key.rs` | `SignInGuard` under `http/` |
+| Interceptor | `AuditHttpInterceptor` | `interceptor.rs`, `interceptors/` | `AuditInterceptor` under `http/` |
+| Exception filter | `DomainExceptionFilter` | `exception_filter.rs`, `exception_filters/` | `DomainFilter` |
+| Strategy | `AuthnStrategy`, `JwtStrategy` | `strategy.rs`, `strategies/jwt.rs` | `AuthnJwt` |
+| App-wide pipe | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
+| An argument's pipe | `Trim` | `pipes/trim.rs` | `TrimPipe` |
+| Entity | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
+| Subject | `City`, `Transcoding` | `subject.rs`, `transcoding.rs` | `blog/blog.rs` |
+| Transfer object | `LoginDto` | `dto.rs`, `dtos/login.rs` | `dtos/login_dto.rs` |
+| Queue payload | `TranscodeCommand` | `command.rs`, `commands/transcode.rs` | `commands/transcode_command.rs` |
+| GraphQL input | `NameInput` | `graphql/inputs/name.rs` | `graphql/inputs/name_input.rs` |
+| Published fact | `PostPublishedEvent` | `event.rs`, `post_published_event.rs` where several | a plural folder: `events/` is the edge |
+| Queue marker | `AudioQueue`, for the queue named `audio` | beside the payload it carries | `TranscodeQueue` |
+| Error | `PostError` | `error.rs`, or beside the one concern raising it | `PostFailure` |
+| Custom provider | `PublicationStore` | `publication_store.rs` | a `…Service` |
 
-### Placing an adapter's role
+Four more file names are fixed: `mod.rs`, `constants.rs`, `view.rs` for the
+[unit a new edge dispatches](/extending/#declaring-a-unit-and-filing-its-line), and
+`testing.rs` for the test doubles a crate shares, under `#[cfg(test)]` or a
+`test-support` feature.
+
+### Placing a role in its folder
 
 A role serving one transport stands in that transport's folder:
 
@@ -179,45 +216,60 @@ layer keeps it at the crate's.
 A role name wins over `Service` only when the framework is the sole caller and the file
 holds no domain logic. A lifecycle hook never renames a service.
 
+### Naming a struct nested in a config
+
+Only the `#[config]` itself is named `…Config`. A struct nested in it is named for the
+module, in the singular, then for what it holds. Where that word is an edge's, add
+`Options`, since `AudioQueue` is already the queue's marker:
+
+```text
+audio/config.rs     AudioConfig          the #[config]
+                    AudioLimits          nested in it
+                    AudioQueueOptions    nested in it, and `queue` is an edge
+```
+
 ## The name everything else takes
 
 ### Pairing a file and its type
 
-The file and its folder, read together, spell the type:
+An enum, an alias or a plain struct takes no role word. The file and its folder, read
+together, spell the type:
 
 ```text
 seaorm/src/repo.rs               Repo
 redis/src/connection.rs          RedisConnection
 events/src/bus.rs                EventBus
-authn/src/strategies/jwt.rs      JwtStrategy
-throttler/store.rs               RedisThrottler
+throttler/store.rs               RedisThrottlerStore
 audio/transcoding.rs             Transcoding
 cities/subject.rs                City
 core/src/scope.rs                Scoped
 queue/src/consume.rs             consume::attempt, a function
 ```
 
-The shared word may stand in the folder or its singular, or be an inflection. A file
-whose main export is a function is a namespace, and owes no pairing. `nestrs lint`
-refuses one shape: a stem that appears nowhere in what the file declares.
+The shared word may stand in the folder or its singular, or be an inflection or an
+abbreviation (`Ctx`). A file whose main export is a function is a namespace, and owes no pairing. `nestrs lint`
+refuses one shape here: a stem that appears nowhere in what the file declares.
 
 A [`#[subject]`](/authz/#subjects-no-table-holds) named for what it grants is a file of
 its own, as `Transcoding` is. One named for its port is `subject.rs`, as `City` is.
 
 ## When a role repeats
 
-A plural folder carries several of a role, and one of a kind is a file, `dto.rs`. The
-singular trait file stays at the parent:
+One of a kind is a file, `dto.rs`. Several stand in the role's plural folder, one
+bare-named file each, since the folder already says the role:
 
-| Folder | File | Type |
-|---|---|---|
-| `services/`, `strategies/`, `pipes/` | bare: `input.rs` | `InputService` |
-| `entities/` | bare: `user.rs` | `User` |
-| `dtos/`, `commands/` | suffixed: `login_dto.rs` | `LoginDto` |
+```text
+services/input.rs        InputService
+strategies/jwt.rs        JwtStrategy
+entities/user.rs         User
+dtos/login.rs            LoginDto
+commands/transcode.rs    TranscodeCommand
+```
 
-Events take no plural folder, since `events/` is an edge: one payload is `event.rs` at
-the port, and several are `<fact>_event.rs`. A second service is a last resort, once a
-factory, a client or an enum has been taken out of the first.
+The singular trait file stays at the parent. Events take no plural folder, since
+`events/` is an edge: one payload is `event.rs` at the port, and several are
+`<fact>_event.rs`. A second service is a last resort, once a factory, a client or an enum
+has been taken out of the first.
 
 ## What a folder may not be called
 
@@ -229,16 +281,19 @@ place: every crate composes on it, and it composes on none.
 A module takes none of these words, nor a family's:
 
 ```
-structure   apps  crates  features  src  tests
-roles       mod  module  service  controller  resolver  gateway  tool
-            processor  tasks  listener  guard  strategy  pipe  config
-            interceptor  filter
+structure   apps  crates  features  src  bin  tests
+roles       mod  lib  main  module  service  controller  resolver  gateway
+            tool  processor  tasks  listener  indicator  guard  strategy
+            pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  subject
-plurals     services  entities  dtos  commands  strategies  pipes
+singulars   dto  command  event  input  subject
+plurals     services  entities  dtos  commands  inputs  guards
+            interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events
 families    oauth
 ```
+
+`bin`, `lib` and `main` are Cargo's and Rust's own file names; the rest are the layout's.
 
 A module about desktop applications is `programs/`; the one signing your users in is
 `sign_in/`.
@@ -264,8 +319,8 @@ $ nestrs g resource queue
 error: `queue` is reserved — the layout already spends it as the name of a transport adapter folder (`queue/`), so a module of that name makes every path that mentions it ambiguous. Pick the domain word instead: a module about desktop applications is `programs`, not `apps`.
 ```
 
-A file named for nothing it declares is refused by `nestrs lint`, which prints the file
-and what it holds ([Checking the names](/cli/#checking-the-names)).
+A name that leads to another file is refused by `nestrs lint`, which prints the name or
+the file it should have ([Checking the names](/cli/#checking-the-names)).
 
 ## Going further
 

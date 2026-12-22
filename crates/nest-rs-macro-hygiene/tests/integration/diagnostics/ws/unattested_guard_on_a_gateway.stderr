@@ -12,17 +12,17 @@ help: the trait `GuardFor<HttpView>` is not implemented for `UnattestedGuard`
    = note: a guard's `check` decides the units it declares; bound where its units are another edge's, it would run a decision written for a view they do not have
    = note: write the guard's decision for `HttpView` units in `Guard::check` (overriding `Guard::check_http` only where the HTTP request differs from the unit), then declare `impl GuardFor<HttpView> for UnattestedGuard {}`
 help: the following other types implement trait `GuardFor<V>`
-  --> $WORKSPACE/crates/nest-rs-authz/src/guard.rs
-   |
-   | impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AbilityGuard<F> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AbilityGuard<F>`
-   |
-  ::: $WORKSPACE/crates/nest-rs-authn/src/guard.rs
+  --> $WORKSPACE/crates/nest-rs-authn/src/guards/authn.rs
    |
    | impl<S: Strategy> GuardFor<HttpView> for AuthnGuard<S> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AuthnGuard<S>`
    |
-  ::: $WORKSPACE/crates/nest-rs-authn/src/development.rs
+  ::: $WORKSPACE/crates/nest-rs-authz/src/guard.rs
+   |
+   | impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for AuthzGuard<F> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AuthzGuard<F>`
+   |
+  ::: $WORKSPACE/crates/nest-rs-authn/src/guards/development_only.rs
    |
    | impl GuardFor<HttpView> for DevelopmentOnlyGuard {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DevelopmentOnlyGuard`

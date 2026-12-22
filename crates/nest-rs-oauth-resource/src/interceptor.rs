@@ -1,4 +1,4 @@
-//! [`ResourceChallenge`] — completes the `Bearer` challenge of every refusal an
+//! [`OAuthResourceChallengeInterceptor`] — completes the `Bearer` challenge of every refusal an
 //! HTTP unit answers: the RFC 9728 discovery pointer on a `401`, and the RFC
 //! 6750 `insufficient_scope` step-up on a `403` whose token was merely too
 //! narrow. What else the refusal's `WWW-Authenticate` holds leaves as it was.
@@ -25,19 +25,19 @@ use crate::metadata::ProtectedResourceMetadata;
 /// [`OAuthResourceModule`](crate::OAuthResourceModule), at the unit stage of
 /// every HTTP unit, around its guards.
 #[interceptor(stage = unit)]
-pub(crate) struct ResourceChallenge {
+pub(crate) struct OAuthResourceChallengeInterceptor {
     #[inject]
     metadata: Arc<ProtectedResourceMetadata>,
 }
 
-impl Layer for ResourceChallenge {
+impl Layer for OAuthResourceChallengeInterceptor {
     fn serves(&self, unit: Unit) -> bool {
         unit.edge() == Some(Edge::Http)
     }
 }
 
 #[async_trait]
-impl Interceptor for ResourceChallenge {
+impl Interceptor for OAuthResourceChallengeInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         if let Some(response) = HttpView::of(cx)?.response_mut() {
@@ -47,7 +47,7 @@ impl Interceptor for ResourceChallenge {
     }
 }
 
-impl ResourceChallenge {
+impl OAuthResourceChallengeInterceptor {
     fn stamp(&self, res: &mut Response) {
         match res.status() {
             StatusCode::UNAUTHORIZED => self.stamp_discovery(res),
@@ -190,7 +190,7 @@ mod tests {
             Default::default(),
         )
         .expect("the path decodes");
-        ResourceChallenge {
+        OAuthResourceChallengeInterceptor {
             metadata: Arc::new(metadata),
         }
         .stamp(&mut res);

@@ -30,7 +30,7 @@ use nest_rs_core::operation_log::{ERROR, FiledOnce, Line, OK, PANIC, Unwinding};
 use nest_rs_core::{Problem, code};
 use nest_rs_core::{RequestContinuation, RequestScope};
 use nest_rs_database::{
-    AtomicError, ExecutorScope, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec, run_unit,
+    AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, run_unit,
 };
 use nest_rs_http::__private::RequestDeadline;
 use tracing::Instrument;
@@ -450,7 +450,7 @@ impl Answered {
         matches!(self, Self::Executed(response) if response.data != Value::Null)
     }
 
-    fn unhonoured(_: Unhonoured) -> Self {
+    fn unhonoured(_: UnhonouredError) -> Self {
         Self::Unhonoured
     }
 

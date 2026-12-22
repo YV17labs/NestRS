@@ -204,8 +204,8 @@ generated code needs, beside the greeting the scaffold wired on page 1:
 use nest_rs::core::module;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 
-use features::authn::AuthnHttpModule;
 use features::blog::BlogHttpModule;
+use features::dev_token::DevTokenHttpModule;
 use features::posts::PostsHttpModule;
 
 #[module(
@@ -213,7 +213,7 @@ use features::posts::PostsHttpModule;
         BlogHttpModule,
         PostsHttpModule,
         SeaOrmDatabaseModule,
-        AuthnHttpModule,
+        DevTokenHttpModule,
     ],
 )]
 pub struct BlogModule;
@@ -228,10 +228,10 @@ Each line is an edge `blog` serves or a backend its root chooses:
   it brings: the access graph checks each import where it is used.
 - `SeaOrmDatabaseModule` is the data layer every route `#[crud]` generates
   runs on — [the next page](/tutorial/database/) reads it.
-- `AuthnHttpModule` serves `POST /auth/dev-token`, the development token the
+- `DevTokenHttpModule` serves `POST /auth/dev-token`, the development token the
   next page's `curl`s carry, behind the framework's `DevelopmentOnlyGuard`,
   which refuses the boot outside development and test: delete it with
-  `crates/features/src/authn/http/` the day you write the real login.
+  `crates/features/src/dev_token/` the day you write the real login.
 
 No manifest line moves: `apps/blog/Cargo.toml` depends on `features` already.
 

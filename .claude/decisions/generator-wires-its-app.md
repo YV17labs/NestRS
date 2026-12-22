@@ -132,3 +132,36 @@ Refused:
 
 Held by the unit tests of `crates/nest-rs-cli/src/expose.rs`, and the integration test
 comparing every run of `g graphql` whole against the one over the generated entity.
+
+## 2026-12-22 — a contract the port declares is taken, never written twice
+
+`g queue` over a port holding its payload and its `#[queue]` marker declared the marker
+again, `g events` wrote a stand-in beside the fact the port publishes, and a line added by
+reading a source line by line landed inside a broken `use` group.
+
+Adopted:
+
+- **A queue the port declares is drained**, by its marker's name, else its wire name. Each
+  job answers `Err` until its body is written: one answered `Ok` is settled and gone.
+- **The fact a port publishes is listened for**, by a method named for it. Over several,
+  none is chosen: the run writes `<Entity>ChangedEvent` beside them and names the others.
+- **One reader, `Port`, answers what a port holds**, for every adapter and `g entity`, off
+  its module tree; a declaration is placed off the file's syntax.
+- **A run leaves each module one file, and joins none no `mod` declares**: it refuses,
+  naming the file.
+
+Refused:
+
+- **Refusing the run over a declared queue, or advising to move a fact**: a step the
+  generator could take.
+- **An `--event` flag, or a method per fact**: a choice of the developer's, one line to
+  write.
+- **Draining any marker of the port**: another marker is another queue.
+- **Converting a module held inline, under a `#[path]` or for tests alone**: moving a
+  developer's body on a guess.
+- **Joining an `entities` index no `mod` declares**: it compiles files no build read.
+- **Reading a port's `#[cfg]`s**, on the item, its `mod`, its `use`, its file or a
+  `cfg_attr`: rustc refuses the import in a build without it.
+
+Held by the unit tests of `port.rs` and `wiring.rs`, the integration suite, and the
+scaffold suite's compile over ports laid out by hand.

@@ -39,16 +39,16 @@ pub const TARGET: &str = "nest_rs::oauth::server";
 
 mod config;
 mod error;
-mod guard;
+mod guards;
 mod module;
 mod registry;
-mod strategy;
+mod strategies;
 mod token;
 
 pub use config::OAuthServerConfig;
 pub use error::{TokenEndpointAuthMethod, TokenError};
-pub use guard::{ClientAuthenticationGuard, ClientGuard};
+pub use guards::{ClientAuthenticationGuard, ClientGuard};
 pub use module::{OAuthServerModule, OAuthServerSetup};
 pub use registry::{AuthenticatedClient, RegisteredClient, authenticate_against_registry};
-pub use strategy::ClientSecretBasicStrategy;
+pub use strategies::ClientSecretBasicStrategy;
 pub use token::{AccessTokenRequest, AccessTokenResponse, GrantType};

@@ -101,8 +101,8 @@ lets through on a `#[public]` route.
 A custom strategy binds exactly like the shipped one: `AuthnGuard<ApiKeyStrategy>`
 behind a type alias, listed in `providers`, bound with `#[use_guards(...)]`:
 
-```rust title="crates/features/src/authn/strategy.rs"
-use super::strategies::api_key::ApiKeyStrategy;
+```rust title="crates/features/src/authn/guard.rs"
+use super::strategies::ApiKeyStrategy;
 
 pub type AuthnGuard = nest_rs::authn::AuthnGuard<ApiKeyStrategy>;
 ```
@@ -167,10 +167,10 @@ and `nest_rs::core::current_tenant_id()` reads it back in a service or a process
 ### Proving the strategy behind its guard
 
 A strategy double behind `AuthnGuard::new` proves both answers in process, as
-[`nest-rs-authn`'s guard suite](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-authn/tests/integration/guard.rs)
+[`nest-rs-authn`'s guard suite](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-authn/tests/integration/guards/authn.rs)
 does:
 
-```rust title="from nest-rs-authn's guard.rs, abridged"
+```rust title="from nest-rs-authn's guard suite, abridged"
 struct AuthenticateAs(&'static str);
 
 #[async_trait]

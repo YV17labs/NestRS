@@ -6,7 +6,7 @@ use nest_rs::seaorm::SeaOrmDatabaseModule;
 use nest_rs::server_timing::ServerTimingModule;
 
 use features::audio::{AudioHttpModule, AudioScheduleModule};
-use features::audit::{AuditHttpModule, AuditInterceptor};
+use features::audit::{AuditHttpInterceptor, AuditHttpModule};
 use features::notifications::NotificationsHttpModule;
 use features::orgs::{OrgsGraphqlModule, OrgsHttpModule};
 use features::posts::{PostsGraphqlModule, PostsHttpModule};
@@ -31,6 +31,6 @@ use features::users::{UsersGraphqlModule, UsersHttpModule};
         AudioHttpModule,
         AudioScheduleModule,
     ],
-    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
 )]
 pub struct ApiModule;

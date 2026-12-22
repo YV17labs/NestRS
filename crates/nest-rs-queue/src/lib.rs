@@ -64,7 +64,7 @@
 //!
 //! **A push inside a transaction is filed after its commit.** A data driver
 //! keeping an outbox writes the job into the caller's transaction, and the
-//! [`OutboxRelay`], which [`OutboxModule`] attaches, files it once the unit
+//! [`OutboxRelay`], which [`QueueOutboxModule`] attaches, files it once the unit
 //! committed, at least once; a backend needs nothing for it beyond
 //! [`JobProducer::enqueue`]'s contract, an envelope whose job it holds filed
 //! once.
@@ -130,7 +130,7 @@ pub use job::Job;
 pub use job_id::JobId;
 pub use jobs::Jobs;
 pub use module::{QueueModule, QueueSetup};
-pub use outbox::{OutboxConfig, OutboxModule, OutboxRelay, OutboxSetup};
+pub use outbox::{OutboxRelay, QueueOutboxConfig, QueueOutboxModule, QueueOutboxSetup};
 pub use process_options::{ProcessOptions, Throttle};
 pub use producer::{ENQUEUE_BATCH, JobProducer};
 pub use push_options::{Delay, PushOptions};

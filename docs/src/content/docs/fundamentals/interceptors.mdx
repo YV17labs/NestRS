@@ -8,16 +8,16 @@ sidebar:
 An interceptor wraps a unit. It sees it before the handler runs, holds the outcome
 after, and calls `next.run(cx)` in between:
 
-```rust title="apps/api/src/interceptor.rs"
+```rust title="crates/features/src/trace/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
 use nest_rs::http::{HeaderValue, HttpView};
 
 #[injectable]
 #[derive(Layer)]
-pub struct Tracer;
+pub struct TraceInterceptor;
 
 #[async_trait]
-impl Interceptor for Tracer {
+impl Interceptor for TraceInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         if let Some(resp) = HttpView::of(cx).ok().and_then(HttpView::response_mut) {
@@ -76,13 +76,13 @@ the interceptor ahead of its stage's others in one scope. Import `async_trait` f
 
 Reach the reply through the HTTP view, once the rest of the unit ran:
 
-```rust title="apps/api/src/interceptor.rs"
+```rust title="crates/features/src/no_index/http/interceptor.rs"
 #[injectable]
 #[derive(Layer)]
-pub struct NoIndex;
+pub struct NoIndexHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for NoIndex {
+impl Interceptor for NoIndexHttpInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         if let Some(resp) = HttpView::of(cx).ok().and_then(HttpView::response_mut) {
@@ -104,9 +104,9 @@ A module's `providers` lists the interceptor, and one of three scopes binds it:
 
 | Scope | Binding | Runs around |
 |---|---|---|
-| **App** | `GlobalInterceptors<(Tracer,)>` in the providers of the module the app boots | every unit's handler, on every edge |
-| **Host** | `#[use_interceptors(Tracer)]` on the controller, resolver, gateway, MCP host or worker block | each of its handlers |
-| **Handler** | `#[use_interceptors(Tracer)]` beside a verb | that handler |
+| **App** | `GlobalInterceptors<(TraceInterceptor,)>` in the providers of the module the app boots | every unit's handler, on every edge |
+| **Host** | `#[use_interceptors(TraceInterceptor)]` on the controller, resolver, gateway, MCP host or worker block | each of its handlers |
+| **Handler** | `#[use_interceptors(TraceInterceptor)]` beside a verb | that handler |
 
 ### Binding to a controller or a route
 
@@ -115,7 +115,7 @@ beside a verb, around that route alone:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
-#[use_interceptors(Tracer)]
+#[use_interceptors(TraceInterceptor)]
 pub struct PostsController {
     #[inject]
     svc: Arc<PostsService>,
@@ -129,7 +129,7 @@ impl PostsController {
 
     #[get("/latest")]
     #[public]
-    #[use_interceptors(NoIndex)]
+    #[use_interceptors(NoIndexHttpInterceptor)]
     async fn latest(&self) -> Result<Json<Vec<Post>>> { /* ... */ }
 }
 ```
@@ -144,16 +144,16 @@ The demo's API audits every write it admits. The interceptor says which units it
 
 ```rust title="crates/features/src/audit/http/interceptor.rs (from the demo, abridged)"
 #[injectable]
-pub struct AuditInterceptor;
+pub struct AuditHttpInterceptor;
 
-impl Layer for AuditInterceptor {
+impl Layer for AuditHttpInterceptor {
     fn serves(&self, unit: Unit) -> bool {
         unit.edge() == Some(Edge::Http)
     }
 }
 
 #[async_trait]
-impl Interceptor for AuditInterceptor {
+impl Interceptor for AuditHttpInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         // …
@@ -171,7 +171,7 @@ The module the app boots lists it, the first listed outermost:
         AuditHttpModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
 )]
 pub struct ApiModule;
 ```
@@ -195,10 +195,10 @@ use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
 
 #[interceptor(stage = unit)]
 #[derive(Layer)]
-pub struct Timing;
+pub struct TimingInterceptor;
 
 #[async_trait]
-impl Interceptor for Timing {
+impl Interceptor for TimingInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         next.run(cx).await
     }
@@ -226,16 +226,16 @@ exception: async-graphql answers them itself, so no [guard](/guards/#binding-to-
 interceptor or exception filter runs there. At a root field, `GraphqlView` says
 which one runs:
 
-```rust title="apps/api/src/interceptor.rs"
+```rust title="crates/features/src/timing/graphql/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
 use nest_rs::graphql::{GraphqlView, unit};
 
 #[injectable]
 #[derive(Layer)]
-pub struct FieldTiming;
+pub struct TimingGraphqlInterceptor;
 
 #[async_trait]
-impl Interceptor for FieldTiming {
+impl Interceptor for TimingGraphqlInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let started = std::time::Instant::now();
         let outcome = next.run(cx).await;
@@ -253,7 +253,7 @@ A resolver binds it as a controller does:
 
 ```rust title="crates/features/src/users/graphql/resolver.rs"
 #[resolver]
-#[use_interceptors(FieldTiming)]
+#[use_interceptors(TimingGraphqlInterceptor)]
 pub struct UsersResolver {
     #[inject]
     svc: Arc<UsersService>,
@@ -271,7 +271,7 @@ Three places run less, each because of what it is:
 
 ### Asserting an interceptor ran
 
-Boot the module, call a route that binds `NoIndex` and one that does not:
+Boot the module, call a route that binds `NoIndexHttpInterceptor` and one that does not:
 
 ```rust title="crates/features/tests/e2e/posts.rs"
 let app = TestApp::for_module::<PostsHttpModule>().await?;

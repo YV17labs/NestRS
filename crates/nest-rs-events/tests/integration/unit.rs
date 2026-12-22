@@ -19,12 +19,12 @@ struct Priced;
 
 #[injectable]
 #[derive(Default)]
-struct MeteredListeners;
+struct MeteredListener;
 
 #[listeners]
 #[meta(Audit("listeners"))]
 #[meta(Cost(1))]
-impl MeteredListeners {
+impl MeteredListener {
     #[on_event]
     #[meta(Cost(5))]
     async fn on_priced(&self, _event: Priced) {}
@@ -36,16 +36,16 @@ impl MeteredListeners {
 
 #[injectable]
 #[derive(Default)]
-struct TariffListeners;
+struct TariffListener;
 
-impl TariffListeners {
+impl TariffListener {
     const TRAIL: &'static str = "tariff";
     const BASE: u32 = 3;
 }
 
 #[listeners]
 #[meta(Audit(Self::TRAIL))]
-impl TariffListeners {
+impl TariffListener {
     #[on_event]
     #[meta(Cost(Self::BASE))]
     async fn on_priced(&self, _event: Priced) {}
@@ -53,9 +53,9 @@ impl TariffListeners {
 
 #[test]
 fn a_listener_declares_its_unit_address_and_metadata() {
-    let handler = MeteredListeners::__NESTRS_HANDLER_ON_PRICED;
+    let handler = MeteredListener::__NESTRS_HANDLER_ON_PRICED;
     assert_eq!(handler.unit(), nest_rs_events::unit::DISPATCH);
-    assert_eq!(handler.host_name(), "MeteredListeners");
+    assert_eq!(handler.host_name(), "MeteredListener");
     assert_eq!(handler.method(), "on_priced");
     assert_eq!(handler.address(), "Priced", "the event it listens to");
     assert_eq!(handler.posture(), Posture::System);
@@ -66,7 +66,7 @@ fn a_listener_declares_its_unit_address_and_metadata() {
 
 #[test]
 fn a_value_names_its_host_through_self_on_the_block_and_the_method() {
-    let reflector = TariffListeners::__NESTRS_HANDLER_ON_PRICED.reflector();
+    let reflector = TariffListener::__NESTRS_HANDLER_ON_PRICED.reflector();
     assert_eq!(reflector.get::<Cost>(), Some(&Cost(3)));
     assert_eq!(reflector.get::<Audit>(), Some(&Audit("tariff")));
 }

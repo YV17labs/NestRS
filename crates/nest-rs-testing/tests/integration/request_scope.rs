@@ -91,10 +91,10 @@ impl ScopeGateway {
 }
 
 #[mcp]
-struct ScopeHost;
+struct ScopeTool;
 
 #[tools]
-impl ScopeHost {
+impl ScopeTool {
     #[tool(description = "The request's id.")]
     #[public]
     async fn request_id(&self, id: Scoped<RequestId>) -> Result<String, McpError> {
@@ -104,7 +104,7 @@ impl ScopeHost {
 
 #[module(
     imports = [GraphqlModule, WsModule, McpModule::for_root(McpAccess::Public)],
-    providers = [Sequence, RequestId, ScopeController, ScopeResolver, ScopeGateway, ScopeHost],
+    providers = [Sequence, RequestId, ScopeController, ScopeResolver, ScopeGateway, ScopeTool],
 )]
 struct EveryEdgeModule;
 

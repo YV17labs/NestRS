@@ -4,7 +4,7 @@ use anyhow::Result;
 use nest_rs::core::injectable;
 use nest_rs::queue::processor;
 
-use crate::notifications::{NotificationsService, NotifyCommand, NotifyQueue};
+use crate::notifications::{NotificationsQueue, NotificationsService, NotifyCommand};
 
 #[injectable]
 pub struct NotificationsProcessor {
@@ -14,7 +14,7 @@ pub struct NotificationsProcessor {
 
 #[processor]
 impl NotificationsProcessor {
-    #[process(queue = NotifyQueue, retries = 3)]
+    #[process(queue = NotificationsQueue, retries = 3)]
     async fn notify(&self, job: NotifyCommand) -> Result<()> {
         self.svc.persist(job).await?;
         Ok(())

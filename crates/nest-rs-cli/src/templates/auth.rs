@@ -106,15 +106,20 @@ impl Claims {
 "#;
 
 pub(crate) const AUTHN_MOD: &str = r#"mod claims;
+mod guard;
 mod module;
 mod strategy;
 
-pub mod http;
-
 pub use claims::{Claims, Role, Subject};
-pub use http::AuthnHttpModule;
+pub use guard::AuthnGuard;
 pub use module::AuthnModule;
-pub use strategy::AuthnGuard;
+"#;
+
+pub(crate) const AUTHN_GUARD: &str = r#"use super::strategy::AuthnStrategy;
+
+/// Bind first, before the ability guard:
+/// `#[use_guards(AuthnGuard, AuthzGuard)]`.
+pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
 "#;
 
 pub(crate) const AUTHN_STRATEGY: &str = r#"use nest_rs::authn::JwtStrategy;
@@ -122,15 +127,12 @@ pub(crate) const AUTHN_STRATEGY: &str = r#"use nest_rs::authn::JwtStrategy;
 use crate::authn::Claims;
 
 pub type AuthnStrategy = JwtStrategy<Claims>;
-
-/// Bind first, before the ability guard:
-/// `#[use_guards(AuthnGuard, AuthzGuard)]`.
-pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
 "#;
 
 pub(crate) const AUTHN_MODULE: &str = r#"use nest_rs::core::module;
 
-use super::strategy::{AuthnGuard, AuthnStrategy};
+use super::guard::AuthnGuard;
+use super::strategy::AuthnStrategy;
 
 #[module(
     imports = [nest_rs::authn::AuthnModule],
@@ -139,30 +141,22 @@ use super::strategy::{AuthnGuard, AuthnStrategy};
 pub struct AuthnModule;
 "#;
 
-// authn/http/ — the development token route, behind the framework's
+// dev_token/ — the development token route, behind the framework's
 // `DevelopmentOnlyGuard`, which refuses the request and the boot outside
 // `development` / `test`. Deleted the day the real login lands.
 
-pub(crate) const AUTHN_HTTP_MOD: &str = r#"mod controller;
-mod module;
+pub(crate) const DEV_TOKEN_MOD: &str = r#"mod dto;
 
-pub use module::AuthnHttpModule;
+pub mod http;
+
+pub use dto::DevTokenDto;
+pub use http::DevTokenHttpModule;
 "#;
 
-/// The route the tutorial `curl`s. `#[public]`: the environment check stands in
-/// for the credential this route deliberately does not have. Only the handler
-/// is the app's: it builds the app's own `Claims`, issued to the route itself
-/// as their client, and answers RFC 6749 §5.1's response, which the framework
-/// renders.
-pub(crate) const AUTHN_HTTP_CONTROLLER: &str = r#"use std::sync::Arc;
-
-use nest_rs::authn::{DevelopmentOnlyGuard, JwtService};
-use nest_rs::core::input;
-use nest_rs::http::{Json, Result, controller, routes};
-use nest_rs::oauth::server::AccessTokenResponse;
+pub(crate) const DEV_TOKEN_DTO: &str = r#"use nest_rs::core::input;
 use uuid::Uuid;
 
-use crate::authn::{Claims, Role, Subject};
+use crate::authn::Role;
 
 #[input]
 #[derive(Debug, Default)]
@@ -171,6 +165,28 @@ pub struct DevTokenDto {
     pub sub: Option<Uuid>,
     pub roles: Vec<Role>,
 }
+"#;
+
+pub(crate) const DEV_TOKEN_HTTP_MOD: &str = r#"mod controller;
+mod module;
+
+pub use module::DevTokenHttpModule;
+"#;
+
+/// The route the tutorial `curl`s. `#[public]`: the environment check stands in
+/// for the credential this route deliberately does not have. Only the handler
+/// is the app's: it builds the app's own `Claims`, issued to the route itself
+/// as their client, and answers RFC 6749 §5.1's response, which the framework
+/// renders.
+pub(crate) const DEV_TOKEN_HTTP_CONTROLLER: &str = r#"use std::sync::Arc;
+
+use nest_rs::authn::{DevelopmentOnlyGuard, JwtService};
+use nest_rs::http::{Json, Result, controller, routes};
+use nest_rs::oauth::server::AccessTokenResponse;
+use uuid::Uuid;
+
+use crate::authn::{Claims, Role, Subject};
+use crate::dev_token::DevTokenDto;
 
 #[controller(path = "/auth")]
 #[use_guards(DevelopmentOnlyGuard)]
@@ -199,7 +215,7 @@ impl DevTokenController {
 }
 "#;
 
-pub(crate) const AUTHN_HTTP_MODULE: &str = r#"use nest_rs::authn::DevelopmentOnlyGuard;
+pub(crate) const DEV_TOKEN_HTTP_MODULE: &str = r#"use nest_rs::authn::DevelopmentOnlyGuard;
 use nest_rs::core::module;
 
 use super::controller::DevTokenController;
@@ -209,7 +225,7 @@ use crate::authn::AuthnModule;
     imports = [AuthnModule],
     providers = [DevelopmentOnlyGuard, DevTokenController],
 )]
-pub struct AuthnHttpModule;
+pub struct DevTokenHttpModule;
 "#;
 
 pub(crate) const AUTHZ_MOD: &str = r#"mod ability;
@@ -269,13 +285,11 @@ use crate::authn::AuthnModule;
 pub struct AuthzModule;
 "#;
 
-/// At the `authz/` root, not under `authz/http/`: `AbilityGuard` answers every
-/// transport.
-pub(crate) const AUTHZ_GUARD: &str = r#"use nest_rs::authz::AbilityGuard;
+/// At the `authz/` root, not under `authz/http/`: the framework's `AuthzGuard`
+/// answers every transport.
+pub(crate) const AUTHZ_GUARD: &str = r#"use crate::authz::AuthzAbility;
 
-use crate::authz::AuthzAbility;
-
-pub type AuthzGuard = AbilityGuard<AuthzAbility>;
+pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;
 "#;
 
 // authz/graphql/ — the guards at `/graphql`'s request (`nestrs g graphql`);

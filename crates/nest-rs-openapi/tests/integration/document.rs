@@ -380,7 +380,7 @@ async fn the_uri_strategy_document_does_not_move() {
 /// global pool's, its controller's and its own — whatever the guard is named.
 mod guards {
     use nest_rs_authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Read, subject};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AuthzGuard, Read, subject};
     use nest_rs_core::async_trait;
     use nest_rs_core::{
         Ambient, AmbientValue, ChallengeScheme, DenialDocument, Layer, UnitContext, injectable,
@@ -618,7 +618,7 @@ mod guards {
         fn define(&self, _actor: &Caller, _ability: &mut AbilityBuilder) {}
     }
 
-    type Authz = AbilityGuard<BrowsingAbility>;
+    type Authz = AuthzGuard<BrowsingAbility>;
 
     #[controller(path = "/machines")]
     #[use_guards(BasicClients, Authz)]
@@ -1825,7 +1825,7 @@ mod answers {
 /// withhold, and every route answering it references that schema.
 mod judged_rows {
     use nest_rs_authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, subject};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, subject};
     use nest_rs_core::{AmbientValue, async_trait, injectable, module};
     use nest_rs_http::{Json, Request, controller, routes};
     use nest_rs_testing::TestApp;
@@ -1906,7 +1906,7 @@ mod judged_rows {
     }
 
     type Authn = AuthnGuard<Everyone>;
-    type Authz = AbilityGuard<Rules>;
+    type Authz = AuthzGuard<Rules>;
 
     /// The rows a read answers, each judged as it is built.
     fn rows() -> Vec<Article> {

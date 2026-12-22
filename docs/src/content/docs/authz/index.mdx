@@ -81,21 +81,19 @@ The trait has a second, defaulted branch, `define_visitor`, which the guard call
 instead when what `#[public(Action, Subject)]` opens is reached with no credential;
 it grants nothing until you write into it
 ([Opening a read to visitors](#opening-a-read-to-visitors)). The guard is a
-**project type alias** for
-[`AbilityGuard<AuthzAbility>`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.AbilityGuard.html),
-not exported from `nest_rs::authz`:
+**project type alias** over
+[`nest_rs::authz::AuthzGuard`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.AuthzGuard.html),
+written in full since the two share a name:
 
 ```rust title="crates/features/src/authz/guard.rs (from the demo)"
-use nest_rs::authz::AbilityGuard;
-
 use crate::authz::AuthzAbility;
 
-pub type AuthzGuard = AbilityGuard<AuthzAbility>;
+pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;
 ```
 
-Import `AuthzGuard` from your feature crate, or use `AbilityGuard<YourAbility>`
-directly from `nest_rs::authz`. [`nestrs g auth`](/cli/#adding-the-auth-adapter) writes both
-files, their modules and the `Claims` they name.
+Import `AuthzGuard` from your feature crate.
+[`nestrs g auth`](/cli/#adding-the-auth-adapter) writes both files, their modules and
+the `Claims` they name.
 
 ### One class gate on every edge
 
@@ -169,7 +167,7 @@ and copy them only into a workspace that was not scaffolded.
 
 | Module | Provides | What runs at the request |
 |--------|----------|--------------------------|
-| `AuthzModule` | `AuthzGuard` (`AbilityGuard<AuthzAbility>`) | The route's own guards, on each HTTP request; a gateway's, on its upgrade, whose ability crosses the connection into each message |
+| `AuthzModule` | `AuthzGuard` | The route's own guards, on each HTTP request; a gateway's, on its upgrade, whose ability crosses the connection into each message |
 | `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
 | `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
 
@@ -623,7 +621,7 @@ while a denial it cannot decide refuses, which is why `Repo::can` asks SQL
 ([Checking in a service](#checking-in-a-service)).
 
 `Repo::scoped(...)` reads the ability through `nest_rs::authz::current_ability()`,
-a value of the request's ambient context, attached by the `AbilityGuard` and by
+a value of the request's ambient context, attached by the `AuthzGuard` and by
 nothing else. On HTTP the route's guards attach it; on GraphQL and MCP the
 [endpoint guards](#endpointguards--guards-a-module-adds-to-an-endpoints-request) an
 app's modules declare attach it at the request, every operation running under it,
@@ -686,7 +684,7 @@ Grep that target the first time a route returns an empty collection you did not
 expect. A missing authz module shows up as an empty and noisy endpoint in the
 first manual test, never as a cross-tenant leak; the bare word costs a route that
 reads nothing nothing. A unit naming its read with `#[public(Read, Entity)]` runs
-`AbilityGuard` instead, which builds the visitor's ability from `define_visitor`,
+`AuthzGuard` instead, which builds the visitor's ability from `define_visitor`,
 so its class gate refuses until you write a rule there: visitor-rule policy belongs
 in the factory, not in the filter.
 
@@ -804,7 +802,7 @@ GraphQL takes the same attribute on a `#[query]` or `#[mutation]`: the operation
 off its template's one variable, and answers a denied row, a missing one and an id
 that is no v7 alike, *Resource not found*, the body never running; a WebSocket
 message and an MCP tool, prompt or listing name no id, and refuse the key. A bound
-route whose chain runs no `AbilityGuard` never boots, the refusal naming the route
+route whose chain runs no `AuthzGuard` never boots, the refusal naming the route
 and the guard to bind, and neither does a bound route with no guard at all, since a
 route no guard covers says `#[public]` or refuses the boot.
 
@@ -902,7 +900,7 @@ async fn get(&self, id: Path<Uuid>) -> Result<Json<Post>> {
 
 `bind = Service` is opinionated; the underlying `access` is not. The boot refuses a
 bound route no guard covers and one whose guards attach no ability — `AuthnGuard`
-without `AbilityGuard` — and the access graph a service no import reaches, but not
+without `AuthzGuard` — and the access graph a service no import reaches, but not
 a policy that grants too much: pin every by-id route with a
 [negative-path test](/testing/#testing-what-must-be-refused), auth refused,
 cross-tenant denied, malformed id rejected.
@@ -1041,7 +1039,7 @@ async fn post_published(&self) -> impl Stream<Item = Post> {
 - a GraphQL root field's answer resolves under the ability its own unit judged its
   rows by — the one its request carried, or the one the field's own guards attached
   where the request carried none — and so do the field resolvers below it, the
-  batches its relations read and a subscription's items: `AbilityGuard` bound on the
+  batches its relations read and a subscription's items: `AuthzGuard` bound on the
   field answers as it does bound at `/graphql`'s request;
 - a push to other connections (`WsServer`'s `broadcast`, `emit_to`, `emit`) refuses
   a row judged for the caller pushing it — no recipient's ability judged it — and
@@ -1127,7 +1125,7 @@ GraphQL operations multiplex over one `POST /graphql`, WebSocket messages over o
 connection upgrade, MCP tool calls over their own JSON-RPC, and each of those edges
 has one HTTP request in front of the units it carries: that request is where the
 ability is built, by the same `AuthnGuard`, then `AuthzGuard`, a controller runs.
-On HTTP itself `AbilityGuard` reads the `Claims` an `AuthnGuard` attached, calls
+On HTTP itself `AuthzGuard` reads the `Claims` an `AuthnGuard` attached, calls
 `AuthzAbility::define(&actor, &mut builder)` and attaches the `Ability` with
 `cx.attach`, ambient for the handler and a streaming body the route returns, on a
 route whose posture names an entity. A route naming none, every `#[sse]` stream
@@ -1373,7 +1371,7 @@ Everything downstream is the machinery above: the grant becomes the `WHERE` clau
 on the visitor's query, the class-level gate on the unit, and the columns each wire
 row built under it holds. `define_visitor` answers for the anonymous caller only:
 on a `#[public]` route reached with a valid token, `AuthnGuard` attaches the
-principal and `AbilityGuard` calls `define`, as it does on a `#[public]` operation
+principal and `AuthzGuard` calls `define`, as it does on a `#[public]` operation
 whose `/graphql` request an `AuthnGuard` ran with no `AuthzGuard` beside it. The
 visitor rules are not a floor under every caller, which is what lets one route
 serve a visitor the published posts and a signed-in author their drafts too, the
@@ -1438,7 +1436,7 @@ async fn show(&self, post: Authorized<Read, post::Entity>) -> Result<Json<Post>>
 
 `#[public]` makes `AuthnGuard` non-rejecting: bare, it withholds what the guards
 attached from the unit's reads, so the row-level filter returns nothing; named, the
-`AbilityGuard` builds the visitor's ability, the class gate reads it and each wire
+`AuthzGuard` builds the visitor's ability, the class gate reads it and each wire
 row holds what it grants. Reading the diff that adds an opening tells you what it
 exposes from a pair — the `#[public(Read, post::Entity)]` line on the route, and what
 `define_visitor` grants for that entity — both greppable, each in one file, neither

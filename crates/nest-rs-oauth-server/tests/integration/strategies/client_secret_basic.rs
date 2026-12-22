@@ -1,4 +1,4 @@
-//! Covers `src/strategy.rs` and `src/module.rs` — the registry
+//! Covers `src/strategies/client_secret_basic.rs` and `src/module.rs` — the registry
 //! `OAuthServerModule` registers authenticates a client over HTTP Basic,
 //! through the strategy and the guard the module provides, and the client it
 //! attaches reads what its request is granted.

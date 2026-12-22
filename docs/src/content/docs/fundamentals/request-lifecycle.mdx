@@ -12,7 +12,7 @@ One route can carry all four:
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
 #[use_guards(AuthnGuard, AuthzGuard)]
-#[use_interceptors(PostAuditInterceptor)]
+#[use_interceptors(PostAuditHttpInterceptor)]
 pub struct PostsController {
     #[inject]
     svc: Arc<PostsService>,
@@ -21,7 +21,7 @@ pub struct PostsController {
 #[routes]
 impl PostsController {
     #[get("/{id}/preview")]
-    #[use_exception_filters(PreviewErrorFilter)]
+    #[use_exception_filters(PostPreviewExceptionFilter)]
     async fn preview(
         &self,
         Piped(id): Piped<ParseUuidV7, Path<String>>,
@@ -106,12 +106,12 @@ cap](/http/#capping-the-request-body).
 ## One pool per family
 
 A layer declared for the app, on a host or beside a method joins one pool, and runs
-**exactly once** per unit, at the broadest scope declaring it. `RequireApiKey` listed
+**exactly once** per unit, at the broadest scope declaring it. `ApiKeyGuard` listed
 by the app and again on a controller is dropped from the second, and the boot says so:
 
 ```text
 DEBUG nest_rs::layers: redundant layer declaration deduped
-  layer="RequireApiKey" kept="global" skipped="host"
+  layer="ApiKeyGuard" kept="global" skipped="host"
   hint="broadest site wins; `#[force_guards]` re-runs a guard"
 ```
 
@@ -121,8 +121,8 @@ again](/guards/#re-running-a-guard-on-purpose). One guard listed at both sites:
 
 ```mermaid
 flowchart TB
-  MAIN["BlogModule: GlobalGuards<(RequireApiKey,)>"]
-  PC["PostsController: #[use_guards(RequireApiKey, AuthnGuard, AuthzGuard)]"]
+  MAIN["BlogModule: GlobalGuards<(ApiKeyGuard,)>"]
+  PC["PostsController: #[use_guards(ApiKeyGuard, AuthnGuard, AuthzGuard)]"]
   MAIN -. "dedup — runs once" .-> RUN[per-request chain]
   PC -. "debug at boot, zero extra cost" .-> RUN
 ```

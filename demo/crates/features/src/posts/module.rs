@@ -2,8 +2,8 @@ use nest_rs::core::module;
 use nest_rs::events::EventsModule;
 
 use super::guard::PostAuthorGuard;
+use super::publication_store::PublicationStore;
 use super::service::PostsService;
-use super::store::PublicationStore;
 
 #[module(
     imports = [EventsModule],

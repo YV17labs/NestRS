@@ -15,10 +15,10 @@ failure means — and a store counts and nothing else, through three calls:
 use nest_rs::core::async_trait;
 use nest_rs::throttler::{Decision, Throttle, ThrottlerStore, ThrottlerStoreError};
 
-pub struct StorageThrottler;
+pub struct StorageThrottlerStore;
 
 #[async_trait]
-impl ThrottlerStore for StorageThrottler {
+impl ThrottlerStore for StorageThrottlerStore {
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
         todo!()
     }
@@ -63,7 +63,7 @@ allowed and, when it is not, how long until the window resets — the
 
 ```rust title="from nest-rs-redis's throttler store, abridged"
 #[async_trait]
-impl<I: Instance> ThrottlerStore for RedisThrottler<I> {
+impl<I: Instance> ThrottlerStore for RedisThrottlerStore<I> {
     async fn hit(&self, key: &str, limit: Throttle) -> Result<Decision, ThrottlerStoreError> {
         // Redis refuses an expiry whose instant overflows its `i64` milliseconds,
         // which `Throttle::new` lets a window reach.
@@ -105,7 +105,7 @@ process says so, as the in-memory store does:
 
 ```rust title="from nest-rs-throttler's in-memory store, abridged"
 #[async_trait]
-impl ThrottlerStore for InMemoryThrottler {
+impl ThrottlerStore for InMemoryThrottlerStore {
     // …
     fn in_process(&self) -> bool {
         true
@@ -141,7 +141,7 @@ impl<I: Instance> Module for RedisThrottlerModule<I> {
                 nest_rs_throttler::BACKEND_REMEDY,
                 |container| async move {
                     let conn = RedisConnection::<I>::of(&container, "RedisThrottlerModule")?;
-                    Ok(Arc::new(RedisThrottler::new(conn)) as Arc<dyn ThrottlerStore>)
+                    Ok(Arc::new(RedisThrottlerStore::new(conn)) as Arc<dyn ThrottlerStore>)
                 },
             )
             .import::<RedisModule<I>>()
@@ -257,7 +257,7 @@ How a suite is laid out is on [Testing](/testing/#laying-out-a-suite).
 - **A table that refuses a new key once full.** A WebSocket connection's bucket
   comes under a key each reconnect mints anew, handed to `hit` like any other
   caller's, so such a table lets one client refuse every other caller by
-  reconnecting: hold every live bucket to its window's end, as `RedisThrottler`
+  reconnecting: hold every live bucket to its window's end, as `RedisThrottlerStore`
   does. The in-memory store counts connections in a table of their own
   ([its limits](/throttler/#limits)).
 

@@ -52,10 +52,10 @@ use crate::operation::McpOperationKind;
 /// #
 /// # #[mcp]
 /// # #[derive(Default)]
-/// # struct ReportsHost;
+/// # struct ReportsTool;
 /// #
 /// # #[tools]
-/// # impl ReportsHost {
+/// # impl ReportsTool {
 /// #     #[tool(description = "Count the reports.")]
 /// #     #[public]
 /// #     async fn count(&self) -> Result<String, McpError> {
@@ -63,7 +63,7 @@ use crate::operation::McpOperationKind;
 /// #     }
 /// # }
 ///
-/// #[module(providers = [ApiKeyGuard, ReportsHost, EndpointGuards<McpView, (ApiKeyGuard,)>])]
+/// #[module(providers = [ApiKeyGuard, ReportsTool, EndpointGuards<McpView, (ApiKeyGuard,)>])]
 /// struct ReportsModule;
 /// # #[nest_rs_core::main]
 /// # async fn main() -> nest_rs_core::anyhow::Result<()> {

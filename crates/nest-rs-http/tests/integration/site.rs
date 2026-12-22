@@ -95,7 +95,7 @@ impl nest_rs_database::UnitOfWork for Recording {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(RecordedUnit))
     }
 

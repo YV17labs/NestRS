@@ -10,7 +10,7 @@ use nest_rs_core::Secret;
 
 use crate::algorithm::{Family, algorithms_of};
 use crate::error::AuthError;
-use crate::service::one_of;
+use crate::services::one_of;
 use crate::{Algorithm, JwtKey, JwtOptions};
 
 /// The token lifetime's range, and why.

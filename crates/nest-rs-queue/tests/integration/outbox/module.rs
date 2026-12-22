@@ -1,12 +1,12 @@
-//! `OutboxModule::for_root`, the relay's one seam, booted as an app writes it.
+//! `QueueOutboxModule::for_root`, the relay's one seam, booted as an app writes it.
 
 use std::time::Duration;
 
 use nest_rs_core::module;
-use nest_rs_queue::{OutboxConfig, OutboxModule};
+use nest_rs_queue::{QueueOutboxConfig, QueueOutboxModule};
 use nest_rs_testing::HeadlessApp;
 
-#[module(imports = [OutboxModule::for_root(OutboxConfig {
+#[module(imports = [QueueOutboxModule::for_root(QueueOutboxConfig {
     sweep_interval: Duration::from_millis(250),
     batch_size: 10,
     stall_warning: Duration::from_secs(60),
@@ -22,7 +22,7 @@ async fn a_pinned_config_reaches_the_relay_it_attaches() {
         .expect("the app boots");
     let config = app
         .container()
-        .get::<OutboxConfig>()
+        .get::<QueueOutboxConfig>()
         .expect("the relay's settings are resolved");
     assert_eq!(config.sweep_interval, Duration::from_millis(250));
     assert_eq!(config.batch_size, 10);

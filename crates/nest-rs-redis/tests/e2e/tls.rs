@@ -12,7 +12,7 @@ use nest_rs_redis::RedisQueueModule;
 use serde::{Deserialize, Serialize};
 
 use nest_rs_config::{ClientTls, ConfigService};
-use nest_rs_redis::{RedisConfig, RedisConnection, RedisError, RedisThrottler};
+use nest_rs_redis::{RedisConfig, RedisConnection, RedisError, RedisThrottlerStore};
 use nest_rs_testing::TestAuthority;
 use nest_rs_throttler::{Throttle, ThrottlerStore};
 
@@ -203,7 +203,7 @@ mod standalone {
             .await
             .expect("a caller's own command answers over TLS");
         let limit = Throttle::new(1, Duration::from_secs(30));
-        let throttler = RedisThrottler::new(conn.clone());
+        let throttler = RedisThrottlerStore::new(conn.clone());
         let subject = crate::unique_key("tls");
         assert!(
             throttler

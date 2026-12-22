@@ -22,6 +22,10 @@ use nest_rs::authn::JwtStrategy;
 use super::Claims;
 
 pub type AuthnStrategy = JwtStrategy<Claims>;
+```
+
+```rust title="crates/features/src/authn/guard.rs (from the demo)"
+use super::strategy::AuthnStrategy;
 
 pub type AuthnGuard = nest_rs::authn::AuthnGuard<AuthnStrategy>;
 ```
@@ -57,7 +61,8 @@ The product's own `AuthnModule` provides the two aliases, over the framework's
 ```rust title="crates/features/src/authn/module.rs (from the demo)"
 use nest_rs::core::module;
 
-use super::strategy::{AuthnGuard, AuthnStrategy};
+use super::guard::AuthnGuard;
+use super::strategy::AuthnStrategy;
 
 #[module(
     imports = [nest_rs::authn::AuthnModule],

@@ -147,10 +147,10 @@ impl Interceptor for PerRequest {
 
 #[injectable]
 #[derive(Default)]
-struct CatalogListeners;
+struct CatalogListener;
 
 #[listeners]
-impl CatalogListeners {
+impl CatalogListener {
     #[on_event]
     #[use_interceptors(Reading)]
     async fn on_priced(&self, event: Priced) {
@@ -169,11 +169,11 @@ impl CatalogListeners {
 
 #[injectable]
 #[derive(Default)]
-struct ArchiveListeners;
+struct ArchiveListener;
 
 #[listeners]
 #[use_interceptors(Skipping)]
-impl ArchiveListeners {
+impl ArchiveListener {
     #[on_event]
     async fn on_archived(&self, _event: Archived) {
         RAN.fetch_add(1, Ordering::SeqCst);
@@ -182,10 +182,10 @@ impl ArchiveListeners {
 
 #[injectable]
 #[derive(Default)]
-struct IndexListeners;
+struct IndexListener;
 
 #[listeners]
-impl IndexListeners {
+impl IndexListener {
     #[on_event]
     #[use_exception_filters(Unprocessable)]
     async fn on_relisted(&self, _event: Relisted) -> anyhow::Result<()> {
@@ -201,10 +201,10 @@ impl IndexListeners {
 
 #[injectable]
 #[derive(Default)]
-struct AuditListeners;
+struct AuditListener;
 
 #[listeners]
-impl AuditListeners {
+impl AuditListener {
     #[on_event]
     #[use_interceptors(PerRequest)]
     async fn on_archived(&self, _event: Archived) {}
@@ -213,9 +213,9 @@ impl AuditListeners {
 #[module(
     imports = [EventsModule],
     providers = [
-        CatalogListeners,
-        ArchiveListeners,
-        IndexListeners,
+        CatalogListener,
+        ArchiveListener,
+        IndexListener,
         Reading,
         Skipping,
         Expected,
@@ -251,7 +251,7 @@ async fn an_interceptor_on_a_listener_reads_the_call_under_the_emitters_trace() 
         panic!("one call read: {read:#?}");
     };
     assert_eq!(read.event, std::any::type_name::<Priced>());
-    assert_eq!(read.listener, "CatalogListeners::on_priced");
+    assert_eq!(read.listener, "CatalogListener::on_priced");
     assert_eq!(read.unit, nest_rs_events::unit::DISPATCH.name());
     assert!(read.bounded, "a listener call runs to its timeout");
     assert_eq!(read.trace, trace, "one emit is one trace");
@@ -343,7 +343,7 @@ async fn a_failure_a_filter_says_is_the_servers_is_said_at_error() {
     );
 }
 
-#[module(imports = [EventsModule], providers = [CatalogListeners, Expected])]
+#[module(imports = [EventsModule], providers = [CatalogListener, Expected])]
 struct UnreadModule;
 
 #[tokio::test]
@@ -354,7 +354,7 @@ async fn a_layer_a_listener_binds_that_no_module_provides_fails_the_boot_naming_
         .await
         .err()
         .map_or_default(|error| format!("{error:#}"));
-    for part in ["CatalogListeners", "Reading"] {
+    for part in ["CatalogListener", "Reading"] {
         assert!(
             refused.contains(part),
             "the refusal names `{part}`: {refused}"
@@ -362,7 +362,7 @@ async fn a_layer_a_listener_binds_that_no_module_provides_fails_the_boot_naming_
     }
 }
 
-#[module(imports = [EventsModule], providers = [AuditListeners, PerRequest])]
+#[module(imports = [EventsModule], providers = [AuditListener, PerRequest])]
 struct PerRequestModule;
 
 #[tokio::test]
@@ -377,7 +377,7 @@ async fn a_request_scoped_layer_a_listener_binds_fails_the_boot_naming_its_scope
         .downcast::<nest_rs_core::ScopedLayerError>()
         .unwrap_or_else(|refused| panic!("not the scope refusal: {refused:#}"));
     assert_eq!(scoped.module, "PerRequestModule");
-    assert_eq!(scoped.host, "AuditListeners");
+    assert_eq!(scoped.host, "AuditListener");
     assert!(scoped.layer.ends_with("PerRequest"), "{}", scoped.layer);
 }
 

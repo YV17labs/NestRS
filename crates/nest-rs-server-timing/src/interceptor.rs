@@ -42,16 +42,16 @@ fn streams_events(response: &nest_rs_http::Response) -> bool {
 
 /// The unit-stage interceptor timing every HTTP unit — a route, a self-mount's
 /// request, what the router answers itself — its refusals aside.
-pub(crate) struct ServerTiming;
+pub(crate) struct ServerTimingInterceptor;
 
-impl Layer for ServerTiming {
+impl Layer for ServerTimingInterceptor {
     fn serves(&self, unit: Unit) -> bool {
         unit.edge() == Some(Edge::Http)
     }
 }
 
 #[async_trait]
-impl Interceptor for ServerTiming {
+impl Interceptor for ServerTimingInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let timings = Timings::default();
         HttpView::of(cx)?
@@ -94,7 +94,7 @@ impl Interceptor for ServerTiming {
 
 // Decided at register, from the config the factory phase resolved: a disabled
 // header registers nothing, so no unit runs a stage for it.
-impl Discoverable for ServerTiming {
+impl Discoverable for ServerTimingInterceptor {
     fn register(builder: ContainerBuilder) -> ContainerBuilder {
         let config = match ConfigModule::resolved::<ServerTimingConfig>(&builder.snapshot()) {
             Ok(config) => config,
@@ -104,7 +104,7 @@ impl Discoverable for ServerTiming {
         if !config.enabled.is_open() {
             return builder;
         }
-        register_interceptor::<Self>(builder.provide(ServerTiming))
+        register_interceptor::<Self>(builder.provide(ServerTimingInterceptor))
     }
 }
 
@@ -115,7 +115,7 @@ mod tests {
 
     use super::*;
 
-    #[module(providers = [ServerTiming])]
+    #[module(providers = [ServerTimingInterceptor])]
     struct WithoutConfig;
 
     #[tokio::test]

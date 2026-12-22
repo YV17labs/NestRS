@@ -7,7 +7,7 @@ use nest_rs_graphql::GraphqlView;
 use nest_rs_http::EndpointGuards;
 use std::sync::Arc;
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{OPAQUE_CLIENT_MESSAGE, code, injectable, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, crud, operations, resolver};
 use nest_rs_http::{HttpModule, StatusCode, controller, routes};
@@ -104,9 +104,9 @@ impl LedgerResolver {
     providers = [
         WidgetsService,
         EveryWidget,
-        AbilityGuard<EveryWidget>,
+        AuthzGuard<EveryWidget>,
         AlwaysAuthenticated,
-        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AbilityGuard<EveryWidget>)>,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, AuthzGuard<EveryWidget>)>,
         WidgetsResolver,
         LedgerResolver,
     ],

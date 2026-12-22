@@ -171,6 +171,17 @@ fn a_next_step_names_no_generator_the_workspace_refuses() {
     );
     run_err(dir.path(), &on_posts);
     run_err(dir.path(), &creating_posts);
+
+    // The edge in a file of its own, over a port with no subject.
+    run_ok(dir.path(), &["g", "feature", "tags", "-p", path]);
+    let tags = dir.path().join("crates/features/src/tags");
+    fs::write(tags.join("graphql.rs"), "").unwrap();
+    declare(&tags, "mod graphql;\n");
+    let printed = run_ok(dir.path(), &["g", "entity", "tags", "-p", path]);
+    assert!(
+        printed.contains("add it by hand") && !printed.contains("nestrs g graphql"),
+        "{printed}"
+    );
 }
 
 /// A directory in its place stands for any registry the process cannot read.
@@ -245,6 +256,196 @@ fn generate_entity_joins_a_feature_that_already_keeps_entities_in_a_folder() {
         1,
         "the module is declared once, not once per entity: {mod_rs}",
     );
+}
+
+#[test]
+fn generate_entity_joins_an_entities_rs_index() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::create_dir_all(feature.join("entities")).unwrap();
+    fs::write(feature.join("entities.rs"), "pub mod post;\n").unwrap();
+    fs::write(feature.join("entities/post.rs"), "").unwrap();
+    declare(&feature, "mod entities;\n");
+
+    run_ok(dir.path(), &["g", "entity", "posts/comments"]);
+
+    assert!(feature.join("entities/comment.rs").is_file());
+    let index = fs::read_to_string(feature.join("entities.rs")).unwrap();
+    assert_eq!(index, "pub mod comment;\npub mod post;\n");
+    assert!(!feature.join("entities/mod.rs").exists());
+    assert!(!feature.join("entity.rs").exists());
+}
+
+/// A file no `mod` declares is one no build reads: neither moved, joined nor written over.
+#[test]
+fn generate_entity_refuses_an_entity_or_an_index_no_mod_declares() {
+    let stale = "#[sea_orm(table_name = \"stale\")]\npub struct Model;\n";
+    for (module, file, source) in [
+        ("entity", "entity.rs", stale),
+        ("entities", "entities/mod.rs", "pub mod post;\n"),
+        ("entities", "entities.rs", "pub mod post;\n"),
+    ] {
+        for target in ["posts", "posts/comments"] {
+            let dir = tempfile::tempdir().unwrap();
+            write_fake_workspace(dir.path());
+            run_ok(dir.path(), &["g", "feature", "posts"]);
+            let written = dir.path().join("crates/features/src/posts").join(file);
+            fs::create_dir_all(written.parent().unwrap()).unwrap();
+            fs::write(written, source).unwrap();
+            let before = files_under(dir.path());
+
+            let refused = run_err(dir.path(), &["g", "entity", target]);
+
+            assert!(
+                refused.contains(&format!("module `{module}` already exists at"))
+                    && refused.contains(&format!("posts/{file}")),
+                "{target} over {file}: {refused}"
+            );
+            assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        }
+    }
+}
+
+#[test]
+fn generate_entity_refuses_an_entities_module_it_cannot_join() {
+    for ((lines, files, form), beside_a_lone_entity) in [
+        ("mod entities {\n    pub mod post;\n}\n", &[][..], "inline"),
+        (
+            "#[path = \"rows/mod.rs\"]\nmod entities;\n",
+            &[("rows/mod.rs", "pub mod post;\n"), ("rows/post.rs", "")][..],
+            "under a `#[path]`",
+        ),
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        if beside_a_lone_entity {
+            run_ok(dir.path(), &["g", "entity", "posts"]);
+        }
+        let feature = dir.path().join("crates/features/src/posts");
+        for (file, source) in files {
+            let file = feature.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, source).unwrap();
+        }
+        declare(&feature, lines);
+        let index = fs::read_to_string(feature.join("mod.rs")).unwrap();
+        let at = index
+            .lines()
+            .position(|line| line.starts_with("mod entities"))
+            .unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments"]);
+
+        for said in [
+            "posts/mod.rs".to_owned(),
+            format!("line {}", at + 1),
+            format!("`entities` is declared here {form}"),
+        ] {
+            assert!(refused.contains(&said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// `crate::<feature>::Entity` names the moved entity through the port's re-export alone.
+#[test]
+fn generate_entity_says_the_flat_name_only_where_it_names_the_entity() {
+    let moved = "`posts`'s first entity moved to `entities/post.rs`, its paths rewritten";
+    for (re_exported, said) in [
+        (
+            true,
+            format!("{moved}: `crate::posts::Entity` still names it.\n"),
+        ),
+        (false, format!("{moved}.\n")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        run_ok(dir.path(), &["g", "entity", "posts"]);
+        if !re_exported {
+            let index = dir.path().join("crates/features/src/posts/mod.rs");
+            let written = fs::read_to_string(&index).unwrap();
+            let without = written.replace("pub use entity::*;\n", "");
+            assert_ne!(without, written);
+            fs::write(index, without).unwrap();
+        }
+
+        let printed = run_ok(dir.path(), &["g", "entity", "posts/comments"]);
+
+        assert!(printed.contains(&said), "{printed}");
+        assert_eq!(printed.contains("still names it"), re_exported, "{printed}");
+    }
+}
+
+/// `lines` below what `feature`'s `mod.rs` holds.
+fn declare(feature: &std::path::Path, lines: &str) {
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    fs::write(index, format!("{written}{lines}")).unwrap();
+}
+
+/// A port its crate does not declare is one no build reads.
+#[test]
+fn generate_entity_declares_its_port_in_the_features_crate() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let lib = dir.path().join("crates/features/src/lib.rs");
+    let declared = fs::read_to_string(&lib).unwrap();
+    let undeclared = declared.replace("pub mod posts;\n", "");
+    assert_ne!(undeclared, declared);
+    fs::write(&lib, undeclared).unwrap();
+
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+
+    let wired = fs::read_to_string(&lib).unwrap();
+    assert_eq!(wired.matches("pub mod posts;").count(), 1, "{wired}");
+}
+
+/// An edge the developer laid out by hand may gate on the subject in words no generator
+/// reads, so the subject stays until they move it.
+#[test]
+fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::write(feature.join("graphql.rs"), "").unwrap();
+    declare(&feature, "mod graphql;\n");
+
+    let refused_leaving_all = || {
+        let before = files_under(dir.path());
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+        assert!(
+            refused.contains("crates/features/src/posts/graphql.rs"),
+            "{refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    };
+    refused_leaving_all();
+
+    // The handler a generator wrote, left beside it, is one no build reads.
+    let graphql = tempfile::tempdir().unwrap();
+    write_fake_workspace(graphql.path());
+    run_ok(graphql.path(), &["g", "feature", "posts"]);
+    run_ok(graphql.path(), &["g", "graphql", "posts"]);
+    fs::create_dir_all(feature.join("graphql")).unwrap();
+    fs::copy(
+        graphql
+            .path()
+            .join("crates/features/src/posts/graphql/resolver.rs"),
+        feature.join("graphql/resolver.rs"),
+    )
+    .unwrap();
+    refused_leaving_all();
 }
 
 /// A module holds either one `entity.rs` or an `entities/` folder, so a second

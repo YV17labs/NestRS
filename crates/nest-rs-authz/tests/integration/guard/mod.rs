@@ -38,5 +38,5 @@ fn assert_refused_at_the_request(boot: nest_rs_core::anyhow::Result<impl Sized>,
     assert!(refused.contains(site), "{refused}");
     assert!(refused.contains("`401`"), "{refused}");
     assert!(refused.contains("at its request"), "{refused}");
-    assert!(refused.contains("AbilityGuard"), "{refused}");
+    assert!(refused.contains("AuthzGuard"), "{refused}");
 }

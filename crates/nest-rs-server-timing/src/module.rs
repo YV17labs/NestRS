@@ -2,7 +2,7 @@ use nest_rs_config::{ConfigModule, ConfigSetup};
 use nest_rs_core::module;
 
 use crate::config::ServerTimingConfig;
-use crate::interceptor::ServerTiming;
+use crate::interceptor::ServerTimingInterceptor;
 
 /// Add to `#[module(imports = [...])]` to attach the `Server-Timing` header to
 /// every response but a `401`, `403`, `407` or `429` — in the development and
@@ -21,7 +21,7 @@ use crate::interceptor::ServerTiming;
 /// ```
 #[module(
     imports = [nest_rs_config::__private::feature::<ServerTimingConfig>()],
-    providers = [ServerTiming],
+    providers = [ServerTimingInterceptor],
 )]
 pub struct ServerTimingModule;
 

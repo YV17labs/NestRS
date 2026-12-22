@@ -282,7 +282,7 @@ impl<A: ActionMarker, E: EntityTrait> std::ops::Deref for Authorized<A, E> {
 /// #     type Actor = Caller;
 /// #     fn define(&self, _actor: &Caller, _ability: &mut nest_rs_authz::AbilityBuilder) {}
 /// # }
-/// # type AuthzGuard = nest_rs_authz::AbilityGuard<AuthzAbility>;
+/// # type AuthzGuard = nest_rs_authz::AuthzGuard<AuthzAbility>;
 ///
 /// #[resolver]
 /// #[use_guards(AuthzGuard)]

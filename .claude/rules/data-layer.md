@@ -190,7 +190,7 @@ under the Job scope) on `Ok`. A unit of its own gets a **lazy** transaction —
 run inside the unit, so a denied unit never touches the data layer and opens
 no transaction at all.
 
-**The ability** is what `AbilityGuard` attaches (`cx.attach`): ambient for the
+**The ability** is what `AuthzGuard` attaches (`cx.attach`): ambient for the
 rest of the unit once its guard stage passed. A unit whose posture names no
 subject — a bare `#[public]`, one stating none — runs under the `ReadsWithheld`
 marker its guard stage attaches, as a WS connection hook does, and
@@ -399,7 +399,7 @@ hand (`serde_json::to_value`, a push, a DTO field), read in review
 ## Extractors and the carried ability
 
 **`#[authorize(A, bind = S)]`** loads and authorizes through the service into the
-operation's `Authorized<A, E>` parameter, and needs an `AbilityGuard` on the route:
+operation's `Authorized<A, E>` parameter, and needs an `AuthzGuard` on the route:
 on HTTP and GraphQL 404 absent, 403 denied; on an MCP `#[resource]`, through the
 same load, one *Resource not found* for both, which hides existence.
 
@@ -408,14 +408,14 @@ Each edge's authz half lives in `nest-rs-authz` and its data-layer half in
 dependency cycle.** What they guarantee:
 
 - **The guard attaches the ability, and the request carries it**: on every
-  edge `AbilityGuard` attaches the caller's ability at the request — a route's
+  edge `AuthzGuard` attaches the caller's ability at the request — a route's
   guards, a gateway's upgrade, the `EndpointGuards` a module declares for
   `/graphql` or `/mcp` (one authn→authz ordering) — and it is ambient for
   every unit the request carries: each GraphQL operation and MCP tool call,
   each WS message, a hook holding it off its reads. Nothing re-runs the chain below
   the request. A
   `#[public]` unit no ability reached, on an opened MCP endpoint or under an open
-  upgrade, takes its actor's rules, or the visitor's, at its own `AbilityGuard`, the
+  upgrade, takes its actor's rules, or the visitor's, at its own `AuthzGuard`, the
   pool's included. **A visitor reads only inside a unit naming its read**
   (`#[public(Action, Entity)]`): `current_ability` answers none for a visitor
   anywhere else in a request, a bare `#[public]`, a nested GraphQL field, a relation's
@@ -479,7 +479,7 @@ in-doubt commit aborts, because replaying what may have landed writes twice.
 The framework replays only what it knows rolled back (`retry.rs` holds the
 two predicates), so **a timeout is retryable only when it cut the body**: a
 commit that did not answer within the driver's settle net is in doubt
-(`Unhonoured::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
+(`UnhonouredError::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, an S3 write — is replayed with the
 body.
 

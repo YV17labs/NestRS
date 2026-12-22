@@ -1,12 +1,12 @@
 pub const TARGET: &str = "features::audio";
 
-mod command;
+mod commands;
 mod config;
 mod dtos;
 mod error;
 mod module;
 mod service;
-mod state;
+mod transcode_state;
 mod transcodes;
 mod transcoding;
 
@@ -15,14 +15,14 @@ pub mod mcp;
 pub mod queue;
 pub mod schedule;
 
-pub use command::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
+pub use commands::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
 pub use config::{AudioConfig, SEED_OPEN};
 pub use dtos::{
     DirectUploadDto, PresignedUrlDto, StreamResumeDto, TranscodeDto, TranscodeProgressDto,
 };
 pub use module::AudioModule;
 pub use service::AudioService;
-pub use state::TranscodeState;
+pub use transcode_state::TranscodeState;
 pub use transcodes::Transcodes;
 pub use transcoding::Transcoding;
 

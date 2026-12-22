@@ -24,12 +24,12 @@ use crate::scheduler::JobId;
 /// use nest_rs_schedule::ScheduleView;
 ///
 /// #[derive(Layer)]
-/// struct Maintenance {
+/// struct MaintenanceInterceptor {
 ///     on: AtomicBool,
 /// }
 ///
 /// #[async_trait]
-/// impl Interceptor for Maintenance {
+/// impl Interceptor for MaintenanceInterceptor {
 ///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
 ///         if let Some(tick) = cx.switch_to_mut::<ScheduleView>()
 ///             && self.on.load(Ordering::Relaxed)

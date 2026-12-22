@@ -303,13 +303,13 @@ impl EmitsOnInit {
 }
 
 #[injectable]
-struct RowsListeners {
+struct RowsListener {
     #[inject]
     svc: Arc<RowsService>,
 }
 
 #[listeners]
-impl RowsListeners {
+impl RowsListener {
     #[on_event]
     async fn writes_two(&self, asked: RowsAsked) -> anyhow::Result<()> {
         self.svc.create(CreateRow(asked.label)).await?;
@@ -321,7 +321,7 @@ impl RowsListeners {
 
 #[module(
     imports = [SeaOrmDatabaseModule, EventsModule],
-    providers = [RowsService, EmitsOnInit, RowsListeners],
+    providers = [RowsService, EmitsOnInit, RowsListener],
 )]
 struct EmittingModule;
 

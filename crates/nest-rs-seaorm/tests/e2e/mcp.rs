@@ -60,10 +60,10 @@ const PATH: &str = "/mcp/unit";
 
 #[mcp(path = "/mcp/unit")]
 #[derive(Clone, Default)]
-struct UnitTools;
+struct UnitTool;
 
 #[tools]
-impl UnitTools {
+impl UnitTool {
     #[tool(description = "Says what the operation runs on.")]
     #[public(Read, Inspection)]
     async fn inspect(&self) -> Result<CallToolResult, McpError> {
@@ -101,7 +101,7 @@ impl UnitTools {
         }),
         SeaOrmDatabaseModule,
     ],
-    providers = [Granting, UnitTools],
+    providers = [Granting, UnitTool],
 )]
 struct UnitModule;
 
@@ -175,10 +175,10 @@ const BLOCKED: &str = "/mcp/unit/blocked";
 
 #[mcp(path = "/mcp/unit/blocked")]
 #[derive(Clone, Default)]
-struct BlockedTools;
+struct BlockedTool;
 
 #[tools]
-impl BlockedTools {
+impl BlockedTool {
     #[tool(description = "Writes to a table another transaction holds locked.")]
     #[public]
     async fn write_blocked(&self) -> Result<CallToolResult, McpError> {
@@ -199,7 +199,7 @@ impl BlockedTools {
             ..nest_rs_mcp::McpConfig::default()
         }),
     ],
-    providers = [Granting, BlockedTools],
+    providers = [Granting, BlockedTool],
 )]
 struct BlockedModule;
 

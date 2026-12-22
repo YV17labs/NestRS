@@ -13,7 +13,7 @@ use nest_rs_core::{Container, Transport, async_trait};
 use nest_rs_database::{Executor as DatabaseExecutor, OutboxError, OutboxRecord, OutboxStore};
 use nest_rs_queue::{
     BACKEND_TIMEOUT, Capabilities, Capability, Delay, Envelope, JobId, JobProducer, Jobs,
-    OutboxConfig, OutboxRelay, PushOptions, PushReceipt, QueueBackend, QueueError, QueueName,
+    OutboxRelay, PushOptions, PushReceipt, QueueBackend, QueueError, QueueName, QueueOutboxConfig,
     TARGET,
 };
 use nest_rs_testing::{LogCapture, wait_until};
@@ -209,15 +209,15 @@ async fn one_transcode(file: &str, options: PushOptions) -> (Vec<OutboxRecord>, 
     (records, receipt.expect("written to the outbox"))
 }
 
-fn settings() -> OutboxConfig {
-    OutboxConfig {
+fn settings() -> QueueOutboxConfig {
+    QueueOutboxConfig {
         sweep_interval: Duration::from_millis(100),
-        ..OutboxConfig::default()
+        ..QueueOutboxConfig::default()
     }
 }
 
 /// A container holding the store and the backend the relay drains.
-fn container(store: &MemoryOutbox, producer: &Arc<Filing>, config: OutboxConfig) -> Container {
+fn container(store: &MemoryOutbox, producer: &Arc<Filing>, config: QueueOutboxConfig) -> Container {
     Container::builder()
         .provide_dyn::<dyn OutboxStore>(Arc::new(store.clone()))
         .provide(Jobs::new(Arc::clone(producer) as Arc<dyn JobProducer>))
@@ -426,7 +426,7 @@ async fn a_backend_refusing_every_call_keeps_the_records_warns_each_pass_and_err
     let store = MemoryOutbox::new();
     let producer = Arc::new(Filing::default());
     producer.refusing.store(true, Ordering::SeqCst);
-    let config = OutboxConfig {
+    let config = QueueOutboxConfig {
         stall_warning: Duration::from_secs(1),
         ..settings()
     };
@@ -669,7 +669,7 @@ async fn a_store_without_its_table_refuses_the_boot_at_once_naming_the_remedy() 
         .configure(&container(
             &store,
             &Arc::new(Filing::default()),
-            OutboxConfig::default(),
+            QueueOutboxConfig::default(),
         ))
         .await
         .expect_err("the boot stops");

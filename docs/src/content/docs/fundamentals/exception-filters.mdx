@@ -148,11 +148,8 @@ pub trait ExceptionFilter: Layer {
 
 This one answers `422` for a `DomainError`, and leaves every other failure its own answer:
 
-```rust title="apps/api/src/exception_filter.rs"
-use nest_rs::core::{
-    Caught, ExceptionFilter, Layer, Problem, ToProblem, UnitContext, async_trait, injectable,
-};
-use nest_rs::http::{HttpView, IntoResponse, ProblemDetails};
+```rust title="crates/features/src/domain/error.rs"
+use nest_rs::core::{Problem, ToProblem};
 
 #[derive(Debug, thiserror::Error)]
 #[error("domain failure: {0}")]
@@ -163,13 +160,20 @@ impl ToProblem for DomainError {
         None
     }
 }
+```
+
+```rust title="crates/features/src/domain/exception_filter.rs"
+use nest_rs::core::{Caught, ExceptionFilter, Layer, UnitContext, async_trait, injectable};
+use nest_rs::http::{HttpView, IntoResponse, ProblemDetails};
+
+use super::error::DomainError;
 
 #[injectable]
 #[derive(Layer)]
-pub struct DomainErrorFilter;
+pub struct DomainExceptionFilter;
 
 #[async_trait]
-impl ExceptionFilter for DomainErrorFilter {
+impl ExceptionFilter for DomainExceptionFilter {
     type Exception = DomainError;
 
     async fn catch(&self, err: &DomainError, cx: &mut UnitContext<'_>) -> Caught {
@@ -199,11 +203,11 @@ filter meets a policy's refusal alone.
 ### Binding a filter
 
 Beside a verb, on the host, or for the app with
-`GlobalExceptionFilters<(DomainErrorFilter,)>` in the providers of the module it boots:
+`GlobalExceptionFilters<(DomainExceptionFilter,)>` in the providers of the module it boots:
 
 ```rust title="crates/features/src/users/http/controller.rs"
 #[get("/domain")]
-#[use_exception_filters(DomainErrorFilter)]
+#[use_exception_filters(DomainExceptionFilter)]
 async fn domain(&self) -> Result<&'static str, DomainError> {
     Err(DomainError("boom".into()))
 }
@@ -220,9 +224,9 @@ nothing, and a `5xx`, its own reply or a `Problem`, files the chain the client i
 `dyn Error + Send + Sync` claims every failure, for the one envelope a product answers
 errors in:
 
-```rust title="apps/api/src/exception_filter.rs"
+```rust title="crates/features/src/envelope/exception_filter.rs"
 #[async_trait]
-impl ExceptionFilter for Envelope {
+impl ExceptionFilter for EnvelopeExceptionFilter {
     type Exception = dyn std::error::Error + Send + Sync;
 
     async fn catch(&self, _: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught {

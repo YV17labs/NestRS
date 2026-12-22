@@ -4,8 +4,8 @@
 
 /// `url` as a sentence may show it: scheme, host, port and path — never
 /// userinfo, query or fragment, where a credential travels; a value that does
-/// not parse is shown as "an unparsable URL". A URL holding an `@` after its
-/// host is shown by its scheme alone: a password whose `/` is not
+/// not parse is shown as "an unparsable URL". A URL written with an `@` after
+/// its host is shown by its scheme alone: a password whose `/` is not
 /// percent-encoded reads as a host and a path.
 ///
 /// ```
@@ -19,18 +19,27 @@
 /// assert_eq!(endpoint_shown("https://svc:2024/s3cr3t@idp.example"), "a https: URL");
 /// ```
 pub fn endpoint_shown(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url.trim()) else {
-        return "an unparsable URL".to_owned();
-    };
-    // `mailto:user@host`: the whole address is the path. An `@` past the
-    // authority may end a password holding the `/`, `?`, `#` or `\` the parser
-    // stopped at.
-    if parsed.cannot_be_a_base() || parsed[url::Position::BeforePath..].contains('@') {
-        return format!("a {}: URL", parsed.scheme());
+    match url::Url::parse(url.trim()) {
+        Ok(read) => endpoint_shown_as_written(url, &read),
+        Err(_) => "an unparsable URL".to_owned(),
     }
-    let (scheme, path) = (parsed.scheme(), parsed.path());
-    let host = parsed.host_str().unwrap_or_default();
-    match parsed.port() {
+}
+
+/// [`endpoint_shown`] for `read`, the URL a setting's text `written` gave, its
+/// path set since where the caller appends one. The text decides what may be
+/// shown: the parser resolves a dot segment and drops what stood before it, a
+/// password's `@` included.
+pub fn endpoint_shown_as_written(written: &str, read: &url::Url) -> String {
+    let scheme = read.scheme();
+    // Any `@` but the one ending the userinfo the parser read may end a password
+    // holding the `/`, `?`, `#` or `\` it stopped at. `mailto:user@host`: the
+    // whole address is the path.
+    let stray = written.matches('@').count() > usize::from(carries_userinfo(read));
+    if stray || read.cannot_be_a_base() {
+        return format!("a {scheme}: URL");
+    }
+    let (host, path) = (read.host_str().unwrap_or_default(), read.path());
+    match read.port() {
         Some(port) => format!("{scheme}://{host}:{port}{path}"),
         None => format!("{scheme}://{host}{path}"),
     }
@@ -128,6 +137,10 @@ mod tests {
             "https://s3/cr3t@idp.example",
             "https://user:pa@s3/cr3t@idp.example",
             "https://svc/s3cr3t@collector.internal/v1/traces",
+            "https://svc:2024/s3cr3t@idp.example/../token",
+            "https://svc:2024/s3c/r3t@idp.example/../token",
+            "https://svc:2024/s3cr3t@idp.example/%2e%2e/token",
+            "https://user:pa@svc/s3cr3t@idp.example/../token",
             "https://discord.com/api/users/@me",
         ] {
             assert_eq!(endpoint_shown(url), "a https: URL", "{url}");

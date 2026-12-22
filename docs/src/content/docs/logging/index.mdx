@@ -129,6 +129,9 @@ turns that off too ([no-color.org](https://no-color.org)). JSON also carries
 not, since a human at a console never acts on a sampling bit. No variable puts
 span state back on a line.
 
+In JSON an integer field is a number where 64 signed bits hold it, and a string of
+its digits past them.
+
 ### Printing the source location
 
 A line can carry the `file:line` that emitted it:

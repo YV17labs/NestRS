@@ -520,8 +520,8 @@ which asserts on itself:
 |---|---|
 | `assert_status(status)` | the status is `status` |
 | `assert_status_is_ok()` | the status is `200 OK` |
-| `assert_header(name, value)` | the header `name` is set, its first value `value` |
-| `assert_header_all(name, values)` | the header `name` holds exactly `values`, in any order |
+| `assert_header(name, value)` | the header `name` is set, its first value `value`, compared as bytes, text outside ASCII included |
+| `assert_header_all(name, values)` | the header `name` holds exactly `values`, in any order, compared the same way |
 | `assert_header_exist(name)` | the header `name` is set |
 | `assert_header_is_not_exist(name)` | the header `name` is not set |
 | `assert_content_type(value)` | the `Content-Type` is `value` |

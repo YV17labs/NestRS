@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, drivers, reqwest, data, storage, config and WebSockets."
+description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, drivers, data, storage, config, WebSockets, scopes and timings."
 tableOfContents:
   maxHeadingLevel: 2
 ---
@@ -10,8 +10,9 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3 and one entry each of
-steps 14 and 17 and two of step 19 change behaviour alone, so no compiler sends you there.
+compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3, one entry each of
+steps 14, 17 and 25 and two of step 19 change behaviour alone, so no compiler sends you
+there.
 
 ## 1. Move the manifest
 
@@ -1043,6 +1044,161 @@ told no client anything. The key marks the operation in the document and sends t
 
 **What to search for:** `cfg_attr` holding `deprecated` on a handler
 
+## 22. Name a timed step with a `MetricName`
+
+### Declaring the name
+
+[`Timings`](/server-timing/#recording-a-sub-step) takes a name checked once, where you
+declare it:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-timings.record("db", started.elapsed());
++const DB: MetricName = MetricName::new("db");
++timings.record(DB, started.elapsed());
+```
+
+The old call is `E0308`. A name that is no header token was dropped from the header,
+and now does not compile: what varies from one request to the next goes in
+`record_with_desc`'s description.
+
+**What to search for:** `timings.record(`, `record_with_desc(`
+
+## 23. Name a bearer error code by its type
+
+A `BearerErrorCode` is held to RFC 6750 §3's grammar, so no code breaks out of the
+challenge naming it.
+
+### Refusing a credential
+
+A guard names the code by a constant of the type:
+
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+-Denial::invalid_credential("the token expired", "invalid_token")
++Denial::invalid_credential("the token expired", BearerErrorCode::INVALID_TOKEN)
+```
+
+The string is `E0308`. A code of your own is
+[a constant you declare](/guards/#naming-why-a-credential-was-refused).
+
+**What to search for:** `invalid_credential(`
+
+### Reading a denial's code
+
+`Denial::bearer_error()` and `AuthError::error_code()` answer the type:
+
+```diff lang="rust" title="crates/features/src/authn/guard.rs"
+-if denial.bearer_error() == Some("invalid_token") {
++if denial.bearer_error() == Some(BearerErrorCode::INVALID_TOKEN) {
+```
+
+The old comparison is `E0308`. `.map(BearerErrorCode::as_str)` reads the code as text.
+
+**What to search for:** `bearer_error()`, `error_code()`
+
+### Writing a challenge
+
+The codes `nest_rs::http::challenge` declared are the type's constants:
+
+```diff lang="rust" title="crates/features/src/authn/interceptor.rs"
+-stamp_bearer_error(&mut response, challenge::INVALID_TOKEN);
++stamp_bearer_error(&mut response, BearerErrorCode::INVALID_TOKEN);
+```
+
+The old name is `E0425`, or `E0432` where it is imported. `INVALID_REQUEST` and
+`INSUFFICIENT_SCOPE` move the same way.
+
+**What to search for:** `challenge::INVALID_`, `challenge::INSUFFICIENT_SCOPE`
+
+## 24. Name a required scope by its `Scope`
+
+A scope an operation requires stays a `Scope` up to the edge, so none leaves a
+challenge without its `scope`.
+
+### Refusing for a scope
+
+`Denial::insufficient_scope` and `RequiredScopes::new` take the constants your rules
+require:
+
+```diff lang="rust" title="crates/features/src/posts/guard.rs"
+-Denial::insufficient_scope(["posts:write"], "too narrow")
++Denial::insufficient_scope([POSTS_WRITE], "too narrow")
+```
+
+The string is `E0271`. The `warn` `a required scope is not a scope-token; the challenge
+is sent without its scope attribute` is gone with the case it said, so an alert on it
+goes too.
+
+**What to search for:** `insufficient_scope(`, `RequiredScopes::new(`,
+`insufficient_scope_challenge(`
+
+### Reading the scopes a refusal names
+
+`Ability::missing_scopes`, `Denial::required_scopes` and `RequiredScopes::as_slice`
+answer `Scope`s:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+-assert_eq!(ability.missing_scopes(Action::Update, posts), ["posts:write"]);
++assert_eq!(ability.missing_scopes(Action::Update, posts), [POSTS_WRITE]);
+```
+
+The old comparison is `E0277`. `as_str` reads one's text.
+
+**What to search for:** `missing_scopes(`, `required_scopes()`
+
+## 25. Percent-encode the URIs your app publishes
+
+### Writing the resource and its issuers
+
+The resource and each issuer are written in RFC 3986's characters:
+
+```diff lang="bash" title=".env"
+-NESTRS_OAUTH__RESOURCE__RESOURCE=https://api.example.com/café
++NESTRS_OAUTH__RESOURCE__RESOURCE=https://api.example.com/caf%C3%A9
+```
+
+The boot refuses the old spelling, naming the variable: `it holds a character RFC 3986
+gives no URI`. It refuses as well a `%` that opens no escape (write `%25`), a host
+outside ASCII or percent-encoded (write its `xn--` form), and a resource whose path's
+escapes are not UTF-8.
+
+The new spelling is the `aud` and the `iss` a token must carry. Change it in the same
+deployment at the authorization server, and in `<PREFIX>_AUTHN__ISSUER` where you set
+it. Until the server mints the new audience, name the old one in
+`<PREFIX>_AUTHN__AUDIENCE`, which the boot warns about.
+
+**What to search for:** `OAUTH__RESOURCE__RESOURCE`,
+`OAUTH__RESOURCE__AUTHORIZATION_SERVERS`, `OAuthResourceConfig`
+
+### Writing a percent sign in a problem's type
+
+A problem's `type` is held to the same rule:
+
+```diff lang="rust" title="crates/features/src/posts/error.rs"
+-    .with_type("https://acme.dev/problems/quota-at-100%", "Quota reached");
++    .with_type("https://acme.dev/problems/quota-at-100%25", "Quota reached");
+```
+
+A `const` holding the old one is `E0080`, naming the rule.
+
+**What to search for:** `.with_type(` over a `%`
+
+## 26. Write a test header's value as its text
+
+### Sending and asserting a number
+
+The kit's header methods take a value's bytes, text outside ASCII included:
+
+```diff lang="rust" title="apps/api/tests/e2e/posts.rs"
+-.header("content-length", 3)
++.header("content-length", "3")
+```
+
+The integer is `E0277`, in `assert_header` and `assert_header_all` too. A
+`HeaderValue` still passes, without the sensitive mark it carried.
+
+**What to search for:** `.header(`, `assert_header(` and `assert_header_all(` over a
+number
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1066,6 +1222,9 @@ told no client anything. The key marks the operation in the document and sends t
 | A broadcast reaches fewer sockets | [Step 19](#19-name-the-gateway-whose-sockets-you-push-to) |
 | The build stops at a key of an `#[expose]` | [Step 20](#20-drop-the-expose-keys-nothing-reads) |
 | The build stops at a handler's `#[cfg_attr(…, deprecated)]` | [Step 21](#21-deprecate-a-route-for-its-clients) |
+| A panic says a Server-Timing metric's name is a token | [Step 22](#22-name-a-timed-step-with-a-metricname) |
+| The boot refuses the resource or an issuer as no canonical resource URI | [Step 25](#25-percent-encode-the-uris-your-app-publishes) |
+| Every token answers `401` once the resource is respelled | [Step 25](#25-percent-encode-the-uris-your-app-publishes) |
 
 ## Going further
 

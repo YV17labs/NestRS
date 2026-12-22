@@ -1,7 +1,7 @@
 use nest_rs::core::module;
 use nest_rs::http::HttpModule;
 
-use super::interceptor::AuditInterceptor;
+use super::interceptor::AuditHttpInterceptor;
 
-#[module(imports = [HttpModule], providers = [AuditInterceptor])]
+#[module(imports = [HttpModule], providers = [AuditHttpInterceptor])]
 pub struct AuditHttpModule;

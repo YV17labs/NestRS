@@ -43,7 +43,7 @@ The port lives at the feature **root**, never in a `core/` folder.
 
 | Path | Contents | Module | What serves it |
 |---|---|---|---|
-| `users/` | `mod.rs`, `entity.rs`/`entities/`, `service.rs`/`services/`, `dto.rs`/`dtos/`, `command.rs`/`event.rs`, `config.rs`, `error.rs`, `guard.rs` (only when two adapters bind it), `module.rs` | `UsersModule` (port) | nothing, and it imports `EventsModule` when it emits |
+| `users/` | `mod.rs`, `entity.rs`/`entities/`, `service.rs`/`services/`, `dto.rs`/`dtos/`, `command.rs`/`commands/`, `event.rs`, `config.rs`, `error.rs`, `indicator.rs`, `guard.rs` (only when two adapters bind it), `module.rs` | `UsersModule` (port) | nothing, and it imports `EventsModule` when it emits |
 | `users/http/` | `controller.rs` | `UsersHttpModule` | `HttpModule` |
 | `users/graphql/` | `resolver.rs` (field and root operations in one `UsersResolver`) | `UsersGraphqlModule` | `GraphqlModule` |
 | `users/ws/` | `gateway.rs` | `UsersWsModule` | `HttpModule`, `WsModule` |

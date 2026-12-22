@@ -4,7 +4,7 @@ use nest_rs::core::injectable;
 use nest_rs::seaorm::{CrudService, Repo, ServiceError};
 use sea_orm::{ColumnTrait, Set};
 
-use super::command::NotifyCommand;
+use super::commands::NotifyCommand;
 use super::entity::{self, Entity as Notifications};
 
 const RETENTION: TimeDelta = TimeDelta::days(30);

@@ -1,5 +1,5 @@
-mod authorize_dto;
-mod login_dto;
+mod authorize;
+mod login;
 
-pub use authorize_dto::AuthorizeDto;
-pub use login_dto::LoginDto;
+pub use authorize::AuthorizeDto;
+pub use login::LoginDto;

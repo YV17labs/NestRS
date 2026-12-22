@@ -3,10 +3,10 @@ use nest_rs::http::HttpView;
 
 #[injectable]
 #[derive(Layer)]
-pub struct PostAuditInterceptor;
+pub struct PostAuditHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for PostAuditInterceptor {
+impl Interceptor for PostAuditHttpInterceptor {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
         let status = HttpView::of(cx)

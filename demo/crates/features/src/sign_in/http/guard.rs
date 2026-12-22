@@ -3,4 +3,4 @@ use nest_rs::social::SocialStrategy;
 
 use crate::sign_in::SignInService;
 
-pub type SocialGuard = AuthnGuard<SocialStrategy<SignInService>>;
+pub type SignInHttpGuard = AuthnGuard<SocialStrategy<SignInService>>;

@@ -9,7 +9,7 @@ use nest_rs::redis::RedisConnection;
 use nest_rs::storage::{Put, Storage, StorageError};
 use uuid::Uuid;
 
-use super::command::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
+use super::commands::{AUDIO_QUEUE, AudioQueue, TranscodeCommand};
 use super::error::AudioError;
 use super::{PresignedUrlDto, TranscodeProgressDto, TranscodeState, Transcodes};
 

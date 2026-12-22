@@ -1,11 +1,11 @@
-mod direct_upload_dto;
-mod presigned_url_dto;
-mod stream_resume_dto;
-mod transcode_dto;
-mod transcode_progress_dto;
+mod direct_upload;
+mod presigned_url;
+mod stream_resume;
+mod transcode;
+mod transcode_progress;
 
-pub use direct_upload_dto::DirectUploadDto;
-pub use presigned_url_dto::PresignedUrlDto;
-pub use stream_resume_dto::StreamResumeDto;
-pub use transcode_dto::TranscodeDto;
-pub use transcode_progress_dto::TranscodeProgressDto;
+pub use direct_upload::DirectUploadDto;
+pub use presigned_url::PresignedUrlDto;
+pub use stream_resume::StreamResumeDto;
+pub use transcode::TranscodeDto;
+pub use transcode_progress::TranscodeProgressDto;

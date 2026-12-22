@@ -12,8 +12,8 @@ use super::entities::post::{CreatePost, Entity as Posts, Model, Post, PostStatus
 use super::entities::publication;
 use super::error::PostError;
 use super::event::PostPublishedEvent;
-use super::store::PublicationStore;
-use crate::notifications::{NotifyCommand, NotifyQueue};
+use super::publication_store::PublicationStore;
+use crate::notifications::{NotificationsQueue, NotifyCommand};
 
 #[injectable]
 pub struct PostsService {
@@ -58,7 +58,7 @@ impl PostsService {
             org_id,
             message: format!("Post \"{}\" was published", published.title),
         };
-        let receipt = self.jobs.push(NotifyQueue, notification).await?;
+        let receipt = self.jobs.push(NotificationsQueue, notification).await?;
 
         self.publications
             .create(publication::ActiveModel {

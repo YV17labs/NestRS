@@ -13,6 +13,21 @@ fn generate_feature_creates_port_and_wires_lib() {
         &["g", "feature", "posts", "-p", dir.path().to_str().unwrap()],
     );
     assert_reference_resolves_where_the_reader_is(&stdout);
+    assert!(
+        stdout.contains("nestrs g entity posts") && !stdout.contains("nestrs g resource"),
+        "`g resource` refuses the feature just written: {stdout}"
+    );
+    run_ok(
+        dir.path(),
+        &[
+            "g",
+            "entity",
+            "posts",
+            "--dry-run",
+            "-p",
+            dir.path().to_str().unwrap(),
+        ],
+    );
 
     let feature = dir.path().join("crates/features/src/posts");
     assert!(feature.join("mod.rs").is_file());

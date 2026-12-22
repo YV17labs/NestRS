@@ -1,7 +1,10 @@
 //! `nestrs g entity` — one entity in an existing feature: where it lands, what
 //! it deliberately does not name, and the layout it refuses to make ambiguous.
 
-use crate::harness::{files_under, run_err, run_ok, write_fake_workspace};
+use crate::harness::{
+    files_under, migration_named, run_err, run_ok, write_fake_migrations_crate,
+    write_fake_workspace,
+};
 use std::fs;
 use std::process::Command;
 
@@ -94,6 +97,10 @@ fn generate_entity_names_no_service_it_could_not_name_truthfully() {
         "…and the next steps name what writes the link: {stdout}",
     );
     assert!(
+        stdout.contains("graphql, service = crate::posts::PostsService"),
+        "…and the line it writes: {stdout}",
+    );
+    assert!(
         stdout.contains("nestrs g migration create_posts"),
         "…plus the migration for the columns it declares: {stdout}",
     );
@@ -101,6 +108,58 @@ fn generate_entity_names_no_service_it_could_not_name_truthfully() {
         stdout.contains("ab.can(nest_rs::authz::Action::Manage, crate::posts::Entity);"),
         "…plus the ability grant its reads need: {stdout}",
     );
+}
+
+/// Where the `graphql/` adapter or the table's migration is there already, the step
+/// says what is left to do in place of a command the generator would refuse.
+#[test]
+fn a_next_step_names_no_generator_the_workspace_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    write_fake_migrations_crate(dir.path());
+    let path = dir.path().to_str().unwrap();
+    let on_posts = ["g", "graphql", "posts", "-p", path];
+    let creating_posts = ["g", "migration", "create_posts", "-p", path];
+    run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+    run_ok(dir.path(), &on_posts);
+    run_ok(dir.path(), &creating_posts);
+    let (stem, _) = migration_named(dir.path(), "create_posts");
+
+    let printed = run_ok(dir.path(), &["g", "entity", "posts", "-p", path]);
+
+    assert!(
+        printed.contains("`graphql, service = crate::posts::PostsService`"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!("`crates/migrations/src/{stem}.rs`")),
+        "{printed}"
+    );
+    assert!(
+        !printed.contains("nestrs g graphql") && !printed.contains("nestrs g migration"),
+        "{printed}"
+    );
+    run_err(dir.path(), &on_posts);
+    run_err(dir.path(), &creating_posts);
+}
+
+/// A directory in its place stands for any registry the process cannot read.
+#[test]
+fn a_migrations_registry_that_cannot_be_read_refuses_the_entity() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    let path = dir.path().to_str().unwrap();
+    run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
+    fs::create_dir_all(dir.path().join("crates/migrations/src/lib.rs")).unwrap();
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts", "-p", path]);
+
+    assert!(
+        refused.contains("crates/migrations/src/lib.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "nothing is written");
 }
 
 #[test]

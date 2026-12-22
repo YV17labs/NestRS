@@ -21,6 +21,9 @@ all-features = true
 nest-rs-core.workspace = true
 # `#[mail]`, re-exported: its expansion names this crate alone.
 nest-rs-mail-macros.workspace = true
+# `MailModule` owns its `#[config]`, `MailConfig` (namespace `mail`), loaded from
+# `<PREFIX>_MAIL__*`.
+nest-rs-config.workspace = true
 # The address grammar, the RFC 5322 message and the SMTP exchanges. Private: none
 # of its types stands in this crate's API.
 lettre.workspace = true
@@ -30,12 +33,25 @@ url.workspace = true
 # What the stored job holds of a mail.
 serde.workspace = true
 thiserror.workspace = true
+# The line a sent mail is, and the one a transport's panic is filed on.
+tracing.workspace = true
+# The Message-ID of a mail sent at once: a UUID v7.
+uuid.workspace = true
 
 [dev-dependencies]
 # A stored mail is read back from the JSON the queue keeps.
 serde_json.workspace = true
 # `printed`: what a failure holds back, read however it is printed.
 nest-rs-testing = { path = "../nest-rs-testing" }
+# `test-util` pauses time, so a transport that never answers meets the send's
+# bound without the suite waiting it.
+tokio = { workspace = true, features = ["test-util"] }
+# `figment::Jail` declares the profile `memory:///` is accepted or refused in.
+figment = { workspace = true, features = ["test"] }
+# The net a send can run under: the authentication guard's, around a strategy
+# injecting `Mailer`.
+nest-rs-authn = { path = "../nest-rs-authn" }
+nest-rs-http = { path = "../nest-rs-http" }
 
 [lints]
 workspace = true

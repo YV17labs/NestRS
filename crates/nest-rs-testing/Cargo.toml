@@ -196,6 +196,7 @@ nest-rs-authn = { path = "../nest-rs-authn" }
 nest-rs-authz = { path = "../nest-rs-authz" }
 nest-rs-database = { path = "../nest-rs-database" }
 nest-rs-health = { path = "../nest-rs-health" }
+nest-rs-mail = { path = "../nest-rs-mail" }
 nest-rs-oauth-client = { path = "../nest-rs-oauth-client" }
 nest-rs-oauth-resource = { path = "../nest-rs-oauth-resource" }
 nest-rs-oauth-server = { path = "../nest-rs-oauth-server" }

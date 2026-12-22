@@ -53,6 +53,14 @@ impl MailError {
         Self::Invalid { part, reason }
     }
 
+    /// What to say of a value refused where another sentence names it.
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::Invalid { reason, .. } => (*reason).to_owned(),
+            other => other.to_string(),
+        }
+    }
+
     /// Whether sending the same mail again would fail the same way.
     ///
     /// ```

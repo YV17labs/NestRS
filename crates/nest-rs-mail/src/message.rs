@@ -200,6 +200,25 @@ impl MailMessage {
     pub fn text(&self) -> &str {
         &self.text
     }
+
+    /// Whether a newer release wrote it, with parts this one does not read.
+    pub(crate) const fn is_newer(&self) -> bool {
+        self.v > FORMAT
+    }
+
+    /// Everyone it reaches, each address once.
+    pub(crate) fn recipients(&self) -> Vec<&Mailbox> {
+        let mut recipients: Vec<&Mailbox> = Vec::with_capacity(1 + self.cc.len() + self.bcc.len());
+        for mailbox in std::iter::once(&self.to).chain(&self.cc).chain(&self.bcc) {
+            if !recipients
+                .iter()
+                .any(|known| known.address() == mailbox.address())
+            {
+                recipients.push(mailbox);
+            }
+        }
+        recipients
+    }
 }
 
 impl fmt::Debug for MailMessage {

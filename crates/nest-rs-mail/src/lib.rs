@@ -4,6 +4,10 @@
 //! a [`MailMessage`], values that refuse what no mail can hold, a header
 //! injection first; a failure is a [`MailError`], which says whether sending
 //! again could end otherwise.
+//!
+//! [`MailModule`] provides the [`Mailer`], which sends one at once through the
+//! one [`MailTransport`] the app is bound to: the one its URL names, or a
+//! vendor's, declared by a module of its own with [`BACKEND_REMEDY`].
 
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
@@ -11,15 +15,29 @@
 /// This crate's span target — each mail sent, and the server reached in plaintext.
 pub const TARGET: &str = "nest_rs::mail";
 
+mod backend;
+mod config;
+mod delivery;
 mod error;
 mod mail;
 mod mailbox;
+mod mailer;
 mod message;
+mod message_id;
+mod module;
+mod transport;
+mod transports;
 
+pub use config::MailConfig;
+pub use delivery::MailDelivery;
 pub use error::MailError;
 pub use mail::Mail;
 pub use mailbox::Mailbox;
+pub use mailer::Mailer;
 pub use message::MailMessage;
+pub use message_id::MessageId;
+pub use module::{MailModule, MailSetup};
+pub use transport::{BACKEND_REMEDY, MailTransport};
 
 #[doc(hidden)]
 pub mod __private {

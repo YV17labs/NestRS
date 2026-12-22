@@ -65,6 +65,11 @@ impl Mailbox {
         self.address.as_ref()
     }
 
+    /// The address's domain, which a Message-ID and an EHLO are said with.
+    pub(crate) fn domain(&self) -> &str {
+        self.address.domain()
+    }
+
     /// `address`, already parsed, with its domain read as a host name.
     fn checked(name: Option<&str>, address: &Address) -> Result<Self, MailError> {
         let Ok(host) = Host::parse(address.domain()) else {

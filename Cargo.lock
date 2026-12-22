@@ -3096,14 +3096,21 @@ dependencies = [
 name = "nest-rs-mail"
 version = "7.0.0"
 dependencies = [
+ "figment",
  "lettre",
+ "nest-rs-authn",
+ "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-http",
  "nest-rs-mail-macros",
  "nest-rs-testing",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -3629,6 +3636,7 @@ dependencies = [
  "nest-rs-guards",
  "nest-rs-health",
  "nest-rs-http",
+ "nest-rs-mail",
  "nest-rs-mcp",
  "nest-rs-oauth-client",
  "nest-rs-oauth-resource",

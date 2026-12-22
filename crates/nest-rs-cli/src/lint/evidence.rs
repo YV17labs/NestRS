@@ -17,6 +17,8 @@ pub(super) struct Source {
     pub(super) types: Vec<Declared>,
     /// Those a vocabulary file's stem is read against: no alias, no union.
     pub(super) vocabulary: Vec<String>,
+    /// Every name the file's imports bind, a glob's aside.
+    pub(super) imported: Vec<String>,
     /// Whether the file exports a function, so its stem may name a call.
     pub(super) exports_fn: bool,
 }
@@ -50,6 +52,7 @@ impl Source {
             }
         }
         imports.declared = source.types.iter().map(|ty| ty.name.clone()).collect();
+        source.imported = imports.named.keys().cloned().collect();
 
         for item in items() {
             source.read_type(item, &imports);

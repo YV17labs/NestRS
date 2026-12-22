@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::evidence::Source;
 use super::finding::{Breach, Fact, Home, Second};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
@@ -567,6 +568,25 @@ fn split_version(name: &str) -> (&str, &str) {
     }
 }
 
+/// `name` without its role's word, read with its `s` added or dropped where something
+/// stands before it, and as `Filter` for an exception filter; `name` where it ends in none.
+fn core_of(name: &str, role: Role) -> &str {
+    let word = role.word();
+    let other = word
+        .strip_suffix('s')
+        .map_or_else(|| format!("{word}s"), str::to_owned);
+    name.strip_suffix(word)
+        .or_else(|| {
+            name.strip_suffix(other.as_str())
+                .filter(|core| !core.is_empty())
+        })
+        .or_else(|| {
+            name.strip_suffix("Filter")
+                .filter(|_| role == Role::ExceptionFilter)
+        })
+        .unwrap_or(name)
+}
+
 /// Whether `name`, in Pascal case, opens with one of `words`, whole: `UserDto` with
 /// `user`, and `UsernameDto` with another.
 fn opens(name: &str, words: &[String]) -> bool {
@@ -596,8 +616,9 @@ pub(super) struct Evidence {
 /// What the rest of the file says of one type.
 #[derive(Clone, Copy)]
 struct Beside<'a> {
-    /// Every name the file declares: no remedy offers one of them.
-    taken: &'a [&'a str],
+    /// Every name the file declares or imports, and each one a remedy gave another of its
+    /// types: no remedy offers one of them.
+    taken: &'a [String],
     /// Whether the file holds another type of the role.
     sibling: bool,
     /// Whether the type carries its role, rather than ending in its word.
@@ -650,9 +671,9 @@ struct Named<'a> {
     first: String,
 }
 
-/// What the law asks of `name`, neither remedy a name its file declares already.
+/// What the law asks of `name`, neither remedy a name taken in its file.
 fn home(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
-    let free = |home: &Home| home.name == name || !beside.taken.contains(&home.name.as_str());
+    let free = |home: &Home| home.name == name || !beside.taken.contains(&home.name);
     let Answer { home, second } = asked(name, role, place, beside);
     let second = second.filter(|second| free(&second.home));
     if free(&home) {
@@ -681,7 +702,7 @@ fn elsewhere(
     };
     let settled = |name: &str, place: &Place| home(name, role, place, alone).home;
     let (word, shape) = (role.word(), role.shape());
-    let core = name.strip_suffix(word).unwrap_or(name);
+    let core = core_of(name, role);
     let first = place.words(role).first().map(|first| pascal(first));
     let host = matches!(shape, Shape::Host(_));
 
@@ -743,19 +764,14 @@ fn asked(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
         let path = place.at(place.edge, &["pipes", &place.file_of(bare)]);
         return Answer::new(bare.to_owned(), path);
     }
-    let stripped = name.strip_suffix(role.word());
-    let core = stripped.unwrap_or(match role {
-        Role::ExceptionFilter => name.strip_suffix("Filter").unwrap_or(name),
-        _ => name,
-    });
     let words = place.words(role);
     let named = Named {
         name,
         role,
         place,
         beside,
-        said: stripped.is_some(),
-        core,
+        said: name.ends_with(role.word()),
+        core: core_of(name, role),
         first: words.first().map_or_default(|word| pascal(word)),
         words,
     };
@@ -769,7 +785,7 @@ fn asked(name: &str, role: Role, place: &Place, beside: Beside<'_>) -> Answer {
 
 impl Named<'_> {
     fn taken(&self, name: &str) -> bool {
-        self.beside.taken.contains(&name)
+        self.beside.taken.iter().any(|taken| taken == name)
     }
 
     /// Whether `core` is the module's word itself.
@@ -794,7 +810,7 @@ impl Named<'_> {
         let kept = format!("{core}{version}{word}");
         if self.words.is_empty()
             || self.is_the_module(core)
-            || self.said && self.beside.sibling && opens(core, &self.words)
+            || self.beside.sibling && opens(core, &self.words)
         {
             return Answer::new(kept, here);
         }
@@ -1122,14 +1138,15 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
 
 /// Judge every type of one file, in source order, then the file itself where
 /// none was refused.
-pub(super) fn judge(place: &Place, types: &[Declared], exports_fn: bool) -> Vec<Breach> {
+pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
     let slot = place.slot();
     let in_host = place.plural.is_none() && matches!(slot, Some(Role::Host(_)));
     let ends_in = |name: &str, role: Role| {
         name.strip_suffix(role.word())
             .is_some_and(|core| !core.is_empty())
     };
-    let held: Vec<(&str, Role, Option<&str>)> = types
+    let held: Vec<(&str, Role, Option<&str>)> = source
+        .types
         .iter()
         .filter_map(|Declared { name, evidence }| {
             let name = name.as_str();
@@ -1155,38 +1172,51 @@ pub(super) fn judge(place: &Place, types: &[Declared], exports_fn: bool) -> Vec<
         })
         .collect();
 
-    let taken: Vec<&str> = types
-        .iter()
-        .map(|declared| declared.name.as_str())
-        .collect();
-    let mut breaches: Vec<Breach> = held
-        .iter()
-        .filter_map(|&(name, role, mark)| {
-            let beside = Beside {
-                taken: &taken,
-                sibling: held
-                    .iter()
-                    .any(|&(other, held_as, ..)| held_as == role && other != name),
-                decorated: mark.is_some(),
-            };
-            let Answer { home, second } = home(name, role, place, beside);
-            (home.name != name || home.path != place.below).then(|| Breach::Name {
-                name: name.to_owned(),
-                below: place.below.clone(),
-                fact: fact(name, role, place, mark, &home),
-                home,
-                second,
-            })
-        })
-        .collect();
+    let declared: Vec<&str> = source.types.iter().map(|ty| ty.name.as_str()).collect();
+    let mut taken: Vec<String> = declared.iter().map(|name| (*name).to_owned()).collect();
+    taken.extend(source.imported.iter().cloned());
+
+    // A name is given once a file: every first remedy before any second.
+    let mut breaches = Vec::new();
+    for &(name, role, mark) in &held {
+        let beside = Beside {
+            taken: &taken,
+            sibling: held
+                .iter()
+                .any(|&(other, held_as, ..)| held_as == role && other != name),
+            decorated: mark.is_some(),
+        };
+        let Answer { home, second } = home(name, role, place, beside);
+        if home.name == name && home.path == place.below {
+            continue;
+        }
+        if home.name != name {
+            taken.push(home.name.clone());
+        }
+        breaches.push(Breach::Name {
+            name: name.to_owned(),
+            below: place.below.clone(),
+            fact: fact(name, role, place, mark, &home),
+            home,
+            second,
+        });
+    }
+    for breach in &mut breaches {
+        let Breach::Name { name, second, .. } = breach else {
+            continue;
+        };
+        let given = |home: &Home| home.name != *name && taken.contains(&home.name);
+        second.take_if(|second| given(&second.home));
+        taken.extend(second.iter().map(|second| second.home.name.clone()));
+    }
 
     if breaches.is_empty()
         && place.plural.is_none()
-        && let Some(role) = vacancy(place, &taken, exports_fn)
+        && let Some(role) = vacancy(place, &declared, source.exports_fn)
     {
         breaches.push(Breach::Vacant {
             role,
-            declared: taken.iter().map(|name| (*name).to_owned()).collect(),
+            declared: declared.into_iter().map(str::to_owned).collect(),
         });
     }
     breaches

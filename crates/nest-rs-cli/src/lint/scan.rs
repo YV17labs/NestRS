@@ -104,7 +104,7 @@ fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
     }
     out.checked += 1;
 
-    let mut breaches = judge(&place, &source.types, source.exports_fn);
+    let mut breaches = judge(&place, &source);
     if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
         breaches.push(Breach::Slot {
             declared: source.vocabulary,
@@ -187,7 +187,7 @@ fn abbreviates(short: &str, long: &str) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::super::Home;
+    use super::super::{Fact, Home};
     use super::*;
 
     #[test]
@@ -506,7 +506,7 @@ mod tests {
         ("posts/http/service.rs", &["#[injectable] pub struct PostsHttpService;", "#[injectable] pub struct PostsService;"], "`PostsService` stands in `http/` and does not say so => move it to `posts/service.rs` — any edge may hold a service, so its name says which"),
         ("posts/http/client.rs", &["pub struct PostHttpClient;", "pub struct PostClient;"], "`PostClient` stands in `http/` and does not say so => move it to `posts/client.rs` — any edge may hold a client, so its name says which"),
         ("posts/guard.rs", &["pub struct PostGuard; impl Guard for PostGuard {}", "pub struct Post; impl Guard for Post {}"], "`Post` implements `Guard` and does not end in `Guard` => name it `PostV2Guard` — a name's last word is its file"),
-        ("posts/guard.rs", &["pub struct FenceGuard;", "pub struct Fence; impl Guard for Fence {}"], "`FenceGuard` does not open with `Post`, its module's word => move it to `posts/guards/fence.rs`, or name it `PostGuard` — a word of its own takes a file of its own\n`Fence` implements `Guard` and does not end in `Guard` => name it `PostGuard` — a name's last word is its file"),
+        ("posts/guard.rs", &["pub struct FenceGuard;", "pub struct Fence; impl Guard for Fence {}"], "`FenceGuard` does not open with `Post`, its module's word => move it to `posts/guards/fence.rs` — a word of its own takes a file of its own\n`Fence` implements `Guard` and does not end in `Guard` => name it `PostGuard` — a name's last word is its file"),
         ("@crates/nestrs-foo/src/interceptor.rs", &["pub struct FooInterceptor; impl Interceptor for FooInterceptor {}", "pub struct Foo; impl Interceptor for Foo {}"], "`Foo` implements `Interceptor` and does not end in `Interceptor` => name it `FooV2Interceptor` — a name's last word is its file"),
         ("status/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Status`, its module's word => move it to `status/guards/api_key.rs`, or name it `StatusGuard` — a word of its own takes a file of its own"),
         ("analytics/guard.rs", &["pub struct ApiKeyGuard; impl Guard for ApiKeyGuard {}"], "`ApiKeyGuard` does not open with `Analytics`, its module's word => move it to `analytics/guards/api_key.rs`, or name it `AnalyticsGuard` — a word of its own takes a file of its own"),
@@ -536,6 +536,12 @@ mod tests {
         ("print_queue_v2/queue/module.rs", &["#[module] pub struct PrintQueueV2Module;"], "`PrintQueueV2Module` stands in `queue/` and does not say so => name it `PrintQueueV2QueueModule` — any edge may hold a module, so its name says which"),
         ("print_queue/http/guard.rs", &["pub struct PrintQueueV2HttpGuard; impl Guard for PrintQueueV2HttpGuard {}"], ""),
         ("posts/queue/processor.rs", &["pub struct AuditProcessor; #[processor] impl AuditProcessor {}", "pub struct PostsProcessor; #[processor] impl PostsProcessor {}"], "`AuditProcessor` does not open with `Posts`, its module's word => name it `PostsAuditProcessor`, or move it to a module of its own, `audit/queue/processor.rs` — a name's first word is its module"),
+        ("posts/mcp/tool.rs", &["#[mcp] pub struct PostsSearchTools;", "#[mcp] pub struct PostsWriteTools;"], "`PostsSearchTools` carries `#[mcp]` and does not end in `Tool` => name it `PostsSearchTool` — a name's last word is its file\n`PostsWriteTools` carries `#[mcp]` and does not end in `Tool` => name it `PostsWriteTool` — a name's last word is its file"),
+        ("posts/http/controller.rs", &["#[controller] pub struct ReadApi;", "#[controller] pub struct WriteApi;"], "`ReadApi` carries `#[controller]` and does not end in `Controller` => name it `PostsController` — a name's last word is its file\n`WriteApi` carries `#[controller]` and does not end in `Controller` => name it `PostsWriteApiController` — a name's last word is its file"),
+        ("posts/http/controller.rs", &["#[controller] pub struct AdminController;", "#[controller] pub struct BillingController;"], "`AdminController` does not open with `Posts`, its module's word => name it `PostsController`, or move it to a module of its own, `admin/http/controller.rs` — a name's first word is its module\n`BillingController` does not open with `Posts`, its module's word => name it `PostsBillingController`, or move it to a module of its own, `billing/http/controller.rs` — a name's first word is its module"),
+        ("posts/schedule/tasks.rs", &["#[injectable] pub struct PostsTasks; #[scheduled] impl PostsTasks {}", "#[injectable] pub struct PostsNightlyTask; #[scheduled] impl PostsNightlyTask {}"], "`PostsNightlyTask` carries `#[scheduled]` and does not end in `Tasks` => name it `PostsNightlyTasks` — a name's last word is its file"),
+        ("posts/guard.rs", &["pub struct Fence; impl Guard for Fence {}", "pub struct Moat; impl Guard for Moat {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file\n`Moat` implements `Guard` and does not end in `Guard` => name it `MoatGuard` in `posts/guards/moat.rs` — a name's last word is its file"),
+        ("audio/config.rs", &["#[config] pub struct AudioConfig;", "pub struct RetryConfig;", "pub struct AudioRetryConfig;"], "`RetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetry` — a struct nested in a config is vocabulary\n`AudioRetryConfig` ends in `Config` and carries no `#[config]` => name it `AudioRetryOptions` — a struct nested in a config is vocabulary"),
     ];
 
     /// Read with the imports each writes alone.
@@ -545,6 +551,7 @@ mod tests {
         ("posts/rails.rs", &["use nest_rs::core::*;", "pub trait Guard {}", "pub struct Rails; impl Guard for Rails {}"], ""),
         ("posts/guard.rs", &["use nest_rs::guards::Guard as Fw;", "pub struct Fence; impl Fw for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
         ("posts/guard.rs", &["use nest_rs::guards;", "pub struct Fence; impl guards::Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
+        ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::PostGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs` — a name's last word is its file"),
     ];
 
     /// Each row's file and its chunks, the framework's glob first where the row
@@ -604,11 +611,16 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// Taking a remedy never declares a name twice in the file it is offered for.
+    /// Taking a remedy never declares or imports a name twice in the file it is offered for,
+    /// the other types' remedies taken with it.
     #[test]
-    fn no_remedy_offers_a_name_the_file_declares() {
+    fn no_remedy_offers_a_name_the_file_takes() {
         for (path, chunks, _) in rows() {
-            let declared: Vec<&str> = chunks.iter().filter_map(|chunk| declares(chunk)).collect();
+            let taken: Vec<&str> = chunks
+                .iter()
+                .filter_map(|chunk| declares(chunk).or_else(|| binds(chunk)))
+                .collect();
+            let mut given: Vec<String> = Vec::new();
             for finding in scan_tree(&BTreeMap::from([(path.clone(), chunks.clone())])).findings {
                 let Breach::Name {
                     name, home, second, ..
@@ -616,15 +628,27 @@ mod tests {
                 else {
                     continue;
                 };
-                for offered in std::iter::once(home).chain(second.map(|second| second.home)) {
+                let offered = std::iter::once(home).chain(second.map(|second| second.home));
+                for offered in offered
+                    .map(|home| home.name)
+                    .filter(|offered| *offered != name)
+                {
                     assert!(
-                        offered.name == name || !declared.contains(&offered.name.as_str()),
-                        "{path} {chunks:?}: `{name}` is offered `{}`",
-                        offered.name
+                        !taken.contains(&offered.as_str()) && !given.contains(&offered),
+                        "{path} {chunks:?}: `{name}` is offered `{offered}`",
                     );
+                    given.push(offered);
                 }
             }
         }
+    }
+
+    /// The name a `use` chunk binds, a glob's aside.
+    fn binds(chunk: &str) -> Option<&str> {
+        let path = chunk.strip_prefix("use ")?.strip_suffix(';')?;
+        path.rsplit(|c| !is_word(c))
+            .next()
+            .filter(|name| !name.is_empty())
     }
 
     fn is_word(c: char) -> bool {
@@ -703,9 +727,20 @@ mod tests {
                         .or_insert_with(|| imports.clone().cloned().collect())
                         .push(chunk);
                 }
+                for (file, chunks) in &files {
+                    let mut declared: Vec<&str> =
+                        chunks.iter().filter_map(|chunk| declares(chunk)).collect();
+                    declared.sort_unstable();
+                    let whole = declared.len();
+                    declared.dedup();
+                    assert_eq!(declared.len(), whole, "{path}: {file} {chunks:?}");
+                }
+                // The one of a file's hosts left alone there may be asked for one more name.
+                let corner = in_second.is_some() && remedies.len() > 1;
                 for finding in scan_tree(&files).findings {
-                    if let Breach::Name { name, .. } = &finding.breach
+                    if let Breach::Name { name, fact, .. } = &finding.breach
                         && taken.values().any(|home| home.name == *name)
+                        && !(corner && matches!(fact, Fact::MoreThanItsModule { alone: true, .. }))
                     {
                         left.push(format!(
                             "{path} {chunks:?}\n  taken as {files:?}\n  {finding}"

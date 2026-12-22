@@ -148,7 +148,9 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::dotenv::load_app_cascade;
-    pub use crate::endpoint::is_loopback;
+    pub use crate::endpoint::{
+        carries_userinfo, endpoint_shown_as_written, is_loopback, value_carries_userinfo,
+    };
     pub use crate::field::overlay_json;
     pub use crate::module::{ConfigFeatureSetup, check_feature, feature, queue_feature};
     pub use crate::namespace::ConfigNamespace;

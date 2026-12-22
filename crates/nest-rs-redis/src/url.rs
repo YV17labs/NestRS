@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use nest_rs_config::__private::is_loopback;
+use nest_rs_config::__private::{carries_userinfo, is_loopback};
 use redis::{ConnectionAddr, ConnectionInfo, ErrorKind, IntoConnectionInfo, RedisConnectionInfo};
 
 use crate::RedisError;
@@ -375,8 +375,7 @@ fn authority(url: &::url::Url, default_port: u16) -> Option<NodeAddr> {
 /// A `node` parameter's host and port: nothing else may ride in it.
 fn node(value: &str, default_port: u16) -> Option<NodeAddr> {
     let url = ::url::Url::parse(&format!("node://{value}")).ok()?;
-    let bare = url.username().is_empty()
-        && url.password().is_none()
+    let bare = !carries_userinfo(&url)
         && matches!(url.path(), "" | "/")
         && url.query().is_none()
         && url.fragment().is_none();

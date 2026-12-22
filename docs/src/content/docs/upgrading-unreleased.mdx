@@ -10,9 +10,9 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16 and 18, part of step 3, one entry each of
-steps 14, 17 and 26 and two of step 19 change behaviour alone, so no compiler sends you
-there.
+compile errors. Steps 7 to 11, 13, 15, 16, 18 and 28, part of step 3, one entry each of
+steps 14 and 17 and two each of steps 19 and 26 change behaviour alone, so no compiler
+sends you there.
 
 ## 1. Move the manifest
 
@@ -1191,6 +1191,24 @@ it. Until the server mints the new audience, name the old one in
 **What to search for:** `OAUTH__RESOURCE__RESOURCE`,
 `OAUTH__RESOURCE__AUTHORIZATION_SERVERS`, `OAuthResourceConfig`
 
+### Writing a description URL whole
+
+The documentation, policy and terms URLs of a protected resource are `https://` or
+`http://` URLs:
+
+```diff lang="bash" title=".env"
+-NESTRS_OAUTH__RESOURCE__RESOURCE_TOS_URI=docs.example.com/terms
++NESTRS_OAUTH__RESOURCE__RESOURCE_TOS_URI=https://docs.example.com/terms
+```
+
+The boot refuses the old spelling, naming the variable:
+``it is not an `https://` or `http://` URL naming a host``. Name a page in place of a `mailto:`. In these, the resource and each
+issuer, a client's URL parser reads the port and the IPv6 host, so an unfilled `$PORT` or
+`[tenant]` is refused too.
+
+**What to search for:** `RESOURCE_DOCUMENTATION`, `RESOURCE_POLICY_URI`,
+`RESOURCE_TOS_URI`, and their fields on `OAuthResourceConfig`
+
 ### Writing a percent sign in a problem's type
 
 A problem's `type` is held to the same rule:
@@ -1221,6 +1239,48 @@ The integer is `E0277`, in `assert_header` and `assert_header_all` too. A
 **What to search for:** `.header(`, `assert_header(` and `assert_header_all(` over a
 number
 
+## 28. Drop the credential from a URL others are handed
+
+The boot refuses a user or a password in a URL that leaves the deployment, naming the
+setting and never the value. Rotate each credential you drop: every URL and every token
+already handed out holds it.
+
+### Naming the host alone
+
+A presigned URL is built on the storage endpoint, so it handed on what the endpoint held:
+
+```diff lang="bash" title=".env"
+-NESTRS_STORAGE__ENDPOINT=https://AKIAEXAMPLE:secret@minio.example:9000
++NESTRS_STORAGE__ENDPOINT=https://minio.example:9000
+```
+
+The boot said nothing of the old one. The pair goes in `<PREFIX>_STORAGE__ACCESS_KEY` and
+`SECRET_KEY`. Write the same way `<PREFIX>_OAUTH__CLIENT__AUTH_URL` and `REDIRECT_URL`, a
+social provider's `REDIRECT_URL`, and `<PREFIX>_OPENAPI__TERMS_OF_SERVICE`, `CONTACT_URL`
+and `LICENSE_URL`. A staging provider behind Basic auth is opened by an allowlist, or by
+its proxy's own session.
+
+**What to search for:** an `@` in those variables, and in `StorageConfig`,
+`OAuthClientConfig`, `OpenApiConfig` and `refuse_plaintext_redirect(`
+
+### Respelling what a token names
+
+An app whose key signs refuses a credential in its issuer or its audience, and an
+authorization server in a client's `resources`. An app holding HS256's shared secret is
+one, even if it only verifies:
+
+```diff lang="bash" title=".env"
+-NESTRS_AUTHN__ISSUER=https://admin:secret@auth.example.com
++NESTRS_AUTHN__ISSUER=https://auth.example.com
+```
+
+A token's `iss` and `aud` are compared as written. Change an issuer, an audience or a
+resource at every verifier in the same deployment: a token minted before it answers `401`
+after.
+
+**What to search for:** an `@` in `<PREFIX>_AUTHN__ISSUER`, `<PREFIX>_AUTHN__AUDIENCE` and
+`<PREFIX>_OAUTH__SERVER__CLIENTS`, and in `JwtOptions` and `RegisteredClient::new(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1248,6 +1308,8 @@ number
 | A panic says a Server-Timing metric's name is a token | [Step 23](#23-name-a-timed-step-with-a-metricname) |
 | The boot refuses the resource or an issuer as no canonical resource URI | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
 | Every token answers `401` once the resource is respelled | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
+| The boot refuses a documentation, policy or terms URL | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
+| The boot says a setting carries userinfo | [Step 28](#28-drop-the-credential-from-a-url-others-are-handed) |
 
 ## Going further
 

@@ -26,10 +26,8 @@ use std::collections::HashMap;
 use std::str::FromStr as _;
 use std::time::Duration;
 
-use nest_rs_config::__private::is_loopback;
-use nest_rs_config::{
-    ClientTls, ConfigError, Material, TlsIdentity, TlsNames, TlsSetting, endpoint_shown,
-};
+use nest_rs_config::__private::{carries_userinfo, endpoint_shown_as_written, is_loopback};
+use nest_rs_config::{ClientTls, ConfigError, Material, TlsIdentity, TlsNames, TlsSetting};
 use nest_rs_core::{AppIdentity, Secret};
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{InstrumentationScope, Key, KeyValue, global};
@@ -381,7 +379,7 @@ fn build_reading(
             let export = export
                 .as_ref()
                 .filter(|export| export.plaintext && !export.loopback)?;
-            Some((signal, endpoint_shown(export.url.as_str())))
+            Some((signal, export.shown.clone()))
         })
         .collect();
     let [traces_client, metrics_client, logs_client] = exporter_clients(&exports)?;
@@ -695,8 +693,8 @@ fn route(
     }
     match export(signal, config, read)? {
         Some(export) => {
-            let shown = endpoint_shown(export.url.as_str());
-            Ok((Some(export), Destination::Endpoint(shown)))
+            let shown = Destination::Endpoint(export.shown.clone());
+            Ok((Some(export), shown))
         }
         None if selection == Selection::Otlp => Err(ConfigError::parse(
             signal.exporter_var(),
@@ -715,6 +713,9 @@ fn route(
 /// Where one signal exports, and what it exports through.
 struct Export {
     url: url::Url,
+    /// `url` as a sentence may show it, read off the text its setting held:
+    /// the parser has already dropped from `url` what a dot segment hides.
+    shown: String,
     /// The variable, or the field in code, that set the endpoint.
     set_by: &'static str,
     plaintext: bool,
@@ -769,21 +770,18 @@ fn export(
     config: &OpenTelemetryConfig,
     read: &impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Export>, ConfigError> {
-    let (url, set_by) = if let Some(full) = read(signal.endpoint_var()) {
+    let (url, written, set_by) = if let Some(full) = read(signal.endpoint_var()) {
         let set_by = signal.endpoint_var();
-        (parsed_endpoint(&full, set_by)?, set_by)
-    } else if let Some(base) = read(OTEL_EXPORTER_OTLP_ENDPOINT) {
-        (
-            base_endpoint(&base, signal, OTEL_EXPORTER_OTLP_ENDPOINT)?,
-            OTEL_EXPORTER_OTLP_ENDPOINT,
-        )
-    } else if let Some(base) = config.otlp_endpoint.as_deref() {
-        (
-            base_endpoint(base, signal, PINNED_ENDPOINT)?,
-            PINNED_ENDPOINT,
-        )
+        (parsed_endpoint(&full, set_by)?, full, set_by)
     } else {
-        return Ok(None);
+        let (base, set_by) = if let Some(base) = read(OTEL_EXPORTER_OTLP_ENDPOINT) {
+            (base, OTEL_EXPORTER_OTLP_ENDPOINT)
+        } else if let Some(base) = config.otlp_endpoint.clone() {
+            (base, PINNED_ENDPOINT)
+        } else {
+            return Ok(None);
+        };
+        (base_endpoint(&base, signal, set_by)?, base, set_by)
     };
     let plaintext = match url.scheme() {
         "https" => false,
@@ -795,7 +793,7 @@ fn export(
             ));
         }
     };
-    if !url.username().is_empty() || url.password().is_some() {
+    if carries_userinfo(&url) {
         return Err(ConfigError::parse(
             set_by,
             format!(
@@ -836,6 +834,7 @@ fn export(
         processor_timeout(signal, read)?,
     )?;
     Ok(Some(Export {
+        shown: endpoint_shown_as_written(&written, &url),
         url,
         set_by,
         plaintext,
@@ -1537,7 +1536,7 @@ fn not_built(
         OpenTelemetryError::Otlp(format!(
             "the OTLP {} exporter for {}, set by {}, could not be built",
             signal.name(),
-            endpoint_shown(export.url.as_str()),
+            export.shown,
             export.set_by,
         ))
     }
@@ -2908,6 +2907,42 @@ mod tests {
             assert!(
                 !said.contains("s3cr3t") && !said.contains("tenant"),
                 "{said}"
+            );
+        }
+    }
+
+    /// The parser drops a dot segment and the password before it, so the text the
+    /// setting held decides what the boot shows, a base's as a signal's own.
+    #[test]
+    fn an_endpoint_whose_password_a_dot_segment_hides_is_shown_by_its_scheme_alone() {
+        const HIDDEN: &str = "http://svc:2024/s3c/r3t@collector.internal/../v1/traces";
+        const SHOWN: &str = "a http: URL";
+        let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (pinned, set) in [
+            (None, &[(OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, HIDDEN)][..]),
+            (None, &[(OTEL_EXPORTER_OTLP_ENDPOINT, HIDDEN)][..]),
+            (Some(HIDDEN), &[][..]),
+        ] {
+            let config = pinned.map_or_else(OpenTelemetryConfig::default, pinned_endpoint);
+            let exporters = build_reading(&config, None, reading(set)).expect("builds");
+            assert_eq!(said(&exporters)[0], SHOWN, "{set:?}");
+            let in_plaintext = &exporters.summary.in_plaintext;
+            assert!(
+                !in_plaintext.is_empty() && in_plaintext.iter().all(|(_, shown)| shown == SHOWN),
+                "{set:?}: {in_plaintext:?}"
+            );
+            shut(exporters);
+
+            let export = resolved(Signal::Traces, pinned, set)
+                .expect("reads")
+                .expect("exports");
+            let refused = not_built(Signal::Traces, &export)(
+                opentelemetry_otlp::ExporterBuildError::InternalFailure(HIDDEN.into()),
+            )
+            .to_string();
+            assert!(
+                refused.contains(SHOWN) && !refused.contains("svc"),
+                "{refused}"
             );
         }
     }

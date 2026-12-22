@@ -20,7 +20,8 @@ pub struct OpenApiLicense {
     pub name: String,
     /// An SPDX license expression, e.g. `Apache-2.0`.
     pub identifier: Option<String>,
-    /// A URL to the license text.
+    /// A URL to the license text; one carrying userinfo fails the boot, since
+    /// the public document publishes it.
     pub url: Option<String>,
 }
 

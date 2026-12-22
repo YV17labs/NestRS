@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use nest_rs_config::__private::{RetiredKey, RetiredKeys};
+use nest_rs_config::__private::{RetiredKey, RetiredKeys, value_carries_userinfo};
 use nest_rs_config::{Config, ConfigService, Field, config};
 use nest_rs_guards::__private::is_scope_token;
 use serde::de::DeserializeOwned;
@@ -27,9 +27,10 @@ nest_rs_core::inventory::submit! {
 /// registered for no resource (RFC 8707: a token names its audience) — and one
 /// that could serve the wrong one: a client id registered twice, a client with
 /// no id, a client whose secret is empty, which an empty `Basic` password would
-/// match, or a scope outside RFC 6749 §3.3's grammar, which a token would grant
-/// whole and a request could never name. Each refusal names the client by its
-/// id, never its secret or the scope.
+/// match, a scope outside RFC 6749 §3.3's grammar, which a token would grant
+/// whole and a request could never name, or a client registered for a resource
+/// carrying userinfo, which each token minted for it would name. Each refusal names
+/// the client by its id, never its secret, the scope or the resource.
 ///
 /// ```
 /// use nest_rs_oauth_server::{OAuthServerConfig, RegisteredClient};
@@ -100,6 +101,12 @@ impl<P> Validate for OAuthServerConfig<P> {
             }
             if client.resources.is_empty() {
                 refuse("resources", "at_least_one_resource");
+            } else if client
+                .resources
+                .iter()
+                .any(|resource| value_carries_userinfo(resource))
+            {
+                refuse("resources", "carries_userinfo");
             }
             if !client.scopes.iter().all(|scope| is_scope_token(scope)) {
                 refuse("scopes", "not_a_scope_token");
@@ -205,6 +212,48 @@ mod tests {
         )
         .to_string();
         assert!(!rendered.contains("never"), "{rendered}");
+    }
+
+    /// A token minted for a client names its resource, so a credential there reaches
+    /// whoever holds one, whichever of the client's resources carries it.
+    #[test]
+    fn a_client_registered_for_a_resource_carrying_a_credential_is_refused_by_its_id() {
+        let config = OAuthServerConfig {
+            clients: vec![
+                client(
+                    "keyed",
+                    "s3cret",
+                    &[RESOURCE, "https://user:never-shown@api.example.com"],
+                ),
+                client("named", "s3cret", &["https://never-shown@api.example.com"]),
+                client(
+                    "unread",
+                    "s3cret",
+                    &["https://user:never/shown@api.example.com"],
+                ),
+                client(
+                    "fine",
+                    "s3cret",
+                    &[RESOURCE, "urn:acme:api", "https://hub.example:8443/@acme"],
+                ),
+            ],
+        };
+
+        assert_eq!(
+            refused(&config),
+            [
+                "clients[keyed].resources",
+                "clients[named].resources",
+                "clients[unread].resources",
+            ]
+        );
+        let rendered = nest_rs_config::ConfigError::validation(
+            <OAuthServerConfig<u32> as nest_rs_config::Namespaced>::NAMESPACE,
+            config.validate().expect_err("refused"),
+        )
+        .to_string();
+        assert!(rendered.contains("carries_userinfo"), "{rendered}");
+        assert!(!rendered.contains("shown"), "{rendered}");
     }
 
     #[test]

@@ -1077,6 +1077,14 @@ chain to the store.
   ([Wire it in](https://nestrs.dev/main/oauth-resource/#wire-it-in))
   **Breaking** for a deployment setting such a URI, whose authorization server mints
   the new spelling with it, and for such a `type` (upgrading, step 26).
+- **Each URI of the protected resource's document is a URL a client can open.** RFC 9728
+  publishes them for clients, so the boot refuses a URI a client's URL parser refuses, in
+  the resource, each issuer and the documentation, policy and terms URLs: a port or an
+  IPv6 host it cannot read (an unfilled `$PORT`), and, in the last three, a value that is
+  no `https` or `http` URL.
+  ([Describing the resource](https://nestrs.dev/main/oauth-resource/#describing-the-resource))
+  **Breaking** for a description URL written without its scheme, or as a `mailto:`
+  (upgrading, step 26).
 - **The test kit takes a header's value as its bytes**: `TestRequestBuilder::header`,
   `TestResponse::assert_header`, `TestResponse::assert_header_all` and
   `WsSocketBuilder::header` send and compare text outside ASCII, whatever release of
@@ -1246,6 +1254,27 @@ chain to the store.
   that replaces it; under a config pinned in code, one only a `.env` file sets is
   said retired at `warn`. No module of the framework opens a config with such a
   key per instance.
+- **A password holding a `/` is no longer shown with its endpoint.** Written with its
+  `/`, `?`, `#` or `\` unencoded, `https://svc:2024/s3cr3t@idp.example/token` reads as
+  the host `svc`, a port and a path, and a line showed the rest of the password as that
+  path. A URL holding an `@` after its host is now shown by its scheme alone,
+  `a https: URL`, and one naming no host as `a URL naming no host`, since what reads as
+  its scheme may be the credential. A deployment that set such a URL, which never reached its host, looks in
+  its logs for an endpoint holding an `@` — the OAuth client's, the JWK Set's and storage's
+  failure lines, and the OTLP boot line, at `info` on each start — and rotates what it
+  finds.
+  ([Writing a reader of your own](https://nestrs.dev/main/configuration/#writing-a-reader-of-your-own))
+- **A URL the deployment hands to others carries no credential.** A user or a password in
+  one booted, and left with it: to each browser signing in, from the OAuth client's
+  `AUTH_URL` and `REDIRECT_URL` and a social provider's `REDIRECT_URL`; in every presigned
+  URL, from storage's `ENDPOINT`; in every token, from the `ISSUER` and the `AUDIENCE` of
+  an app whose key signs, HS256's shared secret included, and from a registered client's `resources`; to anyone, from OpenAPI's
+  `TERMS_OF_SERVICE`, `CONTACT_URL` and `LICENSE_URL`. The boot refuses each in every
+  profile, read or pinned, naming the setting and never the value. RFC 9728's document
+  already refused one, and now does however it is written, `https:/user:password@host`
+  included. An `@` in a path or a query is no credential and boots as before.
+  **Breaking** for a deployment setting such a URL: name the host alone, and rotate the
+  credential, since what was handed out holds it (upgrading, step 28).
 
 ### Fixed
 

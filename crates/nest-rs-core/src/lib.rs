@@ -219,7 +219,7 @@ pub use handler::{Handler, Posture, Reflector};
 pub use identifier::UUID_V7_REQUIRED;
 pub use instance::{Instance, Instanced, Unnamed};
 pub use interceptor::{GlobalInterceptorList, GlobalInterceptors, Interceptor, Next};
-pub use job::{JOB_TIMEOUT, JobTimedOut};
+pub use job::{JOB_TIMEOUT, JobTimeoutError};
 pub use layer::{Layer, LayerKind, LayerSite};
 pub use layer_chain::LayerSpec;
 pub use lifecycle::{LifecyclePhase, SHUTDOWN_HOOKS_TIMEOUT, SHUTDOWN_SETTLE_TIMEOUT};

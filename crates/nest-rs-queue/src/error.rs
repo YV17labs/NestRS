@@ -217,7 +217,7 @@ impl JobError {
     /// The failure of a job that ran fine and whose unit of work could not
     /// honour it — a transaction that could not be committed, or one whose
     /// handle outlived the attempt — retryable only when the driver says so.
-    pub fn unhonoured(unhonoured: nest_rs_database::Unhonoured) -> Self {
+    pub fn unhonoured(unhonoured: nest_rs_database::UnhonouredError) -> Self {
         Self {
             retryable: unhonoured.retryable,
             source: Box::new(unhonoured),
@@ -228,10 +228,10 @@ impl JobError {
 
     /// Whether the attempt's commit did not answer in time, so what it wrote
     /// may have landed
-    /// ([`Unhonoured::IN_DOUBT`](nest_rs_database::Unhonoured::IN_DOUBT)).
+    /// ([`UnhonouredError::IN_DOUBT`](nest_rs_database::UnhonouredError::IN_DOUBT)).
     pub(crate) fn is_in_doubt(&self) -> bool {
-        nest_rs_core::__private::find_in_chain::<nest_rs_database::Unhonoured>(&*self.source)
-            .is_some_and(|why| *why == nest_rs_database::Unhonoured::IN_DOUBT)
+        nest_rs_core::__private::find_in_chain::<nest_rs_database::UnhonouredError>(&*self.source)
+            .is_some_and(|why| *why == nest_rs_database::UnhonouredError::IN_DOUBT)
     }
 
     /// Attach structured detail to a failure — what a rejected pipe knows about

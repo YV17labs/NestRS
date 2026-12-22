@@ -14,14 +14,14 @@ use nest_rs_core::__private::SaidFailure;
 /// constructor, never a literal:
 ///
 /// ```compile_fail,E0639
-/// let why = nest_rs_database::Unhonoured {
+/// let why = nest_rs_database::UnhonouredError {
 ///     reason: "the unit's transaction could not be committed",
 ///     retryable: false,
 /// };
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Unhonoured {
+pub struct UnhonouredError {
     /// What the driver could not do, as the sentence the edge reports; the
     /// database's own error is logged by the driver that saw it.
     pub reason: &'static str,
@@ -29,7 +29,7 @@ pub struct Unhonoured {
     pub retryable: bool,
 }
 
-impl Unhonoured {
+impl UnhonouredError {
     /// A unit whose commit did not answer within its driver's settle net
     /// ([`UnitOfWork::settle_net`](crate::UnitOfWork::settle_net)): its writes
     /// may have landed, so running it again could write them twice — never
@@ -55,13 +55,13 @@ impl Unhonoured {
     }
 }
 
-impl std::fmt::Display for Unhonoured {
+impl std::fmt::Display for UnhonouredError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.reason)
     }
 }
 
-impl std::error::Error for Unhonoured {}
+impl std::error::Error for UnhonouredError {}
 
 /// Why the outbox could not keep a record, or hand one over.
 ///

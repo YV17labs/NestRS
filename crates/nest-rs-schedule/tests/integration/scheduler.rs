@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nest_rs_core::{Container, DuplicateMetaError, Transport, injectable};
 use nest_rs_database::{
-    self, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec,
+    self, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork,
+    UnitSpec,
 };
 use nest_rs_schedule::{
     CronExpression, CronJobMeta, Occurrence, OccurrenceClaim, OccurrenceLock, OccurrenceLockError,
@@ -401,7 +402,7 @@ static OPENED_AS: std::sync::Mutex<Option<(&'static str, ExecutorScope, Transact
 struct MarkingUnit(Settlement);
 
 impl UnitOfWork for Marking {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         *OPENED_AS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -746,7 +747,7 @@ async fn a_tick_its_unit_could_not_settle_is_reported_as_failed() {
     let logs = nest_rs_testing::LogCapture::install();
     let container = crate::hermetic()
         .provide_dyn::<dyn UnitOfWork>(Arc::new(Marking {
-            answer: Settlement::Unhonoured(Unhonoured::deterministic(
+            answer: Settlement::Unhonoured(UnhonouredError::deterministic(
                 "the job's transaction could not be committed",
             )),
         }))
@@ -2965,7 +2966,7 @@ struct Settling {
 struct SettlingUnit(Option<Duration>);
 
 impl UnitOfWork for Settling {
-    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(SettlingUnit(self.takes)))
     }
 

@@ -74,7 +74,7 @@ mod outbox;
 mod unit;
 
 pub use atomic::{AtomicBlock, atomic};
-pub use error::{AtomicError, OutboxError, Unhonoured};
+pub use error::{AtomicError, OutboxError, UnhonouredError};
 pub use executor::{
     Deferred, Executor, ExecutorScope, HeldPool, HeldTransaction, Holds, after_commit,
     current_executor, current_executor_scope,

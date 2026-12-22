@@ -541,7 +541,7 @@ that outruns its net is not retried**: each edge cuts the body it hands
 `run_unit` at the deadline — HTTP's through the `RequestDeadline` its edge
 hands the unit layer — and a cut unit is answered at its deadline whatever its
 rollback still waits on; the driver settles on a task it drains at its close,
-answers `Unhonoured::IN_DOUBT` past its settle net (`UnitOfWork::settle_net`,
+answers `UnhonouredError::IN_DOUBT` past its settle net (`UnitOfWork::settle_net`,
 above every statement bound) — and for a failed unit whose body was cut before
 an atomic block's own commit answered — and waits for held work until the deadline; an
 edge timer wrapping a unit is armed that net past the deadline, and answers in

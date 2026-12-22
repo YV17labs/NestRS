@@ -100,7 +100,7 @@ fn present<T: std::any::Any + Send + Sync>(container: &Container) -> anyhow::Res
 #[cfg(test)]
 mod tests {
     use nest_rs_core::{App, ContestedDeclarationError, LateFactoryError};
-    use nest_rs_database::{BACKEND_REMEDY, OpenUnit, Unhonoured, UnitSpec};
+    use nest_rs_database::{BACKEND_REMEDY, OpenUnit, UnhonouredError, UnitSpec};
 
     use super::*;
 
@@ -109,8 +109,8 @@ mod tests {
     struct BareUnitOfWork;
 
     impl UnitOfWork for BareUnitOfWork {
-        fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
-            Err(Unhonoured::deterministic("never opened"))
+        fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
+            Err(UnhonouredError::deterministic("never opened"))
         }
 
         fn settle_net(&self) -> std::time::Duration {

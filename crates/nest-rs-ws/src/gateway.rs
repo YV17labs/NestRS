@@ -909,7 +909,7 @@ enum HookEnd {
     /// It outlasted its deadline, and was cut; what it wrote rolls back.
     TimedOut(Duration),
     /// It ran to its end, and its unit of work could not honour it.
-    Unhonoured(nest_rs_database::Unhonoured),
+    Unhonoured(nest_rs_database::UnhonouredError),
 }
 
 impl From<std::thread::Result<()>> for HookEnd {

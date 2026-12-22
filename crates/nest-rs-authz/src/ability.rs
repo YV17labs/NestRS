@@ -12,7 +12,7 @@ use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic, Value};
 
 use crate::action::Action;
-use crate::error::ColumnsRefused;
+use crate::error::ColumnsRefusedError;
 use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
 
 /// The `(entity, action)` pairs whose pushed rows an undecidable rule already
@@ -532,7 +532,7 @@ impl Ability {
     /// runs in the write's own statement, a relational rule exact, in no round trip.
     ///
     /// No grant permitting a column, no row could take the write, and
-    /// [`ColumnsRefused`] names each such column. A grant with no `.fields` permits
+    /// [`ColumnsRefusedError`] names each such column. A grant with no `.fields` permits
     /// every column, so where none narrows this is
     /// [`condition_for`](Self::condition_for), as it is for no column at all.
     /// [`Action::Manage`] conjoins every concrete action's.
@@ -571,7 +571,7 @@ impl Ability {
         &self,
         action: Action,
         columns: &[E::Column],
-    ) -> Result<Condition, ColumnsRefused> {
+    ) -> Result<Condition, ColumnsRefusedError> {
         let subject = TypeId::of::<E>();
         let columns: Vec<&'static str> = columns.iter().map(IdenStatic::as_str).collect();
         match self.actions_at_site(action, subject) {
@@ -588,7 +588,7 @@ impl Ability {
         action: Action,
         subject: TypeId,
         columns: &[&'static str],
-    ) -> Result<Condition, ColumnsRefused> {
+    ) -> Result<Condition, ColumnsRefusedError> {
         let grants: Vec<&Rule> = self
             .rules_for(action, subject)
             .filter(|rule| !rule.inverted)
@@ -607,7 +607,7 @@ impl Ability {
             }
         }
         if !refused.is_empty() {
-            return Err(ColumnsRefused { columns: refused });
+            return Err(ColumnsRefusedError { columns: refused });
         }
         if permitting.is_empty() {
             return Ok(self.condition_of(action, subject));

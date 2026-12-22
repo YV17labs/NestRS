@@ -40,7 +40,7 @@ pub use ability::{Ability, FieldSet};
 pub use action::{Action, ActionMarker, Create, Delete, Manage, Read, Update};
 pub use builder::{AbilityBuilder, Can, Cannot, RuleSpec};
 pub use context::{current_ability, with_ability};
-pub use error::{ColumnsRefused, MalformedRuleError};
+pub use error::{ColumnsRefusedError, MalformedRuleError};
 pub use factory::AbilityFactory;
 pub use gate::class_gate;
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]

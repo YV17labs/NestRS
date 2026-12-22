@@ -12,7 +12,7 @@ use nest_rs_authz::{Ability, AbilityBuilder, Action, current_ability, with_abili
 use nest_rs_core::{Continuation, RequestContinuation, module};
 use nest_rs_database::__private::{with_job_executor, with_request_executor};
 use nest_rs_database::{
-    Executor, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, Unhonoured, UnitOfWork,
+    Executor, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork,
     UnitSpec, current_executor_scope, current_unit_of_work, run_unit,
 };
 use nest_rs_testing::TestApp;
@@ -43,7 +43,7 @@ struct Committing;
 struct CommittingUnit;
 
 impl UnitOfWork for Committing {
-    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(CommittingUnit))
     }
 

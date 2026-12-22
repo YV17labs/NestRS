@@ -2240,7 +2240,7 @@ impl nest_rs_database::UnitOfWork for RecordingUnitOfWork {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(RecordingUnit { settled: false }))
     }
 
@@ -2360,7 +2360,7 @@ impl nest_rs_database::UnitOfWork for HeldCommit {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(HeldCommitUnit {
             operation: spec.unit.name() != nest_rs_http::unit::REQUEST.name(),
         }))

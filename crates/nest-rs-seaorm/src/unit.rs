@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use nest_rs_core::{Continuation, TaskContext, Unanswered, within};
 use nest_rs_database::{
-    ExecutorScope, OpenUnit, Settlement, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec,
+    ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
 };
 use sea_orm::{DatabaseConnection, DbErr};
 use tokio::sync::oneshot;
@@ -132,7 +132,7 @@ fn settle_net(config: &SeaOrmConfig) -> Duration {
 }
 
 impl UnitOfWork for SeaOrmUnitOfWork {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         let transport = spec
             .unit
             .edge()
@@ -150,7 +150,7 @@ impl UnitOfWork for SeaOrmUnitOfWork {
                 settles: self.settles.clone(),
             })),
             // A policy this driver does not know is refused before the body runs.
-            _ => Err(Unhonoured::deterministic(UNSUPPORTED_POLICY)),
+            _ => Err(UnhonouredError::deterministic(UNSUPPORTED_POLICY)),
         }
     }
 
@@ -202,7 +202,7 @@ impl OpenUnit for OnPool {
                 "the unit was cut while an atomic block's commit ran; its writes may have landed",
             );
             return Box::pin(std::future::ready(Settlement::Unhonoured(
-                Unhonoured::IN_DOUBT,
+                UnhonouredError::IN_DOUBT,
             )));
         }
         Box::pin(Settled)
@@ -333,7 +333,7 @@ async fn told(
 /// a rollback, whose failure stands.
 fn unanswered(ok: bool) -> Settlement {
     if ok {
-        Settlement::Unhonoured(Unhonoured::IN_DOUBT)
+        Settlement::Unhonoured(UnhonouredError::IN_DOUBT)
     } else {
         Settlement::Settled
     }
@@ -350,7 +350,7 @@ fn classify(
         // Deterministic: the body spawned a task holding the executor, and
         // running it again spawns the same one.
         FinalizeOutcome::Escaped if ok => {
-            Settlement::Unhonoured(Unhonoured::deterministic(ESCAPED))
+            Settlement::Unhonoured(UnhonouredError::deterministic(ESCAPED))
         }
         FinalizeOutcome::NoTransaction
         | FinalizeOutcome::Committed
@@ -359,7 +359,7 @@ fn classify(
         // The body swallowed a failed statement and succeeded: nothing it wrote
         // could land.
         FinalizeOutcome::Poisoned { retryable } => {
-            Settlement::Unhonoured(Unhonoured::new(POISONED, retryable))
+            Settlement::Unhonoured(UnhonouredError::new(POISONED, retryable))
         }
         FinalizeOutcome::CommitFailed(err) => commit_failed(&err, transport, observe_conflicts),
     }
@@ -388,7 +388,7 @@ fn commit_failed(err: &DbErr, transport: &'static str, observe_conflicts: bool) 
             "transaction commit failed",
         );
     }
-    Settlement::Unhonoured(Unhonoured::new(COMMIT_FAILED, retryable))
+    Settlement::Unhonoured(UnhonouredError::new(COMMIT_FAILED, retryable))
 }
 
 #[cfg(test)]
@@ -458,7 +458,11 @@ mod tests {
             (None, false, Settlement::Settled),
             (Some(0), false, Settlement::Settled),
             (Some(1), true, Settlement::Settled),
-            (Some(1), false, Settlement::Unhonoured(Unhonoured::IN_DOUBT)),
+            (
+                Some(1),
+                false,
+                Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
+            ),
         ] {
             let pool = Arc::new(
                 InstalledPool::new(DatabaseConnection::default()).settling_on(Settles::default()),
@@ -520,7 +524,7 @@ mod tests {
             std::future::pending(),
         )
         .await;
-        assert_eq!(settled, Settlement::Unhonoured(Unhonoured::IN_DOUBT));
+        assert_eq!(settled, Settlement::Unhonoured(UnhonouredError::IN_DOUBT));
         assert_eq!(started.elapsed(), NET, "never cut at the deadline");
         let line = logs.expect_one(
             crate::target::ORM,
@@ -671,7 +675,7 @@ mod tests {
         let escaped = unit.executor();
         assert_eq!(
             unit.settle(true).await,
-            Settlement::Unhonoured(Unhonoured::deterministic(ESCAPED))
+            Settlement::Unhonoured(UnhonouredError::deterministic(ESCAPED))
         );
         drop(escaped);
 

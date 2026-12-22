@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use nest_rs_config::FromSetting;
 
-use crate::error::NotATrustedProxy;
+use crate::error::TrustedProxyError;
 
 /// One entry of [`HttpConfig::trusted_proxies`](crate::HttpConfig::trusted_proxies):
 /// a proxy's address, or the CIDR range an ingress's addresses move within.
@@ -42,7 +42,7 @@ use crate::error::NotATrustedProxy;
 ///     ..HttpConfig::default()
 /// };
 /// # assert_eq!(pinned.trusted_proxies[0], proxy);
-/// # Ok::<(), nest_rs_http::NotATrustedProxy>(())
+/// # Ok::<(), nest_rs_http::TrustedProxyError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TrustedProxy {
@@ -54,7 +54,7 @@ pub struct TrustedProxy {
 impl TrustedProxy {
     /// `address` and its `prefix` length, a mapped range being the IPv4 range
     /// it carries; or the way they are no range this type holds.
-    const fn range(address: IpAddr, prefix: u8) -> Result<Self, NotATrustedProxy> {
+    const fn range(address: IpAddr, prefix: u8) -> Result<Self, TrustedProxyError> {
         let (network, prefix) = match address {
             IpAddr::V6(v6) if prefix >= MAPPED_PREFIX => match v6.to_ipv4_mapped() {
                 Some(v4) => (IpAddr::V4(v4), prefix - MAPPED_PREFIX),
@@ -63,10 +63,10 @@ impl TrustedProxy {
             _ => (address, prefix),
         };
         if prefix > full_length(network) {
-            return Err(NotATrustedProxy::PrefixLength);
+            return Err(TrustedProxyError::PrefixLength);
         }
         if prefix == 0 {
-            return Err(NotATrustedProxy::EveryAddress);
+            return Err(TrustedProxyError::EveryAddress);
         }
         let past_the_prefix = match network {
             IpAddr::V4(v4) => {
@@ -77,7 +77,7 @@ impl TrustedProxy {
             }
         };
         if past_the_prefix {
-            return Err(NotATrustedProxy::BitsPastPrefix);
+            return Err(TrustedProxyError::BitsPastPrefix);
         }
         Ok(Self { network, prefix })
     }
@@ -132,7 +132,7 @@ pub const fn literal(parsed: Option<(IpAddr, Option<u8>)>) -> TrustedProxy {
             Ok(range) => return range,
             Err(refused) => refused,
         },
-        None => NotATrustedProxy::Grammar,
+        None => TrustedProxyError::Grammar,
     };
     panic!("{}", refused.literal_refusal())
 }
@@ -221,11 +221,15 @@ impl From<IpAddr> for TrustedProxy {
 }
 
 impl FromStr for TrustedProxy {
-    type Err = NotATrustedProxy;
+    type Err = TrustedProxyError;
 
     /// An IP address, or one and its prefix length (`10.0.0.0/8`, `fd00::/8`).
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let address = |text: &str| text.parse::<IpAddr>().ok().ok_or(NotATrustedProxy::Grammar);
+        let address = |text: &str| {
+            text.parse::<IpAddr>()
+                .ok()
+                .ok_or(TrustedProxyError::Grammar)
+        };
         let Some((network, prefix)) = text.split_once('/') else {
             return address(text).map(Self::from);
         };
@@ -233,7 +237,7 @@ impl FromStr for TrustedProxy {
         let prefix = Some(prefix)
             .filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|digits| digits.parse::<u8>().ok())
-            .ok_or(NotATrustedProxy::Grammar)?;
+            .ok_or(TrustedProxyError::Grammar)?;
         Self::range(address(network)?, prefix)
     }
 }
@@ -241,7 +245,7 @@ impl FromStr for TrustedProxy {
 impl FromSetting for TrustedProxy {
     fn from_setting(text: &str) -> Result<Self, Cow<'static, str>> {
         text.parse()
-            .map_err(|refused: NotATrustedProxy| refused.predicate().into())
+            .map_err(|refused: TrustedProxyError| refused.predicate().into())
     }
 }
 
@@ -308,30 +312,30 @@ mod tests {
     #[test]
     fn a_value_that_names_no_proxy_is_refused_by_kind() {
         for (entry, kind) in [
-            ("", NotATrustedProxy::Grammar),
-            ("proxy.example", NotATrustedProxy::Grammar),
-            ("10.0.0.oops", NotATrustedProxy::Grammar),
-            ("10.0.0.0/", NotATrustedProxy::Grammar),
-            ("/8", NotATrustedProxy::Grammar),
-            ("10.0.0.0/+8", NotATrustedProxy::Grammar),
-            ("10.0.0.0/-8", NotATrustedProxy::Grammar),
-            ("10.0.0.0/8/8", NotATrustedProxy::Grammar),
-            ("10.0.0.0/255.0.0.0", NotATrustedProxy::Grammar),
-            ("10.0.0.0/256", NotATrustedProxy::Grammar),
-            ("10.0.0.0 /8", NotATrustedProxy::Grammar),
-            ("[::1]", NotATrustedProxy::Grammar),
-            ("10.0.0.0/33", NotATrustedProxy::PrefixLength),
-            ("fd00::/129", NotATrustedProxy::PrefixLength),
-            ("::ffff:10.0.0.0/129", NotATrustedProxy::PrefixLength),
-            ("0.0.0.0/0", NotATrustedProxy::EveryAddress),
-            ("10.0.0.0/0", NotATrustedProxy::EveryAddress),
-            ("::/0", NotATrustedProxy::EveryAddress),
-            ("::ffff:0:0/96", NotATrustedProxy::EveryAddress),
-            ("::ffff:10.0.0.1/0", NotATrustedProxy::EveryAddress),
-            ("10.0.0.1/8", NotATrustedProxy::BitsPastPrefix),
-            ("fd00::1/8", NotATrustedProxy::BitsPastPrefix),
-            ("::ffff:10.0.0.1/104", NotATrustedProxy::BitsPastPrefix),
-            ("::ffff:0:0/95", NotATrustedProxy::BitsPastPrefix),
+            ("", TrustedProxyError::Grammar),
+            ("proxy.example", TrustedProxyError::Grammar),
+            ("10.0.0.oops", TrustedProxyError::Grammar),
+            ("10.0.0.0/", TrustedProxyError::Grammar),
+            ("/8", TrustedProxyError::Grammar),
+            ("10.0.0.0/+8", TrustedProxyError::Grammar),
+            ("10.0.0.0/-8", TrustedProxyError::Grammar),
+            ("10.0.0.0/8/8", TrustedProxyError::Grammar),
+            ("10.0.0.0/255.0.0.0", TrustedProxyError::Grammar),
+            ("10.0.0.0/256", TrustedProxyError::Grammar),
+            ("10.0.0.0 /8", TrustedProxyError::Grammar),
+            ("[::1]", TrustedProxyError::Grammar),
+            ("10.0.0.0/33", TrustedProxyError::PrefixLength),
+            ("fd00::/129", TrustedProxyError::PrefixLength),
+            ("::ffff:10.0.0.0/129", TrustedProxyError::PrefixLength),
+            ("0.0.0.0/0", TrustedProxyError::EveryAddress),
+            ("10.0.0.0/0", TrustedProxyError::EveryAddress),
+            ("::/0", TrustedProxyError::EveryAddress),
+            ("::ffff:0:0/96", TrustedProxyError::EveryAddress),
+            ("::ffff:10.0.0.1/0", TrustedProxyError::EveryAddress),
+            ("10.0.0.1/8", TrustedProxyError::BitsPastPrefix),
+            ("fd00::1/8", TrustedProxyError::BitsPastPrefix),
+            ("::ffff:10.0.0.1/104", TrustedProxyError::BitsPastPrefix),
+            ("::ffff:0:0/95", TrustedProxyError::BitsPastPrefix),
         ] {
             assert_eq!(entry.parse::<TrustedProxy>(), Err(kind), "{entry:?}");
         }

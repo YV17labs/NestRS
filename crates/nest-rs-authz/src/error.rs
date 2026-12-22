@@ -79,7 +79,7 @@ impl fmt::Display for Defect {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no grant permits writing {}", .columns.join(", "))]
 #[non_exhaustive]
-pub struct ColumnsRefused {
+pub struct ColumnsRefusedError {
     /// Each column refused, as `Column::as_str()` names it, in the order asked.
     pub columns: Vec<&'static str>,
 }

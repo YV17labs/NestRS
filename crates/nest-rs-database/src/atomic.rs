@@ -60,7 +60,7 @@ use crate::executor::{Executor, atomic_block, with_executor};
 /// wrote beside it. Dropped sooner, it leaves what it sits in as it was. A block
 /// of its own on a pool unit dropped while it commits leaves the `COMMIT` to
 /// finish on its driver's task, and a unit whose body failed without seeing its
-/// answer is in doubt ([`Unhonoured::IN_DOUBT`](crate::Unhonoured::IN_DOUBT)).
+/// answer is in doubt ([`UnhonouredError::IN_DOUBT`](crate::UnhonouredError::IN_DOUBT)).
 pub fn atomic<'a, T, E, F>(work: F) -> impl Future<Output = Result<T, E>> + Send + 'a
 where
     F: Future<Output = Result<T, E>> + Send + 'a,

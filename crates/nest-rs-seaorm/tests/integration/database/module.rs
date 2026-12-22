@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::{Layer, UnitContext, async_trait, injectable, module};
-use nest_rs_database::{Executor, OpenUnit, Settlement, Unhonoured, UnitOfWork, UnitSpec};
+use nest_rs_database::{Executor, OpenUnit, Settlement, UnhonouredError, UnitOfWork, UnitSpec};
 use nest_rs_guards::{Denial, GlobalGuards, Guard};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
@@ -75,7 +75,7 @@ impl nest_rs_database::AtomicBlock for NowhereBlock {
 }
 
 impl UnitOfWork for SlowCommit {
-    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(SlowCommitUnit))
     }
 
@@ -178,7 +178,7 @@ impl Journaling {
 }
 
 impl UnitOfWork for Journaling {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         let policy = match spec.policy {
             nest_rs_database::TransactionPolicy::PerUnit => "per_unit",
             _ => "pool",

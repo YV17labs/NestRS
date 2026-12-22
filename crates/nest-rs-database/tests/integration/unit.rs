@@ -18,7 +18,7 @@ use nest_rs_core::{
 use nest_rs_database::__private::with_job_executor;
 use nest_rs_database::{
     AtomicBlock, BACKEND_REMEDY, Executor, ExecutorScope, HeldPool, Holds, OpenUnit, OutboxKept,
-    Settlement, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec, current_executor,
+    Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, current_executor,
     current_executor_scope, current_unit_of_work, provide_unit_of_work, run_unit,
 };
 
@@ -83,7 +83,7 @@ struct StubUnit {
 }
 
 impl UnitOfWork for Stub {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.opened
             .push((spec.unit.name(), spec.scope, spec.policy));
@@ -327,12 +327,12 @@ async fn the_binding_settles_on_the_edges_own_outcome() {
 
 #[tokio::test]
 async fn a_success_the_binding_could_not_honour_becomes_the_edges_failure() {
-    let why = Unhonoured::retryable("the unit's transaction could not be committed");
+    let why = UnhonouredError::retryable("the unit's transaction could not be committed");
     let (binding, _) = Stub::answering(Settlement::Unhonoured(why));
     let answered = run_unit(
         Some(&binding),
         spec(ExecutorScope::Job),
-        async { Ok::<_, Unhonoured>("the body's own success") },
+        async { Ok::<_, UnhonouredError>("the body's own success") },
         Result::is_ok,
         Err,
     )
@@ -355,8 +355,8 @@ async fn a_failure_stands_unless_the_binding_says_its_writes_may_have_landed() {
     };
     for answer in [
         Settlement::Settled,
-        Settlement::Unhonoured(Unhonoured::deterministic("rolled back")),
-        Settlement::Unhonoured(Unhonoured::retryable("the rollback was lost")),
+        Settlement::Unhonoured(UnhonouredError::deterministic("rolled back")),
+        Settlement::Unhonoured(UnhonouredError::retryable("the rollback was lost")),
     ] {
         assert_eq!(
             fail(answer).await,
@@ -365,8 +365,8 @@ async fn a_failure_stands_unless_the_binding_says_its_writes_may_have_landed() {
         );
     }
     assert_eq!(
-        fail(Settlement::Unhonoured(Unhonoured::IN_DOUBT)).await,
-        Err(Unhonoured::IN_DOUBT.reason),
+        fail(Settlement::Unhonoured(UnhonouredError::IN_DOUBT)).await,
+        Err(UnhonouredError::IN_DOUBT.reason),
         "a failed unit whose commit went on past it is in doubt, never retried as a failure",
     );
 }
@@ -375,8 +375,8 @@ async fn a_failure_stands_unless_the_binding_says_its_writes_may_have_landed() {
 struct Refusing;
 
 impl UnitOfWork for Refusing {
-    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
-        Err(Unhonoured::deterministic(
+    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
+        Err(UnhonouredError::deterministic(
             "this driver does not support the unit's transaction policy",
         ))
     }
@@ -403,7 +403,7 @@ async fn a_unit_the_binding_refuses_fails_without_running_its_body() {
     .await;
     assert_eq!(
         answered,
-        Err(Unhonoured::deterministic(
+        Err(UnhonouredError::deterministic(
             "this driver does not support the unit's transaction policy"
         )),
     );
@@ -560,7 +560,7 @@ struct SpawningUnit {
 }
 
 impl UnitOfWork for Spawning {
-    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(SpawningUnit {
             takes: self.takes,
             answer: self.answer,
@@ -592,7 +592,7 @@ impl OpenUnit for SpawningUnit {
         Box::pin(async move {
             settling
                 .await
-                .unwrap_or(Settlement::Unhonoured(Unhonoured::IN_DOUBT))
+                .unwrap_or(Settlement::Unhonoured(UnhonouredError::IN_DOUBT))
         })
     }
 }
@@ -602,7 +602,7 @@ fn racing_its_deadline<T: Send>(
     binding: &Arc<dyn UnitOfWork>,
     outcome: T,
     ok: fn(&T) -> bool,
-    unhonoured: fn(Unhonoured) -> T,
+    unhonoured: fn(UnhonouredError) -> T,
 ) -> impl Future<Output = T> + Send + use<'_, T> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     run_unit(
@@ -671,13 +671,14 @@ async fn a_unit_dropped_once_its_body_returned_still_completes_its_settle() {
 async fn a_commit_that_did_not_answer_in_time_fails_the_unit_in_doubt_never_retried() {
     let (binding, _) = Spawning::binding(
         Duration::from_secs(17),
-        Settlement::Unhonoured(Unhonoured::IN_DOUBT),
+        Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
     );
-    let answered = racing_its_deadline(&binding, Ok::<_, Unhonoured>(7), Result::is_ok, Err).await;
-    assert_eq!(answered, Err(Unhonoured::IN_DOUBT));
+    let answered =
+        racing_its_deadline(&binding, Ok::<_, UnhonouredError>(7), Result::is_ok, Err).await;
+    assert_eq!(answered, Err(UnhonouredError::IN_DOUBT));
     const {
         assert!(
-            !Unhonoured::IN_DOUBT.retryable,
+            !UnhonouredError::IN_DOUBT.retryable,
             "its writes may have landed"
         )
     };
@@ -690,7 +691,7 @@ fn bounded<T: Send>(
     takes: Duration,
     outcome: T,
     cut: T,
-    unhonoured: fn(Unhonoured) -> T,
+    unhonoured: fn(UnhonouredError) -> T,
     ok: fn(&T) -> bool,
 ) -> impl Future<Output = T> + Send + use<'_, T> {
     nest_rs_database::__private::run_unit_bounded(
@@ -735,7 +736,7 @@ async fn a_bounded_unit_still_unsettled_its_net_past_its_deadline_is_in_doubt() 
     let answered = bounded(
         Some(&binding),
         Duration::from_millis(500),
-        Ok::<_, Unhonoured>(7),
+        Ok::<_, UnhonouredError>(7),
         Ok(0),
         Err,
         Result::is_ok,
@@ -743,7 +744,7 @@ async fn a_bounded_unit_still_unsettled_its_net_past_its_deadline_is_in_doubt() 
     .await;
     assert_eq!(
         answered,
-        Err(Unhonoured::IN_DOUBT),
+        Err(UnhonouredError::IN_DOUBT),
         "its commit never answered"
     );
     assert_eq!(
@@ -927,7 +928,7 @@ struct WarmerModule;
 
 #[tokio::test]
 async fn a_commit_the_binding_could_not_honour_fails_the_boot_saying_why() {
-    let why = Unhonoured::retryable("the unit's transaction could not be committed");
+    let why = UnhonouredError::retryable("the unit's transaction could not be committed");
     let (binding, record) = Stub::answering(Settlement::Unhonoured(why));
     let app = booted::<WarmerModule>(binding).await;
     let refused = app
@@ -937,7 +938,7 @@ async fn a_commit_the_binding_could_not_honour_fails_the_boot_saying_why() {
     assert!(
         refused
             .chain()
-            .any(|cause| cause.downcast_ref::<Unhonoured>() == Some(&why)),
+            .any(|cause| cause.downcast_ref::<UnhonouredError>() == Some(&why)),
         "{refused:#}"
     );
     assert_eq!(seen(&record).settled, [true]);
@@ -998,8 +999,8 @@ async fn a_provider_injecting_the_port_with_no_binding_is_refused_naming_the_fir
 struct AppUnits;
 
 impl UnitOfWork for AppUnits {
-    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
-        Err(Unhonoured::deterministic(
+    fn open(&self, _: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
+        Err(UnhonouredError::deterministic(
             "the app's units open nothing here",
         ))
     }

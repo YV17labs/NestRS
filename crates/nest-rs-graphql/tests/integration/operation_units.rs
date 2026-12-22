@@ -13,7 +13,7 @@ use std::time::Duration;
 use nest_rs_core::{Problem, code, module};
 use nest_rs_database::{
     AtomicBlock, AtomicError, Deferred, Executor, HeldPool, HeldTransaction, Holds, OpenUnit,
-    Outbox, OutboxKept, Settlement, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec,
+    Outbox, OutboxKept, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
 };
 use nest_rs_graphql::async_graphql::{Context, Object, Result};
 use nest_rs_graphql::{GraphqlModule, Opaque, operations, resolver};
@@ -103,7 +103,7 @@ fn policy_name(policy: TransactionPolicy) -> &'static str {
 }
 
 impl UnitOfWork for Recording {
-    fn open(&self, spec: &UnitSpec) -> std::result::Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> std::result::Result<Box<dyn OpenUnit>, UnhonouredError> {
         self.journal.note(format!(
             "open {} {}",
             spec.unit.name(),
@@ -154,7 +154,7 @@ impl OpenUnit for Opened {
                 }
                 Settles::Unhonoured => {
                     journal.note(format!("settle {unit} {ok}"));
-                    Settlement::Unhonoured(Unhonoured::deterministic("refused by the test"))
+                    Settlement::Unhonoured(UnhonouredError::deterministic("refused by the test"))
                 }
             }
         })

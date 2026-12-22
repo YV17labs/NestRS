@@ -811,8 +811,9 @@ async fn an_idempotent_replay_leaves_one_write_on_every_handle_holding_a_transac
         &nest_rs_seaorm::SeaOrmConfig::default(),
     ));
     let unit = |transactions| UnitSpec::new(MESSAGE, ExecutorScope::Job, transactions);
-    let unhonoured =
-        |why: nest_rs_database::Unhonoured| Err(Failure::Db(DbErr::Custom(why.reason.to_owned())));
+    let unhonoured = |why: nest_rs_database::UnhonouredError| {
+        Err(Failure::Db(DbErr::Custom(why.reason.to_owned())))
+    };
 
     for (handle, transactions, in_a_block, holds_a_transaction, rows) in [
         (

@@ -10,7 +10,7 @@ use std::time::Duration;
 use nest_rs_authz::{Ability, AbilityBuilder, current_ability};
 use nest_rs_core::module;
 use nest_rs_database::{
-    Executor, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, Unhonoured, UnitOfWork,
+    Executor, ExecutorScope, OpenUnit, Settlement, TransactionPolicy, UnhonouredError, UnitOfWork,
     UnitSpec, current_executor_scope,
 };
 use nest_rs_testing::TestApp;
@@ -56,7 +56,7 @@ struct Recording;
 struct RecordedUnit;
 
 impl UnitOfWork for Recording {
-    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         seen()
             .opened
             .push((spec.unit.name(), spec.scope, spec.policy));

@@ -479,7 +479,7 @@ in-doubt commit aborts, because replaying what may have landed writes twice.
 The framework replays only what it knows rolled back (`retry.rs` holds the
 two predicates), so **a timeout is retryable only when it cut the body**: a
 commit that did not answer within the driver's settle net is in doubt
-(`Unhonoured::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
+(`UnhonouredError::IN_DOUBT`), dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, an S3 write — is replayed with the
 body.
 

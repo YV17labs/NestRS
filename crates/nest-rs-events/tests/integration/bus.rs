@@ -1039,7 +1039,7 @@ impl nest_rs_database::UnitOfWork for RecordingUnitOfWork {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         let mut opened = self
             .opened
             .lock()
@@ -1502,7 +1502,7 @@ async fn a_listener_whose_commit_never_answers_is_in_doubt_past_its_settle_net()
     let doubt = logs.expect_one(nest_rs_events::TARGET, LISTENER_FAILED);
     assert_eq!(
         doubt.field("error").as_deref(),
-        Some(nest_rs_database::Unhonoured::IN_DOUBT.reason),
+        Some(nest_rs_database::UnhonouredError::IN_DOUBT.reason),
         "a commit that never answered may have landed",
     );
 }

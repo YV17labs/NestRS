@@ -597,9 +597,9 @@ async fn a_job_whose_type_declares_rules_is_refused_before_the_handler() {
 
 /// A unit of work that reports it could not honour the attempt, carrying the
 /// classification a driver reaches from the database's own error.
-struct Unsettleable(nest_rs_database::Unhonoured);
+struct Unsettleable(nest_rs_database::UnhonouredError);
 
-struct UnsettleableUnit(nest_rs_database::Unhonoured);
+struct UnsettleableUnit(nest_rs_database::UnhonouredError);
 
 /// The handle an unsettleable unit installs.
 struct Nowhere;
@@ -624,7 +624,7 @@ impl nest_rs_database::UnitOfWork for Unsettleable {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(UnsettleableUnit(self.0)))
     }
 
@@ -647,7 +647,7 @@ impl nest_rs_database::OpenUnit for UnsettleableUnit {
     }
 }
 
-async fn settle(why: nest_rs_database::Unhonoured) -> AttemptOutcome {
+async fn settle(why: nest_rs_database::UnhonouredError) -> AttemptOutcome {
     let container = Container::builder()
         .provide(TranscodeProcessor)
         .build()
@@ -663,7 +663,7 @@ async fn settle(why: nest_rs_database::Unhonoured) -> AttemptOutcome {
 
 #[tokio::test]
 async fn an_attempt_its_unit_could_not_settle_carries_the_classification() {
-    let transient = settle(nest_rs_database::Unhonoured::retryable(
+    let transient = settle(nest_rs_database::UnhonouredError::retryable(
         "the job's transaction could not be committed",
     ))
     .await;
@@ -672,7 +672,7 @@ async fn an_attempt_its_unit_could_not_settle_carries_the_classification() {
         "a serialization conflict is what the retry budget is for: {transient:?}",
     );
 
-    let deterministic = settle(nest_rs_database::Unhonoured::deterministic(
+    let deterministic = settle(nest_rs_database::UnhonouredError::deterministic(
         "the job's transaction could not be committed",
     ))
     .await;
@@ -697,7 +697,7 @@ impl nest_rs_database::UnitOfWork for Recording {
     fn open(
         &self,
         spec: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         self.0.lock().expect("lock").push(spec.job.clone());
         Ok(Box::new(Recorded))
     }
@@ -801,7 +801,7 @@ impl nest_rs_database::UnitOfWork for Settling {
     fn open(
         &self,
         _: &nest_rs_database::UnitSpec,
-    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::Unhonoured> {
+    ) -> Result<Box<dyn nest_rs_database::OpenUnit>, nest_rs_database::UnhonouredError> {
         Ok(Box::new(SettlingUnit {
             takes: self.takes,
             settled: Arc::clone(&self.settled),

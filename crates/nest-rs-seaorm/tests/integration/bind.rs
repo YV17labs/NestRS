@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read};
 use nest_rs_core::{Layer, UnitContext, async_trait, injectable, module};
-use nest_rs_database::{Executor, OpenUnit, Settlement, Unhonoured, UnitOfWork, UnitSpec};
+use nest_rs_database::{Executor, OpenUnit, Settlement, UnhonouredError, UnitOfWork, UnitSpec};
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
@@ -175,7 +175,7 @@ pub(crate) struct Committing;
 struct CommittingUnit;
 
 impl UnitOfWork for Committing {
-    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, Unhonoured> {
+    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
         Ok(Box::new(CommittingUnit))
     }
 

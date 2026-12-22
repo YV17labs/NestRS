@@ -18,6 +18,7 @@
 pub const TARGET: &str = "nest_rs::oauth::resource";
 
 mod binding;
+mod challenge;
 mod config;
 mod controller;
 mod interceptor;

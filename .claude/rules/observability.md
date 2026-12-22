@@ -74,7 +74,8 @@ peer, never an identity (`.claude/decisions/trace-context-over-request-id.md`).
   the unit (`unit!`'s `duration:`) and recorded from its span whatever the
   console or the sampler keeps, keyed by the server's values alone: a field
   holding what a client sent is `MetricAttribute::known`, `_OTHER` outside its
-  set. A unit no convention gives a duration declares none
+  set, and an error value keys as `_OTHER`, never by what it says. A unit no
+  convention gives a duration declares none
   (`.claude/decisions/unit-duration-from-its-span.md`). Each declaring edge's
   suite proves its span fills every field the duration is keyed by.
 - **What a driver sends is a client operation** (`nest_rs_core::client_operation`):

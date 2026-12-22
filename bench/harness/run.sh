@@ -59,7 +59,8 @@
 #   quiet_env = "K=V"          t1 with the SUT's per-request line off
 #   compressed_env = "K=V"     t5 with `Accept-Encoding: gzip, br`, compression on
 #   exported_env = "K=V"       t1 exporting over OTLP to the collector this
-#                              script runs (`otelcol` on PATH) on the load's cores
+#                              script runs (`otelcol` on PATH, 4318 and 8888
+#                              free) on the load's cores
 set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -177,8 +178,8 @@ sql() {
   return "$status"
 }
 
-# end <pid> — SIGTERM, then SIGKILL past ANSWER_WITHIN, as an orchestrator does;
-# returns its exit status.
+# end <pid> — SIGTERM, then SIGKILL past ANSWER_WITHIN, then SIGKILL to what it leaves of
+# its process group, as an orchestrator does; returns its exit status.
 end() {
   local deadline=$((SECONDS + ANSWER_WITHIN))
   kill "$1" 2>/dev/null || true
@@ -186,8 +187,12 @@ end() {
     [ "$SECONDS" -le "$deadline" ] || kill -KILL "$1" 2>/dev/null || true
     sleep 0.01
   done
+  kill -KILL -- "-$1" 2>/dev/null || true
   wait "$1" 2>/dev/null
 }
+
+# fail_with <failure> <log> — ends the run on the last lines of what failed.
+fail_with() { echo "$1 — $2:"; tail -20 "$2"; exit 1; }
 
 # What ends a run from outside: a closed terminal, Ctrl-C, Ctrl-\, and `kill` or
 # `timeout`.
@@ -223,7 +228,7 @@ tmp="$(mktemp -d)"
 
 echo "=== $id — build"
 (cd "$PROVIDER_DIR" && eval "$build_cmd") >"$tmp/build.log" 2>&1 \
-  || { echo "BUILD FAILED — $tmp/build.log:"; tail -20 "$tmp/build.log"; exit 1; }
+  || fail_with "BUILD FAILED" "$tmp/build.log"
 
 # ── The run's database: made here, its tables by the provider's migrations ───
 if [ ${#database_env[@]} -gt 0 ]; then
@@ -237,12 +242,20 @@ if [ ${#database_env[@]} -gt 0 ]; then
   database_made=$(sql postgres -c "CREATE DATABASE $DB_NAME" -c '\echo made') \
     || { echo "FAIL database — BENCH_DB_SERVER did not say it made $DB_NAME; where it holds one, another run is using it, or a run killed or left unanswered made it (RUNBOOK.md, The database)"; exit 1; }
   (cd "$PROVIDER_DIR" && env "${database_env[@]}" sh -c "$migrate_cmd") >"$tmp/migrate.log" 2>&1 \
-    || { echo "MIGRATE FAILED — $tmp/migrate.log:"; tail -20 "$tmp/migrate.log"; exit 1; }
+    || fail_with "MIGRATE FAILED" "$tmp/migrate.log"
 fi
 
 rss() { awk '/VmRSS/{print $2}' "/proc/$pid/status"; }
 
-# boot [env K=V...] — spawn the SUT pinned and wait for its first 200 on /ping;
+# holds <pid> <port> — whether that process itself listens on the port. An answer does not
+# say so: on a port already taken, the one that holds it answers as the process dies.
+holds() {
+  local listening
+  listening=$(ss -Hltnp "sport = :$2") || exit 1
+  [[ $listening == *"pid=$1,"* ]]
+}
+
+# boot [env K=V...] — spawn the SUT pinned and wait for its own first 200 on /ping;
 # sets `pid` and `booted_ms` (spawn → first 200).
 boot() {
   local t0 i
@@ -251,19 +264,37 @@ boot() {
   pid=$!
   booted_ms=""
   for i in $(seq 1 3000); do
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/ping" 2>/dev/null)" = "200" ]; then
-      booted_ms=$(( ($(date +%s%N) - t0) / 1000000 )); return
+    # Bounded: a stopped process still takes the connection, and never answers.
+    if [ "$(curl -s -m "$ANSWER_WITHIN" -o /dev/null -w '%{http_code}' "$base/ping" 2>/dev/null)" = "200" ]; then
+      booted_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+      holds "$pid" "$port" && return
     fi
-    kill -0 "$pid" 2>/dev/null || { echo "SUT DIED — $tmp/sut.log:"; tail -20 "$tmp/sut.log"; exit 1; }
+    kill -0 "$pid" 2>/dev/null || fail_with "SUT DIED" "$tmp/sut.log"
     sleep 0.01
   done
-  echo "SUT never answered on $base/ping"; exit 1
+  echo "SUT never answered 200 on $base/ping from the process \`start\` launches (a wrapper must exec its server)"; exit 1
 }
 
 # stop — end the SUT; sets `sut_exit`, its status.
 stop() {
   sut_exit=0; end "$pid" || sut_exit=$?
   [ "$sut_exit" != 137 ] || echo "the SUT was killed: it had not exited ${ANSWER_WITHIN}s after SIGTERM"
+}
+
+# boot_collector — spawn the collector on the load's cores and wait until it listens on its
+# two ports (otelcol.yaml); sets `collector`.
+boot_collector() {
+  local i
+  command -v otelcol >/dev/null \
+    || { echo "FAIL t1-exported — no otelcol on PATH (RUNBOOK.md, Prerequisites)"; exit 1; }
+  (detach "$LOAD_CPUS" otelcol --config "$BENCH_DIR/harness/otelcol.yaml") >"$tmp/otelcol.log" 2>&1 &
+  collector=$!
+  for i in $(seq 1 1000); do
+    holds "$collector" 4318 && holds "$collector" 8888 && return
+    kill -0 "$collector" 2>/dev/null || fail_with "COLLECTOR DIED" "$tmp/otelcol.log"
+    sleep 0.01
+  done
+  echo "COLLECTOR never listened on 4318 and 8888"; exit 1
 }
 
 # dropped <field> — the count the SDK's shutdown line carries on the SUT's
@@ -368,6 +399,10 @@ fingerprint=$(bash "$BENCH_DIR/harness/fingerprint.sh" "$PROVIDER_DIR" "$databas
 
 if [ "${GATE_ONLY:-0}" = "1" ]; then echo "=== $id — gate only, done"; exit 0; fi
 
+# The collector too is started before anything is measured, and stopped: none on PATH, or a
+# port of its own another process holds, costs no run.
+if [ -n "$exported_env" ]; then boot_collector; end "$collector" || true; fi
+
 # Opened before anything is measured too: a label holding a `/`, or a directory
 # this run may not write in, costs no run.
 mkdir -p "$RESULTS_DIR"
@@ -421,16 +456,8 @@ case " $exported_env " in
   *) gate=spans within=15 ;;
 esac
 if [ -n "$exported_env" ]; then
-  command -v otelcol >/dev/null \
-    || { echo "FAIL t1-exported — no otelcol on PATH (RUNBOOK.md, Prerequisites)"; exit 1; }
   echo "=== $id — exported boot ($exported_env)"
-  (detach "$LOAD_CPUS" otelcol --config "$BENCH_DIR/harness/otelcol.yaml") >"$tmp/otelcol.log" 2>&1 &
-  collector=$!
-  for i in $(seq 1 1000); do
-    curl -sf -o /dev/null http://127.0.0.1:8888/metrics && break
-    kill -0 "$collector" 2>/dev/null || { echo "COLLECTOR DIED — $tmp/otelcol.log:"; tail -20 "$tmp/otelcol.log"; exit 1; }
-    sleep 0.01
-  done
+  boot_collector
   boot $exported_env
   # Before the measurement, metrics alone too: a SUT killed at its exit has flushed
   # nothing, and a gate read after it would cost the run every figure.
@@ -452,6 +479,8 @@ if [ -n "$exported_env" ]; then
   accepted spans >"$tmp/t1-exported.spans"
   accepted log_records >"$tmp/t1-exported.log_records"
   accepted metric_points >"$tmp/t1-exported.metric_points"
+  # Alive still, it has held its port since it was up: every count read there is its own.
+  kill -0 "$collector" 2>/dev/null || fail_with "COLLECTOR DIED" "$tmp/otelcol.log"
   end "$collector" || true
 fi
 

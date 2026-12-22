@@ -519,8 +519,15 @@ fn split_version(name: &str) -> (&str, &str) {
     }
 }
 
-fn opens(word: &str, words: &[String]) -> bool {
-    words.iter().any(|w| norm(word).starts_with(&norm(w)))
+/// Whether `name`, in Pascal case, opens with one of `words`, whole: `UserDto` with
+/// `user`, and `UsernameDto` with another.
+fn opens(name: &str, words: &[String]) -> bool {
+    let ends = name
+        .char_indices()
+        .filter(|(at, next)| *at > 0 && !next.is_lowercase())
+        .map(|(at, _)| at);
+    ends.chain([name.len()])
+        .any(|end| words.iter().any(|word| norm(&name[..end]) == norm(word)))
 }
 
 /// A type the file declares, with what gives it its role, in source order.
@@ -711,7 +718,7 @@ impl Named<'_> {
             core.as_str()
         };
         let subject = singular(module);
-        let opened = norm(core).starts_with(&norm(&subject)) || opens(core, &self.words);
+        let opened = opens(core, std::slice::from_ref(&subject)) || opens(core, &self.words);
         let name = if opened {
             core.to_owned()
         } else {

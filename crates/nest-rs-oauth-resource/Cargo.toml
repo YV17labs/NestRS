@@ -34,6 +34,9 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+# The URIs the document publishes are read by the URL standard's parser, as an
+# MCP client reads them: one it refuses costs the client the whole document.
+url.workspace = true
 
 [dev-dependencies]
 # The discovery-flow proof boots a real app and walks 401 → metadata → AS.

@@ -6,6 +6,7 @@ use nest_rs_config::{Environment, Namespaced, config};
 use nest_rs_core::__private::is_uri_text;
 use nest_rs_guards::__private::is_scope_token;
 use nest_rs_http::__private::CanonicalHost;
+use url::{ParseError, Url};
 
 use crate::metadata::ProtectedResourceMetadata;
 use nest_rs_authn::AuthError;
@@ -20,6 +21,10 @@ const BEARER_METHODS_DEFINED: [&str; 3] = [BEARER_METHOD_HEADER, "body", "query"
 const USERINFO: &str = "it carries userinfo, which RFC 9110 §4.2.4 forbids a sender to generate \
                         in an http or https URI, and the document would publish it — name the \
                         host alone";
+
+/// Why a URI the document publishes is refused for being no web URL.
+const NO_WEB_URL: &str = "it is not an `https://` or `http://` URL naming a host (expected \
+                          something like https://api.example.com)";
 
 // A family puts its name first in its namespace: 6.x read `oauth_resource`.
 nest_rs_core::inventory::submit! {
@@ -62,14 +67,15 @@ pub struct OAuthResourceConfig {
     pub bearer_methods_supported: Vec<String>,
     /// Human-readable name for a consent screen.
     pub resource_name: Option<String>,
-    /// URL of developer documentation for this resource; one carrying userinfo
-    /// fails the boot, since the document publishes it.
+    /// URL of developer documentation for this resource. The document publishes
+    /// it, so the boot refuses one carrying userinfo, or one that is no `https`
+    /// or `http` URL a client's parser opens.
     pub resource_documentation: Option<String>,
-    /// RFC 9728 §2 `resource_policy_uri`: how the resource's data may be used;
-    /// one carrying userinfo fails the boot, since the document publishes it.
+    /// RFC 9728 §2 `resource_policy_uri`: how the resource's data may be used,
+    /// held to [`resource_documentation`](Self::resource_documentation)'s rules.
     pub resource_policy_uri: Option<String>,
-    /// RFC 9728 §2 `resource_tos_uri`: the terms of service; one carrying
-    /// userinfo fails the boot, since the document publishes it.
+    /// RFC 9728 §2 `resource_tos_uri`: the terms of service, held to
+    /// [`resource_documentation`](Self::resource_documentation)'s rules.
     pub resource_tos_uri: Option<String>,
 }
 
@@ -174,6 +180,7 @@ impl OAuthResourceConfig {
             if carries_userinfo(uri) {
                 return Err(refused(USERINFO));
             }
+            refuse_unopened(uri).map_err(|why| refused(&why))?;
         }
 
         ProtectedResourceMetadata::new(
@@ -222,6 +229,17 @@ fn carries_userinfo(uri: &str) -> bool {
         || value_carries_userinfo(uri)
 }
 
+/// Refuse `uri`, which the document publishes, when a client's URL parser does
+/// not open it: one such value costs the client the whole document. The reason
+/// quotes nothing of the value.
+fn refuse_unopened(uri: &str) -> Result<(), String> {
+    match Url::parse(uri) {
+        Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(()),
+        Ok(_) | Err(ParseError::RelativeUrlWithoutBase) => Err(NO_WEB_URL.to_owned()),
+        Err(unread) => Err(format!("a client's URL parser refuses it: {unread}")),
+    }
+}
+
 /// The host of an authority holding no userinfo, without its port: `[::1]`
 /// holds colons, so an IP-literal's port is whatever follows its `]`. Empty
 /// when the authority names none, or leaves an IP-literal unclosed.
@@ -258,6 +276,7 @@ fn validate_canonical_uri(
     if scheme.is_empty() || host.is_empty() {
         return Err(refused("a scheme and a host are both required"));
     }
+    refuse_unopened(uri).map_err(|why| refused(&why))?;
     let local = !environment.is_deployed() && is_loopback(host);
     if !scheme.eq_ignore_ascii_case("https") && !local {
         return Err(refused(&format!(
@@ -564,9 +583,64 @@ mod tests {
         }
     }
 
+    /// An MCP client reads each as a URL, and drops the whole document over one
+    /// its parser refuses.
     #[test]
-    fn a_description_url_carrying_no_userinfo_is_published_as_written() {
+    fn a_uri_no_client_opens_is_refused_by_its_setting_and_never_quoted() {
         for uri in [
+            "https://api.example.com:$PORT/x",
+            "https://api.example.com:99999/x",
+            "https://[tenant]/x",
+        ] {
+            let mut published = vec![
+                (resource(uri), "RESOURCE"),
+                (issuers(&[uri]), "AUTHORIZATION_SERVERS"),
+            ];
+            published.extend(describing(uri));
+            for (config, setting) in published {
+                refused_for(
+                    config,
+                    Environment::Development,
+                    setting,
+                    "a client's URL parser refuses it",
+                    &["api.example.com:", "$PORT", "99999", "tenant"],
+                );
+            }
+        }
+        for uri in [
+            "docs.example.com/terms",
+            "docs.example.com:8443/terms",
+            "admin:s3cr3t@docs.example.com/terms",
+            "mailto:legal@example.com",
+        ] {
+            for (config, setting) in describing(uri) {
+                refused_for(
+                    config,
+                    Environment::Development,
+                    setting,
+                    NO_WEB_URL,
+                    &["docs.example.com", "s3cr3t", "legal"],
+                );
+            }
+        }
+        // Loopback spares `https` in development, never the web.
+        refused_for(
+            resource("ftp://localhost"),
+            Environment::Development,
+            "RESOURCE",
+            NO_WEB_URL,
+            &["ftp"],
+        );
+    }
+
+    /// Whatever spelling a client's parser repairs is published as written.
+    #[test]
+    fn a_description_url_a_client_opens_is_published_as_written() {
+        for uri in [
+            "https://docs.example.com:/x",
+            "https://docs.example.com/a/../b",
+            "https://docs.example.com/x?q='a'",
+            "https://docs.example.com/x#terms",
             "https://hub.example:8443/@acme",
             "http://docs.example.com/x",
             "https://docs.example.com/api",

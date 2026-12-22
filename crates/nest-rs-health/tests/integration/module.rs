@@ -63,10 +63,10 @@ mod probed_from_an_init_hook {
 
     #[injectable]
     #[derive(Default)]
-    struct Warmup;
+    struct WarmupIndicator;
 
     #[indicators]
-    impl Warmup {
+    impl WarmupIndicator {
         #[readiness]
         async fn cache_warm(&self) -> Result<(), std::io::Error> {
             Ok(())
@@ -100,7 +100,7 @@ mod probed_from_an_init_hook {
 
     #[module(
         imports = [HealthModule],
-        providers = [Warmup, ProbedAtInit, ReadinessGate],
+        providers = [WarmupIndicator, ProbedAtInit, ReadinessGate],
     )]
     struct GatedModule;
 
@@ -195,15 +195,15 @@ mod attached_by_a_module {
 
     #[injectable]
     #[derive(Default)]
-    struct Upstream;
+    struct UpstreamIndicator;
 
     #[indicators]
-    impl Upstream {
+    impl UpstreamIndicator {
         #[readiness]
         async fn upstream(&self) {}
     }
 
-    #[module(imports = [HealthModule, PoolModule], providers = [Upstream])]
+    #[module(imports = [HealthModule, PoolModule], providers = [UpstreamIndicator])]
     struct BothKinds;
 
     #[tokio::test]
@@ -250,17 +250,17 @@ mod attached_by_a_module {
 
     #[injectable]
     #[derive(Default)]
-    struct HandWrittenCache;
+    struct HandWrittenCacheIndicator;
 
     #[indicators]
-    impl HandWrittenCache {
+    impl HandWrittenCacheIndicator {
         #[readiness]
         async fn cache(&self) {}
     }
 
     #[module(
         imports = [HealthModule, ClashingCacheModule],
-        providers = [HandWrittenCache],
+        providers = [HandWrittenCacheIndicator],
     )]
     struct Clashing;
 

@@ -1,7 +1,7 @@
 //! Covers `src/service.rs`: a probe with nothing bound, and an indicator that
 //! unwinds — down, said once, the probe answering for the others.
 //!
-//! `inventory` is process-wide; `Unwinding` is reachable only from this file's
+//! `inventory` is process-wide; `UnwindingIndicator` is reachable only from this file's
 //! `UnwindingModule`, so the sibling suites' probes never run it.
 
 use nest_rs_core::{injectable, module};
@@ -27,10 +27,10 @@ async fn unbound_service_reports_up_with_empty_details() {
 
 #[injectable]
 #[derive(Default)]
-struct Unwinding;
+struct UnwindingIndicator;
 
 #[indicators]
-impl Unwinding {
+impl UnwindingIndicator {
     #[startup]
     async fn warmed_up(&self) -> Result<(), std::io::Error> {
         panic!("the cache client unwound")
@@ -42,7 +42,7 @@ impl Unwinding {
     }
 }
 
-#[module(imports = [HealthModule], providers = [Unwinding])]
+#[module(imports = [HealthModule], providers = [UnwindingIndicator])]
 struct UnwindingModule;
 
 /// An indicator that unwinds is a check that failed: it reads `down` with the

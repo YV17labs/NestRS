@@ -154,17 +154,17 @@ mod its_line {
 
     #[injectable]
     #[derive(Default)]
-    struct Unready;
+    struct UnreadyIndicator;
 
     #[indicators]
-    impl Unready {
+    impl UnreadyIndicator {
         #[readiness]
         async fn upstream_reachable(&self) -> Result<(), std::io::Error> {
             Err(std::io::Error::other("the upstream refused"))
         }
     }
 
-    #[module(imports = [HealthModule], providers = [Unready])]
+    #[module(imports = [HealthModule], providers = [UnreadyIndicator])]
     struct UnreadyApp;
 
     #[module(imports = [super::under_a_global_prefix::prefixed_http(), HealthModule])]

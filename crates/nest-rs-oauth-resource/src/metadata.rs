@@ -1,8 +1,9 @@
 //! [`ProtectedResourceMetadata`] — the RFC 9728 document this deployment
 //! serves, and the `WWW-Authenticate` challenge that points at it.
 
+use nest_rs_core::__private::percent_decoded;
 use nest_rs_guards::{BearerErrorCode, Scope};
-use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload, percent_decoded};
+use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload};
 use nest_rs_http::challenge::BEARER;
 use nest_rs_http::schemars::JsonSchema;
 use nest_rs_http::{HeaderValue, IntoResponse, Response, StatusCode};

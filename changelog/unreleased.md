@@ -707,6 +707,11 @@ wrote, and for one whose `lib.rs` or entity does not parse, since the lint now r
 `PoolConnections::with_pending` and `pending` hold the callers waiting for a connection, exported
 as `db.client.connection.pending_requests`. SeaORM's pool counts none, and reports none.
 
+#### A setting read from a file is read again
+
+`Setting::read_again` answers what the file a `<KEY>_FILE` variable names holds now, so a
+credential a deployment renews in a mounted file is taken without a restart.
+
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
 A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are

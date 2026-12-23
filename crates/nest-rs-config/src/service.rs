@@ -17,7 +17,7 @@ use nest_rs_core::EnvPrefix;
 
 use crate::error::ConfigError;
 use crate::field::ConfigField;
-use crate::material::{Material, read_material};
+use crate::material::{Material, read_named};
 use crate::setting::Setting;
 use crate::source::{ConfigSource, EnvSource, MapSource};
 
@@ -331,21 +331,9 @@ impl ConfigService {
     pub(crate) fn duration_setting(&self, key: &str) -> Result<Option<Setting>, ConfigError> {
         match self.spelled(key)? {
             None => Ok(None),
-            Some(Spelled::Inline(value)) => {
-                Ok(Some(Setting::new(value, self.var_name(key), false)))
-            }
+            Some(Spelled::Inline(value)) => Ok(Some(Setting::new(value, self.var_name(key), None))),
             Some(Spelled::File(path)) => {
-                let var = self.var_name(&file_key(key));
-                let bytes = self.read_file(key, &path)?;
-                #[expect(
-                    clippy::map_err_ignore,
-                    reason = "FromUtf8Error carries the file's bytes, and the file may hold a secret"
-                )]
-                let text = String::from_utf8(bytes).map_err(|_| {
-                    ConfigError::parse(var.clone(), "names a file that is not UTF-8 text")
-                })?;
-                let value = text.trim_end_matches(['\n', '\r']);
-                Ok((!value.is_empty()).then(|| Setting::new(value.to_owned(), var, true)))
+                Setting::from_text_file(self.var_name(&file_key(key)), path)
             }
         }
     }
@@ -368,19 +356,20 @@ impl ConfigService {
             Some(Spelled::Inline(value)) => Some(Setting::new(
                 Material::inline(value),
                 self.var_name(key),
-                false,
+                None,
             )),
             Some(Spelled::File(path)) => {
-                let bytes = self.read_file(key, &path)?;
+                let var = self.var_name(&file_key(key));
+                let bytes = read_named(&var, &path)?;
                 let blank = bytes.iter().all(|byte| matches!(byte, b'\n' | b'\r'));
                 (!blank).then(|| {
                     Setting::new(
                         Material {
                             bytes,
-                            path: Some(path),
+                            path: Some(path.clone()),
                         },
-                        self.var_name(&file_key(key)),
-                        true,
+                        var,
+                        Some(path),
                     )
                 })
             }
@@ -457,13 +446,6 @@ impl ConfigService {
         // Empty is unset whatever the source: a custom source that forgets
         // would otherwise blank a default or show two spellings.
         value.filter(|value| !value.is_empty())
-    }
-
-    fn read_file(&self, key: &str, path: &std::path::Path) -> Result<Vec<u8>, ConfigError> {
-        read_material(path).map_err(|source| ConfigError::File {
-            var: self.var_name(&file_key(key)),
-            source,
-        })
     }
 
     /// Record `var` for the config whose `from_env` is in flight and, when this
@@ -814,6 +796,56 @@ mod tests {
             let material = env.material("KEY").unwrap().expect("present");
             assert_eq!(material.var(), var_name("fixture", "KEY_FILE"));
             assert!(material.from_file());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_value_read_from_a_file_is_read_again_as_it_was_read() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file("secret", "before\n")?;
+            let env = ConfigService::with_vars("fixture", [("KEY_FILE", "secret")]);
+            let before = env.setting("KEY").unwrap().expect("present");
+            assert!(!format!("{before:?}").contains("\"secret\""), "{before:?}");
+
+            jail.create_file("secret", "renewed\r\n")?;
+            let renewed = before.read_again().unwrap().expect("still present");
+            assert_eq!(renewed.value, "renewed");
+            assert_eq!(renewed.var(), var_name("fixture", "KEY_FILE"));
+            assert!(renewed.from_file());
+
+            jail.create_file("secret", "\n")?;
+            assert!(renewed.read_again().unwrap().is_none(), "emptied since");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_value_set_inline_has_nothing_to_read_again() {
+        let env = ConfigService::with_vars("fixture", [("KEY", "inline")]);
+        let inline = env.setting("KEY").unwrap().expect("present");
+        assert!(inline.read_again().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_that_no_longer_reads_is_refused_naming_its_variable_and_never_what_it_held() {
+        figment::Jail::expect_with(|jail| {
+            jail.create_file("secret", "before")?;
+            let env = ConfigService::with_vars("fixture", [("KEY_FILE", "secret")]);
+            let before = env.setting("KEY").unwrap().expect("present");
+            let path = jail.directory().join("secret");
+
+            std::fs::write(&path, b"MARKED\xff\xfeMARKED").expect("write fixture");
+            let undecoded = before.read_again().unwrap_err();
+            std::fs::remove_file(&path).expect("remove fixture");
+            let removed = before.read_again().unwrap_err();
+
+            assert!(matches!(removed, ConfigError::File { .. }), "{removed:?}");
+            for refused in [undecoded, removed] {
+                let said = format!("{refused} {refused:?}");
+                assert!(said.contains(&var_name("fixture", "KEY_FILE")), "{said}");
+                assert!(!said.contains("MARKED"), "{said}");
+            }
             Ok(())
         });
     }

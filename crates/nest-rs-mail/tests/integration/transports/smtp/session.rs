@@ -1,24 +1,30 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nest_rs_mail::{MailConfig, MailError, MailMessage, Mailer};
+use nest_rs_mail::{MailConfig, MailError, MailMessage, Mailer, mail};
 use nest_rs_testing::{TestAuthority, printed, wait_until};
 use tokio::task::JoinSet;
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
 use crate::WELCOME;
-use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
+use crate::smtp_peer::{CONNECT, LINE, MESSAGE, SmtpPeer};
 
-async fn refused(mailer: &Mailer) -> (MailError, String) {
+/// The refusal of `mail` and everything it prints, which quotes none of `held_back`.
+async fn refusal_of(mailer: &Mailer, mail: MailMessage, held_back: &[&str]) -> (MailError, String) {
     let refused = mailer
-        .send(WELCOME.to("ada@home.test").expect("a mail"))
+        .send(mail)
         .await
         .expect_err("the mail does not leave");
     let printed = printed(&refused);
-    for marked in ["ada@", "no-reply", "marked"] {
-        assert!(!printed.contains(marked), "{printed}");
+    for quoted in held_back {
+        assert!(!printed.contains(*quoted), "{printed}");
     }
     (refused, printed)
+}
+
+async fn refused(mailer: &Mailer) -> (MailError, String) {
+    let mail = WELCOME.to("ada@home.test").expect("a mail");
+    refusal_of(mailer, mail, &["ada@", "no-reply", "marked"]).await
 }
 
 #[tokio::test]
@@ -250,15 +256,7 @@ fn three() -> MailMessage {
 }
 
 async fn refused_three(mailer: &Mailer) -> (MailError, String) {
-    let refused = mailer
-        .send(three())
-        .await
-        .expect_err("the mail does not leave");
-    let printed = printed(&refused);
-    for marked in ["ada@", "bob", "eve", "marked"] {
-        assert!(!printed.contains(marked), "{printed}");
-    }
-    (refused, printed)
+    refusal_of(mailer, three(), &["ada@", "bob", "eve", "marked"]).await
 }
 
 /// Wait until the last session `peer` heard ended on a goodbye.
@@ -353,6 +351,42 @@ async fn a_failure_is_said_without_waiting_for_the_goodbye_s_answer() {
         );
         told_goodbye(&peer).await;
         assert_eq!(verbs(&peer), [heard], "{verb}");
+    }
+}
+
+/// More than the two sockets keep of a message nobody reads: a sender's keeps
+/// 4 MiB at most on Linux.
+const UNREAD: usize = 5 * 1024 * 1024;
+
+#[mail(subject = "Report", text = "{lines}")]
+struct ReportMail {
+    lines: String,
+}
+
+#[tokio::test]
+async fn a_refusal_given_before_the_message_s_end_is_the_answer() {
+    let authority = TestAuthority::new();
+    let line = format!("{}\n", "a".repeat(70));
+    let lines = line.repeat(UNREAD / line.len() + 1);
+    let report = ReportMail { lines }.to("ada@home.test").expect("a mail");
+    // It then closes, reads no further, or reads on.
+    let next: [fn(&SmtpPeer); 3] = [
+        |peer| peer.hangs_up(LINE),
+        |peer| peer.falls_silent(LINE),
+        |_| {},
+    ];
+    for (at, scripted) in next.into_iter().enumerate() {
+        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        peer.answers(LINE, "552 5.3.4 <ada@home.test> Words-marked");
+        scripted(&peer);
+        let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+        let (refused, said) = refusal_of(&mailer, report.clone(), &["ada@", "marked"]).await;
+        assert!(refused.is_permanent(), "{at}: {said}");
+        assert!(
+            said.contains("refused the message with 552 5.3.4"),
+            "{at}: {said}"
+        );
+        assert!(peer.messages().is_empty(), "{at}");
     }
 }
 

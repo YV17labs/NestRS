@@ -15,6 +15,9 @@ use tokio_rustls::TlsAcceptor;
 pub(crate) const CONNECT: &str = "CONNECT";
 /// What a session is asked once a message ended.
 pub(crate) const MESSAGE: &str = "MESSAGE";
+/// What a session is asked at each line of a message, which it answers nothing
+/// unless scripted.
+pub(crate) const LINE: &str = "LINE";
 
 /// A mail server on loopback, scripted verb by verb.
 pub(crate) struct SmtpPeer {
@@ -291,6 +294,10 @@ async fn converse<S: AsyncRead + AsyncWrite + Unpin>(
                     let line = heard(&mut stream).await?;
                     if line == "." {
                         break;
+                    }
+                    let early = state.answer(LINE, "").await?;
+                    if !early.is_empty() {
+                        say(&mut stream, &early).await?;
                     }
                     data.push_str(line.strip_prefix('.').unwrap_or(&line));
                     data.push_str("\r\n");

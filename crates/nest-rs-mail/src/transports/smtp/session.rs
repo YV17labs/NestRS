@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::pin::pin;
 use std::time::Duration;
 
 use lettre::Message;
@@ -80,9 +81,7 @@ impl SmtpSession {
         self.ask(Step::Data, Data).await?;
         // Under the whole send's bound alone: a server scans a mail before it
         // answers, and one cut here may have been accepted.
-        say(&mut self.stream, Step::Message, &stuffed(&written)).await?;
-        hear(&mut self.stream, Step::Message).await?;
-        Ok(())
+        hand_over(&mut self.stream, &stuffed(&written)).await
     }
 
     /// What `MAIL` asks of the server for an address outside ASCII, wherever the
@@ -209,6 +208,32 @@ async fn hear(stream: &mut (impl AsyncBufRead + Unpin), step: Step) -> Result<Re
     }
 }
 
+/// Hand `message` over whole and hear the server accept it. The server is heard
+/// all along: one refusing a message before its end may then close, or read no
+/// further.
+async fn hand_over<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut BufReader<S>,
+    message: &[u8],
+) -> Result<(), SmtpError> {
+    let (from_server, mut to_server) = tokio::io::split(stream);
+    // A byte at a time, so nothing behind the answer is taken from the next mail.
+    let mut from_server = BufReader::with_capacity(1, from_server);
+    let mut answer = pin!(hear(&mut from_server, Step::Message));
+    let (whole, answered) = tokio::select! {
+        // The answer first: one already here accepts nothing of this message.
+        biased;
+        early = &mut answer => (false, early),
+        // Where the writing fails, the server may have said why before it closed.
+        said = say(&mut to_server, Step::Message, message) => (said.is_ok(), answer.await),
+    };
+    let code = answered?.code();
+    if whole {
+        Ok(())
+    } else {
+        Err(SmtpError::Early { code })
+    }
+}
+
 /// `mail` as DATA hands it over, ended by the line holding a dot alone: a line
 /// opening with a dot takes a second (RFC 5321 §4.5.2). A bare CR or LF opens one
 /// too, since some servers read it as a line's end.
@@ -231,7 +256,104 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt as _, duplex};
+
     use super::*;
+
+    /// What handing `message` over on `stream` ends in, a hang said unanswered.
+    async fn handed_over<S: AsyncRead + AsyncWrite + Unpin>(
+        stream: &mut BufReader<S>,
+        message: &[u8],
+    ) -> Result<(), String> {
+        let handing_over = hand_over(stream, message);
+        within(Step::Message, Duration::from_secs(1), handing_over)
+            .await
+            .map_err(|failed| failed.to_string())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_given_before_the_message_s_end_is_heard_at_once_and_accepts_nothing() {
+        for (answer, expected) in [
+            ("552 5.3.4 too big", "refused the message with 552 5.3.4"),
+            ("452 later", "refused the message with 452"),
+            ("250 ok", "answered the message with 250 before its end"),
+            ("354 go ahead", "answered the message with 354, an answer"),
+            ("words", "answer to the message could not be read"),
+        ] {
+            let (client, mut server) = duplex(64);
+            let mut stream = BufReader::new(client);
+            // The server reads one byte and no more, its connection open.
+            let (handed, ()) = tokio::join!(handed_over(&mut stream, &[b'a'; 1024]), async {
+                server.read_u8().await.expect("the message begins");
+                let answer = format!("{answer}\r\n");
+                server.write_all(answer.as_bytes()).await.expect("answered");
+            });
+            let said = handed.expect_err(answer);
+            assert!(said.contains(expected), "{answer}: {said}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_cannot_be_written_ends_in_what_the_server_said() {
+        for (words, expected) in [
+            (
+                "552 5.3.4 too big\r\n",
+                "refused the message with 552 5.3.4",
+            ),
+            ("552 5.3.4 too", "was lost at the message"),
+            ("", "was lost at the message"),
+        ] {
+            let (client, mut server) = duplex(64);
+            // Every write fails, its reader gone, before the server's words come.
+            let mut stream = BufReader::new(tokio::io::join(client, duplex(1).0));
+            let (handed, ()) = tokio::join!(
+                biased;
+                handed_over(&mut stream, b"a\r\n.\r\n"),
+                async move {
+                    server.write_all(words.as_bytes()).await.expect("said");
+                }
+            );
+            let said = handed.expect_err(words);
+            assert!(said.contains(expected), "{words:?}: {said}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_already_there_when_the_message_begins_accepts_nothing() {
+        let (client, mut server) = duplex(64);
+        let mut stream = BufReader::new(client);
+        let both = b"354 go ahead\r\n250 ok\r\n";
+        server.write_all(both).await.expect("answered");
+        let data = hear(&mut stream, Step::Data).await.map(drop);
+        data.expect("DATA is taken");
+        let handed = handed_over(&mut stream, b"a\r\n.\r\n").await;
+        let said = handed.expect_err("nothing was handed over yet");
+        assert!(
+            said.contains("answered the message with 250 before its end"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_stands_behind_the_answer_is_left_to_the_next_mail() {
+        let (client, mut server) = duplex(64);
+        let mut stream = BufReader::new(client);
+        let (handed, ()) = tokio::join!(handed_over(&mut stream, b"a\r\n.\r\n"), async {
+            server
+                .read_exact(&mut [0; 6])
+                .await
+                .expect("the whole message");
+            let both = b"250 ok\r\n421 4.3.2 closing\r\n";
+            server.write_all(both).await.expect("answered");
+        });
+        handed.expect("accepted");
+        let next = hear(&mut stream, Step::Mail);
+        let closing = within(Step::Mail, Duration::from_secs(1), next)
+            .await
+            .map(drop);
+        let closing = closing.expect_err("the server is closing");
+        assert!(closing.is_given_up(), "{closing}");
+    }
 
     #[test]
     fn a_line_opening_with_a_dot_takes_a_second_and_the_mail_ends_on_a_line_of_its_own() {

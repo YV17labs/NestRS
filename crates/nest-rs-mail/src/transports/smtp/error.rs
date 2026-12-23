@@ -43,6 +43,8 @@ pub(super) enum SmtpError {
     Unreadable { step: Step },
     #[error("the mail server answered {step} with {code}, an answer {step} does not take")]
     OutOfStep { step: Step, code: u16 },
+    #[error("the mail server answered the message with {code} before its end")]
+    Early { code: u16 },
     #[error("the mail server refused {step} with {refusal}")]
     Refused { step: Step, refusal: Refusal },
     #[error(

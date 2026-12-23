@@ -215,9 +215,12 @@ async fn hear(stream: &mut (impl AsyncBufRead + Unpin), step: Step) -> Result<Re
     }
 }
 
+/// What is written of a message between two hearings of the server: a TLS record.
+const PIECE: usize = 16 * 1024;
+
 /// Hand `message` over whole and hear the server accept it. The server is heard
-/// all along: one refusing a message before its end may then close, or read no
-/// further.
+/// all along: one refusing a message before its end may then close, read no
+/// further, or read on.
 async fn hand_over<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut BufReader<S>,
     message: &[u8],
@@ -226,12 +229,21 @@ async fn hand_over<S: AsyncRead + AsyncWrite + Unpin>(
     // A byte at a time, so nothing behind the answer is taken from the next mail.
     let mut from_server = BufReader::with_capacity(1, from_server);
     let mut answer = pin!(hear(&mut from_server, Step::Message));
+    let saying = async {
+        for piece in message.chunks(PIECE) {
+            // A socket taking every piece never waits, and the answer is polled
+            // only where this does.
+            tokio::task::yield_now().await;
+            say(&mut to_server, Step::Message, piece).await?;
+        }
+        Ok::<_, SmtpError>(())
+    };
     let (whole, answered) = tokio::select! {
         // The answer first: one already here accepts nothing of this message.
         biased;
         early = &mut answer => (false, early),
         // Where the writing fails, the server may have said why before it closed.
-        said = say(&mut to_server, Step::Message, message) => (said.is_ok(), answer.await),
+        said = saying => (said.is_ok(), answer.await),
     };
     let code = answered?.code();
     if whole {
@@ -350,14 +362,34 @@ mod tests {
             let (client, mut server) = duplex(64);
             // Every write fails, its reader gone, before the server's words come.
             let mut stream = BufReader::new(tokio::io::join(client, duplex(1).0));
-            let (handed, ()) = tokio::join!(
-                biased;
-                handed_over(&mut stream, b"a\r\n.\r\n"),
-                async move {
-                    server.write_all(words.as_bytes()).await.expect("said");
+            let (handed, ()) = tokio::join!(handed_over(&mut stream, b"a\r\n.\r\n"), async move {
+                // Paused, the clock moves once the write failed.
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                server.write_all(words.as_bytes()).await.expect("said");
+            });
+            assert_said(handed.expect_err(words), sentence, class, permanent);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_reading_on_is_heard_before_the_message_s_end() {
+        let message = vec![b'a'; 1024 * 1024];
+        for answer in ["250 ok", "552 5.3.4 too big"] {
+            // Room for the whole message: no write ever waits.
+            let (client, mut server) = duplex(2 * message.len());
+            let (handed, heard) = tokio::join!(
+                async { handed_over(&mut BufReader::new(client), &message).await },
+                async {
+                    server.read_u8().await.expect("the message begins");
+                    let answer = format!("{answer}\r\n");
+                    server.write_all(answer.as_bytes()).await.expect("answered");
+                    let mut heard = Vec::new();
+                    server.read_to_end(&mut heard).await.expect("closed");
+                    heard.len()
                 }
             );
-            assert_said(handed.expect_err(words), sentence, class, permanent);
+            assert!(handed.is_err(), "{answer}");
+            assert!(heard < message.len() / 2, "{answer}: {heard} bytes written");
         }
     }
 

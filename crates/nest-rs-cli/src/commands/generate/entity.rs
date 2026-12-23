@@ -18,6 +18,8 @@
 
 use std::path::{Path, PathBuf};
 
+use syn::spanned::Spanned;
+
 use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
 use super::migration::{refuse_reserved, repeated_by};
@@ -267,12 +269,11 @@ impl Retirement {
             "mod capability;".to_owned(),
             format!("pub use capability::{name};"),
         ];
-        let index = read_if_exists(&root.join("mod.rs"))?.unwrap_or_default();
-        if !lines
-            .iter()
-            .all(|line| index.lines().any(|l| l.trim() == line))
-        {
-            return Err(edited(&root.join("mod.rs")));
+        let index = root.join("mod.rs");
+        let source = read_if_exists(&index)?.unwrap_or_default();
+        let starts = first_lines(&source).map_err(CliError::invalid_port_file(&index))?;
+        if !lines.iter().all(|line| starts.contains(&line.as_str())) {
+            return Err(edited(&index));
         }
 
         let mut regated = Vec::new();
@@ -323,6 +324,15 @@ impl Retirement {
             s.edit(handler, Box::new(move |_| Ok(Some(on_entity.clone()))));
         }
     }
+}
+
+/// The line each item of `source` starts on, an attribute or a doc comment being the start
+/// of the item below it: left there, it would pass to the next.
+fn first_lines(source: &str) -> syn::Result<Vec<&str>> {
+    let lines: Vec<&str> = source.lines().map(str::trim).collect();
+    let file = syn::parse_file(source)?;
+    let starts = file.items.iter().map(|item| item.span().start().line);
+    Ok(starts.filter_map(|at| lines.get(at - 1).copied()).collect())
 }
 
 /// Whether `file` holds `written`, a template's rendering, as the generator

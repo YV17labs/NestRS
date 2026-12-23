@@ -268,7 +268,7 @@ every build), sea-orm (`with-chrono`) and async-graphql (`chrono`). rmcp,
 object_store and oauth2 require it outright, behind the `mcp`, `storage` and
 `oauth-client` features, and sea-orm-migration turns sea-orm's default features
 on, `with-chrono` among them, wherever it is linked: an app's migrations crate,
-`nest-rs-seaorm`'s `queue` and `nest-rs-testing`'s `orm`
+`nest-rs-seaorm` and `nest-rs-testing`'s `orm`
 (`.claude/upstream/sea-orm.md`).
 
 **7.0 keeps chrono.** Replacing it — with time, the alternative sea-orm 2.0

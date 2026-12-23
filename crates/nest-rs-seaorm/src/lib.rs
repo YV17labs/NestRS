@@ -23,6 +23,8 @@
 //!   replica whose claim on it a row records; `ScheduleClaimsMigration` creates
 //!   its table.
 //!
+//! An app's `migrate` binary is one call of [`migrate()`].
+//!
 //! Services query through [`Repo`]: every call runs on the ambient executor,
 //! every read is filtered by the caller's [`Ability`](nest_rs_authz::Ability),
 //! and an entity declared `#[expose(..., soft_delete)]` keeps its deleted rows
@@ -73,6 +75,7 @@ mod executor;
 mod exposed;
 mod hidden_columns;
 mod insertion;
+mod migrate;
 mod module;
 mod page;
 mod pool;
@@ -111,6 +114,7 @@ pub use database::SeaOrmDatabaseModule;
 pub use error::{Diagnostics, RepoError, ServiceError};
 pub use exposed::Exposed;
 pub use insertion::Insertion;
+pub use migrate::migrate;
 pub use module::{SeaOrmModule, SeaOrmSetup, connect_from_env};
 pub use page::{DEFAULT_PAGE_SIZE, LIST_CAP, Page, PageCursor, PageParams, clamp_page_size};
 pub use repo::{Repo, scope_for};

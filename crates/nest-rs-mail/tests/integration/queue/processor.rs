@@ -5,6 +5,7 @@ use std::time::Duration;
 use nest_rs_core::async_trait;
 use nest_rs_mail::{MailDelivery, MailError, MailMessage, MailQueueModule, MailTransport};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
+use nest_rs_queue::__private::nest_rs_database::TransactionPolicy;
 use nest_rs_testing::HeadlessApp;
 use serde_json::{Value, json};
 
@@ -27,6 +28,15 @@ fn welcome() -> Value {
 
 async fn attempt(app: &HeadlessApp, delivery: &mut Delivery) -> AttemptOutcome {
     consume::attempt(method(), delivery, app.container().clone(), None).await
+}
+
+#[test]
+fn the_mail_queue_is_drained_five_at_a_time_for_eleven_minutes_and_twenty_retries() {
+    let options = method().options();
+    assert_eq!(options.retries(), 20);
+    assert_eq!(options.concurrency().get(), 5);
+    assert_eq!(options.timeout(), Duration::from_mins(11));
+    assert_eq!(options.transaction(), TransactionPolicy::Pool);
 }
 
 #[tokio::test]

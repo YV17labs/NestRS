@@ -491,7 +491,9 @@ mod tests {
     fn a_bound_of_the_exchange_stands_under_the_whole_send_s() {
         const SERVER: [(&str, &str); 2] =
             [("FROM", "no-reply@acme.test"), ("URL", "smtps://mail.test")];
-        read(&SERVER).expect("the defaults stand");
+        let defaults = read(&SERVER).expect("the defaults stand");
+        assert_eq!(defaults.connect_timeout, Duration::from_secs(5));
+        assert_eq!(defaults.command_timeout, Duration::from_secs(10));
         for key in ["CONNECT_TIMEOUT_SECS", "COMMAND_TIMEOUT_SECS"] {
             for value in ["15", "16"] {
                 let refused = read(&[SERVER[0], SERVER[1], (key, value)]).expect_err(value);
@@ -511,27 +513,31 @@ mod tests {
 
     #[test]
     fn an_smtp_setting_beside_memory_is_refused_in_every_profile() {
-        under(Some("test"), || {
-            for (key, value) in [
-                ("USERNAME", "s3cr3t"),
-                ("PASSWORD", "s3cr3t"),
-                ("MAX_CONNECTIONS", "3"),
-                ("CONNECT_TIMEOUT_SECS", "3"),
-                ("COMMAND_TIMEOUT_SECS", "3"),
-            ] {
-                let mut vars = vec![
-                    ("FROM", "no-reply@acme.test"),
-                    ("URL", "memory:///"),
-                    (key, value),
-                ];
-                if key == "USERNAME" || key == "PASSWORD" {
-                    vars.extend([("USERNAME", "s3cr3t"), ("PASSWORD", "s3cr3t")]);
+        let authority = nest_rs_testing::TestAuthority::new();
+        let client = authority.client("mailer");
+        let settings: [&[(&str, &str)]; 6] = [
+            &[("USERNAME", "s3cr3t"), ("PASSWORD", "s3cr3t")],
+            &[("TLS_CA_CERT", authority.pem())],
+            &[("TLS_CERT", &client.cert), ("TLS_KEY", &client.key)],
+            &[("MAX_CONNECTIONS", "3")],
+            &[("CONNECT_TIMEOUT_SECS", "3")],
+            &[("COMMAND_TIMEOUT_SECS", "3")],
+        ];
+        for profile in ["development", "test"] {
+            under(Some(profile), || {
+                for set in settings {
+                    let mut vars = vec![("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
+                    vars.extend(set);
+                    let first = set[0].0;
+                    let refused = read(&vars).expect_err(first);
+                    assert!(refused.contains("is set beside `memory:///`"), "{refused}");
+                    assert!(refused.contains(&var_name("mail", first)), "{refused}");
+                    for marked in ["s3cr3t", "-----BEGIN"] {
+                        assert!(!refused.contains(marked), "{refused}");
+                    }
                 }
-                let refused = read(&vars).expect_err(key);
-                assert!(refused.contains("is set beside `memory:///`"), "{refused}");
-                assert!(!refused.contains("s3cr3t"), "{refused}");
-            }
-        });
+            });
+        }
     }
 
     #[test]
@@ -553,6 +559,7 @@ mod tests {
             read(&[from]).expect("the default").send_timeout,
             Duration::from_secs(15)
         );
+        read(&[from, ("SEND_TIMEOUT_SECS", "300")]).expect("five minutes");
         for refused in ["0", "301"] {
             read(&[from, ("SEND_TIMEOUT_SECS", refused)]).expect_err(refused);
         }

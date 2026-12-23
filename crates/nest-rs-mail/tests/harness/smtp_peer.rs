@@ -279,7 +279,8 @@ async fn converse<S: AsyncRead + AsyncWrite + Unpin>(
                 for next in ["334 UGFzc3dvcmQ6", "235 2.7.0 accepted"] {
                     let line = heard(&mut stream).await?;
                     lock(&state.sessions)[session].push(line);
-                    say(&mut stream, next).await?;
+                    let reply = state.answer("AUTH", next).await?;
+                    say(&mut stream, &reply).await?;
                 }
             }
             "MAIL" if accepted => from = path(&line),

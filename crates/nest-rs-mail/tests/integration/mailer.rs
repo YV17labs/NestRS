@@ -49,7 +49,8 @@ async fn a_mail_leaves_from_the_configured_sender_or_its_own() {
             .and_then(|id| id.split_once('@'))
             .unwrap_or_else(|| panic!("no Message-ID: {shown}"));
         assert_eq!(at, domain);
-        assert_eq!(minted.len(), 36, "{shown}");
+        let minted: uuid::Uuid = minted.parse().expect("a UUID");
+        assert_eq!(minted.get_version_num(), 7, "{shown}");
     }
     assert_eq!(
         transport.accepted(),

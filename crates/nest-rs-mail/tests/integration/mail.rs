@@ -59,7 +59,7 @@ fn an_address_is_a_mailbox_or_a_text() {
 }
 
 #[mail(subject = "{subject}", text = "{address} {self_} {type}")]
-struct OddlyNamedMail<'a> {
+struct OddlyNamed<'a> {
     subject: &'a str,
     address: &'a str,
     self_: u8,
@@ -68,7 +68,7 @@ struct OddlyNamedMail<'a> {
 
 #[test]
 fn a_field_is_read_under_any_name_and_a_lifetime_is_kept() {
-    let message = OddlyNamedMail {
+    let message = OddlyNamed {
         subject: "S",
         address: "A",
         self_: 7,

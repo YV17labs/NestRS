@@ -97,16 +97,18 @@ async fn credentials_go_by_plain_and_by_login_where_the_server_takes_no_plain() 
 #[tokio::test]
 async fn every_exchange_is_cut_at_its_own_bound() {
     let authority = Arc::new(TestAuthority::new());
+    let connect = SHORT;
+    let command = SHORT + Duration::from_millis(100);
     let mut cut = JoinSet::new();
-    for (verb, step, implicit) in [
-        (CONNECT, "EHLO", false),
-        ("EHLO", "EHLO", true),
-        ("STARTTLS", "STARTTLS", false),
-        (CONNECT, "the TLS handshake", true),
-        ("AUTH", "AUTH", true),
-        ("MAIL", "MAIL", true),
-        ("RCPT", "RCPT", true),
-        ("DATA", "DATA", true),
+    for (verb, step, implicit, bound) in [
+        (CONNECT, "EHLO", false, command),
+        ("EHLO", "EHLO", true, command),
+        ("STARTTLS", "STARTTLS", false, command),
+        (CONNECT, "the TLS handshake", true, connect),
+        ("AUTH", "AUTH", true, command),
+        ("MAIL", "MAIL", true, command),
+        ("RCPT", "RCPT", true, command),
+        ("DATA", "DATA", true, command),
     ] {
         let authority = Arc::clone(&authority);
         cut.spawn(async move {
@@ -118,21 +120,58 @@ async fn every_exchange_is_cut_at_its_own_bound() {
             };
             peer.falls_silent(verb);
             let config = MailConfig {
-                connect_timeout: SHORT,
-                command_timeout: SHORT,
+                connect_timeout: connect,
+                command_timeout: command,
                 ..signing_in(dialling(&peer, &authority))
             };
             let (_app, mailer) = booted(config).await;
             let (refused, said) = refused(&mailer).await;
             assert!(matches!(refused, MailError::Transient(_)), "{said}");
             assert!(
-                said.contains(&format!("did not answer {step} within {SHORT:?}")),
+                said.contains(&format!("did not answer {step} within {bound:?}")),
                 "{verb}: {said}"
             );
             assert!(peer.messages().is_empty());
         });
     }
     cut.join_all().await;
+}
+
+/// A bound for each answer would outlast the whole send's, which would then answer
+/// in its place.
+#[tokio::test]
+async fn an_exchange_of_several_answers_is_cut_at_one_bound() {
+    let greeting: fn(&SmtpPeer) = |peer| {
+        peer.hold(CONNECT);
+        peer.falls_silent("EHLO");
+    };
+    let signing: fn(&SmtpPeer) = |peer| {
+        peer.hold("AUTH");
+        peer.answers("AUTH", "334 VXNlcm5hbWU6");
+        peer.falls_silent("AUTH");
+    };
+    let authority = TestAuthority::new();
+    for (step, scripted) in [("EHLO", greeting), ("AUTH", signing)] {
+        let peer = SmtpPeer::plaintext().await;
+        peer.extensions(&["AUTH LOGIN"]);
+        scripted(&peer);
+        let config = MailConfig {
+            connect_timeout: SHORT,
+            command_timeout: SHORT,
+            send_timeout: SHORT * 3 / 2,
+            ..signing_in(dialling(&peer, &authority))
+        };
+        let (_app, mailer) = booted(config).await;
+        let ((refused, said), ()) = tokio::join!(refused(&mailer), async {
+            tokio::time::sleep(SHORT * 3 / 4).await;
+            peer.release();
+        });
+        assert!(!refused.is_permanent(), "{said}");
+        assert!(
+            said.contains(&format!("did not answer {step} within {SHORT:?}")),
+            "{said}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -338,6 +377,9 @@ async fn a_refusal_is_permanent_by_its_code_and_its_step() {
         ("RCPT", "571 5.7.1 never", true),
         (MESSAGE, "571 5.7.1 never", true),
         ("MAIL", "471 4.7.1 later", false),
+        ("MAIL", "534 5.7.9 another mechanism", false),
+        ("RCPT", "535 5.7.8 not that password", false),
+        (MESSAGE, "538 5.7.11 encrypt first", false),
     ] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.answers(verb, reply);

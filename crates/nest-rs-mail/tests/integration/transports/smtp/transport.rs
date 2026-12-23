@@ -1,10 +1,12 @@
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
+use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
 use nest_rs_mail::{MailConfig, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
-use super::{SHORT, booted, certificate, dialling, signing_in};
+use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
 use crate::WELCOME;
 use crate::smtp_peer::{MESSAGE, SmtpPeer};
 
@@ -24,10 +26,13 @@ async fn a_mail_is_delivered_by_implicit_tls_by_starttls_and_in_a_declared_plain
     ] {
         let logs = LogCapture::install();
         let (_app, mailer) = booted(signing_in(dialling(&peer, &authority))).await;
+        // The header holds whole seconds.
+        let asked = SystemTime::now() - Duration::from_secs(1);
         let id = mailer
             .send(WELCOME.to("Ada <ada@home.test>").expect("a mail"))
             .await
             .unwrap_or_else(|refused| panic!("{}: {refused:?}", peer.url()));
+        let answered = SystemTime::now();
         let accepted = peer.messages();
         assert_eq!(accepted.len(), 1, "{}", peer.url());
         assert_eq!(accepted[0].from, "no-reply@acme.test");
@@ -44,7 +49,18 @@ async fn a_mail_is_delivered_by_implicit_tls_by_starttls_and_in_a_declared_plain
                 "{line}: {data}"
             );
         }
-        assert!(headers(data).contains("\r\nDate: "), "{data}");
+        let written = headers(data)
+            .lines()
+            .find_map(|line| line.strip_prefix("Date: "))
+            .unwrap_or_else(|| panic!("no Date: {data}"));
+        let written = SystemTime::from(Date::parse(written).expect("a date"));
+        assert!((asked..=answered).contains(&written), "{data}");
+        let heard = verbs(&peer).concat();
+        assert!(
+            heard.contains(&"AUTH".to_owned()),
+            "{}: {heard:?}",
+            peer.url()
+        );
         assert!(data.contains("Text-marked Name-marked"), "{data}");
         let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
         assert_eq!(line.field("backend").as_deref(), Some("smtp"));

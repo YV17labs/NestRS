@@ -31,6 +31,7 @@ pub(super) enum Role {
     Command,
     Event,
     Input,
+    Mail,
     Registry,
     Client,
     Store,
@@ -58,7 +59,7 @@ enum Shape {
 
 impl Role {
     /// Every role a file or a plural folder is named for.
-    pub(super) const ALL: [Self; 26] = [
+    pub(super) const ALL: [Self; 27] = [
         Self::Host(Transport::Http),
         Self::Host(Transport::Graphql),
         Self::Host(Transport::Ws),
@@ -79,6 +80,7 @@ impl Role {
         Self::Command,
         Self::Event,
         Self::Input,
+        Self::Mail,
         Self::Registry,
         Self::Client,
         Self::Store,
@@ -107,6 +109,7 @@ impl Role {
             Self::Command => "Command",
             Self::Event => "Event",
             Self::Input => "Input",
+            Self::Mail => "Mail",
             Self::Registry => "Registry",
             Self::Client => "Client",
             Self::Store => "Store",
@@ -136,6 +139,7 @@ impl Role {
             Self::Dto => Some("dtos"),
             Self::Command => Some("commands"),
             Self::Input => Some("inputs"),
+            Self::Mail => Some("mails"),
             Self::Host(_)
             | Self::Module
             | Self::Config
@@ -161,7 +165,7 @@ impl Role {
             | Self::Pipe
             | Self::ArgumentPipe
             | Self::Strategy => Shape::Layer,
-            Self::Dto | Self::Command | Self::Event => Shape::Payload,
+            Self::Dto | Self::Command | Self::Event | Self::Mail => Shape::Payload,
             Self::Input => Shape::Input,
             Self::Registry
             | Self::Client
@@ -196,6 +200,7 @@ impl Role {
             Self::Command => "a queue payload",
             Self::Event => "a published fact",
             Self::Input => "a GraphQL input is",
+            Self::Mail => "a mail",
             Self::Registry => "a registry",
             Self::Client => "a client",
             Self::Store => "a store",
@@ -959,7 +964,12 @@ impl Named<'_> {
             }
             _ => place.at(edge, &[&role.file()]),
         };
-        Answer::new(self.name.to_owned(), path)
+        let core = if self.core.is_empty() {
+            self.first.as_str()
+        } else {
+            self.core
+        };
+        Answer::new(format!("{core}{}", role.word()), path)
     }
 
     fn provider(self) -> Answer {

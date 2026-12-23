@@ -231,6 +231,7 @@ type reads from its end**:
 | Subject (`#[subject]`) | `City`; `Transcoding` | `subject.rs` for the port's; `transcoding.rs` for a capability | `blog/blog.rs`, a module inside its namesake |
 | Transfer object, queue payload, GraphQL input | `LoginDto`, `TranscodeCommand`, `NameInput` | `dto.rs`, `dtos/login.rs`, `commands/transcode.rs`, `graphql/inputs/name.rs` | `dtos/login_dto.rs` |
 | Published fact | `PostPublishedEvent` | `event.rs`, `<fact>_event.rs` each where several | a plural folder: `events/` is the edge |
+| Mail (`#[mail]`) | `PostPublishedMail` | `mail.rs`, `mails/password_reset.rs` | `PostPublishedEmail` |
 | Queue marker (`#[queue]`) | `AudioQueue`, for the queue named `audio` | beside the payload it carries | `TranscodeQueue` |
 | Error, public or crate-private | `PostError` | `error.rs`, or beside the one concern raising it | `PostFailure` |
 | Custom provider | `RedisThrottlerStore`, `PublicationStore` | `store.rs`, `publication_store.rs` | a `…Service` |
@@ -311,8 +312,8 @@ roles       mod  lib  main  module  service  controller  resolver  gateway
             tool  processor  tasks  listener  indicator  guard  strategy
             pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  input  subject
-plurals     services  entities  dtos  commands  inputs  guards
+singulars   dto  command  event  input  mail  subject
+plurals     services  entities  dtos  commands  inputs  mails  guards
             interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events
 families    oauth
@@ -325,6 +326,7 @@ families    oauth
 | REST body, in or out | `Dto` — `LoginDto` |
 | Queue payload, imperative ("do X", verb-led) | `Command` — `TranscodeCommand` |
 | Published fact, on the event bus or a queue (past tense) | `Event` — `OrderPlacedEvent` |
+| Mail, declared by `#[mail]` | `Mail` — `PostPublishedMail` |
 | WS message payload | `Dto` — `SendMessageDto` |
 | MCP parameters: a tool's, a prompt's, a resource's | `Dto` — `SearchPostsDto` |
 | GraphQL input, hand-written | `Input` — `NameInput` |

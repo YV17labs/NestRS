@@ -73,6 +73,7 @@ impl Source {
                     imports.decorators(&item.attrs, |decorator| match decorator {
                         "module" => Some(Role::Module),
                         "config" => Some(Role::Config),
+                        "mail" => Some(Role::Mail),
                         "interceptor" => Some(Role::Interceptor),
                         "injectable" if service => Some(Role::Service),
                         _ => paired(decorator),

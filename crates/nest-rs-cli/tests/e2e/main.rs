@@ -1,6 +1,7 @@
 //! `nestrs` CLI suite against the dev container's Postgres, Valkey and store: what the
 //! generators write, run as a developer runs it — the tutorial replayed from
-//! its pages, its suite passing on those live services.
+//! its pages, its suite passing on those live services, and the generated
+//! `migrate` binary, run as a container runs it on a database of the test's own.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,4 +12,5 @@
 
 #[path = "../harness/generated.rs"]
 mod generated;
+mod migration;
 mod scaffold;

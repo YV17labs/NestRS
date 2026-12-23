@@ -1140,7 +1140,7 @@ write:
 ```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
 #[expose(
     name = "Post",
-    service = super::super::service::PostsService,
+    service = crate::posts::PostsService,
     graphql,
     // …
 )]

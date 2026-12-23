@@ -163,7 +163,7 @@ One struct declares the table, the inputs and the wire type:
 ```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
 #[expose(
     name = "Post",
-    service = super::super::service::PostsService,
+    service = crate::posts::PostsService,
     graphql,
     soft_delete,
     timestamps

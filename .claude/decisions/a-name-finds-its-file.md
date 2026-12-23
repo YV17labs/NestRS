@@ -44,9 +44,10 @@ Refused:
   vocabulary, `AudioQueueOptions`, since `AudioQueue` is the queue's marker.
 - **Exempting an edge's own word in that edge's folder**: one word, one meaning.
 
-Limits: the lint reads one file at a time; it reads no decorator under a `cfg_attr`, no
-layer trait implemented in another file than its type, no name a glob import brings in, and
-no irregular plural (`people`, `Person`). Each lets a name pass. One refuses a right name:
+Limits: the lint judges one file at a time, following a `mod` only to tell a test's file and
+the module a file is; it reads no decorator under a `cfg_attr`, no layer trait implemented
+in another file than its type, no name a glob import brings in, and no irregular plural
+(`people`, `Person`). Each lets a name pass. One refuses a right name:
 a layer at the port whose own word ends in an edge's (a guard about a print queue) reads as
 naming that edge, and passes in the role's plural folder. The lint does
 not run over the framework's own crates.

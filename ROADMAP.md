@@ -585,7 +585,6 @@ Ours are held to semver from their first release: each design is settled before 
 - **To build, before item 11**:
   - `Inject<T>` in place of `#[inject]` over an `Arc<T>`;
   - `#[capability]` in place of `#[subject]`, a word that names the caller in a token's `sub`;
-  - a path that climbs one level at most, held by `nestrs lint`;
   - guards written the same way on every edge, and the modules every app copies kept by the framework;
   - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
   - an error nobody described answered opaquely through `?` alone, and a log line that names no target;

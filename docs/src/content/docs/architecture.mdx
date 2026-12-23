@@ -123,6 +123,23 @@ pub struct UsersHttpModule;
 
 There is never a `*_module.rs`: a second module is a second folder.
 
+### Writing a path
+
+`super::` names a sibling of the same folder. Write anything further from the crate's
+root, by the name the module's `mod.rs` exports:
+
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(
+    name = "Post",
+    service = crate::posts::PostsService,
+    graphql,
+    // …
+)]
+```
+
+A path then climbs one level at most, and says where it leads. `nestrs lint`
+[refuses one that climbs more](/cli/#checking-the-paths).
+
 ## Naming a provider
 
 The first question that answers settles the name:
@@ -320,7 +337,8 @@ error: `queue` is reserved — the layout already spends it as the name of a tra
 ```
 
 A name that leads to another file is refused by `nestrs lint`, which prints the name or
-the file it should have ([Checking the names](/cli/#checking-the-names)).
+the file it should have ([Checking the names](/cli/#checking-the-names)). So is a path
+climbing two levels, with the path to write ([Checking the paths](/cli/#checking-the-paths)).
 
 ## Going further
 

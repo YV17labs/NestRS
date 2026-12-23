@@ -47,8 +47,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         (quote!(::nest_rs_mail::MailMessage), addressed)
     } else {
         (
-            quote!(::nest_rs_mail::__private::Secret<::nest_rs_mail::MailMessage>),
-            quote!(#addressed.map(::nest_rs_mail::__private::Secret::new)),
+            quote!(::nest_rs_mail::MailSecretMessage),
+            quote!(#addressed.map(::nest_rs_mail::MailSecretMessage::from)),
         )
     };
 

@@ -3,10 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::__private::shorten;
-use nest_rs_core::{Secret, Unanswered, within};
+use nest_rs_core::{Unanswered, within};
 use uuid::Uuid;
 
-use crate::{MailDelivery, MailError, MailMessage, MailTransport, Mailbox, MessageId, TARGET};
+use crate::{
+    MailDelivery, MailError, MailSecretMessage, MailTransport, Mailbox, MessageId, TARGET,
+};
 
 /// Sends a mail at once, through the transport the app is bound to.
 ///
@@ -61,7 +63,7 @@ impl Mailer {
     /// [`send_timeout`](crate::MailConfig::send_timeout), past which it may have
     /// left. A failure reached no recipient, and says whether sending again could
     /// end otherwise.
-    pub async fn send(&self, mail: impl Into<Secret<MailMessage>>) -> Result<MessageId, MailError> {
+    pub async fn send(&self, mail: impl Into<MailSecretMessage>) -> Result<MessageId, MailError> {
         self.deliver(Uuid::now_v7(), mail.into(), self.send_timeout)
             .await
     }
@@ -70,7 +72,7 @@ impl Mailer {
     pub(crate) async fn deliver(
         &self,
         id: impl Display,
-        mail: Secret<MailMessage>,
+        mail: MailSecretMessage,
         wait: Duration,
     ) -> Result<MessageId, MailError> {
         let message = mail.expose_secret();

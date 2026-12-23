@@ -31,6 +31,7 @@ mod message_id;
 mod module;
 #[cfg(feature = "queue")]
 mod queue;
+mod secret_message;
 mod transport;
 mod transports;
 
@@ -47,6 +48,7 @@ pub use message_id::MessageId;
 pub use module::{MailModule, MailSetup};
 #[cfg(feature = "queue")]
 pub use queue::MailQueueModule;
+pub use secret_message::MailSecretMessage;
 pub use transport::{BACKEND_REMEDY, MailTransport};
 
 #[doc(hidden)]
@@ -56,8 +58,6 @@ pub mod __private {
 
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::message::addressed;
-
-    pub use nest_rs_core::Secret;
 }
 
 /// ```
@@ -81,7 +81,7 @@ pub mod __private {
 /// }
 ///
 /// let mail = PasswordResetMail { code: "s3cr3t".into() }.to("ada@acme.test")?;
-/// assert_eq!(format!("{mail:?}"), "<redacted>");
+/// assert_eq!(format!("{mail:?}"), "MailSecretMessage(<redacted>)");
 /// # Ok::<(), nest_rs_mail::MailError>(())
 /// ```
 pub use nest_rs_mail_macros::mail;

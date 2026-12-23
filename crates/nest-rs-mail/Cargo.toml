@@ -22,7 +22,7 @@ all-features = true
 queue = ["dep:nest-rs-queue"]
 
 [dependencies]
-# `Secret`, what a mail revealing one is handed as.
+# `Secret`: the credentials, and a mail revealing one.
 nest-rs-core.workspace = true
 # `#[mail]`, re-exported: its expansion names this crate alone.
 nest-rs-mail-macros.workspace = true

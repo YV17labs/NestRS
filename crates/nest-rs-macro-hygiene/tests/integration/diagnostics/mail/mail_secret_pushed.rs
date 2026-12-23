@@ -9,7 +9,7 @@ pub struct SignInCodeMail {
 }
 
 pub async fn push(jobs: &Jobs, mail: SignInCodeMail) -> anyhow::Result<()> {
-    jobs.push(MailQueue, mail.to("ada@acme.test")?).await?;
+    jobs.push(MailQueue, mail.to("ada@acme.test")?.with_reply_to("help@acme.test")?).await?;
     Ok(())
 }
 

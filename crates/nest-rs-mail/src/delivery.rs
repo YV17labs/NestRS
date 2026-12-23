@@ -1,8 +1,6 @@
 use std::fmt;
 
-use nest_rs_core::Secret;
-
-use crate::{MailMessage, Mailbox, MessageId};
+use crate::{MailMessage, MailSecretMessage, Mailbox, MessageId};
 
 /// One attempt at a mail, as [`Mailer`](crate::Mailer) hands it to the
 /// transport: the mail, who sends it and the Message-ID it goes under.
@@ -11,11 +9,11 @@ use crate::{MailMessage, Mailbox, MessageId};
 pub struct MailDelivery {
     message_id: MessageId,
     from: Mailbox,
-    message: Secret<MailMessage>,
+    message: MailSecretMessage,
 }
 
 impl MailDelivery {
-    pub(crate) fn new(message_id: MessageId, from: Mailbox, message: Secret<MailMessage>) -> Self {
+    pub(crate) fn new(message_id: MessageId, from: Mailbox, message: MailSecretMessage) -> Self {
         Self {
             message_id,
             from,

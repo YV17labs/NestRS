@@ -1,7 +1,7 @@
 use std::fmt::{self, Display};
 
 use nest_rs_core::Secret;
-use nest_rs_mail::{Mail, MailError, MailMessage, Mailbox, mail};
+use nest_rs_mail::{Mail, MailError, MailSecretMessage, Mailbox, mail};
 
 #[mail(
     subject = "Your post \"{title}\" is published",
@@ -144,16 +144,34 @@ struct PasswordResetMail {
 }
 
 #[test]
-fn a_mail_revealing_a_secret_is_a_secret() {
-    let sent: Result<Secret<MailMessage>, MailError> = PasswordResetMail {
+fn a_mail_revealing_a_secret_takes_copies_a_sender_and_a_reply_address_and_stays_one() {
+    let sent: Result<MailSecretMessage, MailError> = PasswordResetMail {
         name: "Ada".into(),
         token: "t0k3n".into(),
     }
-    .to("ada@acme.test");
-    assert!(!format!("{sent:?}").contains("t0k3n"));
-    let message = sent.expect("a mail");
+    .to("ada@acme.test")
+    .and_then(|mail| mail.with_cc("bob@acme.test"))
+    .and_then(|mail| mail.with_bcc("eve@acme.test"))
+    .and_then(|mail| mail.with_reply_to("help@acme.test"))
+    .and_then(|mail| mail.with_from("Acme <news@acme.test>"));
+    let printed = format!("{sent:?} {sent:#?}");
+    for marked in ["t0k3n", "Ada", "acme"] {
+        assert!(!printed.contains(marked), "{printed}");
+    }
+
+    let sent = sent.expect("a mail");
+    let mail = sent.expose_secret();
+    let addresses = |list: &[Mailbox]| {
+        list.iter()
+            .map(|mailbox| mailbox.address().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(addresses(mail.cc()), ["bob@acme.test"]);
+    assert_eq!(addresses(mail.bcc()), ["eve@acme.test"]);
     assert_eq!(
-        message.expose_secret().text(),
-        "Hello Ada, open https://acme.test/reset/t0k3n"
+        mail.reply_to().map(Mailbox::address),
+        Some("help@acme.test")
     );
+    assert_eq!(mail.from().map(Mailbox::address), Some("news@acme.test"));
+    assert_eq!(mail.text(), "Hello Ada, open https://acme.test/reset/t0k3n");
 }

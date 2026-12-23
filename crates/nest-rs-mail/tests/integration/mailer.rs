@@ -2,8 +2,10 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nest_rs_core::{Secret, async_trait};
-use nest_rs_mail::{MailConfig, MailDelivery, MailError, MailMessage, MailTransport, Mailer};
+use nest_rs_core::async_trait;
+use nest_rs_mail::{
+    MailConfig, MailDelivery, MailError, MailMessage, MailSecretMessage, MailTransport, Mailer,
+};
 use nest_rs_testing::{HeadlessApp, LogCapture};
 use serde_json::json;
 
@@ -34,7 +36,10 @@ async fn a_mail_leaves_from_the_configured_sender_or_its_own() {
     let own = welcome()
         .with_from("news@letters.test")
         .expect("an address");
-    let second = mailer.send(Secret::new(own)).await.expect("accepted");
+    let second = mailer
+        .send(MailSecretMessage::from(own))
+        .await
+        .expect("accepted");
 
     assert_ne!(first, second);
     for (id, domain) in [(&first, "acme.test"), (&second, "letters.test")] {

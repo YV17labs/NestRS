@@ -2,7 +2,7 @@
 //! struct, and one revealing a `Secret`.
 
 use nest_rs::core::Secret;
-use nest_rs::mail::{MailError, MailMessage, mail};
+use nest_rs::mail::{MailError, MailMessage, MailSecretMessage, mail};
 
 #[mail(
     subject = "Your post is published",
@@ -27,7 +27,7 @@ pub struct HygieneResetMail {
 }
 
 /// What each `to` answers, by type.
-pub fn addressed(address: &str) -> Result<([MailMessage; 3], Secret<MailMessage>), MailError> {
+pub fn addressed(address: &str) -> Result<([MailMessage; 3], MailSecretMessage), MailError> {
     let published = HygienePublishedMail {
         author: "Ada",
         title: "Engines".into(),

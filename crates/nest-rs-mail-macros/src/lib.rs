@@ -25,7 +25,7 @@ mod placeholder;
 ///
 /// The struct is re-emitted unchanged, implements `Mail`, and gains
 /// `to(&self, address)`: `Result<MailMessage, MailError>`, or
-/// `Result<Secret<MailMessage>, MailError>` where `secrets(…)` is written.
+/// `Result<MailSecretMessage, MailError>` where `secrets(…)` is written.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

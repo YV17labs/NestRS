@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -349,6 +350,42 @@ async fn an_app_sharing_its_jobs_with_a_captured_one_is_refused() {
         "this app's `Jobs` is shared with an app whose capture already records its pushes: boot \
          one of the two without `mail_capture`"
     );
+    first.close().await;
+}
+
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+struct Opened;
+
+/// Opens a resource, which the end of its app closes.
+struct OpeningModule;
+
+impl Module for OpeningModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+            .provide(Opened)
+            .provide_close::<Opened, _, _>(|_| async {
+                CLOSED.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+    }
+}
+
+#[tokio::test]
+async fn a_refused_app_is_closed_before_its_refusal_returns() {
+    refused(capturing().module::<OpeningModule>().build_headless().await);
+    assert_eq!(CLOSED.load(Ordering::SeqCst), 1, "neither sends nor pushes");
+
+    let jobs = filing();
+    let first = capturing()
+        .module::<PushingModule>()
+        .provide(jobs.clone())
+        .build_headless()
+        .await
+        .expect("the first one boots");
+    let sharing = capturing().module::<OpeningModule>().provide(jobs);
+    refused(sharing.build_headless().await);
+    assert_eq!(CLOSED.load(Ordering::SeqCst), 2, "its jobs are shared");
     first.close().await;
 }
 

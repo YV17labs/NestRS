@@ -34,11 +34,8 @@ pub struct TestAppBuilder {
 
 /// What a booted test app keeps alive beside its container, dropped after it.
 pub(crate) struct Kept {
+    /// Held for its drop, which drops the database once the app is gone.
     #[cfg(feature = "orm")]
-    #[expect(
-        dead_code,
-        reason = "held for its drop, which drops the database once the app is gone"
-    )]
     pub(crate) database: Option<crate::EphemeralDatabase>,
     /// What signs the tokens the app verifies, with
     /// [`ephemeral_signing_key`](TestAppBuilder::ephemeral_signing_key).
@@ -63,44 +60,43 @@ impl TestAppBuilder {
 
     /// Build the app: its database first, the connection seeded, then the
     /// four phases, then its outbox armed, its mail capture seated and the
-    /// signer of its tokens proven. A boot failing past the build is closed before the error
-    /// returns.
+    /// signer of its tokens proven. A boot failing past the build is closed
+    /// before the error returns.
     pub(crate) async fn boot(self) -> Result<(App, Kept)> {
         #[cfg(feature = "orm")]
         let (inner, database) = crate::database::seeded(self.inner, self.database).await?;
         #[cfg(not(feature = "orm"))]
         let inner = self.inner;
         let app = inner.build().await?;
-        #[cfg(feature = "queue")]
-        if let Err(refused) = nest_rs_queue::__private::arm_outbox(app.container()).await {
-            app.close().await;
-            return Err(refused);
+        let settled = async {
+            #[cfg(feature = "queue")]
+            nest_rs_queue::__private::arm_outbox(app.container()).await?;
+            anyhow::Ok(Kept {
+                #[cfg(feature = "orm")]
+                database: None,
+                #[cfg(feature = "mail")]
+                mail: crate::MailCapture::seated(app.container())?,
+                #[cfg(feature = "authn")]
+                signer: crate::signer::Signer::proven(app.container()).await?,
+            })
         }
-        #[cfg(feature = "mail")]
-        let mail = match crate::MailCapture::seated(app.container()) {
-            Ok(mail) => mail,
+        .await;
+        match settled {
+            Ok(kept) => {
+                // Handed over last: a refused app closes before its database drops.
+                #[cfg(feature = "orm")]
+                let mut kept = kept;
+                #[cfg(feature = "orm")]
+                {
+                    kept.database = database;
+                }
+                Ok((app, kept))
+            }
             Err(refused) => {
                 app.close().await;
-                return Err(refused);
+                Err(refused)
             }
-        };
-        #[cfg(feature = "authn")]
-        let signer = match crate::signer::Signer::proven(app.container()).await {
-            Ok(signer) => signer,
-            Err(refused) => {
-                app.close().await;
-                return Err(refused);
-            }
-        };
-        let kept = Kept {
-            #[cfg(feature = "orm")]
-            database,
-            #[cfg(feature = "authn")]
-            signer,
-            #[cfg(feature = "mail")]
-            mail,
-        };
-        Ok((app, kept))
+        }
     }
 
     /// Register a root module, exactly as [`AppBuilder::module`].

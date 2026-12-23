@@ -45,13 +45,6 @@ pub(super) enum SmtpError {
     OutOfStep { step: Step, code: u16 },
     #[error("the mail server refused {step} with {refusal}")]
     Refused { step: Step, refusal: Refusal },
-    #[error("the mail server refused {refused} of {of} recipients: {refusal}")]
-    Recipients {
-        refused: usize,
-        of: usize,
-        /// The first refusal for good, else the first.
-        refusal: Refusal,
-    },
     #[error(
         "an address holds a character outside ASCII, and the mail server takes none: it does \
          not offer SMTPUTF8 and 8BITMIME"
@@ -126,7 +119,6 @@ pub(super) enum Step {
     Rcpt,
     Data,
     Message,
-    Reset,
     Quit,
 }
 
@@ -154,7 +146,6 @@ impl fmt::Display for Step {
             Self::Rcpt => "RCPT",
             Self::Data => "DATA",
             Self::Message => "the message",
-            Self::Reset => "RSET",
             Self::Quit => "QUIT",
         })
     }
@@ -188,9 +179,7 @@ impl SmtpError {
     /// the transport's own run out, else the conventions' `_OTHER`.
     pub(super) fn class(&self) -> Cow<'static, str> {
         match self {
-            Self::Refused { refusal, .. } | Self::Recipients { refusal, .. } => {
-                Cow::Owned(refusal.code.to_string())
-            }
+            Self::Refused { refusal, .. } => Cow::Owned(refusal.code.to_string()),
             Self::Unanswered { .. } => Cow::Borrowed(TIMEOUT),
             _ => Cow::Borrowed(OTHER),
         }
@@ -201,9 +190,8 @@ impl SmtpError {
     fn is_permanent(&self) -> bool {
         match self {
             Self::NonAscii => true,
-            Self::Recipients { refusal, .. }
-            | Self::Refused {
-                step: Step::Mail | Step::Data | Step::Message,
+            Self::Refused {
+                step: Step::Mail | Step::Rcpt | Step::Data | Step::Message,
                 refusal,
             } => refusal.is_permanent(),
             _ => false,

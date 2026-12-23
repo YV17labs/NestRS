@@ -128,10 +128,10 @@ async fn each_send_is_a_client_operation_named_for_the_mail_and_its_server() {
     let (_app, mailer) = booted(config).await;
     let mail = || WELCOME.to("ada@home.test").expect("a mail");
     mailer.send(mail()).await.expect("accepted");
-    peer.answers("RCPT", "550 5.1.1 never");
-    mailer.send(mail()).await.expect_err("refused");
     peer.falls_silent("MAIL");
     mailer.send(mail()).await.expect_err("silent");
+    peer.answers("RCPT", "550 5.1.1 never");
+    mailer.send(mail()).await.expect_err("refused");
     peer.answers("DATA", "words");
     mailer.send(mail()).await.expect_err("unreadable");
     peer.falls_silent(MESSAGE);
@@ -147,7 +147,7 @@ async fn each_send_is_a_client_operation_named_for_the_mail_and_its_server() {
         .collect();
     assert_eq!(
         classes,
-        [None, Some("550"), Some("timeout"), Some("_OTHER"), None]
+        [None, Some("timeout"), Some("550"), Some("_OTHER"), None]
     );
     for (histogram, name, attributes, _) in &recorded {
         assert_eq!(histogram, "smtp.client.operation.duration");

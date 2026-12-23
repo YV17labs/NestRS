@@ -56,12 +56,11 @@ async fn mails_one_after_the_other_share_one_connection() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
-    sent(&mailer).await;
-    peer.answers("RCPT", "550 5.1.1 never");
-    mailer.send(mail()).await.expect_err("a refused recipient");
-    sent(&mailer).await;
-    assert_eq!(peer.connections(), 1, "a transaction reset is one ended");
-    assert_eq!(peer.messages().len(), 2);
+    for _ in 0..3 {
+        sent(&mailer).await;
+    }
+    assert_eq!(peer.connections(), 1);
+    assert_eq!(peer.messages().len(), 3);
 }
 
 #[tokio::test]
@@ -187,33 +186,35 @@ async fn an_idle_connection_the_server_gave_up_is_replaced_once() {
     }
 }
 
-/// A transaction the server did not say it reset still holds its recipients: the
-/// next mail spoken on it would reach them too.
+/// A transaction that did not end in an accepted mail still holds its recipients:
+/// the next mail spoken on it would reach them too.
 #[tokio::test]
-async fn a_transaction_the_server_did_not_reset_takes_its_connection_with_it() {
+async fn a_mail_that_fails_takes_its_connection_with_it() {
     let authority = TestAuthority::new();
-    for (refusal, reset) in [
-        ("550 5.1.1 never", Some("451 later")),
-        ("550 5.1.1 never", Some("502 what")),
-        ("550 5.1.1 never", Some("354 go ahead")),
-        ("550 5.1.1 never", None),
-        ("421 4.3.2 closing", Some("250 ok")),
+    for (verb, reply) in [
+        ("MAIL", Some("550 never")),
+        ("RCPT", Some("550 5.1.1 never")),
+        ("RCPT", Some("421 4.3.2 closing")),
+        ("RCPT", None),
+        ("DATA", Some("554 never")),
+        ("DATA", Some("250 ok")),
+        (MESSAGE, Some("452 later")),
     ] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        match reply {
+            Some(reply) => peer.answers(verb, reply),
+            None => peer.falls_silent(verb),
+        }
         let config = MailConfig {
             command_timeout: SHORT,
             ..dialling(&peer, &authority)
         };
         let (_app, mailer) = booted(config).await;
-        peer.answers("RCPT", refusal);
-        match reset {
-            Some(reply) => peer.answers("RSET", reply),
-            None => peer.falls_silent("RSET"),
-        }
-        mailer.send(mail()).await.expect_err("a refused recipient");
+        mailer.send(mail()).await.expect_err("it fails");
         sent(&mailer).await;
-        assert_eq!(peer.connections(), 2, "{refusal}, then {reset:?}");
-        assert_eq!(peer.messages().len(), 1, "{refusal}, then {reset:?}");
+        sent(&mailer).await;
+        assert_eq!(peer.connections(), 2, "{verb}: {reply:?}");
+        assert_eq!(peer.messages().len(), 2, "{verb}: {reply:?}");
     }
 }
 

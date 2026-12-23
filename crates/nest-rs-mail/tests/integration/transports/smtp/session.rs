@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use nest_rs_mail::{MailConfig, MailError, MailMessage, Mailer};
-use nest_rs_testing::{TestAuthority, printed};
+use nest_rs_testing::{TestAuthority, printed, wait_until};
 use tokio::task::JoinSet;
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
@@ -210,7 +211,10 @@ fn three() -> MailMessage {
 }
 
 async fn refused_three(mailer: &Mailer) -> (MailError, String) {
-    let refused = mailer.send(three()).await.expect_err("a refused recipient");
+    let refused = mailer
+        .send(three())
+        .await
+        .expect_err("the mail does not leave");
     let printed = printed(&refused);
     for marked in ["ada@", "bob", "eve", "marked"] {
         assert!(!printed.contains(marked), "{printed}");
@@ -218,8 +222,19 @@ async fn refused_three(mailer: &Mailer) -> (MailError, String) {
     (refused, printed)
 }
 
+/// Wait until the last session `peer` heard ended on a goodbye.
+async fn told_goodbye(peer: &SmtpPeer) {
+    wait_until(Duration::from_secs(5), || {
+        verbs(peer)
+            .last()
+            .and_then(|session| session.last())
+            .is_some_and(|verb| verb == "QUIT")
+    })
+    .await;
+}
+
 #[tokio::test]
-async fn a_refused_recipient_resets_the_transaction_and_no_one_is_mailed() {
+async fn the_first_recipient_refused_refuses_the_mail_and_no_one_is_mailed() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     peer.answers("RCPT", "250 ok");
@@ -228,35 +243,77 @@ async fn a_refused_recipient_resets_the_transaction_and_no_one_is_mailed() {
     let (refused, said) = refused_three(&mailer).await;
     assert!(!refused.is_permanent(), "{said}");
     assert!(
-        said.contains("refused 1 of 3 recipients: 450 4.2.1"),
+        said.contains("the mail server refused RCPT with 450 4.2.1"),
         "{said}"
     );
-    assert_eq!(
-        verbs(&peer)[0][..6],
-        ["EHLO", "MAIL", "RCPT", "RCPT", "RCPT", "RSET"]
-    );
-    assert!(!verbs(&peer).concat().contains(&"DATA".to_owned()));
+    told_goodbye(&peer).await;
+    assert_eq!(verbs(&peer), [["EHLO", "MAIL", "RCPT", "RCPT", "QUIT"]]);
     assert!(peer.messages().is_empty());
 }
 
 #[tokio::test]
-async fn one_recipient_refused_for_good_refuses_the_mail_for_good() {
+async fn a_refusal_for_good_stands_whatever_the_server_would_do_next() {
     let authority = TestAuthority::new();
-    for replies in [
-        ["450 later", "550 5.1.1 never"],
-        ["550 5.1.1 never", "450 later"],
+    let next: [fn(&SmtpPeer); 4] = [
+        |peer| peer.answers("RCPT", "421 4.7.0 too many errors"),
+        |peer| peer.answers("RCPT", "450 later"),
+        |peer| peer.hangs_up("RCPT"),
+        |peer| peer.falls_silent("RCPT"),
+    ];
+    for (at, scripted) in next.into_iter().enumerate() {
+        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        peer.answers("RCPT", "550 5.1.1 never");
+        scripted(&peer);
+        let config = MailConfig {
+            command_timeout: SHORT,
+            ..dialling(&peer, &authority)
+        };
+        let (_app, mailer) = booted(config).await;
+        let (refused, said) = refused_three(&mailer).await;
+        assert!(refused.is_permanent(), "{at}: {said}");
+        assert!(said.contains("refused RCPT with 550 5.1.1"), "{at}: {said}");
+        let heard = verbs(&peer).concat();
+        let named = heard.iter().filter(|verb| *verb == "RCPT").count();
+        assert_eq!(named, 1, "{at}: {heard:?}");
+    }
+
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.answers("RCPT", "450 4.2.0 later");
+    peer.answers("RCPT", "550 5.1.1 never");
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let (refused, said) = refused_three(&mailer).await;
+    assert!(!refused.is_permanent(), "{said}");
+    assert!(said.contains("refused RCPT with 450 4.2.0"), "{said}");
+}
+
+#[tokio::test]
+async fn a_failure_is_said_without_waiting_for_the_goodbye_s_answer() {
+    let authority = TestAuthority::new();
+    let whole = ["EHLO", "MAIL", "RCPT", "RCPT", "RCPT", "DATA", "QUIT"];
+    for (verb, step, heard) in [
+        ("MAIL", "MAIL", &["EHLO", "MAIL", "QUIT"][..]),
+        ("RCPT", "RCPT", &["EHLO", "MAIL", "RCPT", "QUIT"]),
+        ("DATA", "DATA", &whole),
+        (MESSAGE, "the message", &whole),
     ] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
-        for reply in replies {
-            peer.answers("RCPT", reply);
-        }
+        peer.answers(verb, "550 5.1.1 never");
+        peer.falls_silent("QUIT");
         let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+        let asked = Instant::now();
         let (refused, said) = refused_three(&mailer).await;
+        // What waiting for the goodbye's answer would take.
+        assert!(
+            asked.elapsed() < MailConfig::default().command_timeout,
+            "{verb}"
+        );
         assert!(refused.is_permanent(), "{said}");
         assert!(
-            said.contains("refused 2 of 3 recipients: 550 5.1.1"),
+            said.contains(&format!("refused {step} with 550 5.1.1")),
             "{said}"
         );
+        told_goodbye(&peer).await;
+        assert_eq!(verbs(&peer), [heard], "{verb}");
     }
 }
 
@@ -289,13 +346,6 @@ async fn a_refusal_is_permanent_by_its_code_and_its_step() {
         assert_eq!(refused.is_permanent(), permanent, "{verb} {reply}: {said}");
         assert!(said.contains(&reply[..3]), "{verb} {reply}: {said}");
         assert!(peer.messages().is_empty(), "{verb} {reply}");
-        let transacting = ["MAIL", "RCPT", "DATA", MESSAGE].contains(&verb);
-        let reset = verbs(&peer).concat().contains(&"RSET".to_owned());
-        assert_eq!(
-            reset,
-            transacting && !reply.starts_with("421"),
-            "{verb} {reply}"
-        );
     }
 }
 
@@ -345,10 +395,12 @@ async fn an_answer_no_step_takes_drops_the_connection() {
         let (refused, said) = refused(&mailer).await;
         assert!(!refused.is_permanent(), "{said}");
         assert!(said.contains(why), "{said}");
-        let heard = verbs(&peer).concat();
-        for after in ["RSET", "QUIT"] {
+        if ["MAIL", "RCPT", "DATA", MESSAGE].contains(&verb) {
+            told_goodbye(&peer).await;
+        } else {
+            let heard = verbs(&peer).concat();
             assert!(
-                !heard.contains(&after.to_owned()),
+                !heard.contains(&"QUIT".to_owned()),
                 "{verb} {reply}: {heard:?}"
             );
         }
@@ -399,6 +451,7 @@ async fn an_address_outside_ascii_asks_the_server_to_take_it() {
             assert!(!said.contains("zoé"), "{said}");
         }
         assert!(!verbs(&peer).concat().contains(&"MAIL".to_owned()));
+        assert_eq!(peer.connections(), 3, "one for each mail refused");
     }
 }
 

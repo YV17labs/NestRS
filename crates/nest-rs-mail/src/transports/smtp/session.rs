@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use lettre::Message;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
-use lettre::transport::smtp::commands::{Auth, Data, Ehlo, Mail, Quit, Rcpt, Rset, Starttls};
+use lettre::transport::smtp::commands::{Auth, Data, Ehlo, Mail, Quit, Rcpt, Starttls};
 use lettre::transport::smtp::extension::{Extension, MailBodyParameter, MailParameter, ServerInfo};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
@@ -11,7 +11,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_util::either::Either;
 
 use super::dialer::{SmtpDialer, within};
-use super::error::{Refusal, SmtpError, Step};
+use super::error::{SmtpError, Step};
 use super::reply::Reply;
 use crate::backend::Security;
 
@@ -22,8 +22,6 @@ pub(super) struct SmtpSession {
     /// What the server offers, as it said it on the connection a mail takes.
     offered: ServerInfo,
     command_timeout: Duration,
-    /// Whether the last transaction ended with the server awaiting another.
-    usable: bool,
 }
 
 impl SmtpSession {
@@ -51,30 +49,23 @@ impl SmtpSession {
             stream,
             offered,
             command_timeout: dialer.command_timeout,
-            usable: true,
         })
     }
 
-    /// Hand `mail` over to every recipient its envelope names, or to none: one
-    /// refused resets the transaction before any is mailed, so the mail sent
-    /// again reaches no one twice.
-    pub(super) async fn send(&mut self, mail: &Message) -> Result<(), SmtpError> {
-        let sent = self.transact(mail).await;
-        if let Err(refused) = &sent {
-            self.usable = match refused {
-                SmtpError::NonAscii => true,
-                SmtpError::Refused { refusal, .. } | SmtpError::Recipients { refusal, .. } => {
-                    !refusal.closes() && self.ask(Step::Reset, Rset).await.is_ok()
-                }
-                _ => false,
-            };
+    /// Hand `mail` over to every recipient its envelope names, or to none, and
+    /// answer the session the next mail may take. The first failure is the answer,
+    /// at once, and its connection closes with it: the transaction may still be
+    /// open on the server, its recipients named.
+    pub(super) async fn send(mut self, mail: &Message) -> Result<Self, SmtpError> {
+        match self.transact(mail).await {
+            Ok(()) => Ok(self),
+            Err(failed) => {
+                // A zero wait still says it: `timeout` polls the exchange before
+                // its clock.
+                self.quit(Duration::ZERO).await;
+                Err(failed)
+            }
         }
-        sent
-    }
-
-    /// Whether another mail may be handed over on this connection.
-    pub(super) const fn is_usable(&self) -> bool {
-        self.usable
     }
 
     async fn transact(&mut self, mail: &Message) -> Result<(), SmtpError> {
@@ -82,7 +73,10 @@ impl SmtpSession {
         let parameters = self.parameters(mail, &written)?;
         self.ask(Step::Mail, Mail::new(envelope.from().cloned(), parameters))
             .await?;
-        self.name_recipients(mail).await?;
+        for recipient in envelope.to() {
+            self.ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]))
+                .await?;
+        }
         self.ask(Step::Data, Data).await?;
         // Under the whole send's bound alone: a server scans a mail before it
         // answers, and one cut here may have been accepted.
@@ -115,43 +109,11 @@ impl SmtpSession {
         }
     }
 
-    /// Name every recipient, whichever is refused, so the failure says how many
-    /// were.
-    async fn name_recipients(&mut self, mail: &Message) -> Result<(), SmtpError> {
-        let recipients = mail.envelope().to();
-        let mut refused = 0;
-        let mut kept: Option<Refusal> = None;
-        for recipient in recipients {
-            match self
-                .ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]))
-                .await
-            {
-                Ok(()) => {}
-                Err(SmtpError::Refused { refusal, .. }) if !refusal.closes() => {
-                    refused += 1;
-                    if kept
-                        .as_ref()
-                        .is_none_or(|kept| refusal.is_permanent() && !kept.is_permanent())
-                    {
-                        kept = Some(refusal);
-                    }
-                }
-                Err(failed) => return Err(failed),
-            }
-        }
-        match kept {
-            None => Ok(()),
-            Some(refusal) => Err(SmtpError::Recipients {
-                refused,
-                of: recipients.len(),
-                refusal,
-            }),
-        }
-    }
-
-    /// Say goodbye, and wait no longer than one command for the answer.
-    pub(super) async fn quit(mut self) -> Result<(), SmtpError> {
-        self.ask(Step::Quit, Quit).await
+    /// Say goodbye, as a client does before it closes (RFC 5321 §4.1.1.10), and
+    /// wait `wait` at most for the answer, which changes nothing.
+    pub(super) async fn quit(mut self, wait: Duration) {
+        let goodbye = ask(&mut self.stream, Step::Quit, Quit);
+        within(Step::Quit, wait, goodbye).await.ok();
     }
 
     async fn ask(&mut self, step: Step, command: impl Display) -> Result<(), SmtpError> {

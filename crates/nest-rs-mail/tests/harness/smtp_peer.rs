@@ -284,7 +284,6 @@ async fn converse<S: AsyncRead + AsyncWrite + Unpin>(
             }
             "MAIL" if accepted => from = path(&line),
             "RCPT" if accepted => to.push(path(&line)),
-            "RSET" => to.clear(),
             "DATA" if reply.starts_with('3') => {
                 let mut data = String::new();
                 loop {

@@ -16,9 +16,9 @@ const IDLE: Duration = Duration::from_secs(60);
 
 /// The connections open to the server, reused from one mail to the next.
 ///
-/// A send owns the connection it runs on and gives it back only once its
-/// transaction ended: one dropped midway takes its connection with it, so no
-/// other mail is spoken into its transaction.
+/// A send owns the connection it runs on and gives it back only once the server
+/// accepted its mail: one that fails, or is dropped midway, takes its connection
+/// with it, so no other mail is spoken into its transaction.
 pub(super) struct SmtpPool {
     dialer: SmtpDialer,
     /// One permit a connection in use. An idle one holds none, and is always
@@ -74,20 +74,18 @@ impl SmtpPool {
     pub(super) async fn close(&self) {
         let mut goodbyes = JoinSet::new();
         for idle in std::mem::take(&mut *self.idle()) {
-            goodbyes.spawn(idle.session.quit());
+            goodbyes.spawn(idle.session.quit(self.dialer.command_timeout));
         }
         while goodbyes.join_next().await.is_some() {}
     }
 
-    async fn send_on(&self, mut session: SmtpSession, mail: &Message) -> Result<(), SmtpError> {
-        let sent = session.send(mail).await;
-        if session.is_usable() {
-            self.idle().push(Idle {
-                session,
-                since: Instant::now(),
-            });
-        }
-        sent
+    async fn send_on(&self, session: SmtpSession, mail: &Message) -> Result<(), SmtpError> {
+        let session = session.send(mail).await?;
+        self.idle().push(Idle {
+            session,
+            since: Instant::now(),
+        });
+        Ok(())
     }
 
     /// The idle connection used last, or none where it is too old, as every other

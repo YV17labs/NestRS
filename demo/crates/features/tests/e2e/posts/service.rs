@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use chrono::Utc;
 use features::authz::AuthzAbility;
-use features::notifications::{Entity as Notifications, NotificationsQueueModule};
+use features::notifications::{
+    Entity as Notifications, NotificationsQueue, NotificationsQueueModule,
+};
 use features::posts::{
     ActiveModel as PostActive, Entity as Posts, PostPublishedMail, PostStatus, PostsModule,
     PostsService,
@@ -17,11 +19,14 @@ use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
 use nest_rs::mail::MailQueueModule;
-use nest_rs::queue::{OutboxRelay, QueueWorker};
+use nest_rs::queue::{OutboxRelay, Queue, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 use nest_rs::testing::{HeadlessApp, LogCapture, wait_until};
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Set,
+    Statement,
+};
 use uuid::Uuid;
 
 #[module(
@@ -165,6 +170,18 @@ async fn notifications(conn: &DatabaseConnection) -> Vec<String> {
         .collect()
 }
 
+async fn queues_pushed_to(conn: &DatabaseConnection) -> Vec<String> {
+    conn.query_all_raw(Statement::from_string(
+        DatabaseBackend::Postgres,
+        "SELECT queue FROM nestrs_outbox ORDER BY seq",
+    ))
+    .await
+    .expect("read the outbox")
+    .iter()
+    .map(|row| row.try_get("", "queue").expect("a queue's name"))
+    .collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
     let app = HeadlessApp::builder()
@@ -277,7 +294,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
 }
 
 #[tokio::test]
-async fn an_author_whose_address_no_mail_takes_is_published_and_mailed_nothing() {
+async fn an_author_whose_address_no_mail_takes_is_published_and_only_the_org_is_notified() {
     let (app, conn, svc, unit_of_work) = publishing().await;
     let org_id = seed_org(&conn, "Acme").await;
 
@@ -315,10 +332,15 @@ async fn an_author_whose_address_no_mail_takes_is_published_and_mailed_nothing()
         assert!(!line.quotes(email), "{line:?}");
     }
     assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    assert_eq!(
+        queues_pushed_to(&conn).await,
+        [NotificationsQueue::NAME; 2],
+        "each publish pushes its notification and nothing else",
+    );
 }
 
 #[tokio::test]
-async fn an_author_nobody_can_read_is_published_and_mailed_nothing() {
+async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
     let (app, conn, svc, unit_of_work) = publishing().await;
     let org_id = seed_org(&conn, "Acme").await;
     let elsewhere = seed_org(&conn, "Globex").await;
@@ -360,4 +382,9 @@ async fn an_author_nobody_can_read_is_published_and_mailed_nothing() {
         assert_eq!(line.field("id"), Some(post.to_string()));
     }
     assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    assert_eq!(
+        queues_pushed_to(&conn).await,
+        [NotificationsQueue::NAME; 2],
+        "each publish pushes its notification and nothing else",
+    );
 }

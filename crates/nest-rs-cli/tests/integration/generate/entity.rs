@@ -797,7 +797,8 @@ fn generate_entity_refuses_a_type_its_port_names_from_another_file() {
 }
 
 /// What SeaORM and `#[expose]` declare beside the wire type comes in by the same glob, so
-/// each is refused where the port already names it, until the `use` is dropped.
+/// each is refused where the port already names it, until the `use` is dropped. A name
+/// SeaORM's derives write for themselves is not asked for.
 #[test]
 fn generate_entity_refuses_every_type_it_brings_that_its_port_already_names() {
     let dir = tempfile::tempdir().unwrap();
@@ -835,6 +836,10 @@ fn generate_entity_refuses_every_type_it_brings_that_its_port_already_names() {
         fs::write(&index, &written).unwrap();
     }
 
+    declare(
+        &feature,
+        "pub use crate::orders::{COLUMN, EntityLoader, RelatedEntity, TypedColumn};\n",
+    );
     run_ok(dir.path(), &["g", "entity", "posts"]);
 }
 
@@ -883,6 +888,35 @@ fn generate_entity_refuses_a_type_its_retired_capability_hid() {
 
     fs::write(&author, "pub struct Author;\n").unwrap();
     run_ok(dir.path(), &["g", "entity", "posts"]);
+}
+
+/// To an entity of another name a capability is a type of the port like any other: one called
+/// for a type SeaORM writes refuses the entity bringing it. The entity of its own name
+/// retires it.
+#[test]
+fn generate_entity_refuses_a_type_it_brings_that_a_capability_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "columns"]);
+    run_ok(dir.path(), &["g", "graphql", "columns"]);
+    run_ok(dir.path(), &["g", "mcp", "columns"]);
+    let feature = dir.path().join("crates/features/src/columns");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "columns/board_columns"]);
+
+    assert!(
+        refused.contains("already names `Column`") && refused.contains("columns/capability.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    run_ok(dir.path(), &["g", "entity", "columns"]);
+    assert!(!feature.join("capability.rs").exists());
+    for file in ["graphql/resolver.rs", "mcp/tool.rs"] {
+        let handler = fs::read_to_string(feature.join(file)).unwrap();
+        assert!(handler.contains("Entity as ColumnEntity"), "{handler}");
+    }
 }
 
 /// An `entity` module the run cannot write is refused by its form, never for the `Model`

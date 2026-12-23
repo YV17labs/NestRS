@@ -246,8 +246,8 @@ async fn a_swallowed_statement_failure_refuses_the_success_it_was_told_to_commit
 
     let event = logs.expect_one(
         nest_rs_seaorm::target::ORM,
-        "a statement failed inside this transaction but the boundary reported success; \
-         nothing it wrote could be committed",
+        "a statement inside this transaction failed, was refused or was dropped, but the \
+         boundary reported success; nothing it wrote could be committed",
     );
     assert_eq!(event.level, "error");
     assert_eq!(

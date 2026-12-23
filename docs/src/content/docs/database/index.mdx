@@ -317,7 +317,7 @@ let provisioned: Result<entity::Model, ServiceError> = atomic(async {
 
 `Ok` keeps the block's writes in the request's transaction. An `Err` or a panic
 rolls the block back alone, with the events it emitted, and the request carries
-on. A block answering `Ok` over a failed statement gets `AtomicError::Poisoned`,
+on. A block answering `Ok` over a failed or refused statement gets `AtomicError::Poisoned`,
 since nothing it wrote stands.
 
 On the pool, the block is a transaction of its own, committed on `Ok`. Nothing

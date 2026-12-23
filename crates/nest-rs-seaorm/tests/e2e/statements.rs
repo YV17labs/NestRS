@@ -75,7 +75,7 @@ pub(crate) fn recorded_outcomes() -> Vec<(Option<String>, Option<String>)> {
 struct PoolModule;
 
 /// The module's pool, opened once something records client operations.
-async fn pool() -> (App, Arc<DatabaseConnection>) {
+pub(crate) async fn pool() -> (App, Arc<DatabaseConnection>) {
     record_operations();
     let app = App::builder()
         .provide(crate::module::config(None))

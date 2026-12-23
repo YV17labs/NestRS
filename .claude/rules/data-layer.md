@@ -297,7 +297,11 @@ the grants it meets, on a write as on a reply. The key addresses a row and is `w
 to hold; a soft delete's stamp is the framework's. A replacement carries back what it
 read: under such a grant `Updatable::update` drops a column left as it stands from the
 statement, only where the caller may read it, or the refusal would tell it what the
-row holds (`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
+row holds. An update is held to its rules' `.when` on the row as stored too, by the statement's
+own answer: a refusal, or a drop before it, leaves its transaction unable to commit, and a
+caller goes on past an `atomic` that answered `Err`, never one dropped (`atomic(timeout(d, update))`,
+not `timeout(d, atomic(update))`). What an update may leave is said in `.from`, asked of `old` in
+that same answer (`.claude/decisions/field-grant-limits-a-write.md`). Held by `nest-rs-authz`'s
 and `nest-rs-seaorm`'s tests.
 
 ## Write capability is segregated, never a placeholder

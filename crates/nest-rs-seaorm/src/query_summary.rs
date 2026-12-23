@@ -69,12 +69,22 @@ impl<'a> QuerySummary<'a> {
         let first = words.next()?;
         let mut operation = operation(first.text)?;
         if operation == "WITH" {
+            let mut ctes = words.clone();
             // The statement a CTE leads to is the first operation outside its
             // parentheses.
             operation = words
                 .by_ref()
                 .filter(|word| word.depth == 0)
                 .find_map(|word| operation_after_with(word.text))?;
+            // `Repo::update_many` reads what it wrote from its CTE: an update, never the
+            // `FOR UPDATE` or `DO UPDATE` a word leads to.
+            if operation == "SELECT"
+                && ctes.any(|word| {
+                    word.depth == 1 && word.follows_gap && word.text.eq_ignore_ascii_case("UPDATE")
+                })
+            {
+                (operation, *words) = ("UPDATE", ctes);
+            }
         }
         let introducer = match operation {
             "SELECT" | "DELETE" => Some("FROM"),
@@ -192,6 +202,7 @@ enum Backslash {
 /// What it cannot read with certainty — a quote or a comment never closed, a
 /// backslash in a standard string — ends the words there and marks the
 /// statement [`unreadable`](Self::unreadable).
+#[derive(Clone)]
 struct Words<'a> {
     sql: &'a str,
     at: usize,
@@ -506,6 +517,10 @@ mod tests {
         assert_eq!(
             summary("WITH recent AS (SELECT id FROM posts) DELETE FROM drafts USING recent"),
             Some(("DELETE", Some("drafts"))),
+        );
+        assert_eq!(
+            summary("WITH due AS (SELECT id FROM jobs FOR UPDATE SKIP LOCKED) SELECT id FROM due"),
+            Some(("SELECT", Some("due"))),
         );
         assert_eq!(
             summary("-- a comment naming FROM secrets\nSELECT 1"),

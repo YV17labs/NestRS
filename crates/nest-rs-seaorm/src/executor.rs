@@ -243,7 +243,8 @@ impl LazyTransaction {
     }
 
     /// Leave the boundary unable to commit, whatever a statement says next: an
-    /// atomic block left its savepoint in a state nothing can vouch for.
+    /// atomic block left its savepoint in a state nothing can vouch for, or an
+    /// update wrote a row its caller's grants refuse, or that nobody judged.
     pub(crate) fn poison_deterministic(&self) {
         poison_once(&self.poisoned, POISON_DETERMINISTIC);
     }
@@ -369,8 +370,8 @@ impl LazyTransaction {
                 transport,
                 outcome = "rollback_and_fail",
                 retryable,
-                "a statement failed inside this transaction but the boundary reported success; \
-                 nothing it wrote could be committed"
+                "a statement inside this transaction failed, was refused or was dropped, but the \
+                 boundary reported success; nothing it wrote could be committed"
             );
             return FinalizeOutcome::Poisoned { retryable };
         }
@@ -623,9 +624,9 @@ pub enum FinalizeOutcome {
     Escaped,
     /// The commit itself failed — the caller classifies and logs it.
     CommitFailed(DbErr),
-    /// A statement failed inside the transaction, yet the boundary reported
-    /// success: nothing was committed. The caller fails the outcome loudly, like
-    /// [`CommitFailed`](Self::CommitFailed). Already logged at `error`.
+    /// A statement failed inside the transaction, was refused or was dropped, yet the
+    /// boundary reported success: nothing was committed. The caller fails the outcome
+    /// loudly, like [`CommitFailed`](Self::CommitFailed). Already logged at `error`.
     Poisoned {
         /// Whether the failed statement failed on something a fresh attempt
         /// could clear, read from the database's error.
@@ -697,6 +698,16 @@ impl SeaOrmExecutor {
             SeaOrmExecutor::Pool(pool) => pool,
             SeaOrmExecutor::Lazy(lazy) => lazy.pool(),
             SeaOrmExecutor::Savepoint(block) => block.root().pool(),
+        }
+    }
+
+    /// Leave the transaction this handle runs on unable to commit, whatever its body then
+    /// answers: inside an atomic block, that block alone. The pool holds none.
+    pub(crate) fn poison(&self) {
+        match self {
+            SeaOrmExecutor::Pool(_) => {}
+            SeaOrmExecutor::Lazy(lazy) => lazy.poison_deterministic(),
+            SeaOrmExecutor::Savepoint(block) => block.poison_deterministic(),
         }
     }
 }

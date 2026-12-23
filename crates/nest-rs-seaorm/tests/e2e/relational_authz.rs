@@ -1,10 +1,11 @@
 //! Relational row-level scoping: an `Ability` rule predicated on a parent
-//! entity (`related`) filters reads and by-id writes on the child.
+//! entity (`related`) filters reads and by-id writes on the child, and holds the
+//! row an update writes to the parent it is moved under.
 
 use std::sync::Arc;
 
 use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Ability, AbilityBuilder, Action};
+use nest_rs_authz::{Ability, AbilityBuilder, Action, PredicateBuilder};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{
@@ -50,6 +51,28 @@ mod item {
             to = "super::container::Column::Id"
         )]
         Container,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// Belongs to one of its own table, or to none.
+mod reply {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "rel_reply")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub parent_id: Option<Uuid>,
+        pub topic: Uuid,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {
+        #[sea_orm(belongs_to = "Entity", from = "Column::ParentId", to = "Column::Id")]
+        Parent,
     }
 
     impl ActiveModelBehavior for ActiveModel {}
@@ -757,4 +780,161 @@ async fn a_replacement_changing_nothing_on_a_row_outside_its_grant_is_out_of_sco
     assert_eq!(own.id, item_a);
     let other = unchanged(item_b).await;
     assert!(matches!(other, Err(RepoError::NotFound)), "{other:?}");
+}
+
+/// `id`, updated under `container` by a caller `ability` describes.
+async fn moved(
+    conn: &DatabaseConnection,
+    ability: Arc<Ability>,
+    id: Uuid,
+    container: Uuid,
+) -> Result<item::Model, RepoError> {
+    with_request_executor(
+        SeaOrmExecutor::Pool(conn.clone()).into(),
+        install_ability(
+            ability,
+            Repo::<item::Entity>::update(item::ActiveModel {
+                id: Set(id),
+                container_id: Set(container),
+                ..Default::default()
+            }),
+        ),
+    )
+    .await
+}
+
+/// The grant reads the parent the row is written under, not the one it left.
+#[tokio::test]
+async fn an_item_moves_only_to_a_container_its_grant_reaches() {
+    let conn = crate::harness::connect().await;
+    setup_tables(&conn).await;
+    let (org_a, org_b) = (Uuid::now_v7(), Uuid::now_v7());
+    let (from, beside, theirs) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    seed_container(&conn, from, org_a).await;
+    seed_container(&conn, beside, org_a).await;
+    seed_container(&conn, theirs, org_b).await;
+    let id = Uuid::now_v7();
+    seed_item(&conn, id, from, "in A").await;
+    let handed = moved(&conn, items_in_org(org_a), id, theirs).await;
+    assert!(
+        matches!(&handed, Err(RepoError::Forbidden { columns, .. }) if columns == &["container_id"]),
+        "{handed:?}",
+    );
+    let stands = item::Entity::find_by_id(id)
+        .one(&conn)
+        .await
+        .expect("read")
+        .expect("the row stands");
+    assert_eq!(stands.container_id, from);
+
+    let kept = moved(&conn, items_in_org(org_a), id, beside)
+        .await
+        .expect("another container of org A");
+    assert_eq!(kept.container_id, beside);
+}
+
+/// Correlated on the row written, a grant taking items out of org B would hand it org A's.
+#[tokio::test]
+async fn a_relation_in_from_reads_the_container_an_item_started_under() {
+    let conn = crate::harness::connect().await;
+    setup_tables(&conn).await;
+    let (org_a, org_b) = (Uuid::now_v7(), Uuid::now_v7());
+    let (ours, theirs) = (Uuid::now_v7(), Uuid::now_v7());
+    seed_container(&conn, ours, org_a).await;
+    seed_container(&conn, theirs, org_b).await;
+    let (kept, taken) = (Uuid::now_v7(), Uuid::now_v7());
+    seed_item(&conn, kept, ours, "in A").await;
+    seed_item(&conn, taken, theirs, "in B").await;
+    let held_by = |org: Uuid| {
+        move |p: PredicateBuilder<item::Entity>| {
+            p.related::<container::Entity, _>(item::Relation::Container, |c| {
+                c.eq(container::Column::OrgId, org)
+            })
+        }
+    };
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Update, item::Entity).when(held_by(org_a));
+    b.can(Action::Update, item::Entity).from(held_by(org_b));
+    let ability = Arc::new(b.build().expect("valid test ability"));
+
+    let handed = moved(&conn, ability.clone(), kept, theirs).await;
+    assert!(
+        matches!(&handed, Err(RepoError::Forbidden { columns, .. }) if columns == &["container_id"]),
+        "{handed:?}",
+    );
+    let left = moved(&conn, ability, taken, ours).await;
+    assert_eq!(left.expect("it started in org B").container_id, ours);
+}
+
+/// A `NULL` key answers as `IN` does in the `WHERE`: unknown where some reply is on the topic,
+/// so neither a grant nor a denial lets the row go, and false where none is.
+#[tokio::test]
+async fn a_reply_leaving_its_parent_answers_the_rules_on_it_as_in_does() {
+    let conn = crate::harness::connect().await;
+    crate::harness::setup_shared_table(
+        &conn,
+        "rel_reply",
+        "CREATE TABLE IF NOT EXISTS rel_reply (id uuid PRIMARY KEY, parent_id uuid, topic uuid NOT NULL);",
+    )
+    .await;
+    let (open, closed, unknown) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let seed = async |parent_id, topic| {
+        let id = Uuid::now_v7();
+        let row = reply::ActiveModel {
+            id: Set(id),
+            parent_id: Set(parent_id),
+            topic: Set(topic),
+        };
+        row.insert(&conn).await.expect("seed a reply");
+        id
+    };
+    let (under_open, under_closed) = (seed(None, open).await, seed(None, closed).await);
+    let id = seed(Some(under_open), unknown).await;
+    let on = |topic: Uuid| {
+        move |p: PredicateBuilder<reply::Entity>| {
+            p.related::<reply::Entity, _>(reply::Relation::Parent, |r| {
+                r.eq(reply::Column::Topic, topic)
+            })
+        }
+    };
+    let granted_on = |topic| {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, reply::Entity).when(on(topic));
+        b
+    };
+    let denied_on = |topic| {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, reply::Entity);
+        b.cannot(Action::Update, reply::Entity).when(on(topic));
+        b
+    };
+    let under = async |rules: AbilityBuilder, parent_id| {
+        let moved = Repo::<reply::Entity>::update(reply::ActiveModel {
+            id: Set(id),
+            parent_id: Set(parent_id),
+            ..Default::default()
+        });
+        let ability = Arc::new(rules.build().expect("valid test ability"));
+        with_request_executor(
+            SeaOrmExecutor::Pool(conn.clone()).into(),
+            install_ability(ability, moved),
+        )
+        .await
+    };
+
+    for (rules, parent_id) in [
+        (granted_on(open), None),
+        (granted_on(open), Some(under_closed)),
+        (denied_on(closed), None),
+        (denied_on(closed), Some(under_closed)),
+    ] {
+        let refused = under(rules, parent_id).await;
+        assert!(
+            matches!(&refused, Err(RepoError::Forbidden { columns, .. }) if columns == &["parent_id"]),
+            "{refused:?}",
+        );
+    }
+    let nowhere = Uuid::now_v7();
+    let left = under(denied_on(nowhere), None).await;
+    assert_eq!(left.expect("no reply is on that topic").parent_id, None);
 }

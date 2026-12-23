@@ -324,12 +324,14 @@ pub enum RepoError {
     /// `404`, `NOT_FOUND`.
     NotFound,
     /// The caller may not write the row: a grant's `.fields` withholds each of
-    /// `columns`, refused before any statement, or, `columns` empty, the row a
-    /// create inserted falls outside the caller's `Create` scope and is rolled
-    /// back. A `403`, `FORBIDDEN`.
+    /// `columns`, refused before any statement; an update left its row outside the
+    /// caller's `Update` grants and is undone, `columns` being those its caller set
+    /// that a rule reads, none where the table alone moved it; or, `columns`
+    /// empty, the row a create inserted falls outside the caller's `Create` scope and
+    /// is rolled back. A `403`, `FORBIDDEN`.
     #[non_exhaustive]
     Forbidden {
-        /// The columns the caller's grants withhold, as the table names them.
+        /// The columns the refusal is on, as the table names them.
         columns: Vec<String>,
     },
     /// A unique key refused the write (SQLSTATE `23505`): a `409`, `CONFLICT`.
@@ -771,7 +773,7 @@ impl From<ServiceError> for nest_rs_graphql::async_graphql::Error {
 /// violation is a `409` — naming, for a create or an update, the fields of
 /// the input `written` the violated key holds — a write the caller's grants do
 /// not cover a `403`, naming the fields of `written` that set a column they
-/// withhold, a row gone before the write a `404`, a statement Postgres
+/// refuse, a row gone before the write a `404`, a statement Postgres
 /// cancelled a `503` filed at `warn`; any other failure a `500`, its error filed
 /// once at `error`.
 #[cfg(any(feature = "http", feature = "graphql"))]
@@ -855,14 +857,14 @@ fn taken_fields(
     (!fields.is_empty()).then_some(serde_json::Value::Object(fields))
 }
 
-/// The code a field's entry carries when a field grant withholds its column: the
+/// The code a field's entry carries when the caller's grants refuse its column: the
 /// class it answers, read beside the field.
 #[cfg(any(feature = "http", feature = "graphql"))]
 const WITHHELD: &str = "forbidden";
 
-/// The fields of `written`'s input setting one of the `columns` a grant
-/// withholds, each `[{"code": "forbidden"}]`; `None` when the input carries none
-/// of them, a service having set what it refused.
+/// The fields of `written`'s input setting one of the `columns` the caller's grants
+/// refuse, each `[{"code": "forbidden"}]`; `None` when the input carries none
+/// of them, a service or a hook having set what was refused.
 #[cfg(any(feature = "http", feature = "graphql"))]
 fn withheld_fields(columns: &[String], written: Written) -> Option<serde_json::Value> {
     let fields: serde_json::Map<String, serde_json::Value> = columns
@@ -1691,7 +1693,8 @@ pub(crate) mod tests {
         for (err, said) in [
             (
                 AtomicError::Poisoned { retryable: false },
-                "a statement failed inside the atomic block; nothing it wrote stands",
+                "a statement inside the atomic block failed, was refused or was dropped; nothing \
+                 it wrote stands",
             ),
             (
                 AtomicError::Escaped,

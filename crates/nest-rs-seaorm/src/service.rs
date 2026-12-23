@@ -579,7 +579,9 @@ pub trait Updatable: CrudService {
 
     /// Apply an update-input DTO to a loaded row, in the request transaction.
     /// Ability-scoped by [`Repo::update`]: a row outside the caller's scope is
-    /// never touched and surfaces as [`RepoError::NotFound`].
+    /// never touched and surfaces as [`RepoError::NotFound`], and one the input
+    /// would take out of the caller's grants is refused as
+    /// [`RepoError::Forbidden`], and undone.
     ///
     /// An input replaces the row's writable state (RFC 9110 §9.3.4), so under a
     /// grant whose `.fields` narrows what the caller may write, a column it carries

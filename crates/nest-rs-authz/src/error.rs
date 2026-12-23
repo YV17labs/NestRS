@@ -10,8 +10,9 @@ use crate::contained::Uncontained;
 /// [`PredicateBuilder::related`] rejected (a composite key, or a relation not
 /// pointing at the declared related entity), a condition whose text would not
 /// stay where the scope writes it (a relation's `on_condition`, a value's enum type
-/// name), or a grant a reply reads, `Read` or `Manage`, whose `.fields` withholds a
-/// column its `#[expose]`d wire type cannot answer null.
+/// name), a `.from` on a rule for any action but [`Action::Update`], or a grant a reply
+/// reads, `Read` or `Manage`, whose `.fields` withholds a column its `#[expose]`d wire
+/// type cannot answer null.
 ///
 /// Unchecked, a malformed `cannot(...)` fails open: its `1 = 0` condition under
 /// `grant AND NOT(deny)` matches every row, and a text leaving its place in the scope
@@ -40,6 +41,10 @@ pub(crate) enum Defect {
     Relation,
     /// Its lowered condition's text would not stay where the scope writes it.
     Uncontained(Uncontained),
+    /// It says `from`, the row an update starts from, for another action.
+    FromOutsideUpdate,
+    /// It says `from` on a table named `old`, PostgreSQL's word for the row before.
+    FromOnOld,
     /// A reply's field set withholds a column its wire type cannot answer null:
     /// the column, as `Column::as_str()` names it, and the field declaring it.
     Unanswerable {
@@ -63,6 +68,16 @@ impl fmt::Display for Defect {
                  with sea-query's typed calls, every parenthesis, string and identifier they \
                  open closed inside them, no comment, and no `\"` in a type name.",
                 why.as_str(),
+            ),
+            Self::FromOutsideUpdate => f.write_str(
+                "says `.from`, the row an update starts from, which a rule for \
+                 `Action::Update` alone reads — write the condition in `.when`, or on a rule \
+                 for `Action::Update`",
+            ),
+            Self::FromOnOld => f.write_str(
+                "says `.from` on a table named `old`, the name PostgreSQL gives the row an update \
+                 starts from, so the two cannot be told apart — rename the table, or write the \
+                 condition in `.when`",
             ),
             Self::Unanswerable { column, field } => write!(
                 f,

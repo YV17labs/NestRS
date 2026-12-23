@@ -684,6 +684,34 @@ mod tests {
         }
     }
 
+    /// A file no rule reads leaves nothing unjudged in whatever state it is, a `mod` outside
+    /// `#[cfg(test)]` leading to it or none.
+    #[test]
+    fn a_file_no_rule_reads_fails_nothing_half_written_or_no_text() {
+        for file in [
+            "testing.rs",
+            "tests.rs",
+            "posts/testing.rs",
+            "posts/tests.rs",
+            "posts/tests/post.rs",
+            "bin/seed.rs",
+            "bin/seed/main.rs",
+        ] {
+            for source in [HALF.as_bytes(), &[0xff]] {
+                let dir = tempfile::tempdir().unwrap();
+                let index = "mod testing;\nmod tests;";
+                write(
+                    &dir.path().join("src"),
+                    &[("lib.rs", index), ("posts/mod.rs", index), (file, "")],
+                );
+                std::fs::write(dir.path().join("src").join(file), source).unwrap();
+                let scan = scan(dir.path()).unwrap();
+                assert!(scan.unparsable.is_empty(), "{file}: {:?}", scan.unparsable);
+                assert!(scan.unreadable.is_empty(), "{file}: {:?}", scan.unreadable);
+            }
+        }
+    }
+
     /// The files whose name the law asks nothing of: no name in them is refused, each of
     /// their paths is, and one the parser refuses is left unjudged like any other.
     #[test]

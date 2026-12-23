@@ -499,7 +499,7 @@ declaration:
 ```rust title="crates/features/src/users/entities/user.rs (from the demo, abridged)"
 #[expose(
     name = "User",
-    service = super::super::service::UsersService,
+    service = crate::users::UsersService,
     graphql,
     // …
 )]

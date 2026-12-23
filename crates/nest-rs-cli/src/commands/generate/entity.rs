@@ -9,8 +9,8 @@
 //! `entities.rs`. The layout and what else the port holds are read off its module tree
 //! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
 //! `entity.rs` becoming the first of several moves into `entities/` in the same
-//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming the
-//! reference it cannot rewrite with certainty. A port whose `#[subject]`, written by
+//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming what it
+//! cannot carry over with certainty. A port whose `#[subject]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
 //! edited beyond what the generator wrote.
@@ -27,7 +27,7 @@ use crate::column::{self, Column, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, read_if_exists};
-use crate::naming::{Names, Transport};
+use crate::naming::{Names, Transport, is_module_stem, path_segment};
 use crate::scaffold::{
     Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source, standing,
 };
@@ -133,9 +133,14 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         None
     };
     let stem = target.stem();
+    // A lone entity's module is `entity`, whatever its table.
+    if placement != Placement::Lone && !is_module_stem(&stem) {
+        return Err(CliError::InvalidEntityName(stem));
+    }
+    let module = path_segment(&stem);
 
     let r = Renderer::new(&target.entity)
-        .with("stem", stem.clone())
+        .with("stem", module.clone())
         .with("columns", column::fields(&[Column::placeholder()]));
     let mut s = Scaffold::new();
 
@@ -149,19 +154,19 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
             root.join("entity.rs")
         }
         Placement::Promote { moved, .. } => {
-            let index = format!("pub mod {moved};\npub mod {stem};\n");
+            let index = format!("pub mod {};\npub mod {module};\n", path_segment(moved));
             s.create(root.join("entities/mod.rs"), index);
             root.join(format!("entities/{stem}.rs"))
         }
         Placement::Folder => {
             match port.index("entities") {
-                Some(index) => s.edit(index, ensure_decl(&format!("pub mod {stem};"))),
+                Some(index) => s.edit(index, ensure_decl(&format!("pub mod {module};"))),
                 None => s.create(root.join("entities/mod.rs"), r.render(entity::ENTITIES_MOD)),
             };
             port_lines.push("mod entities;".to_owned());
             // The module, not a glob: two entities re-exported flat would collide on
             // `Entity`, `Model` and `Column`.
-            port_lines.push(format!("pub use entities::{stem};"));
+            port_lines.push(format!("pub use entities::{module};"));
             root.join(format!("entities/{stem}.rs"))
         }
     };
@@ -169,7 +174,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     match &placement {
         // The move folds the re-export into its own edit of `mod.rs`.
         Placement::Promote { moved, .. } => Promotion::new(&root, &target.feature.snake, moved)
-            .queue(&mut s, vec![format!("pub use entities::{stem};")])?,
+            .queue(&mut s, vec![format!("pub use entities::{module};")])?,
         Placement::Lone | Placement::Folder => match &retirement {
             Some(retirement) => retirement.queue(&mut s, &root, mod_rs, port_lines),
             None => {
@@ -351,7 +356,7 @@ fn print_next_steps(
         ),
         Placement::Folder | Placement::Promote { .. } => (
             format!("crates/features/src/{feature}/entities/{stem}.rs"),
-            format!("crate::{feature}::{stem}::Entity"),
+            format!("crate::{feature}::{}::Entity", path_segment(stem)),
         ),
     };
 

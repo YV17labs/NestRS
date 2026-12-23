@@ -222,7 +222,7 @@ mod db
 fmt:
     cargo fmt --all
 
-# Clippy (strict, every feature) + format check + the naming lint.
+# Clippy (strict, every feature) + format check + nestrs lint.
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
     cargo fmt --all --check

@@ -359,10 +359,20 @@ nestrs g entity posts/comment     # → Comment
 ```
 
 The port's `mod.rs` decides where the file goes: `posts/entity.rs` where it declares no
-entity, a file in `posts/entities/` under `mod entities;`. A second entity moves
-`entity.rs` to `entities/post.rs` and rewrites its `super::` paths, those in SeaORM's
-strings included. `crate::posts::Entity` still names it where `mod.rs` re-exported it. A
-reference the run cannot rewrite with certainty refuses it, naming the file and line.
+entity, a file in `posts/entities/` under `mod entities;`.
+
+A second entity moves `entity.rs` to `entities/post.rs`, its `super::` paths written from
+the crate's root, those in SeaORM's strings included:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-use super::error::PostError;
++use crate::posts::error::PostError;
+```
+
+`crate::posts::Entity` still names it where `mod.rs` re-exported it. The run refuses what
+it cannot move with certainty, naming the file, the line and what to do: an import of the
+`entity` module itself, a file found from where `entity.rs` stands (`mod tests;`,
+`include_str!("post.md")`), or a table no module can be named for (`mod`, `blog-post`).
 
 The entity names no service and carries no `graphql`. `nestrs g graphql <feature>`
 writes both on one entity, the one the feature's service implements `CrudService`
@@ -453,7 +463,7 @@ refuses the run, naming the file, and `subject` is a word
 ## Checking a project
 
 These commands look rather than write: `doctor` checks the machine, `lint` the
-names, and `info` reports the project.
+names and the paths, and `info` reports the project.
 
 ### Checking the machine
 
@@ -499,10 +509,13 @@ error: 2 names break the naming law in 2 of the 44 files checked
 It exits non-zero on a refusal, on a source that does not parse, named by line and
 column, and on a root `Cargo.toml` that does not. The scaffold's `lint` recipe runs it.
 
-It reads one file at a time, so a move may land on a name the other file has already,
-which the next run says. It passes over tests, a `tests/` folder and `#[cfg(test)]`, and
-over `src/bin/`, whose layout is Cargo's. The first word is asked for only in a workspace
-whose root manifest names `crates/*` and `apps/*`, as `nestrs new` writes it.
+It judges one file at a time, so a move may land on a name the other file has already,
+which the next run says. The first word is asked for only in a workspace whose root
+manifest names `crates/*` and `apps/*`, as `nestrs new` writes it.
+
+It passes over `src/bin/`, whose layout is Cargo's, and over tests: a `tests/` folder,
+a `tests.rs`, a `testing.rs`, what `#[cfg(test)]` or `#[cfg(all(test, …))]` gates, and a
+file only such a `mod` leads to.
 
 A guard, an interceptor or an exception filter whose own word ends in an edge's is read as
 that edge's: `PrintQueueGuard` in `posts/guard.rs` is refused. Put it in the role's plural
@@ -539,6 +552,38 @@ A file no role names is refused in one shape, a stem reaching nothing it declare
 
 What counts as reaching it is on
 [Pairing a file and its type](/architecture/#pairing-a-file-and-its-type).
+
+### Checking the paths
+
+`nestrs lint` refuses a path climbing two levels or more, and prints
+[the path to write](/architecture/#writing-a-path):
+
+```console
+$ nestrs lint
+nestrs lint
+
+  crates/features/src/posts/entities/post.rs:11
+    `super::super::service::PostsService` climbs 2 levels
+    write `crate::posts::service::PostsService` — a path climbs one level at most
+
+error: 1 path climbs more than one level
+```
+
+It counts from the module the path stands in, wherever that is: a `use`, a type, a macro's
+argument, an attribute's, or a string there (`belongs_to = "super::super::author::Entity"`).
+It reads `entity.rs` and `lib.rs`, whose names the law leaves alone, and passes over the
+same tests.
+
+A path in a `{…}` group counts from what opens the group. Give it a `use` of its own:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-use super::{comment, super::service::PostsService};
++use super::comment;
++use crate::posts::PostsService;
+```
+
+The refusal prints `crate::posts::service::PostsService`, which compiles inside the
+feature whatever `mod.rs` exports.
 
 ### Reporting on the project
 
@@ -648,7 +693,7 @@ reads no release and prints the CLI's own pages.
 
 - [Move an existing crate](/cli/existing-crate/): bring a crate you have under
   `crates/features/`.
-- [Architecture and naming](/architecture/): the layout `nestrs new` writes and the
-  law `nestrs lint` holds.
+- [Architecture and naming](/architecture/): the layout `nestrs new` writes, and the
+  names and paths `nestrs lint` holds.
 - [Tutorial: scaffold](/tutorial/scaffold/): the generators at work on `posts`.
 - [Migrations](/database/migrations/): what `nestrs g migration` writes, applied.

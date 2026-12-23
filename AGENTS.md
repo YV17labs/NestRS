@@ -39,11 +39,13 @@ We chose Rust for what it gives, and these values order every trade-off:
 3. **Performance** — raw speed, close to the machine, measured against NestJS on
    Node (`bench/`): work moves to compile time (macros) rather than per request,
    and the hot path pays for nothing it does not use.
-4. **Elegance** — what a human understands at a glance. Standard names
-   (`naming.md`, `architecture.md`); one responsibility per module, service and
-   file, so each thing has exactly one place to be found; one way to do a thing.
-   Standards over invention: an existing specification, even a recent one,
-   beats a homemade scheme.
+4. **Elegance** — what a human understands at a glance. What a developer reads,
+   ours or what we write for them, is simple to look at; what hurts to read is a
+   defect to fix, never a pattern to copy, whatever the reason it compiles that
+   way. Standard names (`naming.md`, `architecture.md`); one responsibility per
+   module, service and file, so each thing has exactly one place to be found; one
+   way to do a thing. Standards over invention: an existing specification, even a
+   recent one, beats a homemade scheme.
 5. **Our own speed and convenience** — last, never at the expense of the above.
 
 We stay lean, a startup outpacing heavy incumbents: we support the most-used

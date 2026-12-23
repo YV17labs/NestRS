@@ -1,7 +1,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// One name that does not lead to its file, or one file that leads to no name.
+/// One name that does not lead to its file, one file that leads to no name, or one
+/// path that climbs too far.
 ///
 /// Carries the halves rather than a rendered sentence, so a caller never
 /// parses English.
@@ -13,7 +14,7 @@ pub struct Finding {
     pub breach: Breach,
 }
 
-/// What a file breaks of the naming law.
+/// What a file breaks: the naming law, or the one level a path climbs at most.
 #[derive(Debug)]
 pub enum Breach {
     /// A vocabulary file whose stem reaches nothing it declares.
@@ -40,6 +41,21 @@ pub enum Breach {
         home: Home,
         /// Another such pair, where the type may as well be meant for it.
         second: Option<Box<Second>>,
+    },
+    /// A path climbing two levels or more.
+    Climb {
+        /// The line it opens on, counted from one.
+        line: usize,
+        /// How many levels it climbs, those opening the group it stands in included.
+        levels: usize,
+        /// The path whole, its `self::` included: what opens the group it stands in before
+        /// it, a group it ends on shown as `{…}`.
+        written: String,
+        /// The same path from the crate's root.
+        rooted: String,
+        /// Whether it stands in a `self::{…}` or `super::{…}` group, where no `crate::` path
+        /// does.
+        grouped: bool,
     },
 }
 
@@ -69,7 +85,8 @@ impl Home {
 pub enum Holder {
     /// Another type: the one declaring it, or the one an earlier remedy gives it.
     Type,
-    /// An import, by the path it stands for.
+    /// An import, by the path to write in full at each of its uses: as the file spells it,
+    /// from the crate's root where it climbs two levels or more.
     Import(String),
 }
 
@@ -180,7 +197,11 @@ impl Finding {
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}\n    ", self.path.display())?;
+        write!(f, "{}", self.path.display())?;
+        if let Breach::Climb { line, .. } = &self.breach {
+            write!(f, ":{line}")?;
+        }
+        f.write_str("\n    ")?;
         match &self.breach {
             Breach::Slot { declared } => write!(
                 f,
@@ -210,6 +231,24 @@ impl fmt::Display for Finding {
                     Some(clause) => write!(f, " — {clause}"),
                     None => Ok(()),
                 }
+            }
+            Breach::Climb {
+                levels,
+                written,
+                rooted,
+                grouped,
+                ..
+            } => {
+                let apart = if *grouped {
+                    " in a `use` of its own"
+                } else {
+                    ""
+                };
+                write!(
+                    f,
+                    "`{written}` climbs {levels} levels\n    \
+                     write `{rooted}`{apart} — a path climbs one level at most",
+                )
             }
         }
     }

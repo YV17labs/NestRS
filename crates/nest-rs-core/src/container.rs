@@ -3066,8 +3066,8 @@ mod tests {
     mod stall {
         use std::any::TypeId;
 
-        use super::super::__private::{StalledProvider, record_stall};
-        use super::super::{Container, ContainerBuilder};
+        use crate::container::__private::{StalledProvider, record_stall};
+        use crate::container::{Container, ContainerBuilder};
 
         struct Module;
         struct Absent;

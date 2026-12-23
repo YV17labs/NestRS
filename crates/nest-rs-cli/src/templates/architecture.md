@@ -116,6 +116,10 @@ everything else is `pub(crate)` or private, and a `mod.rs` re-exporting
 everything cancels the encapsulation. **No `*_module.rs`, ever**: one
 `#[module]` per file, one `module.rs` per folder, two modules in two folders.
 
+**A path climbs one level at most**: `super::` names a sibling of the same folder,
+and anything further is written from the crate's root, `crate::<module>::`, by the
+module's re-export where it has one (`crate::posts::PostsService`).
+
 ## Configuration — one seam per config, decided by ownership
 
 | Whose config | Seam | In-code path |
@@ -264,9 +268,10 @@ edge or first word is another's; a file repeating its plural folder's word; a
 role file declaring no type of its role; and a vocabulary file whose stem
 reaches nothing it declares, where a word shared through the folder or its
 singular, an inflection (`scope.rs` holds `Scoped`), a function's namespace
-(`consume::attempt`) and `inventory.rs` pass. It reads no test and nothing under
-`src/bin/`. A queue marker, a sibling's word and a vocabulary file's exact
-pairing are review's.
+(`consume::attempt`) and `inventory.rs` pass. It also refuses a path climbing two
+levels or more, in every source, an entity's and a crate's root included, and in an
+attribute's string. It reads no test and nothing under `src/bin/`. A queue marker, a
+sibling's word and a vocabulary file's exact pairing are review's.
 
 ## Precedence — when a type carries a primitive role *and* logic
 

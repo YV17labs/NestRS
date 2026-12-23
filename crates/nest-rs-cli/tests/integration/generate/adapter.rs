@@ -674,7 +674,7 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
             "#[cfg(test)]\nmod queue {}\n",
             &[
                 "posts/mod.rs",
-                "`queue` is declared here under `#[cfg(test)]`",
+                "`queue` is declared here for a test build alone",
             ][..],
         ),
         (

@@ -2574,7 +2574,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nest-rs"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-authn",
  "nest-rs-authz",
@@ -2609,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authn"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2639,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authn-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2649,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authz"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-graphql",
  "inventory",
@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-authz-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2687,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-cli"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-codegen"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-config"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-config-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2759,7 +2759,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-core"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-core-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2801,7 +2801,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-database"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "futures-util",
  "nest-rs-core",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-events"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2827,7 +2827,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-events-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2837,7 +2837,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-graphql"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-graphql",
  "async-graphql-value",
@@ -2865,7 +2865,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-graphql-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-guards"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2891,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-health"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2909,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-health-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2919,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-http"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -2964,7 +2964,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-http-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-macro-hygiene"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-mcp"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-trait",
  "figment",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-mcp-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-oauth-client"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-oauth-resource"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "jsonwebtoken",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-oauth-server"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-openapi"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "figment",
  "futures-util",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-opentelemetry"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "figment",
  "libc",
@@ -3154,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-pipes"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-core",
  "serde_json",
@@ -3165,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-queue"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3189,7 +3189,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-queue-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-redis"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-reqwest"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-trait",
  "http",
@@ -3243,7 +3243,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-schedule"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-schedule-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "croner",
  "jiff-tzdb",
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-seaorm"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -3322,7 +3322,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-seaorm-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "heck 0.5.0",
  "nest-rs-codegen",
@@ -3333,7 +3333,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-server-timing"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "figment",
  "nest-rs-config",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-social"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "nest-rs-authn",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-static-files"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "bytes",
  "headers",
@@ -3392,7 +3392,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-storage"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-testing"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-throttler"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -3497,7 +3497,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-ws"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3521,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "nest-rs-ws-macros"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs-codegen",
  "proc-macro2",
@@ -3531,21 +3531,21 @@ dependencies = [
 
 [[package]]
 name = "nestrs-hooks-probe"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs",
 ]
 
 [[package]]
 name = "nestrs-social-probe"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs",
 ]
 
 [[package]]
 name = "nestrs-unit-probe"
-version = "7.0.7"
+version = "7.0.8"
 dependencies = [
  "nest-rs",
 ]

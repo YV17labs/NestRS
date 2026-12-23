@@ -80,3 +80,27 @@ where
 {
     type __Column = E::Column;
 }
+
+/// What a line names: an entity by its table, or a capability by its ident.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Named {
+    pub entity: Option<&'static str>,
+    pub capability: Option<&'static str>,
+}
+
+impl Named {
+    pub(crate) fn of<G: Grantable>() -> Self {
+        let name = Some(G::__line_name());
+        if G::__ROWS {
+            Self {
+                entity: name,
+                capability: None,
+            }
+        } else {
+            Self {
+                entity: None,
+                capability: name,
+            }
+        }
+    }
+}

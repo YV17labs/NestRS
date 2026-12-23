@@ -9,6 +9,7 @@ use nest_rs_core::{Edge, Failure, Posture, ServedAddress, UnitContext};
 use nest_rs_guards::__private::UNAUTHENTICATED;
 use nest_rs_guards::Denial;
 
+use crate::grantable::Named;
 use crate::{Ability, Action, ActionMarker, Grantable};
 
 /// What a refused caller is told when its principal holds no grant on the
@@ -57,8 +58,8 @@ pub(crate) struct Refusal<'a> {
     pub site: Option<(&'static str, &'static str)>,
     /// The action `#[authorize]` declared, where a posture declared one.
     pub action: Option<Action>,
-    /// The subject class reached for.
-    pub subject: Option<&'static str>,
+    /// The entity or the capability reached for.
+    pub named: Named,
     /// The wire keys a field grant stripped, joined — `tracing` records
     /// scalars, so the list is flattened here and kept structured on the wire.
     pub fields: Option<&'a str>,
@@ -76,7 +77,7 @@ impl<'a> Refusal<'a> {
             served: ServedAddress::default(),
             site: None,
             action: None,
-            subject: None,
+            named: Named::default(),
             fields: None,
             reason: None,
             remedy: None,
@@ -97,7 +98,7 @@ impl<'a> Refusal<'a> {
     pub(crate) fn declaring<A: ActionMarker, G: Grantable>(self) -> Self {
         Self {
             action: Some(A::ACTION),
-            subject: Some(G::__line_name()),
+            named: Named::of::<G>(),
             ..self
         }
     }
@@ -112,7 +113,7 @@ pub(crate) fn warn_denied(refusal: Refusal<'_>) {
         served,
         site,
         action,
-        subject,
+        named: Named { entity, capability },
         fields,
         reason,
         remedy,
@@ -131,7 +132,8 @@ pub(crate) fn warn_denied(refusal: Refusal<'_>) {
         prompt = served.prompt,
         resource = served.resource,
         action = action.map(Action::as_str),
-        subject,
+        entity,
+        capability,
         fields,
         reason,
         remedy,
@@ -148,7 +150,7 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
         served,
         site,
         action,
-        subject,
+        named: Named { entity, capability },
         remedy,
         ..
     } = refusal;
@@ -166,7 +168,8 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
         prompt = served.prompt,
         resource = served.resource,
         action = action.map(Action::as_str),
-        subject,
+        entity,
+        capability,
         reason = reason::NO_AMBIENT_ABILITY,
         remedy,
         "authorization denied",
@@ -435,7 +438,8 @@ mod tests {
             line.field("reason").as_deref(),
             Some(reason::NO_CLASS_GRANT)
         );
-        assert_eq!(line.field("subject").as_deref(), Some("posts"));
+        assert_eq!(line.field("entity").as_deref(), Some("posts"));
+        assert_eq!(line.field("capability"), None);
     }
 
     /// A grant the token would unlock beside a denial no `when` narrows: the

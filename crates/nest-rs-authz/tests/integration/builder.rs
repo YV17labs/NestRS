@@ -4,6 +4,7 @@
 //! omitted (the `Drop` impl is the commit point).
 
 use std::any::TypeId;
+use std::sync::Arc;
 
 use nest_rs_authz::{AbilityBuilder, Action, FieldSet};
 use nest_rs_guards::Scope;
@@ -279,7 +280,7 @@ fn a_rule_whose_condition_closes_what_holds_it_fails_ability_construction() {
         event.field("reason").as_deref(),
         Some("unbalanced_parenthesis")
     );
-    assert_eq!(event.field("subject").as_deref(), Some("wards"));
+    assert_eq!(event.field("entity").as_deref(), Some("wards"));
     assert_eq!(event.field("action").as_deref(), Some("read"));
 }
 
@@ -367,6 +368,29 @@ fn four_grants_on_a_capability_pass_a_site_gated_on_manage() {
     }
     let four = b.build().expect("valid test ability");
     assert!(four.can_class(Action::Manage, TypeId::of::<Exporting>()));
+}
+
+#[test]
+fn a_withheld_rule_names_the_entity_or_the_capability_it_would_have_granted() {
+    const WIDER: Scope = Scope::new("reports:export");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut b = AbilityBuilder::new().with_granted_scopes(Some(Arc::from([])));
+    b.can(Action::Read, widget::Entity).requires_scope(WIDER);
+    b.can(Action::Manage, Exporting).requires_scope(WIDER);
+    b.build().expect("valid test ability");
+
+    let named: Vec<_> = logs
+        .find("nest_rs::authz", "rule withheld")
+        .iter()
+        .map(|line| (line.field("entity"), line.field("capability")))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (Some("widgets".to_owned()), None),
+            (None, Some("Exporting".to_owned())),
+        ],
+    );
 }
 
 #[test]

@@ -197,10 +197,10 @@ async fn non_admin_is_forbidden_by_the_resolver_gate() {
     assert_eq!(event.field("kind").as_deref(), Some("query"));
     assert_eq!(event.field("field").as_deref(), Some("widgetName"));
     assert_eq!(
-        event.field("subject").as_deref(),
+        event.field("entity").as_deref(),
         Some("widgets"),
-        "the denial names the subject it refused, or an incident cannot tell \
-         which entity was reached for: {event:?}",
+        "the denial names the entity it refused, or an incident cannot tell \
+         which one was reached for: {event:?}",
     );
     assert_eq!(
         event.field("reason").as_deref(),

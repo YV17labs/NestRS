@@ -17,6 +17,7 @@ use crate::ability::{Ability, FieldSet, Rule, When};
 use crate::action::Action;
 use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
+use crate::grantable::Named;
 use crate::predicate::{Predicate, PredicateBuilder};
 use crate::{Grantable, Narrowable};
 
@@ -352,7 +353,7 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
             tracing::error!(
                 target: crate::TARGET,
                 action = self.action.as_str(),
-                subject = G::__line_name(),
+                entity = G::__line_name(),
                 reason = why.as_str(),
                 "invalid ability rule — its condition's text would not stay where the scope puts it",
             );
@@ -367,7 +368,8 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
                 tracing::debug!(
                     target: crate::TARGET,
                     action = self.action.as_str(),
-                    subject = G::__line_name(),
+                    entity = Named::of::<G>().entity,
+                    capability = Named::of::<G>().capability,
                     scopes = missing.join(" "),
                     reason = "missing_scope",
                     "rule withheld",

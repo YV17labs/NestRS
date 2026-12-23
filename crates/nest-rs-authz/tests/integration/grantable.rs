@@ -374,11 +374,12 @@ async fn a_principal_without_the_grant_is_forbidden_on_every_edge_with_no_scope_
     assert!(!denied.is_empty());
     for line in &denied {
         assert_eq!(
-            line.field("subject").as_deref(),
+            line.field("capability").as_deref(),
             Some("Exporting"),
             "a capability reads by its ident: {:?}",
             line.fields,
         );
+        assert_eq!(line.field("entity"), None);
         assert_eq!(line.field("action").as_deref(), Some("manage"));
     }
 }

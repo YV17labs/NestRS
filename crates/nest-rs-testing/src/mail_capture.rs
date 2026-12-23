@@ -202,15 +202,16 @@ impl MailCapture {
     fn pushed_mails(&self) -> Vec<MailMessage> {
         use serde::Deserialize as _;
 
-        self.kept()
-            .pushed
-            .iter()
-            .map(|payload| {
-                // The decode error may quote the payload, so it is not said.
-                MailMessage::deserialize(payload)
-                    .unwrap_or_else(|_| panic!("a job pushed on the mail queue is no mail"))
-            })
-            .collect()
+        let kept = self.kept();
+        let mut mails = Vec::with_capacity(kept.pushed.len());
+        for payload in &kept.pushed {
+            // The decode error may quote the payload, so it is not said.
+            let Ok(mail) = MailMessage::deserialize(payload) else {
+                panic!("a job pushed on the mail queue is no mail")
+            };
+            mails.push(mail);
+        }
+        mails
     }
 
     fn record_pushes(&self, jobs: &nest_rs_queue::Jobs) -> Result<()> {
@@ -318,11 +319,10 @@ fn none<M: Mail>(
 
 #[track_caller]
 fn parsed(to: impl TryInto<Mailbox, Error: Into<MailError>>) -> Mailbox {
-    to.try_into()
-        .map_err(Into::into)
-        .unwrap_or_else(|error: MailError| {
-            panic!("the recipient an assertion names is refused: {error}")
-        })
+    match to.try_into().map_err(Into::<MailError>::into) {
+        Ok(mailbox) => mailbox,
+        Err(refused) => panic!("the recipient an assertion names is refused: {refused}"),
+    }
 }
 
 /// How many of each type `mails` holds, by name.

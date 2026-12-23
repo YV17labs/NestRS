@@ -81,11 +81,9 @@ impl TestResponse {
     pub fn assert_header(&self, name: impl AsRef<str>, value: impl AsRef<[u8]>) {
         let name = header_name(name.as_ref());
         let expected = expected_value(&name, value);
-        let actual = self
-            .0
-            .headers()
-            .get(&name)
-            .unwrap_or_else(|| panic!("the response has no `{name}` header"));
+        let Some(actual) = self.0.headers().get(&name) else {
+            panic!("the response has no `{name}` header")
+        };
         assert_eq!(actual, expected, "the `{name}` header");
     }
 
@@ -98,10 +96,10 @@ impl TestResponse {
         values: impl IntoIterator<Item = impl AsRef<[u8]>>,
     ) {
         let name = header_name(name.as_ref());
-        let mut expected: Vec<HeaderValue> = values
-            .into_iter()
-            .map(|value| expected_value(&name, value))
-            .collect();
+        let mut expected = Vec::new();
+        for value in values {
+            expected.push(expected_value(&name, value));
+        }
         let mut actual: Vec<HeaderValue> =
             self.0.headers().get_all(&name).iter().cloned().collect();
         expected.sort();
@@ -178,10 +176,12 @@ impl TestResponse {
 }
 
 /// `value` as the value the header `name` is expected to hold.
+#[track_caller]
 fn expected_value(name: &HeaderName, value: impl AsRef<[u8]>) -> HeaderValue {
-    HeaderValue::from_bytes(value.as_ref()).unwrap_or_else(|_| {
+    let Ok(value) = HeaderValue::from_bytes(value.as_ref()) else {
         panic!("the value expected of the `{name}` header is not a header value")
-    })
+    };
+    value
 }
 
 /// A response body read as JSON, walked from [`value`](Self::value).
@@ -264,9 +264,10 @@ impl<'a> TestJsonValue<'a> {
     /// The value, an integer that fits an `i64`.
     #[track_caller]
     pub fn i64(&self) -> i64 {
-        self.value
-            .as_i64()
-            .unwrap_or_else(|| self.mismatch("an i64"))
+        match self.value.as_i64() {
+            Some(read) => read,
+            None => self.mismatch("an i64"),
+        }
     }
 
     /// Asserts the value is the string `text`.
@@ -278,13 +279,14 @@ impl<'a> TestJsonValue<'a> {
     /// The value, deserialized into `T`.
     #[track_caller]
     pub fn deserialize<T: DeserializeOwned>(&self) -> T {
-        T::deserialize(self.value).unwrap_or_else(|error| {
-            panic!(
+        match T::deserialize(self.value) {
+            Ok(read) => read,
+            Err(error) => panic!(
                 "`{}` does not deserialize into {}: {error}",
                 self.path(),
                 std::any::type_name::<T>(),
-            )
-        })
+            ),
+        }
     }
 
     /// `value`, a value of this one's document.
@@ -332,8 +334,10 @@ impl<'a> TestJsonObject<'a> {
     #[track_caller]
     pub fn get(&self, name: impl AsRef<str>) -> TestJsonValue<'a> {
         let name = name.as_ref();
-        self.get_opt(name)
-            .unwrap_or_else(|| panic!("`{}` has no key `{name}`", self.at.path()))
+        let Some(value) = self.get_opt(name) else {
+            panic!("`{}` has no key `{name}`", self.at.path())
+        };
+        value
     }
 
     /// The value under `name`, when the object has one.
@@ -383,13 +387,14 @@ impl<'a> TestJsonArray<'a> {
     /// When the array is shorter, naming its path and its length.
     #[track_caller]
     pub fn get(&self, index: usize) -> TestJsonValue<'a> {
-        self.get_opt(index).unwrap_or_else(|| {
+        let Some(value) = self.get_opt(index) else {
             panic!(
                 "`{}` has no index {index}: its length is {}",
                 self.at.path(),
                 self.items.len(),
             )
-        })
+        };
+        value
     }
 
     /// The item at `index`, when the array has one.

@@ -9,6 +9,7 @@
 )]
 
 mod access_contract;
+mod assertions;
 mod bearer;
 mod chain_answers;
 mod client;

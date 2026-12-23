@@ -171,6 +171,19 @@ impl Port {
         self.named(name, &[], &[]) == Some(written)
     }
 
+    /// Forget the `use` naming `name` from the module `capability`, as the run retiring it
+    /// drops that line: what `name` names from anywhere else is then the port's.
+    pub(super) fn retire_capability(&mut self, name: &str) {
+        let names_it = |item: &Item| {
+            leaves(std::slice::from_ref(item))
+                .iter()
+                .any(|leaf| leaf.path == ["capability"] && leaf.binds.as_deref() == Some(name))
+        };
+        if let Some(index) = self.modules.first_mut() {
+            index.items.retain(|item| !names_it(item));
+        }
+    }
+
     /// The file holding what `name` names in the port's module `index`: the one
     /// declaring it, or the index's own for a `use` leading to no declaration of the
     /// port. `None` when it names nothing there, as a `use` of a module whose file is
@@ -1345,6 +1358,12 @@ mod tests {
             ),
             (
                 &[("mod.rs", "pub use crate::orders::PostsQueue;\n")][..],
+                &[][..],
+                "PostsQueue",
+                Some("mod.rs"),
+            ),
+            (
+                &[("mod.rs", "use crate::orders::PostsQueue;\n")][..],
                 &[][..],
                 "PostsQueue",
                 Some("mod.rs"),

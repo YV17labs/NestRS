@@ -683,6 +683,136 @@ fn generate_entity_refuses_a_type_its_port_names_from_another_file() {
     }
 }
 
+/// What SeaORM and `#[expose]` declare beside the wire type comes in by the same glob, so
+/// each is refused where the port already names it, until the `use` is dropped.
+#[test]
+fn generate_entity_refuses_every_type_it_brings_that_its_port_already_names() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    for held in [
+        "Post",
+        "CreatePost",
+        "UpdatePost",
+        "Entity",
+        "Model",
+        "ModelEx",
+        "ActiveModel",
+        "ActiveModelEx",
+        "Column",
+        "PrimaryKey",
+        "Relation",
+    ] {
+        declare(&feature, &format!("pub use crate::orders::{held};\n"));
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        for said in [
+            format!("already names `{held}`"),
+            "posts/mod.rs".to_owned(),
+            "drop the `use`".to_owned(),
+        ] {
+            assert!(refused.contains(&said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        fs::write(&index, &written).unwrap();
+    }
+
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+}
+
+/// Retiring a capability gates its operations on `crate::posts::Entity`, which an `Entity`
+/// the port takes from another feature would make that feature's table.
+#[test]
+fn generate_entity_gates_no_operation_on_another_port_s_entity() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    declare(&feature, "pub use crate::orders::Entity;\n");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("already names `Entity`") && refused.contains("posts/mod.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+}
+
+/// The capability's own `use` hides a type of its name a glob brings, which would stand
+/// beside the entity's once the capability is retired.
+#[test]
+fn generate_entity_refuses_a_type_its_retired_capability_hid() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let author = feature.join("author.rs");
+    fs::write(&author, "pub struct Post;\n").unwrap();
+    declare(&feature, "mod author;\npub use author::*;\n");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("already names `Post`") && refused.contains("posts/author.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    fs::write(&author, "pub struct Author;\n").unwrap();
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+}
+
+/// An `entity` module the run cannot write is refused by its form, never for the `Model`
+/// it holds, which no rename frees.
+#[test]
+fn generate_entity_refuses_an_entity_module_it_cannot_write_by_its_form() {
+    let model = "pub struct Model;\n";
+    for (files, lines, said) in [
+        (
+            &[][..],
+            "mod entity {\n    pub struct Model;\n}\npub use entity::*;\n",
+            "`entity` is declared here inline",
+        ),
+        (
+            &[("row.rs", model)][..],
+            "#[path = \"row.rs\"]\nmod entity;\npub use entity::*;\n",
+            "`entity` is declared here under a `#[path]`",
+        ),
+        (
+            &[("entity/mod.rs", model)][..],
+            "mod entity;\npub use entity::*;\n",
+            "module `entity` already exists at",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        let feature = dir.path().join("crates/features/src/posts");
+        for (file, source) in files {
+            let file = feature.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, source).unwrap();
+        }
+        declare(&feature, lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(refused.contains(said), "`{said}`: {refused}");
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
 #[test]
 fn generate_entity_requires_an_existing_feature() {
     let dir = tempfile::tempdir().unwrap();

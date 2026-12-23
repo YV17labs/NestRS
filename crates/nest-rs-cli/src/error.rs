@@ -250,7 +250,8 @@ pub enum CliError {
     /// A type a run writes at a port under a name the port holds already.
     #[error(
         "`{feature}` already names `{name}`, in {}: this run writes a type of that name \
-         at the port — rename yours, and its file where that is named for it, then re-run",
+         at the port — rename yours, and its file where that is named for it, or drop the \
+         `use` that brings it, then re-run",
         path.display()
     )]
     PortTypeExists {

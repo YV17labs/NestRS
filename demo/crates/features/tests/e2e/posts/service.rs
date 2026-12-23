@@ -7,22 +7,25 @@ use features::notifications::{
     Entity as Notifications, NotificationsQueue, NotificationsQueueModule,
 };
 use features::posts::{
-    ActiveModel as PostActive, Entity as Posts, PostPublishedMail, PostStatus, PostsModule,
-    PostsService,
+    ActiveModel as PostActive, Entity as Posts, Model, Post, PostError, PostPublishedMail,
+    PostStatus, PostsModule, PostsService,
 };
 use features::testing::{RedisDatabase, connection, seed_org, seed_user};
 use features::users::{ActiveModel as UserActive, UserRole};
 use features::{Claims, Role, Subject};
 use nest_rs::authz::{Ability, AbilityBuilder, AbilityFactory, with_ability};
-use nest_rs::core::module;
+use nest_rs::core::{async_trait, module};
 use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
-use nest_rs::mail::MailQueueModule;
-use nest_rs::queue::{OutboxRelay, Queue, QueueWorker};
+use nest_rs::mail::{MailQueue, MailQueueModule};
+use nest_rs::queue::{
+    Capabilities, Envelope, JobProducer, Jobs, OutboxRelay, PushOptions, Queue, QueueBackend,
+    QueueError, QueueName, QueueWorker,
+};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::{HeadlessApp, LogCapture, wait_until};
+use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, wait_until};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Set,
     Statement,
@@ -47,6 +50,31 @@ struct PublishingHarness;
     ],
 )]
 struct NotifyingWorkerHarness;
+
+static REFUSING: QueueBackend = QueueBackend::new("refusing", Capabilities::NONE);
+
+struct RefusingProducer {
+    refused: &'static str,
+}
+
+#[async_trait]
+impl JobProducer for RefusingProducer {
+    fn backend(&self) -> &'static QueueBackend {
+        &REFUSING
+    }
+
+    async fn enqueue(
+        &self,
+        queue: &QueueName,
+        _envelopes: Vec<Envelope>,
+        _options: &PushOptions,
+    ) -> Result<(), QueueError> {
+        if queue.as_str() == self.refused {
+            return Err(QueueError::backend(std::io::Error::other(self.refused)));
+        }
+        Ok(())
+    }
+}
 
 async fn author(conn: &DatabaseConnection, email: &str) -> (Uuid, Uuid) {
     let org_id = seed_org(conn, "Acme").await;
@@ -75,13 +103,16 @@ async fn draft(conn: &DatabaseConnection, org_id: Uuid, author_id: Uuid, title: 
     id
 }
 
-async fn status(conn: &DatabaseConnection, id: Uuid) -> PostStatus {
+async fn stored(conn: &DatabaseConnection, id: Uuid) -> Model {
     Posts::find_by_id(id)
         .one(conn)
         .await
         .expect("read the post")
         .expect("the post exists")
-        .status
+}
+
+async fn status(conn: &DatabaseConnection, id: Uuid) -> PostStatus {
+    stored(conn, id).await.status
 }
 
 fn publisher(org_id: Uuid, user: Uuid) -> Arc<Ability> {
@@ -105,11 +136,7 @@ async fn publish_in_an_attempt(
     actor: Arc<Ability>,
     attempt_succeeds: bool,
 ) -> Settlement {
-    let model = Posts::find_by_id(id)
-        .one(conn)
-        .await
-        .expect("read the draft")
-        .expect("the draft exists");
+    let model = stored(conn, id).await;
     let spec = UnitSpec::new(
         nest_rs::queue::unit::JOB,
         ExecutorScope::Job,
@@ -134,13 +161,36 @@ async fn publish_in_an_attempt(
     }
 }
 
-async fn publishing() -> (
+async fn publish_outside_a_transaction(
+    unit_of_work: &Arc<dyn UnitOfWork>,
+    svc: &PostsService,
+    model: Model,
+    actor: Arc<Ability>,
+) -> Result<Post, PostError> {
+    let spec = UnitSpec::new(
+        nest_rs::queue::unit::JOB,
+        ExecutorScope::Job,
+        TransactionPolicy::Pool,
+    );
+    run_unit(
+        Some(unit_of_work),
+        spec,
+        with_ability(actor, svc.publish(model)),
+        Result::is_ok,
+        |why| panic!("the pool honours the unit: {why}"),
+    )
+    .await
+}
+
+async fn publishing(
+    builder: TestAppBuilder,
+) -> (
     HeadlessApp,
     Arc<DatabaseConnection>,
     Arc<PostsService>,
     Arc<dyn UnitOfWork>,
 ) {
-    let app = HeadlessApp::builder()
+    let app = builder
         .module::<PublishingHarness>()
         .ephemeral_database::<migrations::Migrator>()
         .mail_capture()
@@ -295,7 +345,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
 
 #[tokio::test]
 async fn an_author_whose_address_no_mail_takes_is_published_and_only_the_org_is_notified() {
-    let (app, conn, svc, unit_of_work) = publishing().await;
+    let (app, conn, svc, unit_of_work) = publishing(HeadlessApp::builder()).await;
     let org_id = seed_org(&conn, "Acme").await;
 
     for email in ["ada..lovelace@acme.test", "ada@127.0.0.1"] {
@@ -341,7 +391,7 @@ async fn an_author_whose_address_no_mail_takes_is_published_and_only_the_org_is_
 
 #[tokio::test]
 async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
-    let (app, conn, svc, unit_of_work) = publishing().await;
+    let (app, conn, svc, unit_of_work) = publishing(HeadlessApp::builder()).await;
     let org_id = seed_org(&conn, "Acme").await;
     let elsewhere = seed_org(&conn, "Globex").await;
     let admin = seed_user(&conn, org_id, "Eve", "eve@acme.test", UserRole::Admin).await;
@@ -387,4 +437,27 @@ async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
         [NotificationsQueue::NAME; 2],
         "each publish pushes its notification and nothing else",
     );
+}
+
+#[tokio::test]
+async fn a_push_the_queue_refuses_fails_the_publish() {
+    for refused in [NotificationsQueue::NAME, MailQueue::NAME] {
+        let jobs = Jobs::new(Arc::new(RefusingProducer { refused }));
+        let (_app, conn, svc, unit_of_work) =
+            publishing(HeadlessApp::builder().provide(jobs)).await;
+        let (org_id, author_id) = author(&conn, "ada@acme.test").await;
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+
+        let published = publish_outside_a_transaction(
+            &unit_of_work,
+            &svc,
+            stored(&conn, post).await,
+            publisher(org_id, author_id),
+        )
+        .await;
+        let Err(PostError::Queue(QueueError::Backend(source))) = published else {
+            panic!("{refused}: {published:?}");
+        };
+        assert_eq!(source.to_string(), refused);
+    }
 }

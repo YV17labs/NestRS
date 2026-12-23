@@ -18,7 +18,7 @@ use crate::action::Action;
 use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
 use crate::grantable::Named;
-use crate::predicate::{Predicate, PredicateBuilder};
+use crate::predicate::{OLD, Predicate, PredicateBuilder};
 use crate::{Grantable, Narrowable};
 
 /// Accumulates rules into an [`Ability`]. Handed to
@@ -80,8 +80,8 @@ impl AbilityBuilder {
     }
 
     /// Begin a denial — a matching denial overrides a matching grant, and one
-    /// no [`when`](RuleSpec::when) narrows matches every row, so the class gate
-    /// refuses the action outright.
+    /// neither [`when`](RuleSpec::when) nor [`from`](RuleSpec::from) narrows
+    /// matches every row, so the class gate refuses the action outright.
     ///
     /// An entity's alone: a denial narrows the rows a grant reaches, and a
     /// capability has none — a grant not written is its denial.
@@ -157,9 +157,11 @@ pub struct RuleSpec<'a, G: Grantable, K = Can> {
     builder: &'a mut AbilityBuilder,
     action: Action,
     inverted: bool,
-    /// The predicate [`when`](Self::when) narrowed the rule's rows to, `None`
-    /// while the rule holds for every row.
-    rows: Option<Arc<dyn ErasedPredicate>>,
+    /// The predicates [`when`](Self::when) narrowed the rule's rows by, every one
+    /// to hold, empty while the rule holds for every row.
+    rows: Vec<Arc<dyn ErasedPredicate>>,
+    /// The predicates [`from`](Self::from) asks of the row an update starts from.
+    start: Vec<Arc<dyn ErasedPredicate>>,
     /// The columns [`fields`](RuleSpec::fields) narrowed a grant to; named
     /// apart from that method, or a call on a denial would read as reaching a
     /// private field.
@@ -168,11 +170,12 @@ pub struct RuleSpec<'a, G: Grantable, K = Can> {
     kind: PhantomData<fn() -> (G, K)>,
 }
 
-/// A [`when`](RuleSpec::when) predicate with its entity erased, so a rule on
-/// any [`Grantable`] carries one; lowered to SQL only when its rule materializes.
+/// A [`when`](RuleSpec::when) or [`from`](RuleSpec::from) predicate with its entity
+/// erased, so a rule on any [`Grantable`] carries one; lowered to SQL only when its rule
+/// materializes.
 trait ErasedPredicate: Any + Send + Sync {
-    /// Whether it is the `Deny` a rejected relation leaves.
-    fn is_deny(&self) -> bool;
+    /// Whether it holds the `Deny` a rejected relation leaves, at any depth.
+    fn malformed(&self) -> bool;
 
     /// Whether it holds for every row by its shape, so it narrows nothing.
     fn is_always(&self) -> bool;
@@ -188,8 +191,8 @@ where
     E: EntityTrait,
     E::Column: Send + Sync + 'static,
 {
-    fn is_deny(&self) -> bool {
-        matches!(self, Predicate::Deny)
+    fn malformed(&self) -> bool {
+        Predicate::malformed(self)
     }
 
     fn is_always(&self) -> bool {
@@ -211,7 +214,8 @@ impl<'a, G: Grantable, K> RuleSpec<'a, G, K> {
             builder,
             action,
             inverted,
-            rows: None,
+            rows: Vec::new(),
+            start: Vec::new(),
             columns: FieldSet::All,
             required_scopes: Vec::new(),
             kind: PhantomData,
@@ -290,19 +294,75 @@ impl<G: Grantable> RuleSpec<'_, G> {
 // with `Narrowable`'s sentence, where an unmet impl bound reads as no method.
 impl<G: Grantable, K> RuleSpec<'_, G, K> {
     /// `.when(|p| p.eq(users::Column::OrgId, actor.org_id))`: the rule holds
-    /// for the rows the predicate matches alone.
+    /// for the rows the predicate matches alone. Said more than once, for the rows
+    /// every predicate matches.
     pub fn when(mut self, build: impl FnOnce(PredicateBuilder<G>) -> Predicate<G>) -> Self
     where
         G: Narrowable,
     {
-        self.rows = Some(Arc::new(build(PredicateBuilder::new())));
+        self.rows.push(Arc::new(build(PredicateBuilder::new())));
+        self
+    }
+
+    /// What must also hold of the row an update starts from, and is not asked of the row
+    /// it writes, so the update may take its row out of it, where a [`when`](Self::when)
+    /// holds of both. A row another grant found, starting outside this `from`, is held to
+    /// that other grant alone.
+    ///
+    /// ```
+    /// # use nest_rs_authz::{AbilityBuilder, Action};
+    /// # mod post {
+    /// #     use sea_orm::entity::prelude::*;
+    /// #     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    /// #     #[sea_orm(table_name = "posts")]
+    /// #     pub struct Model {
+    /// #         #[sea_orm(primary_key)]
+    /// #         pub id: i32,
+    /// #         pub org_id: i32,
+    /// #         pub status: String,
+    /// #     }
+    /// #     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    /// #     pub enum Relation {}
+    /// #     impl ActiveModelBehavior for ActiveModel {}
+    /// # }
+    /// # let mut ab = AbilityBuilder::new();
+    /// ab.can(Action::Update, post::Entity)
+    ///     .when(|p| p.eq(post::Column::OrgId, 7))
+    ///     .from(|p| p.eq(post::Column::Status, "draft"));
+    /// let ability = ab.build()?;
+    ///
+    /// let draft = post::Model { id: 1, org_id: 7, status: "draft".into() };
+    /// assert!(ability.can::<post::Entity>(Action::Update, &draft));
+    /// let published = post::Model { status: "published".into(), ..draft };
+    /// assert!(!ability.can::<post::Entity>(Action::Update, &published));
+    /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
+    /// ```
+    ///
+    /// Keep in `when` what no update may change, the tenant first: a column only `from`
+    /// reads may be set to anything.
+    ///
+    /// A rule for [`Action::Update`] alone takes it: on any other, [`Action::Manage`]
+    /// included, it fails the build ([`MalformedRuleError`]).
+    ///
+    /// On a denial it bars an update starting on a row it matches, and no row written:
+    /// `cannot(Action::Update, …)` from `status = "archived"` freezes an archived row and
+    /// lets one be archived. Said more than once, every condition holds.
+    pub fn from(mut self, build: impl FnOnce(PredicateBuilder<G>) -> Predicate<G>) -> Self
+    where
+        G: Narrowable,
+    {
+        if G::default().table_name() == OLD {
+            self.malformed(Defect::FromOnOld);
+        }
+        self.start.push(Arc::new(build(PredicateBuilder::new())));
         self
     }
 }
 
 impl<G: Grantable> RuleSpec<'_, G> {
     /// Restrict the grant to these columns, named by their `Column`, whatever the
-    /// database or the wire calls them. Without this, every column is permitted.
+    /// database or the wire calls them. Without this, every column is permitted; said
+    /// more than once, the columns every call names.
     ///
     /// On a grant a reply reads, `Read` or `Manage`, a wire row built under it holds
     /// only these, and every other reads `null`: so a column it leaves out must be
@@ -317,7 +377,8 @@ impl<G: Grantable> RuleSpec<'_, G> {
     where
         G: Narrowable<__Column = C>,
     {
-        self.columns = FieldSet::Only(columns.into_iter().map(|c| c.as_str()).collect());
+        self.columns = FieldSet::Only(columns.into_iter().map(|c| c.as_str()).collect())
+            .narrowed(&self.columns);
         if matches!(self.action, Action::Read | Action::Manage)
             && let Some((column, field)) =
                 crate::judged::unanswerable(TypeId::of::<G>(), &self.columns)
@@ -342,14 +403,27 @@ impl<G: Grantable, K> RuleSpec<'_, G, K> {
 
 impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
     fn drop(&mut self) {
+        if !self.start.is_empty() && self.action != Action::Update {
+            self.malformed(Defect::FromOutsideUpdate);
+        }
         // A `Deny` predicate only comes from a rejected `related(...)`. Checked
         // before the scope gate, so a developer error surfaces whatever the token.
-        if self.rows.as_deref().is_some_and(|rows| rows.is_deny()) {
+        if self
+            .rows
+            .iter()
+            .chain(&self.start)
+            .any(|rows| rows.malformed())
+        {
             self.malformed(Defect::Relation);
         }
         // No parenthesis of its own holds the rule in the scope, beside its denials
         // and the tombstone's: a text leaving its place there reaches past them.
-        if let Some(why) = self.rows.as_deref().and_then(|rows| rows.uncontained()) {
+        if let Some(why) = self
+            .rows
+            .iter()
+            .chain(&self.start)
+            .find_map(|rows| rows.uncontained())
+        {
             tracing::error!(
                 target: crate::TARGET,
                 action = self.action.as_str(),
@@ -381,23 +455,31 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
             }
         }
 
-        // A `when` holding for every row is a rule no `when` narrows, so the
-        // class gate reads a denial of that shape as the outright one it is.
-        self.rows.take_if(|rows| rows.is_always());
-        let condition = match self.rows.as_deref() {
-            Some(rows) => rows.condition(),
-            None => Condition::all(),
-        };
+        // A condition holding for every row narrows nothing, so the class gate reads a
+        // denial of that shape as the outright one it is.
+        self.rows.retain(|rows| !rows.is_always());
+        self.start.retain(|start| !start.is_always());
+        let condition = self
+            .rows
+            .iter()
+            .chain(&self.start)
+            .fold(Condition::all(), |all, rows| all.add(rows.condition()));
+        let when = std::mem::take(&mut self.rows)
+            .into_iter()
+            .map(|rows| When::Predicate(rows as Arc<dyn Any + Send + Sync>))
+            .chain(
+                std::mem::take(&mut self.start)
+                    .into_iter()
+                    .map(|start| When::From(start as Arc<dyn Any + Send + Sync>)),
+            )
+            .reduce(|one, other| When::Both(Arc::new(one), Arc::new(other)));
         self.builder.ability.add_rule(
             self.action,
             TypeId::of::<G>(),
             Rule {
                 inverted: self.inverted,
                 condition,
-                when: self
-                    .rows
-                    .take()
-                    .map(|rows| When::Predicate(rows as Arc<dyn Any + Send + Sync>)),
+                when,
                 fields: std::mem::take(&mut self.columns),
             },
         );
@@ -406,6 +488,8 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
 
 #[cfg(test)]
 mod tests {
+    use sea_orm::{DatabaseBackend, QueryFilter, QueryTrait};
+
     use super::*;
 
     mod widget {
@@ -589,5 +673,45 @@ mod tests {
 
         assert!(ability.can_class(Action::Read, widgets()));
         assert!(ability.missing_scopes(Action::Read, widgets()).is_empty());
+    }
+
+    fn a_widget(id: i32, org_id: i32) -> widget::Model {
+        widget::Model { id, org_id }
+    }
+
+    /// The first `when`'s tenant is not dropped by the second.
+    #[test]
+    fn a_rule_saying_when_twice_holds_for_the_rows_both_admit() {
+        let mut ab = AbilityBuilder::new();
+        ab.can(Action::Read, widget::Entity)
+            .when(|p| p.eq(widget::Column::OrgId, 7))
+            .when(|p| p.eq(widget::Column::Id, 1));
+        let ability = ab.build().expect("a valid rule set");
+
+        assert!(ability.can::<widget::Entity>(Action::Read, &a_widget(1, 7)));
+        assert!(!ability.can::<widget::Entity>(Action::Read, &a_widget(1, 8)));
+        let sql = widget::Entity::find()
+            .filter(ability.condition_for::<widget::Entity>(Action::Read))
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(
+            sql.contains(r#""widgets"."org_id" = 7"#) && sql.contains(r#""widgets"."id" = 1"#),
+            "{sql}",
+        );
+    }
+
+    #[test]
+    fn a_grant_saying_fields_twice_permits_the_columns_both_name() {
+        let mut ab = AbilityBuilder::new();
+        ab.can(Action::Update, widget::Entity)
+            .fields([widget::Column::OrgId])
+            .fields([widget::Column::Id, widget::Column::OrgId]);
+        let ability = ab.build().expect("a valid rule set");
+
+        let permits =
+            |column| ability.condition_for_columns::<widget::Entity>(Action::Update, &[column]);
+        assert!(permits(widget::Column::OrgId).is_ok());
+        let refused = permits(widget::Column::Id).expect_err("the first list leaves it out");
+        assert_eq!(refused.columns, ["id"]);
     }
 }

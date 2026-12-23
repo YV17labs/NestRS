@@ -68,8 +68,8 @@ pub use predicate::{Predicate, PredicateBuilder};
 /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
 /// ```
 ///
-/// A rule on it takes no `when` and no `fields`, which narrow an entity's rows
-/// and columns, and no `cannot`: the class gate is a capability's one layer, so
+/// A rule on it takes no `when`, no `from` and no `fields`, which narrow an entity's
+/// rows and columns, and no `cannot`: the class gate is a capability's one layer, so
 /// a grant not written is the denial.
 ///
 /// # Expands to
@@ -92,6 +92,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::ability::{WrittenRow, written_row};
     pub use crate::contained::{Uncontained, contained_text, contained_value};
     pub use crate::context::{AmbientAbility, install_ability, visitors_read_unnamed};
     #[cfg(feature = "graphql")]

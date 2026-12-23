@@ -49,7 +49,7 @@ impl<E: sea_orm::EntityTrait> Grantable for E {
     }
 }
 
-/// An entity whose rows a rule narrows: what `cannot`, `when` and `fields` take,
+/// An entity whose rows a rule narrows: what `cannot`, `when`, `from` and `fields` take,
 /// and never a capability.
 ///
 /// ```compile_fail,E0277
@@ -62,7 +62,7 @@ impl<E: sea_orm::EntityTrait> Grantable for E {
 /// ab.cannot(Action::Manage, Exporting);
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity",
+    message = "`{Self}` has no rows to deny or narrow: `cannot`, `when`, `from` and `fields` take a SeaORM entity",
     label = "not a SeaORM entity",
     note = "a capability has no rows: a grant covers it whole, and a grant not written is its denial"
 )]

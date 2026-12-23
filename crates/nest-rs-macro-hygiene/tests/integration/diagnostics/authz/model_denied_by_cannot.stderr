@@ -1,4 +1,4 @@
-error[E0277]: `post::Model` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity
+error[E0277]: `post::Model` has no rows to deny or narrow: `cannot`, `when`, `from` and `fields` take a SeaORM entity
   --> tests/integration/diagnostics/authz/model_denied_by_cannot.rs:25:8
    |
 25 |     ab.cannot(Action::Delete, post::Model { id: Default::default() });

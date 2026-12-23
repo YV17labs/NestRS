@@ -1,4 +1,4 @@
-error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity
+error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when`, `from` and `fields` take a SeaORM entity
   --> tests/integration/diagnostics/authz/capability_denied_by_cannot.rs:11:8
    |
 11 |     ab.cannot(Action::Manage, Exporting);

@@ -13,7 +13,7 @@ use crate::grantable::Named;
 use crate::{Ability, Action, ActionMarker, Grantable};
 
 /// What a refused caller is told when its principal holds no grant on the
-/// class, or a denial no `when` narrows bars it.
+/// class, or a denial nothing narrows bars it.
 const FORBIDDEN: &str = "forbidden";
 
 /// What a refused caller is told when its token is too narrow: RFC 6750 §3.1's
@@ -31,7 +31,7 @@ pub(crate) mod reason {
     pub(crate) use nest_rs_guards::__private::ANONYMOUS_CALLER;
     /// A principal with no grant on the class.
     pub(crate) const NO_CLASS_GRANT: &str = "no_class_grant";
-    /// A principal a denial no `when` narrows bars from the class, whatever it
+    /// A principal a denial nothing narrows bars from the class, whatever it
     /// grants.
     pub(crate) const CLASS_DENIED: &str = "class_denied";
     /// A principal whose token is too narrow — RFC 6750 §3.1.
@@ -184,7 +184,7 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
 /// has made it ambient yet. A site that is not `#[public]` refuses a caller no
 /// principal backs, whatever the visitor's rules grant: a grant written for
 /// public reads never satisfies an `#[authorize]`, and a `#[public(A, G)]` naming
-/// an entity licenses a visitor's reads for the unit. A denial no `when` narrows
+/// an entity licenses a visitor's reads for the unit. A denial nothing narrows
 /// matches every row, so it refuses here, whatever else the ability grants. A
 /// refusal files one `warn` and comes back as the [`Denial`] the edge renders —
 /// `401`, `403`, or `403` naming the scopes a wider token would carry

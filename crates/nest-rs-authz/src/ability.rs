@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
-use sea_orm::{EntityTrait, IdenStatic, Value};
+use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefusedError;
@@ -97,7 +97,7 @@ impl FieldSet {
     }
 
     /// The fields both sets permit.
-    fn narrowed(mut self, other: &FieldSet) -> FieldSet {
+    pub(crate) fn narrowed(mut self, other: &FieldSet) -> FieldSet {
         self.narrow(other);
         self
     }
@@ -111,7 +111,7 @@ impl FieldSet {
 /// One grant or denial. The condition is precomputed at build time (the actor's
 /// values are known then); the typed [`Predicate`] is kept type-erased for the
 /// in-memory check, downcast at the call site where the entity's type is known,
-/// and absent from a rule no `when` narrowed, which holds for every row.
+/// and absent from a rule nothing narrowed, which holds for every row.
 pub(crate) struct Rule {
     pub(crate) inverted: bool,
     pub(crate) condition: Condition,
@@ -134,7 +134,7 @@ impl Rule {
             inverted: false,
             // Every part kept, an empty one included: sea-query renders an empty
             // `any` as FALSE and a negated empty `all` as NOT TRUE. Two rules
-            // no `when` narrows conjoin into one, as the builder commits it.
+            // nothing narrows conjoin into one, as the builder commits it.
             condition: match when {
                 None => Condition::all(),
                 Some(_) => Condition::all()
@@ -155,14 +155,48 @@ impl Rule {
             fields: FieldSet::copy_of(&self.fields),
         }
     }
+
+    /// The condition of the row as it stands.
+    fn standing(&self) -> Condition {
+        self.condition.clone()
+    }
+
+    /// What an update's `RETURNING` asks: a grant its `when` of the row written and its `from`
+    /// of the one before, and a denial saying `from` nothing, having been decided where the
+    /// update started.
+    fn written<E: EntityTrait>(&self) -> Condition {
+        if self.barred_by_start() {
+            return no_row();
+        }
+        self.when
+            .as_ref()
+            .and_then(When::written::<E>)
+            .unwrap_or_else(|| self.condition.clone())
+    }
+
+    /// Whether [`written`](Self::written) reads `column` of the row written.
+    fn reads<E: EntityTrait>(&self, column: E::Column) -> bool {
+        !self.barred_by_start()
+            && self
+                .when
+                .as_ref()
+                .is_some_and(|when| when.reads::<E>(column))
+    }
+
+    /// Whether it is a denial saying `from`.
+    fn barred_by_start(&self) -> bool {
+        self.inverted && self.when.as_ref().is_some_and(When::says_from)
+    }
 }
 
-/// The rows a rule's `when` narrows it to, its entity erased: the predicate a
-/// factory wrote, or two that [`Ability::intersection`] conjoined.
+/// The rows a rule's `when` and `from` narrow it to, its entity erased: the predicate a
+/// factory wrote, or two conjoined, a rule's own or [`Ability::intersection`]'s.
 #[derive(Clone)]
 pub(crate) enum When {
     /// A `Predicate` of the rule's keyed entity.
     Predicate(Arc<dyn Any + Send + Sync>),
+    /// A `Predicate` of the row an update starts from, asked of no row it writes.
+    From(Arc<dyn Any + Send + Sync>),
     /// Two narrowings a row meets only by meeting both.
     Both(Arc<When>, Arc<When>),
 }
@@ -176,7 +210,7 @@ impl When {
         invented: &dyn Fn(E::Column) -> bool,
     ) -> Option<Truth> {
         match self {
-            When::Predicate(predicate) => {
+            When::Predicate(predicate) | When::From(predicate) => {
                 predicate_of::<E>(&**predicate).map(|predicate| predicate.decide(model, invented))
             }
             When::Both(mine, theirs) => Some(Truth::all(
@@ -197,12 +231,44 @@ impl When {
         other: &mut Vec<E::Column>,
     ) -> bool {
         match self {
-            When::Predicate(predicate) => predicate_of::<E>(&**predicate)
+            When::Predicate(predicate) | When::From(predicate) => predicate_of::<E>(&**predicate)
                 .map(|predicate| predicate.pins(pinned, other))
                 .is_some(),
             When::Both(mine, theirs) => {
                 mine.pins::<E>(pinned, other) && theirs.pins::<E>(pinned, other)
             }
+        }
+    }
+
+    /// What an update's `RETURNING` asks of it, or `None` when a predicate is not the keyed
+    /// entity's.
+    fn written<E: EntityTrait>(&self) -> Option<Condition> {
+        Some(match self {
+            When::Predicate(predicate) => predicate_of::<E>(&**predicate)?.condition_of_new(),
+            When::From(predicate) => predicate_of::<E>(&**predicate)?.condition_of_old(),
+            When::Both(mine, theirs) => Condition::all()
+                .add(mine.written::<E>()?)
+                .add(theirs.written::<E>()?),
+        })
+    }
+
+    fn says_from(&self) -> bool {
+        match self {
+            When::Predicate(_) => false,
+            When::From(_) => true,
+            When::Both(mine, theirs) => mine.says_from() || theirs.says_from(),
+        }
+    }
+
+    /// Whether it reads `column` of a row an update writes; `true` when a predicate is not the
+    /// keyed entity's, so an update it cannot be read for is judged, never let through.
+    fn reads<E: EntityTrait>(&self, column: E::Column) -> bool {
+        match self {
+            When::Predicate(predicate) => {
+                predicate_of::<E>(&**predicate).is_none_or(|predicate| predicate.reads(column))
+            }
+            When::From(_) => false,
+            When::Both(mine, theirs) => mine.reads::<E>(column) || theirs.reads::<E>(column),
         }
     }
 }
@@ -279,7 +345,7 @@ impl Ability {
     ///
     /// Read it only after [`can_class`](Self::can_class) said no: a withheld rule
     /// and a granted one can coexist. Empty means the refusal was not about scope
-    /// — a denial no `when` narrows among them, which no scope lifts, or an
+    /// — a denial nothing narrows among them, which no scope lifts, or an
     /// action no grant would open.
     pub fn missing_scopes(&self, action: Action, class: TypeId) -> Vec<Scope> {
         if self.denied_outright(action, class) {
@@ -445,8 +511,8 @@ impl Ability {
     /// there any grant for this action on this class, an entity's or a
     /// capability, and no denial that holds for every row?
     ///
-    /// A denial no `when` narrows matches every row, so it refuses here, before
-    /// anything runs for the caller. A grant's or a denial's `when` is left to
+    /// A denial nothing narrows matches every row, so it refuses here, before
+    /// anything runs for the caller. What narrows a grant or a denial is left to
     /// the rows: layers ② and ③ enforce it, not this gate.
     ///
     /// [`Action::Manage`] asks it of every concrete action: a denial of one
@@ -464,7 +530,7 @@ impl Ability {
         })
     }
 
-    /// Whether a denial no `when` narrows bars `action` on `class`: it
+    /// Whether a denial nothing narrows bars `action` on `class`: it
     /// matches every row, so no grant and no scope lifts it.
     pub(crate) fn denied_outright(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().any(|&action| {
@@ -497,22 +563,28 @@ impl Ability {
     pub fn condition_for<E: EntityTrait>(&self, action: Action) -> Condition {
         let class = TypeId::of::<E>();
         match self.actions_at_site(action, class) {
-            [action] => self.condition_of(*action, class),
+            [action] => self.condition_of(*action, class, Rule::standing),
             every => every.iter().fold(Condition::all(), |all, &action| {
-                all.add(self.condition_of(action, class))
+                all.add(self.condition_of(action, class, Rule::standing))
             }),
         }
     }
 
-    /// [`condition_for`](Self::condition_for) of one concrete action.
-    fn condition_of(&self, action: Action, class: TypeId) -> Condition {
+    /// [`condition_for`](Self::condition_for) of one concrete action, each rule's
+    /// condition read by `of`.
+    fn condition_of(
+        &self,
+        action: Action,
+        class: TypeId,
+        of: impl Fn(&Rule) -> Condition,
+    ) -> Condition {
         let mut grant = Condition::any();
         let mut deny = Condition::any();
         for rule in self.rules_for(action, class) {
             if rule.inverted {
-                deny = deny.add(rule.condition.clone());
+                deny = deny.add(of(rule));
             } else {
-                grant = grant.add(rule.condition.clone());
+                grant = grant.add(of(rule));
             }
         }
         if grant.is_empty() {
@@ -575,19 +647,21 @@ impl Ability {
         let class = TypeId::of::<E>();
         let columns: Vec<&'static str> = columns.iter().map(IdenStatic::as_str).collect();
         match self.actions_at_site(action, class) {
-            [action] => self.condition_of_columns(*action, class, &columns),
+            [action] => self.condition_of_columns(*action, class, &columns, Rule::standing),
             every => every.iter().try_fold(Condition::all(), |all, &action| {
-                Ok(all.add(self.condition_of_columns(action, class, &columns)?))
+                Ok(all.add(self.condition_of_columns(action, class, &columns, Rule::standing)?))
             }),
         }
     }
 
-    /// [`condition_for_columns`](Self::condition_for_columns) of one concrete action.
+    /// [`condition_for_columns`](Self::condition_for_columns) of one concrete action, each
+    /// rule's condition read by `of`.
     fn condition_of_columns(
         &self,
         action: Action,
         class: TypeId,
         columns: &[&'static str],
+        of: impl Fn(&Rule) -> Condition,
     ) -> Result<Condition, ColumnsRefusedError> {
         let grants: Vec<&Rule> = self
             .rules_for(action, class)
@@ -610,20 +684,20 @@ impl Ability {
             return Err(ColumnsRefusedError { columns: refused });
         }
         if permitting.is_empty() {
-            return Ok(self.condition_of(action, class));
+            return Ok(self.condition_of(action, class, of));
         }
         let mut out = Condition::all();
         for of_column in permitting {
-            out = out.add(of_column.iter().fold(Condition::any(), |any, &grant| {
-                any.add(grants[grant].condition.clone())
-            }));
+            out = out.add(
+                of_column
+                    .iter()
+                    .fold(Condition::any(), |any, &grant| any.add(of(grants[grant]))),
+            );
         }
         let deny = self
             .rules_for(action, class)
             .filter(|rule| rule.inverted)
-            .fold(Condition::any(), |any, rule| {
-                any.add(rule.condition.clone())
-            });
+            .fold(Condition::any(), |any, rule| any.add(of(rule)));
         if !deny.is_empty() {
             out = out.add(deny.not());
         }
@@ -891,6 +965,47 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
         );
     }
     predicate
+}
+
+/// What the row an update writes is held to ([`written_row`]).
+#[non_exhaustive]
+pub struct WrittenRow {
+    /// The condition the row must meet as its statement stored it, for that statement's
+    /// `RETURNING` alone: a `from` in it reads PostgreSQL's `old`.
+    pub condition: Condition,
+    /// The columns the rules read of it, as the table names them and in the entity's order.
+    pub read: Vec<&'static str>,
+    /// Those of [`read`](Self::read) its caller set, the only ones a refusal may tell it.
+    pub refused: Vec<&'static str>,
+}
+
+/// What an update holds the row it writes to: its grants, each asked of the row as stored, but
+/// for what it says in `from`, asked of the one before. A grant's `.fields` must permit each
+/// column of `chosen`, its caller's. `None` when no `Update` rule reads a column of the row
+/// written.
+pub fn written_row<E: EntityTrait>(ability: &Ability, chosen: &[E::Column]) -> Option<WrittenRow> {
+    let class = TypeId::of::<E>();
+    let rules: Vec<&Rule> = ability.rules_for(Action::Update, class).collect();
+    let read: Vec<E::Column> = E::Column::iter()
+        .filter(|&column| rules.iter().any(|rule| rule.reads::<E>(column)))
+        .collect();
+    if read.is_empty() {
+        return None;
+    }
+    let is_chosen = |column: &E::Column| chosen.iter().any(|set| same_column(set, column));
+    let refused: Vec<E::Column> = read.iter().copied().filter(is_chosen).collect();
+    let names = |columns: &[E::Column]| -> Vec<&'static str> {
+        columns.iter().map(IdenStatic::as_str).collect()
+    };
+    let condition = ability
+        .condition_of_columns(Action::Update, class, &names(chosen), Rule::written::<E>)
+        // A column no grant permits is refused before the write: closed all the same.
+        .unwrap_or_else(|_| no_row());
+    Some(WrittenRow {
+        condition,
+        read: names(&read),
+        refused: names(&refused),
+    })
 }
 
 #[cfg(test)]
@@ -2320,18 +2435,24 @@ mod tests {
         }
     }
 
-    /// The `WHERE` a write of `columns` runs under.
-    fn write_scope(ability: &Ability, action: Action, columns: &[post::Column]) -> String {
+    /// What `condition` renders in a `WHERE`.
+    fn where_of(condition: Condition) -> String {
         use sea_orm::{DatabaseBackend, QueryFilter, QueryTrait};
-        let scope = ability
-            .condition_for_columns::<post::Entity>(action, columns)
-            .expect("a grant permits each column");
         let sql = post::Entity::find()
-            .filter(scope)
+            .filter(condition)
             .build(DatabaseBackend::Postgres)
             .to_string();
         sql.split_once(" WHERE ")
-            .map_or_default(|(_, scope)| scope.to_owned())
+            .map_or_default(|(_, condition)| condition.to_owned())
+    }
+
+    /// The `WHERE` a write of `columns` runs under.
+    fn write_scope(ability: &Ability, action: Action, columns: &[post::Column]) -> String {
+        where_of(
+            ability
+                .condition_for_columns::<post::Entity>(action, columns)
+                .expect("a grant permits each column"),
+        )
     }
 
     fn in_org_id(
@@ -2686,5 +2807,159 @@ mod tests {
             .condition_for_columns::<renamed::Entity>(Action::Update, &[renamed::Column::Headline])
             .unwrap_err();
         assert_eq!(refused.columns, ["display_title"]);
+    }
+
+    fn building(rules: impl FnOnce(&mut crate::AbilityBuilder)) -> Ability {
+        let mut b = crate::AbilityBuilder::new();
+        rules(&mut b);
+        b.build().unwrap()
+    }
+
+    /// The `WHERE` the row an update writes is held to, and the columns the rules read of it,
+    /// its caller having set every column of `set`; `None` when it is held to nothing.
+    fn written(ability: &Ability, set: &[post::Column]) -> Option<(String, Vec<&'static str>)> {
+        let written = written_row::<post::Entity>(ability, set)?;
+        Some((where_of(written.condition), written.read))
+    }
+
+    const ORG_SEVEN: &str = r#""posts"."org_id" = 7"#;
+
+    /// Read of `old` under the table's name, which alone would read the row written.
+    const STARTED_DRAFT: &str = r#"EXISTS(SELECT 1 FROM (SELECT "old"."id", "old"."org_id", "old"."title", "old"."parent_id") AS "posts" WHERE "posts"."title" = 'draft')"#;
+
+    /// In the entity's order, whatever the order a rule reads them in or the update sets them.
+    #[test]
+    fn a_refusal_names_the_columns_a_rule_reads_that_its_caller_set() {
+        let ability = building(|b| {
+            b.can(Action::Update, post::Entity).when(|p| {
+                p.all([
+                    p.eq(post::Column::Title, "draft"),
+                    p.eq(post::Column::OrgId, 7),
+                ])
+            });
+            b.can(Action::Delete, post::Entity)
+                .when(|p| p.eq(post::Column::Id, 1));
+        });
+        let named = |set: &[post::Column]| {
+            let written = written_row::<post::Entity>(&ability, set).unwrap();
+            assert_eq!(written.read, ["org_id", "title"]);
+            written.refused
+        };
+
+        use post::Column::{Id, OrgId, ParentId, Title};
+        assert_eq!(named(&[ParentId, Title, OrgId]), ["org_id", "title"]);
+        assert_eq!(named(&[ParentId, Title]), ["title"]);
+        assert!(named(&[ParentId, Id]).is_empty());
+    }
+
+    #[test]
+    fn an_update_no_when_narrows_holds_no_row_it_writes() {
+        let ability = building(|b| {
+            b.can(Action::Update, post::Entity).from(titled("draft"));
+            b.can(Action::Delete, post::Entity).when(in_org_id(7));
+        });
+        assert_eq!(written(&ability, &[post::Column::Title]), None);
+    }
+
+    #[test]
+    fn a_denial_bars_the_row_an_update_writes() {
+        let ability = building(|b| {
+            b.can(Action::Update, post::Entity);
+            b.cannot(Action::Update, post::Entity)
+                .when(titled("sealed"));
+        });
+        let (held, columns) = written(&ability, &[post::Column::Title]).unwrap();
+        assert!(held.contains(r#"NOT "posts"."title" = 'sealed'"#), "{held}");
+        assert_eq!(columns, ["title"]);
+    }
+
+    /// A row found under the grant permitting a column is held to that one, never to another
+    /// grant's rows.
+    #[test]
+    fn a_row_written_is_held_to_the_grants_permitting_what_its_caller_chose() {
+        let ability = building(|b| {
+            b.can(Action::Update, post::Entity)
+                .when(in_org_id(7))
+                .fields([post::Column::OrgId]);
+            b.can(Action::Update, post::Entity)
+                .when(in_org_id(8))
+                .fields([post::Column::Title]);
+        });
+        let chosen = [post::Column::OrgId];
+        let held = written_row::<post::Entity>(&ability, &chosen).unwrap();
+        assert_eq!(where_of(held.condition), ORG_SEVEN);
+    }
+
+    fn titled(
+        title: &'static str,
+    ) -> impl FnOnce(PredicateBuilder<post::Entity>) -> Predicate<post::Entity> {
+        move |p| p.eq(post::Column::Title, title)
+    }
+
+    /// Org 7's posts, updated from their draft.
+    fn drafts_of_org_seven(b: &mut crate::AbilityBuilder) {
+        b.can(Action::Update, post::Entity)
+            .when(in_org_id(7))
+            .from(titled("draft"));
+    }
+
+    #[test]
+    fn a_rules_from_is_asked_of_the_row_an_update_starts_from_alone() {
+        let ability = building(drafts_of_org_seven);
+        let draft = post::Model {
+            title: "draft".into(),
+            ..a_post()
+        };
+
+        let standing = sql(&ability, Action::Update);
+        assert!(
+            standing.contains(ORG_SEVEN) && standing.contains(r#""posts"."title" = 'draft'"#),
+            "{standing}",
+        );
+        assert!(ability.can::<post::Entity>(Action::Update, &draft));
+        assert!(!ability.can::<post::Entity>(Action::Update, &a_post()));
+        assert_eq!(
+            written(&ability, &[post::Column::Title]),
+            Some((format!("{ORG_SEVEN} AND {STARTED_DRAFT}"), vec!["org_id"])),
+        );
+    }
+
+    /// The denial was decided where the update started: `NOT (1 = 0)` bars no row written.
+    #[test]
+    fn a_denial_saying_from_bars_no_row_written() {
+        let ability = building(|b| {
+            drafts_of_org_seven(b);
+            b.cannot(Action::Update, post::Entity)
+                .from(titled("locked"));
+        });
+
+        assert_eq!(
+            written(&ability, &[post::Column::OrgId]),
+            Some((
+                format!("{ORG_SEVEN} AND {STARTED_DRAFT} AND (NOT (1 = 0))"),
+                vec!["org_id"]
+            )),
+        );
+        let locked = post::Model {
+            title: "locked".into(),
+            ..a_post()
+        };
+        assert!(!ability.can::<post::Entity>(Action::Update, &locked));
+    }
+
+    #[test]
+    fn an_intersection_holds_a_row_written_to_both_sides_and_its_start_to_their_from() {
+        let ability = building(drafts_of_org_seven).intersection(&building(|b| {
+            b.can(Action::Update, post::Entity)
+                .when(|p| p.is_null(post::Column::ParentId));
+        }));
+
+        let (held, _) = written(&ability, &[post::Column::OrgId]).unwrap();
+        assert!(
+            held.contains(ORG_SEVEN)
+                && held.contains(r#""posts"."parent_id" IS NULL"#)
+                && held.contains(STARTED_DRAFT),
+            "{held}",
+        );
     }
 }

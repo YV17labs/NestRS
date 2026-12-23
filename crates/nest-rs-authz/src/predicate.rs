@@ -13,9 +13,10 @@
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
-use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, Query};
 use sea_orm::{
-    ColumnTrait, EntityTrait, Identity, ModelTrait, RelationDef, RelationTrait, RelationType, Value,
+    ColumnTrait, EntityTrait, IdenStatic, Identity, Iterable, ModelTrait, RelationDef,
+    RelationTrait, RelationType, Value,
 };
 
 use crate::contained::{Uncontained, contained_text, contained_value};
@@ -30,6 +31,9 @@ pub enum CmpOp {
     Gte,
 }
 
+/// What PostgreSQL 18 names the row an update starts from, in its `RETURNING`.
+pub(crate) const OLD: &str = "old";
+
 /// A condition over entity `E`, interpreted as SQL or in memory.
 #[derive(Default)]
 #[non_exhaustive]
@@ -39,7 +43,7 @@ pub enum Predicate<E: EntityTrait> {
     Always,
     /// Malformation sentinel: renders `1 = 0` and matches no row in memory.
     /// Produced when [`PredicateBuilder::related`] rejects a relation; a rule
-    /// carrying it fails [`AbilityBuilder::build`](crate::AbilityBuilder::build).
+    /// carrying it, at any depth, fails [`AbilityBuilder::build`](crate::AbilityBuilder::build).
     Deny,
     /// Column equals a bound value — `col = value`.
     Eq(E::Column, Value),
@@ -81,6 +85,8 @@ pub struct RelatedPredicate {
     /// The relation's custom `on_condition`, lowered once and checked alone, as the
     /// one parenthesized operand the subquery's `WHERE` folds in.
     on: Option<Expr>,
+    /// Whether `R`'s filter holds a rejected relation of its own.
+    malformed: bool,
     /// Why the `on_condition`'s text or a value of `R`'s filter would not stay where
     /// the scope writes it, if either would not.
     uncontained: Option<Uncontained>,
@@ -93,7 +99,11 @@ impl RelatedPredicate {
     /// `on_condition` is folded into the subquery's `WHERE`, so the scope is not
     /// widened past the join, as one operand, so an `OR` it holds widens nothing
     /// beside it.
-    fn to_condition(&self) -> Condition {
+    ///
+    /// `of_one_row`, as a `RETURNING` asks it, `IN` would read every parent the filter admits:
+    /// `EXISTS` looks the row's own key up, and a `NULL` key keeps `IN`'s answer, unknown where
+    /// the filter admits a parent, so a denial bars the row and a grant does not admit it.
+    fn lowered(&self, of_one_row: bool) -> Condition {
         let def = &self.relation;
         // Unreachable: `PredicateBuilder::related` rejects a composite key. Fail
         // closed rather than panic the request.
@@ -120,7 +130,8 @@ impl RelatedPredicate {
             .cond_where(where_cond)
             .take();
         let ids = related.clone().expr(id.clone()).take();
-        if def.rel_type == RelationType::HasOne {
+        let is_parent = def.rel_type == RelationType::HasOne;
+        if is_parent && !of_one_row {
             return Condition::all().add(key.in_subquery(ids));
         }
         let found = if from_tbl == to_tbl {
@@ -139,7 +150,11 @@ impl RelatedPredicate {
                 .and_where(id.eq(key.clone()))
                 .take()
         };
-        Condition::any().add(Expr::exists(found))
+        let found = Condition::any().add(Expr::exists(found));
+        if !is_parent {
+            return found;
+        }
+        found.add(key.clone().ne(key).and(Expr::exists(ids)))
     }
 }
 
@@ -164,6 +179,30 @@ impl<E: EntityTrait> Predicate<E> {
     /// Lower to a [`sea_orm::Condition`]. `Condition::all()` is SQL `TRUE`, so
     /// [`Predicate::Always`] imposes no constraint.
     pub fn to_condition(&self) -> Condition {
+        self.lowered(false)
+    }
+
+    /// [`to_condition`](Self::to_condition) of the row an update wrote, for its `RETURNING`.
+    pub(crate) fn condition_of_new(&self) -> Condition {
+        self.lowered(true)
+    }
+
+    /// [`to_condition`](Self::to_condition) of the row an update started from, for its
+    /// `RETURNING`. The table's name reads there the row written: given to `old`, it reads the
+    /// one before for every column the condition names, a relation's join key included.
+    pub(crate) fn condition_of_old(&self) -> Condition {
+        let old = Query::select()
+            .columns(E::Column::iter().map(|column| (Alias::new(OLD), column)))
+            .take();
+        let started = Query::select()
+            .expr(Expr::val(1))
+            .from_subquery(old, Alias::new(E::default().table_name()))
+            .cond_where(self.to_condition())
+            .take();
+        Condition::all().add(Expr::exists(started))
+    }
+
+    fn lowered(&self, of_one_row: bool) -> Condition {
         // One spelling for every row, so a rule committed with no `when` and
         // one whose `when` reads no column render alike.
         if self.holds_for_every_row() {
@@ -195,12 +234,12 @@ impl<E: EntityTrait> Predicate<E> {
             }
             Predicate::And(parts) => parts
                 .iter()
-                .fold(Condition::all(), |acc, p| acc.add(p.to_condition())),
+                .fold(Condition::all(), |acc, p| acc.add(p.lowered(of_one_row))),
             Predicate::Or(parts) => parts
                 .iter()
-                .fold(Condition::any(), |acc, p| acc.add(p.to_condition())),
-            Predicate::Not(inner) => inner.to_condition().not(),
-            Predicate::Related(rp) => rp.to_condition(),
+                .fold(Condition::any(), |acc, p| acc.add(p.lowered(of_one_row))),
+            Predicate::Not(inner) => inner.lowered(of_one_row).not(),
+            Predicate::Related(rp) => rp.lowered(of_one_row),
         }
     }
 
@@ -250,6 +289,22 @@ impl<E: EntityTrait> Predicate<E> {
         }
     }
 
+    /// Whether it holds, at any depth, the `Deny` a rejected relation leaves: negated, that
+    /// one holds for every row.
+    pub(crate) fn malformed(&self) -> bool {
+        match self {
+            Predicate::Deny => true,
+            Predicate::Always
+            | Predicate::Eq(..)
+            | Predicate::In(..)
+            | Predicate::Cmp(..)
+            | Predicate::IsNull(..) => false,
+            Predicate::And(parts) | Predicate::Or(parts) => parts.iter().any(Self::malformed),
+            Predicate::Not(inner) => inner.malformed(),
+            Predicate::Related(rp) => rp.malformed,
+        }
+    }
+
     /// Why a text it writes into the scope would not stay where the scope writes it:
     /// a value's enum type name, or a relation's `on_condition`, each read alone.
     pub(crate) fn uncontained(&self) -> Option<Uncontained> {
@@ -278,6 +333,22 @@ impl<E: EntityTrait> Predicate<E> {
                 parts.iter().for_each(|part| part.columns(out));
             }
             Predicate::Not(inner) => inner.columns(out),
+        }
+    }
+
+    /// Whether `column` is read: compared, or the key a relation joins on.
+    pub(crate) fn reads(&self, column: E::Column) -> bool {
+        match self {
+            Predicate::Always | Predicate::Deny => false,
+            Predicate::Eq(col, _)
+            | Predicate::In(col, _)
+            | Predicate::Cmp(col, _, _)
+            | Predicate::IsNull(col, _) => col.as_str() == column.as_str(),
+            Predicate::And(parts) | Predicate::Or(parts) => {
+                parts.iter().any(|part| part.reads(column))
+            }
+            Predicate::Not(inner) => inner.reads(column),
+            Predicate::Related(related) => related.relation.from_col.contains(&column.into_iden()),
         }
     }
 
@@ -623,6 +694,7 @@ impl<E: EntityTrait> PredicateBuilder<E> {
             relation: def,
             sub_condition: sub.to_condition(),
             on: on.map(|on| Expr::tuple([on])),
+            malformed: sub.malformed(),
             uncontained,
         }))
     }
@@ -1158,6 +1230,19 @@ mod tests {
         );
     }
 
+    /// `IN` alone in a `RETURNING` reads every parent of org 7 for the one row.
+    #[test]
+    fn a_row_written_looks_its_own_parent_up() {
+        let p = PredicateBuilder::<child::Entity>::new()
+            .related::<parent::Entity, _>(child::Relation::Parent, |c| {
+                c.eq(parent::Column::OrgId, 7)
+            });
+        assert_eq!(
+            asked(p.condition_of_new()),
+            r#"EXISTS(SELECT 1 FROM "parents" WHERE "parents"."org_id" = 7 AND "parents"."id" = "children"."parent_id") OR ("children"."parent_id" <> "children"."parent_id" AND EXISTS(SELECT "parents"."id" FROM "parents" WHERE "parents"."org_id" = 7))"#,
+        );
+    }
+
     #[test]
     fn related_has_many_lowers_to_correlated_exists() {
         use sea_orm::RelationTrait;
@@ -1168,7 +1253,7 @@ mod tests {
         let sub = PredicateBuilder::<child::Entity>::new().eq(child::Column::Id, 5);
         let rp = related_by(def, sub.to_condition(), None);
         let s = parent::Entity::find()
-            .filter(rp.to_condition())
+            .filter(rp.lowered(false))
             .build(DatabaseBackend::Postgres)
             .to_string();
         assert!(
@@ -1191,7 +1276,7 @@ mod tests {
         let filter = PredicateBuilder::<child::Entity>::new().eq(child::Column::Id, 5);
         let rp = related_by(def, filter.to_condition(), None);
         assert_eq!(
-            asked(rp.to_condition()),
+            asked(rp.lowered(false)),
             r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE "children"."id" = 5))"#,
         );
     }
@@ -1209,7 +1294,7 @@ mod tests {
             Some(on),
         );
         assert_eq!(
-            asked(rp.to_condition()),
+            asked(rp.lowered(false)),
             r#""children"."parent_id" IN (SELECT "parents"."id" FROM "parents" WHERE ("parents"."org_id" = 7 OR "parents"."org_id" = 8) AND TRUE)"#,
         );
     }
@@ -1223,6 +1308,7 @@ mod tests {
             relation,
             sub_condition,
             on,
+            malformed: false,
             uncontained: None,
         }
     }

@@ -6,7 +6,7 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use nest_rs_authz::{AbilityBuilder, Action, FieldSet};
+use nest_rs_authz::{AbilityBuilder, Action, FieldSet, Predicate, PredicateBuilder};
 use nest_rs_guards::Scope;
 use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait};
 
@@ -39,6 +39,47 @@ fn model(id: i32, org: i32) -> widget::Model {
 }
 
 use crate::{child, parent};
+
+/// Belongs to a child, whose own relation a sub-condition here may misname.
+mod toy {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "toys")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key)]
+        pub id: i32,
+        pub child_id: i32,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {
+        #[sea_orm(
+            belongs_to = "crate::child::Entity",
+            from = "Column::ChildId",
+            to = "crate::child::Column::Id"
+        )]
+        Child,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+mod old {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "old")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key)]
+        pub id: i32,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
 
 #[test]
 fn denial_overrides_a_matching_grant() {
@@ -143,6 +184,69 @@ fn a_malformed_cannot_fails_ability_construction() {
         msg.contains("relation predicate"),
         "the error explains the cause: {msg}"
     );
+}
+
+/// Negated, a malformed relation would hold for every row; beside a sound condition, a denial
+/// carrying it would bar none.
+#[test]
+fn a_malformed_relation_fails_construction_wherever_a_rule_holds_it() {
+    type Predicates = PredicateBuilder<child::Entity>;
+    fn malformed(p: &Predicates) -> Predicate<child::Entity> {
+        p.related::<child::Entity, _>(child::Relation::Parent, |c| c.eq(child::Column::Id, 1))
+    }
+    fn sound(p: &Predicates) -> Predicate<child::Entity> {
+        p.eq(child::Column::Id, 1)
+    }
+    #[track_caller]
+    fn refused(rule: impl FnOnce(&mut AbilityBuilder)) {
+        let mut b = AbilityBuilder::new();
+        rule(&mut b);
+        let err = b.build().err().expect("construction fails");
+        assert!(err.to_string().contains("relation predicate"), "{err}");
+    }
+    let nested: [fn(Predicates) -> Predicate<child::Entity>; 3] = [
+        |p| p.not(malformed(&p)),
+        |p| p.all([sound(&p), malformed(&p)]),
+        |p| p.any([sound(&p), malformed(&p)]),
+    ];
+
+    for condition in nested {
+        refused(|b| drop(b.cannot(Action::Update, child::Entity).when(condition)));
+    }
+    refused(|b| {
+        b.can(Action::Update, toy::Entity)
+            .when(|p| p.related::<child::Entity, _>(toy::Relation::Child, |c| malformed(&c)));
+    });
+    refused(|b| {
+        b.can(Action::Update, child::Entity)
+            .when(|p| malformed(&p))
+            .when(|p| sound(&p));
+    });
+    refused(|b| {
+        b.can(Action::Update, child::Entity).from(|p| malformed(&p));
+    });
+}
+
+/// Only an update starts on one row and writes another.
+#[test]
+fn a_from_on_a_rule_for_any_action_but_update_fails_construction() {
+    for action in [Action::Read, Action::Create, Action::Delete, Action::Manage] {
+        let mut b = AbilityBuilder::new();
+        b.can(action, child::Entity)
+            .from(|p| p.eq(child::Column::Id, 1));
+        let err = b.build().err().expect("construction fails");
+        assert!(err.to_string().contains("`.from`"), "{err}");
+    }
+}
+
+/// `RETURNING old.org` reads a table of that name as written, so the rule would hold nothing.
+#[test]
+fn a_from_on_a_table_named_old_fails_construction() {
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Update, old::Entity)
+        .from(|p| p.eq(old::Column::Id, 1));
+    let err = b.build().err().expect("construction fails");
+    assert!(err.to_string().contains("rename the table"), "{err}");
 }
 
 #[test]

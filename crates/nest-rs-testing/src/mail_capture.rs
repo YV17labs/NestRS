@@ -164,7 +164,8 @@ impl MailCapture {
 
 #[cfg(feature = "queue")]
 impl MailCapture {
-    /// Every `M` pushed on `MailQueue`, in the order they were filed.
+    /// Every `M` pushed on `MailQueue`, in the order they were filed, one cancelled
+    /// since included.
     ///
     /// # Panics
     ///

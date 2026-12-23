@@ -17,7 +17,8 @@ use nest_rs_mail::{
     mail,
 };
 use nest_rs_queue::{
-    Capabilities, Envelope, JobProducer, Jobs, PushOptions, QueueBackend, QueueError, QueueName,
+    Capabilities, Capability, Envelope, JobId, JobProducer, Jobs, PushOptions, QueueBackend,
+    QueueError, QueueName,
 };
 use nest_rs_testing::{HeadlessApp, MailCapture, TestApp, TestAppBuilder};
 use nest_rs_ws::WsModule;
@@ -54,7 +55,8 @@ struct PushingModule;
 #[module(imports = [MailModule, WsModule])]
 struct GatewayModule;
 
-static FILING: QueueBackend = QueueBackend::new("filing", Capabilities::NONE);
+static FILING: QueueBackend =
+    QueueBackend::new("filing", Capabilities::NONE.with(Capability::Cancellation));
 
 /// A queue backend accepting every job.
 struct Filing;
@@ -72,6 +74,10 @@ impl JobProducer for Filing {
         _options: &PushOptions,
     ) -> Result<(), QueueError> {
         Ok(())
+    }
+
+    async fn remove(&self, _queue: &QueueName, _id: &JobId) -> Result<bool, QueueError> {
+        Ok(true)
     }
 }
 
@@ -158,7 +164,7 @@ impl OutboxKept for Unit {
         _queue: &'a str,
         _id: uuid::Uuid,
     ) -> Pin<Box<dyn Future<Output = Result<bool, OutboxError>> + Send + 'a>> {
-        unreachable!("no test cancels")
+        Box::pin(std::future::ready(Ok(true)))
     }
 
     fn remove_unique<'a>(
@@ -166,7 +172,7 @@ impl OutboxKept for Unit {
         _queue: &'a str,
         _key: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<bool, OutboxError>> + Send + 'a>> {
-        unreachable!("no test cancels")
+        unreachable!("no test cancels by a key")
     }
 }
 
@@ -315,6 +321,24 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
         unexpected,
         "expected no `PostPublishedMail` pushed to ada@acme.test, found 1"
     );
+}
+
+#[tokio::test]
+async fn a_push_cancelled_since_stays_listed() {
+    let (app, jobs) = pusher().await;
+    let receipt = jobs.push(MailQueue, published()).await.expect("filed");
+    assert!(jobs.cancel(&receipt).await.expect("cancelled"));
+    let _ = app.mail().assert_pushed::<PostPublishedMail>(ADA);
+
+    app.system_unit(|| async {
+        let mail = WelcomeMail.to(ADA).expect("a mail");
+        let receipt = jobs.push(MailQueue, mail).await?;
+        assert!(jobs.cancel(&receipt).await?);
+        Ok::<_, QueueError>(())
+    })
+    .await
+    .expect("committed");
+    let _ = app.mail().assert_pushed::<WelcomeMail>(ADA);
 }
 
 #[tokio::test]

@@ -931,6 +931,56 @@ mod tests {
         }
     }
 
+    /// The import a remedy writes at each use is one the lint passes there: as the file spells
+    /// it, or from the crate's root where that climbs two levels or more.
+    #[test]
+    fn a_remedy_writes_an_import_in_full_as_the_lint_takes_it() {
+        for (import, written) in [
+            (
+                "super::super::feeds::PostsController",
+                "crate::posts::feeds::PostsController",
+            ),
+            (
+                "super::{super::r#match::PostsController, module}",
+                "crate::posts::r#match::PostsController",
+            ),
+            (
+                "self::super::super::feeds::PostsController",
+                "crate::posts::feeds::PostsController",
+            ),
+            (
+                "super::super::super::PostsController",
+                "crate::PostsController",
+            ),
+            ("super::PostsController", "super::PostsController"),
+            (
+                "crate::feeds::PostsController",
+                "crate::feeds::PostsController",
+            ),
+            (
+                "super::super::super::super::PostsController",
+                "super::super::super::super::PostsController",
+            ),
+        ] {
+            let scan = scan_tree(&BTreeMap::from([(
+                "crates/features/src/posts/http/controller.rs".to_owned(),
+                vec![
+                    "use nest_rs::http::controller;".to_owned(),
+                    format!("use {import};"),
+                    "#[controller]\npub struct AdminController;".to_owned(),
+                ],
+            )]));
+            let Breach::Name { home, .. } = &scan.findings[0].breach else {
+                panic!("{import}: {:?}", scan.findings);
+            };
+            assert_eq!(
+                home.holder,
+                Some(Holder::Import(written.to_owned())),
+                "{import}"
+            );
+        }
+    }
+
     /// The name a `use` chunk binds and the path it stands for, a glob's aside.
     fn binds(chunk: &str) -> Option<(&str, &str)> {
         let path = chunk.strip_prefix("use ")?.strip_suffix(';')?;

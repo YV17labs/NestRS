@@ -146,16 +146,12 @@ impl Reader {
         let levels = opening.iter().filter(|word| **word == "super").count();
         // `super::super::{self, X}`: a `self` in a group names what opens it, counted there.
         let climbs = levels > 1 && opening.last() == Some(&"super");
-        if climbs && let Some(depth) = self.module.len().checked_sub(levels) {
-            let above: String = self.module[..depth]
-                .iter()
-                .map(|name| format!("::{}", path_segment(name)))
-                .collect();
+        if climbs && let Some(root) = from_root(&self.module, levels) {
             self.found.push(Breach::Climb {
                 line: first.span().start().line,
                 levels,
                 written: format!("{}{named}", opening.join("::")),
-                rooted: format!("crate{above}{named}"),
+                rooted: format!("{root}{named}"),
                 grouped: !self.opening.is_empty(),
             });
         }
@@ -166,6 +162,38 @@ impl Reader {
         }
         left
     }
+}
+
+/// The module `levels` above `module`, from the crate's root; `None` above the root.
+fn from_root(module: &[String], levels: usize) -> Option<String> {
+    let depth = module.len().checked_sub(levels)?;
+    let above = module[..depth].iter().map(|name| path_segment(name));
+    Some(
+        std::iter::once("crate".to_owned())
+            .chain(above)
+            .collect::<Vec<_>>()
+            .join("::"),
+    )
+}
+
+/// `path`, an import's in the file of `module`, as that file may write it in full: from the
+/// crate's root where it climbs two levels or more.
+pub(super) fn in_full(path: &[String], module: &[String]) -> String {
+    let levels = path.iter().take_while(|word| *word == "super").count();
+    let root = if levels > 1 {
+        from_root(module, levels)
+    } else {
+        None
+    };
+    let named = if root.is_some() {
+        &path[levels..]
+    } else {
+        path
+    };
+    root.into_iter()
+        .chain(named.iter().map(|name| path_segment(name)))
+        .collect::<Vec<_>>()
+        .join("::")
 }
 
 /// Each reading of what a gate stands over, handing back how many tokens it leaves.

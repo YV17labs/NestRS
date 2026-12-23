@@ -85,7 +85,8 @@ impl Home {
 pub enum Holder {
     /// Another type: the one declaring it, or the one an earlier remedy gives it.
     Type,
-    /// An import, by the path it stands for.
+    /// An import, by the path to write in full at each of its uses: as the file spells it,
+    /// from the crate's root where it climbs two levels or more.
     Import(String),
 }
 

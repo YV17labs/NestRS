@@ -42,7 +42,7 @@ impl Reader {
         let mut left = trees.as_slice();
         while let [tree, after @ ..] = left {
             left = match tree {
-                TokenTree::Punct(hash) if hash.as_char() == '#' => self.attribute(after),
+                TokenTree::Punct(hash) if hash.as_char() == '#' => self.attributes(left),
                 TokenTree::Ident(word) if word == "mod" => self.inline_module(after),
                 TokenTree::Ident(word) if word == "self" || word == "super" => {
                     self.path(word, after)
@@ -64,21 +64,32 @@ impl Reader {
         }
     }
 
-    /// Reads the attribute a `#` opens, and hands back what follows it: past what it
-    /// stands over where that is gated on a test, by this attribute or by one below it.
-    fn attribute<'a>(&mut self, after: &'a [TokenTree]) -> &'a [TokenTree] {
-        let Some((inner, group, rest)) = attribute(after) else {
-            return after;
+    /// Reads the run of attributes opening `run`, each once, and hands back what follows it:
+    /// past what it stands over too, where one of them gates that on a test.
+    fn attributes<'a>(&mut self, run: &'a [TokenTree]) -> &'a [TokenTree] {
+        let Some((inner, ..)) = attribute(run) else {
+            return &run[1..];
         };
-        if let Some(gated) = past_attributes_gating(after) {
-            return if inner { &[] } else { past_gated(gated) };
+        let (mut after, mut gated, mut unread) = (run, false, Vec::new());
+        while let Some((style, group, rest)) = attribute(after)
+            && style == inner
+        {
+            after = rest;
+            match syn::parse2::<Meta>(group.stream()) {
+                // A doc comment's text is no path.
+                Ok(meta) if meta.path().is_ident("doc") => continue,
+                Ok(meta) => gated |= gates_on_test(&meta),
+                Err(_) => {}
+            }
+            unread.push(group.stream());
         }
-        let meta = syn::parse2::<Meta>(group.stream());
-        // A doc comment's text is no path.
-        if !matches!(meta, Ok(Meta::NameValue(pair)) if pair.path.is_ident("doc")) {
-            self.read(group.stream(), true);
+        if gated {
+            return if inner { &[] } else { past_gated(after) };
         }
-        rest
+        for tokens in unread {
+            self.read(tokens, true);
+        }
+        after
     }
 
     fn inline_module<'a>(&mut self, after: &'a [TokenTree]) -> &'a [TokenTree] {
@@ -181,35 +192,21 @@ pub(super) fn in_full(path: &[String], module: &[String]) -> String {
         .join("::")
 }
 
-/// The attribute a `#` opens before `after`: whether it is an inner one, its brackets and
-/// what follows them.
-fn attribute(after: &[TokenTree]) -> Option<(bool, &Group, &[TokenTree])> {
-    let (inner, group, rest) = match after {
-        [TokenTree::Group(group), rest @ ..] => (false, group, rest),
-        [TokenTree::Punct(bang), TokenTree::Group(group), rest @ ..] if bang.as_char() == '!' => {
-            (true, group, rest)
-        }
+/// The attribute opening `tokens`: whether it is an inner one, its brackets and what follows
+/// them.
+fn attribute(tokens: &[TokenTree]) -> Option<(bool, &Group, &[TokenTree])> {
+    let (hash, inner, group, rest) = match tokens {
+        [TokenTree::Punct(hash), TokenTree::Group(group), rest @ ..] => (hash, false, group, rest),
+        [
+            TokenTree::Punct(hash),
+            TokenTree::Punct(bang),
+            TokenTree::Group(group),
+            rest @ ..,
+        ] if bang.as_char() == '!' => (hash, true, group, rest),
         _ => return None,
     };
-    (group.delimiter() == Delimiter::Bracket).then_some((inner, group, rest))
-}
-
-/// What follows the attributes standing over one thing, the first opened before `after`,
-/// where any of them gates it on a test.
-fn past_attributes_gating(mut after: &[TokenTree]) -> Option<&[TokenTree]> {
-    let (style, ..) = attribute(after)?;
-    let (mut gated, mut left) = (false, after);
-    while let Some((inner, group, rest)) = attribute(left)
-        && inner == style
-    {
-        gated |= syn::parse2(group.stream()).is_ok_and(|meta| gates_on_test(&meta));
-        after = rest;
-        left = match rest {
-            [TokenTree::Punct(hash), next @ ..] if hash.as_char() == '#' => next,
-            _ => &[],
-        };
-    }
-    gated.then_some(after)
+    (hash.as_char() == '#' && group.delimiter() == Delimiter::Bracket)
+        .then_some((inner, group, rest))
 }
 
 /// Each reading of what a gate stands over, handing back how many tokens it leaves.

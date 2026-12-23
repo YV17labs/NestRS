@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, TokenStream, TokenTree};
 use syn::{Item, Visibility};
 
 use super::support::{is_ident_char, words};
@@ -51,6 +51,9 @@ enum Uncertain {
     /// An inline module in the moved file, whose `super::` counts from it, not
     /// from the feature.
     InlineModule,
+    /// A `mod x;` or an `include!` in the moved file, whose file is found from where
+    /// `entity.rs` stands.
+    RelativeFile,
     /// A path climbing two levels or more through a group, `super::{super::X, Y}`, in
     /// which no `crate::` path stands.
     GroupedPath,
@@ -67,6 +70,9 @@ impl Uncertain {
             Self::VisibleModule => "a visible `entity` module, which other modules may name",
             Self::SecondModule => "a second `entity` module beside the file `entity.rs`",
             Self::InlineModule => "an inline module, whose `super::` paths count from it",
+            Self::RelativeFile => {
+                "a `mod` or an `include` naming a file from where `entity.rs` stands"
+            }
             Self::GroupedPath => "a path climbing more than one level through a `{…}` group",
         }
     }
@@ -95,8 +101,8 @@ impl Promotion {
         let source = read(&from)?;
         let tokens: TokenStream =
             syn::parse_str(&source).map_err(CliError::invalid_port_file(&from))?;
-        if let Some(line) = inline_module(tokens) {
-            return Err(self.refusal(&from, line, Uncertain::InlineModule));
+        if let Some((line, why)) = anchored(tokens) {
+            return Err(self.refusal(&from, line, why));
         }
         if let Some(line) = grouped_climb(&source) {
             return Err(self.refusal(&from, line, Uncertain::GroupedPath));
@@ -174,6 +180,7 @@ impl Promotion {
     fn refusal(&self, path: &Path, line: usize, why: Uncertain) -> CliError {
         let remedy = match why {
             Uncertain::GroupedPath => "Give it a `use` of its own".to_owned(),
+            Uncertain::RelativeFile => "Take it out of `entity.rs`".to_owned(),
             Uncertain::SecondModule => "Give it a name of its own".to_owned(),
             Uncertain::ModuleImported
             | Uncertain::BarePath
@@ -449,19 +456,47 @@ fn in_use_line(source: &str, at: usize) -> bool {
     line.trim_start().starts_with("use ")
 }
 
-/// The line of the first inline module (`mod tests {`) of `tokens`, if any.
-fn inline_module(tokens: TokenStream) -> Option<usize> {
+/// What of `tokens`, the moved file's, counts from where the file stands, by its line: an
+/// inline module, or a file named from there.
+fn anchored(tokens: TokenStream) -> Option<(usize, Uncertain)> {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
-    (0..trees.len()).find_map(|at| match &trees[at..] {
-        [
-            TokenTree::Ident(word),
-            TokenTree::Ident(_),
-            TokenTree::Group(_),
-            ..,
-        ] if word == "mod" => Some(word.span().start().line),
-        [TokenTree::Group(group), ..] => inline_module(group.stream()),
-        _ => None,
+    (0..trees.len()).find_map(|at| {
+        let why = match &trees[at..] {
+            [
+                TokenTree::Ident(word),
+                TokenTree::Ident(_),
+                TokenTree::Group(_),
+                ..,
+            ] if word == "mod" => Uncertain::InlineModule,
+            [
+                TokenTree::Ident(word),
+                TokenTree::Ident(_),
+                TokenTree::Punct(end),
+                ..,
+            ] if word == "mod" && end.as_char() == ';' => Uncertain::RelativeFile,
+            [
+                TokenTree::Ident(word),
+                TokenTree::Punct(bang),
+                TokenTree::Group(argument),
+                ..,
+            ] if bang.as_char() == '!' && includes(word, argument) => Uncertain::RelativeFile,
+            [TokenTree::Group(group), ..] => return anchored(group.stream()),
+            _ => return None,
+        };
+        Some((trees[at].span().start().line, why))
     })
+}
+
+/// Whether `word!(…)` takes in a file named from the source's own folder: a path another
+/// macro builds, as from `CARGO_MANIFEST_DIR`, is not one.
+fn includes(word: &Ident, argument: &Group) -> bool {
+    matches!(
+        word.to_string().as_str(),
+        "include" | "include_str" | "include_bytes"
+    ) && matches!(
+        argument.stream().into_iter().next(),
+        Some(TokenTree::Literal(_))
+    )
 }
 
 #[cfg(test)]
@@ -697,14 +732,52 @@ mod tests {
     }
 
     #[test]
-    fn an_inline_module_is_found_and_a_declaration_is_not() {
-        for (source, line) in [
-            ("mod entity;\n#[cfg(test)]\nmod tests {\n}\n", Some(3)),
-            ("pub(crate) mod scopes {\n}\n", Some(1)),
-            ("pub mod http;\nmod service;\n", None),
+    fn what_counts_from_where_the_file_stands_is_found_by_its_line() {
+        for (source, found) in [
+            (
+                "#[cfg(test)]\nmod tests {\n}\n",
+                Some((2, Uncertain::InlineModule)),
+            ),
+            (
+                "pub(crate) mod scopes {\n}\n",
+                Some((1, Uncertain::InlineModule)),
+            ),
+            (
+                "#[cfg(test)]\nmod tests;\n",
+                Some((2, Uncertain::RelativeFile)),
+            ),
+            ("mod columns;\n", Some((1, Uncertain::RelativeFile))),
+            (
+                "#[path = \"columns.rs\"]\npub mod columns;\n",
+                Some((2, Uncertain::RelativeFile)),
+            ),
+            (
+                "include!(\"columns.rs\");\n",
+                Some((1, Uncertain::RelativeFile)),
+            ),
+            (
+                "const SEED: &str = std::include_str!(\"seed.json\");\n",
+                Some((1, Uncertain::RelativeFile)),
+            ),
+            (
+                "const SEED: &[u8] = include_bytes!(\"seed.bin\");\n",
+                Some((1, Uncertain::RelativeFile)),
+            ),
+            (
+                "#[doc = include_str!(\"post.md\")]\nstruct Model;\n",
+                Some((1, Uncertain::RelativeFile)),
+            ),
+            (
+                "const SEED: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/seed.json\"));\n",
+                None,
+            ),
+            (
+                "// mod tests;\n/// include_str!(\"post.md\")\nfn include(path: &str) {}\n",
+                None,
+            ),
         ] {
             let tokens = source.parse().expect("the source lexes");
-            assert_eq!(inline_module(tokens), line, "{source}");
+            assert_eq!(anchored(tokens), found, "{source}");
         }
     }
 

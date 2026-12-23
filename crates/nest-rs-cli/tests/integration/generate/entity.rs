@@ -601,6 +601,13 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
             inline,
             pointed,
         ),
+        (
+            "entity.rs",
+            "#[cfg(test)]\nmod tests;\n",
+            2,
+            "a `mod` or an `include` naming a file from where `entity.rs` stands",
+            "Take it out of `entity.rs`, then re-run",
+        ),
     ] {
         let edited = feature.join(file);
         let standing = fs::read_to_string(&edited).unwrap();

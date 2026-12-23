@@ -129,7 +129,7 @@ pub enum CliError {
 
     /// `g entity` adding a second entity to a feature whose lone `entity.rs`
     /// cannot move to `entities/` with certainty: a reference the move would
-    /// break, by file and line.
+    /// break, or what holds the file where it stands, by file and line.
     #[error(
         "feature `{feature}` keeps its entity in `entity.rs`, and a second one moves it to \
          `entities/{stem}.rs` — but `{at}` holds {what}, which the move cannot rewrite with \

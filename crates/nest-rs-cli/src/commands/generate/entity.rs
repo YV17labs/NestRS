@@ -9,8 +9,8 @@
 //! `entities.rs`. The layout and what else the port holds are read off its module tree
 //! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
 //! `entity.rs` becoming the first of several moves into `entities/` in the same
-//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming the
-//! reference it cannot rewrite with certainty. A port whose `#[subject]`, written by
+//! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming what it
+//! cannot carry over with certainty. A port whose `#[subject]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
 //! edited beyond what the generator wrote.

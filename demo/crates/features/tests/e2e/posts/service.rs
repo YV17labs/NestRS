@@ -9,7 +9,7 @@ use features::posts::{
     PostsService,
 };
 use features::testing::{RedisDatabase, connection, seed_org, seed_user};
-use features::users::UserRole;
+use features::users::{ActiveModel as UserActive, UserRole};
 use features::{Claims, Role, Subject};
 use nest_rs::authz::{Ability, AbilityBuilder, AbilityFactory, with_ability};
 use nest_rs::core::module;
@@ -127,6 +127,32 @@ async fn publish_in_an_attempt(
         Err(Some(why)) => Settlement::Unhonoured(why),
         Ok(()) | Err(None) => Settlement::Settled,
     }
+}
+
+async fn publishing() -> (
+    HeadlessApp,
+    Arc<DatabaseConnection>,
+    Arc<PostsService>,
+    Arc<dyn UnitOfWork>,
+) {
+    let app = HeadlessApp::builder()
+        .module::<PublishingHarness>()
+        .ephemeral_database::<migrations::Migrator>()
+        .mail_capture()
+        .build_headless()
+        .await
+        .expect("the publishing app boots against a throwaway database");
+    app.init().await.expect("the init hooks run");
+    let conn = connection(app.container());
+    let svc = app
+        .container()
+        .get::<PostsService>()
+        .expect("PostsService is provided");
+    let unit_of_work = app
+        .container()
+        .get_dyn::<dyn UnitOfWork>()
+        .expect("SeaOrmDatabaseModule binds the unit of work");
+    (app, conn, svc, unit_of_work)
 }
 
 async fn notifications(conn: &DatabaseConnection) -> Vec<String> {
@@ -252,23 +278,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
 
 #[tokio::test]
 async fn an_author_whose_address_no_mail_takes_is_published_and_mailed_nothing() {
-    let app = HeadlessApp::builder()
-        .module::<PublishingHarness>()
-        .ephemeral_database::<migrations::Migrator>()
-        .mail_capture()
-        .build_headless()
-        .await
-        .expect("the publishing app boots against a throwaway database");
-    app.init().await.expect("the init hooks run");
-    let conn = connection(app.container());
-    let svc = app
-        .container()
-        .get::<PostsService>()
-        .expect("PostsService is provided");
-    let unit_of_work = app
-        .container()
-        .get_dyn::<dyn UnitOfWork>()
-        .expect("SeaOrmDatabaseModule binds the unit of work");
+    let (app, conn, svc, unit_of_work) = publishing().await;
     let org_id = seed_org(&conn, "Acme").await;
 
     for email in ["ada..lovelace@acme.test", "ada@127.0.0.1"] {
@@ -303,6 +313,51 @@ async fn an_author_whose_address_no_mail_takes_is_published_and_mailed_nothing()
             "{line:?}",
         );
         assert!(!line.quotes(email), "{line:?}");
+    }
+    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+}
+
+#[tokio::test]
+async fn an_author_nobody_can_read_is_published_and_mailed_nothing() {
+    let (app, conn, svc, unit_of_work) = publishing().await;
+    let org_id = seed_org(&conn, "Acme").await;
+    let elsewhere = seed_org(&conn, "Globex").await;
+    let admin = seed_user(&conn, org_id, "Eve", "eve@acme.test", UserRole::Admin).await;
+    let gone = seed_user(&conn, org_id, "Ada", "ada@acme.test", UserRole::User).await;
+    UserActive {
+        id: Set(gone),
+        deleted_at: Set(Some(Utc::now().fixed_offset())),
+        ..Default::default()
+    }
+    .update(&*conn)
+    .await
+    .expect("the author is deleted");
+    let foreign = seed_user(&conn, elsewhere, "Bob", "bob@globex.test", UserRole::User).await;
+
+    for (author_id, why) in [(gone, "deleted"), (foreign, "in another org")] {
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+        let logs = LogCapture::install();
+        assert_eq!(
+            publish_in_an_attempt(
+                &unit_of_work,
+                &svc,
+                &conn,
+                post,
+                publisher(org_id, admin),
+                true,
+            )
+            .await,
+            Settlement::Settled,
+            "{why}",
+        );
+        assert_eq!(status(&conn, post).await, PostStatus::Published, "{why}");
+
+        let line = logs.expect_one(
+            features::posts::TARGET,
+            "post published with no mail: its author cannot be read",
+        );
+        assert_eq!(line.level, "debug");
+        assert_eq!(line.field("id"), Some(post.to_string()));
     }
     assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
 }

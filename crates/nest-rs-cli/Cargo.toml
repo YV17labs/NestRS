@@ -71,6 +71,9 @@ nest-rs-codegen = { path = "../nest-rs-codegen" }
 # test reads off each migration itself.
 nest-rs-seaorm = { path = "../nest-rs-seaorm", features = ["queue", "schedule"] }
 sea-orm-migration.workspace = true
+# The generated `migrate` binary runs on a database of the test's own.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["orm"] }
+tokio.workspace = true
 # `figment::Jail` sets and restores the working directory and the environment
 # the loader reads, as `nest-rs-config`'s own suite does.
 figment = { workspace = true, features = ["test"] }

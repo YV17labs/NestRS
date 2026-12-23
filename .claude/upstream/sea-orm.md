@@ -136,14 +136,14 @@
   (`Cargo.toml`, `[dependencies.sea-orm]`), so sea-orm's defaults — `macros`,
   `with-json`, `with-chrono`, `with-rust_decimal`, `with-uuid`, `with-time`,
   `sqlite-use-returning-for-3_35`, `stream` — are on in every build linking it.
-  `cargo tree -e features,no-dev -i sea-orm` on `nest-rs-seaorm --features queue`
-  and on `nest-rs-testing --features orm` shows `sea-orm feature "default"` from
+  `cargo tree -e features,no-dev -i sea-orm` on `nest-rs-seaorm` and
+  on `nest-rs-testing --features orm` shows `sea-orm feature "default"` from
   `sea-orm-migration v2.0.4`.
 - **Effect** — an app with a migrations crate, the one `nestrs new` writes
   included, compiles sea-orm with chrono, time and rust_decimal whatever its own
-  `sea-orm` line turns off, and so do the queue's outbox binding and the testing
-  kit's `orm`. chrono, declared unmaintained (RUSTSEC-2026-0543), stays in such
-  an app's tree even where nestrs would stop naming it.
+  `sea-orm` line turns off, and so do `nest-rs-seaorm` and the testing kit's
+  `orm`. chrono, declared unmaintained (RUSTSEC-2026-0543), stays in such an
+  app's tree even where nestrs would stop naming it.
 - **Our side** — the documented fact, in
   `.claude/decisions/public-dependencies.md` (2026-11-18, chrono); the
   framework's own `sea-orm` and `sea-orm-migration` lines set

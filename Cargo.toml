@@ -134,8 +134,7 @@ url = "2.5"
 # Public. `=`: sea-orm's types are `Repo`'s API, so even a minor is a reviewed
 # bump, both pins together.
 sea-orm = { version = "=2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio", "macros", "with-uuid"] }
-# No `cli`: the framework links a migration (`OutboxMigration`) and a migrator,
-# never the migration command line, which an app's own migrations crate takes.
+# No `cli`: `nest_rs::seaorm::migrate` is the migration command line.
 sea-orm-migration = { version = "=2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio"] }
 # Named for its feature alone: sea-orm's `runtime-tokio-rustls` selects sqlx's
 # ring backend, which deny.toml bans.

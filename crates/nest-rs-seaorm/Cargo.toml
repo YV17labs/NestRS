@@ -51,18 +51,19 @@ health = ["dep:nest-rs-health"]
 # `QueueOutboxModule`, and `OutboxMigration`, which creates its table. The
 # umbrella's `queue` feature forwards it, so an app binding a database and a
 # queue backend files a job pushed inside a transaction after its commit.
-queue = ["dep:nest-rs-queue", "dep:sea-orm-migration", "dep:futures-util"]
+queue = ["dep:nest-rs-queue", "dep:futures-util"]
 # The schedule port's occurrence lock in the app's Postgres: `SeaOrmScheduleModule`
 # binds `SeaOrmOccurrenceLock` as the `dyn OccurrenceLock` a job declared
 # `replicas = "one"` claims through, and `ScheduleClaimsMigration` creates its
 # table. The umbrella's `seaorm-schedule` feature forwards it.
-schedule = ["dep:nest-rs-schedule", "dep:sea-orm-migration"]
+schedule = ["dep:nest-rs-schedule"]
 # Convenience for tests and exemplars.
 full = ["http", "graphql", "health", "queue", "schedule"]
 
 [dependencies]
+# `logging`: the console `migrate` installs.
 # `seaorm`: `nest_rs_core::Secret` as a column type.
-nest-rs-core = { workspace = true, features = ["seaorm"] }
+nest-rs-core = { workspace = true, features = ["logging", "seaorm"] }
 # `#[expose]`, re-exported at the root.
 nest-rs-seaorm-macros.workspace = true
 # The ORM-agnostic unit-of-work port: `SeaOrmUnitOfWork` implements
@@ -82,6 +83,9 @@ validator.workspace = true
 # `Ability` (`condition_for`); the ambient `Ability` itself lives in nest-rs-authz.
 nest-rs-authz.workspace = true
 sea-orm = { workspace = true, features = ["with-chrono"] }
+# Public: `migrate` runs an app's `MigratorTrait`, and `OutboxMigration` and
+# `ScheduleClaimsMigration` are `MigrationTrait`s its migrator lists.
+sea-orm-migration.workspace = true
 # The pool's TLS backend, selected here because sea-orm cannot select it.
 sqlx.workspace = true
 # The URL's query read through sqlx's own parse, so the certificate file the
@@ -129,9 +133,6 @@ nest-rs-queue = { workspace = true, optional = true }
 # Behind `schedule`: the `dyn OccurrenceLock` seam the lock binding declares,
 # and the remedy sentence every lock binding shares.
 nest-rs-schedule = { workspace = true, optional = true }
-# Behind `queue` and `schedule`: `OutboxMigration` and `ScheduleClaimsMigration`
-# are `MigrationTrait`s an app's migrator lists beside its own.
-sea-orm-migration = { workspace = true, optional = true }
 # Behind `queue`: the boxed futures `OutboxStore` and `OutboxClaim` answer.
 futures-util = { workspace = true, optional = true }
 # Behind `http`: the extractor and the error mapping a route reads.
@@ -188,8 +189,6 @@ tokio = { workspace = true, features = ["test-util"] }
 # The schedule e2e declares `#[scheduled]` jobs claiming through
 # `SeaOrmOccurrenceLock`, and boots their scheduler.
 nest-rs-schedule = { path = "../nest-rs-schedule" }
-# The outbox e2e migrates an ephemeral database with `OutboxMigration`.
-sea-orm-migration.workspace = true
 # `figment::Jail` declares each profile, so the tests show what a deployment
 # says of the URL it wrote.
 figment = { workspace = true, features = ["test"] }

@@ -96,7 +96,7 @@ impl FieldSet {
     }
 
     /// The fields both sets permit.
-    fn narrowed(mut self, other: &FieldSet) -> FieldSet {
+    pub(crate) fn narrowed(mut self, other: &FieldSet) -> FieldSet {
         self.narrow(other);
         self
     }
@@ -157,7 +157,7 @@ impl Rule {
 }
 
 /// The rows a rule's `when` narrows it to, its entity erased: the predicate a
-/// factory wrote, or two that [`Ability::intersection`] conjoined.
+/// factory wrote, or two conjoined, a rule's own or [`Ability::intersection`]'s.
 #[derive(Clone)]
 pub(crate) enum When {
     /// A `Predicate` of the rule's keyed subject.

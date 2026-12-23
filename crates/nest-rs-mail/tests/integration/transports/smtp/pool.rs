@@ -119,6 +119,36 @@ async fn an_idle_connection_the_server_gave_up_is_replaced_once() {
     }
 }
 
+/// A transaction the server did not say it reset still holds its recipients: the
+/// next mail spoken on it would reach them too.
+#[tokio::test]
+async fn a_transaction_the_server_did_not_reset_takes_its_connection_with_it() {
+    let authority = TestAuthority::new();
+    for (refusal, reset) in [
+        ("550 5.1.1 never", Some("451 later")),
+        ("550 5.1.1 never", Some("502 what")),
+        ("550 5.1.1 never", Some("354 go ahead")),
+        ("550 5.1.1 never", None),
+        ("421 4.3.2 closing", Some("250 ok")),
+    ] {
+        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        let config = MailConfig {
+            command_timeout: SHORT,
+            ..dialling(&peer, &authority)
+        };
+        let (_app, mailer) = booted(config).await;
+        peer.answers("RCPT", refusal);
+        match reset {
+            Some(reply) => peer.answers("RSET", reply),
+            None => peer.falls_silent("RSET"),
+        }
+        mailer.send(mail()).await.expect_err("a refused recipient");
+        sent(&mailer).await;
+        assert_eq!(peer.connections(), 2, "{refusal}, then {reset:?}");
+        assert_eq!(peer.messages().len(), 1, "{refusal}, then {reset:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_connection_lost_otherwise_is_not_replaced() {
     let authority = TestAuthority::new();

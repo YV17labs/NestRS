@@ -124,7 +124,7 @@ const FRAMEWORK: &[FrameworkCrate] = &[
         "nest_rs_authz",
         "authz",
         "authz",
-        "`#[authorize]` or `#[public(Action, Subject)]`",
+        "`#[authorize]` or `#[public(Action, Entity)]`",
     ),
     row("nest_rs_oauth_client", "oauth::client", "oauth-client"),
     row(
@@ -776,7 +776,7 @@ mod tests {
         });
         let req = version_req();
         let chain = quote!(
-            ::nest_rs::__requires_authz! { "`#[authorize]` or `#[public(Action, Subject)]`" #req [] __requires_graphql __requires_end }
+            ::nest_rs::__requires_authz! { "`#[authorize]` or `#[public(Action, Entity)]`" #req [] __requires_graphql __requires_end }
         )
         .to_string();
         assert!(out.ends_with(&chain), "{out}");

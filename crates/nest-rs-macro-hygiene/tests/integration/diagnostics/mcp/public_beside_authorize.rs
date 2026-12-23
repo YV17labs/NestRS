@@ -1,4 +1,4 @@
-//! An operation is open or gated: `#[public(Action, Subject)]` beside
+//! An operation is open or gated: `#[public(Action, Entity)]` beside
 //! `#[authorize]` contradicts as the bare word does.
 
 // The macro bails before emitting the item, so every import is unused by the

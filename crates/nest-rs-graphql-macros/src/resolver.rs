@@ -25,9 +25,10 @@ use nest_rs_codegen::__private::{
     injected_methods_with_layers, injected_names_with_layers, injected_optional_fns,
     injected_remedies_fn, injects_impls, interceptor_specs, key_as_written, layer_deps,
     mixed_site_ident, no_row_answered, no_tail_decoded, normalize_forwarded_args, nth_generic_type,
-    one_role_per_method, piped_input, reject_meta_on_operations, return_type, scoped_specs,
-    shared_receiver, site_items, site_ref, spelled, tail_param, take_posture, takes_value,
-    type_label, unit_of_work_required, unknown_argument, validate_argument, withheld, written_attr,
+    one_role_per_method, piped_input, posture_expected, reject_meta_on_operations, return_type,
+    scoped_specs, shared_receiver, site_items, site_ref, spelled, tail_param, take_posture,
+    takes_value, type_label, unit_of_work_required, unknown_argument, validate_argument, withheld,
+    written_attr,
 };
 
 pub(crate) fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -230,7 +231,7 @@ pub(crate) fn resolver_host(self_ty: &Type) -> TokenStream2 {
     quote!(<#self_ty as ::nest_rs_graphql::__private::ResolverHost>)
 }
 
-/// `#[authorize(Action, Subject)]` or `#[public(Action, Subject)]` parsed off an
+/// `#[authorize(Action, Entity)]` or `#[public(Action, Entity)]` parsed off an
 /// operation: what its declared access posture gates on.
 struct AuthorizeSpec {
     action: Path,
@@ -250,7 +251,7 @@ enum AuthorizeArg {
     IdArg(Ident, Ident),
 }
 
-/// The keys an operation's posture takes beside its action and subject.
+/// The keys an operation's posture takes beside its action and what it names.
 const POSTURE_KEYS: &[&str] = &["bind", "id_arg"];
 
 /// One token of `#[word(...)]`.
@@ -298,22 +299,22 @@ fn refused(
 /// The posture's shape refusal, in the words of the attribute `word` names.
 fn posture_shape(word: &str) -> String {
     format!(
-        "expected `#[{word}(Action, Subject)]` — e.g. `#[{word}(Read, users::Entity)]`. \
-         `bind = Service` (optionally `id_arg = ident`) binds the subject from an id argument, \
+        "{}. `bind = Service` (optionally `id_arg = ident`) loads the row an id argument names, \
          and lets the entity be omitted (derived from `Service::Entity`): \
-         `#[{word}(Update, bind = ArtworksService)]`"
+         `#[{word}(Update, bind = ArtworksService)]`",
+        posture_expected(word),
     )
 }
 
 /// What an operation with no posture at all is told.
 const POSTURE_REQUIRED: &str = "every `#[query]`/`#[mutation]`/`#[subscription]`/`#[entity]` \
-     declares its access posture: `#[authorize(Action, Subject)]` (class-level gate, and the \
-     reads it opens — e.g. `#[authorize(Read, users::Entity)]`) for a caller a principal backs, \
-     `#[public(Action, Subject)]` for the same on what any caller may read, or a bare `#[public]` \
-     (a caller with no credential is admitted, and the operation reads nothing a grant guards — \
-     `#[use_guards]` guards still run)";
+     declares its access posture: `#[authorize(Action, Entity)]` (class-level gate, and the \
+     reads it opens — e.g. `#[authorize(Read, users::Entity)]`, or a `#[capability]` in the \
+     entity's place) for a caller a principal backs, `#[public(Action, Entity)]` for the same on \
+     what any caller may read, or a bare `#[public]` (a caller with no credential is admitted, \
+     and the operation reads nothing a grant guards — `#[use_guards]` guards still run)";
 
-/// Read `#[word(Action, Subject)]` or `#[word(Action, bind = Service)]`.
+/// Read `#[word(Action, Entity)]` or `#[word(Action, bind = Service)]`.
 fn gate_of(attr: &Attribute, word: &'static str) -> syn::Result<AuthorizeSpec> {
     let shape_err = || syn::Error::new_spanned(attr, posture_shape(word));
     if !matches!(attr.meta, syn::Meta::List(_)) {
@@ -362,13 +363,13 @@ fn gate_of(attr: &Attribute, word: &'static str) -> syn::Result<AuthorizeSpec> {
             nest_rs_codegen::__private::unmasked_refused(),
         ));
     }
-    let mut subject = positional;
-    let (action, entity) = match (subject.len(), bind.is_some()) {
+    let mut named = positional;
+    let (action, entity) = match (named.len(), bind.is_some()) {
         (2, _) => {
-            let entity = subject.remove(1);
-            (subject.remove(0), Some(entity))
+            let entity = named.remove(1);
+            (named.remove(0), Some(entity))
         }
-        (1, true) => (subject.remove(0), None),
+        (1, true) => (named.remove(0), None),
         _ => return Err(shape_err()),
     };
     Ok(AuthorizeSpec {
@@ -699,9 +700,10 @@ fn wrapper_output(sig: &Signature) -> syn::ReturnType {
 /// stream a type names is wrapped as it is, `FieldAnswers<S>`: its item read
 /// through `Stream` here, a type that is no stream would fail this signature,
 /// ahead of the body's refusal saying why (`answers_a_stream`). `gated`, a
-/// posture naming a subject, filters the stream by item, and the filter's type
-/// has no name: the field answers what the named stream yields, read through
-/// `AnsweredStream`, whose refusal of a type that is no stream says why itself.
+/// posture naming an entity or a capability, filters the stream by item, and the
+/// filter's type has no name: the field answers what the named stream yields,
+/// read through `AnsweredStream`, whose refusal of a type that is no stream says
+/// why itself.
 fn root_output(sig: &Signature, root: RootKind, gated: bool) -> syn::ReturnType {
     let value = returned(sig).value();
     let item: Type = match (root, &value) {
@@ -1044,7 +1046,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let mut entity_claims: Vec<TokenStream2> = Vec::new();
     // One per operation writing an entity beside `bind`: the service's own.
     let mut bound_entities: Vec<TokenStream2> = Vec::new();
-    // One per bound operation: the unit of work its subject loads in.
+    // One per bound operation: the unit of work its row loads in.
     let mut unit_requirements: Vec<TokenStream2> = Vec::new();
     // Each field's handler and site, and the sites the boot composes.
     let mut sites: Vec<TokenStream2> = Vec::new();
@@ -1260,8 +1262,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                          forgetting is invisible: the router calls `_entities` with a *reference* \
                          — `{__typename, <key fields>}` — for an entity the client never named, so \
                          an ungated one is readable from outside every `#[authorize]` in the \
-                         schema. Write `#[authorize(Action, Subject)]` (class gate, and the \
-                         reads it opens) or `#[public(Action, Subject)]`, or a bare `#[public]` for an \
+                         schema. Write `#[authorize(Action, Entity)]` (class gate, and the \
+                         reads it opens) or `#[public(Action, Entity)]`, or a bare `#[public]` for an \
                          entity reading nothing a grant guards",
                     ));
                 }
@@ -1323,7 +1325,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                      that is absent and `FORBIDDEN` for one the ability withholds, which on a \
                      field the router addresses **by key** is an existence oracle — a caller \
                      learns which keys exist by asking for them. That distinction is right on a \
-                     mutation, whose subject the caller already named. Load the row in the body \
+                     mutation, whose row the caller already named. Load the row in the body \
                      instead (`CrudService::access`) and answer `None` for both, so a reference \
                      the caller may not resolve is indistinguishable from one that resolves to \
                      nothing",
@@ -1334,16 +1336,11 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 .and_then(|s| s.bind.as_ref().map(|b| (s, b)))
             {
                 Some((spec, service)) => {
-                    let Some(subject_ident) = authorized_param_ident(&sig) else {
+                    let Some(row_ident) = authorized_param_ident(&sig) else {
                         return Err(syn::Error::new_spanned(&method_name, BIND_NEEDS_AUTHORIZED));
                     };
                     let id_ident = spec.id_arg.clone().unwrap_or_else(|| format_ident!("id"));
-                    Some((
-                        service.clone(),
-                        subject_ident,
-                        id_ident,
-                        spec.action.clone(),
-                    ))
+                    Some((service.clone(), row_ident, id_ident, spec.action.clone()))
                 }
                 None => {
                     if let Some(param) = authorized_param(&sig) {
@@ -1361,7 +1358,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             // Under `bind` with no entity written, the posture reads the `E` of
             // the `Authorized<Action, E>` parameter, asserted the service's once
             // rather than projected off the service at every use.
-            let subject_entity: Option<TokenStream2> =
+            let gated_entity: Option<TokenStream2> =
                 authorize_spec
                     .as_ref()
                     .and_then(|spec| match (&spec.entity, &spec.bind) {
@@ -1377,7 +1374,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                     bind: Some(service),
                     ..
                 }),
-            ) = (&subject_entity, &authorize_spec)
+            ) = (&gated_entity, &authorize_spec)
             {
                 bound_entities.push(quote_spanned! {entity.span()=>
                     #(#cfgs)*
@@ -1385,7 +1382,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 });
             }
             let piped = piped_args(&sig);
-            // On the wire, the bound subject becomes its `id` string and each pipe its
+            // On the wire, the bound row becomes its `id` string and each pipe its
             // `T`; a `Scoped<T>`, an `Ambient<T>` or a `&DataLoader<L>` is no argument
             // at all.
             let wrapper_sig = {
@@ -1420,8 +1417,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                     }) else {
                         continue;
                     };
-                    if let Some((_, subject_ident, id_ident, _)) = &bind_info
-                        && arg_ident == *subject_ident
+                    if let Some((_, row_ident, id_ident, _)) = &bind_info
+                        && arg_ident == *row_ident
                     {
                         *input = parse_quote!(#id_ident: ::nest_rs_graphql::async_graphql::ID);
                         continue;
@@ -1437,8 +1434,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             let call_args: Vec<TokenStream2> = arg_idents
                 .iter()
                 .map(|ident| match &bind_info {
-                    Some((_, subject_ident, _, _)) if ident == subject_ident => {
-                        quote!(__subject)
+                    Some((_, row_ident, _, _)) if ident == row_ident => {
+                        quote!(__row)
                     }
                     _ => quote!(#ident),
                 })
@@ -1461,7 +1458,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             let route_label = format!("{role_label} {method_name}");
             let (mut gsig, gctx) = ensure_ctx_param(&wrapper_sig);
             gsig.output = root_output(&sig, root_kind, authorize_spec.is_some());
-            let authz_entity = |spec: &AuthorizeSpec| match &subject_entity {
+            let authz_entity = |spec: &AuthorizeSpec| match &gated_entity {
                 Some(entity) => entity.clone(),
                 None => {
                     #[expect(
@@ -1505,17 +1502,17 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             // After the class gate, so a class-denied caller never reaches the database.
             let bind_prelude = bind_info.as_ref().map(|(service, _, id_ident, action)| {
                 quote! {
-                    let __subject = ::nest_rs_seaorm::__private::graphql_bind::<#action, #service>(
+                    let __row = ::nest_rs_seaorm::__private::graphql_bind::<#action, #service>(
                         #gctx, &#id_ident,
                     )
                     .await
                     .map_err(::nest_rs_graphql::__private::FieldFailure::from)?;
                 }
             });
-            // Under a posture naming a subject, an item whose rows refuse leaves the
-            // stream — a row, a list's, one inside an `Option` or a `Result` — so a
-            // subscriber learns no key of a push it may not read; every item is a
-            // push, judged where the socket polls the stream.
+            // Under a posture naming an entity or a capability, an item whose rows
+            // refuse leaves the stream — a row, a list's, one inside an `Option` or a
+            // `Result` — so a subscriber learns no key of a push it may not read; every
+            // item is a push, judged where the socket polls the stream.
             let body = match (root_kind, authorize_spec.is_some()) {
                 (RootKind::Subscription, true) => quote! {
                     match #call {
@@ -1554,7 +1551,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 }
             });
             // The wire values, before a pipe runs over one and before a bound
-            // subject is read.
+            // row is read.
             let bound_id = bind_info.as_ref().map(|(_, _, id_ident, _)| id_ident);
             let validate_prelude = validate_args(&wrapper_sig.inputs, bound_id.as_slice());
             let tail_prelude = tail_bindings(&tail);
@@ -2656,9 +2653,10 @@ mod tests {
         );
     }
 
-    /// Under a posture naming a subject a stream is filtered by item, so a named
-    /// one answers what it yields, read by its type whatever the `Result` around
-    /// it; one written `impl Stream` answers the item its bound names, as ungated.
+    /// Under a posture naming an entity or a capability a stream is filtered by
+    /// item, so a named one answers what it yields, read by its type whatever the
+    /// `Result` around it; one written `impl Stream` answers the item its bound
+    /// names, as ungated.
     #[test]
     fn a_gated_subscription_answers_the_items_its_named_stream_yields() {
         for (answer, item) in [

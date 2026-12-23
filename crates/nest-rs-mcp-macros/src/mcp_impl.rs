@@ -182,9 +182,8 @@ struct Operation {
     metas: Vec<syn::Expr>,
     /// A `#[resource]`'s template and the parameters its variables fill.
     resource: Option<ResourceDecl>,
-    /// The subject a `#[resource]`'s `#[authorize(Action, bind = Service)]`
-    /// loads.
-    bound: Option<resource::BoundSubject>,
+    /// The row a `#[resource]`'s `#[authorize(Action, bind = Service)]` loads.
+    bound: Option<resource::BoundRow>,
 }
 
 impl Operation {
@@ -823,7 +822,7 @@ fn dispatch(
         }
     });
     let bound_prelude = op.bound.as_ref().map(|bound| {
-        let resource::BoundSubject {
+        let resource::BoundRow {
             ident,
             ty,
             action,
@@ -833,7 +832,7 @@ fn dispatch(
         let id = resource::bound_id();
         // After the gate, so a refused caller pays for no read.
         quote! {
-            let #ident: #ty = ::nest_rs_mcp::__private::bound_subject(
+            let #ident: #ty = ::nest_rs_mcp::__private::bound_row(
                 ::nest_rs_seaorm::__private::resource_bind::<#action, #service>(#id).await,
             )?;
         }
@@ -1105,7 +1104,7 @@ fn take_operation(
     let mut bound = None;
     match (role, resource.as_mut()) {
         (Role::Resource, Some(decl)) => {
-            bound = resource::bound_subject(decl, &sig, &posture)?;
+            bound = resource::bound_row(decl, &sig, &posture)?;
             resource::bind_variables(decl, &sig, bound.is_some())?;
         }
         (Role::Resources, _) => resource::refuse_listing_arguments(&sig)?,
@@ -1268,7 +1267,7 @@ fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -
             .map(|(cfgs, item)| Conditional { cfgs, item }),
     );
     let bound_checks = operations.resources.iter().filter_map(|op| {
-        let resource::BoundSubject {
+        let resource::BoundRow {
             entity, service, ..
         } = op.bound.as_ref()?;
         let cfgs = &op.cfgs;
@@ -1540,7 +1539,7 @@ fn posture_rules(role: Role) -> PostureRules {
         bind_unsupported_because: match role {
             Role::Tool | Role::Prompt => Some(
                 "an operation takes one `Parameters<T>` struct, not the named id argument the \
-                 binding reads. Keep the posture naming its subject and load the row in the body \
+                 binding reads. Keep the posture naming its entity and load the row in the body \
                  with the service's `access`",
             ),
             // The template's one variable is the id; `take_operation` refuses

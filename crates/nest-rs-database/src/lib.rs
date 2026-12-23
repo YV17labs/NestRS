@@ -63,7 +63,7 @@
 //!    behind.
 //!
 //! A new ORM integration ships its own row-level-filter equivalent: the
-//! SeaORM pieces (`Repo`, `condition_for`, the bound-subject loader) are unreachable from it.
+//! SeaORM pieces (`Repo`, `condition_for`, the bound-row loader) are unreachable from it.
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 

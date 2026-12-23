@@ -139,7 +139,7 @@ pub mod __private {
         register_host,
     };
     pub use crate::resource::{
-        MimeProbe, MimeProbeFallback, MimeProbeReads, ResourceBody, ResourceListing, bound_subject,
+        MimeProbe, MimeProbeFallback, MimeProbeReads, ResourceBody, ResourceListing, bound_row,
     };
     pub use crate::scope::scoped_parameter;
     pub use crate::uri_template::{TemplateMatch, TemplatePart, UriTemplate};
@@ -265,11 +265,11 @@ pub use nest_rs_mcp_macros::mcp;
 
 /// Declare an `#[mcp]` host's operations on its inherent impl block. A tool a guard
 /// identifying its caller covers at the endpoint needs no posture;
-/// `#[authorize(Action, Subject)]` adds a gate, `nest-rs-authz`'s, and opens the
+/// `#[authorize(Action, Entity)]` adds a gate, `nest-rs-authz`'s, and opens the
 /// operation's reads to the caller's ability, each wire row it answers judged for
 /// that caller where it is built; `#[public]` admits a caller with no credential, the one an
 /// endpoint the app opened takes when it declares no gate: bare it reads nothing a
-/// grant guards, and `#[public(Action, Subject)]` names what that caller reads. Its
+/// grant guards, and `#[public(Action, Entity)]` names what that caller reads. Its
 /// arguments are held to the rules their type declares, a refusal answered
 /// `invalid_params` before the body runs.
 ///

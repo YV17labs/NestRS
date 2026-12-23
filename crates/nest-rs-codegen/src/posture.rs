@@ -1,9 +1,9 @@
 //! The access posture an operation declares, and the sentences that word it.
 //!
-//! `#[authorize(Action, Subject)]`, `#[public]` and `#[public(Action, Subject)]`
+//! `#[authorize(Action, Entity)]`, `#[public]` and `#[public(Action, Entity)]`
 //! beside an operation are the only greppable declaration of what a caller must
 //! be allowed to do. A transport supplies only its name and why an operation of
-//! its binds no subject by id:
+//! its binds no row by id:
 //!
 //! ```
 //! # use nest_rs_codegen::__private::{Posture, PostureRules};
@@ -55,31 +55,40 @@ fn at_most_one_authorize(site: &str) -> String {
 }
 
 /// Why `id_arg` cannot be expressed anywhere but GraphQL: it renames the
-/// argument GraphQL's `bind` synthesises — a route reads its subject's id off
-/// its path instead.
+/// argument GraphQL's `bind` synthesises — a route reads its row's id off its
+/// path instead.
 pub const ID_ARG_UNSUPPORTED_BECAUSE: &str = "it renames the argument GraphQL's `bind = Service` synthesises, and no other \
      transport synthesises one";
 
 /// What `bind` takes, for the sentence an edge prints for any other value.
 pub const BIND_TAKES: &str =
-    "the path of the service that loads the subject, e.g. `bind = FilesService`";
+    "the path of the service that loads the row, e.g. `bind = FilesService`";
 
 /// The sentence an edge prints for `bind = Service` with no parameter to
-/// receive the subject it loads.
+/// receive the row it loads.
 pub const BIND_NEEDS_AUTHORIZED: &str = "`bind = Service` needs a parameter of type \
-     `Authorized<Action, E>` to receive the bound subject — the action in the type must match the \
+     `Authorized<Action, E>` to receive the row it loads — the action in the type must match the \
      one in the attribute (e.g. `#[authorize(Update, bind = FilesService)]` ⇒ \
      `Authorized<Update, FileEntity>`)";
 
 /// The sentence an edge prints for an `Authorized<A, E>` parameter no
 /// `bind = Service` fills: the type carries a loaded row, never the posture.
-pub const AUTHORIZED_NEEDS_BIND: &str = "an `Authorized<Action, E>` parameter receives the subject \
+pub const AUTHORIZED_NEEDS_BIND: &str = "an `Authorized<Action, E>` parameter receives the row \
      `bind = Service` loads, and this operation binds none — declare `bind = Service` in its \
      posture, or drop the parameter: the type carries the row, the attribute the posture";
 
 /// The sentence an edge prints when an operation declares both postures.
 fn posture_contradiction() -> &'static str {
     "`#[authorize(...)]` and `#[public]` contradict — an operation is gated or public, not both"
+}
+
+/// What every edge's shape refusal opens with, in the words of the attribute
+/// `word` names.
+pub fn posture_expected(word: &str) -> String {
+    format!(
+        "expected `#[{word}(Action, Entity)]`, or a `#[capability]` in the entity's place — e.g. \
+         `#[{word}(Read, users::Entity)]`"
+    )
 }
 
 /// The sentence a site prints for an `#[authorize(...)]` key it cannot express.
@@ -91,15 +100,15 @@ pub fn posture_key_unsupported(key: &str, site: &str, because: &str) -> String {
     format!("`{key}` is not available on {site} — {because}")
 }
 
-/// What a posture naming a subject gates on: the class gate, and the reads an
-/// entity's opens to the unit.
+/// What a posture naming an entity or a capability gates on: the class gate, and
+/// the reads it opens to the unit.
 pub struct PostureGate {
     /// The action marker the gate demands (`Read`, `Update`, …).
     pub action: Path,
-    /// The subject the gate acts on — under `bind` alone, the one the
-    /// `Authorized<Action, E>` parameter names.
+    /// The entity or the capability the gate acts on — under `bind` alone, the
+    /// entity the `Authorized<Action, E>` parameter names.
     pub entity: Path,
-    /// `bind = Service`: the service that loads the subject into the
+    /// `bind = Service`: the service that loads the row into the
     /// operation's `Authorized<Action, E>` parameter.
     pub bind: Option<Path>,
 }
@@ -111,12 +120,13 @@ pub struct PostureGate {
               must reach each"
 )]
 pub enum Posture {
-    /// `#[authorize(Action, Subject)]` — a caller a principal backs, gated.
+    /// `#[authorize(Action, Entity)]` — a caller a principal backs, gated.
     Authorize(PostureGate),
     /// `#[public]` — a caller with no credential is admitted, and guards bound
-    /// beside the operation still run. Naming a subject (`#[public(Action,
-    /// Subject)]`) gates and opens the unit's reads as `#[authorize]` does, on
-    /// the ability that caller has; bare, it reads nothing a grant guards.
+    /// beside the operation still run. Naming an entity or a capability
+    /// (`#[public(Action, Entity)]`) gates and opens the unit's reads as
+    /// `#[authorize]` does, on the ability that caller has; bare, it reads
+    /// nothing a grant guards.
     Public(Option<PostureGate>),
     /// Neither: the guards covering the operation decide, and the boot refuses
     /// one no guard covers.
@@ -124,7 +134,7 @@ pub enum Posture {
 }
 
 impl Posture {
-    /// What the posture gates on, where it names a subject.
+    /// What the posture gates on, where it names one.
     pub fn gate(&self) -> Option<&PostureGate> {
         match self {
             Self::Authorize(gate) | Self::Public(Some(gate)) => Some(gate),
@@ -165,7 +175,7 @@ impl Posture {
 }
 
 /// [`Posture::withheld`], for an edge parsing its own posture: `named` is whether
-/// it names a subject.
+/// it names an entity or a capability.
 pub fn withheld(named: bool) -> TokenStream {
     let withheld = !named;
     quote!(#withheld)
@@ -180,7 +190,7 @@ pub fn unmasked_refused() -> &'static str {
 }
 
 /// Take a method's posture attributes off `attrs`, every edge's one reading: what
-/// it gates on, which `gate_of` reads off an attribute naming a subject and the
+/// it gates on, which `gate_of` reads off an attribute naming one and the
 /// word that attribute is written with, and whether it is `#[public]`, named or
 /// bare. `site` is the noun a repeated `#[authorize]` is refused with, and `method`
 /// is where a contradiction is spanned.
@@ -236,7 +246,7 @@ impl PostureRules {
         })
     }
 
-    /// Read `#[word(Action, Subject)]`, and `#[word(Action, bind = Service)]`
+    /// Read `#[word(Action, Entity)]`, and `#[word(Action, bind = Service)]`
     /// where the operation reads an id.
     #[expect(
         clippy::map_err_ignore,
@@ -244,17 +254,13 @@ impl PostureRules {
     )]
     fn gate_of(&self, attr: &Attribute, word: &str, sig: &Signature) -> syn::Result<PostureGate> {
         let malformed = || {
-            let expected = match self.bind_unsupported_because {
-                Some(_) => format!(
-                    "expected `#[{word}(Action, Subject)]` — e.g. `#[{word}(Read, \
-                     users::Entity)]`"
-                ),
-                None => format!(
-                    "expected `#[{word}(Action, Subject)]` — e.g. `#[{word}(Read, \
-                     users::Entity)]`, or `#[{word}(Action, bind = Service)]`, which loads the \
-                     row its one variable names and lets the entity be omitted"
-                ),
-            };
+            let mut expected = posture_expected(word);
+            if self.bind_unsupported_because.is_none() {
+                expected.push_str(&format!(
+                    ", or `#[{word}(Action, bind = Service)]`, which loads the row its one \
+                     variable names and lets the entity be omitted"
+                ));
+            }
             syn::Error::new_spanned(attr, expected)
         };
         let args = attr
@@ -375,7 +381,7 @@ mod tests {
                 async fn list(&self) {}
             )))
             .expect("a well-formed posture");
-        let gate = posture.gate().expect("it names a subject");
+        let gate = posture.gate().expect("it names an entity");
         let entity = &gate.entity;
         assert_eq!(quote!(#entity).to_string(), "users :: Entity");
     }
@@ -405,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn public_naming_a_subject_gates_as_authorize_does() {
+    fn public_naming_an_entity_gates_as_authorize_does() {
         let posture = RULES
             .take(&mut method(quote!(
                 #[public(Read, posts::Entity)]
@@ -424,7 +430,7 @@ mod tests {
                 async fn post(&self, post: Authorized<Read, posts::Entity>) {}
             )))
             .expect("a well-formed binding");
-        let gate = posture.gate().expect("it names a subject");
+        let gate = posture.gate().expect("it names an entity");
         let entity = &gate.entity;
         assert_eq!(quote!(#entity).to_string(), "posts :: Entity");
     }
@@ -432,7 +438,7 @@ mod tests {
     // Spelled through the shared expression, so a posture and an edge parsing its
     // own say one thing.
     #[test]
-    fn a_posture_naming_a_subject_opens_its_reads_and_any_other_withholds_them() {
+    fn a_posture_naming_an_entity_or_a_capability_opens_its_reads_and_any_other_withholds_them() {
         let withheld_by = |tokens| {
             RULES
                 .take(&mut method(tokens))
@@ -477,10 +483,11 @@ mod tests {
                 async fn feed(&self) {}
             )))
             .err()
-            .expect("it names no subject");
+            .expect("it names nothing");
+        let refused = err.to_string();
         assert!(
-            err.to_string().contains("#[public(Action, Subject)]"),
-            "{err}"
+            refused.contains("#[public(Action, Entity)]") && refused.contains("#[capability]"),
+            "{refused}"
         );
     }
 
@@ -541,14 +548,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bind_with_no_parameter_to_receive_its_subject_is_refused() {
+    fn a_bind_with_no_parameter_to_receive_its_row_is_refused() {
         let err = BINDING
             .take(&mut method(quote!(
                 #[authorize(Read, bind = PostsService)]
                 async fn post(&self) {}
             )))
             .err()
-            .expect("nothing receives the subject");
+            .expect("nothing receives the row");
         assert!(err.to_string().contains("Authorized<Action, E>"), "{err}");
     }
 
@@ -560,7 +567,7 @@ mod tests {
                 async fn post(&self, post: Authorized<Read, posts::Entity>) {}
             )))
             .err()
-            .expect("one service loads the subject");
+            .expect("one service loads the row");
         assert_eq!(err.to_string(), duplicate_argument("authorize", "bind"));
     }
 
@@ -584,7 +591,7 @@ mod tests {
                 async fn ping(&self) {}
             )))
             .err()
-            .expect("it names no subject");
+            .expect("it names nothing");
         assert!(!err.to_string().contains("bind"), "{err}");
     }
 }

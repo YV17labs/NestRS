@@ -137,7 +137,7 @@ pub struct OperationGuards {
     pub force: Vec<TypeId>,
     /// Which router serves the operation.
     pub kind: McpOperationKind,
-    /// The posture names no subject, so the ability is withheld from the
+    /// The posture names nothing, so the ability is withheld from the
     /// operation's reads.
     pub withheld: bool,
     /// The posture declares a class gate, which reads the ability a guard attached.

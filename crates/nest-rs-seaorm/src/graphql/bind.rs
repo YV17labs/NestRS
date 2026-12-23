@@ -45,8 +45,8 @@ fn load_failed<S>(err: RepoError) -> Error {
     problem_error(&Problem::new(500, code::INTERNAL))
 }
 
-/// The subject `#[authorize(A, bind = S)]` loads for an operation, handed to
-/// its `Authorized<A, E>` parameter: the row a by-id argument names, loaded
+/// The row `#[authorize(A, bind = S)]` loads for an operation, handed to its
+/// `Authorized<A, E>` parameter: the one a by-id argument names, loaded
 /// and authorized. No row → `NOT_FOUND`; denied → `FORBIDDEN` (existence not
 /// hidden).
 ///

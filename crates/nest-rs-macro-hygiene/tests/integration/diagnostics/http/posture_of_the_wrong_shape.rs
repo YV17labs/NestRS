@@ -1,4 +1,4 @@
-//! A posture that is not `#[word(Action, Subject)]` is refused in the grammar's
+//! A posture that is not `#[word(Action, Entity)]` is refused in the grammar's
 //! sentence, whatever stops the parse. syn's `expected parentheses` and
 //! `expected ,` name neither the form nor what it takes.
 

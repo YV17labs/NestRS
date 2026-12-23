@@ -1,4 +1,4 @@
-//! `#[public(Action, Subject)]`, through each edge's real decorator: what a
+//! `#[public(Action, Entity)]`, through each edge's real decorator: what a
 //! visitor reads is a line a reviewer reads, so its rows and its fields are the
 //! visitor's grant's on HTTP, GraphQL, WS and MCP alike, and a bare `#[public]`
 //! reads nothing a grant guards. Each handler answers the rows a `Repo` read

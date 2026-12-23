@@ -47,9 +47,9 @@ pub(crate) struct VariableArg {
     pub(crate) index: usize,
 }
 
-/// The subject `#[authorize(Action, bind = Service)]` loads into a `#[resource]`'s
+/// The row `#[authorize(Action, bind = Service)]` loads into a `#[resource]`'s
 /// `Authorized<Action, E>` parameter, off its template's one variable.
-pub(crate) struct BoundSubject {
+pub(crate) struct BoundRow {
     /// The parameter receiving it.
     pub(crate) ident: syn::Ident,
     pub(crate) ty: Type,
@@ -58,19 +58,19 @@ pub(crate) struct BoundSubject {
     pub(crate) service: Path,
 }
 
-/// The wrapper's parameter a bound subject's id arrives in.
+/// The wrapper's parameter a bound row's id arrives in.
 pub(crate) fn bound_id() -> syn::Ident {
     format_ident!("__nestrs_bound_id")
 }
 
-/// The subject the `posture` of a `#[resource]` over the normalized `sig` binds,
+/// The row the `posture` of a `#[resource]` over the normalized `sig` binds,
 /// refusing a `bind` with no `Authorized` parameter to receive it, an `Authorized`
 /// parameter no `bind` fills, and a template naming other than the one id.
-pub(crate) fn bound_subject(
+pub(crate) fn bound_row(
     decl: &ResourceDecl,
     sig: &Signature,
     posture: &Posture,
-) -> syn::Result<Option<BoundSubject>> {
+) -> syn::Result<Option<BoundRow>> {
     let mut parameters = sig.inputs.iter().filter_map(|input| {
         let FnArg::Typed(pat_type) = input else {
             return None;
@@ -84,7 +84,7 @@ pub(crate) fn bound_subject(
     if let Some((second, _)) = parameters.next() {
         return Err(syn::Error::new_spanned(
             second,
-            "a #[resource] binds one subject, so it takes one `Authorized<Action, E>` parameter",
+            "a #[resource] binds one row, so it takes one `Authorized<Action, E>` parameter",
         ));
     }
     let bound = match posture.gate() {
@@ -111,15 +111,15 @@ pub(crate) fn bound_subject(
         return Err(syn::Error::new_spanned(
             &decl.template,
             format!(
-                "`#[authorize(.., bind = Service)]` loads the subject from the template's one \
-                 variable, its id, and `{}` names {variables} — name the id alone, or keep \
+                "`#[authorize(.., bind = Service)]` loads the row the template's one variable \
+                 names by its id, and `{}` names {variables} — name the id alone, or keep \
                  `#[authorize(Action, Entity)]` and load the row in the body with the service's \
                  `access`",
                 decl.template.value(),
             ),
         ));
     }
-    Ok(Some(BoundSubject {
+    Ok(Some(BoundRow {
         ident: ident.clone(),
         ty: (*parameter.ty).clone(),
         action: action.clone(),
@@ -215,7 +215,7 @@ fn described(
 
 /// Pair each parameter of the normalized `sig` with the template variable that
 /// fills it, refusing a parameter no variable names, one wrapped as a tool's
-/// argument is, and a variable no parameter takes — the one a `bound` subject
+/// argument is, and a variable no parameter takes — the one a `bound` row
 /// reads aside.
 pub(crate) fn bind_variables(
     decl: &mut ResourceDecl,

@@ -21,7 +21,7 @@ use sea_orm::sqlx::postgres::PgDatabaseError;
 use sea_orm::{DbErr, RuntimeErr, SqlxError};
 use validator::ValidationErrors;
 
-/// What a unit lacks to load the subject `#[authorize(A, bind = S)]` names: a
+/// What a unit lacks to load the row `#[authorize(A, bind = S)]` names: a
 /// wiring defect, never the caller's doing.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum UnwiredBind {

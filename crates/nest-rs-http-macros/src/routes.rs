@@ -20,10 +20,10 @@ use nest_rs_codegen::__private::{
     cfg_attrs, concrete_signature, deprecation_header, force_guard_typeids,
     guard_capability_bounds, handler_const, host_runtime_entry, impl_self_ident,
     injected_methods_with_layers, layer_deps, mixed_site_ident, no_row_answered,
-    normalize_forwarded_args, nth_generic_type, one_role_per_method, posture_key_unsupported,
-    refuse_rust_deprecated, reject_meta_on_operations, scoped_specs, shared_receiver, site,
-    site_items, site_ref, spelled, take_posture, takes_value, ungrouped_expr,
-    unit_of_work_required, unknown_argument, validate_argument,
+    normalize_forwarded_args, nth_generic_type, one_role_per_method, posture_expected,
+    posture_key_unsupported, refuse_rust_deprecated, reject_meta_on_operations, scoped_specs,
+    shared_receiver, site, site_items, site_ref, spelled, take_posture, takes_value,
+    ungrouped_expr, unit_of_work_required, unknown_argument, validate_argument,
 };
 use nest_rs_codegen::take_flag_attr;
 
@@ -43,15 +43,14 @@ struct RouteHandler {
     guards: Vec<Path>,
     /// `#[use_interceptors]` paths on the method.
     interceptors: Vec<Path>,
-    /// Every parameter type, in order, then the service a bound subject loads
+    /// Every parameter type, in order, then the service a bound row loads
     /// through: the providers resolved per request are read off them.
     param_types: Vec<Type>,
-    /// The class gate a posture naming a subject declares, spanned on the
-    /// subject, so one naming neither an entity nor a capability is a spanned
-    /// compile error.
+    /// The class gate a posture declares, spanned on the type it names, so one
+    /// naming neither an entity nor a capability is a spanned compile error.
     gate: Option<TokenStream2>,
-    /// On an `#[sse]` route, the assertion that its posture's subject shapes
-    /// nothing, spanned on the subject the posture names.
+    /// On an `#[sse]` route, the assertion that its posture names a capability,
+    /// spanned on the type it names.
     stream_posture: TokenStream2,
     no_pipes: bool,
     /// `#[force_guards]` paths on the method.
@@ -293,17 +292,17 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             Some(Err(err)) => return err.to_compile_error().into(),
             None => None,
         };
-        let subject = match bound_subject(
+        let bound_row = match bound_row(
             authorize.as_ref(),
             &inputs,
             &method.sig.ident,
             &route_path,
             parsed_path.parameter_count(),
         ) {
-            Ok(subject) => subject,
+            Ok(bound_row) => bound_row,
             Err(err) => return err.to_compile_error().into(),
         };
-        if subject.is_some() {
+        if bound_row.is_some() {
             wrappers.push(bound_path_check(
                 &self_ty,
                 &route_path,
@@ -429,11 +428,11 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                 FnArg::Typed(pt) => {
                     let pat = &pt.pat;
                     let ty = &pt.ty;
-                    Some(match &subject {
-                        // The subject loads where the handler lists it, after the
+                    Some(match &bound_row {
+                        // The row loads where the handler lists it, after the
                         // class gate the guard stage ran.
                         Some(bound) if bound.index == index => {
-                            let BoundSubject {
+                            let BoundRow {
                                 action, service, ..
                             } = bound;
                             quote_spanned! {ty.span()=>
@@ -551,7 +550,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
 
         // Checked like a `Scoped<T>` parameter's: an unimported service fails
         // the boot.
-        param_types.extend(subject.as_ref().map(|bound| -> Type {
+        param_types.extend(bound_row.as_ref().map(|bound| -> Type {
             let service = &bound.service;
             parse_quote!(::nest_rs_core::Scoped<#service>)
         }));
@@ -1010,47 +1009,47 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// A posture naming a subject: `#[authorize(Action, Subject)]`, or
-/// `#[public(Action, Subject)]`.
+/// A posture naming an entity or a capability: `#[authorize(Action, Entity)]`, or
+/// `#[public(Action, Entity)]`.
 struct AuthorizeSpec {
     action: Path,
-    /// The subject written, or under `bind = Service` alone the one its
-    /// `Authorized<Action, E>` parameter names.
+    /// The entity or the capability written, or under `bind = Service` alone the
+    /// entity its `Authorized<Action, E>` parameter names.
     entity: Type,
-    /// `bind = Service`: the service that loads the subject into the route's
+    /// `bind = Service`: the service that loads the row into the route's
     /// `Authorized<Action, E>` parameter.
     bind: Option<Path>,
 }
 
 /// The parameter `bind = Service` fills: where the handler lists it, and what
 /// loads it.
-struct BoundSubject {
+struct BoundRow {
     /// Its position among the handler's parameters, the receiver left out.
     index: usize,
     action: Path,
     service: Path,
 }
 
-/// The route's bound subject, refusing a `bind` with no `Authorized`
+/// The route's bound row, refusing a `bind` with no `Authorized`
 /// parameter to receive it, an `Authorized` parameter no `bind` fills, and a
-/// route whose own path names more than the subject's id (`parameters` is how
+/// route whose own path names more than the row's id (`parameters` is how
 /// many it declares); [`bound_path_check`] adds its controller's.
-fn bound_subject(
+fn bound_row(
     authorize: Option<&AuthorizeSpec>,
     inputs: &[FnArg],
     method: &syn::Ident,
     path: &LitStr,
     parameters: usize,
-) -> syn::Result<Option<BoundSubject>> {
-    let mut subjects = inputs
+) -> syn::Result<Option<BoundRow>> {
+    let mut authorized = inputs
         .iter()
         .enumerate()
         .filter(|(_, arg)| spelled(arg, "Authorized"));
-    let first = subjects.next();
-    if let Some((_, second)) = subjects.next() {
+    let first = authorized.next();
+    if let Some((_, second)) = authorized.next() {
         return Err(syn::Error::new_spanned(
             second,
-            "a route binds one subject, so it takes one `Authorized<Action, E>` parameter",
+            "a route binds one row, so it takes one `Authorized<Action, E>` parameter",
         ));
     }
     let service = authorize.and_then(|spec| spec.bind.as_ref().map(|service| (spec, service)));
@@ -1068,7 +1067,7 @@ fn bound_subject(
                     ),
                 ));
             }
-            Ok(Some(BoundSubject {
+            Ok(Some(BoundRow {
                 index,
                 action: spec.action.clone(),
                 service: service.clone(),
@@ -1078,11 +1077,11 @@ fn bound_subject(
 }
 
 /// What a bound route's path refusal opens with.
-const BOUND_PATH: &str = "`bind = Service` loads the subject from the route's one path parameter,";
+const BOUND_PATH: &str = "`bind = Service` loads the row the route's one path parameter names,";
 
 /// What a bound route's path refusal asks for.
 const BOUND_PATH_REMEDY: &str = "bind on a route whose path, its controller's included, names \
-                                 the subject's id alone, as `/{id}` or `/{id}/publish`";
+                                 the row's id alone, as `/{id}` or `/{id}/publish`";
 
 /// The assertion that a bound route's whole path — its controller's, then its
 /// own, which declares `parameters` — names one parameter: `#[routes]` never
@@ -1125,7 +1124,7 @@ fn take_version_attr(attrs: &mut Vec<Attribute>) -> syn::Result<Vec<LitStr>> {
     versioning::parse_version_args(&attr)
 }
 
-/// Read `#[word(Action, Subject)]`, or `#[word(Action, bind = Service)]`, off a
+/// Read `#[word(Action, Entity)]`, or `#[word(Action, bind = Service)]`, off a
 /// route method whose parameters, the receiver left out, are `inputs`.
 #[expect(
     clippy::map_err_ignore,
@@ -1195,7 +1194,7 @@ fn gate_of(attr: &Attribute, word: &'static str, inputs: &[FnArg]) -> syn::Resul
         (Some(entity), _) => parse_quote!(#entity),
         // The `E` of the `Authorized<Action, E>` parameter, asserted the
         // service's once (`bound_entity`) rather than projected in every probe;
-        // a route with none is refused by `bound_subject`.
+        // a route with none is refused by `bound_row`.
         (None, Some(service)) => authorized_entity(inputs)
             .cloned()
             .unwrap_or_else(|| parse_quote!(<#service as ::nest_rs_seaorm::CrudService>::Entity)),
@@ -1215,7 +1214,7 @@ const SSE_NAMES_AN_ENTITY: &str = "an `#[sse]` route's posture names a capabilit
      the stream with `#[authorize(Action, ThatCapability)]` or \
      `#[public(Action, ThatCapability)]`, then load what it needs inside the handler";
 
-/// The keys a route's posture takes beside its action and subject.
+/// The keys a route's posture takes beside its action and what it names.
 const POSTURE_KEYS: &[&str] = &["bind"];
 
 /// The posture's shape refusal, in the words of the attribute `word` names.
@@ -1223,17 +1222,16 @@ fn malformed_posture(attr: &Attribute, word: &str) -> syn::Error {
     syn::Error::new_spanned(
         attr,
         format!(
-            "expected `#[{word}(Action, Subject)]` — e.g. `#[{word}(Read, users::Entity)]`. `bind \
-             = Service` loads the subject from the route's path parameter into an \
+            "{}. `bind = Service` loads the row the route's path parameter names into an \
              `Authorized<Action, E>` parameter, and lets the entity be omitted (derived from \
-             `Service::Entity`): `#[{word}(Update, bind = PostsService)]`"
+             `Service::Entity`): `#[{word}(Update, bind = PostsService)]`",
+            posture_expected(word),
         ),
     )
 }
 
-/// The class gate a posture naming a subject declares, every edge's one, spanned
-/// on the subject. Under `bind = Service` alone, the subject is the
-/// `Authorized<Action, E>` parameter's.
+/// The class gate a posture declares, every edge's one, spanned on the type it
+/// names: under `bind = Service` alone, the `Authorized<Action, E>` parameter's.
 fn class_gate(spec: &AuthorizeSpec) -> TokenStream2 {
     let AuthorizeSpec { action, entity, .. } = spec;
     quote_spanned! {entity.span()=>

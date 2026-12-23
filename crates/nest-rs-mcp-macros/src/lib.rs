@@ -55,7 +55,7 @@ pub fn mcp(args: TokenStream, input: TokenStream) -> TokenStream {
 /// writes the resource methods rmcp has no router for, and gives each
 /// operation the request layers every other edge has:
 /// `#[use_guards]` / `#[force_guards]`, a posture
-/// (`#[authorize(Action, Subject)]`, `#[public(Action, Subject)]` or a bare `#[public]`,
+/// (`#[authorize(Action, Entity)]`, `#[public(Action, Entity)]` or a bare `#[public]`,
 /// which the boot holds against who reaches the endpoint), `#[use_exception_filters]`,
 /// `#[use_interceptors]`, `Scoped<T>` and `Ambient<T>` parameters, per-argument pipes inside
 /// `Parameters<…>`. The advertised capabilities are
@@ -92,7 +92,7 @@ pub fn mcp(args: TokenStream, input: TokenStream) -> TokenStream {
 ///   returning core's type, so a namesake does not compile, and neither an
 ///   argument of the protocol — piped when it is `Parameters<Piped<P>>`, and on
 ///   a `#[resource]` the template variable its name spells, or under `bind` the
-///   subject when its type's last segment is `Authorized`, which names the
+///   row when its type's last segment is `Authorized`, which names the
 ///   entity — each argument held to the rules of every value it carries;
 /// - rmcp derives a tool's output schema from a return spelled
 ///   `Result<Json<T>, …>`, and from none behind an alias.

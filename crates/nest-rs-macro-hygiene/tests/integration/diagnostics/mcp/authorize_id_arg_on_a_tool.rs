@@ -22,7 +22,7 @@ struct DemoTool;
 #[tools]
 impl DemoTool {
     #[tool(description = "Answer with a constant.")]
-    #[authorize(Update, id_arg = subject_id)]
+    #[authorize(Update, id_arg = row_id)]
     async fn ping(&self) -> Result<String, nest_rs::mcp::McpError> {
         Ok("ok".into())
     }

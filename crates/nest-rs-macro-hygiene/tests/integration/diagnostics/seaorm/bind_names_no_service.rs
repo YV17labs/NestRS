@@ -1,4 +1,4 @@
-//! `bind =` names the service that loads the subject; an action marker there —
+//! `bind =` names the service that loads the row; an action marker there —
 //! the action and the service swapped — is refused with the note saying so.
 
 use nest_rs::authz::Read;

@@ -127,7 +127,7 @@ pub enum TransactionPolicy {
 /// (`ContainerBuilder::provide_declared_factory`), so two drivers imported
 /// side by side fail the boot naming both; and a provider needing a unit of
 /// work — one injecting the port, a `#[crud]` host, a route loading a bound
-/// subject — with no binding imported fails it with this line.
+/// row — with no binding imported fails it with this line.
 pub const BACKEND_REMEDY: &str = "Import exactly one unit-of-work binding: \
      `nest_rs::seaorm::SeaOrmDatabaseModule` runs every edge's units of work over SeaORM's \
      executor.";

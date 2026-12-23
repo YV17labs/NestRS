@@ -1,4 +1,4 @@
-//! `bind = Service` loads a subject, and a route that takes no
+//! `bind = Service` loads a row, and a route that takes no
 //! `Authorized<Action, E>` parameter has nowhere to put it: the refusal names
 //! the parameter to add, in the sentence `#[operations]` prints.
 

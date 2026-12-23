@@ -1,5 +1,5 @@
 //! The access-graph entry a host submits when its generated code runs `Repo` —
-//! a `#[crud]` host, a route or a field loading a bound subject, the service an
+//! a `#[crud]` host, a route or a field loading a bound row, the service an
 //! exposed entity names for its loaders — so a host reached with no
 //! unit-of-work binding fails the boot naming the one to import, instead of
 //! every call failing closed at request time.

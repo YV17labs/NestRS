@@ -30,7 +30,7 @@ const POSTURE: PostureRules = PostureRules {
     transport: "WebSockets",
     bind_unsupported_because: Some(
         "a message takes one payload value, not the named id argument the binding reads. Keep \
-         the posture naming its subject and load the row in the body with the service's \
+         the posture naming its entity and load the row in the body with the service's \
          `access`",
     ),
 };

@@ -1,6 +1,6 @@
 //! `bind = Service` answers `NOT_FOUND` for an absent row and `FORBIDDEN` for a
 //! withheld one. On a field the router addresses **by key**, that pair is an
-//! existence oracle — right for a mutation subject the caller already named,
+//! existence oracle — right for a mutation whose row the caller already named,
 //! wrong for a reference.
 
 use nest_rs::graphql::{operations, resolver};

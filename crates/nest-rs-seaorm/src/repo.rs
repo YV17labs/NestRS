@@ -73,9 +73,9 @@ pub(crate) fn write_scope<A>(action: Action, active: &A) -> Result<Condition, Db
 where
     A: ActiveModelTrait,
 {
-    let subject = TypeId::of::<A::Entity>();
+    let class = TypeId::of::<A::Entity>();
     let Some(ability) =
-        current_ability().filter(|ability| !ability.grants_every_column(action, subject))
+        current_ability().filter(|ability| !ability.grants_every_column(action, class))
     else {
         return Ok(scope_for::<A::Entity>(action));
     };
@@ -162,7 +162,7 @@ fn denying_for_want_of_an_ability<E: EntityTrait>(action: Action) {
 }
 
 /// The key a host whose generated code runs `Repo` requires — a `#[crud]`
-/// host, a route or a field loading a bound subject, the service an exposed
+/// host, a route or a field loading a bound row, the service an exposed
 /// entity names for its loaders — with its label: the unit of work its
 /// executor comes from, so a host reached with no binding fails the boot
 /// instead of every call.
@@ -592,7 +592,7 @@ impl<E: EntityTrait> Repo<E> {
     ///
     /// Runs [`ActiveModelBehavior`] — see `scoped_save` — but for a caller no
     /// row could pass for (no grant, a denial no `when` narrows, or a request
-    /// holding no ability, as on a route whose posture names no subject), who
+    /// holding no ability, as on a route whose posture names nothing), who
     /// gets the same error before any hook runs.
     ///
     /// A grant's `.fields` limits what `active` sets, its hook's stamps aside: a
@@ -2320,7 +2320,7 @@ mod tests {
     }
 
     /// A save the ability bars on the whole class — a handler gated on
-    /// another subject, so no class gate saw it — answers what a row outside
+    /// another entity, so no class gate saw it — answers what a row outside
     /// the scope answers, before any hook runs or any statement is sent: the
     /// pool here dials nothing, so a statement sent would fail otherwise.
     #[tokio::test]
@@ -2363,7 +2363,7 @@ mod tests {
         );
     }
 
-    /// A request no ability reaches — a route whose posture names no subject,
+    /// A request no ability reaches — a route whose posture names nothing,
     /// whose ability `ReadsWithheld` withholds — is barred like one its ability
     /// bars, saying why once; the pool dials nothing, so a statement sent would fail otherwise.
     #[tokio::test]

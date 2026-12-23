@@ -186,7 +186,16 @@ names every secret and the apps reading it: `auth` alone receives the signing ke
 your own Secret, set `apps.<name>.existingSecret`.
 
 A mail server that asks for a sign-in takes `secrets.MAIL__USERNAME` and
-`secrets.MAIL__PASSWORD`, both or neither. The worker alone reads them.
+`secrets.MAIL__PASSWORD`, both or neither. The key its mails are
+[signed with](/mail/deliverability/) is `secrets.MAIL__DKIM_KEY`, beside
+`config.MAIL__DKIM_SELECTOR`. The worker alone reads them.
+
+A staging release says where its mails go, or the install is refused:
+
+```bash
+helm upgrade --install demo demo/charts/demo --reuse-values \
+  --set environment=staging --set config.MAIL__REDIRECT_TO=qa@publish.example
+```
 
 ### Declaring an app
 

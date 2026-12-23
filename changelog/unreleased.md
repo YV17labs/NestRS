@@ -723,6 +723,14 @@ reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
 `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
 
+Mails are signed with DKIM, by an RSA key, an Ed25519 one or both
+([Signing your mails](https://nestrs.dev/main/mail/deliverability/)). `MailModule<Newsletter>`
+opens another mailer, with its server and its queue, and `<PREFIX>_MAIL__FALLBACK` names the
+one that takes over when a server is down
+([Several mailers](https://nestrs.dev/main/mail/several-mailers/)). The server is signed in to
+with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
+asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their

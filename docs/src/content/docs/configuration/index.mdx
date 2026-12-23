@@ -357,7 +357,8 @@ NESTRS_REDIS__CACHE__QUEUE__LEASE_SECS=30
 
 The order is vendor, instance, port. `CACHE` is the marker
 `#[instance] struct Cache`, whose import is on
-[a second Valkey](/redis/#a-second-valkey). An instance whose namespace another
+[a second Valkey](/redis/#a-second-valkey). A mailer names no vendor, so its instance follows
+the port: [`<PREFIX>_MAIL__NEWSLETTER__URL`](/mail/several-mailers/). An instance whose namespace another
 declaration already holds fails the boot naming both.
 
 ### Giving a value as a file

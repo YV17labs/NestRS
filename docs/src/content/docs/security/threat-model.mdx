@@ -34,6 +34,8 @@ back on you.
 | [MCP session binding](/mcp/#binding-a-session-to-its-principal) | A caller with a valid token of its own and another principal's session id: posting into the session, opening or resuming its stream, closing it — `404`, as for a session the endpoint does not hold, here and on an instance restoring it from a `SessionStore` | A public endpoint's sessions, which authenticate no one; two principals sharing one actor id and one tenant |
 | [MCP session cap](/mcp/#sessions) | A client opening MCP sessions in a loop, each holding a worker until it idles out — `503` with `Retry-After` past the cap, an idle session closed after its timeout | Many callers sharing the cap, which is per endpoint and not per caller (a throttler holds one caller back). On an endpoint `McpAccess::Public` opens, no guard runs at the request, so no throttler meters its sessions: `<PREFIX>_MCP__LEGACY_SESSION_MODE=false` or a proxy's limit does. |
 | [`#[mail]`](/mail/) | Header injection: a line break in an address, a name or a subject, refused by the type that holds it, before any mail is written; a mail revealing a declared `Secret` stored by the queue, which does not compile | A secret held in a `String` nobody declared one; the text of a mail a reader forwards |
+| [A signed mail](/mail/deliverability/) | A mail changed on its way, or forged in your domain's name: the signature covers the text and each header a reader sees, one added later included | A reader's provider that checks no signature; a mail an app sends with no key set |
+| [`<PREFIX>_MAIL__REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address) | A staging deployment writing to the real accounts it was copied from: its boot asks where the mails go | One that answers `none`; one that declares no profile, which runs as production |
 
 ## What the framework dials
 
@@ -46,7 +48,8 @@ call site cannot open a door the configuration kept shut.
 |--------|--------------------------|-----------|
 | Postgres pool and `EphemeralDatabase` | `<PREFIX>_SEAORM__URL` | only with `sslmode=disable` written in the URL, or libpq's `PGSSLMODE=disable` beside a URL naming no mode; any other mode short of `verify-full` is refused |
 | Redis, all three topologies | `<PREFIX>_REDIS__URL` | only a URL whose scheme says it (`redis://`, `redis-sentinel://`, `redis-cluster://`); a `#insecure` fragment is refused |
-| Mail server | `<PREFIX>_MAIL__URL` | only with `?tls=none` written in the URL; `smtp://` alone requires STARTTLS, so a server that offers none, or an attacker who strips the offer, is given neither a credential nor a mail |
+| Mail server | `<PREFIX>_MAIL__URL` | only with `?tls=none` written in the URL; `smtp://` alone requires STARTTLS, so a server that offers none, or an attacker who strips the offer, is given neither a credential nor a mail. A token is never sent in plaintext: the boot refuses one beside `?tls=none` |
+| Mail token endpoint | `<PREFIX>_MAIL__OAUTH_TOKEN_URL` | refused at boot (RFC 6749 §3.2), and by the client on every call |
 | Storage | `<PREFIX>_STORAGE__ENDPOINT` | only with `<PREFIX>_STORAGE__ALLOW_HTTP` open: a declared development or test profile opens it by default, and `true` in any other is honoured and said at `warn` |
 | JWK Set | `<PREFIX>_AUTHN__JWKS_URI` | refused when the module is built, and by the client on every fetch |
 | OAuth token and userinfo endpoints | `<PREFIX>_OAUTH__CLIENT__TOKEN_URL`, `USERINFO_URL` | refused when the client is built (RFC 6749 §3.2), and by the client on every call |
@@ -90,6 +93,7 @@ before any request, login or credential crosses.
 | Postgres pool, `connect_from_env`, `EphemeralDatabase` | the system's store, `verify-full` by default, and the public authorities sqlx compiles in | the file `sslrootcert` names in `<PREFIX>_SEAORM__URL`, or libpq's `PGSSLROOTCERT` beside a URL naming none, in the store's place and beside sqlx's authorities |
 | Redis, all three topologies | the system's store, for a `rediss://` URL | `<PREFIX>_REDIS__TLS_CA_CERT` |
 | Mail server | the system's store, after STARTTLS as from the first byte | `<PREFIX>_MAIL__TLS_CA_CERT` |
+| Mail token endpoint | the system's store | none of its own: add the authority to the system's store |
 | Storage | the system's store, for an `https://` endpoint | `<PREFIX>_STORAGE__TLS_CA_CERT` |
 | JWK Set | the system's store | `<PREFIX>_AUTHN__TLS_CA_CERT` |
 | OAuth client | the system's store | `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` |

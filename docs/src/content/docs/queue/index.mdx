@@ -246,7 +246,8 @@ carries the job's id, the same on every attempt, and the attempt's `number()`
 from 1. The other is a `Checkpoint<S>` ([resuming](#resuming-from-a-checkpoint)).
 
 A notification sent by mail needs no handler: push it on
-[`MailQueue`](/mail/#sending-from-a-unit).
+[`MailQueue`](/mail/#sending-from-a-unit), or on
+[the queue of another mailer](/mail/several-mailers/#pushing-on-its-queue).
 
 ### Validating the payload
 

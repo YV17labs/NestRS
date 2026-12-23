@@ -390,7 +390,8 @@ fn the_auth_adapters_compile_with_the_orm_off() {
 /// port shape: `crate::<port>::Entity` still names its first entity, the `#[expose]`
 /// the port's `CrudService` reads takes the `graphql` flag, and no `#[subject]` lands
 /// beside them. What the first entity reached through `super` before the move, and what
-/// it kept to the feature, still compile after it.
+/// it kept to the feature, still compile after it. The second port's two tables are Rust
+/// keywords, so each module is spelled with its `r#`.
 #[test]
 fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -421,8 +422,8 @@ fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
         &["g", "graphql", "posts"],
         &["g", "mcp", "posts"],
         &["g", "feature", "notes"],
-        &["g", "entity", "notes/articles"],
-        &["g", "entity", "notes/labels"],
+        &["g", "entity", "notes/moves"],
+        &["g", "entity", "notes/matches"],
         &["g", "graphql", "notes"],
         &["g", "mcp", "notes"],
     ] {

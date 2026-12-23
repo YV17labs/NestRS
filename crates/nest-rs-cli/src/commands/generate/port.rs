@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::{
@@ -585,9 +586,10 @@ fn tree(index_file: &Path, root: &Path, index: syn::File) -> CliResult<Vec<Modul
             let Item::Mod(declared) = item else {
                 continue;
             };
-            let name = declared.ident.to_string();
             let mut path = module.path.clone();
-            path.push(name.clone());
+            path.push(declared.ident.to_string());
+            // The file of a module named for a keyword drops the `r#`.
+            let name = declared.ident.unraw().to_string();
             // At a file's top a `#[path]` is read from that file's folder, its
             // own name never added; inside an inline module, from its children's.
             let attributed = path_attribute(&declared.attrs).map(|relative| {
@@ -860,7 +862,8 @@ fn module_file(inside: &[String]) -> Option<PathBuf> {
     match inside {
         [module, ..] if module == "entity" => Some(PathBuf::from("entity.rs")),
         [module, stem, ..] if module == "entities" => {
-            Some(PathBuf::from(format!("entities/{stem}.rs")))
+            let file = stem.trim_prefix("r#");
+            Some(PathBuf::from(format!("entities/{file}.rs")))
         }
         _ => None,
     }
@@ -931,11 +934,16 @@ mod tests {
 
     #[test]
     fn a_moved_entity_is_read_at_its_new_file() {
-        let (_, entity) = crud(
-            "use super::entities::post::{Entity as Post};\n\
-             impl CrudService for PostsService { type Entity = Post; }\n",
-        );
-        assert_eq!(entity, Some(PathBuf::from("entities/post.rs")));
+        for (module, file) in [
+            ("post", "entities/post.rs"),
+            ("r#match", "entities/match.rs"),
+        ] {
+            let (_, entity) = crud(&format!(
+                "use super::entities::{module}::{{Entity as Post}};\n\
+                 impl CrudService for PostsService {{ type Entity = Post; }}\n",
+            ));
+            assert_eq!(entity, Some(PathBuf::from(file)));
+        }
     }
 
     #[test]
@@ -1043,9 +1051,10 @@ mod tests {
             "mod store;\nmod services;\nmod nested;\n#[path = \"legacy/writer.rs\"]\nmod writer;\n\
              mod inline {\n    mod deeper;\n    #[path = \"moved\"]\n    mod shifted {\n        \
              mod leaf;\n    }\n}\n#[path = \"pathed\"]\nmod relocated {\n    mod item;\n}\n\
-             #[cfg(test)]\nmod checks;\n",
+             mod r#match;\n#[cfg(test)]\nmod checks;\n",
         );
         write("store.rs", "");
+        write("match.rs", "");
         write(
             "services.rs",
             "mod articles;\n#[path = \"kept\"]\nmod grouped {\n    mod one;\n}\n",
@@ -1091,6 +1100,7 @@ mod tests {
             ("inline::shifted::leaf", "inline/moved/leaf.rs"),
             ("nested", "nested/mod.rs"),
             ("nested::inner", "nested/inner.rs"),
+            ("r#match", "match.rs"),
             ("relocated", "mod.rs"),
             ("relocated::item", "pathed/item.rs"),
             ("services", "services.rs"),

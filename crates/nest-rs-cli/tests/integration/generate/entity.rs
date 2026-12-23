@@ -512,6 +512,48 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     );
 }
 
+/// A table may be named for a Rust keyword: its file takes the bare word, and every path
+/// to its module the `r#` Rust reads it by, the one moved and each added beside it.
+#[test]
+fn generate_entity_spells_a_module_named_for_a_keyword_raw() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "resource", "matches"]);
+
+    let printed = run_ok(dir.path(), &["g", "entity", "matches/moves"]);
+    run_ok(dir.path(), &["g", "entity", "matches/types"]);
+
+    let feature = dir.path().join("crates/features/src/matches");
+    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
+    for file in ["match.rs", "move.rs", "type.rs"] {
+        assert!(feature.join("entities").join(file).is_file(), "{file}");
+    }
+    for (file, lines) in [
+        (
+            "entities/mod.rs",
+            &["pub mod r#match;", "pub mod r#move;", "pub mod r#type;"][..],
+        ),
+        (
+            "mod.rs",
+            &[
+                "pub use entities::r#match::*;",
+                "pub use entities::r#move;",
+                "pub use entities::r#type;",
+            ],
+        ),
+        ("service.rs", &["use super::entities::r#match::{"]),
+    ] {
+        let source = read(file);
+        for line in lines {
+            assert!(source.contains(line), "{file} {line}: {source}");
+        }
+    }
+    assert!(
+        printed.contains("crate::matches::r#move::Entity"),
+        "{printed}"
+    );
+}
+
 /// A reference the move cannot rewrite with certainty — the module imported
 /// by name — refuses the run, naming its file and line, and writes nothing.
 #[test]

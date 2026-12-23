@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::support::{is_ident_char, words};
 use crate::error::{CliError, CliResult, FileAction};
+use crate::naming::path_segment;
 use crate::scaffold::{Scaffold, Transform, ensure_lines};
 
 /// The move of `<feature>/entity.rs` to `<feature>/entities/<stem>.rs`.
@@ -217,7 +218,7 @@ impl Promotion {
                         out.push_str("::");
                     }
                     out.push_str("entities::");
-                    out.push_str(&self.stem);
+                    out.push_str(&path_segment(&self.stem));
                     last = at + "entity".len();
                 } else if segments.is_empty() {
                     return Err((line(), Uncertain::BarePath));
@@ -388,6 +389,18 @@ mod tests {
             Some(
                 "use crate::posts::entities::post::Model;\nuse crate::posts::entities::post::Column;\n"
             )
+        );
+    }
+
+    #[test]
+    fn a_module_named_for_a_keyword_is_spelled_raw() {
+        let service = "use super::entity::{CreateMatch, Entity as Matches};\n";
+        assert_eq!(
+            Promotion::new(Path::new("matches"), "matches", "match")
+                .rewrite(service, 1)
+                .unwrap()
+                .as_deref(),
+            Some("use super::entities::r#match::{CreateMatch, Entity as Matches};\n")
         );
     }
 

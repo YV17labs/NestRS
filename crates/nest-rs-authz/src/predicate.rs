@@ -96,7 +96,12 @@ impl RelatedPredicate {
     /// `on_condition` is folded into the subquery's `WHERE`, so the scope is not
     /// widened past the join, as one operand, so an `OR` it holds widens nothing
     /// beside it.
-    fn to_condition(&self) -> Condition {
+    ///
+    /// `of_one_row`, the one an update wrote, as its `RETURNING` asks it, `IN` would read every
+    /// parent the filter admits: `EXISTS` looks the row's own key up. A `NULL` key keeps `IN`'s
+    /// answer, unknown where the filter admits a parent, so a denial bars the row and a grant
+    /// does not admit it.
+    fn lowered(&self, of_one_row: bool) -> Condition {
         let def = &self.relation;
         // Unreachable: `PredicateBuilder::related` rejects a composite key. Fail
         // closed rather than panic the request.
@@ -111,47 +116,10 @@ impl RelatedPredicate {
         };
         let from_tbl = def.from_tbl.sea_orm_table().clone();
         let to_tbl = def.to_tbl.sea_orm_table().clone();
-
-        let where_cond = self.sub_condition.clone().add_option(self.on.clone());
-
-        match def.rel_type {
-            RelationType::HasOne => {
-                let subquery = Query::select()
-                    .expr(Expr::col((to_tbl, to_col)))
-                    .from(def.to_tbl.clone())
-                    .cond_where(where_cond)
-                    .take();
-                Condition::all().add(Expr::col((from_tbl, from_col)).in_subquery(subquery))
-            }
-            RelationType::HasMany => {
-                let correlated = Condition::all()
-                    .add(Expr::col((to_tbl, to_col)).equals((from_tbl, from_col)))
-                    .add(where_cond);
-                let subquery = Query::select()
-                    .expr(Expr::val(1))
-                    .from(def.to_tbl.clone())
-                    .cond_where(correlated)
-                    .take();
-                Condition::all().add(Expr::exists(subquery))
-            }
-        }
-    }
-
-    /// [`to_condition`](Self::to_condition) of the one row an update wrote, for its `RETURNING`,
-    /// where `IN` would read every parent the filter admits: `EXISTS` looks the row's own key
-    /// up. A `NULL` key keeps `IN`'s answer, unknown where the filter admits a parent, so a
-    /// denial bars the row and a grant does not admit it.
-    fn condition_of_written(&self) -> Condition {
-        let def = &self.relation;
-        let (Some(from_col), Some(to_col)) = (unary_iden(&def.from_col), unary_iden(&def.to_col))
-        else {
-            return no_row();
-        };
-        let from_tbl = def.from_tbl.sea_orm_table().clone();
-        let to_tbl = def.to_tbl.sea_orm_table().clone();
         let own_table = from_tbl == to_tbl;
         let key = Expr::col((from_tbl, from_col));
         let id = Expr::col((to_tbl, to_col));
+
         // The filter as one operand: added to an `any`, the `on` would be one more way into it.
         let filter = Condition::all()
             .add(self.sub_condition.clone())
@@ -161,6 +129,10 @@ impl RelatedPredicate {
             .cond_where(filter)
             .take();
         let ids = related.clone().expr(id.clone()).take();
+        let is_parent = def.rel_type == RelationType::HasOne;
+        if is_parent && !of_one_row {
+            return Condition::all().add(key.in_subquery(ids));
+        }
         let found = if own_table {
             // Within the subquery the table's name would hide the row's: its key is read first.
             let (own, name) = (Alias::new("own"), Alias::new("key"));
@@ -178,10 +150,10 @@ impl RelatedPredicate {
                 .take()
         };
         let found = Condition::any().add(Expr::exists(found));
-        match def.rel_type {
-            RelationType::HasOne => found.add(key.clone().ne(key).and(Expr::exists(ids))),
-            RelationType::HasMany => found,
+        if !is_parent {
+            return found;
         }
+        found.add(key.clone().ne(key).and(Expr::exists(ids)))
     }
 }
 
@@ -206,15 +178,15 @@ impl<E: EntityTrait> Predicate<E> {
     /// Lower to a [`sea_orm::Condition`]. `Condition::all()` is SQL `TRUE`, so
     /// [`Predicate::Always`] imposes no constraint.
     pub fn to_condition(&self) -> Condition {
-        self.lowered(RelatedPredicate::to_condition)
+        self.lowered(false)
     }
 
     /// [`to_condition`](Self::to_condition) of the one row an update wrote.
     pub(crate) fn condition_of_written(&self) -> Condition {
-        self.lowered(RelatedPredicate::condition_of_written)
+        self.lowered(true)
     }
 
-    fn lowered(&self, related: fn(&RelatedPredicate) -> Condition) -> Condition {
+    fn lowered(&self, of_one_row: bool) -> Condition {
         // One spelling for every row, so a rule committed with no `when` and
         // one whose `when` reads no column render alike.
         if self.holds_for_every_row() {
@@ -246,12 +218,12 @@ impl<E: EntityTrait> Predicate<E> {
             }
             Predicate::And(parts) => parts
                 .iter()
-                .fold(Condition::all(), |acc, p| acc.add(p.lowered(related))),
+                .fold(Condition::all(), |acc, p| acc.add(p.lowered(of_one_row))),
             Predicate::Or(parts) => parts
                 .iter()
-                .fold(Condition::any(), |acc, p| acc.add(p.lowered(related))),
-            Predicate::Not(inner) => inner.lowered(related).not(),
-            Predicate::Related(rp) => related(rp),
+                .fold(Condition::any(), |acc, p| acc.add(p.lowered(of_one_row))),
+            Predicate::Not(inner) => inner.lowered(of_one_row).not(),
+            Predicate::Related(rp) => rp.lowered(of_one_row),
         }
     }
 
@@ -1265,17 +1237,43 @@ mod tests {
         relation.from_tbl = relation.to_tbl.clone();
         let of = PredicateBuilder::<child::Entity>::new();
         let filter = of.any([5, 6].map(|id| of.eq(child::Column::Id, id)));
-        let rp = RelatedPredicate {
-            relation,
-            sub_condition: filter.to_condition(),
-            on: Some(Expr::val(true)),
-            malformed: false,
-            uncontained: None,
-        };
+        let rp = related_by(relation, filter.to_condition(), Some(Expr::val(true)));
         assert_eq!(
-            asked(rp.condition_of_written()),
+            asked(rp.lowered(true)),
             r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE ("children"."id" = 5 OR "children"."id" = 6) AND TRUE))"#,
         );
+    }
+
+    /// Added to a filter holding an `or`, it would be one more way into it.
+    #[test]
+    fn a_relations_on_condition_narrows_a_filter_holding_an_or() {
+        use sea_orm::RelationTrait;
+        let of = PredicateBuilder::<parent::Entity>::new();
+        let filter = of.any([7, 8].map(|id| of.eq(parent::Column::OrgId, id)));
+        let on = Expr::val(true);
+        let rp = related_by(
+            child::Relation::Parent.def(),
+            filter.to_condition(),
+            Some(on),
+        );
+        assert_eq!(
+            asked(rp.lowered(false)),
+            r#""children"."parent_id" IN (SELECT "parents"."id" FROM "parents" WHERE ("parents"."org_id" = 7 OR "parents"."org_id" = 8) AND TRUE)"#,
+        );
+    }
+
+    fn related_by(
+        relation: RelationDef,
+        sub_condition: Condition,
+        on: Option<Expr>,
+    ) -> RelatedPredicate {
+        RelatedPredicate {
+            relation,
+            sub_condition,
+            on,
+            malformed: false,
+            uncontained: None,
+        }
     }
 
     fn asked(condition: Condition) -> String {
@@ -1293,15 +1291,9 @@ mod tests {
         let mut def = child::Relation::Parent.def().rev();
         def.rel_type = sea_orm::RelationType::HasMany;
         let sub = PredicateBuilder::<child::Entity>::new().eq(child::Column::Id, 5);
-        let rp = RelatedPredicate {
-            relation: def,
-            sub_condition: sub.to_condition(),
-            on: None,
-            malformed: false,
-            uncontained: None,
-        };
+        let rp = related_by(def, sub.to_condition(), None);
         let s = parent::Entity::find()
-            .filter(rp.to_condition())
+            .filter(rp.lowered(false))
             .build(DatabaseBackend::Postgres)
             .to_string();
         assert!(

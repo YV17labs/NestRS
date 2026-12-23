@@ -76,6 +76,14 @@ mod reply {
     pub(super) enum Relation {
         #[sea_orm(belongs_to = "Entity", from = "Column::ParentId", to = "Column::Id")]
         Parent,
+        #[sea_orm(has_many = "Entity")]
+        Replies,
+    }
+
+    impl Related<Entity> for Entity {
+        fn to() -> RelationDef {
+            Relation::Parent.def()
+        }
     }
 
     impl ActiveModelBehavior for ActiveModel {}
@@ -889,4 +897,38 @@ async fn a_reply_leaving_its_parent_answers_the_rules_on_it_as_in_does() {
     assert_eq!(kept.expect("its own parent").parent_id, Some(on_open));
     let left = moved(denied(nowhere), None).await;
     assert_eq!(left.expect("no reply is on that topic").parent_id, None);
+}
+
+/// Correlated by the table's name, which the subquery hides, a reply would be compared to
+/// itself, and the denial would bar nothing.
+#[tokio::test]
+async fn a_denial_on_the_replies_to_a_reply_bars_it() {
+    let own = EphemeralDatabase::create::<ProbeMigrator<Replies>>().await;
+    let own = own.expect("a database of the test's own");
+    let conn = DatabaseConnection::clone(&own.connection());
+    let seed = async |parent_id, topic| {
+        let reply = reply::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            parent_id: Set(parent_id),
+            topic: Set(topic),
+        };
+        reply.insert(&conn).await.expect("seed a reply").id
+    };
+    let answered = seed(None, 1).await;
+    let answer = seed(Some(answered), 2).await;
+    let mut b = AbilityBuilder::new();
+    b.can(Action::Read, reply::Entity);
+    b.cannot(Action::Read, reply::Entity).when(|p| {
+        p.related::<reply::Entity, _>(reply::Relation::Replies, |r| r.eq(reply::Column::Topic, 2))
+    });
+
+    let read = with_request_executor(
+        SeaOrmExecutor::Pool(conn.clone()).into(),
+        install_ability(
+            Arc::new(b.build().expect("valid test ability")),
+            Repo::<reply::Entity>::all(),
+        ),
+    );
+    let read: Vec<Uuid> = read.await.expect("a read").iter().map(|r| r.id).collect();
+    assert_eq!(read, [answer]);
 }

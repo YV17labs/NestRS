@@ -146,8 +146,9 @@ fn inspect(path: PathBuf, package: &Package, out: &mut Walked) {
         return;
     };
     let read = parse(&path);
-    out.modules
-        .add(&path, place.module_path(), read.as_ref().ok());
+    if let Ok(file) = &read {
+        out.modules.add(&path, place.module_path(), file);
+    }
     if !place.is_unread() {
         let judged = read.map(|file| judged(&place, &path, &file, place.module_path()));
         out.files.push((path, place, judged));
@@ -538,28 +539,7 @@ mod tests {
             ],
             &[
                 ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
-                ("posts/fixtures.rs", "fn half("),
-            ],
-            &[
-                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
-                ("posts/fixtures/mod.rs", HALF),
-                ("posts/fixtures/user.rs", JUDGED),
-            ],
-            &[
-                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
                 ("posts/fixtures.rs", HALF),
-                ("posts/fixtures/user.rs", JUDGED),
-            ],
-            &[
-                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
-                ("posts/fixtures/mod.rs", HALF),
-                ("posts/fixtures/user/mod.rs", "mod row;"),
-                ("posts/fixtures/user/row.rs", JUDGED),
-            ],
-            &[
-                ("lib.rs", "#[cfg(test)]\nmod testing;"),
-                ("testing.rs", HALF),
-                ("testing/user.rs", JUDGED),
             ],
         ];
         let built: &[&[(&str, &str)]] = &[
@@ -599,16 +579,16 @@ mod tests {
             ],
             &[("posts/fixtures.rs", JUDGED)],
             &[
-                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
-                ("posts/fixtures.rs", HALF),
-                ("posts/stray.rs", JUDGED),
-            ],
-            &[
                 (
                     "posts/mod.rs",
                     "#[cfg(test)]\nmod fixtures;\n#[path = \"fixtures/user.rs\"]\nmod user;",
                 ),
-                ("posts/fixtures/mod.rs", HALF),
+                ("posts/fixtures/mod.rs", "mod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", HALF),
                 ("posts/fixtures/user.rs", JUDGED),
             ],
         ];
@@ -630,55 +610,6 @@ mod tests {
                 );
                 assert_eq!(scan.checked, checked, "{tree:?}");
             }
-        }
-    }
-
-    /// What a file that does not parse declares is unknown: a file below it, which no `mod`
-    /// read leads to, is that file's, the nearest where several stand above.
-    #[test]
-    fn a_file_below_one_that_does_not_parse_is_judged_as_that_one_is() {
-        let unparsable = "crates/features/src/posts/fixtures/mod.rs";
-        for (tree, refused, findings, checked) in [
-            (
-                &[
-                    ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
-                    ("posts/fixtures/mod.rs", HALF),
-                    ("posts/fixtures/user.rs", JUDGED),
-                ][..],
-                None,
-                0,
-                0,
-            ),
-            (
-                &[
-                    ("posts/mod.rs", "mod fixtures;"),
-                    ("posts/fixtures/mod.rs", HALF),
-                    ("posts/fixtures/user.rs", JUDGED),
-                ],
-                Some(unparsable),
-                2,
-                1,
-            ),
-            (
-                &[
-                    ("posts/mod.rs", HALF),
-                    ("posts/service.rs", "#[cfg(test)]\nmod checks;"),
-                    ("posts/service/checks.rs", HALF),
-                    ("posts/service/checks/user.rs", JUDGED),
-                ],
-                Some("crates/features/src/posts/mod.rs"),
-                0,
-                0,
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            write(dir.path(), &[("Cargo.toml", WORKSPACE)]);
-            write(&dir.path().join("crates/features/src"), tree);
-            let scan = scan(dir.path()).unwrap();
-            let paths: Vec<&Path> = scan.unparsable.iter().map(|(at, _)| at.as_path()).collect();
-            assert_eq!(paths, Vec::from_iter(refused.map(Path::new)), "{tree:?}");
-            assert_eq!(scan.findings.len(), findings, "{tree:?}");
-            assert_eq!(scan.checked, checked, "{tree:?}");
         }
     }
 

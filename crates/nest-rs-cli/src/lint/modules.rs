@@ -9,14 +9,12 @@ use syn::{Expr, ExprLit, Item, Lit, Meta, MetaNameValue};
 
 use super::evidence::{is_cfg_test, is_test_only};
 
-/// Every file of a `src/`, and every module declared in one of its own.
+/// Every file of a `src/` that parses, and every module declared in one of its own.
 #[derive(Debug, Default)]
 pub(super) struct Modules {
     /// Each with the module its folder makes of it.
     files: HashMap<PathBuf, Vec<String>>,
     declared: Vec<Declaration>,
-    /// Those of `files` whose `mod`s are unknown: they cannot be read, or do not parse.
-    unparsed: Vec<PathBuf>,
 }
 
 /// One `mod name;`.
@@ -48,15 +46,11 @@ struct Block {
 }
 
 impl Modules {
-    /// Adds the file at `path`, which its folder makes `module`, with what it declares:
-    /// `source` is what it parses to, none where it cannot be read or does not parse.
-    pub(super) fn add(&mut self, path: &Path, module: Vec<String>, source: Option<&syn::File>) {
+    /// Adds `source`, the file at `path`, which its folder makes `module`, with what it
+    /// declares.
+    pub(super) fn add(&mut self, path: &Path, module: Vec<String>, source: &syn::File) {
         let by = canonical(path);
         self.files.insert(by.clone(), module);
-        let Some(source) = source else {
-            self.unparsed.push(by);
-            return;
-        };
         let own = path.parent().map(Path::to_path_buf).unwrap_or_default();
         // Its modules stand in the folder named for it, or beside it where it owns its
         // folder, as a `mod.rs`, a crate's root and a `#[path]` file do.
@@ -130,34 +124,14 @@ impl Modules {
         }
     }
 
-    /// Each file every way to which passes a `#[cfg(test)]`. One no `mod` read leads to is
-    /// taken as declared by the nearest file above it whose own `mod`s are unknown.
+    /// Each file every way to which passes a `#[cfg(test)]`.
     fn test_only(&self) -> HashSet<&Path> {
-        let mut ways: Vec<(&Path, &Path, bool)> = self
-            .declared
-            .iter()
-            .map(|way| (way.by.as_path(), way.to.as_path(), way.gated))
-            .collect();
-        let led: HashSet<&Path> = ways.iter().map(|(_, to, _)| *to).collect();
-        for file in self
-            .files
-            .keys()
-            .filter(|file| !led.contains(file.as_path()))
-        {
-            let above = self
-                .unparsed
-                .iter()
-                .filter(|by| *by != file && file.starts_with(children(by)))
-                .max_by_key(|by| children(by).components().count());
-            ways.extend(above.map(|by| (by.as_path(), file.as_path(), false)));
-        }
-
-        let mut held: HashSet<&Path> = ways.iter().map(|(_, to, _)| *to).collect();
+        let mut held: HashSet<&Path> = self.declared.iter().map(|way| way.to.as_path()).collect();
         loop {
             let before = held.len();
-            for (by, to, gated) in &ways {
-                if !gated && !held.contains(by) {
-                    held.remove(to);
+            for way in &self.declared {
+                if !way.gated && !held.contains(way.by.as_path()) {
+                    held.remove(way.to.as_path());
                 }
             }
             if held.len() == before {
@@ -212,16 +186,6 @@ impl Built<'_> {
 /// `path`, resolved where it exists, so two spellings of one file are one.
 pub(crate) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// The folder the modules `file` declares stand in: its own for a `mod.rs`, else the one
-/// named for it.
-fn children(file: &Path) -> PathBuf {
-    if file.ends_with("mod.rs") {
-        file.parent().map(Path::to_path_buf).unwrap_or_default()
-    } else {
-        file.with_extension("")
-    }
 }
 
 /// The file a `#[path = "…"]` names, relative to where it is resolved.

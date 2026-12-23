@@ -30,7 +30,7 @@ Refused:
   path through the file compiles from inside the feature.
 - **A syntax visitor beside a second reader for strings and macros**: two readers of one shape.
 - **A command rewriting the paths**: the refusal prints what to write, and rustc checks it.
-- **Code for a rare spelling** (owner, 2026-12-23): a reader per kind of gated element, and the
+- **Code for a rare spelling** (2026-12-23): a reader per kind of gated element, and the
   folder below a test's file that does not parse standing for its `mod`s, were built, then
   removed. The code holding a rule on simple code is simple.
 - **Moving the files under `entity/` with the entity**, and **naming a module the table cannot

@@ -86,23 +86,24 @@ impl GreetingResolver {
 
     #[cfg(feature = "authz")]
     #[query]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_export(&self) -> bool {
         true
     }
 
     #[cfg(feature = "authz")]
     #[mutation]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn export(&self) -> bool {
         true
     }
 
-    /// Under a posture naming a subject a stream is filtered by item, and one
-    /// a type names is answered as under a bare `#[public]`: boxed, here.
+    /// Under a posture naming an entity or a capability a stream is filtered by
+    /// item, and one a type names is answered as under a bare `#[public]`: boxed,
+    /// here.
     #[cfg(feature = "authz")]
     #[subscription]
-    #[authorize(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Read, crate::capability::HygieneExports)]
     async fn exports(&self) -> BoxStream<'static, i32> {
         Box::pin(stream::iter([1]))
     }
@@ -110,7 +111,7 @@ impl GreetingResolver {
     /// A stream named by its own type, from a `fn`.
     #[cfg(feature = "authz")]
     #[subscription]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_exports(&self) -> stream::Iter<std::ops::Range<i32>> {
         stream::iter(0..3)
     }
@@ -118,7 +119,7 @@ impl GreetingResolver {
     /// A named stream behind a `Result`.
     #[cfg(feature = "authz")]
     #[subscription]
-    #[authorize(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Read, crate::capability::HygieneExports)]
     async fn exports_or_refusal(
         &self,
     ) -> nest_rs::graphql::async_graphql::Result<BoxStream<'static, i32>> {

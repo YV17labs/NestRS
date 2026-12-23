@@ -147,7 +147,7 @@ pub(super) fn adapter_deps(transport: Transport) -> Vec<&'static Dep> {
     match transport {
         Transport::Http => vec![&HTTP],
         // `AUTHZ`: the operation's posture names its action and, over a port
-        // with no entity, the `#[subject]` written beside the service.
+        // with no entity, the `#[capability]` written beside the service.
         Transport::Graphql => vec![&GRAPHQL, &ASYNC_GRAPHQL, &AUTHZ],
         Transport::Ws => vec![&WS, &TRACING],
         // `SERDE`: the payload carries plain derives, not `#[input]`, whose

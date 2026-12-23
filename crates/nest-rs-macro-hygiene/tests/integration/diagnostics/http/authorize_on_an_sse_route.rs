@@ -1,7 +1,7 @@
 //! An entity's posture opens reads whose rows a stream writes after its unit
 //! ended, where no ability judges them, so `#[authorize]` on an `#[sse]` route names a
-//! subject no table holds — decided by the posture's type, after name
-//! resolution — and the refusal names that remedy.
+//! capability — decided by the posture's type, after name resolution — and the
+//! refusal names that remedy.
 
 use nest_rs::authz::Read;
 use nest_rs::http::{SseEvent, SseStream, controller, futures_util::stream, routes};

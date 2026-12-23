@@ -84,7 +84,7 @@ module satisfies with `use nest_rs::seaorm::sea_orm;`.
 Held by the compile witness `nest-rs-macro-hygiene` (one dependency, one
 feature per capability — `manifests-ci.md`, *Shipping a capability*), which holds a
 real entity, so `#[expose]`, `#[crud]` and `#[authorize(Action, Entity)]` are
-witnessed there like every other decorator, and a `#[subject]` gated on every
+witnessed there like every other decorator, and a `#[capability]` gated on every
 edge beside them. The CLI's scaffold tests witness
 the generated tree, and **a generated tree witnesses only what it does not also
 supply by accident**: the test strips everything else that would pull a crate
@@ -210,7 +210,7 @@ stated in the decorator's rustdoc: the wrapper async-graphql's derive itself
 reads by name, the `Json<T>` a tool's output schema is read off (`#[tools]` hands
 it to rmcp's `output_schema`, the wrapper writing the answer inside its site), the
 template variable a `#[resource]` parameter's name
-spells, the `Authorized<A, E>` parameter `bind` hands its subject and whose `E`
+spells, the `Authorized<A, E>` parameter `bind` hands its row and whose `E`
 names the entity, which `#[subscribe_message]` parameter is the payload (`&WsClient<Self>` by its reference, a bare `WsClient` refused by its spelling, `Scoped<T>` and
 `Ambient<T>` by their names — each resolved through a function of the edge crate's
 `__private` returning core's type, so a namesake does not compile), the

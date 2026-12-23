@@ -1,0 +1,8 @@
+error: #[capability] goes on a unit struct: a capability names a class and holds nothing — a rule grants it whole, and an entity is what has rows a rule narrows
+ --> tests/integration/diagnostics/authz/capability_on_a_struct_with_fields.rs:7:22
+  |
+7 |   pub struct Exporting {
+  |  ______________________^
+8 | |     pub org: u32,
+9 | | }
+  | |_^

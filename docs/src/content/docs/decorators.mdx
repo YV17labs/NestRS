@@ -97,9 +97,9 @@ async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Pos
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[public]` | method | Admits a caller with no credential; may name an action and subject | [Opening a read to visitors](/authz/#opening-a-read-to-visitors) |
+| `#[public]` | method | Admits a caller with no credential; may name an action and what it reads | [Opening a read to visitors](/authz/#opening-a-read-to-visitors) |
 | `#[authorize]` | method | Gates the call on an ability; `bind` also loads its row | [Authorization](/authz/), [Binding a route to a row](/authz/#binding-a-route-to-a-row) |
-| `#[subject]` | unit struct | Declares a capability no table holds, for a posture to name | [Subjects no table holds](/authz/#subjects-no-table-holds) |
+| `#[capability]` | unit struct | Declares a capability no table holds, for a posture to name | [Declaring a capability](/authz/#declaring-a-capability) |
 | `#[use_guards]` | host or method | Binds guards, run in the order you list them | [Guards](/guards/) |
 | `#[force_guards]` | method | Runs a guard again though a broader scope ran it | [Guards](/guards/#re-running-a-guard-on-purpose) |
 | `#[use_pipes]` | host or method | Binds global pipes to an HTTP or WebSocket site | [Binding to one controller or route](/pipes/#binding-to-one-controller-or-route) |

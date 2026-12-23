@@ -1,4 +1,4 @@
-//! `#[public(Action, Subject)]`, through each edge's real decorator: what a
+//! `#[public(Action, Entity)]`, through each edge's real decorator: what a
 //! visitor reads is a line a reviewer reads, so its rows and its fields are the
 //! visitor's grant's on HTTP, GraphQL, WS and MCP alike, and a bare `#[public]`
 //! reads nothing a grant guards. Each handler answers the rows a `Repo` read
@@ -75,7 +75,7 @@ mod sealed {
 }
 
 /// A capability no table holds, which a visitor's grant reaches.
-#[nest_rs_authz::subject]
+#[nest_rs_authz::capability]
 struct Browsing;
 
 use article::Article;
@@ -1027,9 +1027,54 @@ impl ArticlesTool {
     }
 }
 
+const BROWSING_PATH: &str = "/mcp/browsing";
+
+/// Every kind of operation, each naming a capability.
+#[mcp(path = "/mcp/browsing")]
+#[use_guards(AuthzGuard)]
+#[derive(Clone, Default)]
+struct BrowsingTool;
+
+#[tools]
+impl BrowsingTool {
+    /// A tool naming a capability.
+    #[tool]
+    #[public(Read, Browsing)]
+    async fn browsing(&self) -> Result<String, McpError> {
+        Ok(reads_under_an_ability().to_string())
+    }
+
+    /// A prompt naming a capability.
+    #[prompt]
+    #[public(Read, Browsing)]
+    async fn draft(&self) -> Result<GetPromptResult, McpError> {
+        Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+            Role::User,
+            reads_under_an_ability().to_string(),
+        )]))
+    }
+
+    /// A resource naming a capability.
+    #[resource(template = "browsing://{id}")]
+    #[public(Read, Browsing)]
+    async fn article(&self, id: i32) -> Result<String, McpError> {
+        Ok(format!("{id}:{}", reads_under_an_ability()))
+    }
+
+    /// A listing naming a capability.
+    #[resources]
+    #[public(Read, Browsing)]
+    async fn listed(&self) -> Result<Vec<Resource>, McpError> {
+        Ok(vec![Resource::new(
+            "browsing://1",
+            reads_under_an_ability().to_string(),
+        )])
+    }
+}
+
 #[module(
     imports = [McpModule::for_root(McpAccess::Public)],
-    providers = [Rules, AuthzGuard, ArticlesTool],
+    providers = [Rules, AuthzGuard, ArticlesTool, BrowsingTool],
 )]
 struct ArticlesMcpApp;
 
@@ -1153,4 +1198,32 @@ async fn a_tool_a_visitors_grant_does_not_reach_answers_forbidden() {
     let reply = call_tool(mcp_app().await.http(), MCP_PATH, "sealed", None).await;
     assert!(reply.contains("\"code\":\"FORBIDDEN\""), "{reply}");
     assert!(!reply.contains("reached"), "{reply}");
+}
+
+#[tokio::test]
+async fn a_tool_a_prompt_a_resource_and_a_listing_naming_a_capability_name_no_read_of_a_visitors() {
+    let app = mcp_app().await;
+    let client = app.http();
+    let session = open_session(client, BROWSING_PATH, None).await;
+    for (method, params, withheld) in [
+        (
+            "tools/call",
+            json!({ "name": "browsing", "arguments": {} }),
+            "\"text\":\"false\"",
+        ),
+        (
+            "prompts/get",
+            json!({ "name": "draft" }),
+            "\"text\":\"false\"",
+        ),
+        (
+            "resources/read",
+            json!({ "uri": "browsing://1" }),
+            "1:false",
+        ),
+        ("resources/list", json!({}), "\"name\":\"false\""),
+    ] {
+        let reply = call_method(client, BROWSING_PATH, &session, None, method, params).await;
+        assert!(reply.contains(withheld), "{method}: {reply}");
+    }
 }

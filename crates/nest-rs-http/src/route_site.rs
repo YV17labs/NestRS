@@ -121,9 +121,9 @@ pub struct RouteGuards {
     pub method: Vec<GuardSpec>,
     /// `#[force_guards]`: the guards the method re-runs.
     pub force: Vec<TypeId>,
-    /// The class gate the route's posture declares, when it names a subject:
-    /// its reads keep the ability its guards attached, and a route with none
-    /// reads withheld.
+    /// The class gate the route's posture declares, when it names an entity or a
+    /// capability: its reads keep the ability its guards attached, and a route
+    /// with none reads withheld.
     pub gate: Option<nest_rs_core::__private::ClassGate>,
     /// What the handler's `Ambient<T>` parameters read, by type: on a
     /// `#[public]` route, the principal a guard of the chain produces is one a
@@ -169,7 +169,7 @@ pub fn route_guard_stage(
 /// The stage running `chain`, refusing a caller it admitted without the
 /// `needed` principal, then `gates`, or `None` when it runs nothing; the
 /// route's reads are withheld what its guards attached where `withheld` — its
-/// posture names no subject.
+/// posture names nothing.
 fn stage(
     chain: Vec<ResolvedLayer<dyn Guard>>,
     needed: Option<NeededPrincipal>,

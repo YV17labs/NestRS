@@ -4,6 +4,7 @@
 //! omitted (the `Drop` impl is the commit point).
 
 use std::any::TypeId;
+use std::sync::Arc;
 
 use nest_rs_authz::{AbilityBuilder, Action, FieldSet};
 use nest_rs_guards::Scope;
@@ -133,9 +134,9 @@ fn a_malformed_cannot_fails_ability_construction() {
 
     assert_eq!(err.kind, "denial");
     assert!(
-        err.subject.contains("child"),
-        "the error names the subject entity: {}",
-        err.subject
+        err.entity.contains("child"),
+        "the error names the entity: {}",
+        err.entity
     );
     let msg = err.to_string();
     assert!(
@@ -148,8 +149,9 @@ fn a_malformed_cannot_fails_ability_construction() {
 fn a_malformed_grant_also_fails_construction() {
     let logs = nest_rs_testing::LogCapture::install();
     let mut b = AbilityBuilder::new();
-    // `widget` differs from both the subject (`child`) and the relation's target
-    // (`parent`), so the `related` field cannot pass by naming either.
+    // `widget` differs from both the entity the rule is on (`child`) and the
+    // relation's target (`parent`), so the `related` field cannot pass by naming
+    // either.
     b.can(Action::Read, child::Entity).when(|p| {
         p.related::<widget::Entity, _>(child::Relation::Parent, |w| w.eq(widget::Column::Id, 1))
     });
@@ -278,7 +280,7 @@ fn a_rule_whose_condition_closes_what_holds_it_fails_ability_construction() {
         event.field("reason").as_deref(),
         Some("unbalanced_parenthesis")
     );
-    assert_eq!(event.field("subject").as_deref(), Some("wards"));
+    assert_eq!(event.field("entity").as_deref(), Some("wards"));
     assert_eq!(event.field("action").as_deref(), Some("read"));
 }
 
@@ -318,7 +320,7 @@ fn a_rule_comparing_an_enum_whose_type_name_leaves_its_quotes_fails_construction
 }
 
 #[test]
-fn no_grant_for_a_subject_produces_a_one_equals_zero_filter() {
+fn no_grant_for_an_entity_produces_a_one_equals_zero_filter() {
     let ability = AbilityBuilder::new().build().expect("valid test ability");
     let sql = widget::Entity::find()
         .filter(ability.condition_for::<widget::Entity>(Action::Read))
@@ -331,11 +333,11 @@ fn no_grant_for_a_subject_produces_a_one_equals_zero_filter() {
 }
 
 /// May export the org's reports: a capability no table holds.
-#[nest_rs_authz::subject]
+#[nest_rs_authz::capability]
 struct Exporting;
 
 #[test]
-fn a_subject_no_table_holds_is_granted_whole_by_class() {
+fn a_capability_is_granted_whole_by_class() {
     let mut b = AbilityBuilder::new();
     b.can(Action::Manage, Exporting);
     let ability = b.build().expect("valid test ability");
@@ -343,7 +345,7 @@ fn a_subject_no_table_holds_is_granted_whole_by_class() {
     assert!(ability.can_class(Action::Manage, TypeId::of::<Exporting>()));
     assert!(
         ability.can_class(Action::Read, TypeId::of::<Exporting>()),
-        "`Manage` is the wildcard on a subject no table holds as on an entity",
+        "`Manage` is the wildcard on a capability as on an entity",
     );
     assert!(
         !ability.can_class(Action::Read, TypeId::of::<widget::Entity>()),
@@ -352,7 +354,7 @@ fn a_subject_no_table_holds_is_granted_whole_by_class() {
 }
 
 #[test]
-fn four_grants_on_a_subject_no_table_holds_pass_a_site_gated_on_manage() {
+fn four_grants_on_a_capability_pass_a_site_gated_on_manage() {
     let mut b = AbilityBuilder::new();
     for action in [Action::Read, Action::Create, Action::Update] {
         b.can(action, Exporting);
@@ -366,6 +368,29 @@ fn four_grants_on_a_subject_no_table_holds_pass_a_site_gated_on_manage() {
     }
     let four = b.build().expect("valid test ability");
     assert!(four.can_class(Action::Manage, TypeId::of::<Exporting>()));
+}
+
+#[test]
+fn a_withheld_rule_names_the_entity_or_the_capability_it_would_have_granted() {
+    const WIDER: Scope = Scope::new("reports:export");
+    let logs = nest_rs_testing::LogCapture::install();
+    let mut b = AbilityBuilder::new().with_granted_scopes(Some(Arc::from([])));
+    b.can(Action::Read, widget::Entity).requires_scope(WIDER);
+    b.can(Action::Manage, Exporting).requires_scope(WIDER);
+    b.build().expect("valid test ability");
+
+    let named: Vec<_> = logs
+        .find("nest_rs::authz", "rule withheld")
+        .iter()
+        .map(|line| (line.field("entity"), line.field("capability")))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (Some("widgets".to_owned()), None),
+            (None, Some("Exporting".to_owned())),
+        ],
+    );
 }
 
 #[test]

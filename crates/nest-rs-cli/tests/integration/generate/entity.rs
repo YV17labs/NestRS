@@ -172,7 +172,7 @@ fn a_next_step_names_no_generator_the_workspace_refuses() {
     run_err(dir.path(), &on_posts);
     run_err(dir.path(), &creating_posts);
 
-    // The edge in a file of its own, over a port with no subject.
+    // The edge in a file of its own, over a port with no capability.
     run_ok(dir.path(), &["g", "feature", "tags", "-p", path]);
     let tags = dir.path().join("crates/features/src/tags");
     fs::write(tags.join("graphql.rs"), "").unwrap();
@@ -409,10 +409,10 @@ fn generate_entity_declares_its_port_in_the_features_crate() {
     assert_eq!(wired.matches("pub mod posts;").count(), 1, "{wired}");
 }
 
-/// An edge the developer laid out by hand may gate on the subject in words no generator
-/// reads, so the subject stays until they move it.
+/// An edge the developer laid out by hand may gate on the capability in words no generator
+/// reads, so the capability stays until they move it.
 #[test]
-fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
+fn generate_entity_leaves_a_capability_an_edge_laid_out_by_hand_may_name() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     run_ok(dir.path(), &["g", "feature", "posts"]);
@@ -694,13 +694,13 @@ fn generate_entity_refuses_a_table_no_module_in_entities_can_take() {
     );
 }
 
-/// `g graphql|mcp` over a port with no entity wrote its `#[subject]` under the
+/// `g graphql|mcp` over a port with no entity wrote its `#[capability]` under the
 /// port's singular, the name the entity's wire type takes. `g entity` retires
 /// it as written: the file and its two lines in `mod.rs` go, each operation
 /// is gated on the entity instead, and the grant is printed, never written —
 /// `ability.rs` is the developer's.
 #[test]
-fn generate_entity_retires_the_subject_the_generators_wrote() {
+fn generate_entity_retires_the_capability_the_generators_wrote() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -711,17 +711,17 @@ fn generate_entity_retires_the_subject_the_generators_wrote() {
     let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
     let ability = dir.path().join("crates/features/src/authz/ability.rs");
     let policy = fs::read_to_string(&ability).unwrap();
-    assert!(feature.join("subject.rs").is_file());
+    assert!(feature.join("capability.rs").is_file());
     assert!(read("graphql/resolver.rs").contains("#[authorize(Read, Post)]"));
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts", "-p", path]);
 
     assert!(
-        !feature.join("subject.rs").exists(),
-        "the subject is retired"
+        !feature.join("capability.rs").exists(),
+        "the capability is retired"
     );
     let index = read("mod.rs");
-    for gone in ["mod subject;", "pub use subject::Post;"] {
+    for gone in ["mod capability;", "pub use capability::Post;"] {
         assert!(!index.contains(gone), "{gone}: {index}");
     }
     for line in ["mod entity;", "pub use entity::*;"] {
@@ -744,39 +744,39 @@ fn generate_entity_retires_the_subject_the_generators_wrote() {
     assert!(
         printed.contains("ab.can(nest_rs::authz::Action::Read, crate::posts::Entity);")
             && printed.contains("crate::posts::Post"),
-        "the run prints the grant that replaces the subject's: {printed}"
+        "the run prints the grant that replaces the capability's: {printed}"
     );
 }
 
-/// A `subject.rs` that does not parse says nothing of the name it holds, so no entity
+/// A `capability.rs` that does not parse says nothing of the name it holds, so no entity
 /// is written over a guess: the run names the file and its line.
 #[test]
-fn generate_entity_refuses_a_subject_that_does_not_parse() {
+fn generate_entity_refuses_a_capability_that_does_not_parse() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
     run_ok(dir.path(), &["g", "mcp", "posts", "-p", path]);
-    let subject = dir.path().join("crates/features/src/posts/subject.rs");
-    let source = fs::read_to_string(&subject).unwrap();
+    let capability = dir.path().join("crates/features/src/posts/capability.rs");
+    let source = fs::read_to_string(&capability).unwrap();
     let line = source.lines().count() + 1;
-    fs::write(&subject, format!("{source}fn half(\n")).unwrap();
+    fs::write(&capability, format!("{source}fn half(\n")).unwrap();
     let before = files_under(dir.path());
 
     let refused = run_err(dir.path(), &["g", "entity", "posts", "-p", path]);
 
     assert!(
-        refused.contains("subject.rs") && refused.contains(&format!("line {line}")),
+        refused.contains("capability.rs") && refused.contains(&format!("line {line}")),
         "line {line}: {refused}"
     );
     assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
 }
 
-/// A subject or a posture edited beyond what the generator wrote is the
+/// A capability or a posture edited beyond what the generator wrote is the
 /// developer's: `g entity` refuses, naming the file, and writes nothing. An
-/// entity of another name joins the port beside its subject.
+/// entity of another name joins the port beside its capability.
 #[test]
-fn generate_entity_refuses_a_subject_edited_beyond_the_template() {
+fn generate_entity_refuses_a_capability_edited_beyond_the_template() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -801,6 +801,360 @@ fn generate_entity_refuses_a_subject_edited_beyond_the_template() {
     let entity =
         fs::read_to_string(dir.path().join("crates/features/src/posts/entity.rs")).unwrap();
     assert!(entity.contains("name = \"Comment\""), "{entity}");
+}
+
+/// The capability itself, or a line of `mod.rs` naming it, edited beyond what the
+/// generator wrote is refused as a handler is, naming the file.
+#[test]
+fn generate_entity_refuses_a_capability_or_its_two_lines_edited() {
+    for (file, written, edited) in [
+        (
+            "capability.rs",
+            "pub struct Post;\n",
+            "pub struct Post;\n\npub const SCOPE: &str = \"posts\";\n",
+        ),
+        (
+            "capability.rs",
+            "/// What an operation over this port is gated on until the port serves rows: a\n",
+            "/// Reading the posts of the house: a\n",
+        ),
+        ("mod.rs", "mod capability;\n", "pub mod capability;\n"),
+        (
+            "mod.rs",
+            "pub use capability::Post;\n",
+            "pub use capability::*;\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        run_ok(dir.path(), &["g", "mcp", "posts"]);
+        let path = dir.path().join("crates/features/src/posts").join(file);
+        let source = fs::read_to_string(&path).unwrap();
+        assert_eq!(source.matches(written).count(), 1, "`{written}`: {source}");
+        fs::write(&path, source.replace(written, edited)).unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(
+            refused.contains(&format!("crates/features/src/posts/{file}"))
+                && refused.contains("`Post`"),
+            "`{edited}` in {file}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// What stands right above one of the capability's two lines edits it as a word inside does:
+/// retiring the line alone would leave it on the item below. A comment a blank line parts from
+/// them is the file's, and stays.
+#[test]
+fn generate_entity_refuses_a_capability_s_line_under_an_attribute_or_a_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let index = dir.path().join("crates/features/src/posts/mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    for line in ["mod capability;\n", "pub use capability::Post;\n"] {
+        assert_eq!(written.matches(line).count(), 1, "`{line}`: {written}");
+        for above in [
+            "#[cfg(feature = \"mcp\")]\n",
+            "/// What the tool is gated on.\n",
+            "// What the tool is gated on.\n",
+        ] {
+            fs::write(&index, written.replace(line, &format!("{above}{line}"))).unwrap();
+            let before = files_under(dir.path());
+
+            let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+            assert!(
+                refused.contains("`crates/features/src/posts/mod.rs` is no longer")
+                    && refused.contains("`Post`"),
+                "`{above}{line}`: {refused}"
+            );
+            assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        }
+    }
+
+    fs::write(&index, format!("// The posts port.\n\n{written}")).unwrap();
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+    let retired = fs::read_to_string(&index).unwrap();
+    assert!(
+        retired.starts_with("// The posts port.\n\n") && !retired.contains("capability"),
+        "{retired}"
+    );
+}
+
+/// The two lines retired are the port's own. The same words in an inline module declare that
+/// module's capability, and in a comment a blank line parts from them they are the file's: both
+/// stay, above the port's lines or below.
+#[test]
+fn generate_entity_retires_its_port_s_own_capability_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let (own, of_v1) = (
+        feature.join("capability.rs"),
+        feature.join("v1/capability.rs"),
+    );
+    fs::create_dir(feature.join("v1")).unwrap();
+    fs::copy(&own, &of_v1).unwrap();
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    let noted = "/* What `g mcp` wrote:\nmod capability;\npub use capability::Post;\n*/\n\n";
+    let v1 = "\npub mod v1 {\n    mod capability;\n    pub use capability::Post;\n}\n";
+    fs::write(&index, format!("{noted}{written}{v1}")).unwrap();
+
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+
+    let retired = fs::read_to_string(&index).unwrap();
+    let port = retired
+        .strip_prefix(noted)
+        .and_then(|rest| rest.strip_suffix(v1))
+        .unwrap_or_else(|| panic!("{retired}"));
+    assert!(
+        port.contains("mod entity;") && !port.contains("capability"),
+        "{retired}"
+    );
+    assert!(!own.exists() && of_v1.is_file());
+}
+
+/// The capability a build reads from another file is the developer's, whatever the file
+/// the generator wrote still holds.
+#[test]
+fn generate_entity_refuses_a_capability_its_port_reads_from_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::copy(feature.join("capability.rs"), feature.join("granted.rs")).unwrap();
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    let moved = written.replace(
+        "mod capability;\n",
+        "#[path = \"granted.rs\"]\nmod capability;\n",
+    );
+    assert_ne!(moved, written);
+    fs::write(&index, moved).unwrap();
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("crates/features/src/posts/granted.rs") && refused.contains("`Post`"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+}
+
+/// A type the port names itself would shadow the entity's behind the glob its `mod.rs`
+/// gains, in silence: the run is refused, naming the file, and writes nothing.
+#[test]
+fn generate_entity_refuses_a_type_its_port_names_from_another_file() {
+    for (file, source, lines) in [
+        (
+            "subject.rs",
+            "use nest_rs::authz::capability;\n\n#[capability]\npub struct Post;\n",
+            "mod subject;\npub use subject::Post;\n",
+        ),
+        (
+            "author.rs",
+            "pub struct Post;\n",
+            "mod author;\npub use author::Post;\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        let feature = dir.path().join("crates/features/src/posts");
+        fs::write(feature.join(file), source).unwrap();
+        declare(&feature, lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(
+            refused.contains("already names `Post`") && refused.contains(file),
+            "{file}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// What SeaORM and `#[expose]` declare beside the wire type comes in by the same glob, so
+/// each is refused where the port already names it, until the `use` is dropped. A name
+/// SeaORM's derives write for themselves is not asked for.
+#[test]
+fn generate_entity_refuses_every_type_it_brings_that_its_port_already_names() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    for held in [
+        "Post",
+        "CreatePost",
+        "UpdatePost",
+        "Entity",
+        "Model",
+        "ModelEx",
+        "ActiveModel",
+        "ActiveModelEx",
+        "Column",
+        "PrimaryKey",
+        "Relation",
+    ] {
+        declare(&feature, &format!("pub use crate::orders::{held};\n"));
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        for said in [
+            format!("already names `{held}`"),
+            "posts/mod.rs".to_owned(),
+            "drop the `use`".to_owned(),
+        ] {
+            assert!(refused.contains(&said), "`{said}`: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        fs::write(&index, &written).unwrap();
+    }
+
+    declare(
+        &feature,
+        "pub use crate::orders::{COLUMN, EntityLoader, RelatedEntity, TypedColumn};\n",
+    );
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+}
+
+/// Retiring a capability gates its operations on `crate::posts::Entity`, which an `Entity`
+/// the port takes from another feature would make that feature's table.
+#[test]
+fn generate_entity_gates_no_operation_on_another_port_s_entity() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    declare(&feature, "pub use crate::orders::Entity;\n");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("already names `Entity`") && refused.contains("posts/mod.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+}
+
+/// The capability's own `use` hides a type of its name a glob brings, which would stand
+/// beside the entity's once the capability is retired.
+#[test]
+fn generate_entity_refuses_a_type_its_retired_capability_hid() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let author = feature.join("author.rs");
+    fs::write(&author, "pub struct Post;\n").unwrap();
+    declare(&feature, "mod author;\npub use author::*;\n");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("already names `Post`") && refused.contains("posts/author.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    fs::write(&author, "pub struct Author;\n").unwrap();
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+}
+
+/// To an entity of another name a capability is a type of the port like any other: one called
+/// for a type SeaORM writes refuses the entity bringing it. The entity of its own name
+/// retires it.
+#[test]
+fn generate_entity_refuses_a_type_it_brings_that_a_capability_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "columns"]);
+    run_ok(dir.path(), &["g", "graphql", "columns"]);
+    run_ok(dir.path(), &["g", "mcp", "columns"]);
+    let feature = dir.path().join("crates/features/src/columns");
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "columns/board_columns"]);
+
+    assert!(
+        refused.contains("already names `Column`") && refused.contains("columns/capability.rs"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    run_ok(dir.path(), &["g", "entity", "columns"]);
+    assert!(!feature.join("capability.rs").exists());
+    for file in ["graphql/resolver.rs", "mcp/tool.rs"] {
+        let handler = fs::read_to_string(feature.join(file)).unwrap();
+        assert!(handler.contains("Entity as ColumnEntity"), "{handler}");
+    }
+}
+
+/// An `entity` module the run cannot write is refused by its form, never for the `Model`
+/// it holds, which no rename frees, nor for a handler written since, which names it.
+#[test]
+fn generate_entity_refuses_an_entity_module_it_cannot_write_by_its_form() {
+    let model = "pub struct Model;\n";
+    for ((files, lines, said), over_a_capability) in [
+        (
+            &[][..],
+            "mod entity {\n    pub struct Model;\n}\npub use entity::*;\n",
+            "`entity` is declared here inline",
+        ),
+        (
+            &[("row.rs", model)][..],
+            "#[path = \"row.rs\"]\nmod entity;\npub use entity::*;\n",
+            "`entity` is declared here under a `#[path]`",
+        ),
+        (
+            &[("entity/mod.rs", model)][..],
+            "mod entity;\npub use entity::*;\n",
+            "module `entity` already exists at",
+        ),
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        if over_a_capability {
+            run_ok(dir.path(), &["g", "mcp", "posts"]);
+        }
+        let feature = dir.path().join("crates/features/src/posts");
+        for (file, source) in files {
+            let file = feature.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, source).unwrap();
+        }
+        declare(&feature, lines);
+        run_ok(dir.path(), &["g", "graphql", "posts"]);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(refused.contains(said), "`{said}`: {refused}");
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
 }
 
 #[test]
@@ -883,6 +1237,48 @@ fn an_entity_whose_table_takes_the_nestrs_prefix_is_refused() {
         assert!(
             files_under(dir.path()) == before,
             "`{target}`: nothing is written"
+        );
+    }
+}
+
+/// What an entity's name hides in its own file is rustc's to refuse: no generator keeps a list
+/// of those names, wherever the entity lands. `Box`'s module there is a keyword, `r#box`,
+/// whether the entity joins the folder or moves into it.
+#[test]
+fn an_entity_called_for_a_type_its_own_file_holds_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "columns"]);
+    run_ok(dir.path(), &["g", "feature", "boards"]);
+    run_ok(dir.path(), &["g", "entity", "boards"]);
+    write_feature_with_entities_folder(dir.path(), "posts");
+
+    for (generator, target, file, name) in [
+        ("entity", "columns", "columns/entity.rs", "Column"),
+        (
+            "entity",
+            "boards/options",
+            "boards/entities/option.rs",
+            "Option",
+        ),
+        (
+            "entity",
+            "posts/results",
+            "posts/entities/result.rs",
+            "Result",
+        ),
+        ("resource", "boxes", "boxes/entity.rs", "Box"),
+        ("entity", "columns/boxes", "columns/entities/box.rs", "Box"),
+        ("entity", "posts/boxes", "posts/entities/box.rs", "Box"),
+        // `Lid` moves the lone `Box` beside it.
+        ("entity", "boxes/lids", "boxes/entities/box.rs", "Box"),
+    ] {
+        run_ok(dir.path(), &["g", generator, target]);
+        let written = dir.path().join("crates/features/src").join(file);
+        let entity = fs::read_to_string(written).unwrap();
+        assert!(
+            entity.contains(&format!("name = \"{name}\"")),
+            "`{target}`: {entity}"
         );
     }
 }

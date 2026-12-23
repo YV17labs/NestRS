@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 and 32, part of step 3, one entry
-each of steps 14, 17 and 29 and two each of steps 19 and 26 change behaviour alone, so no
+each of steps 14 and 17 and two each of steps 19, 26 and 29 change behaviour alone, so no
 compiler sends you there.
 
 ## 1. Move the manifest
@@ -1304,6 +1304,33 @@ Imported beside the alias, it is `E0255`.
 
 **What to search for:** `AbilityGuard`
 
+### Declaring a capability
+
+`#[capability]` replaces `#[subject]`, whose word names the caller in a token's `sub`:
+
+```diff lang="rust" title="crates/features/src/audio/transcoding.rs"
+-use nest_rs::authz::subject;
++use nest_rs::authz::capability;
+
+-#[subject]
++#[capability]
+```
+
+The old import is `E0432`. A `subject.rs` a generator wrote moves with its two lines in
+`mod.rs`:
+
+```bash
+git mv crates/features/src/posts/subject.rs crates/features/src/posts/capability.rs
+perl -pi -e 's/\bsubject\b/capability/g' crates/features/src/posts/capability.rs crates/features/src/posts/mod.rs
+cargo fmt
+```
+
+Left under its old name it still builds, but `g graphql`, `g mcp` and `g entity` each
+refuse, naming it. A generated handler's comment still says the old word, so `g entity`
+names that handler and leaves the change to you.
+
+**What to search for:** `authz::subject`, `#[subject`, `subject.rs`
+
 ### Replacing the old names
 
 Then search for each name on the left, whole words only, and write the one on the right:
@@ -1312,6 +1339,9 @@ Then search for each name on the left, whole words only, and write the one on th
 |---|---|
 | `nest_rs::authz::AbilityGuard` | `nest_rs::authz::AuthzGuard` |
 | `nest_rs::authz::ColumnsRefused` | `nest_rs::authz::ColumnsRefusedError` |
+| `nest_rs::authz::Subject` | `nest_rs::authz::Grantable` |
+| `nest_rs::authz::RowSubject` | `nest_rs::authz::Narrowable` |
+| the field `subject` of `nest_rs::authz::MalformedRuleError` | `entity` |
 | `nest_rs::core::JobTimedOut` | `nest_rs::core::JobTimeoutError` |
 | `nest_rs::database::Unhonoured` | `nest_rs::database::UnhonouredError` |
 | `nest_rs::http::NotATrustedProxy` | `nest_rs::http::TrustedProxyError` |
@@ -1326,8 +1356,10 @@ Then search for each name on the left, whole words only, and write the one on th
 +use nest_rs::core::JobTimeoutError;
 ```
 
-The old name is `E0432` or `E0433`. No path, method or variable changes with it, and the
-variant `Settlement::Unhonoured` keeps its name.
+The old name is `E0432` where it is imported. Written by its path, a trait is `E0405`, a
+type `E0425`, a struct literal `E0422` and a function called on the type `E0433`. The old
+field is `E0609`. No path, method or variable changes with it, and the variant
+`Settlement::Unhonoured` keeps its name.
 
 **What to search for:** each name of the left column
 
@@ -1348,12 +1380,44 @@ names `RedisThrottlerStore`.
 **What to search for:** `AbilityGuard`, `ServerTiming`, `ResourceChallenge`,
 `RedisThrottler`, `InMemoryThrottler` in your alerts and dashboards
 
+### Filtering on what a denial names
+
+A line of `nest_rs::authz` says whether it names a table or a capability:
+
+```diff lang="text" title="stdout"
+-subject="posts"
++entity="posts"
+
+-subject="Transcoding"
++capability="Transcoding"
+```
+
+`authorization denied` and `rule withheld` carry one or the other wherever they carried
+`subject`, and the line of an invalid rule its `entity`. The `authorization denied` filed
+when `nest_rs::authz::graphql::ability()` finds no ability named no subject, and carries
+neither.
+
+Two messages change with them:
+
+```diff lang="text" title="stdout"
+-ability rule predicate does not match its keyed subject — failing closed
++ability rule predicate does not match its keyed entity — failing closed
+
+-a bound subject cannot be loaded
++a bound row cannot be loaded
+```
+
+The first is on `nest_rs::authz`, the second on `nest_rs::orm`.
+
+**What to search for:** `subject` in your alerts and dashboards on `nest_rs::authz` and
+`nest_rs::orm`
+
 ## 30. Rename what took a newly reserved word
 
 `bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
-`interceptors`, `input`, `inputs`, `mail` and `mails` join
+`interceptors`, `input`, `inputs`, `mail`, `mails` and `capability` join
 [the words a module may not take](/architecture/#what-a-folder-may-not-be-called), and an
-`#[instance]` may take none of them either. `filter` left the list.
+`#[instance]` may take none of them either. `filter` and `subject` left the list.
 
 ### Renaming a module
 
@@ -1581,7 +1645,9 @@ The lint prints each one's file, line and `crate::` path.
 | The boot refuses a documentation, policy or terms URL | [Step 26](#26-percent-encode-the-uris-your-app-publishes) |
 | The boot says a setting carries userinfo | [Step 28](#28-drop-the-credential-from-a-url-others-are-handed) |
 | The build says `AuthzGuard` is defined twice | [Step 29](#29-take-the-frameworks-new-names) |
-| A log filter on a guard or a layer matches nothing | [Step 29](#29-take-the-frameworks-new-names) |
+| The build finds no `subject` in `nest_rs::authz` | [Step 29](#29-take-the-frameworks-new-names) |
+| A log filter on a guard, a layer or a denial's `subject` matches nothing | [Step 29](#29-take-the-frameworks-new-names) |
+| `nestrs g entity` refuses a type its port already names | [Step 29](#29-take-the-frameworks-new-names) |
 | The build says an `#[instance]` takes a word the layout reserves | [Step 30](#30-rename-what-took-a-newly-reserved-word) |
 | `nestrs lint` refuses names it let through | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |

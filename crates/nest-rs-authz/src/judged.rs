@@ -397,14 +397,14 @@ static ANSWERED: LazyLock<Answered> = LazyLock::new(|| {
         .collect()
 });
 
-/// The first column of `subject` a reply's grant permitting `fields` withholds and
+/// The first column of `entity` a reply's grant permitting `fields` withholds and
 /// its wire type cannot answer null, beside the field declaring it.
 pub(crate) fn unanswerable(
-    subject: TypeId,
+    entity: TypeId,
     fields: &FieldSet,
 ) -> Option<(&'static str, &'static str)> {
     ANSWERED
-        .get(&subject)?
+        .get(&entity)?
         .iter()
         .copied()
         .find(|(column, _)| !fields.permits(column))

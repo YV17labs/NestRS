@@ -10,8 +10,8 @@
 //! gets its `authz/` adapter ([`auth::authz_for`]) whenever the workspace has a
 //! policy to enforce. An HTTP controller and a WebSocket gateway bind the guards
 //! over either port shape, and a GraphQL operation and an MCP tool gate on the
-//! port's subject — its entity, or a `#[subject]` written beside the service
-//! for a port with none — so no generated operation is open by default: the
+//! port's entity, or on a `#[capability]` written beside the service for a port
+//! with none — so no generated operation is open by default: the
 //! workspace gets its auth adapter first when it has none.
 //!
 //! A queue the port declares is drained ([`Port::queue`]) and a fact it publishes is
@@ -92,9 +92,9 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     let gated_operation = matches!(transport, Transport::Graphql | Transport::Mcp);
     // Named for its kind, never its type: a port named by its own singular would
     // hold `blog/blog.rs`, a module of its own name.
-    let subject_file = feature_root.join("subject.rs");
-    let writes_subject =
-        gated_operation && !port.has_entity && !port.holds_subject(&names.entity());
+    let capability_file = feature_root.join("capability.rs");
+    let writes_capability =
+        gated_operation && !port.has_entity && !port.holds_capability(&names.entity());
     // A type of this run's own never takes a name the port holds: beside a declaration or
     // a `use` it does not compile, and over a glob's it changes in silence what the name
     // means.
@@ -107,7 +107,7 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
         None => Ok(()),
     };
     unheld(&[], tmodule.clone())?;
-    if writes_subject {
+    if writes_capability {
         unheld(&[], names.entity())?;
     }
     if transport == Transport::Events && fact.is_none() {
@@ -174,10 +174,13 @@ pub(crate) fn run(transport: Transport, opts: AdapterOptions) -> CliResult<()> {
     }
 
     let mut port_lines = Vec::new();
-    if writes_subject {
-        s.create(subject_file, r.render(crate::templates::feature::SUBJECT));
-        port_lines.push("mod subject;".to_string());
-        port_lines.push(format!("pub use subject::{};", names.entity()));
+    if writes_capability {
+        s.create(
+            capability_file,
+            r.render(crate::templates::feature::CAPABILITY),
+        );
+        port_lines.push("mod capability;".to_string());
+        port_lines.push(format!("pub use capability::{};", names.entity()));
     }
     // The payload and its `#[queue]` marker are a producer↔worker contract, so
     // they live at the port; re-exporting the marker keeps the typed
@@ -431,7 +434,7 @@ fn flag_entity(
 /// What an adapter for `transport` over `names`' port is written with: the
 /// port's names, the transport's, the handler a `CrudService` port takes, and
 /// what its operation is gated on — the port's entity, or, over a port with
-/// none, the `#[subject]` written beside its service.
+/// none, the `#[capability]` written beside its service.
 pub(crate) fn adapter_renderer(
     names: &Names,
     transport: Transport,
@@ -456,15 +459,15 @@ pub(crate) fn adapter_renderer(
         } else {
             adapter::GATED_ON_ENTITY.to_owned()
         };
-        r.with("subject", "{{entity}}Entity")
-            .with("subject_use", "Entity as {{entity}}Entity")
+        r.with("gated", "{{entity}}Entity")
+            .with("gated_use", "Entity as {{entity}}Entity")
             .with("granted", "crate::{{snake}}::Entity")
             .with("posture_note", note)
     } else {
-        r.with("subject", "{{entity}}")
-            .with("subject_use", "{{entity}}")
+        r.with("gated", "{{entity}}")
+            .with("gated_use", "{{entity}}")
             .with("granted", "crate::{{snake}}::{{entity}}")
-            .with("posture_note", adapter::GATED_ON_SUBJECT)
+            .with("posture_note", adapter::GATED_ON_CAPABILITY)
     }
 }
 
@@ -533,7 +536,7 @@ fn queue_backend() -> Import {
 }
 
 /// What a generated GraphQL or MCP adapter waits for in `authz/ability.rs`,
-/// its subject named by the path that resolves there.
+/// what it grants named by the path that resolves there.
 enum Grant {
     /// The one operation of a single-operation template, under `Read`.
     Read(String),
@@ -570,10 +573,10 @@ fn print_next_steps(
         );
     }
     match grant {
-        Some(Grant::Read(subject)) => println!(
-            "  The operation is gated on `{subject}`: it answers FORBIDDEN until \
+        Some(Grant::Read(granted)) => println!(
+            "  The operation is gated on `{granted}`: it answers FORBIDDEN until \
              AuthzAbility grants it in crates/features/src/authz/ability.rs, \
-             `ab.can(nest_rs::authz::Action::Read, {subject});`."
+             `ab.can(nest_rs::authz::Action::Read, {granted});`."
         ),
         Some(Grant::EveryAction(entity)) => println!(
             "  Each operation #[crud] writes is gated on `{entity}` under its own action: \

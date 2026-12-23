@@ -165,3 +165,32 @@
   > build, cannot once it has migrations. Could the dependency set
   > `default-features = false`, sea-orm-migration's own features forwarding
   > what a migration needs?
+
+## The derives write Rust's prelude by its bare names
+
+- **Seen** — sea-orm-macros 2.0.4: `Option<…>` (`src/derives/active_model_ex.rs:461`,
+  `src/derives/entity_model.rs:145`), `Result<…>` (`active_model_ex.rs:696`,
+  `src/derives/model.rs:244`), `Vec<…>` (`src/derives/entity_loader.rs:903`), `Box::new`
+  (`entity_loader.rs:286` and on) and `Box::pin` (`active_model_ex.rs:991`, 1129, 1219,
+  1290 and 1362), where `src/strum/enum_iter.rs` writes `::core::option::Option`. The
+  `EntityLoaderTrait` impl also stands under `#[async_trait]` (`entity_loader.rs:739`,
+  899), which writes a bare `Box` of its own (async-trait 0.1.92, `src/expand.rs:329`,
+  445).
+- **Effect** — an entity whose `#[expose(name = "…")]` is `Option`, `Result`, `Vec` or
+  `Box` does not compile, a relation or none: the type declared beside the entity captures
+  the name.
+- **Our side** — the documented limit, on `cli/index.mdx`, *Adding an entity*.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — Rust's words leave that sentence, but for a type the entity's own fields
+  name (`Option`) and for `Box`, which waits for async-trait too. Minutes.
+- **Ticket** —
+
+  > **Spell prelude types by absolute path in the entity derives**
+  >
+  > `DeriveEntityModel` and the `#[sea_orm::model]` derives of sea-orm-macros 2.0.4 write
+  > `Option`, `Result`, `Vec` and `Box` bare (`src/derives/entity_loader.rs:903`,
+  > `src/derives/active_model_ex.rs:991`), so a type of one of those names declared beside
+  > the entity captures them and the expansion does not compile. Could they write
+  > `::core::option::Option`, `::core::result::Result`, `::std::vec::Vec` and
+  > `::std::boxed::Box`, as `EnumIter` already does for `Option`?

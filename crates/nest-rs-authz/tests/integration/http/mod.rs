@@ -80,9 +80,9 @@ async fn a_route_whose_ability_guard_attached_nothing_says_so_at_error_with_the_
     assert_eq!(event.field("transport").as_deref(), Some("http"));
     assert_eq!(event.field("reason").as_deref(), Some("no_ambient_ability"));
     assert_eq!(
-        event.field("subject").as_deref(),
+        event.field("entity").as_deref(),
         Some("widgets"),
-        "the event names the subject, got {:?}",
+        "the event names the entity, got {:?}",
         event.fields,
     );
     assert!(
@@ -379,7 +379,7 @@ mod a_parameters_type {
     use nest_rs_http::{FromRequest, HttpView, Json, Request, RequestBody, controller, routes};
     use nest_rs_testing::TestApp;
 
-    #[nest_rs_authz::subject]
+    #[nest_rs_authz::capability]
     struct Browsing;
 
     #[derive(Clone)]
@@ -426,8 +426,8 @@ mod a_parameters_type {
         }
     }
 
-    /// A parameter whose type is what a posture names, a subject.
-    #[nest_rs_authz::subject]
+    /// A parameter whose type is what a posture names, a capability.
+    #[nest_rs_authz::capability]
     struct Innocent;
 
     impl<'a> FromRequest<'a> for Innocent {

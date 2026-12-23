@@ -88,7 +88,7 @@ async fn an_ability_that_grants_nothing_is_refused() {
     let body = answered(Some("nobody"), "read").await;
     assert!(
         !body.contains("served"),
-        "an ability with no rule for this subject refuses: {body}",
+        "an ability with no rule for this entity refuses: {body}",
     );
 }
 

@@ -700,9 +700,12 @@ fn an_adapter_never_writes_a_module_its_port_holds_another_way() {
         ),
         (
             "mcp",
-            &[("subject.rs", "pub struct Draft;\n")][..],
-            "mod subject;\npub use subject::Draft;\n",
-            &["module `subject` already exists at", "posts/subject.rs"][..],
+            &[("capability.rs", "pub struct Draft;\n")][..],
+            "mod capability;\npub use capability::Draft;\n",
+            &[
+                "module `capability` already exists at",
+                "posts/capability.rs",
+            ][..],
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1287,7 +1290,7 @@ fn generate_graphql_adapter_enables_the_guards_graphql_feature() {
     let root_cargo = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
     assert!(!root_cargo.contains("seaorm"), "{root_cargo}");
 
-    // A port with no entity gates its operation on the `#[subject]` written
+    // A port with no entity gates its operation on the `#[capability]` written
     // beside its service, behind the guards its auth adapter brings.
     let src = dir.path().join("crates/features/src");
     let resolver = fs::read_to_string(src.join("posts/graphql/resolver.rs")).unwrap();
@@ -1300,14 +1303,14 @@ fn generate_graphql_adapter_enables_the_guards_graphql_feature() {
         !resolver.lines().any(|line| line.trim() == "#[public]"),
         "an opening is the developer's line, never the generator's: {resolver}"
     );
-    let subject = fs::read_to_string(src.join("posts/subject.rs")).unwrap();
+    let capability = fs::read_to_string(src.join("posts/capability.rs")).unwrap();
     assert!(
-        subject.contains("#[subject]") && subject.contains("pub struct Post;"),
-        "{subject}"
+        capability.contains("#[capability]") && capability.contains("pub struct Post;"),
+        "{capability}"
     );
     let mod_rs = fs::read_to_string(src.join("posts/mod.rs")).unwrap();
     assert!(
-        mod_rs.contains("mod subject;") && mod_rs.contains("pub use subject::Post;"),
+        mod_rs.contains("mod capability;") && mod_rs.contains("pub use capability::Post;"),
         "{mod_rs}"
     );
     let module = fs::read_to_string(src.join("posts/graphql/module.rs")).unwrap();
@@ -1326,11 +1329,11 @@ fn assert_fits_the_margin(source: &str) {
     }
 }
 
-/// An MCP tool over a port with no entity is gated on the port's `#[subject]`,
+/// An MCP tool over a port with no entity is gated on the port's `#[capability]`,
 /// written once whichever adapter comes first, and `/mcp` gets the guards that
 /// attach the ability its gate reads.
 #[test]
-fn generate_mcp_over_a_feature_port_gates_the_tool_on_the_ports_subject() {
+fn generate_mcp_over_a_feature_port_gates_the_tool_on_the_ports_capability() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -1350,15 +1353,15 @@ fn generate_mcp_over_a_feature_port_gates_the_tool_on_the_ports_subject() {
     assert!(module.contains("AuthzMcpModule"), "{module}");
     let mod_rs = fs::read_to_string(src.join("posts/mod.rs")).unwrap();
     assert_eq!(
-        mod_rs.matches("pub use subject::Post;").count(),
+        mod_rs.matches("pub use capability::Post;").count(),
         1,
-        "the second adapter reuses the subject: {mod_rs}"
+        "the second adapter reuses the capability: {mod_rs}"
     );
     assert!(
         printed.contains("ab.can(nest_rs::authz::Action::Read, crate::posts::Post)"),
         "the next step names the grant as `authz/ability.rs` resolves it: {printed}"
     );
-    // A tool gated on a `#[subject]` answers no row, so it says it is re-gated on
+    // A tool gated on a `#[capability]` answers no row, so it says it is re-gated on
     // the entity before it answers with rows, never how its rows answer.
     assert!(
         !tool.contains("each row judged for the caller")
@@ -1396,7 +1399,7 @@ fn generate_mcp_says_public_admits_a_caller_with_no_credential() {
 }
 
 /// Over a port that has an entity but no `CrudService`, the operation gates on
-/// the entity, and no `#[subject]` is written beside it.
+/// the entity, and no `#[capability]` is written beside it.
 #[test]
 fn generate_mcp_over_a_port_with_an_entity_gates_the_tool_on_the_entity() {
     let dir = tempfile::tempdir().unwrap();
@@ -1416,18 +1419,18 @@ fn generate_mcp_over_a_port_with_an_entity_gates_the_tool_on_the_entity() {
     );
     assert!(tool.contains("each row judged for the caller"), "{tool}");
     assert_fits_the_margin(&tool);
-    assert!(!src.join("posts/subject.rs").exists());
+    assert!(!src.join("posts/capability.rs").exists());
     assert!(
         printed.contains("ab.can(nest_rs::authz::Action::Read, crate::posts::Entity)"),
         "the resolver's alias resolves nowhere in `authz/ability.rs`: {printed}"
     );
 }
 
-/// A port named by its own singular (`blog`) holds its subject in `subject.rs`
-/// too: a file named for the subject would be `blog/blog.rs`, a module inside
+/// A port named by its own singular (`blog`) holds its capability in `capability.rs`
+/// too: a file named for the capability would be `blog/blog.rs`, a module inside
 /// one of the same name, which the scaffold's `clippy -D warnings` refuses.
 #[test]
-fn the_subject_of_a_port_named_by_its_own_singular_never_repeats_its_folder() {
+fn the_capability_of_a_port_named_by_its_own_singular_never_repeats_its_folder() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -1436,19 +1439,19 @@ fn the_subject_of_a_port_named_by_its_own_singular_never_repeats_its_folder() {
     run_ok(dir.path(), &["g", "mcp", "blog", "-p", path]);
 
     let src = dir.path().join("crates/features/src");
-    let subject = fs::read_to_string(src.join("blog/subject.rs")).unwrap();
-    assert!(subject.contains("pub struct Blog;"), "{subject}");
+    let capability = fs::read_to_string(src.join("blog/capability.rs")).unwrap();
+    assert!(capability.contains("pub struct Blog;"), "{capability}");
     assert!(!src.join("blog/blog.rs").exists());
     let mod_rs = fs::read_to_string(src.join("blog/mod.rs")).unwrap();
     assert!(
-        mod_rs.contains("pub use subject::Blog;") && !mod_rs.contains("mod blog;"),
+        mod_rs.contains("pub use capability::Blog;") && !mod_rs.contains("mod blog;"),
         "{mod_rs}"
     );
 }
 
 /// Every file an adapter generator writes at a port passes the `nestrs lint`
 /// the scaffold's `lint` and `ci` recipes run, whatever the port's plural:
-/// `cities` names its types `City`, which only the singular of its folder
+/// `duties` names its types `Duty`, which only the singular of its folder
 /// reaches, and `audit_queue` ends in an edge's word that names no edge there.
 #[test]
 fn every_adapter_passes_the_lint_whatever_the_port_s_name() {
@@ -1456,7 +1459,7 @@ fn every_adapter_passes_the_lint_whatever_the_port_s_name() {
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
 
-    for port in ["cities", "audit_queue", "print_queue_v2"] {
+    for port in ["duties", "audit_queue", "print_queue_v2"] {
         run_ok(dir.path(), &["g", "feature", port, "-p", path]);
         for transport in [
             "http", "graphql", "ws", "queue", "schedule", "mcp", "events",
@@ -1465,7 +1468,7 @@ fn every_adapter_passes_the_lint_whatever_the_port_s_name() {
         }
         assert!(
             dir.path()
-                .join(format!("crates/features/src/{port}/subject.rs"))
+                .join(format!("crates/features/src/{port}/capability.rs"))
                 .is_file()
         );
     }
@@ -2107,10 +2110,10 @@ fn only_a_feature_that_logs_declares_its_target() {
 }
 
 /// A port keeping its entities in `entities/` has an entity, and `crate::blog::Entity`
-/// still names the first: the operation gates on it, and no `#[subject]` lands
+/// still names the first: the operation gates on it, and no `#[capability]` lands
 /// beside it, on either edge a posture gates.
 #[test]
-fn an_adapter_over_a_port_keeping_its_entities_in_a_folder_writes_no_subject() {
+fn an_adapter_over_a_port_keeping_its_entities_in_a_folder_writes_no_capability() {
     for edge in ["mcp", "graphql"] {
         let dir = tempfile::tempdir().unwrap();
         write_fake_workspace(dir.path());
@@ -2123,8 +2126,8 @@ fn an_adapter_over_a_port_keeping_its_entities_in_a_folder_writes_no_subject() {
 
         let port = dir.path().join("crates/features/src/blog");
         assert!(
-            !port.join("subject.rs").exists(),
-            "`g {edge}` wrote a subject beside `entities/`"
+            !port.join("capability.rs").exists(),
+            "`g {edge}` wrote a capability beside `entities/`"
         );
         assert!(
             printed.contains("crate::blog::Entity"),
@@ -2134,10 +2137,10 @@ fn an_adapter_over_a_port_keeping_its_entities_in_a_folder_writes_no_subject() {
 }
 
 /// A folder re-exporting no entity flat leaves `crate::blog::Entity` unresolved, so
-/// the operation stays on the subject the generator writes: it compiles, and it
+/// the operation stays on the capability the generator writes: it compiles, and it
 /// is gated all the same.
 #[test]
-fn an_adapter_over_a_folder_re_exporting_no_entity_flat_keeps_the_subject() {
+fn an_adapter_over_a_folder_re_exporting_no_entity_flat_keeps_the_capability() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -2155,7 +2158,7 @@ fn an_adapter_over_a_folder_re_exporting_no_entity_flat_keeps_the_subject() {
 
     run_ok(dir.path(), &["g", "mcp", "blog", "-p", path]);
 
-    assert!(port.join("subject.rs").is_file());
+    assert!(port.join("capability.rs").is_file());
 }
 
 /// `g entity` moves a resource's `entity.rs` to `entities/`, and `g graphql` still
@@ -2179,7 +2182,7 @@ fn generate_graphql_flags_the_entity_its_crud_service_names_inside_a_folder() {
     );
     let comment = fs::read_to_string(port.join("entities/comment.rs")).unwrap();
     assert!(!comment.contains("graphql"), "{comment}");
-    assert!(!port.join("subject.rs").exists());
+    assert!(!port.join("capability.rs").exists());
 }
 
 /// An adapter flags inside its own port: a `CrudService` over another port's entity
@@ -2416,7 +2419,7 @@ fn generate_graphql_refuses_an_entity_whose_expose_does_not_parse() {
 
 /// `architecture.md` allows `services/`: a `CrudService` there reads as one, so
 /// the port takes the `#[crud]` template under the service's own name, and no
-/// `#[subject]`.
+/// `#[capability]`.
 #[test]
 fn an_adapter_reads_a_crud_service_in_the_services_folder() {
     let dir = tempfile::tempdir().unwrap();
@@ -2434,7 +2437,7 @@ fn an_adapter_reads_a_crud_service_in_the_services_folder() {
         resolver.contains("#[crud(service = ArticlesService)]"),
         "{resolver}"
     );
-    assert!(!port.join("subject.rs").exists());
+    assert!(!port.join("capability.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
     assert!(
@@ -2469,7 +2472,7 @@ fn an_adapter_reads_a_crud_service_wherever_the_port_declares_it() {
         resolver.contains("#[crud(service = PostsService)]"),
         "{resolver}"
     );
-    assert!(!port.join("subject.rs").exists());
+    assert!(!port.join("capability.rs").exists());
     let entity = fs::read_to_string(port.join("entity.rs")).unwrap();
     assert!(entity.contains("graphql,"), "{entity}");
     assert!(

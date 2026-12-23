@@ -53,12 +53,12 @@ pub fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
 ///   interceptor or filter the route declares, and its reads under the caller's
 ///   ability, each wire row the handler answers judged for that caller.
 ///   Mutually exclusive with `#[public]`. `#[authorize(Action, bind = Service)]`
-///   also loads the subject its path's one parameter names — the
+///   also loads the row its path's one parameter names — the
 ///   controller's path included — into an `Authorized<Action, E>` parameter;
 ///   an entity written beside `bind` is the service's.
 /// - `#[public]` — the route is reachable anonymously; global guards still run
 ///   and read the marker, and it reads nothing a grant guards.
-/// - `#[public(Action, Subject)]` — the same opening with `#[authorize]`'s
+/// - `#[public(Action, Entity)]` — the same opening with `#[authorize]`'s
 ///   arguments, `bind` included: the class gate and the reads, on the ability the
 ///   caller has (`define_visitor`'s for a visitor, `define`'s for a valid token).
 /// - `#[use_guards(...)]` — container-resolved guards, first listed outermost.

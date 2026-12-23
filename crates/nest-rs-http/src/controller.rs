@@ -285,9 +285,9 @@ impl HttpRouteMeta {
         self.parts.error_responses
     }
 
-    /// The route's posture names an entity, a subject a table holds
-    /// (`#[authorize(A, E)]` or `#[public(A, E)]` on one); a posture on a
-    /// `#[subject]` reads `false`. What a grant may withhold of a row it answers
+    /// The route's posture names an entity (`#[authorize(A, E)]` or
+    /// `#[public(A, E)]` on one); a posture on a `#[capability]` reads
+    /// `false`. What a grant may withhold of a row it answers
     /// is no route's to say: the row's own schema says it on each such property,
     /// whatever the posture names.
     pub fn names_an_entity(&self) -> bool {

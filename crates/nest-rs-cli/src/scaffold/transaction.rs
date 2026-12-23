@@ -693,21 +693,24 @@ mod tests {
     #[test]
     fn a_removed_file_comes_back_when_a_later_step_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let subject = dir.path().join("subject.rs");
-        fs::write(&subject, "pub struct Post;\n").unwrap();
+        let capability = dir.path().join("capability.rs");
+        fs::write(&capability, "pub struct Post;\n").unwrap();
         fs::write(dir.path().join("blocked"), "").unwrap();
 
         let mut s = Scaffold::new();
-        s.remove(&subject);
+        s.remove(&capability);
         let report = s.apply(true).unwrap();
-        assert_eq!(report.removed, vec![subject.clone()]);
-        assert!(subject.is_file(), "a dry run removes nothing");
+        assert_eq!(report.removed, vec![capability.clone()]);
+        assert!(capability.is_file(), "a dry run removes nothing");
 
         let mut s = Scaffold::new();
-        s.remove(&subject);
+        s.remove(&capability);
         s.create(dir.path().join("blocked/late.rs"), "x");
         s.apply(false).unwrap_err();
-        assert_eq!(fs::read_to_string(&subject).unwrap(), "pub struct Post;\n");
+        assert_eq!(
+            fs::read_to_string(&capability).unwrap(),
+            "pub struct Post;\n"
+        );
 
         let mut s = Scaffold::new();
         s.remove(dir.path().join("absent.rs"));

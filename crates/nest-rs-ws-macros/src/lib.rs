@@ -54,10 +54,10 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `error`.
 ///
 /// A handler a guard identifying its caller covers — the gateway's, the app's pool,
-/// its own — needs no access posture; `#[authorize(Action, Subject)]` adds the gate
+/// its own — needs no access posture; `#[authorize(Action, Entity)]` adds the gate
 /// and opens the message's reads to the caller's ability, `#[public]` says a caller
 /// with no credential is admitted, reading nothing a grant guards, and
-/// `#[public(Action, Subject)]` says it and names what that caller reads, with the
+/// `#[public(Action, Entity)]` says it and names what that caller reads, with the
 /// same gate. Each wire row a reply carries was judged for its caller where it was
 /// built. The boot refuses a message no
 /// such guard covers that says none of them, a gateway running no such guard at its

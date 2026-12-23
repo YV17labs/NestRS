@@ -10,7 +10,7 @@
 //! handler checks nothing itself. Who may call is the decorator's to say alone:
 //! a route declaring no posture reads withheld, whatever its parameters' types.
 //!
-//! A route loads its subject by id with `#[authorize(A, bind = S)]`, whose
+//! A route loads its row by id with `#[authorize(A, bind = S)]`, whose
 //! loader lives in `nest-rs-seaorm`.
 //!
 //! ```

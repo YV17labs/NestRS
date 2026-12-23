@@ -763,7 +763,7 @@ async fn download(&self, Query(query): Query<TranscodeDto>) -> Result<Response> 
 
 The stream is polled after the handler returned, under its trace, its actor and
 every ambient value. A service it calls reads on the pool, never on the route's
-settled transaction, and a route whose posture names no subject withholds the
+settled transaction, and a route whose posture names nothing withholds the
 ability, so a scoped read there fails closed.
 
 ### Sending server-sent events

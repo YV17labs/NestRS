@@ -1,6 +1,6 @@
 # nest-rs-authz-macros
 
-Macro crate for the NestRS framework — the #[subject] decorator (a capability no table holds, as an authorization subject); re-exported by nest-rs-authz: depend on that crate, not this one.
+Macro crate for the NestRS framework — the #[capability] decorator (a capability no table holds, which a rule grants whole); re-exported by nest-rs-authz: depend on that crate, not this one.
 
 A `proc-macro` companion crate — never added directly. Its decorators are re-exported by the surface crate, reached through the [`nest-rs`](https://crates.io/crates/nest-rs) umbrella.
 

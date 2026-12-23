@@ -165,3 +165,37 @@ Refused:
 
 Held by the unit tests of `port.rs` and `wiring.rs`, the integration suite, and the
 scaffold suite's compile over ports laid out by hand.
+
+## 2026-12-23 — an entity's names are asked for where rustc is silent
+
+`g entity` wrote its entity over a port already naming `Post` or `Entity`: a name written in
+`mod.rs` wins over `pub use entity::*;` without a word from rustc, so the operations it
+re-gated and the grant it printed read another table's.
+
+Adopted:
+
+- **The port is asked for the eleven types its entity brings**, `#[expose]`'s three,
+  `Entity` and those `EntityTrait` names (`TYPES`), through `Port::holder`: the retired
+  capability's own `use` is forgotten first, so what it hid is found.
+- **A line a run takes out of a file goes from where its item stands, and only where
+  another item, a blank line or the file's own attributes stand right above it.** A comment
+  or an attribute there is the developer's, so the run refuses. The same words in an inline
+  module or in a comment stay.
+
+Refused:
+
+- **Asking an entity's name against the types of its own file**: built, then removed. rustc
+  refuses that file, and the list kept by hand missed `Box`. The CLI page says the limit.
+- **Naming the entity's re-exports in place of the glob, so that rustc refuses a
+  duplicate**: an input exists only where a column is one, and a `has_many(via = …)` reaches
+  a marker beside the entity (`nest-rs-seaorm-macros/src/relations.rs`). It is also a second
+  pattern beside the exemplar's.
+- **Listing what the derives write for themselves** (`COLUMN`, `TypedColumn`, the iterators,
+  the loaders): no template, page or demo file takes one through a port.
+- **Refusing an adapter over a port whose own line makes `Entity` another feature's**: the
+  gate, the grant and the service all read that one visible line.
+- **Dropping a comment with the line it stands on, or keeping it above the entity's line
+  written in that place**: the developer's words lost, or said of another type.
+
+Held by the unit tests of `port.rs` and `commands/generate/entity.rs`, and the integration
+suite's `generate/entity.rs`.

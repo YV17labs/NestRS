@@ -64,11 +64,11 @@
 //! one of them identifying its caller, needs no posture, and the boot refuses one
 //! no such guard covers that does not say `#[public]`, as it refuses such a route,
 //! and a gateway running no such guard at its upgrade with no `#[public]` message,
-//! whatever guards its messages bind. `#[authorize(Action, Subject)]` emits the
+//! whatever guards its messages bind. `#[authorize(Action, Entity)]` emits the
 //! class gate (`nest_rs_authz::class_gate`) before the payload is deserialized,
 //! and the reads it opens to the ability the connection carries. `#[public]` means a caller with no
 //! credential is admitted, and reads nothing a grant guards unless it names what it
-//! reads, `#[public(Action, Subject)]`, with the same gate: behind an
+//! reads, `#[public(Action, Entity)]`, with the same gate: behind an
 //! upgrade running a guard that establishes or reads who the caller is, it could
 //! open nothing, and the boot refuses it.
 //!

@@ -1,5 +1,5 @@
-//! The load `#[authorize(A, bind = S)]` runs on an edge that names a subject's
-//! id in its address: the row, through service `S` under the unit's ability.
+//! The load `#[authorize(A, bind = S)]` runs on an edge that names a row's id in
+//! its address: that row, through service `S` under the unit's ability.
 //! Each edge says what a refusal answers there.
 
 use nest_rs_authz::{ActionMarker, current_ability};
@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::error::UnwiredBind;
 use crate::{Access, Authorized, CrudService, RepoError, ServiceError};
 
-/// Why no subject is handed over.
+/// Why no row is handed over.
 pub(crate) enum Unbound {
     /// The id is not a UUID v7.
     NotV7,
@@ -56,8 +56,8 @@ where
     }
 }
 
-/// The subject `#[authorize(A, bind = S)]` loads for a `#[resource]`, the row
-/// its template's one variable names, handed to its `Authorized<A, E>`
+/// The row `#[authorize(A, bind = S)]` loads for a `#[resource]`, the one its
+/// template's one variable names, handed to its `Authorized<A, E>`
 /// parameter. `None` for an id that is no v7, a row the caller may not have and
 /// one that does not exist: one answer, so a reader cannot tell them apart. An
 /// `Err` answers as a handler's own [`ServiceError`] does: a statement cancelled at
@@ -69,10 +69,10 @@ where
     A: ActionMarker,
 {
     match load::<A, S>(id).await {
-        Ok(subject) => Ok(Some(subject)),
+        Ok(row) => Ok(Some(row)),
         Err(Unbound::NotV7 | Unbound::Denied | Unbound::Missing) => Ok(None),
         Err(Unbound::Unwired { why, provider }) => Err(ServiceError::internal_because(
-            format!("`{provider}` cannot load the subject its resource binds"),
+            format!("`{provider}` cannot load the row its resource binds"),
             why,
         )),
         Err(Unbound::Failed(err)) => Err(ServiceError::Db(err)),

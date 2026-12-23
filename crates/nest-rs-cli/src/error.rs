@@ -143,16 +143,16 @@ pub enum CliError {
         remedy: String,
     },
 
-    /// `g entity` on a port whose `#[subject]` holds the entity's name, where
+    /// `g entity` on a port whose `#[capability]` holds the entity's name, where
     /// a file the retirement rewrites is no longer what the generator wrote.
     #[error(
-        "feature `{feature}` gates its operations on `{name}`, the `#[subject]` in \
-         `subject.rs`, and the entity takes that name — but `{file}` is no longer what \
-         the generator wrote, so `g entity` leaves it to you: gate on \
-         `crate::{feature}::Entity` what `{name}` gates, delete `subject.rs` and its two \
-         lines in `{feature}/mod.rs`, then re-run"
+        "feature `{feature}` gates its operations on `{name}`, the `#[capability]` in \
+         `capability.rs`, and the entity takes that name — but `{file}` is no longer \
+         what the generator wrote, so `g entity` leaves it to you: gate on \
+         `crate::{feature}::Entity` what `{name}` gates, delete `capability.rs` and its \
+         two lines in `{feature}/mod.rs`, then re-run"
     )]
-    SubjectEdited {
+    CapabilityEdited {
         feature: String,
         name: String,
         file: String,
@@ -254,10 +254,11 @@ pub enum CliError {
         path: PathBuf,
     },
 
-    /// A type an adapter writes at a port under a name the port holds already.
+    /// A type a run writes at a port under a name the port holds already.
     #[error(
-        "`{feature}` already names `{name}`, in {}: this adapter writes a type of that name \
-         at the port — rename yours, and its file where that is named for it, then re-run",
+        "`{feature}` already names `{name}`, in {}: this run writes a type of that name \
+         at the port — rename yours, and its file where that is named for it, or drop the \
+         `use` that brings it, then re-run",
         path.display()
     )]
     PortTypeExists {

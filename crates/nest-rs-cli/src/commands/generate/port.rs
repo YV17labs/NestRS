@@ -1,5 +1,5 @@
 //! What a port's source says an adapter over it may name: its `CrudService`, the
-//! entity that service reads, whether `crate::<port>::Entity` resolves, the subject
+//! entity that service reads, whether `crate::<port>::Entity` resolves, the capability
 //! and the queue the port declares, the fact it publishes, its indexes and the names
 //! they hold. Read with `syn` over every file the port's module tree declares, as the
 //! compiler reads it, since a `use` tree names a file by more spellings than a text
@@ -34,7 +34,7 @@ pub(super) struct CrudPort {
 pub(super) struct Port {
     pub(super) crud: Option<CrudPort>,
     /// Whether an operation gates on the port's own `Entity`, rather than on a
-    /// `#[subject]` written beside its service.
+    /// `#[capability]` written beside its service.
     pub(super) has_entity: bool,
     /// Whether the port's `mod.rs` re-exports its entity, so `crate::<port>::Entity` names it.
     pub(super) names_entity: bool,
@@ -162,11 +162,24 @@ impl Port {
             .is_some_and(|index| index.declares(name))
     }
 
-    /// Whether the port's `mod.rs` names `name` from the module `subject`, where a run
-    /// writes a capability.
-    pub(super) fn holds_subject(&self, name: &str) -> bool {
-        let written = Named::Here(vec!["subject".to_owned()], name.to_owned());
+    /// Whether the port's `mod.rs` names `name` from the module `capability`, where a run
+    /// writes one.
+    pub(super) fn holds_capability(&self, name: &str) -> bool {
+        let written = Named::Here(vec!["capability".to_owned()], name.to_owned());
         self.named(name, &[], &[]) == Some(written)
+    }
+
+    /// Forget the `use` naming `name` from the module `capability`, as the run retiring it
+    /// drops that line: what `name` names from anywhere else is then the port's.
+    pub(super) fn retire_capability(&mut self, name: &str) {
+        let names_it = |item: &Item| {
+            leaves(std::slice::from_ref(item))
+                .iter()
+                .any(|leaf| leaf.path == ["capability"] && leaf.binds.as_deref() == Some(name))
+        };
+        if let Some(index) = self.modules.first_mut() {
+            index.items.retain(|item| !names_it(item));
+        }
     }
 
     /// The file holding what `name` names in the port's module `index`: the one
@@ -1328,10 +1341,44 @@ mod tests {
                 None,
             ),
             (
+                &[
+                    ("mod.rs", "mod r#match;\npub use r#match::*;\n"),
+                    ("match.rs", "pub struct Fact;\n"),
+                ][..],
+                &[][..],
+                "Fact",
+                Some("match.rs"),
+            ),
+            (
                 &[("mod.rs", "pub use crate::orders::PostsQueue;\n")][..],
                 &[][..],
                 "PostsQueue",
                 Some("mod.rs"),
+            ),
+            (
+                &[("mod.rs", "use crate::orders::PostsQueue;\n")][..],
+                &[][..],
+                "PostsQueue",
+                Some("mod.rs"),
+            ),
+            // What a glob out of the port brings is rustc's to tell.
+            (
+                &[("mod.rs", "pub use crate::orders::*;\n")][..],
+                &[][..],
+                "Post",
+                None,
+            ),
+            (
+                &[
+                    (
+                        "mod.rs",
+                        "mod facts;\npub use crate::orders::*;\npub use facts::*;\n",
+                    ),
+                    ("facts.rs", "pub struct Fact;\n"),
+                ][..],
+                &[][..],
+                "Fact",
+                Some("facts.rs"),
             ),
             (
                 &[
@@ -1428,17 +1475,25 @@ mod tests {
     }
 
     #[test]
-    fn a_subject_is_the_one_the_port_names_from_its_module() {
+    fn a_capability_is_the_one_the_port_names_from_its_module() {
         const POST: &str = "pub struct Post;\n";
         for (index, file, held) in [
-            ("mod subject;\npub use subject::Post;\n", "subject.rs", true),
-            ("mod subject;\npub use subject::*;\n", "subject.rs", true),
-            ("mod subject;\n", "subject.rs", false),
-            ("mod service;\n", "subject.rs", false),
+            (
+                "mod capability;\npub use capability::Post;\n",
+                "capability.rs",
+                true,
+            ),
+            (
+                "mod capability;\npub use capability::*;\n",
+                "capability.rs",
+                true,
+            ),
+            ("mod capability;\n", "capability.rs", false),
+            ("mod service;\n", "capability.rs", false),
             ("mod author;\npub use author::Post;\n", "author.rs", false),
         ] {
             let (_dir, port) = port(&[("mod.rs", index), (file, POST)]);
-            assert_eq!(port.holds_subject("Post"), held, "{index}");
+            assert_eq!(port.holds_capability("Post"), held, "{index}");
         }
     }
 

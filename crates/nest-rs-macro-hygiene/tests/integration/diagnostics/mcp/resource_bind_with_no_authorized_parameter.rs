@@ -1,4 +1,4 @@
-//! `bind = Service` loads a subject for the `Authorized<Action, E>` parameter that
+//! `bind = Service` loads a row for the `Authorized<Action, E>` parameter that
 //! receives it: with none, it is refused by name.
 
 use nest_rs::mcp::{McpError, mcp, tools};

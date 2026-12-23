@@ -197,7 +197,7 @@ type reads from its end**:
 1. **Its last word is its file**: `PostsController` is in `controller.rs`. A
    provider always says its role, since `providers` lists every kind side by
    side and a log line prints the name alone; what no module lists is bare where
-   its use says what it is: an entity, a subject, an argument's pipe.
+   its use says what it is: an entity, a capability, an argument's pipe.
 2. **The word before it is the folder, where several folders may hold that
    file**: `AuditHttpInterceptor` is in `http/interceptor.rs`, `PostAuthorGuard`
    at the module's root. A role one edge alone has names that edge, and never
@@ -232,7 +232,7 @@ type reads from its end**:
 | App-wide pipe (`GlobalPipe`) | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
 | An argument's pipe (`Piped<Trim, …>`) | `Trim` | `pipes/trim.rs` | `TrimPipe` |
 | Entity, the `Model`'s `#[expose]`d struct | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
-| Subject (`#[subject]`) | `City`; `Transcoding` | `subject.rs` for the port's; `transcoding.rs` for a capability | `blog/blog.rs`, a module inside its namesake |
+| Capability (`#[capability]`) | `City`; `Transcoding` | `capability.rs` for the port's; `transcoding.rs` for one named for what it grants | `blog/blog.rs`, a module inside its namesake |
 | Transfer object, queue payload, GraphQL input | `LoginDto`, `TranscodeCommand`, `NameInput` | `dto.rs`, `dtos/login.rs`, `commands/transcode.rs`, `graphql/inputs/name.rs` | `dtos/login_dto.rs` |
 | Published fact | `PostPublishedEvent` | `event.rs`, `<fact>_event.rs` each where several | a plural folder: `events/` is the edge |
 | Mail (`#[mail]`) | `PostPublishedMail` | `mail.rs`, `mails/password_reset.rs` | `PostPublishedEmail` |
@@ -252,10 +252,10 @@ and the word are one thing.
 **Vocabulary** (an enum, struct, alias or constants) is named for what it
 declares, no role suffix: **the file and its folder, read together, spell the
 type** — `seaorm/src/repo.rs` is `Repo`, `redis/src/connection.rs` is
-`RedisConnection`. A `#[subject]` is vocabulary: a capability named for what it
+`RedisConnection`. A `#[capability]` is vocabulary: one named for what it
 grants is a file of its own (`audio/transcoding.rs` is `Transcoding`), and the
 one named for its port, which `nestrs g` gates an operation on over a port with
-no entity, is `subject.rs` (`cities/subject.rs` is `City`), never
+no entity, is `capability.rs` (`cities/capability.rs` is `City`), never
 `blog/blog.rs`, a module inside its namesake. Vocabulary sits flat at the module
 root, never in `types/` or `shared/`; a crowded root is a module to split. No
 crate is `shared` or `common`; `core` is the one every crate composes on and
@@ -317,7 +317,7 @@ roles       mod  lib  main  module  service  controller  resolver  gateway
             tool  processor  tasks  listener  indicator  guard  strategy
             pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  input  mail  subject
+singulars   dto  command  event  input  mail  capability
 plurals     services  entities  dtos  commands  inputs  mails  guards
             interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events

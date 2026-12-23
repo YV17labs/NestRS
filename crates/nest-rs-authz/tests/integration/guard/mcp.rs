@@ -166,7 +166,7 @@ async fn a_gated_operation_no_ability_reaches_refuses_the_boot() {
     assert_refused_at_the_opened_endpoint(
         TestApp::for_module::<UnscopedGatedModule>().await,
         "UnscopedGatedTool::ping",
-        "declare it `#[public(Action, Subject)]`, which keeps its gate",
+        "declare it `#[public(Action, Entity)]`, which keeps its gate",
     );
 }
 
@@ -244,7 +244,7 @@ async fn a_gated_operation_of_an_opened_endpoint_refuses_the_boot_under_the_pool
     assert_refused_at_the_opened_endpoint(
         TestApp::for_module::<OpenedGatedUnderThePool>().await,
         "OpenedGatedTool::gated",
-        "declare it `#[public(Action, Subject)]`, which keeps its gate",
+        "declare it `#[public(Action, Entity)]`, which keeps its gate",
     );
 }
 
@@ -281,7 +281,7 @@ async fn an_operation_of_an_opened_endpoint_stating_no_posture_is_told_to_say_pu
     assert_refused_at_the_opened_endpoint(
         TestApp::for_module::<OpenedUndeclaredUnderThePool>().await,
         "OpenedUndeclaredTool::listed",
-        "declare it `#[public]`, or `#[public(Action, Subject)]`",
+        "declare it `#[public]`, or `#[public(Action, Entity)]`",
     );
 }
 

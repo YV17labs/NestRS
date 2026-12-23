@@ -116,7 +116,7 @@ async fn a_bound_field_with_no_unit_of_work_binding_is_refused_at_boot_naming_it
     let refused = TestApp::for_module::<UnboundModule>()
         .await
         .err()
-        .expect("the subject loads through `Repo`, which no unit of work would serve");
+        .expect("the row loads through `Repo`, which no unit of work would serve");
     let missing = refused
         .downcast::<nest_rs_core::MissingDependencyError>()
         .unwrap_or_else(|refused| panic!("not the unmet dependency: {refused:#}"));

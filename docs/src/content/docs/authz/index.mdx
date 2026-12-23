@@ -11,8 +11,8 @@ Authorization answers *what the caller may do*. You write one
 [`AbilityFactory`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/trait.AbilityFactory.html)
 per app, which compiles the caller's principal into an
 [`Ability`](https://docs.rs/nest-rs-authz/latest/nest_rs_authz/struct.Ability.html),
-the per-request capability set; each unit's `#[authorize]` or
-`#[public(Action, Subject)]` names what it reads, and a unit naming nothing has the
+the per-request set of rules; each unit's `#[authorize]` or
+`#[public(Action, Entity)]` names what it reads, and a unit naming nothing has the
 ability withheld from its reads, so what it did not declare fails closed. A
 policy is a list of statements, and the demo's first for a member reads their org's
 users, their `id` and `name` alone:
@@ -78,7 +78,7 @@ of the request, where the data layer reads it; the admin's branch, which the
 opening elides, is in [Matching on a role](#matching-on-a-role).
 
 The trait has a second, defaulted branch, `define_visitor`, which the guard calls
-instead when what `#[public(Action, Subject)]` opens is reached with no credential;
+instead when what `#[public(Action, Entity)]` opens is reached with no credential;
 it grants nothing until you write into it
 ([Opening a read to visitors](#opening-a-read-to-visitors)). The guard is a
 **project type alias** over
@@ -134,10 +134,11 @@ refused here like one with no `when`.
 
 Each refusal files one `warn`, `authorization denied`, with its `reason`, and
 reads the same on every edge, each answering in its own form: it names the unit by
-`host`, `method` and the words its `mounted` line says. The gate is no feature of
-an edge: a package's decorator emits it for its own posture as the framework's do.
-The subject need not be a table: a capability `#[subject]` declares runs the same
-gate ([Subjects no table holds](#subjects-no-table-holds)).
+`host`, `method` and the words its `mounted` line says, and what it was gated on as
+`entity`, a table, or `capability`, its type's name, never both. The gate is no
+feature of an edge: a package's decorator emits it for its own posture as the
+framework's do. What it gates need not be a table: a capability `#[capability]`
+declares runs the same gate ([Declaring a capability](#declaring-a-capability)).
 
 ### The modules
 
@@ -217,21 +218,11 @@ memory for the by-id check and each wire row's judgement: one AST, two
 interpreters, so the rows the query returns and the rows a reply may answer cannot
 diverge.
 
-### Naming subjects and actions
+### Naming entities and actions
 
-A subject is any type implementing `nest_rs::authz::Subject`, and the crate ships a
-blanket impl for every `sea_orm::EntityTrait`:
-
-```rust title="nest_rs::authz::Subject"
-pub trait Subject: 'static {}
-impl<E: sea_orm::EntityTrait> Subject for E {}
-```
-
-So a SeaORM entity (`user::Entity`, `org::Entity`) is the canonical subject, the
-bridge isolating the ORM coupling to one impl block, and a second data layer moves
-one impl, not the engine. `Subject` is a type-system guardrail in a posture's
-`#[authorize(A, S)]` and `#[public(A, S)]` and in `condition_for::<E>`, keyed by
-`TypeId` under the hood. Actions are five variants:
+A rule and a posture name a SeaORM entity (`user::Entity`, `org::Entity`), whose rows
+and columns the rule narrows, or
+[a capability no table holds](#declaring-a-capability). Actions are five variants:
 
 ```rust title="nest_rs::authz::Action"
 pub enum Action { Read, Create, Update, Delete, Manage }
@@ -240,8 +231,8 @@ pub enum Action { Read, Create, Update, Delete, Manage }
 Each variant has a type marker (`Read`, `Create`, `Update`, `Delete`, `Manage`)
 implementing `ActionMarker`, so a posture names an action as a type
 (`#[authorize(Read, user::Entity)]`). `Manage` is the action wildcard: a grant on
-`Manage` matches every other action on the same subject, and a grant on `Read`
-does not imply `Update`:
+`Manage` matches every other action on the same entity or capability, and a grant on
+`Read` does not imply `Update`:
 
 ```rust title="crates/features/src/authz/ability.rs"
 ab.can(Action::Manage, org::Entity); // covers Read, Create, Update, Delete
@@ -256,16 +247,16 @@ not manage it. The rows follow the same reading:
 action's rules, what such a site answers shows what the caller may `Read`, and a
 write in its body reads the write's own action.
 
-### Subjects no table holds
+### Declaring a capability
 
 Some decisions are about a capability, not rows: may this caller transcode audio,
 export the org's reports, trigger a reindex? Declare the capability with
-`#[subject]` on a unit struct, beside the feature that owns it:
+`#[capability]` on a unit struct, beside the feature that owns it:
 
 ```rust title="crates/features/src/audio/transcoding.rs"
-use nest_rs::authz::subject;
+use nest_rs::authz::capability;
 
-#[subject]
+#[capability]
 pub struct Transcoding;
 ```
 
@@ -283,21 +274,20 @@ Every operation that exercises it declares the posture on it —
 `#[authorize(Manage, Transcoding)]` on an HTTP route, an `#[sse]` stream, a GraphQL
 field, a WebSocket message or an MCP tool alike — and runs the same
 [class gate](#one-class-gate-on-every-edge) as an entity, with the same refusals and
-the same RFC 6750 scope challenge. The subject has no model, so the reply goes out
+the same RFC 6750 scope challenge. A capability has no model, so the reply goes out
 as written, and the unit reads under the caller's ability as one naming an entity
 does: what its body reads through `Repo` is filtered by the caller's grants, and
 each wire row it answers is judged for that caller. A visitor's reads stay closed
 there, since a capability names no rows a visitor may read.
 
 The type system keeps the two kinds apart. `when` and `fields` narrow an entity's
-rows and columns, so a subject no table holds refuses them, and so does `cannot`,
-because the class gate is that subject's one layer and a grant you do not write is
-already the denial; each is bounded on `RowSubject`, which every entity is:
+rows and columns, so a capability refuses them, and so does `cannot`, because the
+class gate is a capability's one layer and a grant you do not write is already the
+denial:
 
 ```text
 error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity
-   = note: a capability `#[subject]` declares has no rows: a grant covers it
-           whole, and a grant not written is its denial
+   = note: a capability has no rows: a grant covers it whole, and a grant not written is its denial
 ```
 
 Don't borrow an entity for a capability (`Manage` on `org::Entity` to mean "may
@@ -319,8 +309,8 @@ ab.can(Action::Read, user::Entity)
 
 | Method | What it does |
 |--------|--------------|
-| `.can(action, subject)` | Begin a grant |
-| `.cannot(action, subject)` | Begin a denial — a matching denial overrides a matching grant |
+| `.can(action, entity)` | Begin a grant, on an entity or a capability |
+| `.cannot(action, entity)` | Begin a denial — a matching denial overrides a matching grant |
 | `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate |
 | `.fields([col, ...])` | Restrict a grant to these columns: what a reply shows, and what a write sets |
 | `.requires_scope(scope)` | Withhold a grant from a token without the scope ([Gating on OAuth scopes](#gating-on-oauth-scopes)) |
@@ -560,7 +550,7 @@ no other way past the list.
 ### Denying over a grant
 
 A `cannot` rule that matches a row overrides every matching grant on the same
-action and subject; use it sparingly, since the common case is a narrow grant, not
+action and entity; use it sparingly, since the common case is a narrow grant, not
 a broad grant clawed back:
 
 ```rust title="crates/features/src/authz/ability.rs"
@@ -630,12 +620,12 @@ included; on WebSockets the gateway's upgrade guards attach it, and the connecti
 carries it into every message, while a connection hook names no read, so it stays
 off a hook's reads.
 
-A handler's reads see it where its posture names a subject: `#[authorize(Action,
-Subject)]` or `#[public(Action, Subject)]`, an entity or a capability, each row the
-answer carries judged for the caller as it is built. **Anywhere else it is
-withheld**, a bare `#[public]` or a unit stating no posture: `current_ability()`
-answers `None` and the reads fail closed, and a visitor's ability is read only
-inside a unit naming its read, so a nested GraphQL field and a relation's batch
+A handler's reads see it where its posture names what they are for:
+`#[authorize(Action, Entity)]` or `#[public(Action, Entity)]`, or a capability in the
+entity's place, each row the answer carries judged for the caller as it is built.
+**Anywhere else it is withheld**, a bare `#[public]` or a unit stating no posture:
+`current_ability()` answers `None` and the reads fail closed, and a visitor's ability is
+read only inside a unit naming its read, so a nested GraphQL field and a relation's batch
 read nothing for one. `with_ability(ability, body)` only ever narrows: in a job it
 scopes the body's reads to `ability`, a principal's or a visitor's the job acts for, and nothing is withheld from it
 there, since `None` in a job reads every row;
@@ -667,7 +657,7 @@ async fn login(&self, Json(body): Json<LoginDto>) -> Result<Json<TokenDto>> { /*
 ```
 
 A sign-in, a health check or a ticker reads no row and keeps the bare word. It
-names no subject its reads are for, so the ability is withheld from them, whatever
+names nothing its reads are for, so the ability is withheld from them, whatever
 `define_visitor` grants: `Repo`
 renders `1 = 0`, the route answers `200 []`, and the `warn` on `nest_rs::orm` names
 the entity, the action and the line to write:
@@ -846,7 +836,7 @@ pub enum Access<M> {
 }
 ```
 
-A handler that binds no subject — a service authorizing its own load, a worker job
+A handler that binds no row — a service authorizing its own load, a worker job
 touching one row — returns `Access<M>` directly and maps it to a wire shape, which
 `bind = Service` does on HTTP and on GraphQL alike:
 
@@ -1334,7 +1324,7 @@ per-operation chain still runs there, so a `#[public(Read, Entity)]` tool reads 
 visitor's rules, as such a route does. A tool it gates otherwise, `#[authorize]` or
 stating no posture, would read an ability the request never attaches, so it fails
 the boot, and the refusal names what lifts it: `#[public]`,
-`#[public(Action, Subject)]`, or not opening the endpoint.
+`#[public(Action, Entity)]`, or not opening the endpoint.
 
 What the endpoint runs is `check_http`, since it holds a request, not an operation.
 A pooled guard's `check` runs in the **per-operation chain**, which folds the pool
@@ -1583,7 +1573,7 @@ every transport, since one class gate decides an `#[authorize]` on HTTP, GraphQL
 WebSocket and MCP alike, and the challenge is written once, at the transport edge,
 so neither a rule nor a guard formats a header itself.
 
-A site gated on `Manage` needs [every action](#naming-subjects-and-actions), so its
+A site gated on `Manage` needs [every action](#naming-entities-and-actions), so its
 list is the smallest that lifts all of them: one grant of each refused action, each
 scope once — `posts:write` alone where it opens `Update` and is one of the two
 grants opening `Read` — or a grant of the wildcard, which opens the four at once,
@@ -1598,9 +1588,9 @@ refused all the same.
 ### A scope on a capability no table holds
 
 Not every scope names rows. The demo advertises `audio:transcode`, and transcoding
-is a capability with no table to filter and no row to judge, so it is a
-[subject no table holds](#subjects-no-table-holds), gated like any other rule —
-the scope on the rule, never in a guard — and the route declares it:
+is an operation with no table to filter and no row to judge, so it is
+[a capability](#declaring-a-capability), gated like any other rule — the scope on the
+rule, never in a guard — and the route declares it:
 
 ```rust title="crates/features/src/audio/http/controller.rs (from the demo, abridged)"
 #[post("/transcode")]
@@ -1669,7 +1659,7 @@ that must hold asks `Repo::can`, which refuses there, rather than skipping on `N
 
 Each method targets one layer of enforcement, and the framework picks which to call
 where; your services reach for `can` when they cannot fit through `Repo` or a bound
-subject:
+row:
 
 ```rust title="nest_rs::authz::Ability"
 ability.can_class(Action::Read, TypeId::of::<user::Entity>())
@@ -1910,7 +1900,7 @@ The `403`, `404` and `400` a by-id route answers across tenants are asserted on
   authenticates admits no visitor, and an opened `/mcp` reads no bearer at its
   request, so on those edges a `#[public(...)]` unit answers by `define_visitor`
   alone; one app serving both audiences on one operation does it on HTTP or GraphQL.
-- **An `#[sse]` stream takes a subject no table holds**, as `#[authorize]` there
+- **An `#[sse]` stream takes a capability**, as `#[authorize]` there
   does: its events are written after the route's unit ended, where no ability is
   left to judge a row.
 - **A malformed visitor rule denies the request**, as below.
@@ -1935,9 +1925,9 @@ The `403`, `404` and `400` a by-id route answers across tenants are asserted on
   what lifts it: `#[public(Read, Entity)]`, which keeps the gate on the visitor's
   grants, or not opening the endpoint ([MCP tools](#mcp-tools)).
 - **A posture that cannot be read** stops the build: one written twice,
-  `#[authorize]` beside `#[public]`, an action written after its subject, a type that
-  is neither an entity nor a `#[subject]`, or an `#[sse]` route naming an entity.
-- **`#[subject]` on anything but a unit struct with no generics** stops the build,
+  `#[authorize]` beside `#[public]`, an action written after its entity, a type that
+  is neither an entity nor a capability, or an `#[sse]` route naming an entity.
+- **`#[capability]` on anything but a unit struct with no generics** stops the build,
   and so does an argument on it.
 - **A malformed visitor rule.** A rule whose relation predicate cannot be lowered
   fails ability construction, and the guard answers `500` rather than install a

@@ -660,7 +660,7 @@ fn body_read(route: &HttpRouteMeta) -> Option<RequestBodyMeta> {
 }
 
 /// Path parameters typed positionally from the handler's `Path<T>`, only when
-/// every segment has one: a bound subject's id leaves fewer and would misalign.
+/// every segment has one: a bound row's id leaves fewer and would misalign.
 fn typed_path_parameters(
     path: &RouteTemplate,
     path_params: &[nest_rs_http::SchemaFn],
@@ -818,7 +818,7 @@ fn edge_statuses(
         out.insert(415);
     }
     // An ability that does not grant the action is refused where the posture's
-    // class gate runs, or a bound subject's load, and a row it may not read
+    // class gate runs, or a bound row's load, and a row it may not read
     // refuses the reply.
     if route.names_an_entity() || edge_answers.origin_refused {
         out.insert(403);

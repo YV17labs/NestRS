@@ -83,7 +83,7 @@ nest-rs-guards.workspace = true
 # `with_ability` narrows what the unit runs under, and a job's unit holds no
 # ability: the port's executor scope tells a job from a request holding none.
 nest-rs-database.workspace = true
-# `#[subject]`, re-exported at the root beside the trait it implements.
+# `#[capability]`, re-exported at the root beside the trait it implements.
 nest-rs-authz-macros.workspace = true
 # Each `#[expose]`d entity files the columns its wire type cannot answer null, which
 # a reply's grant may not withhold.

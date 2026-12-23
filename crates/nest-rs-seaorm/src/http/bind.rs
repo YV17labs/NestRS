@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::bind::{Unbound, load};
 use crate::{Authorized, CrudService, ServiceError};
 
-/// The subject `#[authorize(A, bind = S)]` loads for a route: the row its
-/// path's id names, through service `S` under the request's ability, handed to
+/// The row `#[authorize(A, bind = S)]` loads for a route: the one its path's id
+/// names, through service `S` under the request's ability, handed to
 /// the handler's `Authorized<A, E>` parameter.
 ///
 /// A non-v7 id answers 400, an absent row 404, a denied one 403 (existence is
@@ -29,7 +29,7 @@ where
     load::<A, S>(id).await.map_err(into_http)
 }
 
-/// What a route answers for the subject it could not load.
+/// What a route answers for the row it could not load.
 fn into_http(unbound: Unbound) -> HttpError {
     match unbound {
         Unbound::NotV7 => ProblemDetails::bad_request()
@@ -40,7 +40,7 @@ fn into_http(unbound: Unbound) -> HttpError {
                 target: crate::target::ORM,
                 provider,
                 error = %why,
-                "a bound subject cannot be loaded",
+                "a bound row cannot be loaded",
             );
             ProblemDetails::internal().into()
         }
@@ -96,7 +96,7 @@ mod tests {
         );
         assert!(!body.contains("Ability"), "{body}");
 
-        let event = logs.expect_one("nest_rs::orm", "a bound subject cannot be loaded");
+        let event = logs.expect_one("nest_rs::orm", "a bound row cannot be loaded");
         assert_eq!(event.level, "error");
         assert!(
             event

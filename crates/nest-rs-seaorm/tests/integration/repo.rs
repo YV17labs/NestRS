@@ -1,5 +1,5 @@
 //! `src/repo.rs`'s saves and `src/service.rs`'s create under a route gated on a
-//! `#[subject]`: the unit reads under the ability its guard attached, which grants
+//! `#[capability]`: the unit reads under the ability its guard attached, which grants
 //! the capability and nothing on the entity, so no row could pass their scope.
 //! They answer that before the entity's `before_save` runs or a statement is sent,
 //! on a pool that dials nothing, where a statement sent would answer its connection
@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Manage, subject};
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Manage, capability};
 use nest_rs_core::{injectable, module};
 use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec};
 use nest_rs_http::{Json, StatusCode, controller, routes};
@@ -72,7 +72,7 @@ impl Creatable for NotesService {
 }
 
 /// May run the org's reports.
-#[subject]
+#[capability]
 struct Reporting;
 
 #[injectable]
@@ -157,7 +157,7 @@ async fn answered(path: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_save_on_a_route_gated_on_a_subject_runs_no_hook_and_sends_nothing() {
+async fn a_save_on_a_route_gated_on_a_capability_runs_no_hook_and_sends_nothing() {
     assert_eq!(
         answered("/reports/saved").await,
         json!({ "hooks": 0, "written": { "Err": "NotFound" } }),
@@ -181,7 +181,7 @@ async fn a_create_a_service_refuses_for_its_scope_answers_forbidden() {
 }
 
 #[tokio::test]
-async fn a_create_on_a_route_gated_on_a_subject_runs_no_hook_and_sends_nothing() {
+async fn a_create_on_a_route_gated_on_a_capability_runs_no_hook_and_sends_nothing() {
     assert_eq!(
         answered("/reports/created").await,
         json!({ "hooks": 0, "written": { "Err": "Forbidden { columns: [] }" } }),

@@ -99,7 +99,7 @@ pub struct AssistantModule;
 runs no guard at the request, the global pool's included, so the opening
 belongs in the app, never in a feature crate another app might import. Every
 operation it serves states its posture — `#[public]`,
-`#[public(Action, Subject)]` or `#[authorize(Action, Subject)]` — or the boot
+`#[public(Action, Entity)]` or `#[authorize(Action, Entity)]` — or the boot
 fails. A second `McpModule::for_root` opening the endpoint fails the boot, naming
 both, even when the two agree.
 
@@ -225,7 +225,7 @@ writes neither.
 ### Gating on a capability
 
 For an answer that is a capability rather than a row, the posture names a
-`#[subject]` no table holds:
+`#[capability]`, which no table holds:
 
 ```rust title="crates/features/src/audio/mcp/tool.rs (from the demo, abridged)"
 #[tools]
@@ -257,7 +257,7 @@ gate, on every edge.
 
 ### Opening an operation to visitors
 
-On an endpoint the app opened, `#[public(Action, Subject)]` names what a visitor
+On an endpoint the app opened, `#[public(Action, Entity)]` names what a visitor
 reads:
 
 ```rust title="crates/features/src/posts/mcp/tool.rs"

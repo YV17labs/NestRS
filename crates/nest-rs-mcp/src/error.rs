@@ -691,7 +691,7 @@ pub(crate) enum McpPostureError {
     #[error(
         "operations stating no posture on an MCP endpoint `McpAccess::Public` opens: {operations} \
          — no guard runs at an opened endpoint's request, so an operation's posture is what \
-         refuses a visitor; declare `#[authorize(Action, Subject)]`, or `#[public]` to open it on \
+         refuses a visitor; declare `#[authorize(Action, Entity)]`, or `#[public]` to open it on \
          purpose, or leave the endpoint gated for its guards to cover it"
     )]
     Undeclared { operations: String },
@@ -712,7 +712,7 @@ pub(crate) enum McpPostureError {
     #[error(
         "`#[public]` on {operations} can open nothing: the MCP endpoint's request runs `{guard}`, \
          so a caller with no credential never reaches an operation — drop `#[public]`, the guards \
-         covering an operation deciding it (`#[authorize(Action, Subject)]` adds a gate), or open \
+         covering an operation deciding it (`#[authorize(Action, Entity)]` adds a gate), or open \
          the endpoint with `McpModule::for_root(McpAccess::Public)`"
     )]
     PublicBehindGuard { operations: String, guard: String },

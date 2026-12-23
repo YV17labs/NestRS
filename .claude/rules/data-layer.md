@@ -19,7 +19,7 @@ Controllers, resolvers, gateways, tools and dataloader code **delegate**; they
 never touch `Repo` or the ORM. `Repo` runs every query on the ambient executor
 and filters reads **and** by-id writes by the ambient ability's condition — no
 ability in a job is system work, unscoped, and outside one denies every row, a
-save or a create then running no hook and sending nothing. Binding a subject by id (`bind = S`) goes
+save or a create then running no hook and sending nothing. Binding a row by id (`bind = S`) goes
 through `CrudService::access`.
 
 **`Repo` hands out no connection and no statement**, held by types: its selects
@@ -165,7 +165,7 @@ the one port, `nest_rs_database::run_unit`, over the `dyn UnitOfWork` the
 driver's binding provides — resolved once at mount or boot, never per unit,
 the bus preferring the one its emitter ran under;
 with none bound a unit runs bare, a host whose generated code runs `Repo`
-(`#[crud]`, a bound subject, a GraphQL-exposed entity's service —
+(`#[crud]`, a bound row, a GraphQL-exposed entity's service —
 `#[expose(service = S, graphql)]`) is refused at boot naming the binding, and
 any other `Repo` call fails closed
 (`.claude/decisions/declared-need-refused-at-boot.md`). A driver implements
@@ -191,8 +191,8 @@ run inside the unit, so a denied unit never touches the data layer and opens
 no transaction at all.
 
 **The ability** is what `AuthzGuard` attaches (`cx.attach`): ambient for the
-rest of the unit once its guard stage passed. A unit whose posture names no
-subject — a bare `#[public]`, one stating none — runs under the `ReadsWithheld`
+rest of the unit once its guard stage passed. A unit whose posture names
+nothing — a bare `#[public]`, one stating none — runs under the `ReadsWithheld`
 marker its guard stage attaches, as a WS connection hook does, and
 `current_ability` withholds the ability there, so a read no posture named fails
 closed, as a write does before its hook — and `nest-rs-http` knows
@@ -358,15 +358,15 @@ key alone in a GraphQL mutation's reply, which names the row it wrote, and
 holding one fails the whole reply closed, which a `Repo` read never hands it. Held by `nest-rs-authz`'s
 `judged` suites and `nest-rs-seaorm`'s `expose/dto.rs`.
 
-`#[authorize(Action, Subject)]` or `#[public(Action, Subject)]` beside the
+`#[authorize(Action, Entity)]` or `#[public(Action, Entity)]` beside the
 operation is the arming declaration on every edge: the decorator emits the gate,
 and the unit reads under the caller's ability, an entity's posture and a
-`#[subject]`'s alike, a visitor's where it names an entity; a unit declaring
+`#[capability]`'s alike, a visitor's where it names an entity; a unit declaring
 neither withholds the ability from its reads. A site gated on `Manage` holds a row to every concrete
 action where it reads (`condition_for`, `can`), and its reply shows what the
 caller may `Read` (`.claude/decisions/denial-holds-whatever-the-token.md`). **The
-gate is one function**, `class_gate`, on every edge; a subject `#[subject]`
-declares has no rows, so its posture licenses no visitor's read. A subscription's
+gate is one function**, `class_gate`, on every edge; a capability
+has no rows, so its posture licenses no visitor's read. A subscription's
 items are pushes: what its stream builds as the socket polls it is judged for the
 subscriber, and an item a refusal makes — a row, a list's, or one inside an
 `Option` or a `Result` — leaves the stream; an object of the body's own holding one

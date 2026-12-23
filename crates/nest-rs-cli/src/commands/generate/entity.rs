@@ -10,12 +10,16 @@
 //! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
 //! `entity.rs` becoming the first of several moves into `entities/` in the same
 //! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming what it
-//! cannot carry over with certainty. A port whose `#[subject]`, written by
+//! cannot carry over with certainty. A port whose `#[capability]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
-//! edited beyond what the generator wrote.
+//! edited beyond what the generator wrote. A type the entity brings ([`entity::TYPES`]) that
+//! the port already names from anywhere else refuses the run, naming the file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use syn::spanned::Spanned;
 
 use super::adapter::{adapter_renderer, templates_for};
 use super::cargo::{ensure_features_deps, ensure_workspace_deps, entity_deps};
@@ -119,16 +123,20 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     }
 
     let root = ws.feature_root(&target.feature.snake);
-    let port = Port::read(&root, &target.feature)?;
+    let mut port = Port::read(&root, &target.feature)?;
     let placement = placement(&port, &root, &target.feature)?;
     if let Placement::Promote { moved, .. } = &placement
         && *moved == target.stem()
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
     }
-    let retirement = if placement == Placement::Lone && port.holds_subject(&target.entity.entity())
-    {
-        Some(Retirement::read(&root, &ws.root, &port, &target.feature)?)
+    // An `entity` the port holds in a form this run cannot write is the scaffold's to
+    // refuse, before anything else the port holds is asked for.
+    let writes_lone = placement == Placement::Lone && port.child("entity").is_none();
+    let retirement = if writes_lone && port.holds_capability(&target.entity.entity()) {
+        let retirement = Retirement::read(&root, &ws.root, &port, &target.feature)?;
+        port.retire_capability(&retirement.name);
+        Some(retirement)
     } else {
         None
     };
@@ -142,6 +150,18 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     let r = Renderer::new(&target.entity)
         .with("stem", module.clone())
         .with("columns", column::fields(&[Column::placeholder()]));
+    // A type the port already names would win over the glob below, in silence.
+    if writes_lone {
+        for name in entity::TYPES.map(|name| r.render(name)) {
+            if let Some(file) = port.holder(&[], &name) {
+                return Err(CliError::PortTypeExists {
+                    feature: target.feature.snake.clone(),
+                    path: file.to_path_buf(),
+                    name,
+                });
+            }
+        }
+    }
     let mut s = Scaffold::new();
 
     let mod_rs = root.join("mod.rs");
@@ -209,11 +229,11 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     Ok(())
 }
 
-/// The port's `#[subject]`, written by `g graphql|mcp` under the name the
+/// The port's `#[capability]`, written by `g graphql|mcp` under the name the
 /// entity takes, retired as it was written: the file and its two lines in
 /// `mod.rs` go, and each operation gated on it is gated on the entity.
 struct Retirement {
-    /// The subject's name, the port's singular.
+    /// The capability's name, the port's singular.
     name: String,
     /// `mod.rs`'s two lines declaring and re-exporting it.
     lines: [String; 2],
@@ -222,33 +242,32 @@ struct Retirement {
 }
 
 impl Retirement {
-    /// What retiring `feature`'s subject takes, read off its `port` at `root`;
-    /// refused, naming the file, when the subject, its lines in `mod.rs` or an
+    /// What retiring `feature`'s capability takes, read off its `port` at `root`;
+    /// refused, naming the file, when the capability, its lines in `mod.rs` or an
     /// edge gating operations on it is no longer what the generator wrote.
     fn read(root: &Path, ws_root: &Path, port: &Port, feature: &Names) -> CliResult<Self> {
         let name = feature.entity();
-        let edited = |file: &Path| CliError::SubjectEdited {
+        let edited = |file: &Path| CliError::CapabilityEdited {
             feature: feature.snake.clone(),
             name: name.clone(),
             file: rel(file, ws_root),
         };
 
-        let subject = root.join("subject.rs");
-        let written = Renderer::new(feature).render(feature::SUBJECT);
-        let held = port.child("subject").unwrap_or(&subject);
-        if held != subject || !as_generated(&subject, &written)? {
+        let capability = root.join("capability.rs");
+        let written = Renderer::new(feature).render(feature::CAPABILITY);
+        let held = port.child("capability").unwrap_or(&capability);
+        if held != capability || !as_generated(&capability, &written)? {
             return Err(edited(held));
         }
         let lines = [
-            "mod subject;".to_owned(),
-            format!("pub use subject::{name};"),
+            "mod capability;".to_owned(),
+            format!("pub use capability::{name};"),
         ];
-        let index = read_if_exists(&root.join("mod.rs"))?.unwrap_or_default();
-        if !lines
-            .iter()
-            .all(|line| index.lines().any(|l| l.trim() == line))
-        {
-            return Err(edited(&root.join("mod.rs")));
+        let index = root.join("mod.rs");
+        let source = read_if_exists(&index)?.unwrap_or_default();
+        let starts = first_lines(&source).map_err(CliError::invalid_port_file(&index))?;
+        if !lines.iter().all(|line| starts.contains_key(line.as_str())) {
+            return Err(edited(&index));
         }
 
         let mut regated = Vec::new();
@@ -262,8 +281,8 @@ impl Retirement {
                 return Err(edited(held));
             }
             let (template, _) = templates_for(transport, false);
-            let on_subject = adapter_renderer(feature, transport, false, false).render(template);
-            if !as_generated(&handler, &on_subject)? {
+            let on_capability = adapter_renderer(feature, transport, false, false).render(template);
+            if !as_generated(&handler, &on_capability)? {
                 return Err(edited(&handler));
             }
             let on_entity = adapter_renderer(feature, transport, false, true).render(template);
@@ -278,20 +297,12 @@ impl Retirement {
 
     /// Queue the retirement, `port_lines` joining `mod_rs` in its one edit.
     fn queue(&self, s: &mut Scaffold, root: &Path, mod_rs: PathBuf, port_lines: Vec<String>) {
-        s.remove(root.join("subject.rs"));
+        s.remove(root.join("capability.rs"));
         let retired = self.lines.clone();
         let declare = ensure_lines(port_lines);
         let index: Transform = Box::new(move |current: &str| {
             let declared = declare(current)?.unwrap_or_else(|| current.to_owned());
-            let kept: Vec<&str> = declared
-                .lines()
-                .filter(|line| !retired.iter().any(|r| line.trim() == r))
-                .collect();
-            let mut kept = kept.join("\n");
-            if current.ends_with('\n') {
-                kept.push('\n');
-            }
-            Ok(Some(kept))
+            without(&declared, &retired).map(Some)
         });
         s.edit(mod_rs, index);
         for (handler, on_entity) in &self.regated {
@@ -299,6 +310,41 @@ impl Retirement {
             s.edit(handler, Box::new(move |_| Ok(Some(on_entity.clone()))));
         }
     }
+}
+
+/// Each line an item of `source` starts on, with its index there, where nothing is said of it
+/// right above: only another item, a blank line or the file's own attributes stand there. An
+/// attribute or a doc comment starts its item and a comment belongs to none: left there, each
+/// would pass to the next.
+fn first_lines(source: &str) -> syn::Result<HashMap<&str, usize>> {
+    let lines: Vec<&str> = source.lines().map(str::trim).collect();
+    let file = syn::parse_file(source)?;
+    let own = file.attrs.iter().map(|held| held.span().end().line);
+    let ends: Vec<usize> = own
+        .chain(file.items.iter().map(|item| item.span().end().line))
+        .collect();
+    // An item's index in `lines` is the number of the line above it.
+    let starts = file.items.iter().map(|item| item.span().start().line - 1);
+    Ok(starts
+        .filter(|at| *at == 0 || lines[at - 1].is_empty() || ends.contains(at))
+        .filter_map(|at| Some((*lines.get(at)?, at)))
+        .collect())
+}
+
+/// `source` without `lines`, each taken out where an item of the file itself starts on it
+/// ([`first_lines`]): the same words in an inline module or in a comment stay.
+fn without(source: &str, lines: &[String]) -> syn::Result<String> {
+    let starts = first_lines(source)?;
+    let gone: Vec<usize> = lines
+        .iter()
+        .filter_map(|line| starts.get(line.as_str()).copied())
+        .collect();
+    Ok(source
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|(at, _)| !gone.contains(at))
+        .map(|(_, line)| line)
+        .collect())
 }
 
 /// Whether `file` holds `written`, a template's rendering, as the generator
@@ -372,7 +418,7 @@ fn print_next_steps(
             })
             .collect();
         println!(
-            "`{name}` stood in for the entity in `{feature}/subject.rs`, which is retired: {}.",
+            "`{name}` stood in for the entity in `{feature}/capability.rs`, which is retired: {}.",
             if handlers.is_empty() {
                 "nothing was gated on it".to_owned()
             } else {
@@ -448,7 +494,7 @@ fn print_next_steps(
     if let Some(retirement) = retirement {
         println!();
         println!(
-            "     A grant of `crate::{feature}::{}` there names a subject that is gone: grant",
+            "     A grant of `crate::{feature}::{}` there names a capability that is gone: grant",
             retirement.name
         );
         println!("     the entity in its place, which no generator does for you:");
@@ -495,5 +541,34 @@ mod tests {
             Target::parse("posts/"),
             Err(CliError::InvalidFeatureName(_))
         ));
+    }
+
+    #[test]
+    fn a_line_is_its_item_s_alone_unless_something_is_said_of_it() {
+        let alone = |source: &str| {
+            let held = first_lines(source).expect("parses");
+            held.contains_key("mod capability;")
+        };
+        for source in [
+            "mod capability;\n",
+            "\nmod capability;\n",
+            "//! Posts.\nmod capability;\n",
+            "#![allow(dead_code)]\nmod capability;\n",
+            "mod audio; // The sound.\nmod capability;\n",
+            "pub use audio::{\n    Track,\n};\nmod capability;\n",
+            "// The port.\n\nmod capability;\n",
+        ] {
+            assert!(alone(source), "{source}");
+        }
+        for source in [
+            "// The tool's.\nmod capability;\n",
+            "/* The tool's. */\nmod capability;\n",
+            "mod audio;\n/*\n * The tool's.\n */\nmod capability;\n",
+            "/// The tool's.\nmod capability;\n",
+            "#[cfg(unix)]\nmod capability;\n",
+            "mod capability; // The tool's.\n",
+        ] {
+            assert!(!alone(source), "{source}");
+        }
     }
 }

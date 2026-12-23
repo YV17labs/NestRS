@@ -21,7 +21,7 @@ struct UsersController;
 #[routes]
 impl UsersController {
     #[get("/")]
-    #[authorize(Update, id_arg = subject_id)]
+    #[authorize(Update, id_arg = row_id)]
     async fn list(&self) -> String {
         String::new()
     }

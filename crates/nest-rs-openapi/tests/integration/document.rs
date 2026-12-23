@@ -380,7 +380,7 @@ async fn the_uri_strategy_document_does_not_move() {
 /// global pool's, its controller's and its own — whatever the guard is named.
 mod guards {
     use nest_rs_authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AuthzGuard, Read, subject};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AuthzGuard, Read, capability};
     use nest_rs_core::async_trait;
     use nest_rs_core::{
         Ambient, AmbientValue, ChallengeScheme, DenialDocument, Layer, UnitContext, injectable,
@@ -604,7 +604,7 @@ mod guards {
 
     impl GuardFor<HttpView> for BasicClients {}
 
-    #[subject]
+    #[capability]
     struct Browsing;
 
     /// The rules the gate reads; a document runs none of them.
@@ -1825,7 +1825,7 @@ mod answers {
 /// withhold, and every route answering it references that schema.
 mod judged_rows {
     use nest_rs_authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
-    use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, subject};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, capability};
     use nest_rs_core::{AmbientValue, async_trait, injectable, module};
     use nest_rs_http::{Json, Request, controller, routes};
     use nest_rs_testing::TestApp;
@@ -1861,7 +1861,7 @@ mod judged_rows {
     use article::Article;
 
     /// A capability no table holds.
-    #[subject]
+    #[capability]
     struct Browsing;
 
     #[derive(Clone)]
@@ -1948,12 +1948,12 @@ mod judged_rows {
     )]
     struct ArticlesApp;
 
-    /// Two routes reply the same judged rows, one under a `#[subject]`'s posture and
+    /// Two routes reply the same judged rows, one under a `#[capability]`'s posture and
     /// one under the entity's, so their documents say the same: each `200` reads its
     /// status alone and references the row, whose properties a grant may withhold
     /// say so, and no other property does.
     #[tokio::test]
-    async fn a_route_naming_a_subject_documents_its_rows_as_one_naming_the_entity_does() {
+    async fn a_route_naming_a_capability_documents_its_rows_as_one_naming_the_entity_does() {
         let app = TestApp::for_module::<ArticlesApp>().await.expect("boots");
         let judged = json!([
             { "id": 1, "title": "article 1", "published": null, "body": null },

@@ -361,6 +361,11 @@ nestrs g entity posts/comment     # → Comment
 The port's `mod.rs` decides where the file goes: `posts/entity.rs` where it declares no
 entity, a file in `posts/entities/` under `mod entities;`.
 
+An entity is a type of its own file, beside SeaORM's (`Entity`, `Model`, `Column`,
+`Relation`) and Rust's (`Option`, `Result`, `Box`), and rustc refuses the file where two
+share a name. Take the domain word around it (`nestrs g entity boards/board_columns`), or
+change the `name` of its `#[expose(...)]`.
+
 A second entity moves `entity.rs` to `entities/post.rs`, its `super::` paths written from
 the crate's root, those in SeaORM's strings included:
 
@@ -373,6 +378,12 @@ the crate's root, those in SeaORM's strings included:
 it cannot move with certainty, naming the file, the line and what to do: an import of the
 `entity` module itself, a file found from where `entity.rs` stands (`mod tests;`,
 `include_str!("post.md")`), or a table no module can be named for (`mod`, `blog-post`).
+
+A port's first entity is also refused where `mod.rs` already names a type it brings: its
+wire type and two inputs (`Post`, `CreatePost`, `UpdatePost`), or one of SeaORM's
+(`Entity`, `Model`, `Column` and the rest). The name `mod.rs` holds would win, so
+`crate::posts::Entity`, which a gate and a grant go through, would be another table's.
+Rename yours, or drop the `use` that brings it.
 
 The entity names no service and carries no `graphql`. `nestrs g graphql <feature>`
 writes both on one entity, the one the feature's service implements `CrudService`
@@ -387,8 +398,8 @@ instead of `g migration`. A `crates/migrations/src/lib.rs` that is there and
 cannot be read refuses the run, naming it, and nothing is written.
 
 An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
-gate on `crate::posts::Entity`, the first entity, with no `#[subject]` beside
-it.
+gate on `crate::posts::Entity`, the first entity, with no `#[capability]`
+beside it.
 
 ### Adding the auth adapter
 
@@ -438,9 +449,9 @@ A column added to a resource later goes into its entity and into
 ### Granting a generated operation
 
 Over a port with no entity, `g graphql` and `g mcp` declare its
-[`#[subject]`](/authz/#subjects-no-table-holds) in `subject.rs`, `pub struct Post;`,
-and gate each operation on `#[authorize(Read, Post)]`; a port with an entity but
-no service gates on that entity instead. It answers `FORBIDDEN` until your
+[`#[capability]`](/authz/#declaring-a-capability) in `capability.rs`,
+`pub struct Post;`, and gate each operation on `#[authorize(Read, Post)]`; a port with
+an entity but no service gates on that entity instead. It answers `FORBIDDEN` until your
 policy grants it, as the printed next step spells:
 
 ```rust title="crates/features/src/authz/ability.rs"
@@ -454,10 +465,14 @@ impl AbilityFactory for AuthzAbility {
 }
 ```
 
-`g entity posts` later retires `subject.rs` and regates those operations on
-`crate::posts::Entity`, so a caller holding no grant is refused rather than handed
-an empty answer, and prints the grant to write. A subject or operation you edited
-refuses the run, naming the file, and `subject` is a word
+`g entity posts` later retires `capability.rs` and its two lines in `mod.rs`, and
+regates those operations on `crate::posts::Entity`, so a caller holding no grant is
+refused rather than handed an empty answer. It prints the grant to write.
+
+A capability, one of its two lines or an operation you edited refuses the run, naming
+the file: a comment or an attribute right above one of those lines is an edit of it.
+[A type the entity brings](#adding-an-entity) that `mod.rs` names from elsewhere refuses
+it too, and `capability` is a word
 [no module takes](/architecture/#what-a-folder-may-not-be-called).
 
 ## Checking a project

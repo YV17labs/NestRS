@@ -1,4 +1,4 @@
-//! A key `#[public(Action, Subject)]` cannot take is refused naming what it
+//! A key `#[public(Action, Entity)]` cannot take is refused naming what it
 //! accepts, never parsed and dropped.
 
 // The macro bails before emitting the item, so every import is unused by the

@@ -285,9 +285,9 @@ impl CarriedUnit<'_> {
         };
         let remedy = if self.opened {
             let public = if self.class_gated {
-                "declare it `#[public(Action, Subject)]`, which keeps its gate"
+                "declare it `#[public(Action, Entity)]`, which keeps its gate"
             } else {
-                "declare it `#[public]`, or `#[public(Action, Subject)]` to gate it on a subject"
+                "declare it `#[public]`, or `#[public(Action, Entity)]`, which gates it"
             };
             format!(
                 "its endpoint is opened, so no guard runs at its request, and every call would \
@@ -297,7 +297,7 @@ impl CarriedUnit<'_> {
             )
         } else {
             let or_public = if self.class_gated {
-                ", or declare the unit `#[public(Action, Subject)]`"
+                ", or declare the unit `#[public(Action, Entity)]`"
             } else {
                 ""
             };
@@ -325,10 +325,10 @@ impl CarriedUnit<'_> {
         let public = if self.posture == Posture::Public {
             ""
         } else {
-            ", and declare the unit `#[public(Action, Subject)]`"
+            ", and declare the unit `#[public(Action, Entity)]`"
         };
         format!(
-            "{} declares a class gate (`#[authorize]` or `#[public(Action, Subject)]`), and no \
+            "{} declares a class gate (`#[authorize]` or `#[public(Action, Entity)]`), and no \
              guard in its chain attaches the ability the gate reads, its endpoint opened so that \
              no guard runs at its request: every call would answer `500` — bind `AuthzGuard` \
              over your `AbilityFactory` at the unit, with `#[use_guards]` or \
@@ -342,7 +342,7 @@ impl CarriedUnit<'_> {
 /// The refusal of a class gate no guard reaching its unit attaches the ability for.
 fn unreached(label: &str) -> String {
     format!(
-        "{label} declares a class gate (`#[authorize]` or `#[public(Action, Subject)]`), and no \
+        "{label} declares a class gate (`#[authorize]` or `#[public(Action, Entity)]`), and no \
          guard in its chain or at its request attaches the ability the gate reads, so every call \
          would answer `500`: bind `AuthzGuard` over your `AbilityFactory` with `#[use_guards]`, \
          `GlobalGuards<(...)>` or, on an in-band endpoint, `EndpointGuards<View, (...)>`"
@@ -749,11 +749,11 @@ mod tests {
         for (class_gated, public) in [
             (
                 false,
-                "declare it `#[public]`, or `#[public(Action, Subject)]`",
+                "declare it `#[public]`, or `#[public(Action, Entity)]`",
             ),
             (
                 true,
-                "declare it `#[public(Action, Subject)]`, which keeps its gate",
+                "declare it `#[public(Action, Entity)]`, which keeps its gate",
             ),
         ] {
             let refused = opened(Posture::Gated, class_gated, &reading);
@@ -777,9 +777,9 @@ mod tests {
                 "{refused}",
             );
             assert_eq!(
-                refused.contains("declare the unit `#[public(Action, Subject)]`"),
+                refused.contains("declare the unit `#[public(Action, Entity)]`"),
                 public,
-                "an `#[authorize]` unit is told to say `#[public(Action, Subject)]`: {refused}",
+                "an `#[authorize]` unit is told to say `#[public(Action, Entity)]`: {refused}",
             );
         }
     }

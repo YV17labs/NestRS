@@ -111,13 +111,13 @@ impl<B: ResourceBody> ResourceBody for Option<B> {
     }
 }
 
-/// The subject `#[authorize(A, bind = S)]` loaded for a `#[resource]`, handed to
+/// The row `#[authorize(A, bind = S)]` loaded for a `#[resource]`, handed to
 /// its `Authorized<A, E>` parameter: none answers as a resource no template
 /// reads, the body never running, and a failure by what it says, as a handler's
 /// error does.
-pub fn bound_subject<T, E: ToProblem>(loaded: Result<Option<T>, E>) -> Result<T, OperationFailure> {
+pub fn bound_row<T, E: ToProblem>(loaded: Result<Option<T>, E>) -> Result<T, OperationFailure> {
     match loaded {
-        Ok(Some(subject)) => Ok(subject),
+        Ok(Some(row)) => Ok(row),
         Ok(None) => Err(OperationFailure::from(resource_not_found())),
         Err(failed) => Err(ErrorReport(failed).into_failure()),
     }

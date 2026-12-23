@@ -1,4 +1,4 @@
-//! Covers `src/http/bind.rs`: the subject a route's `#[authorize(A, bind = S)]`
+//! Covers `src/http/bind.rs`: the row a route's `#[authorize(A, bind = S)]`
 //! loads. The service is inside the access contract the boot checks; the
 //! posture's class gate runs before the load, and the load refuses an id that
 //! is not a UUID v7 before it reads anything.
@@ -117,7 +117,7 @@ struct UnboundNotesModule;
 #[tokio::test]
 async fn a_bound_route_with_no_unit_of_work_binding_is_refused_at_boot_naming_it() {
     let Err(refused) = App::builder().module::<UnboundNotesModule>().build().await else {
-        panic!("the subject loads through `Repo`, which no unit of work would serve");
+        panic!("the row loads through `Repo`, which no unit of work would serve");
     };
     let missing = refused
         .downcast::<nest_rs_core::MissingDependencyError>()
@@ -151,7 +151,7 @@ async fn app() -> TestApp {
 }
 
 #[tokio::test]
-async fn the_class_gate_refuses_before_the_subject_loads() {
+async fn the_class_gate_refuses_before_the_row_loads() {
     let app = app().await;
 
     app.http()
@@ -187,11 +187,11 @@ async fn a_bound_route_is_documented_as_naming_an_entity() {
     assert!(route.names_an_entity(), "a bound posture names its entity");
     assert!(
         route.path_params().is_empty(),
-        "the subject's id is no `Path<T>` the document types"
+        "the row's id is no `Path<T>` the document types"
     );
 }
 
-/// The subject's id is the one parameter of the controller's path; the
+/// The row's id is the one parameter of the controller's path; the
 /// route's own names none.
 #[controller(path = "/notes/{id}")]
 #[use_guards(Grants)]

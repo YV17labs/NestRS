@@ -9,7 +9,8 @@ use nest_rs_core::{Edge, Failure, Posture, ServedAddress, UnitContext};
 use nest_rs_guards::__private::UNAUTHENTICATED;
 use nest_rs_guards::Denial;
 
-use crate::{Ability, Action, ActionMarker, Subject};
+use crate::grantable::Named;
+use crate::{Ability, Action, ActionMarker, Grantable};
 
 /// What a refused caller is told when its principal holds no grant on the
 /// class, or a denial no `when` narrows bars it.
@@ -28,10 +29,10 @@ pub(crate) const NO_AMBIENT_ABILITY: &str = "no ability reached a unit its postu
 pub(crate) mod reason {
     /// No principal at all — the gate's first rung.
     pub(crate) use nest_rs_guards::__private::ANONYMOUS_CALLER;
-    /// A principal with no grant on the subject class.
+    /// A principal with no grant on the class.
     pub(crate) const NO_CLASS_GRANT: &str = "no_class_grant";
-    /// A principal a denial no `when` narrows bars from the subject class,
-    /// whatever it grants.
+    /// A principal a denial no `when` narrows bars from the class, whatever it
+    /// grants.
     pub(crate) const CLASS_DENIED: &str = "class_denied";
     /// A principal whose token is too narrow — RFC 6750 §3.1.
     pub(crate) const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
@@ -57,8 +58,8 @@ pub(crate) struct Refusal<'a> {
     pub site: Option<(&'static str, &'static str)>,
     /// The action `#[authorize]` declared, where a posture declared one.
     pub action: Option<Action>,
-    /// The subject class reached for.
-    pub subject: Option<&'static str>,
+    /// The entity or the capability reached for.
+    pub named: Named,
     /// The wire keys a field grant stripped, joined — `tracing` records
     /// scalars, so the list is flattened here and kept structured on the wire.
     pub fields: Option<&'a str>,
@@ -76,7 +77,7 @@ impl<'a> Refusal<'a> {
             served: ServedAddress::default(),
             site: None,
             action: None,
-            subject: None,
+            named: Named::default(),
             fields: None,
             reason: None,
             remedy: None,
@@ -93,11 +94,11 @@ impl<'a> Refusal<'a> {
         }
     }
 
-    /// The same refusal, naming what `#[authorize(A, S)]` declared.
-    pub(crate) fn declaring<A: ActionMarker, S: Subject>(self) -> Self {
+    /// The same refusal, naming what `#[authorize(A, G)]` declared.
+    pub(crate) fn declaring<A: ActionMarker, G: Grantable>(self) -> Self {
         Self {
             action: Some(A::ACTION),
-            subject: Some(S::__line_name()),
+            named: Named::of::<G>(),
             ..self
         }
     }
@@ -112,7 +113,7 @@ pub(crate) fn warn_denied(refusal: Refusal<'_>) {
         served,
         site,
         action,
-        subject,
+        named: Named { entity, capability },
         fields,
         reason,
         remedy,
@@ -131,7 +132,8 @@ pub(crate) fn warn_denied(refusal: Refusal<'_>) {
         prompt = served.prompt,
         resource = served.resource,
         action = action.map(Action::as_str),
-        subject,
+        entity,
+        capability,
         fields,
         reason,
         remedy,
@@ -148,7 +150,7 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
         served,
         site,
         action,
-        subject,
+        named: Named { entity, capability },
         remedy,
         ..
     } = refusal;
@@ -166,21 +168,22 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
         prompt = served.prompt,
         resource = served.resource,
         action = action.map(Action::as_str),
-        subject,
+        entity,
+        capability,
         reason = reason::NO_AMBIENT_ABILITY,
         remedy,
         "authorization denied",
     );
 }
 
-/// The class gate `#[authorize(A, S)]` declares, the same function on every
-/// edge: whether the ability the unit carries grants action `A` on the subject
-/// class `S`, every concrete action where `A` is [`Manage`](crate::Manage).
+/// The class gate `#[authorize(A, G)]` declares, the same function on every
+/// edge: whether the ability the unit carries grants action `A` on the class
+/// `G`, every concrete action where `A` is [`Manage`](crate::Manage).
 ///
 /// It reads the ability the site's guards attached, whether or not their stage
 /// has made it ambient yet. A site that is not `#[public]` refuses a caller no
 /// principal backs, whatever the visitor's rules grant: a grant written for
-/// public reads never satisfies an `#[authorize]`, and a `#[public(A, S)]` naming
+/// public reads never satisfies an `#[authorize]`, and a `#[public(A, G)]` naming
 /// an entity licenses a visitor's reads for the unit. A denial no `when` narrows
 /// matches every row, so it refuses here, whatever else the ability grants. A
 /// refusal files one `warn` and comes back as the [`Denial`] the edge renders —
@@ -228,7 +231,7 @@ pub(crate) fn error_unreached(refusal: Refusal<'_>) {
 /// assert!(gate(&mut cx).is_ok());
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn class_gate<A: ActionMarker, S: Subject>(cx: &mut UnitContext<'_>) -> Result<(), Failure> {
+pub fn class_gate<A: ActionMarker, G: Grantable>(cx: &mut UnitContext<'_>) -> Result<(), Failure> {
     let Some(ability) = crate::context::carried(cx) else {
         error_unreached(Refusal {
             remedy: Some(
@@ -236,30 +239,30 @@ pub fn class_gate<A: ActionMarker, S: Subject>(cx: &mut UnitContext<'_>) -> Resu
                  #[use_guards(AuthnGuard, AuthzGuard)], the app's global pool, or \
                  EndpointGuards for an in-band endpoint — and import AuthzModule",
             ),
-            ..Refusal::of_unit(cx).declaring::<A, S>()
+            ..Refusal::of_unit(cx).declaring::<A, G>()
         });
         return Err(Denial::internal(NO_AMBIENT_ABILITY).into());
     };
     let posture = cx.reflector().posture();
-    decide(&ability, A::ACTION, TypeId::of::<S>(), posture).map_err(|(why, denial)| {
+    decide(&ability, A::ACTION, TypeId::of::<G>(), posture).map_err(|(why, denial)| {
         warn_denied(Refusal {
             reason: Some(why),
-            ..Refusal::of_unit(cx).declaring::<A, S>()
+            ..Refusal::of_unit(cx).declaring::<A, G>()
         });
         Failure::from(denial)
     })?;
-    if S::__ROWS && ability.is_visitor() {
+    if G::__ROWS && ability.is_visitor() {
         cx.attach(crate::context::VisitorReadNamed);
     }
     Ok(())
 }
 
-/// Whether `ability` grants `action` on the class `subject` at a site of
-/// `posture`: the refusal's reason and its [`Denial`] otherwise.
+/// Whether `ability` grants `action` on `class` at a site of `posture`: the
+/// refusal's reason and its [`Denial`] otherwise.
 pub(crate) fn decide(
     ability: &Ability,
     action: Action,
-    subject: TypeId,
+    class: TypeId,
     posture: Posture,
 ) -> Result<(), (&'static str, Denial)> {
     if ability.is_visitor() && posture != Posture::Public {
@@ -268,13 +271,13 @@ pub(crate) fn decide(
             Denial::unauthorized(UNAUTHENTICATED),
         ));
     }
-    if ability.can_class(action, subject) {
+    if ability.can_class(action, class) {
         return Ok(());
     }
-    if ability.denied_outright(action, subject) {
+    if ability.denied_outright(action, class) {
         return Err((reason::CLASS_DENIED, Denial::forbidden(FORBIDDEN)));
     }
-    let missing = ability.missing_scopes(action, subject);
+    let missing = ability.missing_scopes(action, class);
     if missing.is_empty() {
         return Err((reason::NO_CLASS_GRANT, Denial::forbidden(FORBIDDEN)));
     }
@@ -435,7 +438,8 @@ mod tests {
             line.field("reason").as_deref(),
             Some(reason::NO_CLASS_GRANT)
         );
-        assert_eq!(line.field("subject").as_deref(), Some("posts"));
+        assert_eq!(line.field("entity").as_deref(), Some("posts"));
+        assert_eq!(line.field("capability"), None);
     }
 
     /// A grant the token would unlock beside a denial no `when` narrows: the

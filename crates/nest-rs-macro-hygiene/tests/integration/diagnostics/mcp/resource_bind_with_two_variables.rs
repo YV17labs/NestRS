@@ -1,4 +1,4 @@
-//! `bind = Service` loads the subject by the one id the address names: a template
+//! `bind = Service` loads the row by the one id the address names: a template
 //! naming two variables has no one id to read, as a route of two path parameters
 //! has none.
 

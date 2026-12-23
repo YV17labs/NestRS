@@ -1,6 +1,6 @@
 //! What a unit's continuation runs on: a streaming body a mutating route
 //! returns reads on the pool once the route's transaction has committed, under
-//! the caller's ability; an `#[sse]` stream whose posture names no subject
+//! the caller's ability; an `#[sse]` stream whose posture names nothing
 //! reads nothing scoped; a listener with no commit to wait for runs at once, in a
 //! unit of its own beside the transaction the caller opened itself.
 
@@ -128,7 +128,7 @@ impl ItemsController {
     }
 
     /// Streams how many rows the caller may read, counted once the stream is
-    /// polled: a bare `#[public]` names no subject, so its stream reads under
+    /// polled: a bare `#[public]` names nothing, so its stream reads under
     /// none.
     #[sse("/events")]
     #[public]
@@ -187,7 +187,7 @@ async fn a_streaming_body_reads_on_the_pool_after_the_commit_under_the_callers_a
 }
 
 /// The visitor may read the published row, through a route naming that read; a
-/// stream whose posture names no subject is handed no ability, so the read finds
+/// stream whose posture names nothing is handed no ability, so the read finds
 /// nothing rather than rows nothing would filter.
 #[tokio::test]
 async fn an_sse_streams_repo_read_fails_closed() {

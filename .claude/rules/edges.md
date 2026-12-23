@@ -89,11 +89,11 @@ guard, filter or interceptor loop of its own.
    edge's one rule (*Error opacity*, below) before the unit stage returns,
    so a unit-stage interceptor reads what goes out.
 5. **A posture where the guards do not already decide** —
-   `#[authorize(Action, Subject)]`, `#[public(Action, Subject)]` or a bare
+   `#[authorize(Action, Entity)]`, `#[public(Action, Entity)]` or a bare
    `#[public]`, and `#[public]` means one thing on every edge: a caller with no
-   credential is admitted. Naming a subject it takes `#[authorize]`'s arguments,
-   gate and reads, on the ability that caller has; bare, it reads nothing a grant
-   guards. So what a visitor reaches is a line a reviewer reads, on every edge.
+   credential is admitted. Naming an entity or a capability, it takes
+   `#[authorize]`'s arguments, gate and reads, on the ability that caller has; bare, it
+   reads nothing a grant guards. So what a visitor reaches is a line a reviewer reads, on every edge.
    This is what keeps *no authn/authz decision outside a guard* true. **Where an endpoint
    admits a visitor in band, the posture is what refuses one, so it is
    mandatory**: a GraphQL operation stating none is a compile error with a
@@ -137,41 +137,41 @@ guard, filter or interceptor loop of its own.
    variable, `Denied`, `Missing` and an id no v7 answering the resource's not
    found with no body run; a message, a tool, a prompt and a listing name no id
    and refuse the key. `#[operations]` and `#[routes]` parse their own because
-   they bind a subject by id off their own address — from a synthesised id
+   they bind a row by id off their own address — from a synthesised id
    argument (`id_arg` renames it) or from the one parameter the route's path
-   names, its controller's included. On all three the subject lands in an
+   names, its controller's included. On all three the row lands in an
    `Authorized<A, E>` parameter, which carries the row and never the posture:
    either without the other is a compile error, as is an entity written beside
    `bind` other than the service's. `#[routes]` refuses a posture naming an
-   entity on `#[sse]` — by the subject's type, a stream taking a subject no table
-   holds. The class gate and the reads it opens are the posture's alone: no
+   entity on `#[sse]` — by the type it names, a stream taking a capability
+   alone. The class gate and the reads it opens are the posture's alone: no
    parameter's type is read for either, so a route with no posture reads
    withheld whatever it takes (`.claude/decisions/route-posture-declared.md`).
    An edge whose units have no caller (a job, a tick, an event) declares
    `Posture::System` and runs no guard stage.
-6. **A class gate the posture emits** — `nest_rs_authz::class_gate::<A, S>`,
+6. **A class gate the posture emits** — `nest_rs_authz::class_gate::<A, G>`,
    one function for every edge and ungated by any edge feature, run on the unit
    right after its guards, so `#[authorize]` cannot mean several things. A gate
    no guard in its chain or at its request attaches the ability for refuses the
    boot, at each edge's site composition; one still reaching a unit with none fails
-   closed. `S` is any subject: an entity, or a
-   capability no table holds that `#[subject]` declares, gated the same way —
+   closed. `G` is an entity, or a capability no table holds that `#[capability]`
+   declares, gated the same way —
    its scope challenge included — and never by a hand-written guard
    (`.claude/decisions/subject-no-table-holds.md`). `A` is `Manage` for a site needing
    every concrete action, so a denial of one refuses it and four separate grants pass
    (`.claude/decisions/denial-holds-whatever-the-token.md`). Off a `#[public]` site it refuses a
    caller no principal backs (`Ability::is_visitor`) whatever the visitor's
-   rules grant, on HTTP as elsewhere; a `#[public(A, S)]` reads the visitor's
+   rules grant, on HTTP as elsewhere; a `#[public(A, G)]` reads the visitor's
    grant, the public-reads pattern, and licenses that visitor's reads for the unit
-   when `S` has rows. One refusal reads one sentence on every edge (RFC 6750 §3.1's
+   when `G` has rows. One refusal reads one sentence on every edge (RFC 6750 §3.1's
    for a scope) and files one `warn`; an edge renders the `Denial` it carries.
 7. **Each wire row judged where it is built**, never by an edge reading its reply
-   back (`data-layer.md`, *The wire row*): a posture naming a subject, an entity or
-   a `#[subject]`, opens the unit's reads to the caller's ability — a visitor's
+   back (`data-layer.md`, *The wire row*): a posture naming an entity or
+   a `#[capability]` opens the unit's reads to the caller's ability — a visitor's
    where it names an entity — and each row the answer carries answers the caller
    whose ability judged it and no one else, whatever shape holds it — the edge
    writes a row its grants refuse as its own `FORBIDDEN`. **A unit whose posture
-   names no subject withholds the ability from its reads, on every edge**
+   names nothing withholds the ability from its reads, on every edge**
    (`ReadsWithheld`): a bare `#[public]`, a covered unit stating none, a WS
    connection hook. A hand-written MCP
    `ServerHandler`, which declares no unit and writes no posture, reads under a
@@ -633,7 +633,7 @@ router parses. The rewrite is skipped when nothing is versioned.
 - **`#[sse]` is a verb, not an edge.** It collapses to `GET` before the route
   table is built and carries the route's guards, pipes, posture and document; it
   owns only the response. It refuses a posture on an entity (a
-  `#[subject]`'s gates it), the
+  `#[capability]`'s gates it), the
   response decorators (`#[http_code]`, `#[redirect]`, `#[response_header]`)
   and `#[api(response_content_type)]`.
   Correlation is the streaming body's, not the decorator's (`observability.md`).

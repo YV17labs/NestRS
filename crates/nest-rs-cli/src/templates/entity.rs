@@ -30,6 +30,22 @@ pub struct Model {
 }
 "#;
 
+/// The types [`ENTITY`] gives a port re-exporting it whole: `#[expose]`'s three, SeaORM's
+/// `Entity`, and those `EntityTrait` names beside it.
+pub(crate) const TYPES: [&str; 11] = [
+    "{{entity}}",
+    "{{create_op}}",
+    "{{update_op}}",
+    "Entity",
+    "Model",
+    "ModelEx",
+    "ActiveModel",
+    "ActiveModelEx",
+    "Column",
+    "PrimaryKey",
+    "Relation",
+];
+
 /// The index of a module that owns several entities, written only where the port declares
 /// it and its file is gone.
 pub(crate) const ENTITIES_MOD: &str = r#"pub mod {{stem}};

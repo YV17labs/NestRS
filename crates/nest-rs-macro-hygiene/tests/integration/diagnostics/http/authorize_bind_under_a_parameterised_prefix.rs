@@ -1,4 +1,4 @@
-//! `bind = Service` reads the subject's id from the route's one path
+//! `bind = Service` reads the row's id from the route's one path
 //! parameter, and a route's path opens with its controller's: a prefix naming
 //! a parameter beside the route's `{id}` leaves the id ambiguous, so the route
 //! is refused at compile time rather than answering `500` on every request.

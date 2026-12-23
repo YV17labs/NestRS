@@ -520,7 +520,7 @@ a database per test, never in the one a deployment's URL names:
 - **The seam carries** a transaction per unit on every edge, the ambient executor,
   the access graph and the module wiring.
 - **The SeaORM-typed primitives stay SeaORM's**: `Repo<E>`'s row filter, the
-  `#[expose]` wire row's judgement, the subject `bind = Service` loads and
+  `#[expose]` wire row's judgement, the row `bind = Service` loads and
   `CrudService` read its `Column` and `EntityTrait`.
 - **You ship their equivalents in your store's terms**: Postgres RLS, an
   ability-derived filter document, a per-collection helper.

@@ -46,7 +46,7 @@ pub trait Gateway: Sized + Send + Sync + 'static {
     ) -> Result<WsReply, HandlerFailed>;
 
     /// The class gate the posture of the handler `event` names declares, with
-    /// that handler: `None` for a posture naming no subject, or an event none
+    /// that handler: `None` for a posture naming nothing, or an event none
     /// serves.
     #[doc(hidden)]
     fn __nestrs_gate(&self, event: &str) -> Option<(&'static Handler, ClassGate)>;

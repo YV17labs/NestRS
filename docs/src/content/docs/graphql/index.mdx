@@ -315,8 +315,8 @@ impl PostsResolver {
 
 | Posture | Admits | Reads |
 |---|---|---|
-| `#[authorize(Action, Subject)]` | a caller a principal backs, whose ability allows it | under the caller's ability, each row judged |
-| `#[public(Action, Subject)]` | the same gate, on the ability [a visitor has](/authz/#opening-a-read-to-visitors) | the same |
+| `#[authorize(Action, Entity)]` | a caller a principal backs, whose ability allows it | under the caller's ability, each row judged |
+| `#[public(Action, Entity)]` | the same gate, on the ability [a visitor has](/authz/#opening-a-read-to-visitors) | the same |
 | `#[public]` | any caller | nothing a grant guards |
 
 The posture is always one of these attributes, never a parameter type. `bind`
@@ -997,7 +997,7 @@ async fn user(&self, id: ID) -> Result<Option<User>> {
 ```
 
 `#[crud]`'s `user` does the same: an absent row is `null`, a denied one an
-error. A subject bound with `bind` is a precondition, so a missing row answers
+error. A row bound with `bind` is a precondition, so a missing row answers
 `NOT_FOUND`.
 
 ### Answering part of an operation
@@ -1791,7 +1791,7 @@ Every namespace is on the [environment reference](/configuration/env-reference/)
   for another caller.
 - **A relational rule decides no pushed item.** The subscriber sees nothing, and
   one `warn` per entity and action says `reason = "undecidable_on_push"`.
-- **A subscription binds once.** `bind` names one subject at subscribe, and a
+- **A subscription binds once.** `bind` names one row at subscribe, and a
   request-scoped provider lives as long as the subscription.
 - **A stream's own reads** run under the ability its socket carried, or the one the
   field's guards attached at its opening. A visitor's read nothing.
@@ -1813,7 +1813,7 @@ At compile time:
 - An operation with no posture:
 
   ```text frame="terminal"
-  error: every `#[query]`/`#[mutation]`/`#[subscription]`/`#[entity]` declares its access posture: `#[authorize(Action, Subject)]` (class-level gate, and the reads it opens — e.g. `#[authorize(Read, users::Entity)]`) for a caller a principal backs, `#[public(Action, Subject)]` for the same on what any caller may read, or a bare `#[public]` (a caller with no credential is admitted, and the operation reads nothing a grant guards — `#[use_guards]` guards still run)
+  error: every `#[query]`/`#[mutation]`/`#[subscription]`/`#[entity]` declares its access posture: `#[authorize(Action, Entity)]` (class-level gate, and the reads it opens — e.g. `#[authorize(Read, users::Entity)]`, or a `#[capability]` in the entity's place) for a caller a principal backs, `#[public(Action, Entity)]` for the same on what any caller may read, or a bare `#[public]` (a caller with no credential is admitted, and the operation reads nothing a grant guards — `#[use_guards]` guards still run)
   ```
 
 - A `?` on a foreign error (`E0277`), or `AuthnGuard` bound on a resolver.

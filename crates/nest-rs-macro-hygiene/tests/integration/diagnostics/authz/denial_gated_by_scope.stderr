@@ -5,4 +5,4 @@ error[E0599]: no method named `requires_scope` found for struct `RuleSpec<'_, po
 28 |         .requires_scope(POSTS_ADMIN);
    |          ^^^^^^^^^^^^^^ method not found in `RuleSpec<'_, posts::Entity, Cannot>`
    |
-   = note: the method was found for `RuleSpec<'_, S>`
+   = note: the method was found for `RuleSpec<'_, G>`

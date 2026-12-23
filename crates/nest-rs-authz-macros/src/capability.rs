@@ -1,4 +1,4 @@
-//! `#[subject]` — a unit struct as an authorization subject no table holds.
+//! `#[capability]` — a unit struct as a capability no table holds.
 
 use nest_rs_codegen::Grammar;
 use proc_macro2::TokenStream;
@@ -6,21 +6,21 @@ use quote::quote;
 use syn::ext::IdentExt as _;
 use syn::{Fields, Item};
 
-/// `#[subject]` takes no argument: a subject is named by its type.
-const SUBJECT: Grammar = Grammar::new("subject", &[]);
+/// `#[capability]` takes no argument: a capability is named by its type.
+const CAPABILITY: Grammar = Grammar::new("capability", &[]);
 
-pub(crate) fn subject(args: TokenStream, input: TokenStream) -> TokenStream {
+pub(crate) fn capability(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(args, input).unwrap_or_else(syn::Error::into_compile_error)
 }
 
 fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
-    SUBJECT.parse2(args, |_| Ok(()))?;
+    CAPABILITY.parse2(args, |_| Ok(()))?;
     let item = match syn::parse2::<Item>(input)? {
         Item::Struct(item) => item,
         other => {
             return Err(syn::Error::new_spanned(
                 other,
-                "#[subject] goes on a unit struct — `pub struct Exporting;` — the class a rule \
+                "#[capability] goes on a unit struct — `pub struct Exporting;` — the class a rule \
                  grants and `#[authorize]` gates",
             ));
         }
@@ -28,14 +28,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     if !matches!(item.fields, Fields::Unit) {
         return Err(syn::Error::new_spanned(
             &item.fields,
-            "#[subject] goes on a unit struct: a subject names a class and holds nothing — a \
-             rule grants the whole class, and an entity is the subject whose rows a rule narrows",
+            "#[capability] goes on a unit struct: a capability names a class and holds nothing — \
+             a rule grants it whole, and an entity is what has rows a rule narrows",
         ));
     }
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &item.generics,
-            "#[subject] takes no generics: a rule and a posture name one class, by its type",
+            "#[capability] takes no generics: a rule and a posture name one class, by its type",
         ));
     }
     let ident = &item.ident;
@@ -43,7 +43,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote! {
         #item
 
-        impl ::nest_rs_authz::Subject for #ident {
+        impl ::nest_rs_authz::Grantable for #ident {
             const __ROWS: bool = false;
 
             fn __line_name() -> &'static str {
@@ -58,18 +58,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_unit_struct_becomes_a_subject_with_no_rows() {
+    fn a_unit_struct_becomes_a_capability_with_no_rows() {
         let expanded = expand(
             quote!(),
             quote!(
                 pub struct Exporting;
             ),
         )
-        .expect("a unit struct is a subject")
+        .expect("a unit struct is a capability")
         .to_string();
         assert!(expanded.contains("pub struct Exporting ;"), "{expanded}");
         assert!(
-            expanded.contains("impl :: nest_rs_authz :: Subject for Exporting"),
+            expanded.contains("impl :: nest_rs_authz :: Grantable for Exporting"),
             "{expanded}"
         );
         assert!(
@@ -79,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn every_other_shape_is_refused_naming_the_subject_s() {
+    fn every_other_shape_is_refused_naming_the_capability_s() {
         let cases = [
             (
                 quote!(),
@@ -124,7 +124,10 @@ mod tests {
                 Ok(_) => panic!("refused: {says}"),
                 Err(refusal) => refusal.to_string(),
             };
-            assert!(refused.contains(says), "{refused}");
+            assert!(
+                refused.contains("#[capability]") && refused.contains(says),
+                "{refused}"
+            );
         }
     }
 }

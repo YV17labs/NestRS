@@ -1,4 +1,4 @@
-//! `bind =` on an operation names the service that loads the subject, as on a
+//! `bind =` on an operation names the service that loads the row, as on a
 //! route; an action marker there — the action and the service swapped — is
 //! refused with the note saying so.
 

@@ -52,7 +52,7 @@ pub const RESERVED_VOCABULARY: &[&str] = &[
     "event",
     "input",
     "mail",
-    "subject",
+    "capability",
     "services",
     "entities",
     "dtos",

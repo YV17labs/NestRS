@@ -29,7 +29,7 @@ pub(crate) enum GatewayPostureError {
     #[error(
         "`#[public]` on {messages} of the gateway at {path} can open nothing: its upgrade runs \
          `{guard}`, so a caller with no credential never reaches a message — drop `#[public]`, \
-         the guards covering a message deciding it (`#[authorize(Action, Subject)]` adds a gate), \
+         the guards covering a message deciding it (`#[authorize(Action, Entity)]` adds a gate), \
          or take that guard off the upgrade to open the gateway"
     )]
     PublicBehindGuard {
@@ -42,7 +42,7 @@ pub(crate) enum GatewayPostureError {
         "`#[public]` on {messages} of the gateway at {path} can open nothing: the app's pool \
          runs `{guard}` at its upgrade, so a caller with no credential never reaches a message — \
          drop `#[public]`, the guards covering a message deciding it \
-         (`#[authorize(Action, Subject)]` adds a gate); no gateway opens under the pool, so \
+         (`#[authorize(Action, Entity)]` adds a gate); no gateway opens under the pool, so \
          opening this one means moving `{guard}` from the pool onto the hosts it should cover"
     )]
     PublicBehindPool {

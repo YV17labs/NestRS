@@ -33,8 +33,8 @@ Each term of these docs in one line, with a link to the page that holds it.
   outside, after its guards.
 - **[Exception filter](/fundamentals/exception-filters/#exception-filters)** — a layer
   that answers a failure of the type it names.
-- **Class gate** — the check a posture naming an action and a subject adds after the
-  guards. [Layer order](/fundamentals/request-lifecycle/#the-stages).
+- **Class gate** — the check a posture naming an action and what it acts on adds after
+  the guards. [Layer order](/fundamentals/request-lifecycle/#the-stages).
 - **Unit** — one piece of dispatched work: a request, a GraphQL field, a WebSocket
   message, an MCP operation, a job's attempt, a tick, a listener's call.
 - **Site** — one place a unit is dispatched, whose layers run in the order of
@@ -60,7 +60,7 @@ Each term of these docs in one line, with a link to the page that holds it.
   on, a pool or a transaction.
 - **[Ambient context](/fundamentals/execution-context/#what-a-unit-carries)** — the
   values a unit carries for the code it calls, such as the ability.
-- **[Bound subject](/authz/#binding-a-route-to-a-row)** — the row
+- **[Bound row](/authz/#binding-a-route-to-a-row)** — the row
   `#[authorize(Action, bind = Service)]` loads and authorizes before the handler.
 - **[`scope_for`](/authz/#filtering-rows)** — the caller's ability as a SeaORM
   `Condition`, for a query you write by hand.
@@ -77,9 +77,11 @@ Each term of these docs in one line, with a link to the page that holds it.
 - **[Principal](/authn/)** — the typed identity of the caller, as its strategy returned
   it.
 - **[Ability](/authz/)** — the rules saying which actions this caller may take on which
-  subjects.
-- **[Subject](/authz/#writing-the-policy)** — what a rule targets, an entity or a
-  `#[subject]` capability, never the caller.
+  entities and capabilities.
+- **[Capability](/authz/#declaring-a-capability)** — what a rule grants whole and no
+  table holds, declared with `#[capability]`.
+- **[Subject](/authn/#claims--your-shape-your-business-rules)** — the caller a token
+  names in its `sub`, a user or a client.
 - **[Action](/authz/#writing-the-policy)** — the verb a rule governs, such as `Read` or
   `Update`.
 - **[Predicate](/authz/#writing-the-policy)** — the condition a rule puts on the rows it

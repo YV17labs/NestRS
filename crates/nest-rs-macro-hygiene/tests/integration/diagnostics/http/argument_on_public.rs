@@ -1,4 +1,4 @@
-//! `#[public]` alone is a posture, and `#[public(Action, Subject)]` names what
+//! `#[public]` alone is a posture, and `#[public(Action, Entity)]` names what
 //! it reads. A lone word beside it — `read_only`, plausible as a flag — is neither,
 //! so it is refused naming what the attribute takes, never dropped into an
 //! ungated operation with the compiler silent.

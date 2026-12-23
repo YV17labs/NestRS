@@ -165,7 +165,7 @@ impl AmbientValue for Deadline {
     }
 }
 
-/// Ambient on a unit whose posture names no subject, or a connection hook: an
+/// Ambient on a unit whose posture names nothing, or a connection hook: an
 /// ability its guards attached is withheld from its reads, which no posture named,
 /// so such a unit reads nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

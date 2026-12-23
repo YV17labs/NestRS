@@ -3,7 +3,7 @@
 //! listed, under the ability the request's in-band guards kept, and commits
 //! only an operation that answered `Ok` with no tool error in band.
 
-use nest_rs_authz::{AbilityBuilder, Action, Read, current_ability, subject};
+use nest_rs_authz::{AbilityBuilder, Action, Read, capability, current_ability};
 use nest_rs_core::{Layer, injectable, module};
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
@@ -17,7 +17,7 @@ use sea_orm::ConnectionTrait;
 
 /// What `inspect` is gated on: a capability, whose posture opens the unit's
 /// reads to the ability its guards kept, as an entity's does.
-#[subject]
+#[capability]
 struct Inspection;
 
 /// Attaches an ability to every request, as the authorization guard does,

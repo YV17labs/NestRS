@@ -1,7 +1,7 @@
 //! `#[mcp]` + `#[tools]`, through the umbrella alone: the layers a host and
 //! an operation bind, a `Scoped<T>` and an `Ambient<T>` parameter, an error of the
 //! domain's own type, an operation stating no posture, and a resource read
-//! through its template beside the listing, one binding its subject by id.
+//! through its template beside the listing, one binding its row by id.
 //!
 //! rmcp's `#[tool_router]`/`#[tool_handler]`/`#[prompt]` expand to bare `rmcp::`
 //! paths resolved at the call site; this file names no `rmcp`, so it stops
@@ -148,21 +148,21 @@ impl HygieneTool {
 
     #[cfg(feature = "authz")]
     #[tool(description = "Read the export's state, open to any caller.")]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_export(&self) -> Result<String, McpError> {
         Ok("open".into())
     }
 
     #[cfg(feature = "authz")]
     #[tool(description = "Start the export.")]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn export(&self) -> Result<String, McpError> {
         Ok("queued".into())
     }
 
     #[cfg(feature = "authz")]
     #[resource(template = "hygiene-export://{id}", description = "Read one export.")]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn exported(&self, id: u32) -> Result<Option<Json<HygieneArgs>>, McpError> {
         Ok(Some(Json(HygieneArgs {
             value: id.to_string(),

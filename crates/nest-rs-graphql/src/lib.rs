@@ -163,8 +163,8 @@ pub use nest_rs_graphql_macros::crud;
 pub use nest_rs_graphql_macros::dataloader;
 
 /// Declare a [`resolver`](macro@resolver)'s operations on its impl block. Each operation
-/// declares its posture, `#[public]`, `#[public(Action, Subject)]` or
-/// `#[authorize(Action, Subject)]`; the gate `#[authorize]` emits runs in
+/// declares its posture, `#[public]`, `#[public(Action, Entity)]` or
+/// `#[authorize(Action, Entity)]`; the gate `#[authorize]` emits runs in
 /// `nest_rs_authz::graphql`, and each wire row an operation answers was judged for
 /// its caller where it was built.
 ///

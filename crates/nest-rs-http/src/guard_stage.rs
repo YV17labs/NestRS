@@ -113,7 +113,7 @@ pub(crate) struct HttpGuardStage {
 pub(crate) enum StageKind {
     /// A route.
     Route {
-        /// Its posture names no subject, so its reads are withheld what its
+        /// Its posture names nothing, so its reads are withheld what its
         /// guards attached.
         withheld: bool,
     },

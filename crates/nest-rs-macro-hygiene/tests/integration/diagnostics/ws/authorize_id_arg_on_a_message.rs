@@ -21,7 +21,7 @@ struct ChatGateway;
 #[messages]
 impl ChatGateway {
     #[subscribe_message("send")]
-    #[authorize(Update, id_arg = subject_id)]
+    #[authorize(Update, id_arg = row_id)]
     async fn send(&self) {}
 }
 

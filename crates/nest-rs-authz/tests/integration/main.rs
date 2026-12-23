@@ -23,9 +23,9 @@ mod gate;
 #[cfg(feature = "http")]
 mod http;
 
-// A subject no table holds, gated on every edge: its suite needs all four.
+// A capability no table holds, gated on every edge: its suite needs all four.
 #[cfg(all(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
-mod subject;
+mod grantable;
 
 #[cfg(feature = "graphql")]
 mod graphql;
@@ -111,9 +111,8 @@ pub(crate) mod child {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-/// A throwaway SeaORM entity to act as the authorization `Subject`, with a
-/// server-only column (`secret`) the wire DTOs never carry, and a `name` a grant
-/// may withhold.
+/// A throwaway SeaORM entity a rule grants, with a server-only column
+/// (`secret`) the wire DTOs never carry, and a `name` a grant may withhold.
 #[cfg(any(feature = "mcp", feature = "ws"))]
 pub(crate) mod widget {
     use nest_rs_seaorm::expose;

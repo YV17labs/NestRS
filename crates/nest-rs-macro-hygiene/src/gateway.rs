@@ -136,14 +136,14 @@ impl HygieneGateway {
 
     #[cfg(feature = "authz")]
     #[subscribe_message("hygiene.open_export")]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_export(&self) -> Result<String, std::fmt::Error> {
         Ok("open".into())
     }
 
     #[cfg(feature = "authz")]
     #[subscribe_message("hygiene.export")]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn export(&self) -> Result<String, std::fmt::Error> {
         Ok("queued".into())
     }

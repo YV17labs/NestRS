@@ -133,8 +133,9 @@ pub enum AtomicError {
     /// statement fails with the database's error. The driver's error stays for
     /// its own `match`, read as [`OutboxError::Database`]'s is.
     Database(Box<dyn std::error::Error + Send + Sync>),
-    /// The work returned `Ok` over a statement that failed inside it: nothing
-    /// it wrote stands.
+    /// The work returned `Ok` over a statement inside it that failed, that the
+    /// caller's grants refused, or that was dropped before it answered: nothing it
+    /// wrote stands.
     Poisoned {
         /// Whether the failed statement failed on something a fresh attempt
         /// could clear, read from the database's error.
@@ -150,7 +151,8 @@ impl fmt::Display for AtomicError {
             Self::Unsupported => "no ambient executor offers an atomic block",
             Self::Database(_) => "the atomic block could not be settled",
             Self::Poisoned { .. } => {
-                "a statement failed inside the atomic block; nothing it wrote stands"
+                "a statement inside the atomic block failed, was refused or was dropped; nothing \
+                 it wrote stands"
             }
             Self::Escaped => "the atomic block's executor outlived it",
         })

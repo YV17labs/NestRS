@@ -106,6 +106,11 @@ impl Savepoint {
         adopt_into(&self.after_commit, self.transport(), work);
     }
 
+    /// Leave the block able only to roll back, whatever a statement says next.
+    pub(crate) fn poison_deterministic(&self) {
+        poison_once(&self.poisoned, POISON_DETERMINISTIC);
+    }
+
     /// Run one statement inside the block, in its turn.
     pub(crate) async fn run<'a, T, F, Fut>(&'a self, statement: F) -> Result<T, DbErr>
     where
@@ -280,7 +285,7 @@ impl Enclosing {
     fn poison_deterministic(&self) {
         match self {
             Enclosing::Boundary(boundary) => boundary.poison_deterministic(),
-            Enclosing::Block(block) => poison_once(&block.poisoned, POISON_DETERMINISTIC),
+            Enclosing::Block(block) => block.poison_deterministic(),
         }
     }
 

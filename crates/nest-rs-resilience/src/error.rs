@@ -542,8 +542,8 @@ mod tests {
         assert_eq!(unsettled.to_problem(), None, "the edge answers it opaquely");
         assert_eq!(
             error_message(&unsettled),
-            "an attempt's savepoint could not be settled: a statement failed inside the atomic \
-             block; nothing it wrote stands"
+            "an attempt's savepoint could not be settled: a statement inside the atomic block \
+             failed, was refused or was dropped; nothing it wrote stands"
         );
     }
 

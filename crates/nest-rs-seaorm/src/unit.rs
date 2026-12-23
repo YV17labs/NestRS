@@ -26,8 +26,8 @@ use crate::unique_key::UniqueKeys;
 // logs that, with the error.
 const ESCAPED: &str =
     "the unit's transaction handle outlived it, so nothing it wrote could be committed";
-const POISONED: &str =
-    "a statement failed inside the unit's transaction, so nothing it wrote could be committed";
+const POISONED: &str = "a statement inside the unit's transaction failed, was refused or was dropped, so nothing it \
+     wrote could be committed";
 const COMMIT_FAILED: &str = "the unit's transaction could not be committed";
 const UNSUPPORTED_POLICY: &str = "this driver does not support the unit's transaction policy";
 

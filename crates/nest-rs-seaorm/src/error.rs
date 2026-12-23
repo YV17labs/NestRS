@@ -324,12 +324,14 @@ pub enum RepoError {
     /// `404`, `NOT_FOUND`.
     NotFound,
     /// The caller may not write the row: a grant's `.fields` withholds each of
-    /// `columns`, refused before any statement, or, `columns` empty, the row a
-    /// create inserted falls outside the caller's `Create` scope and is rolled
-    /// back. A `403`, `FORBIDDEN`.
+    /// `columns`, refused before any statement; an update left its row outside the
+    /// caller's `Update` grants and is undone, `columns` being those it set that a
+    /// rule reads, none where a hook or the table moved the row; or, `columns` empty,
+    /// the row a create inserted falls outside the caller's `Create` scope and is
+    /// rolled back. A `403`, `FORBIDDEN`.
     #[non_exhaustive]
     Forbidden {
-        /// The columns the caller's grants withhold, as the table names them.
+        /// The columns the refusal is on, as the table names them.
         columns: Vec<String>,
     },
     /// A unique key refused the write (SQLSTATE `23505`): a `409`, `CONFLICT`.

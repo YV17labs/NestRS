@@ -6,22 +6,27 @@
 //! inside a savepoint. An update setting nothing, for which sea-orm sends no
 //! `UPDATE`, hands back only what its scope admits. A grant's `.fields` on an update
 //! is decided in the statement's own `WHERE`: the columns it permits and the hook's
-//! stamp land, and a row whose grants do not permit each column stays as it was. A
-//! read gated on `Manage` holds each row to every concrete action, in its SQL.
+//! stamp land, and a row whose grants do not permit each column stays as it was. The
+//! same statement answers whether the grants keep the row as stored, and a refusal is
+//! undone with what its transaction wrote, or with its atomic block alone. A read gated
+//! on `Manage` holds each row to every concrete action, in its SQL.
 
 use std::sync::Arc;
 
 use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Ability, AbilityBuilder, Action};
+use nest_rs_authz::{Ability, AbilityBuilder, Action, with_ability};
 use nest_rs_database::__private::with_request_executor;
-use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, run_unit};
+use nest_rs_database::{ExecutorScope, TransactionPolicy, UnitOfWork, UnitSpec, atomic, run_unit};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{Insertion, Repo, RepoError, SeaOrmConfig, SeaOrmUnitOfWork};
+use nest_rs_testing::EphemeralDatabase;
 use sea_orm::prelude::Uuid;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, Set,
+    PaginatorTrait, QueryFilter, Set, Value,
 };
+
+use crate::harness::{ProbeMigrator, ProbeTables};
 
 mod account {
     use sea_orm::entity::prelude::*;
@@ -133,6 +138,38 @@ mod article {
             self.touched = sea_orm::Set(1);
             Ok(self)
         }
+    }
+}
+
+/// A filing whose table computes its tenant from its code.
+mod filing {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "filings")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub code: String,
+        pub tenant: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+struct Filings;
+
+impl ProbeTables for Filings {
+    fn ddl() -> String {
+        "CREATE TABLE filings (
+            id UUID PRIMARY KEY,
+            code TEXT NOT NULL,
+            tenant TEXT GENERATED ALWAYS AS (nullif(lower(code), 'other')) STORED
+        );"
+        .to_owned()
     }
 }
 
@@ -638,4 +675,218 @@ async fn an_instance_check_on_manage_answers_per_row_in_sql() {
 
     assert!(on_mine.expect("the check runs"));
     assert!(!on_theirs.expect("the check runs"));
+}
+
+/// `Update` on the articles of `org` that are not sealed, whatever column it sets.
+fn updating_in(org: Uuid) -> Ability {
+    granting(|b| {
+        b.can(Action::Update, article::Entity)
+            .when(|p| p.ne(article::Column::Body, "sealed"))
+            .when(|p| p.eq(article::Column::OrgId, org));
+    })
+}
+
+/// `row`'s update setting `column` alone.
+fn setting(
+    row: &article::Model,
+    column: article::Column,
+    value: impl Into<Value>,
+) -> impl Future<Output = Result<article::Model, RepoError>> {
+    let mut active = row.clone().into_active_model();
+    active.set(column, value.into());
+    Repo::<article::Entity>::update(active)
+}
+
+async fn stored(conn: &DatabaseConnection, row: &article::Model) -> article::Model {
+    let read = article::Entity::find_by_id(row.id).one(conn).await;
+    read.expect("the article is read").expect("it stands")
+}
+
+/// The answer refuses the row as written, naming `sent` alone.
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(answer: &Result<T, RepoError>, sent: &[&str]) {
+    assert!(
+        matches!(answer, Err(RepoError::Forbidden { columns, .. }) if columns == sent),
+        "{answer:?}",
+    );
+}
+
+/// The one line `logs` holds of a refused row.
+#[track_caller]
+fn refusal(logs: &nest_rs_testing::LogCapture) -> nest_rs_testing::CapturedEvent {
+    logs.expect_one(
+        nest_rs_seaorm::target::ORM,
+        "access denied — the row as written is outside the caller's scope",
+    )
+}
+
+#[tokio::test]
+async fn an_update_handing_its_row_to_another_org_is_refused_and_the_row_stands() {
+    let conn = db().await;
+    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let row = an_article(&conn, org).await;
+    let sealed = setting(&row, article::Column::Body, "sealed");
+    assert_refused(&under(&conn, updating_in(org), sealed).await, &["body"]);
+    let logs = nest_rs_testing::LogCapture::install();
+
+    let handed = setting(&row, article::Column::OrgId, other);
+    assert_refused(&under(&conn, updating_in(org), handed).await, &["org_id"]);
+
+    assert_eq!(stored(&conn, &row).await, row);
+    let line = refusal(&logs);
+    assert_eq!(line.level, "warn");
+    assert_eq!(line.field("entity").as_deref(), Some("repo_probe_articles"));
+    assert_eq!(line.field("columns").as_deref(), Some("org_id"));
+    assert!(!line.quotes(&other.to_string()), "{line:?}");
+}
+
+/// The update sets the code alone, and the table takes the row out of its tenant: a rule
+/// that holds of a `NULL` neither way does not admit it. Its line names the column its
+/// caller never sent.
+#[tokio::test]
+async fn a_tenant_the_table_computes_is_held_as_stored() {
+    let own = EphemeralDatabase::create::<ProbeMigrator<Filings>>().await;
+    let own = own.expect("a database of the test's own");
+    let conn = DatabaseConnection::clone(&own.connection());
+    let id = Uuid::now_v7();
+    let coded = |code: &str| filing::ActiveModel {
+        id: Set(id),
+        code: Set(code.to_owned()),
+        ..Default::default()
+    };
+    let seeded = filing::Entity::insert(coded("acme")).exec_without_returning(&conn);
+    seeded.await.expect("seed a filing");
+    let update = |code: &str| {
+        let of_acme = granting(|b| {
+            b.can(Action::Update, filing::Entity)
+                .when(|p| p.eq(filing::Column::Tenant, "acme"));
+        });
+        under(&conn, of_acme, Repo::<filing::Entity>::update(coded(code)))
+    };
+
+    let logs = nest_rs_testing::LogCapture::install();
+    assert_refused(&update("other").await, &[]);
+    assert_eq!(refusal(&logs).field("columns").as_deref(), Some("tenant"));
+    assert_eq!(update("ACME").await.expect("it stays").code, "ACME");
+}
+
+/// A denial bars the row written too, and what the hook set is the line's to name, not the
+/// caller's to hear.
+#[tokio::test]
+async fn a_denial_bars_the_row_a_hook_writes() {
+    let conn = db().await;
+    let row = an_article(&conn, Uuid::now_v7()).await;
+    let logs = nest_rs_testing::LogCapture::install();
+    let untouched = granting(|b| {
+        b.can(Action::Update, article::Entity);
+        b.cannot(Action::Update, article::Entity)
+            .when(|p| p.eq(article::Column::Touched, 1));
+    });
+
+    let retitled = setting(&row, article::Column::Title, "second");
+    assert_refused(&under(&conn, untouched, retitled).await, &[]);
+    let line = refusal(&logs);
+    assert_eq!(line.field("columns").as_deref(), Some("touched"));
+    let hint = line.field("hint").expect("it says what to do");
+    assert!(
+        hint.contains("`update` rules") && hint.contains("rewrite the `cannot`"),
+        "{hint}"
+    );
+}
+
+/// Its unit goes on past an atomic block alone, whether the block answers for the refusal
+/// or swallows it.
+#[tokio::test]
+async fn a_refused_update_is_undone_with_the_transaction_it_ran_in() {
+    let conn = db().await;
+    let (org, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let (row, beside) = (an_article(&conn, org).await, an_article(&conn, org).await);
+    let handing = || setting(&row, article::Column::OrgId, other);
+    let retitling = || setting(&beside, article::Column::Title, "second");
+
+    let unit = with_ability(Arc::new(updating_in(org)), async {
+        retitling().await?;
+        assert_refused(&handing().await, &["org_id"]);
+        Ok(())
+    });
+    assert!(in_a_unit(&conn, unit).await.is_err(), "nothing is kept");
+    assert_eq!(stored(&conn, &beside).await, beside);
+
+    let unit = with_ability(Arc::new(updating_in(org)), async {
+        assert_refused(&atomic(handing()).await, &["org_id"]);
+        let swallowing = atomic(async {
+            assert_refused(&handing().await, &["org_id"]);
+            Ok::<_, RepoError>(())
+        });
+        assert!(swallowing.await.is_err(), "nothing it wrote stands");
+        retitling().await
+    });
+    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+    assert_eq!(stored(&conn, &beside).await, kept);
+    assert_eq!(stored(&conn, &row).await, row);
+}
+
+/// The second grant names the state arrived at, and lets a row already in it change nothing
+/// but that state. One naming a state without the column that reaches it admits none there.
+#[tokio::test]
+async fn an_update_leaves_a_state_for_one_a_second_grant_names() {
+    use article::Column::{Body, Title};
+    let conn = db().await;
+    let row = an_article(&conn, Uuid::now_v7()).await;
+    let publishing = |column, value: &'static str| {
+        let ability = granting(|b| {
+            b.can(Action::Update, article::Entity)
+                .when(|p| p.eq(Title, "first"));
+            b.can(Action::Update, article::Entity)
+                .when(|p| p.eq(Title, "published"))
+                .fields([Title]);
+            b.can(Action::Update, article::Entity)
+                .when(|p| p.eq(Title, "archived"))
+                .fields([Body]);
+        });
+        under(&conn, ability, setting(&row, column, value))
+    };
+
+    assert_refused(&publishing(Title, "archived").await, &["title"]);
+    let left = publishing(Title, "published").await;
+    assert_eq!(left.expect("a grant names it").title, "published");
+    let closed = publishing(Body, "rewritten").await;
+    assert!(matches!(closed, Err(RepoError::NotFound)), "{closed:?}");
+}
+
+/// What its caller sets beside the stamp is held to the `Delete` grants, whose `.fields`
+/// narrow no soft delete, and the stamp alone to none: this one reads it.
+#[tokio::test]
+async fn a_soft_delete_hands_its_row_to_no_one() {
+    let conn = db().await;
+    let mine = address("mine");
+    let id = Uuid::now_v7();
+    let member = |email: &str| member::ActiveModel {
+        id: Set(id),
+        email: Set(email.to_owned()),
+        deleted_at: Set(None),
+    };
+    let row = member(&mine).insert(&conn).await.expect("seed a member");
+    let deleting = |model: member::ActiveModel, live: bool| {
+        let ability = granting(|b| {
+            let mine = b
+                .can(Action::Delete, member::Entity)
+                .when(|p| p.eq(member::Column::Email, mine.as_str()))
+                .fields([member::Column::Id]);
+            if live {
+                mine.when(|p| p.is_null(member::Column::DeletedAt));
+            }
+        });
+        let delete = Repo::<member::Entity>::soft_delete(model, member::Column::DeletedAt);
+        under(&conn, ability, delete)
+    };
+
+    let logs = nest_rs_testing::LogCapture::install();
+    assert_refused(&deleting(member("theirs"), true).await, &["email"]);
+    let hint = refusal(&logs).field("hint").expect("it says what to do");
+    assert!(hint.contains("`delete` rules"), "{hint}");
+    let alone = deleting(row.into_active_model(), true).await;
+    alone.expect("the stamp alone is held to nothing");
+    let again = deleting(member(&mine), false).await;
+    again.expect("the grant admits the row it leaves");
 }

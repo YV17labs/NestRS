@@ -1,6 +1,7 @@
 //! `src/service.rs` against Postgres, over real rows: a `#[crud]` update under a grant
 //! narrowing what it writes, booted on HTTP and GraphQL, where a client carries back
-//! what its `PUT` holds and hears a change it may not make by the input's field; what
+//! what its `PUT` holds and hears a change it may not make by the input's field, one
+//! taking the row out of its grant included; what
 //! a replacement carries back stays out of the statement; and a create's re-check holds
 //! the fresh row to a grant permitting each column it chose.
 
@@ -78,7 +79,7 @@ impl Updatable for ArticlesService {
     type Update = article::UpdateArticle;
 }
 
-/// Reads an article whole, and writes its title alone.
+/// Reads an article whole, and writes its title alone, but on a sealed one.
 #[injectable]
 #[derive(Default)]
 struct TitlesOnly;
@@ -89,6 +90,7 @@ impl AbilityFactory for TitlesOnly {
     fn define(&self, _actor: &crate::Anyone, ab: &mut AbilityBuilder) {
         ab.can(Action::Read, article::Entity);
         ab.can(Action::Update, article::Entity)
+            .when(|p| p.ne(article::Column::Title, "sealed"))
             .fields([article::Column::Id, article::Column::Title]);
     }
 }
@@ -320,6 +322,28 @@ async fn a_mutation_changing_what_its_grant_withholds_names_each_field_and_the_r
     let said = body.to_string();
     assert!(!said.contains("review_state"), "{said}");
     assert!(!said.contains("published"), "{said}");
+    assert_eq!(stored(&conn, row.id).await, row);
+}
+
+#[tokio::test]
+async fn an_update_taking_its_row_out_of_its_grant_is_forbidden_on_each_edge() {
+    let conn = db().await;
+    let app = boot().await;
+    let row = seed(&conn, Uuid::now_v7()).await;
+
+    let sealing = json!({ "title": "sealed", "work_status": "draft", "long_bio": "as it stands" });
+    let (status, body) = put(&app, &row, sealing).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], code::FORBIDDEN.as_str(), "{body}");
+    let refused = json!({ "title": [{ "code": "forbidden" }] });
+    assert_eq!(body["errors"], refused, "{body}");
+
+    let sealing = json!({ "title": "sealed", "workStatus": "draft", "longBio": "as it stands" });
+    let body = update(&app, &row, sealing, "id title").await;
+    let extensions = &body["errors"][0]["extensions"];
+    assert_eq!(extensions["code"], code::FORBIDDEN.as_str(), "{body}");
+    assert_eq!(extensions["errors"], refused, "{body}");
+
     assert_eq!(stored(&conn, row.id).await, row);
 }
 

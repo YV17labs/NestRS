@@ -1,17 +1,21 @@
 //! Relational row-level scoping: an `Ability` rule predicated on a parent
-//! entity (`related`) filters reads and by-id writes on the child.
+//! entity (`related`) filters reads and by-id writes on the child, and holds the row
+//! an update writes to the parent it is moved under.
 
 use std::sync::Arc;
 
 use nest_rs_authz::__private::install_ability;
-use nest_rs_authz::{Ability, AbilityBuilder, Action};
+use nest_rs_authz::{Ability, AbilityBuilder, Action, PredicateBuilder};
 use nest_rs_database::__private::with_request_executor;
 use nest_rs_seaorm::__private::SeaOrmExecutor;
 use nest_rs_seaorm::{
     Access, Creatable, CreateModel, CrudService, Deletable, Repo, RepoError, Updatable, UpdateModel,
 };
+use nest_rs_testing::EphemeralDatabase;
 use sea_orm::prelude::Uuid;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Set};
+
+use crate::harness::{ProbeMigrator, ProbeTables};
 
 mod container {
     use sea_orm::entity::prelude::*;
@@ -53,6 +57,36 @@ mod item {
     }
 
     impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// Belongs to one of its own table, or to none.
+mod reply {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "replies")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub parent_id: Option<Uuid>,
+        pub topic: i32,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {
+        #[sea_orm(belongs_to = "Entity", from = "Column::ParentId", to = "Column::Id")]
+        Parent,
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+struct Replies;
+
+impl ProbeTables for Replies {
+    fn ddl() -> String {
+        "CREATE TABLE replies (id uuid PRIMARY KEY, parent_id uuid, topic int NOT NULL);".to_owned()
+    }
 }
 
 struct ItemsService;
@@ -757,4 +791,102 @@ async fn a_replacement_changing_nothing_on_a_row_outside_its_grant_is_out_of_sco
     assert_eq!(own.id, item_a);
     let other = unchanged(item_b).await;
     assert!(matches!(other, Err(RepoError::NotFound)), "{other:?}");
+}
+
+/// The grant reads the parent the row is written under, not the one it left.
+#[tokio::test]
+async fn an_item_moves_only_to_a_container_its_grant_reaches() {
+    let conn = crate::harness::connect().await;
+    setup_tables(&conn).await;
+    let orgs = seed_two_orgs(&conn).await;
+    let (beside, theirs) = (Uuid::now_v7(), Uuid::now_v7());
+    seed_container(&conn, beside, orgs.org_a).await;
+    seed_container(&conn, theirs, orgs.org_b).await;
+    let moved = |container: Uuid| {
+        let update = Repo::<item::Entity>::update(item::ActiveModel {
+            id: Set(orgs.item_a),
+            container_id: Set(container),
+            ..Default::default()
+        });
+        with_request_executor(
+            SeaOrmExecutor::Pool(conn.clone()).into(),
+            install_ability(items_in_org(orgs.org_a), update),
+        )
+    };
+
+    let handed = moved(theirs).await;
+    assert!(
+        matches!(&handed, Err(RepoError::Forbidden { columns, .. }) if columns == &["container_id"]),
+        "{handed:?}",
+    );
+    let kept = moved(beside).await.expect("another container of org A");
+    assert_eq!(kept.container_id, beside);
+}
+
+/// A `NULL` key answers as `IN` does in the `WHERE`: unknown where some reply is on the topic,
+/// so neither a grant nor a denial lets the row go, and false where none is.
+#[tokio::test]
+async fn a_reply_leaving_its_parent_answers_the_rules_on_it_as_in_does() {
+    let own = EphemeralDatabase::create::<ProbeMigrator<Replies>>().await;
+    let own = own.expect("a database of the test's own");
+    let conn = DatabaseConnection::clone(&own.connection());
+    let (open, closed, other, nowhere) = (1, 2, 3, 4);
+    let seed = async |parent_id, topic| {
+        let reply = reply::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            parent_id: Set(parent_id),
+            topic: Set(topic),
+        };
+        reply.insert(&conn).await.expect("seed a reply").id
+    };
+    let (on_open, on_closed) = (seed(None, open).await, seed(None, closed).await);
+    let id = seed(Some(on_open), other).await;
+    let under = |topic| {
+        move |p: PredicateBuilder<reply::Entity>| {
+            p.related::<reply::Entity, _>(reply::Relation::Parent, |r| {
+                r.eq(reply::Column::Topic, topic)
+            })
+        }
+    };
+    let granted = |topic| {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, reply::Entity).when(under(topic));
+        b
+    };
+    let denied = |topic| {
+        let mut b = AbilityBuilder::new();
+        b.can(Action::Update, reply::Entity);
+        b.cannot(Action::Update, reply::Entity).when(under(topic));
+        b
+    };
+    let moved = async |rules: AbilityBuilder, parent_id| {
+        let update = Repo::<reply::Entity>::update(reply::ActiveModel {
+            id: Set(id),
+            parent_id: Set(parent_id),
+            ..Default::default()
+        });
+        let ability = Arc::new(rules.build().expect("valid test ability"));
+        with_request_executor(
+            SeaOrmExecutor::Pool(conn.clone()).into(),
+            install_ability(ability, update),
+        )
+        .await
+    };
+
+    for (rules, parent_id) in [
+        (granted(open), None),
+        (granted(open), Some(on_closed)),
+        (denied(closed), None),
+        (denied(closed), Some(on_closed)),
+    ] {
+        let refused = moved(rules, parent_id).await;
+        assert!(
+            matches!(&refused, Err(RepoError::Forbidden { columns, .. }) if columns == &["parent_id"]),
+            "{refused:?}",
+        );
+    }
+    let kept = moved(granted(open), Some(on_open)).await;
+    assert_eq!(kept.expect("its own parent").parent_id, Some(on_open));
+    let left = moved(denied(nowhere), None).await;
+    assert_eq!(left.expect("no reply is on that topic").parent_id, None);
 }

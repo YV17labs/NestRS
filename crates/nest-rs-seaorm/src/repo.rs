@@ -1,14 +1,17 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
 
-use nest_rs_authz::__private::visitors_read_unnamed;
+use nest_rs_authz::__private::{columns_read, condition_as_written, visitors_read_unnamed};
 use nest_rs_authz::{Action, Predicate, current_ability};
 use nest_rs_database::{ExecutorScope, atomic, current_executor_scope};
-use sea_orm::sea_query::{Condition, Expr, ExprTrait, FromValueTuple, OnConflict};
+use sea_orm::sea_query::{
+    Condition, Expr, ExprTrait, FromValueTuple, IntoIden, OnConflict, Query, UpdateStatement,
+};
 use sea_orm::{
-    ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, DbErr, Delete, DeleteResult,
-    EntityName, EntityTrait, IdenStatic, Insert, IntoActiveModel, Iterable, ModelTrait,
-    PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter, QueryTrait, Select, Update, Value,
+    ActiveModelBehavior, ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DbErr,
+    Delete, DeleteResult, EntityName, EntityTrait, FromQueryResult, IdenStatic, Insert,
+    IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait, QueryFilter,
+    QueryTrait, Select, Update, Value,
 };
 
 use crate::column_default::fill_column_defaults;
@@ -453,32 +456,53 @@ impl<E: EntityTrait> Repo<E> {
     /// column no grant permits is [`RepoError::Forbidden`] naming it, before any hook
     /// runs or anything is sent, and a row whose grants do not permit each column is
     /// outside the scope.
+    ///
+    /// The caller's `Update` rules having a `when` hold the row as the statement stored it
+    /// too, its hook's, its triggers' and its generated columns included: one they do not
+    /// admit is [`RepoError::Forbidden`]. A state an update leaves takes a second grant,
+    /// naming the state it arrives at.
+    ///
+    /// That refusal leaves the transaction it ran in unable to commit, and so does an update
+    /// dropped before it answers. Its unit goes on past an [`atomic`] block that answers for
+    /// it, undone alone.
     pub async fn update<A>(active: A) -> Result<E::Model, RepoError>
     where
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<A>,
     {
-        Ok(Self::scoped_save(active, Action::Update).await?)
+        Self::scoped_save(active, None).await
     }
 
     /// The scope filter forces sea-orm's `Update::one`, which does not run
     /// [`ActiveModelBehavior`]: the hooks are driven here, or `updated_at` never
     /// moves. A caller no row could pass for (see [`barred_from_class`]) gets
     /// what a row outside its scope gets, before any hook runs; a job, which
-    /// holds no ability, is unscoped.
-    async fn scoped_save<A>(active: A, action: Action) -> Result<E::Model, DbErr>
+    /// holds no ability, is unscoped. A `stamp` makes it a soft delete, held to the
+    /// `Delete` rules.
+    async fn scoped_save<A>(mut active: A, stamp: Option<E::Column>) -> Result<E::Model, RepoError>
     where
         A: ActiveModelTrait<Entity = E> + ActiveModelBehavior + Send,
         E::Model: IntoActiveModel<A>,
     {
         let conn = Self::conn()?;
+        let action = if stamp.is_some() {
+            Action::Delete
+        } else {
+            Action::Update
+        };
         if barred_from_class::<E>(action) {
-            return Err(DbErr::RecordNotUpdated);
+            return Err(RepoError::NotFound);
         }
-        // A soft delete's stamp is the framework's, whatever a grant's `.fields` say.
-        let scope = match action {
-            Action::Update => write_scope(action, &active)?,
-            _ => scope_for::<E>(action),
+        // Read before the hook, as the scope is: what it sets is no choice of the caller's.
+        let mut chosen = chosen_columns(action, &active);
+        let scope = match stamp {
+            None => write_scope(action, &active)?,
+            // A soft delete's stamp is the framework's, whatever a grant says.
+            Some(stamp) => {
+                active.set(stamp, Value::from(crate::now()));
+                chosen.retain(|column| column.as_str() != stamp.as_str());
+                scope_for::<E>(action)
+            }
         };
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
@@ -493,10 +517,12 @@ impl<E: EntityTrait> Repo<E> {
                 .one(&conn)
                 .await?
                 .ok_or(DbErr::RecordNotUpdated)?
+        } else if let Some(held) = held_as_written::<E>(action, &chosen, update.as_query()) {
+            update_within::<E>(&conn, update.filter(scope).into_query(), held).await?
         } else {
             update.filter(scope).exec(&conn).await?
         };
-        A::after_save(model, &conn, false).await
+        Ok(A::after_save(model, &conn, false).await?)
     }
 
     /// Delete a row, gated by `condition_for(Delete)` ANDed with the primary
@@ -520,7 +546,8 @@ impl<E: EntityTrait> Repo<E> {
     /// gated by `condition_for(Delete)` ANDed with the primary key. Idempotent
     /// when the row is already tombstoned. Hard purge stays on [`Self::delete`].
     /// A caller no row could pass for gets [`RepoError::NotFound`] before any
-    /// hook runs, as [`update`](Self::update).
+    /// hook runs, as [`update`](Self::update). A column `model` sets beside the
+    /// stamp is held to the `Delete` rules reading it, as an update's are.
     ///
     /// The row is then hidden from every read but
     /// [`with_tombstones`](Self::with_tombstones) when `E` is declared
@@ -531,9 +558,7 @@ impl<E: EntityTrait> Repo<E> {
         M: IntoActiveModel<A> + Send,
         E::Model: IntoActiveModel<A>,
     {
-        let mut active = model.into_active_model();
-        active.set(col, Value::from(crate::now()));
-        Self::scoped_save(active, Action::Delete).await?;
+        Self::scoped_save(model.into_active_model(), Some(col)).await?;
         Ok(())
     }
 }
@@ -564,6 +589,138 @@ fn absorbing_conflicts_on<E: EntityTrait>(
         on_conflict.target_and_where(Expr::col(tombstone).is_null());
     }
     E::insert(active).on_conflict(on_conflict)
+}
+
+/// What a write holds the row it stored to.
+struct HeldAsWritten {
+    action: Action,
+    /// The condition the row must meet, for its statement's `RETURNING`.
+    condition: Condition,
+    /// The columns it reads that the statement sets, or every one where it sets none, for
+    /// the refusal's line, as the table names them.
+    columns: Vec<&'static str>,
+    /// Those the caller set, which the refusal names to it: what a hook or the table wrote
+    /// is no news of its input.
+    chosen: Vec<String>,
+}
+
+/// What the ambient ability holds the row `update` writes to, `chosen` being the columns its
+/// caller set; `None` where no rule narrows the action, and for a job, which holds no ability.
+/// A soft delete is held only where its caller set a column a rule reads.
+fn held_as_written<E: EntityTrait>(
+    action: Action,
+    chosen: &[E::Column],
+    update: &UpdateStatement,
+) -> Option<HeldAsWritten> {
+    let ability = current_ability()?;
+    let mut read = columns_read::<E>(&ability, action);
+    let is_chosen = |column: &E::Column| chosen.iter().any(|c| c.as_str() == column.as_str());
+    if action == Action::Delete {
+        read.retain(is_chosen);
+    }
+    if read.is_empty() {
+        return None;
+    }
+    // A soft delete's grants hold its row, never its columns.
+    let permitted = if action == Action::Delete {
+        &[]
+    } else {
+        chosen
+    };
+    let condition = condition_as_written::<E>(&ability, action, permitted);
+    let is_set = |column: &E::Column| {
+        let column = column.into_iden();
+        update.get_values().iter().any(|(set, _)| *set == column)
+    };
+    let refused = read.iter().filter(|column| is_chosen(column));
+    let chosen = refused.map(|column| column.as_str().to_owned()).collect();
+    if read.iter().any(is_set) {
+        read.retain(is_set);
+    }
+    Some(HeldAsWritten {
+        action,
+        condition,
+        columns: read.iter().map(IdenStatic::as_str).collect(),
+        chosen,
+    })
+}
+
+/// Sends `update` and answers the row it stored, which its own `RETURNING` says whether
+/// `held` admits.
+async fn update_within<E: EntityTrait>(
+    conn: &SeaOrmExecutor,
+    mut update: UpdateStatement,
+    held: HeldAsWritten,
+) -> Result<E::Model, RepoError> {
+    unless_refused(conn, async move {
+        // Read again: on the pool it is the block's.
+        let conn = Repo::<E>::conn()?;
+        let backend = conn.get_database_backend();
+        // Read by its position, after the columns: sea-query's `RETURNING` takes no alias, and
+        // Postgres names a bare `EXISTS` `exists`, which a column could be, hence `= TRUE`.
+        let kept = Expr::from(held.condition).eq(true);
+        let columns = E::Column::iter().map(|c| c.select_as(c.into_returning_expr(backend)));
+        update.returning(Query::returning().exprs(columns.chain(std::iter::once(kept))));
+        let row = conn.query_one(&update).await?.ok_or(RepoError::NotFound)?;
+        if row.try_get_by_index::<Option<bool>>(E::Column::iter().count())? == Some(true) {
+            return Ok(E::Model::from_query_result(&row, "")?);
+        }
+        tracing::warn!(
+            target: crate::target::ORM,
+            entity = E::default().table_name(),
+            action = held.action.as_str(),
+            columns = held.columns.join(","),
+            hint = %format_args!(
+                "a `.when` of the `{}` rules holds of the row as written too: to reach the state \
+                 written, add a grant naming it, or rewrite the `cannot` barring it, which no \
+                 grant lifts",
+                held.action.as_str(),
+            ),
+            "access denied — the row as written is outside the caller's scope",
+        );
+        Err(RepoError::Forbidden {
+            columns: held.chosen,
+        })
+    })
+    .await
+}
+
+/// What `judged` answers. Nothing refused, nor left unjudged by a drop, is ever committed: on
+/// the pool it runs in a transaction of its own, and in a transaction it leaves that one
+/// unable to commit.
+async fn unless_refused<T: Send>(
+    conn: &SeaOrmExecutor,
+    judged: impl Future<Output = Result<T, RepoError>> + Send,
+) -> Result<T, RepoError> {
+    if let SeaOrmExecutor::Pool(_) = conn {
+        return atomic(judged).await;
+    }
+    let mut unjudged = Unjudged(Some(conn));
+    let answer = judged.await;
+    unjudged.0 = None;
+    if let Err(RepoError::Forbidden { .. }) = &answer {
+        conn.poison();
+    }
+    answer
+}
+
+/// An update under way: dropped before it answers, it poisons the transaction it runs in.
+struct Unjudged<'a>(Option<&'a SeaOrmExecutor>);
+
+impl Drop for Unjudged<'_> {
+    fn drop(&mut self) {
+        let Some(conn) = self.0 else { return };
+        conn.poison();
+        // An atomic block's own settling says it.
+        if let SeaOrmExecutor::Lazy(unit) = conn {
+            tracing::warn!(
+                target: crate::target::ORM,
+                transport = unit.transport(),
+                outcome = "abandoned",
+                "update abandoned before it answered; its unit cannot commit",
+            );
+        }
+    }
 }
 
 /// `active`'s insert, its hooks run around it as sea-orm's `insert` runs them, refused
@@ -613,6 +770,7 @@ mod tests {
     use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait, Set};
 
     use super::*;
+    use crate::executor::{FinalizeOutcome, LazyTransaction};
     use crate::soft_delete::live_condition;
 
     /// A pool handle that dials nothing, as the port installs it.
@@ -1644,6 +1802,31 @@ mod tests {
         for answer in answers {
             assert!(answer.as_ref().is_err_and(refused), "{answer:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_update_dropped_before_it_answers_leaves_its_transaction_unable_to_commit() {
+        let logs = nest_rs_testing::LogCapture::install();
+        let unit = Arc::new(LazyTransaction::new(
+            sea_orm::DatabaseConnection::default(),
+            "test",
+        ));
+        let conn = SeaOrmExecutor::Lazy(Arc::clone(&unit));
+        let update = unless_refused(&conn, std::future::pending::<Result<(), _>>());
+        let cut = tokio::time::timeout(std::time::Duration::ZERO, update).await;
+        assert!(cut.is_err(), "it never answers");
+        drop(conn);
+
+        let outcome = unit.finalize(true).await;
+        assert!(
+            matches!(outcome, FinalizeOutcome::Poisoned { retryable: false }),
+            "{outcome:?}",
+        );
+        let line = logs.expect_one(
+            crate::target::ORM,
+            "update abandoned before it answered; its unit cannot commit",
+        );
+        assert_eq!(line.level, "warn");
     }
 
     /// The `WHERE` of `written`'s statement, as `Repo::update` sends it.

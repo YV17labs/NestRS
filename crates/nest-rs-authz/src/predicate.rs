@@ -13,9 +13,10 @@
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
-use sea_orm::sea_query::{Condition, DynIden, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, Query};
 use sea_orm::{
-    ColumnTrait, EntityTrait, Identity, ModelTrait, RelationDef, RelationTrait, RelationType, Value,
+    ColumnTrait, EntityTrait, IdenStatic, Identity, ModelTrait, RelationDef, RelationTrait,
+    RelationType, Value,
 };
 
 use crate::contained::{Uncontained, contained_text, contained_value};
@@ -135,6 +136,53 @@ impl RelatedPredicate {
             }
         }
     }
+
+    /// [`to_condition`](Self::to_condition) of the one row an update wrote, for its `RETURNING`,
+    /// where `IN` would read every parent the filter admits: `EXISTS` looks the row's own key
+    /// up. A `NULL` key keeps `IN`'s answer, unknown where the filter admits a parent, so a
+    /// denial bars the row and a grant does not admit it.
+    fn condition_of_written(&self) -> Condition {
+        let def = &self.relation;
+        let (Some(from_col), Some(to_col)) = (unary_iden(&def.from_col), unary_iden(&def.to_col))
+        else {
+            return no_row();
+        };
+        let from_tbl = def.from_tbl.sea_orm_table().clone();
+        let to_tbl = def.to_tbl.sea_orm_table().clone();
+        let own_table = from_tbl == to_tbl;
+        let key = Expr::col((from_tbl, from_col));
+        let id = Expr::col((to_tbl, to_col));
+        // The filter as one operand: added to an `any`, the `on` would be one more way into it.
+        let filter = Condition::all()
+            .add(self.sub_condition.clone())
+            .add_option(self.on.clone());
+        let related = Query::select()
+            .from(def.to_tbl.clone())
+            .cond_where(filter)
+            .take();
+        let ids = related.clone().expr(id.clone()).take();
+        let found = if own_table {
+            // Within the subquery the table's name would hide the row's: its key is read first.
+            let (own, name) = (Alias::new("own"), Alias::new("key"));
+            let row = Query::select().expr_as(key.clone(), name.clone()).take();
+            Query::select()
+                .expr(Expr::val(1))
+                .from_subquery(row, own.clone())
+                .and_where(Expr::col((own, name)).in_subquery(ids.clone()))
+                .take()
+        } else {
+            let mut found = related;
+            found
+                .expr(Expr::val(1))
+                .and_where(id.eq(key.clone()))
+                .take()
+        };
+        let found = Condition::any().add(Expr::exists(found));
+        match def.rel_type {
+            RelationType::HasOne => found.add(key.clone().ne(key).and(Expr::exists(ids))),
+            RelationType::HasMany => found,
+        }
+    }
 }
 
 /// The always-false clause a denial renders.
@@ -158,6 +206,15 @@ impl<E: EntityTrait> Predicate<E> {
     /// Lower to a [`sea_orm::Condition`]. `Condition::all()` is SQL `TRUE`, so
     /// [`Predicate::Always`] imposes no constraint.
     pub fn to_condition(&self) -> Condition {
+        self.lowered(RelatedPredicate::to_condition)
+    }
+
+    /// [`to_condition`](Self::to_condition) of the one row an update wrote.
+    pub(crate) fn condition_of_written(&self) -> Condition {
+        self.lowered(RelatedPredicate::condition_of_written)
+    }
+
+    fn lowered(&self, related: fn(&RelatedPredicate) -> Condition) -> Condition {
         // One spelling for every row, so a rule committed with no `when` and
         // one whose `when` reads no column render alike.
         if self.holds_for_every_row() {
@@ -189,12 +246,12 @@ impl<E: EntityTrait> Predicate<E> {
             }
             Predicate::And(parts) => parts
                 .iter()
-                .fold(Condition::all(), |acc, p| acc.add(p.to_condition())),
+                .fold(Condition::all(), |acc, p| acc.add(p.lowered(related))),
             Predicate::Or(parts) => parts
                 .iter()
-                .fold(Condition::any(), |acc, p| acc.add(p.to_condition())),
-            Predicate::Not(inner) => inner.to_condition().not(),
-            Predicate::Related(rp) => rp.to_condition(),
+                .fold(Condition::any(), |acc, p| acc.add(p.lowered(related))),
+            Predicate::Not(inner) => inner.lowered(related).not(),
+            Predicate::Related(rp) => related(rp),
         }
     }
 
@@ -288,6 +345,22 @@ impl<E: EntityTrait> Predicate<E> {
                 parts.iter().for_each(|part| part.columns(out));
             }
             Predicate::Not(inner) => inner.columns(out),
+        }
+    }
+
+    /// Whether `column` is read: compared, or the key a relation joins on.
+    pub(crate) fn reads(&self, column: E::Column) -> bool {
+        match self {
+            Predicate::Always | Predicate::Deny => false,
+            Predicate::Eq(col, _)
+            | Predicate::In(col, _)
+            | Predicate::Cmp(col, _, _)
+            | Predicate::IsNull(col, _) => col.as_str() == column.as_str(),
+            Predicate::And(parts) | Predicate::Or(parts) => {
+                parts.iter().any(|part| part.reads(column))
+            }
+            Predicate::Not(inner) => inner.reads(column),
+            Predicate::Related(related) => related.relation.from_col.contains(&column.into_iden()),
         }
     }
 
@@ -1167,6 +1240,49 @@ mod tests {
             Truth::Undecidable,
             "negated, a guess would admit the row",
         );
+    }
+
+    /// `IN` alone in a `RETURNING` reads every parent of org 7 for the one row.
+    #[test]
+    fn a_row_written_looks_its_own_parent_up() {
+        let p = PredicateBuilder::<child::Entity>::new()
+            .related::<parent::Entity, _>(child::Relation::Parent, |c| {
+                c.eq(parent::Column::OrgId, 7)
+            });
+        assert_eq!(
+            asked(p.condition_of_written()),
+            r#"EXISTS(SELECT 1 FROM "parents" WHERE "parents"."org_id" = 7 AND "parents"."id" = "children"."parent_id") OR ("children"."parent_id" <> "children"."parent_id" AND EXISTS(SELECT "parents"."id" FROM "parents" WHERE "parents"."org_id" = 7))"#,
+        );
+    }
+
+    /// Correlated by name, the subquery would compare a child to itself; and added to a filter
+    /// holding an `or`, the relation's `on_condition` would be one more way into it.
+    #[test]
+    fn a_row_written_is_asked_for_its_children_of_its_own_table_under_the_whole_filter() {
+        use sea_orm::RelationTrait;
+        let mut relation = child::Relation::Parent.def().rev();
+        relation.rel_type = RelationType::HasMany;
+        relation.from_tbl = relation.to_tbl.clone();
+        let of = PredicateBuilder::<child::Entity>::new();
+        let filter = of.any([5, 6].map(|id| of.eq(child::Column::Id, id)));
+        let rp = RelatedPredicate {
+            relation,
+            sub_condition: filter.to_condition(),
+            on: Some(Expr::val(true)),
+            malformed: false,
+            uncontained: None,
+        };
+        assert_eq!(
+            asked(rp.condition_of_written()),
+            r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE ("children"."id" = 5 OR "children"."id" = 6) AND TRUE))"#,
+        );
+    }
+
+    fn asked(condition: Condition) -> String {
+        let query = Query::select().cond_where(condition).take();
+        query
+            .to_string(sea_orm::sea_query::PostgresQueryBuilder)
+            .replacen("SELECT  WHERE ", "", 1)
     }
 
     #[test]

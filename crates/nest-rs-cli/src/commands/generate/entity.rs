@@ -16,6 +16,7 @@
 //! edited beyond what the generator wrote. A type the entity brings ([`entity::TYPES`]) that
 //! the port already names from anywhere else refuses the run, naming the file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use syn::spanned::Spanned;
@@ -265,7 +266,7 @@ impl Retirement {
         let index = root.join("mod.rs");
         let source = read_if_exists(&index)?.unwrap_or_default();
         let starts = first_lines(&source).map_err(CliError::invalid_port_file(&index))?;
-        if !lines.iter().all(|line| starts.contains(&line.as_str())) {
+        if !lines.iter().all(|line| starts.contains_key(line.as_str())) {
             return Err(edited(&index));
         }
 
@@ -301,15 +302,7 @@ impl Retirement {
         let declare = ensure_lines(port_lines);
         let index: Transform = Box::new(move |current: &str| {
             let declared = declare(current)?.unwrap_or_else(|| current.to_owned());
-            let kept: Vec<&str> = declared
-                .lines()
-                .filter(|line| !retired.iter().any(|r| line.trim() == r))
-                .collect();
-            let mut kept = kept.join("\n");
-            if current.ends_with('\n') {
-                kept.push('\n');
-            }
-            Ok(Some(kept))
+            without(&declared, &retired).map(Some)
         });
         s.edit(mod_rs, index);
         for (handler, on_entity) in &self.regated {
@@ -319,11 +312,11 @@ impl Retirement {
     }
 }
 
-/// The line each item of `source` starts on, where nothing is said of it right above: only
-/// another item, a blank line or the file's own attributes stand there. An attribute or a doc
-/// comment starts its item and a comment belongs to none: left there, each would pass to the
-/// next.
-fn first_lines(source: &str) -> syn::Result<Vec<&str>> {
+/// Each line an item of `source` starts on, with its index there, where nothing is said of it
+/// right above: only another item, a blank line or the file's own attributes stand there. An
+/// attribute or a doc comment starts its item and a comment belongs to none: left there, each
+/// would pass to the next.
+fn first_lines(source: &str) -> syn::Result<HashMap<&str, usize>> {
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let file = syn::parse_file(source)?;
     let own = file.attrs.iter().map(|held| held.span().end().line);
@@ -334,7 +327,23 @@ fn first_lines(source: &str) -> syn::Result<Vec<&str>> {
     let starts = file.items.iter().map(|item| item.span().start().line - 1);
     Ok(starts
         .filter(|at| *at == 0 || lines[at - 1].is_empty() || ends.contains(at))
-        .filter_map(|at| lines.get(at).copied())
+        .filter_map(|at| Some((*lines.get(at)?, at)))
+        .collect())
+}
+
+/// `source` without `lines`, each taken out where an item of the file itself starts on it
+/// ([`first_lines`]): the same words in an inline module or in a comment stay.
+fn without(source: &str, lines: &[String]) -> syn::Result<String> {
+    let starts = first_lines(source)?;
+    let gone: Vec<usize> = lines
+        .iter()
+        .filter_map(|line| starts.get(line.as_str()).copied())
+        .collect();
+    Ok(source
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|(at, _)| !gone.contains(at))
+        .map(|(_, line)| line)
         .collect())
 }
 
@@ -538,7 +547,7 @@ mod tests {
     fn a_line_is_its_item_s_alone_unless_something_is_said_of_it() {
         let alone = |source: &str| {
             let held = first_lines(source).expect("parses");
-            held.contains(&"mod capability;")
+            held.contains_key("mod capability;")
         };
         for source in [
             "mod capability;\n",

@@ -887,6 +887,42 @@ fn generate_entity_refuses_a_capability_s_line_under_an_attribute_or_a_comment()
     );
 }
 
+/// The two lines retired are the port's own. The same words in an inline module declare that
+/// module's capability, and in a comment a blank line parts from them they are the file's: both
+/// stay, above the port's lines or below.
+#[test]
+fn generate_entity_retires_its_port_s_own_capability_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    let (own, of_v1) = (
+        feature.join("capability.rs"),
+        feature.join("v1/capability.rs"),
+    );
+    fs::create_dir(feature.join("v1")).unwrap();
+    fs::copy(&own, &of_v1).unwrap();
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    let noted = "/* What `g mcp` wrote:\nmod capability;\npub use capability::Post;\n*/\n\n";
+    let v1 = "\npub mod v1 {\n    mod capability;\n    pub use capability::Post;\n}\n";
+    fs::write(&index, format!("{noted}{written}{v1}")).unwrap();
+
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+
+    let retired = fs::read_to_string(&index).unwrap();
+    let port = retired
+        .strip_prefix(noted)
+        .and_then(|rest| rest.strip_suffix(v1))
+        .unwrap_or_else(|| panic!("{retired}"));
+    assert!(
+        port.contains("mod entity;") && !port.contains("capability"),
+        "{retired}"
+    );
+    assert!(!own.exists() && of_v1.is_file());
+}
+
 /// The capability a build reads from another file is the developer's, whatever the file
 /// the generator wrote still holds.
 #[test]

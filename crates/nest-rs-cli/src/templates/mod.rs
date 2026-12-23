@@ -189,8 +189,8 @@ fn sets_a_path(tokens: proc_macro2::TokenStream) -> bool {
         .any(|tree| matches!(tree, TokenTree::Group(group) if sets_a_path(group.stream())))
 }
 
-/// Whether `attributes` hold `#[cfg(test)]`, written so: under any other
-/// predicate the item may build into the binary.
+/// Whether `attributes` hold a `#[cfg]` only a test build meets: under any
+/// other the item may build into the binary.
 #[cfg(test)]
 fn gates_on_test_alone(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(crate::lint::is_cfg_test)
@@ -292,19 +292,18 @@ mod tests {
     }
 
     /// `cfg(not(test))` builds into every release and `cfg(any(test, ..))` under
-    /// its other arm; `cfg(all(test))` and `cfg_attr(test, ..)` read close enough
-    /// to `cfg(test)` to be taken for it.
+    /// its other arm; `cfg_attr(test, ..)` reads close enough to `cfg(test)` to be
+    /// taken for it.
     #[test]
-    fn the_templates_scan_exempts_an_item_under_cfg_test_written_so_alone() {
+    fn the_templates_scan_exempts_an_item_only_a_test_build_reads_alone() {
         const ITEMS: [&str; 2] = [
             "pub(crate) fn workflow() -> &'static str {\n    \"uses: \
              Acme/Widgets/.github/actions/setup@main\"\n}\n",
             "pub(crate) mod ci {\n    pub(crate) const WORKFLOW: &str = \"uses: \
              Acme/Widgets/.github/actions/setup@main\";\n}\n",
         ];
-        const PREDICATES: [&str; 4] = [
+        const PREDICATES: [&str; 3] = [
             "#[cfg(not(test))]",
-            "#[cfg(all(test))]",
             "#[cfg_attr(test, allow(dead_code))]",
             "#[cfg(any(test, feature = \"ci\"))]",
         ];

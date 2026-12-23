@@ -407,6 +407,7 @@ mod tests {
             "//! super::super::Model\nstruct A;",
             "const TEXT: &str = \"super::super::Model\";",
             "#[cfg(test)]\nuse super::super::Model;",
+            "#[cfg(all(test, feature = \"probes\"))]\nuse super::super::Model;",
             "#[cfg(test)]\nmod inner {\n    use super::super::Model;\n}",
             "impl A {\n    #[cfg(test)]\n    fn f() -> super::super::Model {\n        super::super::load()\n    }\n}",
             "#![cfg(test)]\nuse super::super::Model;",

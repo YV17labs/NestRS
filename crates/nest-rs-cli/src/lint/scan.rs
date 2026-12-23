@@ -485,6 +485,13 @@ mod tests {
                 ("posts/http/fixtures.rs", JUDGED),
             ],
             &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(all(unix, all(test)))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
                 ("posts/http.rs", "#[cfg(test)]\nmod fixtures;"),
                 ("posts/http/fixtures.rs", JUDGED),
             ],
@@ -562,6 +569,13 @@ mod tests {
             ],
             &[
                 ("posts/http/mod.rs", "#[cfg(not(test))]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(all(unix, any(test, feature = \"fixtures\")))]\nmod fixtures;",
+                ),
                 ("posts/http/fixtures.rs", JUDGED),
             ],
             &[

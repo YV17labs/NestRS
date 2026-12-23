@@ -3,7 +3,7 @@
 //! and the queue the port declares, the fact it publishes, its indexes and the names
 //! they hold. Read with `syn` over every file the port's module tree declares, as the
 //! compiler reads it, since a `use` tree names a file by more spellings than a text
-//! search follows. An item under `#[cfg(test)]` is not in it; one under any other
+//! search follows. An item only a test build reads is not in it; one under any other
 //! `#[cfg]` is, and a build leaving it out refuses the adapter that names it. No code
 //! reads such a condition.
 
@@ -654,7 +654,7 @@ fn tree(index_file: &Path, root: &Path, index: syn::File) -> CliResult<Vec<Modul
     Ok(modules)
 }
 
-/// `items` but those `#[cfg(test)]` keeps out of the build.
+/// `items` but those only a test build reads.
 fn built(items: Vec<Item>) -> Vec<Item> {
     items
         .into_iter()

@@ -162,7 +162,7 @@ fn lacking(file: &syn::File, line: &str, new: &Item) -> syn::Result<Vec<String>>
             if let Some(held) = of_its_name().next() {
                 let name = &held.ident;
                 let how = if held.attrs.iter().any(is_cfg_test) {
-                    "under `#[cfg(test)]`"
+                    "for a test build alone"
                 } else if held.content.is_some() {
                     "inline"
                 } else {
@@ -199,8 +199,8 @@ fn lacking(file: &syn::File, line: &str, new: &Item) -> syn::Result<Vec<String>>
                 return Err(syn::Error::new(
                     *at,
                     format!(
-                        "`{path}` is imported here under `#[cfg(test)]` alone, and this run needs \
-                         it in every build: drop that `#[cfg(test)]`, then re-run"
+                        "`{path}` is imported here for a test build alone, and this run needs it \
+                         in every build: drop its `#[cfg]`, then re-run"
                     ),
                 ));
             }
@@ -539,13 +539,19 @@ mod tests {
                 &["pub mod queue;"][..],
                 "#[cfg(test)]\nmod queue;\n",
                 2,
-                "`#[cfg(test)]`",
+                "for a test build alone",
+            ),
+            (
+                &["pub mod queue;"][..],
+                "#[cfg(all(test, unix))]\nmod queue;\n",
+                2,
+                "for a test build alone",
             ),
             (
                 &["pub use queue::PostsQueueModule;"][..],
                 "mod queue;\n#[cfg(test)]\nuse queue::PostsQueueModule;\n",
                 3,
-                "`#[cfg(test)]`",
+                "for a test build alone",
             ),
             // The line is the file's own, whatever the run writes above it.
             (

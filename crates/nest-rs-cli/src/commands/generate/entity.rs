@@ -13,7 +13,8 @@
 //! reference it cannot rewrite with certainty. A port whose `#[capability]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
-//! edited beyond what the generator wrote.
+//! edited beyond what the generator wrote. A type of that name the port holds in any
+//! other file refuses the run, naming the file.
 
 use std::path::{Path, PathBuf};
 
@@ -132,6 +133,17 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         } else {
             None
         };
+    // A type the port names itself would shadow the entity's behind the glob below, in silence.
+    if placement == Placement::Lone
+        && retirement.is_none()
+        && let Some(file) = port.holder(&[], &target.entity.entity())
+    {
+        return Err(CliError::PortTypeExists {
+            feature: target.feature.snake.clone(),
+            name: target.entity.entity(),
+            path: file.to_path_buf(),
+        });
+    }
     let stem = target.stem();
 
     let r = Renderer::new(&target.entity)

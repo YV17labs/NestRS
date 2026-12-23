@@ -649,6 +649,40 @@ fn generate_entity_refuses_a_capability_edited_beyond_the_template() {
     assert!(entity.contains("name = \"Comment\""), "{entity}");
 }
 
+/// A type the port names itself would shadow the entity's behind the glob its `mod.rs`
+/// gains, in silence: the run is refused, naming the file, and writes nothing.
+#[test]
+fn generate_entity_refuses_a_type_its_port_names_from_another_file() {
+    for (file, source, lines) in [
+        (
+            "subject.rs",
+            "use nest_rs::authz::capability;\n\n#[capability]\npub struct Post;\n",
+            "mod subject;\npub use subject::Post;\n",
+        ),
+        (
+            "author.rs",
+            "pub struct Post;\n",
+            "mod author;\npub use author::Post;\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        let feature = dir.path().join("crates/features/src/posts");
+        fs::write(feature.join(file), source).unwrap();
+        declare(&feature, lines);
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(
+            refused.contains("already names `Post`") && refused.contains(file),
+            "{file}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
 #[test]
 fn generate_entity_requires_an_existing_feature() {
     let dir = tempfile::tempdir().unwrap();

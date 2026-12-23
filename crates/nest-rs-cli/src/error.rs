@@ -247,9 +247,9 @@ pub enum CliError {
         path: PathBuf,
     },
 
-    /// A type an adapter writes at a port under a name the port holds already.
+    /// A type a run writes at a port under a name the port holds already.
     #[error(
-        "`{feature}` already names `{name}`, in {}: this adapter writes a type of that name \
+        "`{feature}` already names `{name}`, in {}: this run writes a type of that name \
          at the port — rename yours, and its file where that is named for it, then re-run",
         path.display()
     )]

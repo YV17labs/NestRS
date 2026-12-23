@@ -1424,6 +1424,9 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- A token endpoint refusing the OAuth client's request is said by its code,
+  `invalid_client` for instance, and no longer with the description the server wrote, which
+  may repeat a credential.
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its
   `Cache-Control`, `Content-Disposition`, `Content-Encoding` or
   `Content-Language` holds, which a presigned `PUT`'s uploader sets unsigned:

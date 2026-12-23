@@ -10,7 +10,7 @@ use std::time::Duration;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use nest_rs_config::{ClientTls, ConfigError, ConfigService, Environment, Namespaced};
 use nest_rs_core::Secret;
-use oauth2::basic::{BasicClient, BasicErrorResponse};
+use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType};
 use oauth2::{
     AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpClientError,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, TokenResponse,
@@ -199,7 +199,7 @@ const REASON_CSRF_STATE_MISMATCH: &str = "csrf_state_mismatch";
 const CALLBACK_REJECTED: &str = "OAuth callback rejected";
 
 /// RFC 6749 §3.2's name for where the code is traded for a token.
-const TOKEN_ENDPOINT: &str = "token endpoint";
+pub(crate) const TOKEN_ENDPOINT: &str = "token endpoint";
 /// OpenID Connect Core §5.3's name for where the caller's profile is read.
 const USERINFO_ENDPOINT: &str = "userinfo endpoint";
 /// Any other endpoint a provider reads through [`OAuthClient::fetch`] — GitHub's
@@ -209,16 +209,16 @@ const PROVIDER_ENDPOINT: &str = "endpoint";
 /// A provider endpoint as a failed call's sentence names it, through
 /// [`endpoint_shown`](nest_rs_config::endpoint_shown): a query or userinfo part
 /// may carry an API key, and the sentence is logged.
-struct Endpoint<'a> {
-    role: &'static str,
-    url: &'a str,
+pub(crate) struct Endpoint<'a> {
+    pub(crate) role: &'static str,
+    pub(crate) url: &'a str,
     /// The variable naming `url`, which a refused handshake's remedy names;
     /// `None` for a URL a provider's code built, or a client no variable sets.
-    setting: Option<Setting<'a>>,
+    pub(crate) setting: Option<Setting<'a>>,
 }
 
 /// A variable among those an [`OAuthClient`]'s config was read under.
-struct Setting<'a> {
+pub(crate) struct Setting<'a> {
     variables: &'a ConfigService,
     key: &'static str,
 }
@@ -319,6 +319,13 @@ fn exchange_failed(
         // `Parse` holds the whole answer, tokens included, which its `Debug`
         // prints: only the decode failure's report is kept.
         RequestTokenError::Parse(error, _) => undecodable(endpoint, error.inner()),
+        // Its description is the server's own words, which may repeat a credential.
+        RequestTokenError::ServerResponse(refused) => match refused.error() {
+            BasicErrorResponseType::Extension(_) => AuthError::failed(format!(
+                "{endpoint} refused the request with an unregistered error code"
+            )),
+            code => AuthError::failed(format!("{endpoint} refused the request: {code}")),
+        },
         other => AuthError::failed_because(endpoint.to_string(), other),
     }
 }
@@ -391,9 +398,34 @@ async fn sent(
 
 /// The client's HTTP backend, keeping the last answer's [`Answered`] — what the
 /// exchange hands `oauth2` in place of the backend itself.
-struct Observed<'a> {
+pub(crate) struct Observed<'a> {
     http: &'a reqwest::Client,
     answered: std::sync::Mutex<Option<Answered>>,
+}
+
+impl<'a> Observed<'a> {
+    pub(crate) const fn over(http: &'a reqwest::Client) -> Self {
+        Self {
+            http,
+            answered: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Why the exchange with `endpoint` failed, the answer it kept read first:
+    /// `oauth2` drops its status, without which a provider's `503` would read as the
+    /// caller's failure.
+    pub(crate) fn failure(
+        &self,
+        endpoint: &Endpoint<'_>,
+        error: RequestTokenError<HttpClientError<reqwest::Error>, BasicErrorResponse>,
+    ) -> AuthError {
+        let answered = self
+            .answered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        exchange_failed(endpoint, answered, error)
+    }
 }
 
 impl<'c> oauth2::AsyncHttpClient<'c> for Observed<'_> {
@@ -503,7 +535,7 @@ fn backend() -> reqwest::ClientBuilder {
 /// names others — and presenting its certificate when it holds one. A refusal
 /// names the `variables` the config was read under, or the fields alone for a
 /// config its caller composed.
-fn verified(
+pub(crate) fn verified(
     tls: &ClientTls,
     variables: Option<&ConfigService>,
 ) -> Result<reqwest::Client, AuthError> {
@@ -802,12 +834,7 @@ impl OAuthClient {
             url: &self.config.token_url,
             setting: self.setting(OAuthClientConfig::TOKEN_URL.key()),
         };
-        // `oauth2` drops the answer's status, without which a provider's `503`
-        // would read as the caller's failure.
-        let observed = Observed {
-            http: &self.http,
-            answered: std::sync::Mutex::new(None),
-        };
+        let observed = Observed::over(&self.http);
         let exchanged = Self::basic_client(&self.config)?
             .exchange_code(AuthorizationCode::new(
                 response.code.expose_secret().clone(),
@@ -817,14 +844,7 @@ impl OAuthClient {
             ))
             .request_async(&observed)
             .await;
-        let token = exchanged.map_err(|error| {
-            let answered = observed
-                .answered
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            exchange_failed(&endpoint, answered, error)
-        })?;
+        let token = exchanged.map_err(|error| observed.failure(&endpoint, error))?;
         Ok(TokenSet {
             access_token: Secret::new(token.access_token().secret().clone()),
             id_token: None,

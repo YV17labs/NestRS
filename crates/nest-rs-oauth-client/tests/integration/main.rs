@@ -12,6 +12,7 @@ mod client;
 mod config;
 mod module;
 mod redirect;
+mod token_endpoint;
 
 use nest_rs_authn::{JwtOptions, JwtService};
 

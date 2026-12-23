@@ -24,9 +24,18 @@ mod client;
 mod config;
 mod module;
 mod redirect;
+mod token_endpoint;
 
 pub use authorization_parameters::AuthorizationParameters;
 pub use client::{AuthorizationResponse, OAuthClient, TokenSet};
 pub use config::{OAuthClientConfig, refuse_plaintext_redirect};
 pub use module::{OAuthClientModule, OAuthClientSetup};
 pub use redirect::AuthorizationRedirect;
+
+#[doc(hidden)]
+pub mod __private {
+    //! Called by this framework's sibling crates. Not API: may change in any
+    //! release.
+
+    pub use crate::token_endpoint::{IssuedToken, TokenEndpoint, TokenRequest};
+}

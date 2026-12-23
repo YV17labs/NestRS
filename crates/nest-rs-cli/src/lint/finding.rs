@@ -48,12 +48,13 @@ pub enum Breach {
         line: usize,
         /// How many levels it climbs, those opening the group it stands in included.
         levels: usize,
-        /// The path whole: what opens the group it stands in before it, a group it ends
-        /// on shown as `{…}`.
+        /// The path whole, its `self::` included: what opens the group it stands in before
+        /// it, a group it ends on shown as `{…}`.
         written: String,
         /// The same path from the crate's root.
         rooted: String,
-        /// Whether it stands in a `super::{…}` group, where no `crate::` path does.
+        /// Whether it stands in a `self::{…}` or `super::{…}` group, where no `crate::` path
+        /// does.
         grouped: bool,
     },
 }

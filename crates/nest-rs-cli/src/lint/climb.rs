@@ -19,7 +19,7 @@ use crate::naming::path_segment;
 pub(super) fn climbs(file: &syn::File, module: Vec<String>) -> Vec<Breach> {
     let mut reader = Reader {
         module,
-        climbed: 0,
+        opening: Vec::new(),
         found: Vec::new(),
     };
     reader.read(file.to_token_stream(), false);
@@ -29,9 +29,9 @@ pub(super) fn climbs(file: &syn::File, module: Vec<String>) -> Vec<Breach> {
 struct Reader {
     /// The module the tokens stand in, from the crate's root.
     module: Vec<String>,
-    /// How many levels the `super::{` holding the tokens climbs before its brace; none
+    /// The `self` and `super` opening the `{…}` group the tokens stand in, in order; none
     /// outside one.
-    climbed: usize,
+    opening: Vec<&'static str>,
     found: Vec<Breach>,
 }
 
@@ -44,7 +44,9 @@ impl Reader {
             left = match tree {
                 TokenTree::Punct(hash) if hash.as_char() == '#' => self.attribute(after),
                 TokenTree::Ident(word) if word == "mod" => self.inline_module(after),
-                TokenTree::Ident(word) if word == "super" => self.path(word, after),
+                TokenTree::Ident(word) if word == "self" || word == "super" => {
+                    self.path(word, after)
+                }
                 TokenTree::Group(group) => {
                     self.read(group.stream(), in_attribute);
                     after
@@ -105,10 +107,11 @@ impl Reader {
     }
 
     /// Reads the path `first` opens, and hands back what follows it. One opening an
-    /// element of a `super::{…}` group climbs on from what opens the group.
+    /// element of a `self::{…}` or `super::{…}` group climbs on from what opens the group.
     fn path<'a>(&mut self, first: &Ident, after: &'a [TokenTree]) -> &'a [TokenTree] {
-        let (mut levels, mut named, mut left) = (self.climbed + 1, String::new(), after);
-        let mut opened = None;
+        let mut opening = self.opening.clone();
+        opening.push(if first == "super" { "super" } else { "self" });
+        let (mut named, mut left, mut opened) = (String::new(), after, None);
         while let [
             TokenTree::Punct(one),
             TokenTree::Punct(two),
@@ -119,7 +122,9 @@ impl Reader {
             && two.as_char() == ':'
         {
             match next {
-                TokenTree::Ident(word) if word == "super" && named.is_empty() => levels += 1,
+                TokenTree::Ident(word) if word == "super" && named.is_empty() => {
+                    opening.push("super");
+                }
                 TokenTree::Ident(word) => {
                     named.push_str("::");
                     named.push_str(&word.to_string());
@@ -138,9 +143,10 @@ impl Reader {
             }
             left = rest;
         }
-        if levels > 1
-            && let Some(depth) = self.module.len().checked_sub(levels)
-        {
+        let levels = opening.iter().filter(|word| **word == "super").count();
+        // `super::super::{self, X}`: a `self` in a group names what opens it, counted there.
+        let climbs = levels > 1 && opening.last() == Some(&"super");
+        if climbs && let Some(depth) = self.module.len().checked_sub(levels) {
             let above: String = self.module[..depth]
                 .iter()
                 .map(|name| format!("::{}", path_segment(name)))
@@ -148,15 +154,15 @@ impl Reader {
             self.found.push(Breach::Climb {
                 line: first.span().start().line,
                 levels,
-                written: format!("{}{named}", vec!["super"; levels].join("::")),
+                written: format!("{}{named}", opening.join("::")),
                 rooted: format!("crate{above}{named}"),
-                grouped: self.climbed > 0,
+                grouped: !self.opening.is_empty(),
             });
         }
         if let Some(group) = opened {
-            let above = std::mem::replace(&mut self.climbed, levels);
+            let outer = std::mem::replace(&mut self.opening, opening);
             self.read(group.stream(), false);
-            self.climbed = above;
+            self.opening = outer;
         }
         left
     }
@@ -250,6 +256,18 @@ mod tests {
                 "crate::posts::service::PostsService",
             ),
             (
+                "use self::super::super::service::PostsService;",
+                1,
+                "self::super::super::service::PostsService",
+                "crate::posts::service::PostsService",
+            ),
+            (
+                "pub(in self::super::super) fn f() {}",
+                1,
+                "self::super::super",
+                "crate::posts",
+            ),
+            (
                 "use super::super::{PostsService, service};",
                 1,
                 "super::super::{…}",
@@ -336,6 +354,9 @@ mod tests {
     fn a_path_climbing_one_level_a_comment_and_a_test_are_not() {
         for source in [
             "use super::author::Entity;",
+            "use self::super::author::Entity;",
+            "use self::{super::author::Entity, inner::X};",
+            "impl A {\n    fn f(&self) {\n        self.load();\n        self::inner::load();\n    }\n}",
             "pub(super) fn f() {}",
             "// super::super::Model\nstruct A;",
             "/// super::super::Model\nstruct A;",
@@ -357,6 +378,7 @@ mod tests {
     #[test]
     fn a_path_in_a_group_counts_from_what_opens_it() {
         let service = "super::super::service::PostsService";
+        let self_service = "self::super::super::service::PostsService";
         let rooted_service = "crate::posts::service::PostsService";
         let orgs = "super::super::super::orgs::Entity";
         for (source, expected) in [
@@ -395,6 +417,18 @@ mod tests {
                 &[(1, service, rooted_service)],
             ),
             (
+                "use self::{super::super::service::PostsService, inner::X};",
+                &[(1, self_service, rooted_service)],
+            ),
+            (
+                "use self::super::{super::service::PostsService, author};",
+                &[(1, self_service, rooted_service)],
+            ),
+            (
+                "use super::super::{self, service};",
+                &[(1, "super::super::{…}", "crate::posts::{…}")],
+            ),
+            (
                 "use super::{author, comment};\nuse super::super::Model;",
                 &[(2, "super::super::Model", "crate::posts::Model")],
             ),
@@ -413,21 +447,41 @@ mod tests {
 
     #[test]
     fn a_path_in_a_group_is_told_to_leave_it() {
-        let printed: Vec<String> = breaches("use super::{super::service::PostsService, author};")
-            .into_iter()
-            .map(|breach| {
-                let path = "post.rs".into();
-                Finding { path, breach }.to_string()
-            })
-            .collect();
-        assert_eq!(
-            printed,
-            [
-                "post.rs:1\n    `super::super::service::PostsService` climbs 2 levels\n    \
-              write `crate::posts::service::PostsService` in a `use` of its own — a path climbs \
-              one level at most"
-            ]
-        );
+        let apart = " in a `use` of its own";
+        for (source, written, apart) in [
+            (
+                "use super::{super::service::PostsService, author};",
+                "super::super::service::PostsService",
+                apart,
+            ),
+            (
+                "use self::{super::super::service::PostsService, inner::X};",
+                "self::super::super::service::PostsService",
+                apart,
+            ),
+            (
+                "use self::super::super::service::PostsService;",
+                "self::super::super::service::PostsService",
+                "",
+            ),
+        ] {
+            let printed: Vec<String> = breaches(source)
+                .into_iter()
+                .map(|breach| {
+                    let path = "post.rs".into();
+                    Finding { path, breach }.to_string()
+                })
+                .collect();
+            assert_eq!(
+                printed,
+                [format!(
+                    "post.rs:1\n    `{written}` climbs 2 levels\n    \
+                     write `crate::posts::service::PostsService`{apart} — a path climbs one \
+                     level at most"
+                )],
+                "{source}"
+            );
+        }
     }
 
     /// A gate covers what it stands over and nothing after it, whatever that is.

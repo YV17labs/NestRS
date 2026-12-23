@@ -692,22 +692,24 @@ fn generate_entity_refuses_a_capability_or_its_two_lines_edited() {
     }
 }
 
-/// What stands above one of the capability's two lines edits it as a word inside does:
-/// retiring the line alone would leave it on the item below.
+/// What stands right above one of the capability's two lines edits it as a word inside does:
+/// retiring the line alone would leave it on the item below. A comment a blank line parts from
+/// them is the file's, and stays.
 #[test]
-fn generate_entity_refuses_a_capability_s_line_under_an_attribute_or_a_doc_comment() {
+fn generate_entity_refuses_a_capability_s_line_under_an_attribute_or_a_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let index = dir.path().join("crates/features/src/posts/mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
     for line in ["mod capability;\n", "pub use capability::Post;\n"] {
+        assert_eq!(written.matches(line).count(), 1, "`{line}`: {written}");
         for above in [
             "#[cfg(feature = \"mcp\")]\n",
             "/// What the tool is gated on.\n",
+            "// What the tool is gated on.\n",
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            write_fake_workspace(dir.path());
-            run_ok(dir.path(), &["g", "feature", "posts"]);
-            run_ok(dir.path(), &["g", "mcp", "posts"]);
-            let index = dir.path().join("crates/features/src/posts/mod.rs");
-            let written = fs::read_to_string(&index).unwrap();
-            assert_eq!(written.matches(line).count(), 1, "`{line}`: {written}");
             fs::write(&index, written.replace(line, &format!("{above}{line}"))).unwrap();
             let before = files_under(dir.path());
 
@@ -721,6 +723,14 @@ fn generate_entity_refuses_a_capability_s_line_under_an_attribute_or_a_doc_comme
             assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
         }
     }
+
+    fs::write(&index, format!("// The posts port.\n\n{written}")).unwrap();
+    run_ok(dir.path(), &["g", "entity", "posts"]);
+    let retired = fs::read_to_string(&index).unwrap();
+    assert!(
+        retired.starts_with("// The posts port.\n\n") && !retired.contains("capability"),
+        "{retired}"
+    );
 }
 
 /// The capability a build reads from another file is the developer's, whatever the file

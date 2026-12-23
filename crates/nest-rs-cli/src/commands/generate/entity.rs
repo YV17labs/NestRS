@@ -314,13 +314,23 @@ impl Retirement {
     }
 }
 
-/// The line each item of `source` starts on, an attribute or a doc comment being the start
-/// of the item below it: left there, it would pass to the next.
+/// The line each item of `source` starts on, where nothing is said of it right above: only
+/// another item, a blank line or the file's own attributes stand there. An attribute or a doc
+/// comment starts its item and a comment belongs to none: left there, each would pass to the
+/// next.
 fn first_lines(source: &str) -> syn::Result<Vec<&str>> {
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let file = syn::parse_file(source)?;
-    let starts = file.items.iter().map(|item| item.span().start().line);
-    Ok(starts.filter_map(|at| lines.get(at - 1).copied()).collect())
+    let own = file.attrs.iter().map(|held| held.span().end().line);
+    let ends: Vec<usize> = own
+        .chain(file.items.iter().map(|item| item.span().end().line))
+        .collect();
+    // An item's index in `lines` is the number of the line above it.
+    let starts = file.items.iter().map(|item| item.span().start().line - 1);
+    Ok(starts
+        .filter(|at| *at == 0 || lines[at - 1].is_empty() || ends.contains(at))
+        .filter_map(|at| lines.get(at).copied())
+        .collect())
 }
 
 /// Whether `file` holds `written`, a template's rendering, as the generator
@@ -517,5 +527,34 @@ mod tests {
             Target::parse("posts/"),
             Err(CliError::InvalidFeatureName(_))
         ));
+    }
+
+    #[test]
+    fn a_line_is_its_item_s_alone_unless_something_is_said_of_it() {
+        let alone = |source: &str| {
+            let held = first_lines(source).expect("parses");
+            held.contains(&"mod capability;")
+        };
+        for source in [
+            "mod capability;\n",
+            "\nmod capability;\n",
+            "//! Posts.\nmod capability;\n",
+            "#![allow(dead_code)]\nmod capability;\n",
+            "mod audio; // The sound.\nmod capability;\n",
+            "pub use audio::{\n    Track,\n};\nmod capability;\n",
+            "// The port.\n\nmod capability;\n",
+        ] {
+            assert!(alone(source), "{source}");
+        }
+        for source in [
+            "// The tool's.\nmod capability;\n",
+            "/* The tool's. */\nmod capability;\n",
+            "mod audio;\n/*\n * The tool's.\n */\nmod capability;\n",
+            "/// The tool's.\nmod capability;\n",
+            "#[cfg(unix)]\nmod capability;\n",
+            "mod capability; // The tool's.\n",
+        ] {
+            assert!(!alone(source), "{source}");
+        }
     }
 }

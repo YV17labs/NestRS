@@ -4,7 +4,7 @@
 //! Read off the tokens, since a path stands where syn parses nothing: in a macro's
 //! and an attribute's arguments, and in the strings SeaORM takes one in.
 
-use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::parse::{Nothing, Parse, ParseStream, Parser};
@@ -65,35 +65,20 @@ impl Reader {
     }
 
     /// Reads the attribute a `#` opens, and hands back what follows it: past what it
-    /// stands over where it gates that on a test.
+    /// stands over where that is gated on a test, by this attribute or by one below it.
     fn attribute<'a>(&mut self, after: &'a [TokenTree]) -> &'a [TokenTree] {
-        let (inner, group, rest) = match after {
-            [TokenTree::Group(group), rest @ ..] => (false, group, rest),
-            [TokenTree::Punct(bang), TokenTree::Group(group), rest @ ..]
-                if bang.as_char() == '!' =>
-            {
-                (true, group, rest)
-            }
-            _ => return after,
-        };
-        if group.delimiter() != Delimiter::Bracket {
+        let Some((inner, group, rest)) = attribute(after) else {
             return after;
+        };
+        if let Some(gated) = past_attributes_gating(after) {
+            return if inner { &[] } else { past_gated(gated) };
         }
-        match syn::parse2::<Meta>(group.stream()) {
-            Ok(meta) if gates_on_test(&meta) => {
-                if inner {
-                    &[]
-                } else {
-                    past_gated(rest)
-                }
-            }
-            // A doc comment.
-            Ok(Meta::NameValue(pair)) if pair.path.is_ident("doc") => rest,
-            _ => {
-                self.read(group.stream(), true);
-                rest
-            }
+        let meta = syn::parse2::<Meta>(group.stream());
+        // A doc comment's text is no path.
+        if !matches!(meta, Ok(Meta::NameValue(pair)) if pair.path.is_ident("doc")) {
+            self.read(group.stream(), true);
         }
+        rest
     }
 
     fn inline_module<'a>(&mut self, after: &'a [TokenTree]) -> &'a [TokenTree] {
@@ -194,6 +179,37 @@ pub(super) fn in_full(path: &[String], module: &[String]) -> String {
         .chain(named.iter().map(|name| path_segment(name)))
         .collect::<Vec<_>>()
         .join("::")
+}
+
+/// The attribute a `#` opens before `after`: whether it is an inner one, its brackets and
+/// what follows them.
+fn attribute(after: &[TokenTree]) -> Option<(bool, &Group, &[TokenTree])> {
+    let (inner, group, rest) = match after {
+        [TokenTree::Group(group), rest @ ..] => (false, group, rest),
+        [TokenTree::Punct(bang), TokenTree::Group(group), rest @ ..] if bang.as_char() == '!' => {
+            (true, group, rest)
+        }
+        _ => return None,
+    };
+    (group.delimiter() == Delimiter::Bracket).then_some((inner, group, rest))
+}
+
+/// What follows the attributes standing over one thing, the first opened before `after`,
+/// where any of them gates it on a test.
+fn past_attributes_gating(mut after: &[TokenTree]) -> Option<&[TokenTree]> {
+    let (style, ..) = attribute(after)?;
+    let (mut gated, mut left) = (false, after);
+    while let Some((inner, group, rest)) = attribute(left)
+        && inner == style
+    {
+        gated |= syn::parse2(group.stream()).is_ok_and(|meta| gates_on_test(&meta));
+        after = rest;
+        left = match rest {
+            [TokenTree::Punct(hash), next @ ..] if hash.as_char() == '#' => next,
+            _ => &[],
+        };
+    }
+    gated.then_some(after)
 }
 
 /// Each reading of what a gate stands over, handing back how many tokens it leaves.
@@ -394,6 +410,9 @@ mod tests {
             "#[cfg(test)]\nmod inner {\n    use super::super::Model;\n}",
             "impl A {\n    #[cfg(test)]\n    fn f() -> super::super::Model {\n        super::super::load()\n    }\n}",
             "#![cfg(test)]\nuse super::super::Model;",
+            "#![expose(service = super::super::Kept)]\n#![cfg(test)]\nstruct A;",
+            "#[expose(service = super::super::Kept)]\n#[cfg(test)]\nstruct Probe;",
+            "#[a(super::super::b)]\n#[cfg(test)]\n#[c(super::super::d)]\nstruct Probe;",
             "use super::super::super::super::Above;",
             "use super::{self, author::Entity};",
             "use super::{super::super::super::Above};",
@@ -547,6 +566,11 @@ mod tests {
                 "struct S(",
                 "pub Map<u8, super::super::B>,",
                 "super::super::Kept);",
+            ),
+            (
+                "struct S { #[serde(with = \"super::super::codec\")]",
+                "probe: u8,",
+                "b: super::super::Kept }",
             ),
             ("enum E {", "A,", "B(super::super::Kept) }"),
             (

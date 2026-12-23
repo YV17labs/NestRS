@@ -1368,6 +1368,25 @@ mod tests {
                 "PostsQueue",
                 Some("mod.rs"),
             ),
+            // What a glob out of the port brings is rustc's to tell.
+            (
+                &[("mod.rs", "pub use crate::orders::*;\n")][..],
+                &[][..],
+                "Post",
+                None,
+            ),
+            (
+                &[
+                    (
+                        "mod.rs",
+                        "mod facts;\npub use crate::orders::*;\npub use facts::*;\n",
+                    ),
+                    ("facts.rs", "pub struct Fact;\n"),
+                ][..],
+                &[][..],
+                "Fact",
+                Some("facts.rs"),
+            ),
             (
                 &[
                     ("mod.rs", "mod entity;\npub use entity::CreatePost;\n"),

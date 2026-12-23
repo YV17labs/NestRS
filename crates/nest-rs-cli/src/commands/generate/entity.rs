@@ -141,22 +141,23 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
     }
-    let retirement =
-        if placement == Placement::Lone && port.holds_capability(&target.entity.entity()) {
-            let retirement = Retirement::read(&root, &ws.root, &port, &target.feature)?;
-            port.retire_capability(&retirement.name);
-            Some(retirement)
-        } else {
-            None
-        };
+    // An `entity` the port holds in a form this run cannot write is the scaffold's to
+    // refuse, before anything else the port holds is asked for.
+    let writes_lone = placement == Placement::Lone && port.child("entity").is_none();
+    let retirement = if writes_lone && port.holds_capability(&target.entity.entity()) {
+        let retirement = Retirement::read(&root, &ws.root, &port, &target.feature)?;
+        port.retire_capability(&retirement.name);
+        Some(retirement)
+    } else {
+        None
+    };
     let stem = target.stem();
 
     let r = Renderer::new(&target.entity)
         .with("stem", stem.clone())
         .with("columns", column::fields(&[Column::placeholder()]));
-    // A type the port already names would win over the glob below, in silence. An `entity`
-    // the port holds in a form this run cannot write is the scaffold's to refuse.
-    if placement == Placement::Lone && port.child("entity").is_none() {
+    // A type the port already names would win over the glob below, in silence.
+    if writes_lone {
         for name in entity::TYPES_EXPOSE.iter().chain(&entity::TYPES_SEAORM) {
             let name = r.render(name);
             if let Some(file) = port.holder(&[], &name) {

@@ -876,11 +876,11 @@ fn generate_entity_refuses_a_type_its_retired_capability_hid() {
 }
 
 /// An `entity` module the run cannot write is refused by its form, never for the `Model`
-/// it holds, which no rename frees.
+/// it holds, which no rename frees, nor for a handler written since, which names it.
 #[test]
 fn generate_entity_refuses_an_entity_module_it_cannot_write_by_its_form() {
     let model = "pub struct Model;\n";
-    for (files, lines, said) in [
+    for ((files, lines, said), over_a_capability) in [
         (
             &[][..],
             "mod entity {\n    pub struct Model;\n}\npub use entity::*;\n",
@@ -896,10 +896,16 @@ fn generate_entity_refuses_an_entity_module_it_cannot_write_by_its_form() {
             "mod entity;\npub use entity::*;\n",
             "module `entity` already exists at",
         ),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    {
         let dir = tempfile::tempdir().unwrap();
         write_fake_workspace(dir.path());
         run_ok(dir.path(), &["g", "feature", "posts"]);
+        if over_a_capability {
+            run_ok(dir.path(), &["g", "mcp", "posts"]);
+        }
         let feature = dir.path().join("crates/features/src/posts");
         for (file, source) in files {
             let file = feature.join(file);
@@ -907,6 +913,7 @@ fn generate_entity_refuses_an_entity_module_it_cannot_write_by_its_form() {
             fs::write(file, source).unwrap();
         }
         declare(&feature, lines);
+        run_ok(dir.path(), &["g", "graphql", "posts"]);
         let before = files_under(dir.path());
 
         let refused = run_err(dir.path(), &["g", "entity", "posts"]);

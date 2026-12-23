@@ -23,8 +23,9 @@ use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 /// route.
 ///
 /// The ability is attached for the rest of the request: on every edge, the reads
-/// it scopes run where the unit's posture names a subject, and nowhere else, and
-/// each wire row the unit answers is judged under it where it is built.
+/// it scopes run where the unit's posture names an entity or a capability, and
+/// nowhere else, and each wire row the unit answers is judged under it where it
+/// is built.
 ///
 /// An app aliases it once at its authz module's root, as it does `AuthnGuard`:
 /// `pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;`.

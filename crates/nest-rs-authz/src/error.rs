@@ -20,13 +20,13 @@ use crate::contained::Uncontained;
 /// [`PredicateBuilder::related`]: crate::predicate::PredicateBuilder::related
 /// [`AbilityBuilder::build`]: crate::AbilityBuilder::build
 #[derive(Debug, thiserror::Error)]
-#[error("malformed authorization rule: the {kind} for `{action:?}` on `{subject}` {defect}")]
+#[error("malformed authorization rule: the {kind} for `{action:?}` on `{entity}` {defect}")]
 #[non_exhaustive]
 pub struct MalformedRuleError {
     /// The action the faulty rule was declared for.
     pub action: Action,
-    /// Type name of the subject entity the faulty rule scopes.
-    pub subject: &'static str,
+    /// Type name of the entity the faulty rule narrows.
+    pub entity: &'static str,
     /// `"grant"` (a `can`) or `"denial"` (a `cannot`) — a denial is the
     /// fail-open case, a grant merely the silent one.
     pub kind: &'static str,

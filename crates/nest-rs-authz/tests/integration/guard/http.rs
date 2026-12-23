@@ -146,7 +146,7 @@ async fn a_malformed_rule_is_reported_at_error_before_the_request_is_denied() {
     // ever readable here.
     assert!(
         event.field("error").is_some_and(|e| e.contains("child")),
-        "the event names the offending rule's subject, got {:?}",
+        "the event names the offending rule's entity, got {:?}",
         event.fields,
     );
 }

@@ -1,5 +1,5 @@
 //! Turn an authenticated actor into an [`Ability`](crate::Ability) — the
-//! per-actor capability set that the authorization layers consume.
+//! actor's set of rules, which the authorization layers consume.
 
 use nest_rs_core::AmbientValue;
 

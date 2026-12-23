@@ -133,9 +133,9 @@ fn a_malformed_cannot_fails_ability_construction() {
 
     assert_eq!(err.kind, "denial");
     assert!(
-        err.subject.contains("child"),
-        "the error names the subject entity: {}",
-        err.subject
+        err.entity.contains("child"),
+        "the error names the entity: {}",
+        err.entity
     );
     let msg = err.to_string();
     assert!(
@@ -148,8 +148,9 @@ fn a_malformed_cannot_fails_ability_construction() {
 fn a_malformed_grant_also_fails_construction() {
     let logs = nest_rs_testing::LogCapture::install();
     let mut b = AbilityBuilder::new();
-    // `widget` differs from both the subject (`child`) and the relation's target
-    // (`parent`), so the `related` field cannot pass by naming either.
+    // `widget` differs from both the entity the rule is on (`child`) and the
+    // relation's target (`parent`), so the `related` field cannot pass by naming
+    // either.
     b.can(Action::Read, child::Entity).when(|p| {
         p.related::<widget::Entity, _>(child::Relation::Parent, |w| w.eq(widget::Column::Id, 1))
     });
@@ -318,7 +319,7 @@ fn a_rule_comparing_an_enum_whose_type_name_leaves_its_quotes_fails_construction
 }
 
 #[test]
-fn no_grant_for_a_subject_produces_a_one_equals_zero_filter() {
+fn no_grant_for_an_entity_produces_a_one_equals_zero_filter() {
     let ability = AbilityBuilder::new().build().expect("valid test ability");
     let sql = widget::Entity::find()
         .filter(ability.condition_for::<widget::Entity>(Action::Read))

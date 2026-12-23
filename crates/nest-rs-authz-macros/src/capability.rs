@@ -43,7 +43,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote! {
         #item
 
-        impl ::nest_rs_authz::Subject for #ident {
+        impl ::nest_rs_authz::Grantable for #ident {
             const __ROWS: bool = false;
 
             fn __line_name() -> &'static str {
@@ -69,7 +69,7 @@ mod tests {
         .to_string();
         assert!(expanded.contains("pub struct Exporting ;"), "{expanded}");
         assert!(
-            expanded.contains("impl :: nest_rs_authz :: Subject for Exporting"),
+            expanded.contains("impl :: nest_rs_authz :: Grantable for Exporting"),
             "{expanded}"
         );
         assert!(

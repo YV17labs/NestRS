@@ -240,12 +240,12 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         };
         // The gate runs with the guards, outside the route's own layers.
         let gate = authorize.as_ref().map(class_gate);
-        // Decided by the subject's type, after name resolution.
+        // Decided by the type it names, after name resolution.
         let names_an_entity = match &authorize {
-            Some(spec) => subject_rows(spec),
+            Some(spec) => has_rows(spec),
             None => quote! { false },
         };
-        // On a stream, only a subject no table holds.
+        // On a stream, only a capability.
         let stream_posture = match &authorize {
             Some(spec) if is_sse => quote_spanned! {spec.entity.span()=>
                 const _: () = ::core::assert!(!#names_an_entity, #SSE_NAMES_AN_ENTITY);
@@ -1242,10 +1242,10 @@ fn class_gate(spec: &AuthorizeSpec) -> TokenStream2 {
     }
 }
 
-/// Whether the subject a posture names is an entity, a subject a table holds.
-fn subject_rows(spec: &AuthorizeSpec) -> TokenStream2 {
+/// Whether a posture names an entity, whose rows a table holds.
+fn has_rows(spec: &AuthorizeSpec) -> TokenStream2 {
     let entity = &spec.entity;
-    quote_spanned! {entity.span()=> <#entity as ::nest_rs_authz::Subject>::__ROWS }
+    quote_spanned! {entity.span()=> <#entity as ::nest_rs_authz::Grantable>::__ROWS }
 }
 
 fn param_types(inputs: &[FnArg]) -> Vec<Type> {

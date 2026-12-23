@@ -1,4 +1,4 @@
-//! Covers `src/subject.rs` — a capability, declared with
+//! Covers `src/grantable.rs` — a capability, declared with
 //! `#[capability]`: `#[authorize(Manage, Exporting)]` runs the class gate on every
 //! edge, with its refusals and RFC 6750 §3.1's scope challenge, a reply no entity
 //! could reconcile goes out as written, and the unit reads under the caller's

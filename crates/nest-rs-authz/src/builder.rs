@@ -18,7 +18,7 @@ use crate::action::Action;
 use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
 use crate::predicate::{Predicate, PredicateBuilder};
-use crate::{RowSubject, Subject};
+use crate::{Grantable, Narrowable};
 
 /// Accumulates rules into an [`Ability`]. Handed to
 /// [`AbilityFactory::define`](crate::AbilityFactory::define); each
@@ -71,10 +71,10 @@ impl AbilityBuilder {
             .collect()
     }
 
-    /// Begin a grant on `subject`: an entity, narrowed with
-    /// [`when`](RuleSpec::when) / [`fields`](RuleSpec::fields), or a capability
-    /// `#[capability]` declares, which no table holds and the grant covers whole.
-    pub fn can<S: Subject>(&mut self, action: Action, _subject: S) -> RuleSpec<'_, S> {
+    /// Begin a grant: on an entity, narrowed with [`when`](RuleSpec::when) /
+    /// [`fields`](RuleSpec::fields), or on a capability `#[capability]` declares,
+    /// which the grant covers whole.
+    pub fn can<G: Grantable>(&mut self, action: Action, _granted: G) -> RuleSpec<'_, G> {
         RuleSpec::new(self, action, false)
     }
 
@@ -83,7 +83,7 @@ impl AbilityBuilder {
     /// refuses the action outright.
     ///
     /// An entity's alone: a denial narrows the rows a grant reaches, and a
-    /// subject no table holds has none — a grant not written is its denial.
+    /// capability has none — a grant not written is its denial.
     ///
     /// A denial holds whatever the token carries and hides rows, never
     /// columns: it takes neither `requires_scope` nor `fields`.
@@ -106,11 +106,7 @@ impl AbilityBuilder {
     /// # let mut ab = AbilityBuilder::new();
     /// ab.cannot(Action::Delete, post::Entity).requires_scope(POSTS_ADMIN);
     /// ```
-    pub fn cannot<E: RowSubject>(
-        &mut self,
-        action: Action,
-        _subject: E,
-    ) -> RuleSpec<'_, E, Cannot> {
+    pub fn cannot<E: Narrowable>(&mut self, action: Action, _entity: E) -> RuleSpec<'_, E, Cannot> {
         RuleSpec::new(self, action, true)
     }
 
@@ -153,10 +149,10 @@ pub enum Can {}
 )]
 pub enum Cannot {}
 
-/// One in-progress rule on subject `S`, a grant ([`Can`]) or a denial
-/// ([`Cannot`]). Commits on drop — binding to a variable defers the commit,
-/// and the builder cannot be reused while a spec is still alive.
-pub struct RuleSpec<'a, S: Subject, K = Can> {
+/// One in-progress rule on `G`, a grant ([`Can`]) or a denial ([`Cannot`]).
+/// Commits on drop — binding to a variable defers the commit, and the builder
+/// cannot be reused while a spec is still alive.
+pub struct RuleSpec<'a, G: Grantable, K = Can> {
     builder: &'a mut AbilityBuilder,
     action: Action,
     inverted: bool,
@@ -168,11 +164,11 @@ pub struct RuleSpec<'a, S: Subject, K = Can> {
     /// private field.
     columns: FieldSet,
     required_scopes: Vec<Scope>,
-    kind: PhantomData<fn() -> (S, K)>,
+    kind: PhantomData<fn() -> (G, K)>,
 }
 
 /// A [`when`](RuleSpec::when) predicate with its entity erased, so a rule on
-/// any [`Subject`] carries one; lowered to SQL only when its rule materializes.
+/// any [`Grantable`] carries one; lowered to SQL only when its rule materializes.
 trait ErasedPredicate: Any + Send + Sync {
     /// Whether it is the `Deny` a rejected relation leaves.
     fn is_deny(&self) -> bool;
@@ -208,7 +204,7 @@ where
     }
 }
 
-impl<'a, S: Subject, K> RuleSpec<'a, S, K> {
+impl<'a, G: Grantable, K> RuleSpec<'a, G, K> {
     fn new(builder: &'a mut AbilityBuilder, action: Action, inverted: bool) -> Self {
         Self {
             builder,
@@ -222,7 +218,7 @@ impl<'a, S: Subject, K> RuleSpec<'a, S, K> {
     }
 }
 
-impl<S: Subject> RuleSpec<'_, S> {
+impl<G: Grantable> RuleSpec<'_, G> {
     /// Gate this grant behind an OAuth scope: it materializes only when the
     /// caller's credential carries `scope`, one the app declares once as a
     /// [`Scope`] constant, which its protected resource advertises too.
@@ -290,20 +286,20 @@ impl<S: Subject> RuleSpec<'_, S> {
 }
 
 // Bounded per method, never per impl: a capability calling one is refused
-// with `RowSubject`'s sentence, where an unmet impl bound reads as no method.
-impl<S: Subject, K> RuleSpec<'_, S, K> {
+// with `Narrowable`'s sentence, where an unmet impl bound reads as no method.
+impl<G: Grantable, K> RuleSpec<'_, G, K> {
     /// `.when(|p| p.eq(users::Column::OrgId, actor.org_id))`: the rule holds
     /// for the rows the predicate matches alone.
-    pub fn when(mut self, build: impl FnOnce(PredicateBuilder<S>) -> Predicate<S>) -> Self
+    pub fn when(mut self, build: impl FnOnce(PredicateBuilder<G>) -> Predicate<G>) -> Self
     where
-        S: RowSubject,
+        G: Narrowable,
     {
         self.rows = Some(Arc::new(build(PredicateBuilder::new())));
         self
     }
 }
 
-impl<S: Subject> RuleSpec<'_, S> {
+impl<G: Grantable> RuleSpec<'_, G> {
     /// Restrict the grant to these columns, named by their `Column`, whatever the
     /// database or the wire calls them. Without this, every column is permitted.
     ///
@@ -318,12 +314,12 @@ impl<S: Subject> RuleSpec<'_, S> {
     /// ([`condition_for_columns`](crate::Ability::condition_for_columns)).
     pub fn fields<C: IdenStatic>(mut self, columns: impl IntoIterator<Item = C>) -> Self
     where
-        S: RowSubject<__Column = C>,
+        G: Narrowable<__Column = C>,
     {
         self.columns = FieldSet::Only(columns.into_iter().map(|c| c.as_str()).collect());
         if matches!(self.action, Action::Read | Action::Manage)
             && let Some((column, field)) =
-                crate::judged::unanswerable(TypeId::of::<S>(), &self.columns)
+                crate::judged::unanswerable(TypeId::of::<G>(), &self.columns)
         {
             self.malformed(Defect::Unanswerable { column, field });
         }
@@ -331,19 +327,19 @@ impl<S: Subject> RuleSpec<'_, S> {
     }
 }
 
-impl<S: Subject, K> RuleSpec<'_, S, K> {
+impl<G: Grantable, K> RuleSpec<'_, G, K> {
     /// Remember this rule as refused for `defect`, so the build fails.
     fn malformed(&mut self, defect: Defect) {
         self.builder.malformed.push(MalformedRuleError {
             action: self.action,
-            subject: std::any::type_name::<S>(),
+            entity: std::any::type_name::<G>(),
             kind: if self.inverted { "denial" } else { "grant" },
             defect,
         });
     }
 }
 
-impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
+impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
     fn drop(&mut self) {
         // A `Deny` predicate only comes from a rejected `related(...)`. Checked
         // before the scope gate, so a developer error surfaces whatever the token.
@@ -356,7 +352,7 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
             tracing::error!(
                 target: crate::TARGET,
                 action = self.action.as_str(),
-                subject = S::__line_name(),
+                subject = G::__line_name(),
                 reason = why.as_str(),
                 "invalid ability rule — its condition's text would not stay where the scope puts it",
             );
@@ -371,14 +367,14 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
                 tracing::debug!(
                     target: crate::TARGET,
                     action = self.action.as_str(),
-                    subject = S::__line_name(),
+                    subject = G::__line_name(),
                     scopes = missing.join(" "),
                     reason = "missing_scope",
                     "rule withheld",
                 );
                 self.builder
                     .ability
-                    .withhold(self.action, TypeId::of::<S>(), missing);
+                    .withhold(self.action, TypeId::of::<G>(), missing);
                 return;
             }
         }
@@ -392,7 +388,7 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
         };
         self.builder.ability.add_rule(
             self.action,
-            TypeId::of::<S>(),
+            TypeId::of::<G>(),
             Rule {
                 inverted: self.inverted,
                 condition,
@@ -432,7 +428,7 @@ mod tests {
         granted.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn subject() -> TypeId {
+    fn widgets() -> TypeId {
         TypeId::of::<widget::Entity>()
     }
 
@@ -447,9 +443,9 @@ mod tests {
     #[test]
     fn a_credential_carrying_the_scope_gets_the_rule() {
         let ability = ability_with(Some(scopes(["widgets:read"])));
-        assert!(ability.can_class(Action::Read, subject()));
+        assert!(ability.can_class(Action::Read, widgets()));
         assert!(
-            ability.missing_scopes(Action::Read, subject()).is_empty(),
+            ability.missing_scopes(Action::Read, widgets()).is_empty(),
             "nothing was withheld, so there is nothing to ask for",
         );
     }
@@ -458,11 +454,11 @@ mod tests {
     fn a_narrow_credential_loses_the_rule_and_learns_what_to_ask_for() {
         let ability = ability_with(Some(scopes(["ledgers:export"])));
         assert!(
-            !ability.can_class(Action::Read, subject()),
+            !ability.can_class(Action::Read, widgets()),
             "a withheld grant must not widen anything",
         );
         assert_eq!(
-            ability.missing_scopes(Action::Read, subject()),
+            ability.missing_scopes(Action::Read, widgets()),
             [Scope::new("widgets:read")],
         );
     }
@@ -471,9 +467,9 @@ mod tests {
     fn a_scope_is_an_opaque_token_never_a_wildcard() {
         // RFC 6749 §3.3: `widgets:*` is a value, never a pattern.
         let ability = ability_with(Some(scopes(["widgets:*"])));
-        assert!(!ability.can_class(Action::Read, subject()));
+        assert!(!ability.can_class(Action::Read, widgets()));
         assert_eq!(
-            ability.missing_scopes(Action::Read, subject()),
+            ability.missing_scopes(Action::Read, widgets()),
             [Scope::new("widgets:read")]
         );
     }
@@ -481,17 +477,17 @@ mod tests {
     #[test]
     fn a_credential_that_is_not_scope_aware_is_never_gated() {
         let ability = ability_with(None);
-        assert!(ability.can_class(Action::Read, subject()));
-        assert!(ability.missing_scopes(Action::Read, subject()).is_empty());
+        assert!(ability.can_class(Action::Read, widgets()));
+        assert!(ability.missing_scopes(Action::Read, widgets()).is_empty());
     }
 
     #[test]
     fn an_empty_grant_is_not_the_same_as_no_grant_information() {
         // `Some([])` is an OAuth credential that was granted nothing.
         let ability = ability_with(Some(scopes([])));
-        assert!(!ability.can_class(Action::Read, subject()));
+        assert!(!ability.can_class(Action::Read, widgets()));
         assert_eq!(
-            ability.missing_scopes(Action::Read, subject()),
+            ability.missing_scopes(Action::Read, widgets()),
             [Scope::new("widgets:read")],
         );
     }
@@ -505,11 +501,11 @@ mod tests {
         let ability = ab.build().expect("a valid rule set");
 
         assert!(
-            !ability.can_class(Action::Manage, subject()),
+            !ability.can_class(Action::Manage, widgets()),
             "requiring two scopes means both, not either",
         );
         assert_eq!(
-            ability.missing_scopes(Action::Manage, subject()),
+            ability.missing_scopes(Action::Manage, widgets()),
             [Scope::new("widgets:write")],
             "the caller is only told about what they actually lack",
         );
@@ -523,7 +519,7 @@ mod tests {
             .requires_scope(Scope::new("widgets:admin"));
         let ability = ab.build().expect("a valid rule set");
 
-        assert!(ability.can_class(Action::Read, subject()));
+        assert!(ability.can_class(Action::Read, widgets()));
     }
 
     #[test]
@@ -533,9 +529,9 @@ mod tests {
             .requires_scope(Scope::new("widgets:write"));
         let ability = ab.build().expect("a valid rule set");
 
-        assert!(!ability.can_class(Action::Read, subject()));
+        assert!(!ability.can_class(Action::Read, widgets()));
         assert_eq!(
-            ability.missing_scopes(Action::Read, subject()),
+            ability.missing_scopes(Action::Read, widgets()),
             [Scope::new("widgets:write")],
         );
     }
@@ -554,14 +550,14 @@ mod tests {
             .requires_scope(Scope::new("widgets:audit"));
         let ability = ab.build().expect("a valid rule set");
 
-        assert!(!ability.can_class(Action::Read, subject()));
+        assert!(!ability.can_class(Action::Read, widgets()));
         assert_eq!(
-            ability.missing_scopes(Action::Read, subject()),
+            ability.missing_scopes(Action::Read, widgets()),
             [Scope::new("widgets:read")],
             "one grant's scopes, never the union of every grant's",
         );
         assert_eq!(
-            ability.missing_scopes(Action::Manage, subject()),
+            ability.missing_scopes(Action::Manage, widgets()),
             [Scope::new("widgets:write")],
         );
     }
@@ -574,11 +570,11 @@ mod tests {
         let ability = ab.build().expect("a valid rule set");
 
         assert!(
-            !ability.can_class(Action::Read, subject()),
+            !ability.can_class(Action::Read, widgets()),
             "a token asking fewer scopes never escapes a denial",
         );
         assert!(
-            ability.missing_scopes(Action::Read, subject()).is_empty(),
+            ability.missing_scopes(Action::Read, widgets()).is_empty(),
             "no scope lifts a denial, so none is advertised",
         );
     }
@@ -589,7 +585,7 @@ mod tests {
         ab.can(Action::Read, widget::Entity);
         let ability = ab.build().expect("a valid rule set");
 
-        assert!(ability.can_class(Action::Read, subject()));
-        assert!(ability.missing_scopes(Action::Read, subject()).is_empty());
+        assert!(ability.can_class(Action::Read, widgets()));
+        assert!(ability.missing_scopes(Action::Read, widgets()).is_empty());
     }
 }

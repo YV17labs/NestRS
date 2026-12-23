@@ -27,11 +27,11 @@ mod context;
 mod error;
 mod factory;
 mod gate;
+mod grantable;
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
 mod guard;
 mod judged;
 mod predicate;
-mod subject;
 
 /// This crate's span target.
 pub const TARGET: &str = "nest_rs::authz";
@@ -43,10 +43,10 @@ pub use context::{current_ability, with_ability};
 pub use error::{ColumnsRefusedError, MalformedRuleError};
 pub use factory::AbilityFactory;
 pub use gate::class_gate;
+pub use grantable::{Grantable, Narrowable};
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
 pub use guard::AuthzGuard;
 pub use predicate::{Predicate, PredicateBuilder};
-pub use subject::{RowSubject, Subject};
 
 /// Declares a unit struct a capability: what no table holds, which a rule
 /// grants whole and `#[authorize(Action, Capability)]` gates on every edge,

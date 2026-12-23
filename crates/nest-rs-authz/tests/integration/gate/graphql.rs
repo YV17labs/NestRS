@@ -13,7 +13,7 @@ use nest_rs_testing::TestApp;
 
 use crate::graphql::query;
 
-/// A throwaway SeaORM entity to act as the authorization `Subject`.
+/// A throwaway SeaORM entity a posture gates.
 mod widget {
     use nest_rs_seaorm::expose;
     use sea_orm::entity::prelude::*;

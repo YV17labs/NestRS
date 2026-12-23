@@ -57,7 +57,7 @@ pub(crate) enum Provenance {
     Pushed,
 }
 
-/// Which columns of a subject a grant permits.
+/// Which columns of an entity a grant permits.
 #[derive(Default)]
 #[non_exhaustive]
 pub enum FieldSet {
@@ -110,7 +110,7 @@ impl FieldSet {
 
 /// One grant or denial. The condition is precomputed at build time (the actor's
 /// values are known then); the typed [`Predicate`] is kept type-erased for the
-/// in-memory check, downcast at the call site where the subject type is known,
+/// in-memory check, downcast at the call site where the entity's type is known,
 /// and absent from a rule no `when` narrowed, which holds for every row.
 pub(crate) struct Rule {
     pub(crate) inverted: bool,
@@ -161,7 +161,7 @@ impl Rule {
 /// factory wrote, or two that [`Ability::intersection`] conjoined.
 #[derive(Clone)]
 pub(crate) enum When {
-    /// A `Predicate` of the rule's keyed subject.
+    /// A `Predicate` of the rule's keyed entity.
     Predicate(Arc<dyn Any + Send + Sync>),
     /// Two narrowings a row meets only by meeting both.
     Both(Arc<When>, Arc<When>),
@@ -169,7 +169,7 @@ pub(crate) enum When {
 
 impl When {
     /// What it is on `model`, as SQL would compute it, or `None` when a
-    /// predicate is not the keyed subject's (see `predicate_of`).
+    /// predicate is not the keyed entity's (see `predicate_of`).
     fn decide<E: EntityTrait>(
         &self,
         model: &E::Model,
@@ -190,7 +190,7 @@ impl When {
     }
 
     /// The columns its conjunction pins by equality, and those it constrains
-    /// any other way; `false` when a predicate is not the keyed subject's.
+    /// any other way; `false` when a predicate is not the keyed entity's.
     fn pins<E: EntityTrait>(
         &self,
         pinned: &mut Vec<(E::Column, Value)>,
@@ -249,20 +249,20 @@ impl Ability {
         self.id
     }
 
-    pub(crate) fn add_rule(&mut self, action: Action, subject: TypeId, rule: Rule) {
-        self.rules.entry((action, subject)).or_default().push(rule);
+    pub(crate) fn add_rule(&mut self, action: Action, class: TypeId, rule: Rule) {
+        self.rules.entry((action, class)).or_default().push(rule);
     }
 
     /// Record that a grant was withheld for lack of `scopes`. The grant itself
     /// is never added — a withheld grant must not widen anything.
-    pub(crate) fn withhold(&mut self, action: Action, subject: TypeId, scopes: Vec<Scope>) {
+    pub(crate) fn withhold(&mut self, action: Action, class: TypeId, scopes: Vec<Scope>) {
         self.withheld
-            .entry((action, subject))
+            .entry((action, class))
             .or_default()
             .push(scopes);
     }
 
-    /// The scopes one grant of `action` on `subject` lacks: every one of them
+    /// The scopes one grant of `action` on `class` lacks: every one of them
     /// is needed, and together with what the credential holds they suffice —
     /// RFC 6750 §3's `scope`, what a client asks for next.
     ///
@@ -281,15 +281,15 @@ impl Ability {
     /// and a granted one can coexist. Empty means the refusal was not about scope
     /// — a denial no `when` narrows among them, which no scope lifts, or an
     /// action no grant would open.
-    pub fn missing_scopes(&self, action: Action, subject: TypeId) -> Vec<Scope> {
-        if self.denied_outright(action, subject) {
+    pub fn missing_scopes(&self, action: Action, class: TypeId) -> Vec<Scope> {
+        if self.denied_outright(action, class) {
             return Vec::new();
         }
         if action == Action::Manage {
-            return self.missing_scopes_of_every_action(subject);
+            return self.missing_scopes_of_every_action(class);
         }
         fewest(
-            keys_for(action, subject)
+            keys_for(action, class)
                 .filter_map(|key| self.withheld.get(&key))
                 .flatten(),
         )
@@ -299,18 +299,18 @@ impl Ability {
 
     /// [`missing_scopes`](Self::missing_scopes) at a site gated on `Manage`, no
     /// denial barring it.
-    fn missing_scopes_of_every_action(&self, subject: TypeId) -> Vec<Scope> {
+    fn missing_scopes_of_every_action(&self, class: TypeId) -> Vec<Scope> {
         let widest = self
             .withheld
-            .get(&(Action::Manage, subject))
+            .get(&(Action::Manage, class))
             .and_then(|grants| fewest(grants.iter()));
         let mut choices: Vec<&[Vec<Scope>]> = Vec::new();
         let mut needs_the_wildcard = false;
         for action in Action::CONCRETE {
-            if self.can_class(action, subject) {
+            if self.can_class(action, class) {
                 continue;
             }
-            match self.withheld.get(&(action, subject)) {
+            match self.withheld.get(&(action, class)) {
                 Some(own) if !own.is_empty() => choices.push(own),
                 _ if widest.is_some() => needs_the_wildcard = true,
                 _ => return Vec::new(),
@@ -342,9 +342,9 @@ impl Ability {
         self.visitor
     }
 
-    /// The rules both abilities allow: a subject granted where both grant it,
-    /// a row where both conditions admit it, a column where both expose it;
-    /// either's denial denies, and either's anonymity makes it anonymous.
+    /// The rules both abilities allow: an entity or a capability granted where
+    /// both grant it, a row where both conditions admit it, a column where both
+    /// expose it; either's denial denies, and either's anonymity makes it anonymous.
     pub(crate) fn intersection(&self, other: &Ability) -> Ability {
         let mut both = Ability {
             visitor: self.visitor || other.visitor,
@@ -356,17 +356,17 @@ impl Ability {
             .chain(other.rules.keys())
             .copied()
             .collect();
-        for key @ (action, subject) in keys {
+        for key @ (action, class) in keys {
             for side in [self, other] {
                 for denial in side.rules.get(&key).into_iter().flatten() {
                     if denial.inverted {
-                        both.add_rule(action, subject, denial.duplicate());
+                        both.add_rule(action, class, denial.duplicate());
                     }
                 }
             }
             // A query reads its action's rules and the wildcard's, so each
             // pair of grants that query would meet lands under one key.
-            let wildcard = (Action::Manage, subject);
+            let wildcard = (Action::Manage, class);
             let pairs: &[_] = if action == Action::Manage {
                 &[(key, key)]
             } else {
@@ -375,7 +375,7 @@ impl Ability {
             for &(mine, theirs) in pairs {
                 for grant in self.grants_under(mine) {
                     for their_grant in other.grants_under(theirs) {
-                        both.add_rule(action, subject, grant.and(their_grant));
+                        both.add_rule(action, class, grant.and(their_grant));
                     }
                 }
             }
@@ -386,19 +386,19 @@ impl Ability {
         // for as many scopes.
         for wildcards in [false, true] {
             for (side, beside) in [(self, other), (other, self)] {
-                for (&(action, subject), scopes) in &side.withheld {
+                for (&(action, class), scopes) in &side.withheld {
                     if (action == Action::Manage) != wildcards {
                         continue;
                     }
-                    let opens: &[Action] = if wildcards && !beside.can_class(action, subject) {
+                    let opens: &[Action] = if wildcards && !beside.can_class(action, class) {
                         &Action::CONCRETE
                     } else {
                         std::slice::from_ref(&action)
                     };
                     for &opened in opens {
-                        if beside.can_class(opened, subject) {
+                        if beside.can_class(opened, class) {
                             for lacking in scopes {
-                                both.withhold(opened, subject, lacking.clone());
+                                both.withhold(opened, class, lacking.clone());
                             }
                         }
                     }
@@ -417,10 +417,10 @@ impl Ability {
             .filter(|rule| !rule.inverted)
     }
 
-    /// Rules a concrete `action` reads on `subject`: those keyed under the action
+    /// Rules a concrete `action` reads on `class`: those keyed under the action
     /// itself plus those under [`Action::Manage`] (the action wildcard).
-    fn rules_for(&self, action: Action, subject: TypeId) -> impl Iterator<Item = &Rule> {
-        keys_for(action, subject)
+    fn rules_for(&self, action: Action, class: TypeId) -> impl Iterator<Item = &Rule> {
+        keys_for(action, class)
             .filter_map(|key| self.rules.get(&key))
             .flatten()
     }
@@ -428,12 +428,12 @@ impl Ability {
     /// The concrete actions a site gated on `action` holds a caller to. All four
     /// for [`Action::Manage`], but where no rule names one of them: each then
     /// reads the wildcard's rules alike, and `Read` says it for the others.
-    fn actions_at_site(&self, action: Action, subject: TypeId) -> &'static [Action] {
+    fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
         match action {
             Action::Manage
                 if !Action::CONCRETE
                     .iter()
-                    .any(|&concrete| self.rules.contains_key(&(concrete, subject))) =>
+                    .any(|&concrete| self.rules.contains_key(&(concrete, class))) =>
             {
                 &[Action::Read]
             }
@@ -442,8 +442,8 @@ impl Ability {
     }
 
     /// Layer ① — the coarse, class-level gate every edge's posture runs: is
-    /// there any grant for this action on this subject, and no denial that
-    /// holds for every row?
+    /// there any grant for this action on this class, an entity's or a
+    /// capability, and no denial that holds for every row?
     ///
     /// A denial no `when` narrows matches every row, so it refuses here, before
     /// anything runs for the caller. A grant's or a denial's `when` is left to
@@ -451,10 +451,10 @@ impl Ability {
     ///
     /// [`Action::Manage`] asks it of every concrete action: a denial of one
     /// refuses it, four separate grants pass it.
-    pub fn can_class(&self, action: Action, subject: TypeId) -> bool {
-        self.actions_at_site(action, subject).iter().all(|&action| {
+    pub fn can_class(&self, action: Action, class: TypeId) -> bool {
+        self.actions_at_site(action, class).iter().all(|&action| {
             let mut granted = false;
-            for rule in self.rules_for(action, subject) {
+            for rule in self.rules_for(action, class) {
                 if rule.inverted && rule.when.is_none() {
                     return false;
                 }
@@ -464,25 +464,25 @@ impl Ability {
         })
     }
 
-    /// Whether a denial no `when` narrows bars `action` on `subject`: it
+    /// Whether a denial no `when` narrows bars `action` on `class`: it
     /// matches every row, so no grant and no scope lifts it.
-    pub(crate) fn denied_outright(&self, action: Action, subject: TypeId) -> bool {
-        self.actions_at_site(action, subject).iter().any(|&action| {
-            self.rules_for(action, subject)
+    pub(crate) fn denied_outright(&self, action: Action, class: TypeId) -> bool {
+        self.actions_at_site(action, class).iter().any(|&action| {
+            self.rules_for(action, class)
                 .any(|rule| rule.inverted && rule.when.is_none())
         })
     }
 
-    /// Whether some grant opens `action` on `subject` and none of them narrows its
+    /// Whether some grant opens `action` on `class` and none of them narrows its
     /// columns: every row a read admits under this ability ships whole, and a write
     /// it admits sets what it likes.
     ///
     /// [`Action::Manage`] asks it of every concrete action: one narrowed, or one no
     /// grant opens, answers `false`.
-    pub fn grants_every_column(&self, action: Action, subject: TypeId) -> bool {
-        self.actions_at_site(action, subject).iter().all(|&action| {
+    pub fn grants_every_column(&self, action: Action, class: TypeId) -> bool {
+        self.actions_at_site(action, class).iter().all(|&action| {
             let mut grants = self
-                .rules_for(action, subject)
+                .rules_for(action, class)
                 .filter(|rule| !rule.inverted)
                 .peekable();
             grants.peek().is_some() && grants.all(|rule| matches!(rule.fields, FieldSet::All))
@@ -495,20 +495,20 @@ impl Ability {
     /// [`Action::Manage`] conjoins every concrete action's, a row having to pass
     /// each; where only `Manage` rules exist, that is this one condition.
     pub fn condition_for<E: EntityTrait>(&self, action: Action) -> Condition {
-        let subject = TypeId::of::<E>();
-        match self.actions_at_site(action, subject) {
-            [action] => self.condition_of(*action, subject),
+        let class = TypeId::of::<E>();
+        match self.actions_at_site(action, class) {
+            [action] => self.condition_of(*action, class),
             every => every.iter().fold(Condition::all(), |all, &action| {
-                all.add(self.condition_of(action, subject))
+                all.add(self.condition_of(action, class))
             }),
         }
     }
 
     /// [`condition_for`](Self::condition_for) of one concrete action.
-    fn condition_of(&self, action: Action, subject: TypeId) -> Condition {
+    fn condition_of(&self, action: Action, class: TypeId) -> Condition {
         let mut grant = Condition::any();
         let mut deny = Condition::any();
-        for rule in self.rules_for(action, subject) {
+        for rule in self.rules_for(action, class) {
             if rule.inverted {
                 deny = deny.add(rule.condition.clone());
             } else {
@@ -572,12 +572,12 @@ impl Ability {
         action: Action,
         columns: &[E::Column],
     ) -> Result<Condition, ColumnsRefusedError> {
-        let subject = TypeId::of::<E>();
+        let class = TypeId::of::<E>();
         let columns: Vec<&'static str> = columns.iter().map(IdenStatic::as_str).collect();
-        match self.actions_at_site(action, subject) {
-            [action] => self.condition_of_columns(*action, subject, &columns),
+        match self.actions_at_site(action, class) {
+            [action] => self.condition_of_columns(*action, class, &columns),
             every => every.iter().try_fold(Condition::all(), |all, &action| {
-                Ok(all.add(self.condition_of_columns(action, subject, &columns)?))
+                Ok(all.add(self.condition_of_columns(action, class, &columns)?))
             }),
         }
     }
@@ -586,11 +586,11 @@ impl Ability {
     fn condition_of_columns(
         &self,
         action: Action,
-        subject: TypeId,
+        class: TypeId,
         columns: &[&'static str],
     ) -> Result<Condition, ColumnsRefusedError> {
         let grants: Vec<&Rule> = self
-            .rules_for(action, subject)
+            .rules_for(action, class)
             .filter(|rule| !rule.inverted)
             .collect();
         // Each distinct set of grants once: most columns share one.
@@ -610,7 +610,7 @@ impl Ability {
             return Err(ColumnsRefusedError { columns: refused });
         }
         if permitting.is_empty() {
-            return Ok(self.condition_of(action, subject));
+            return Ok(self.condition_of(action, class));
         }
         let mut out = Condition::all();
         for of_column in permitting {
@@ -619,7 +619,7 @@ impl Ability {
             }));
         }
         let deny = self
-            .rules_for(action, subject)
+            .rules_for(action, class)
             .filter(|rule| rule.inverted)
             .fold(Condition::any(), |any, rule| {
                 any.add(rule.condition.clone())
@@ -646,11 +646,11 @@ impl Ability {
         let mut agreed: Vec<(E::Column, Value)> = Vec::new();
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
-        let subject = TypeId::of::<E>();
+        let class = TypeId::of::<E>();
         let rules = self
-            .actions_at_site(action, subject)
+            .actions_at_site(action, class)
             .iter()
-            .flat_map(|&action| self.rules_for(action, subject));
+            .flat_map(|&action| self.rules_for(action, class));
         for rule in rules {
             if rule.inverted {
                 continue;
@@ -863,8 +863,8 @@ fn smallest_cover(choices: &[&[Vec<Scope>]]) -> Vec<Scope> {
 /// The rule-map keys a concrete `action` reads: its own, then the wildcard's. A
 /// site gated on [`Action::Manage`] reads each concrete action, never this with
 /// `Manage` itself.
-fn keys_for(action: Action, subject: TypeId) -> impl Iterator<Item = (Action, TypeId)> {
-    [(action, subject), (Action::Manage, subject)].into_iter()
+fn keys_for(action: Action, class: TypeId) -> impl Iterator<Item = (Action, TypeId)> {
+    [(action, class), (Action::Manage, class)].into_iter()
 }
 
 /// Whether two columns are one: sea-orm's `Column` enums derive no `PartialEq`.
@@ -887,7 +887,7 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
         tracing::error!(
             target: crate::TARGET,
             reason = "predicate_type_mismatch",
-            "ability rule predicate does not match its keyed subject — failing closed",
+            "ability rule predicate does not match its keyed entity — failing closed",
         );
     }
     predicate
@@ -1196,7 +1196,7 @@ mod tests {
         );
     }
 
-    /// A rule keyed under one subject carrying another's — `AbilityBuilder` cannot build it.
+    /// A rule keyed under one entity carrying another's — `AbilityBuilder` cannot build it.
     fn mismatched_rule() -> Rule {
         Rule {
             inverted: false,
@@ -1217,19 +1217,19 @@ mod tests {
     }
 
     #[test]
-    fn a_predicate_of_another_subject_yields_no_grant_and_is_reported() {
+    fn a_predicate_of_another_entity_yields_no_grant_and_is_reported() {
         let logs = nest_rs_testing::LogCapture::install();
         let rule = mismatched_rule();
 
         assert!(
             predicate_of::<widget::Entity>(narrowing(&rule)).is_none(),
-            "a predicate that is not this subject's grants nothing — reading it \
+            "a predicate that is not this entity's grants nothing — reading it \
              as unrestricted is the one answer that opens rows",
         );
 
         let event = logs.expect_one(
             "nest_rs::authz",
-            "ability rule predicate does not match its keyed subject — failing closed",
+            "ability rule predicate does not match its keyed entity — failing closed",
         );
         assert_eq!(event.level, "error");
         assert_eq!(
@@ -1241,7 +1241,7 @@ mod tests {
     }
 
     #[test]
-    fn a_predicate_of_the_keyed_subject_is_recovered_in_silence() {
+    fn a_predicate_of_the_keyed_entity_is_recovered_in_silence() {
         let logs = nest_rs_testing::LogCapture::install();
         let rule = Rule {
             inverted: false,
@@ -1255,7 +1255,7 @@ mod tests {
         assert!(predicate_of::<widget::Entity>(narrowing(&rule)).is_some());
         logs.expect_none(
             "nest_rs::authz",
-            "ability rule predicate does not match its keyed subject — failing closed",
+            "ability rule predicate does not match its keyed entity — failing closed",
         );
     }
 
@@ -1409,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn an_intersection_grants_a_subject_only_where_both_do() {
+    fn an_intersection_grants_an_entity_only_where_both_do() {
         let mut mine = crate::AbilityBuilder::new();
         mine.can(Action::Read, post::Entity);
         mine.can(Action::Read, widget::Entity);
@@ -1814,7 +1814,7 @@ mod tests {
     }
 
     #[test]
-    fn a_denial_on_another_subject_refuses_nothing_here() {
+    fn a_denial_on_another_entity_refuses_nothing_here() {
         let mut b = crate::AbilityBuilder::new();
         b.can(Action::Read, post::Entity);
         b.cannot(Action::Read, widget::Entity);
@@ -2377,7 +2377,7 @@ mod tests {
     }
 
     #[test]
-    fn no_grant_of_a_subject_narrows_nothing_and_opens_nothing() {
+    fn no_grant_of_an_entity_narrows_nothing_and_opens_nothing() {
         let ability = crate::AbilityBuilder::new().build().unwrap();
 
         assert!(!ability.grants_every_column(Action::Update, posts()));

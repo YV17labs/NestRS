@@ -1,8 +1,8 @@
 //! Action verbs + compile-time markers for routes that name one as a type
 //! argument (`#[authorize(Read, _)]`).
 
-/// The verb a rule grants or denies. A rule pairs one of these with a subject
-/// entity; [`Manage`](Self::Manage) is the wildcard a grant covers all four
+/// The verb a rule grants or denies. A rule pairs one of these with an entity or
+/// a capability; [`Manage`](Self::Manage) is the wildcard a grant covers all four
 /// concrete verbs with, and what a site asks for when it needs them all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

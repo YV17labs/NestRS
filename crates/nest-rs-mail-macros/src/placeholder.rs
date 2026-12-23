@@ -14,7 +14,7 @@ pub(crate) fn written(
     mut refuse: impl FnMut(syn::Error),
 ) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for placeholder in placeholders(&literal.value()) {
+    for placeholder in parts(&literal.value()).1 {
         let (name, spec) = placeholder.split_once(':').unwrap_or((placeholder, ""));
         let name = name.trim();
         let site = site("mail", Some(key));
@@ -42,22 +42,32 @@ pub(crate) fn written(
     names
 }
 
-/// What stands between each pair of braces of a format string, `{{` and `}}`
-/// being braces of its text.
-fn placeholders(format: &str) -> Vec<&str> {
-    let mut found = Vec::new();
+/// The words `literal` writes itself, whatever its fields hold.
+pub(crate) fn words(literal: &LitStr) -> String {
+    parts(&literal.value()).0
+}
+
+/// The words `format` writes outside its placeholders, and what stands between the
+/// braces of each; `{{` is a brace of its words, and `}}` is left as written.
+fn parts(format: &str) -> (String, Vec<&str>) {
+    let (mut words, mut found) = (String::new(), Vec::new());
     let mut rest = format;
     while let Some(open) = rest.find('{') {
+        words.push_str(&rest[..open]);
         let after = &rest[open + 1..];
         if let Some(escaped) = after.strip_prefix('{') {
+            words.push('{');
             rest = escaped;
             continue;
         }
-        let Some(close) = after.find('}') else { break };
+        let Some(close) = after.find('}') else {
+            return (words, found);
+        };
         found.push(&after[..close]);
         rest = &after[close + 1..];
     }
-    found
+    words.push_str(rest);
+    (words, found)
 }
 
 /// Whether a format spec reads its width or its precision off an argument,
@@ -99,6 +109,23 @@ mod tests {
                 read(format),
                 (names.iter().map(|n| (*n).to_owned()).collect(), vec![]),
                 "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_words_are_what_stands_outside_the_placeholders() {
+        for (format, kept) in [
+            ("a\nb", "a\nb"),
+            ("Hi {name}\0", "Hi \0"),
+            ("{title:\n>8}!", "!"),
+            ("{{a\n}}", "{a\n}}"),
+            ("a{title", "a"),
+        ] {
+            assert_eq!(
+                words(&LitStr::new(format, Span::call_site())),
+                kept,
+                "{format:?}"
             );
         }
     }

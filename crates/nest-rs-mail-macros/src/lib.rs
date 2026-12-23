@@ -21,7 +21,9 @@ mod placeholder;
 ///
 /// `subject` and `text` are format strings over the struct's fields, written by
 /// name (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing
-/// `Display`. A placeholder naming no field is a compile error.
+/// `Display`. A placeholder naming no field is a compile error, and so is a control
+/// character among the words `subject` writes itself, or a NUL among `text`'s: no
+/// mail holds either.
 ///
 /// The struct is re-emitted unchanged, implements `Mail`, and gains
 /// `to(&self, address)`: `Result<MailMessage, MailError>`, or

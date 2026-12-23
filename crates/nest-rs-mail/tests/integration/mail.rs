@@ -114,6 +114,26 @@ fn a_line_break_in_a_field_the_subject_writes_is_refused() {
     );
 }
 
+#[mail(subject = "{title:\n>8}", text = "Hello")]
+struct PaddedMail {
+    title: &'static str,
+}
+
+#[test]
+fn a_fill_no_subject_holds_is_refused_where_it_is_written() {
+    let whole = PaddedMail { title: "Invoices" }
+        .to("ada@acme.test")
+        .expect("a mail");
+    assert_eq!(whole.subject(), "Invoices");
+    let refused = PaddedMail { title: "Order" }
+        .to("ada@acme.test")
+        .expect_err("a fill the subject cannot hold");
+    assert_eq!(
+        refused.to_string(),
+        "the mail's subject holds a control character"
+    );
+}
+
 struct Unwritable;
 
 impl Display for Unwritable {

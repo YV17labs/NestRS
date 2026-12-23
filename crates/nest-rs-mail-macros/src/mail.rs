@@ -2,7 +2,8 @@
 //! with, checked against the fields of the struct declaring it.
 
 use nest_rs_codegen::__private::{
-    invalid_mail_name, is_valid_mail_name, item_shape, missing_argument, takes_value,
+    invalid_mail_name, invalid_mail_subject, invalid_mail_text, is_valid_mail_name,
+    is_valid_mail_subject, is_valid_mail_text, item_shape, missing_argument, takes_value,
 };
 use nest_rs_codegen::{Grammar, Refusals};
 use proc_macro2::{Ident, Span, TokenStream};
@@ -176,7 +177,13 @@ impl MailArgs {
             refusals.push(syn::Error::new(item.ident.span(), invalid_mail_name()));
         }
         let subject = known.written("subject", &self.subject, &mut refusals);
+        if !is_valid_mail_subject(&placeholder::words(&self.subject)) {
+            refusals.push(syn::Error::new(self.subject.span(), invalid_mail_subject()));
+        }
         let text = known.written("text", &self.text, &mut refusals);
+        if !is_valid_mail_text(&placeholder::words(&self.text)) {
+            refusals.push(syn::Error::new(self.text.span(), invalid_mail_text()));
+        }
 
         let mut secrets: Vec<&Ident> = Vec::new();
         for secret in &self.secrets {

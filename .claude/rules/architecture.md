@@ -41,7 +41,8 @@ the library when it is the surface (`nest-rs-seaorm`); never for a capability.
 A **port** defines a contract *and the semantics that travel with it*; an
 **adapter**, named for a vendor, carries only the transport and depends on the
 port, which names no vendor. A library already multi-backend (sea-orm,
-object_store) is wrapped, never abstracted; when it is a port's default
+object_store) is wrapped, never abstracted (the framework's own ORM is no such library:
+its engine is a crate-private trait, `decisions/the-orm-opens-its-own-pool.md`); when it is a port's default
 implementation, the port keeps the capability's name and its URL's scheme picks
 the library's backend (`nest-rs-storage`: `s3://`, `memory:///`) — no driver
 trait, no `<Vendor><Port>Module`.
@@ -155,7 +156,8 @@ client shares, `TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY`.
 role folders and a product's container: `redis/src/queue/config.rs` →
 `<PREFIX>_REDIS__QUEUE__*`, `social/src/providers/github/config.rs` →
 `<PREFIX>_SOCIAL__GITHUB__*`, `features/src/sign_in/config.rs` →
-`<PREFIX>_SIGN_IN__*`; `<PREFIX>_DATABASE__URL` names neither crate nor type. A
+`<PREFIX>_SIGN_IN__*`; `<PREFIX>_DATABASE__URL` is `nest-rs-database`'s own, never a
+driver's. A
 product's stem never takes a family's word (`oauth`): that first level is its
 members' alone, so a product module there reads as one of them in every path,
 target and variable — the product names its own domain. One

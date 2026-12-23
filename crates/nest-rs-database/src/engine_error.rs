@@ -1,0 +1,101 @@
+//! [`EngineError`] — why the database, or the way to it, did not answer.
+
+use std::borrow::Cow;
+
+/// What a failure is, whichever engine met it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorClass {
+    /// No connection could be opened.
+    Unreachable,
+    /// The server is not the one the URL names, or its certificate not trusted.
+    Tls,
+    /// The server does not let the user in.
+    Credentials,
+    /// The server holds no database by that name.
+    UnknownDatabase,
+    /// The server has no connection left.
+    TooManyConnections,
+    /// A pooler refuses a setting the connection opens with.
+    Pooler,
+    /// The server lets a statement run past the pool's bound.
+    Unbounded,
+    /// No connection of the pool's came free in time.
+    Exhausted,
+    /// The pool is closed.
+    Closed,
+    /// The connection was lost before the answer came.
+    ConnectionLost,
+    /// The answer did not come in time.
+    Unanswered,
+    /// An earlier refusal undid the transaction, which keeps nothing.
+    TransactionAborted,
+    /// The server refused it, and its code says why.
+    Refused,
+}
+
+impl ErrorClass {
+    /// Whether the same thing asked again later may be answered.
+    pub fn may_clear(self) -> bool {
+        matches!(
+            self,
+            Self::Unreachable
+                | Self::TooManyConnections
+                | Self::Exhausted
+                | Self::ConnectionLost
+                | Self::Unanswered
+        )
+    }
+}
+
+/// What the database, or the way to it, answered in place of what it was asked:
+/// never a value a row holds, nor a credential.
+#[derive(Debug, thiserror::Error)]
+#[error("{said}")]
+pub struct EngineError {
+    class: ErrorClass,
+    code: Option<Box<str>>,
+    said: Cow<'static, str>,
+}
+
+impl EngineError {
+    /// What was met on the way to the server's answer, or in its place.
+    pub(crate) fn met(class: ErrorClass, said: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            class,
+            code: None,
+            said: said.into(),
+        }
+    }
+
+    /// What the server refused under `code`, then `rest`: what more may be said.
+    pub(crate) fn refused(class: ErrorClass, code: &str, rest: &str) -> Self {
+        let said = format!("database error {code}{rest}");
+        Self {
+            class,
+            code: Some(code.into()),
+            said: said.into(),
+        }
+    }
+
+    pub(crate) fn unanswered() -> Self {
+        Self::met(
+            ErrorClass::Unanswered,
+            "the database did not answer in time",
+        )
+    }
+
+    pub(crate) fn closed() -> Self {
+        Self::met(ErrorClass::Closed, "the pool is closed")
+    }
+
+    /// What kind of failure it is.
+    pub fn class(&self) -> ErrorClass {
+        self.class
+    }
+
+    /// The server's own code, a SQLSTATE on Postgres (`23505`).
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+}

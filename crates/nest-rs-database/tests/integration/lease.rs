@@ -1,0 +1,196 @@
+//! Covers `src/lease.rs` and `src/connection.rs`: each statement says one line and
+//! records one operation, never by a value; a wait that runs out closes its
+//! connection; and nothing that may have been done is sent twice.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
+use nest_rs_database::__private::target::{DATABASE, ORM};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, ErrorClass, Lease, Statement};
+use nest_rs_testing::LogCapture;
+
+use crate::postgres_peer::{Login, MARKED, PostgresPeer, Refusal, Reply, pool_on};
+use crate::still_clock::StillClock;
+
+const TEXT: &str = "SELECT id FROM posts";
+const READ: Statement = Statement::read("SELECT", Some("posts"), TEXT);
+const INSERT: &str = "INSERT INTO posts DEFAULT VALUES";
+const WRITE: Statement = Statement::write("INSERT", Some("posts"), INSERT);
+
+/// Each operation recorded: its attributes, and its class where it failed.
+static RECORDED: Mutex<Vec<(Vec<String>, Option<String>)>> = Mutex::new(Vec::new());
+
+fn capture(operation: &ClientOperation<'_>) {
+    let attributes = operation.attributes().iter();
+    RECORDED.lock().expect("the operations").push((
+        attributes
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect(),
+        operation.error_type().map(str::to_owned),
+    ));
+}
+
+#[tokio::test]
+async fn a_statement_says_one_line_and_records_one_operation_and_no_value_of_a_row() {
+    nest_rs_core::__private::set_client_recorder(capture, true);
+    let logs = LogCapture::install();
+    let peer = PostgresPeer::start().await;
+    peer.script(|script| {
+        script.replies = vec![
+            (TEXT, Reply::Done("SELECT 3")),
+            (INSERT, Reply::Refused(Refusal::error("23505"))),
+        ];
+    });
+    let mut lease = peer.pool().lease().await.expect("a connection");
+    let refused = lease.run(&WRITE).await.expect_err("it is refused");
+    assert_eq!(refused.class(), ErrorClass::Refused);
+    assert_eq!(refused.code(), Some("23505"));
+    assert_eq!(lease.run(&READ).await.expect("its session goes on"), 3);
+
+    let lines = logs.find(ORM, "statement");
+    let field = |at: usize, name| lines[at].field(name);
+    assert_eq!(
+        field(0, "error").as_deref(),
+        Some("database error 23505 on constraint \"posts_pkey\"")
+    );
+    assert_eq!(field(1, "summary").as_deref(), Some("SELECT posts"));
+    assert_eq!(field(1, "rows").as_deref(), Some("3"));
+    assert_eq!(field(1, "text").as_deref(), Some(TEXT));
+    assert!(!logs.quotes(MARKED), "{:#?}", logs.events());
+    assert!(!nest_rs_testing::printed(&refused).contains(MARKED));
+
+    let recorded = RECORDED.lock().expect("the operations");
+    let [(_, failed), (attributes, answered)] = &recorded[..] else {
+        panic!("one each: {recorded:?}");
+    };
+    assert_eq!((failed.as_deref(), answered), (Some("23505"), &None));
+    assert!(attributes.contains(&format!("{DB_QUERY_SUMMARY}=SELECT posts")));
+    assert!(!attributes.iter().any(|said| said.contains(TEXT)));
+}
+
+#[tokio::test]
+async fn a_statement_nothing_answers_ends_a_second_past_its_bound_and_is_sent_once() {
+    let clock = StillClock::hold();
+    for (statement, text) in [(READ, TEXT), (WRITE, INSERT)] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![(text, Reply::Silent)]);
+        let mut lease = peer.pool().lease().await.expect("a connection");
+        let running = tokio::spawn(async move {
+            let met = [lease.run(&statement).await, lease.run(&READ).await];
+            met.map(|met| met.map_err(|met| met.class()))
+        });
+        clock.until(|| !peer.heard()[0].queries.is_empty()).await;
+        clock.advance(Duration::from_secs(15)).await;
+        let waited = clock.advance_until(|| running.is_finished()).await;
+        assert!(waited <= Duration::from_millis(1_010), "{waited:?}");
+        assert_eq!(
+            running.await.expect("it ran"),
+            [Err(ErrorClass::Unanswered), Err(ErrorClass::ConnectionLost)]
+        );
+        assert_eq!(peer.heard()[0].queries, [text], "nothing more was sent");
+        assert_eq!(peer.accepted(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_panic_of_the_driver_is_said_once_and_loses_its_connection() {
+    let logs = LogCapture::install();
+    let peer = PostgresPeer::start().await;
+    peer.script(|script| script.replies = vec![(TEXT, Reply::Bodiless)]);
+    let mut lease = peer.pool().lease().await.expect("a connection");
+    let lost = lease.run(&READ).await.expect_err("the driver panicked");
+    assert_eq!(lost.class(), ErrorClass::ConnectionLost);
+    let line = logs.expect_one(DATABASE, "the database driver panicked");
+    assert_eq!(line.level, "error");
+}
+
+/// How many times `peer` was sent `text`.
+fn sent(peer: &PostgresPeer, text: &str) -> usize {
+    let heard = peer.heard();
+    let queries = heard.iter().flat_map(|heard| &heard.queries);
+    queries.filter(|query| *query == text).count()
+}
+
+/// A lease of `pool` on a connection that came idle.
+async fn idle(pool: &DatabasePool) -> Lease {
+    drop(pool.lease().await.expect("a connection"));
+    pool.lease().await.expect("the same, idle since")
+}
+
+#[tokio::test]
+async fn a_read_or_a_begin_whose_idle_connection_is_dead_is_sent_once_more() {
+    for (statement, text) in [(READ, TEXT), (Statement::begin(), "BEGIN")] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![(text, Reply::Lost)]);
+        let mut lease = idle(&peer.pool()).await;
+        lease.run(&statement).await.expect("sent once more");
+        assert_eq!(sent(&peer, text), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_write_and_whatever_follows_a_first_statement_are_sent_once() {
+    for (first, statement, text) in [
+        (None, WRITE, INSERT),
+        (Some(WRITE), READ, TEXT),
+        (Some(Statement::begin()), Statement::commit(), "COMMIT"),
+    ] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![(text, Reply::Lost)]);
+        let mut lease = idle(&peer.pool()).await;
+        if let Some(first) = first {
+            lease.run(&first).await.expect("it is done");
+        }
+        let lost = lease.run(&statement).await.expect_err("its answer is lost");
+        assert_eq!(lost.class(), ErrorClass::ConnectionLost);
+        assert_eq!(sent(&peer, text), 1);
+    }
+}
+
+/// The dial it was being sent again on ends with the pool.
+#[tokio::test]
+async fn once_the_pool_closes_nothing_is_dialled_or_sent_again() {
+    let peer = PostgresPeer::start().await;
+    let pool = peer.pool();
+    let mut lease = idle(&pool).await;
+    peer.script(|script| {
+        script.login = Login::Refused(Refusal::fatal("57P03", "starting up"));
+        script.replies = vec![(TEXT, Reply::Lost)];
+    });
+    let (closed, ()) = tokio::join!(lease.run(&READ), async {
+        nest_rs_testing::wait_until(Duration::from_secs(10), || peer.accepted() > 1).await;
+        pool.close().await;
+    });
+    assert_eq!(
+        closed.expect_err("the pool closed").class(),
+        ErrorClass::Closed
+    );
+    let dialled = peer.accepted();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(peer.accepted(), dialled, "none after the close");
+    assert_eq!(sent(&peer, TEXT), 1);
+}
+
+/// A lease dropped inside its transaction, or halfway through a statement, leaves
+/// nothing the next caller could be lent.
+#[tokio::test]
+async fn a_connection_left_halfway_is_lent_to_no_other() {
+    let peer = PostgresPeer::start().await;
+    let pool = pool_on(DatabaseConfig {
+        max_connections: 1,
+        ..peer.config()
+    });
+    let mut lease = pool.lease().await.expect("a connection");
+    lease.run(&Statement::begin()).await.expect("it opens");
+    drop(lease);
+
+    let mut lease = pool.lease().await.expect("its place is free");
+    assert_eq!(peer.accepted(), 2);
+    peer.script(|script| script.replies = vec![(TEXT, Reply::Silent)]);
+    let halfway = tokio::time::timeout(Duration::from_millis(50), lease.run(&READ)).await;
+    halfway.expect_err("nothing answers it");
+    drop(lease);
+    pool.lease().await.expect("its place is free");
+    assert_eq!(peer.accepted(), 3);
+}

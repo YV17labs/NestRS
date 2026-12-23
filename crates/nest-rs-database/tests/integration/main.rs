@@ -1,5 +1,6 @@
 //! Integration suite for `nest-rs-database`: the unit-of-work port through
-//! `run_unit`, against bindings written here the way a driver writes one.
+//! `run_unit`, against bindings written here the way a driver writes one, and
+//! the pool of the framework's own ORM against a Postgres in process.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -8,5 +9,12 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod dialer;
+mod engines;
+mod lease;
+mod module;
 mod outbox;
+mod pool;
+mod postgres_peer;
+mod still_clock;
 mod unit;

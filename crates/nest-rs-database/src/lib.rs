@@ -68,11 +68,34 @@
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
 mod atomic;
+#[cfg(feature = "postgres")]
+mod config;
+#[cfg(feature = "postgres")]
+mod connection;
+#[cfg(feature = "postgres")]
+mod dialer;
+#[cfg(feature = "postgres")]
+mod engine;
+#[cfg(feature = "postgres")]
+mod engine_error;
+#[cfg(feature = "postgres")]
+mod engines;
 mod error;
 mod executor;
+#[cfg(feature = "postgres")]
+mod lease;
+#[cfg(feature = "postgres")]
+mod module;
 mod notice;
 mod outbox;
+#[cfg(feature = "postgres")]
+mod pool;
+#[cfg(feature = "postgres")]
+mod statement;
+mod target;
 mod unit;
+#[cfg(feature = "postgres")]
+mod url;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -96,4 +119,20 @@ pub mod __private {
         with_request_executor,
     };
     pub use crate::unit::run_unit_bounded;
+
+    #[cfg(feature = "postgres")]
+    pub use crate::{
+        config::{DatabaseConfig, Pooler},
+        engine_error::{EngineError, ErrorClass},
+        lease::Lease,
+        module::{DatabaseModule, DatabaseSetup},
+        pool::DatabasePool,
+        statement::Statement,
+        url::DatabaseUrl,
+    };
+
+    /// The span targets this crate owns.
+    pub mod target {
+        pub use crate::target::{DATABASE, ORM};
+    }
 }

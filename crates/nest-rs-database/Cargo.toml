@@ -10,6 +10,24 @@ description = "ORM-agnostic data-layer port for NestRS: the unit of work every e
 keywords = ["framework", "nestrs", "database", "orm", "transaction"]
 categories = ["database"]
 
+# docs.rs builds default features only, so a feature-gated item, and every link
+# naming it, would be missing from the published page. The CI rustdoc gate
+# builds the same set: `cargo doc --workspace --all-features`.
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# The connection of the framework's own ORM: the pool, its module and its config,
+# with Postgres as their engine. No umbrella feature names it until that ORM is
+# handed to apps, so everything it compiles is reached through `__private` alone.
+postgres = [
+    "dep:anyhow",
+    "dep:nest-rs-config",
+    "dep:sqlx",
+    "dep:thiserror",
+    "dep:tokio-util",
+    "dep:url",
+]
 
 [dependencies]
 # The ambient executor and its scope are one value of the kernel's ambient
@@ -23,16 +41,47 @@ uuid.workspace = true
 # `run_unit` settles once its body is gone: `then` drops the body's future
 # before the settle's is built.
 futures-util.workspace = true
-# The level a notice of the database is written from.
+# The lines the pool files, and the level a notice of the database is written from.
 tracing.workspace = true
+# Behind `postgres`: what a boot that cannot prove its pool ends with.
+anyhow = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+# Behind `postgres`: the pool's `#[config]`, the system's authorities, and what
+# tells a refused TLS handshake apart.
+nest-rs-config = { workspace = true, features = ["tls"], optional = true }
+# Behind `postgres`: one connection to a server, never its pool, whose defects
+# `.claude/upstream/sqlx.md` records.
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio"], optional = true }
+# Behind `postgres`: what the pool's close cuts short.
+tokio-util = { workspace = true, optional = true }
+# Behind `postgres`: the database's URL, read before a driver reads it.
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Self dev-dependency: the suites hold the pool whatever features a caller builds
+# with.
+nest-rs-database = { path = ".", features = ["postgres"] }
+# `figment::Jail` isolates the process's environment, which the config and
+# libpq's own variables are read from.
+figment = { workspace = true, features = ["test"] }
 # `test-util` pauses time, so a deadline and a settle that outlives it are read
 # off one clock.
 tokio = { workspace = true, features = ["test-util"] }
 # `printed`: a database's error kept as a source is held to what every reader
-# prints of it.
-nest-rs-testing = { path = "../nest-rs-testing" }
+# prints of it; `TestAuthority` and `Upstream` are the in-process Postgres's TLS,
+# `EphemeralDatabase` the live one's.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["orm", "tls"] }
+# The nets the pool's default waits sit under. Path-only, so publishing drags
+# neither.
+nest-rs-authn = { path = "../nest-rs-authn" }
+nest-rs-http = { path = "../nest-rs-http" }
+# The other pool an app may run beside this one. Path-only, as above.
+nest-rs-seaorm = { path = "../nest-rs-seaorm" }
+# The e2e suite's own database, created and migrated.
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+# The authority's certificate, in a file the URL names.
+tempfile.workspace = true
 
 [lints]
 workspace = true

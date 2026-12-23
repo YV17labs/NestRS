@@ -10,6 +10,7 @@ use nest_rs_core::{
     App, CloseContribution, Container, ContestedDeclarationError, Discovery, Module,
     TransportContribution, WiringContribution, instance, module,
 };
+use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule};
 use nest_rs_health::{HealthConfig, HealthModule};
 use nest_rs_http::{
@@ -390,6 +391,23 @@ imported_twice!(
     },
     bare = [SeaOrmModule],
     pinned = [SeaOrmModule::for_root(SeaOrmConfig::default())],
+);
+
+fn pinned_database() -> DatabaseConfig {
+    DatabaseConfig {
+        url: "postgres://nestrs@127.0.0.1:1/nowhere".into(),
+        ..DatabaseConfig::default()
+    }
+}
+
+imported_twice!(
+    database,
+    seeds = |app| {
+        app.provide(DatabasePool::new(&pinned_database()).expect("it dials nothing"))
+            .provide(DatabaseConfig::default())
+    },
+    bare = [DatabaseModule],
+    pinned = [DatabaseModule::for_root(DatabaseConfig::default())],
 );
 
 #[module(imports = [SeaOrmDatabaseModule])]

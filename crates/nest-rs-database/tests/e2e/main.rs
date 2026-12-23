@@ -1,0 +1,15 @@
+//! The pool of the framework's own ORM against the suite's Postgres, over TLS
+//! alone.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use,
+    reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
+)]
+
+mod dialer;
+mod engines;
+mod harness;
+mod lease;
+mod module;

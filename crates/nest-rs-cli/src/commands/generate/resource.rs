@@ -15,7 +15,6 @@ use super::cargo::{
     auth_deps, ensure_dev_deps, ensure_features_deps, ensure_workspace_deps, resource_deps,
     round_trip_dev_deps,
 };
-use super::entity::refuse_taken;
 use super::migration::{queue_migration, refuse_reserved, render_migration};
 use super::support::{Import, Wiring, data_layer, finish, wire_into_app, wiring_lines};
 use crate::column::{self, Column, Table};
@@ -44,7 +43,6 @@ pub(crate) fn run(opts: ResourceOptions) -> CliResult<()> {
     crate::naming::validate_feature_name(&opts.name).map_err(CliError::InvalidFeatureName)?;
     let names = Names::parse(&opts.name);
     refuse_reserved(&names.snake, &names.table())?;
-    refuse_taken(&names)?;
     let columns = Column::parse_all(&opts.columns).map_err(CliError::InvalidColumn)?;
     let root = ws.feature_root(&names.snake);
     if root.exists() {

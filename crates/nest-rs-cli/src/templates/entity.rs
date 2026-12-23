@@ -30,11 +30,12 @@ pub struct Model {
 }
 "#;
 
-/// The types `#[expose]` writes beside [`ENTITY`]'s `Model`: the wire type and its two inputs.
-pub(crate) const TYPES_EXPOSE: [&str; 3] = ["{{entity}}", "{{create_op}}", "{{update_op}}"];
-
-/// SeaORM's types in that file: `Entity`, and those `EntityTrait` names beside it.
-pub(crate) const TYPES_SEAORM: [&str; 8] = [
+/// The types [`ENTITY`] gives a port re-exporting it whole: `#[expose]`'s three, SeaORM's
+/// `Entity`, and those `EntityTrait` names beside it.
+pub(crate) const TYPES: [&str; 11] = [
+    "{{entity}}",
+    "{{create_op}}",
+    "{{update_op}}",
     "Entity",
     "Model",
     "ModelEx",
@@ -44,10 +45,6 @@ pub(crate) const TYPES_SEAORM: [&str; 8] = [
     "PrimaryKey",
     "Relation",
 ];
-
-/// The types of Rust's prelude that file reads by their bare name, in a field or in what
-/// SeaORM's derives write: a type declared there under one of them would hide it.
-pub(crate) const TYPES_RUST: [&str; 4] = ["Option", "Result", "String", "Vec"];
 
 /// The index of a module that owns several entities, written only where the port declares
 /// it and its file is gone.

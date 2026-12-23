@@ -469,36 +469,6 @@ fn a_resource_whose_table_takes_the_nestrs_prefix_is_refused() {
     }
 }
 
-/// A resource writes the same entity's file, so a name it cannot take is refused there too,
-/// before the auth adapter and the migration.
-#[test]
-fn a_resource_whose_entity_is_called_for_a_type_its_file_holds_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    write_fake_workspace(dir.path());
-    let before = files_under(dir.path());
-
-    for (resource, name) in [("columns", "Column"), ("options", "Option")] {
-        let refused = run_err(dir.path(), &["g", "resource", resource]);
-
-        assert!(
-            refused.contains(&format!("no entity can be called `{name}`")),
-            "`{resource}`: {refused}"
-        );
-        assert_eq!(
-            files_under(dir.path()),
-            before,
-            "`{resource}`: a refusal writes nothing"
-        );
-    }
-
-    run_ok(dir.path(), &["g", "resource", "board_columns"]);
-    let written = dir
-        .path()
-        .join("crates/features/src/board_columns/entity.rs");
-    let entity = fs::read_to_string(written).unwrap();
-    assert!(entity.contains("name = \"BoardColumn\""), "{entity}");
-}
-
 /// An app already pinning the pool or naming the binding keeps its own lines:
 /// the generator writes the binding where the root has none, and nothing else.
 #[test]

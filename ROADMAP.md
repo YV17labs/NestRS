@@ -456,7 +456,10 @@ Ours are held to semver from their first release: each design is settled before 
   - `.with(Post::author)` loads a relation in one statement, under the related entity's own row filter, and
     `#[expose(embed)]` puts it in the answer; a relation nobody loaded is a compile error, never a panic;
   - a policy says its tenant once, and every rule inherits it: `ab.tenant(org).can(Read, Post)`;
-  - a migration is a `.sql` file compiled into the binary, forward only;
+  - a migration is one `.sql` file compiled into the binary, its `up` then its `-- down`; one with no way back says why
+    in its place, `-- cannot be undone: <why>`;
+  - the ORM ships whole, at the level of Laravel's: migrations drafted from the entities, seeders and factories come
+    with it, and `migrate` runs in a container of its own, its exit code and its answer to a signal telling the truth;
   - an instant is a type of ours over jiff, spelled on the wire as today;
   - a job, a tick and a hook read across tenants through `unscoped` alone, never by naming nothing;
   - a unit keeps its one transaction, committed on success and rolled back whole on a failure.
@@ -470,7 +473,8 @@ Ours are held to semver from their first release: each design is settled before 
   - migrations take a lock, so two instances never apply the same one;
   - Postgres alone first; `architecture.md`'s "no driver trait" is amended in the change that builds the engine seam.
 - **History**: the owner said yes on 2026-12-02, and named the crates the same day. They approved the design on
-  2026-12-22; the build starts once item 4 is in.
+  2026-12-22, and on 2026-12-23 asked for migrations that go down and for the whole of it in one go. The build has
+  run since that day, beside what remains of item 4.
 
 ### 12. A second engine: MySQL and MariaDB — `nest-rs-database`
 

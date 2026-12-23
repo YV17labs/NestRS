@@ -104,7 +104,7 @@ pub enum Command {
     /// file whose stem reaches nothing it declares. Each refusal prints the
     /// right name, or the right path below `src/`.
     ///
-    /// A `super::super::` path is refused with the `crate::` path to write.
+    /// A path climbing more than one level is refused with the `crate::` path to write.
     #[command(verbatim_doc_comment)]
     Lint {
         /// Project directory to inspect (default: current directory).

@@ -54,6 +54,15 @@ nest_rs_core::inventory::submit! {
     )
 }
 
+// sqlx-postgres 0.9 files a server's notice whole, and a `RAISE` quotes what it is
+// given.
+nest_rs_core::inventory::submit! {
+    nest_rs_core::__private::LibraryClamp::new(
+        "sqlx::postgres::notice",
+        tracing::level_filters::LevelFilter::OFF,
+    )
+}
+
 // sea-orm 2.0's `connect` span holds its whole `ConnectOptions`, the URL's password
 // included, and every span it opens is at `trace`.
 nest_rs_core::inventory::submit! {
@@ -1332,6 +1341,18 @@ mod tests {
             "sqlx_postgres::options::pgpass",
             WARN
         ));
+    }
+
+    /// sqlx files a server's notice whole, whose text holds what a `RAISE` was given.
+    #[test]
+    fn a_databases_notice_is_written_only_under_a_filter_naming_it() {
+        use nest_rs_core::__written_under as written;
+
+        const NOTICE: &str = "sqlx::postgres::notice";
+        for directive in ["info", "debug", "trace"] {
+            assert!(!written!(directive, NOTICE, ERROR), "{directive}");
+        }
+        assert!(written!("info,sqlx::postgres::notice=info", NOTICE, INFO));
     }
 
     /// sea-orm's `connect` span holds its whole `ConnectOptions` at `trace`, the

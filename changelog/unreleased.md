@@ -1160,10 +1160,13 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for every `#[subject]`, and for code naming one of the traits or the field
   (upgrading, step 29).
 - **A denial's line says whether it names an `entity` or a `capability`**, and a withheld
-  rule's with it, where both said `subject`. An invalid rule's line says `entity`, and
-  `a bound subject cannot be loaded` reads `a bound row cannot be loaded`.
+  rule's with it, where both said `subject`. An invalid rule's line says `entity`,
+  `ability rule predicate does not match its keyed subject — failing closed` says
+  `keyed entity`, and `a bound subject cannot be loaded` reads
+  `a bound row cannot be loaded`.
   ([One class gate on every edge](https://nestrs.dev/main/authz/#one-class-gate-on-every-edge))
-  **Breaking** for a log filter, a query or an alert on `subject` (upgrading, step 29).
+  **Breaking** for a log filter, a query or an alert on `subject` or on either message
+  (upgrading, step 29).
 - **`bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
   `interceptors`, `input`, `inputs`, `mail`, `mails` and `capability` are reserved words**,
   refused in any case for a module and for an `#[instance]`, and `filter` and `subject` are

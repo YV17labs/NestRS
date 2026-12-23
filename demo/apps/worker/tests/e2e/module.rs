@@ -110,7 +110,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         .expect("the suites' database answers the cancel");
 
     assert!(ran, "the worker ran the job enqueued on its own database");
-    worker.mail().assert_sent::<PostPublishedMail>(&author);
+    let _ = worker.mail().assert_sent::<PostPublishedMail>(&author);
     assert_eq!(
         (stolen, waiting),
         (0, true),

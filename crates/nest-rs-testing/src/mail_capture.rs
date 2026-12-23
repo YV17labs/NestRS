@@ -79,8 +79,8 @@ impl TestAppBuilder {
 ///
 /// An assertion names the address it was given and no other, and counts the
 /// mails by type alone. A recipient is any of a mail's: written to, in copy or
-/// in blind copy. An assertion answers its mail in an `Arc`, which a test may
-/// leave unread where a [`MailMessage`] would be a mail never sent.
+/// in blind copy. An assertion answers its mail, which a test leaves unread with
+/// `let _ =`: a [`MailMessage`] dropped in silence is a mail never sent.
 #[derive(Clone, Default)]
 pub struct MailCapture {
     kept: Arc<Mutex<Captured>>,
@@ -110,7 +110,7 @@ impl MailCapture {
     pub fn assert_sent<M: Mail>(
         &self,
         to: impl TryInto<Mailbox, Error: Into<MailError>>,
-    ) -> Arc<MailMessage> {
+    ) -> MailMessage {
         one::<M>(&self.kept().sent, to, "sent")
     }
 
@@ -184,7 +184,7 @@ impl MailCapture {
     pub fn assert_pushed<M: Mail>(
         &self,
         to: impl TryInto<Mailbox, Error: Into<MailError>>,
-    ) -> Arc<MailMessage> {
+    ) -> MailMessage {
         one::<M>(&self.pushed_mails(), to, "pushed")
     }
 
@@ -286,12 +286,12 @@ fn one<M: Mail>(
     mails: &[MailMessage],
     to: impl TryInto<Mailbox, Error: Into<MailError>>,
     how: &str,
-) -> Arc<MailMessage> {
+) -> MailMessage {
     let to = parsed(to);
     let mut found = received::<M>(mails, &to);
     let count = found.len();
     match found.pop() {
-        Some(mail) if count == 1 => Arc::new(mail),
+        Some(mail) if count == 1 => mail,
         _ => panic!(
             "expected exactly one `{}` {how} to {}, found {count} — {}",
             M::NAME,

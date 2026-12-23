@@ -206,7 +206,7 @@ fn said(failing: impl FnOnce()) -> String {
 async fn a_mail_sent_is_read_back_by_its_type_and_its_recipient() {
     let (app, mailer) = sender().await;
     mailer.send(published()).await.expect("captured");
-    let mail = app.mail().assert_sent::<PostPublishedMail>(ADA);
+    let mail: MailMessage = app.mail().assert_sent::<PostPublishedMail>(ADA);
     assert_eq!(mail.text(), "Hello Ada");
     assert_eq!(app.mail().sent::<PostPublishedMail>().len(), 1);
     assert!(app.mail().sent::<WelcomeMail>().is_empty());
@@ -224,7 +224,7 @@ async fn a_copy_s_reader_is_a_recipient_blind_or_not() {
         .expect("a mail");
     mailer.send(mail).await.expect("captured");
     for reader in [ADA, "bob@acme.test", "Cat <cat@acme.test>"] {
-        app.mail().assert_sent::<PostPublishedMail>(reader);
+        let _ = app.mail().assert_sent::<PostPublishedMail>(reader);
     }
 }
 
@@ -232,7 +232,7 @@ async fn a_copy_s_reader_is_a_recipient_blind_or_not() {
 async fn a_failed_assertion_names_the_mails_by_type_and_no_address_but_its_own() {
     let (app, mailer) = sender().await;
     let nothing = said(|| {
-        app.mail().assert_sent::<PostPublishedMail>(ADA);
+        let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
     });
     assert_eq!(
         nothing,
@@ -248,7 +248,7 @@ async fn a_failed_assertion_names_the_mails_by_type_and_no_address_but_its_own()
         .await
         .expect("captured");
     let twice = said(|| {
-        app.mail().assert_sent::<PostPublishedMail>(ADA);
+        let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
     });
     assert_eq!(
         twice,
@@ -274,7 +274,7 @@ async fn the_next_mails_fail_in_the_order_asked_and_are_listed_nowhere() {
     assert_eq!([first.is_permanent(), second.is_permanent()], [true, false]);
     app.mail().assert_not_sent::<PostPublishedMail>(ADA);
     mailer.send(published()).await.expect("the third leaves");
-    app.mail().assert_sent::<PostPublishedMail>(ADA);
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
 }
 
 #[tokio::test]
@@ -296,13 +296,13 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     })
     .await
     .expect("committed");
-    let mail = app.mail().assert_pushed::<PostPublishedMail>(ADA);
+    let mail: MailMessage = app.mail().assert_pushed::<PostPublishedMail>(ADA);
     assert_eq!(mail.text(), "Hello Ada");
     assert_eq!(app.mail().pushed::<PostPublishedMail>().len(), 1);
     app.mail().assert_not_sent::<PostPublishedMail>(ADA);
 
     let missing = said(|| {
-        app.mail().assert_pushed::<WelcomeMail>(ADA);
+        let _ = app.mail().assert_pushed::<WelcomeMail>(ADA);
     });
     assert_eq!(
         missing,
@@ -389,7 +389,7 @@ async fn the_capture_takes_the_place_of_a_vendor_s_transport() {
         .expect("an app over a vendor's transport boots");
     let mailer = app.container().get::<Mailer>().expect("provided");
     mailer.send(published()).await.expect("captured");
-    app.mail().assert_sent::<PostPublishedMail>(ADA);
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
 }
 
 #[tokio::test]

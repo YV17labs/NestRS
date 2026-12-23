@@ -7,7 +7,8 @@
 use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::ext::IdentExt;
-use syn::{Lit, Meta};
+use syn::parse::{Nothing, Parse, ParseStream, Parser};
+use syn::{Arm, Expr, Field, FieldValue, FnArg, GenericParam, Lit, Meta, Stmt, Token};
 
 use super::evidence::gates_on_test;
 use super::finding::Breach;
@@ -60,8 +61,8 @@ impl Reader {
         }
     }
 
-    /// Reads the attribute a `#` opens, and hands back what follows it: past the item
-    /// where it gates one on a test.
+    /// Reads the attribute a `#` opens, and hands back what follows it: past what it
+    /// stands over where it gates that on a test.
     fn attribute<'a>(&mut self, after: &'a [TokenTree]) -> &'a [TokenTree] {
         let (inner, group, rest) = match after {
             [TokenTree::Group(group), rest @ ..] => (false, group, rest),
@@ -80,7 +81,7 @@ impl Reader {
                 if inner {
                     &[]
                 } else {
-                    past_item(rest)
+                    past_gated(rest)
                 }
             }
             // A doc comment.
@@ -160,14 +161,54 @@ impl Reader {
     }
 }
 
-/// What follows the item opening `tokens`: after its `;`, or after its braces.
-fn past_item(tokens: &[TokenTree]) -> &[TokenTree] {
+/// Each reading of what a gate stands over, handing back how many tokens it leaves.
+const GATED: [fn(ParseStream<'_>) -> syn::Result<usize>; 8] = [
+    whole::<Arm>,
+    whole::<Stmt>,
+    |input| element(input, Field::parse_named),
+    |input| element(input, FnArg::parse),
+    |input| element(input, FieldValue::parse),
+    |input| element(input, Field::parse_unnamed),
+    |input| element(input, GenericParam::parse),
+    |input| element(input, Expr::parse),
+];
+
+/// What follows what a gate stands over, which opens `tokens`: an item, a statement, a
+/// match arm, or an element of a list with its comma.
+fn past_gated(tokens: &[TokenTree]) -> &[TokenTree] {
+    let stream: TokenStream = tokens.iter().cloned().collect();
+    let left = GATED
+        .iter()
+        .find_map(|left| left.parse2(stream.clone()).ok());
+    if let Some(left) = left {
+        return &tokens[tokens.len() - left..];
+    }
+    // A macro's own grammar.
     let end = tokens.iter().position(|tree| match tree {
-        TokenTree::Punct(punct) => punct.as_char() == ';',
+        TokenTree::Punct(punct) => matches!(punct.as_char(), ';' | ','),
         TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
         _ => false,
     });
     &tokens[end.map_or(tokens.len(), |end| end + 1)..]
+}
+
+/// How many tokens a `T`, which says its own end, leaves of `input`.
+fn whole<T: Parse>(input: ParseStream<'_>) -> syn::Result<usize> {
+    input.parse::<T>()?;
+    Ok(input.parse::<TokenStream>()?.into_iter().count())
+}
+
+/// How many tokens an element `read` reads leaves of `input`, a list's: it ends with its
+/// comma, or where the list does.
+fn element<T>(
+    input: ParseStream<'_>,
+    read: fn(ParseStream<'_>) -> syn::Result<T>,
+) -> syn::Result<usize> {
+    read(input)?;
+    if !input.is_empty() && !input.peek(Token![>]) {
+        input.parse::<Token![,]>()?;
+    }
+    whole::<Nothing>(input)
 }
 
 #[cfg(test)]
@@ -379,5 +420,93 @@ mod tests {
               one level at most"
             ]
         );
+    }
+
+    /// A gate covers what it stands over and nothing after it, whatever that is.
+    #[test]
+    fn a_gate_on_a_test_ends_with_what_it_stands_over() {
+        for (before, gated, after) in [
+            (
+                "fn f() {",
+                "let Probe { seen, .. } = super::super::probe();",
+                "}",
+            ),
+            (
+                "fn f() {",
+                "let x = if a { b() } else { super::super::c() };",
+                "}",
+            ),
+            (
+                "fn f() {",
+                "let x = Probe { n: 1 }.with(super::super::d());",
+                "}",
+            ),
+            ("fn f() {", "let x: Map<u8, u8> = super::super::map();", "}"),
+            ("fn f() {", "if a { b() } else { super::super::c() }", "}"),
+            ("fn f() {", "Probe { n: 1 }.with(super::super::d());", "}"),
+            ("", "use super::super::{A, B};", ""),
+            ("", "struct A<B, C>(super::super::D);", ""),
+            ("", "fn f<A, B>() where A: C, B: super::super::D {}", ""),
+            ("trait T {", "const A: Map<u8, super::super::B>;", "}"),
+            (
+                "struct S {",
+                "pub a: Map<u8, super::super::B>,",
+                "b: super::super::Kept }",
+            ),
+            (
+                "struct S(",
+                "pub Map<u8, super::super::B>,",
+                "super::super::Kept);",
+            ),
+            ("enum E {", "A,", "B(super::super::Kept) }"),
+            (
+                "enum E {",
+                "A { b: super::super::B },",
+                "C(super::super::Kept) }",
+            ),
+            (
+                "fn f() { match x {",
+                "A => 1,",
+                "B => super::super::Kept } }",
+            ),
+            (
+                "fn f() { match x {",
+                "A { .. } if b => super::super::c(),",
+                "B => super::super::Kept } }",
+            ),
+            (
+                "fn f() { match x {",
+                "A => { super::super::b() }",
+                "B => super::super::Kept } }",
+            ),
+            (
+                "fn f(",
+                "(a, b): Map<u8, super::super::B>,",
+                "c: super::super::Kept) {}",
+            ),
+            ("struct S<", "const N: usize", ">(super::super::Kept);"),
+            (
+                "fn f() { S {",
+                "a: B { c }.d(super::super::e()),",
+                "f: super::super::Kept } }",
+            ),
+            (
+                "fn f() { g(",
+                "A { n: 1 }.b(super::super::B),",
+                "super::super::Kept) }",
+            ),
+            (
+                "fn f() { dsl!(",
+                "a b: super::super::C,",
+                "super::super::Kept) }",
+            ),
+        ] {
+            let source = format!("{before}\n#[cfg(test)]\n{gated}\n{after}");
+            let kept = after.contains("Kept").then(|| {
+                let (written, rooted) = ("super::super::Kept", "crate::posts::Kept");
+                (4, written.to_owned(), rooted.to_owned())
+            });
+            assert_eq!(refused(&source), Vec::from_iter(kept), "{source}");
+        }
     }
 }

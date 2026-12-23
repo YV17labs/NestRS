@@ -18,8 +18,8 @@ use crate::backend::Security;
 
 /// A connection the server answers mail commands on: opened, encrypted as its
 /// URL says, and signed in to where the config holds a credential.
-pub(super) struct SmtpSession<S = Either<TcpStream, TlsStream<TcpStream>>> {
-    stream: BufReader<S>,
+pub(super) struct SmtpSession<S = TcpStream> {
+    stream: BufReader<Either<S, TlsStream<S>>>,
     /// What the server offers, as it said it on the connection a mail takes.
     offered: ServerInfo,
     command_timeout: Duration,
@@ -111,8 +111,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SmtpSession<S> {
     }
 
     /// Say goodbye, as a client does before it closes (RFC 5321 §4.1.1.10), and
-    /// wait `wait` at most for the answer, which changes nothing.
+    /// wait `wait` at most for the answer, which changes nothing. Nothing is said on
+    /// a connection still holding a record of what was cut short: the goodbye would
+    /// write it first, a message's ending dot included.
     pub(super) async fn quit(mut self, wait: Duration) {
+        if matches!(self.stream.get_ref(), Either::Right(tls) if tls.get_ref().1.wants_write()) {
+            return;
+        }
         let goodbye = ask(&mut self.stream, Step::Quit, Quit);
         within(Step::Quit, wait, goodbye).await.ok();
     }
@@ -259,10 +264,16 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use nest_rs_core::operation_log::OTHER;
-    use tokio::io::{AsyncReadExt as _, duplex};
+    use nest_rs_testing::TestAuthority;
+    use tokio::io::{AsyncReadExt as _, DuplexStream, duplex};
 
+    use super::super::dialer::connector;
     use super::*;
     use crate::MailError;
+
+    /// What the pipe to a server holds: less than a cut mail, and more than what is
+    /// left of one once it was emptied.
+    const PIPE: usize = 1024;
 
     /// What handing `message` over on `stream` ends in, a hang said unanswered.
     async fn handed_over<S: AsyncRead + AsyncWrite + Unpin>(
@@ -385,36 +396,67 @@ mod tests {
         assert!(closing.is_given_up(), "{closing}");
     }
 
-    /// A server reading on would take a message ended for it as a whole one.
-    #[tokio::test(start_paused = true)]
-    async fn a_message_cut_short_is_never_ended() {
+    /// What a server heard of a mail it answered with `answer` before its end,
+    /// reading on until the connection closed.
+    async fn heard_of_a_cut_mail(
+        stream: Either<DuplexStream, TlsStream<DuplexStream>>,
+        mut server: impl AsyncRead + AsyncWrite + Unpin,
+        answer: &str,
+    ) -> String {
         let mail = Message::builder()
             .from("no-reply@acme.test".parse().expect("a mailbox"))
             .to("ada@home.test".parse().expect("a mailbox"))
-            .body("a line\r\n".repeat(1024))
+            .body("a line\r\n".repeat(PIPE / 8))
             .expect("a mail");
+        let session = SmtpSession {
+            stream: BufReader::new(stream),
+            offered: ServerInfo::default(),
+            command_timeout: Duration::from_secs(1),
+        };
+        let taken = b"250 ok\r\n250 ok\r\n354 go ahead\r\n";
+        server.write_all(taken).await.expect("answered");
+        server.flush().await.expect("answered");
+        let mut heard = Vec::with_capacity(4 * PIPE);
+        let (sent, ()) = tokio::join!(session.send(&mail), async {
+            // Paused, the clock moves once the pipe is full and the mail waits.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            // All that was written, so that what follows the cut has room.
+            server
+                .read_buf(&mut heard)
+                .await
+                .expect("the message begins");
+            let answer = format!("{answer}\r\n");
+            server.write_all(answer.as_bytes()).await.expect("answered");
+            server.flush().await.expect("answered");
+            // Under TLS, a connection closed amid a record is an error.
+            server.read_to_end(&mut heard).await.ok();
+        });
+        assert!(sent.is_err(), "{answer}");
+        String::from_utf8(heard).expect("ascii")
+    }
+
+    /// A server reading on would take a message ended for it as a whole one.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_cut_short_is_never_ended() {
+        let authority = TestAuthority::new();
+        let acceptor = authority.server(&["localhost"]).acceptor(None);
+        let connector = connector(&authority.client_tls()).expect("a connector");
         for answer in ["552 5.3.4 too big", "250 ok"] {
-            let (client, mut server) = duplex(1024);
-            let session = SmtpSession {
-                stream: BufReader::new(client),
-                offered: ServerInfo::default(),
-                command_timeout: Duration::from_secs(1),
-            };
-            let taken = b"250 ok\r\n250 ok\r\n354 go ahead\r\n";
-            server.write_all(taken).await.expect("answered");
-            let mut heard = Vec::with_capacity(2048);
-            let (sent, ()) = tokio::join!(biased; session.send(&mail), async {
-                // All that was written, so that what follows the cut has room.
-                server.read_buf(&mut heard).await.expect("the message begins");
-                let answer = format!("{answer}\r\n");
-                server.write_all(answer.as_bytes()).await.expect("answered");
-                server.read_to_end(&mut heard).await.expect("closed");
-            });
-            assert!(sent.is_err(), "{answer}");
-            let heard = String::from_utf8(heard).expect("ascii");
+            let (client, server) = duplex(PIPE);
+            let heard = heard_of_a_cut_mail(Either::Left(client), server, answer).await;
             assert!(heard.contains("DATA\r\n"), "{answer}: {heard}");
             assert!(heard.ends_with("QUIT\r\n"), "{answer}: {heard}");
             assert!(!heard.contains("\r\n.\r\n"), "{answer}: {heard}");
+
+            // Under TLS the end is encrypted whole before the pipe takes it.
+            let (client, server) = duplex(PIPE);
+            let name = "localhost".try_into().expect("a name");
+            let (client, server) =
+                tokio::join!(connector.connect(name, client), acceptor.accept(server));
+            let client = Either::Right(client.expect("a handshake"));
+            let server = server.expect("a handshake");
+            let heard = heard_of_a_cut_mail(client, server, answer).await;
+            assert!(heard.ends_with("DATA\r\n"), "{answer}: {heard}");
         }
     }
 

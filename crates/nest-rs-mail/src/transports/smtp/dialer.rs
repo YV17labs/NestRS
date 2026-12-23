@@ -130,7 +130,7 @@ fn server_name(server: &SmtpServer) -> nest_rs_config::Result<ServerName<'static
 }
 
 /// The client side of every handshake, its verifier rustls's own.
-fn connector(tls: &ClientTls) -> nest_rs_config::Result<TlsConnector> {
+pub(super) fn connector(tls: &ClientTls) -> nest_rs_config::Result<TlsConnector> {
     let refuse = |key: &str, error: &dyn std::fmt::Display| {
         ConfigError::parse(
             nest_rs_config::var_name(MailConfig::NAMESPACE, key),

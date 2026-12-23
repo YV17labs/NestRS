@@ -10,7 +10,8 @@ A job reads a copy of its Secret rather than a deployment's: a `pre-install` hoo
 runs before the release's own resources exist, and on `pre-upgrade` those still hold
 the *previous* revision's values. The copy holds only what the job reads, as every
 app's Secret does, and is deleted as soon as the hook succeeds. A Secret you manage
-yourself (`existingSecret`) has neither problem and is used directly.
+yourself (`existingSecret`) has neither problem and is used directly. Nor does
+a job name the ServiceAccount the chart creates, which does not exist yet either.
 */}}
 {{- $jobs := dict }}
 {{- range $app, $_ := .Values.apps }}
@@ -71,7 +72,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if not $.Values.serviceAccount.create }}
       serviceAccountName: {{ include "demo.serviceAccountName" $ }}
+      {{- end }}
+      automountServiceAccountToken: false
       securityContext:
         {{- toYaml $cfg.podSecurityContext | nindent 8 }}
       containers:

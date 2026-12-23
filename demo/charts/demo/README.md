@@ -16,6 +16,7 @@ helm upgrade --install demo demo/charts/demo \
   --set ingress.enabled=true \
   --set ingress.className=nginx \
   --set ingress.tls.secretName=publish-tls \
+  --set apps.migrate.existingSecret=publish-migrate \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
@@ -25,7 +26,7 @@ helm upgrade --install demo demo/charts/demo \
   --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set config.MAIL__URL=smtps://smtp.example.com \
   --set config.MAIL__FROM=no-reply@publish.example \
-  --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
+  --set secrets.SEAORM__URL="postgres://publish_app:pass@db:5432/publish" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
   --set secrets.STORAGE__ACCESS_KEY="$STORAGE_ACCESS_KEY" \
@@ -48,6 +49,9 @@ With cert-manager, leave `ingress.tls.secretName` out and name your issuer in
 `ingress.annotations`, as `cert-manager.io/cluster-issuer`: it fills one Secret per app,
 `<release>-<app>-tls`. With neither a Secret nor an issuer named, the install
 is refused.
+
+The `publish-migrate` Secret, the migrations' own, is made in
+[Creating the database roles](https://nestrs.dev/publish/#creating-the-database-roles).
 
 `HTTP__TRUSTED_PROXIES` lists the addresses the controller's pods take: left out, every
 caller has the controller's address, so all share one rate limit. On AWS, leave

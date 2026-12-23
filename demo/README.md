@@ -158,6 +158,7 @@ helm upgrade --install demo charts/demo \
   --set ingress.enabled=true \
   --set ingress.className=nginx \
   --set ingress.tls.secretName=publish-tls \
+  --set apps.migrate.existingSecret=publish-migrate \
   --set apps.auth.host=auth.example.com \
   --set apps.api.host=api.example.com \
   --set apps.assistant.host=assistant.example.com \
@@ -167,7 +168,7 @@ helm upgrade --install demo charts/demo \
   --set config.STORAGE__ENDPOINT=https://s3.example.com \
   --set config.MAIL__URL=smtps://smtp.example.com \
   --set config.MAIL__FROM=no-reply@publish.example \
-  --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
+  --set secrets.SEAORM__URL="postgres://publish_app:pass@db:5432/publish" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
   --set secrets.STORAGE__ACCESS_KEY="$STORAGE_ACCESS_KEY" \
@@ -179,7 +180,8 @@ helm upgrade --install demo charts/demo \
 
 The image is the one built above, pushed to your registry. The
 [chart's README](charts/demo/README.md) says what each Ingress, proxy and store setting is
-for, and how to make the `publish-tls` certificate Secret.
+for, and how to make the `publish-tls` certificate Secret. The `publish-migrate` one is made in
+[Creating the database roles](https://nestrs.dev/publish/#creating-the-database-roles).
 
 The secrets are the *Required* list in [`values.yaml`](charts/demo/values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients

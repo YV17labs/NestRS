@@ -27,6 +27,7 @@ pub struct PoolConnections {
     used: u64,
     max: u64,
     idle_min: u64,
+    pending: Option<u64>,
 }
 
 impl PoolConnections {
@@ -38,6 +39,15 @@ impl PoolConnections {
             used,
             max,
             idle_min,
+            pending: None,
+        }
+    }
+
+    /// The same connections, `pending` callers waiting for one.
+    pub const fn with_pending(self, pending: u64) -> Self {
+        Self {
+            pending: Some(pending),
+            ..self
         }
     }
 
@@ -59,6 +69,12 @@ impl PoolConnections {
     /// The fewest idle connections the pool keeps open.
     pub const fn idle_min(&self) -> u64 {
         self.idle_min
+    }
+
+    /// The callers waiting for a connection; `None` for a pool that counts no
+    /// waiter, never for one with none.
+    pub const fn pending(&self) -> Option<u64> {
+        self.pending
     }
 }
 
@@ -148,5 +164,7 @@ mod tests {
             ),
             (2, 1, 10, 0, 3),
         );
+        assert_eq!(connections.pending(), None, "it counts no waiter");
+        assert_eq!(connections.with_pending(4).pending(), Some(4));
     }
 }

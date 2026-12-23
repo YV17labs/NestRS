@@ -702,6 +702,11 @@ in a `use`, and prints its file, its line and the `crate::` path to write.
 wrote, and for one whose `lib.rs` or entity does not parse, since the lint now reads them
 (upgrading, step 32).
 
+#### A connection pool says how many callers wait
+
+`PoolConnections::with_pending` and `pending` hold the callers waiting for a connection, exported
+as `db.client.connection.pending_requests`. SeaORM's pool counts none, and reports none.
+
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
 A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
@@ -1403,7 +1408,6 @@ A developer runs it on their own machine, like every other provider
   ([Migrate and seed the database](https://nestrs.dev/main/database/migrations/))
   **Breaking** for a script running one of the three in a deployment, once the app's own
   binary, which no upgrade rewrites, is replaced by that call (upgrading, step 33).
-
 ### Fixed
 
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its

@@ -11,7 +11,7 @@ use opentelemetry_semantic_conventions::attribute::{
 };
 use opentelemetry_semantic_conventions::metric::{
     DB_CLIENT_CONNECTION_COUNT, DB_CLIENT_CONNECTION_IDLE_MIN, DB_CLIENT_CONNECTION_MAX,
-    DB_CLIENT_CONNECTION_TIMEOUTS,
+    DB_CLIENT_CONNECTION_PENDING_REQUESTS, DB_CLIENT_CONNECTION_TIMEOUTS,
 };
 
 /// The unit the conventions give a count of connections.
@@ -77,6 +77,18 @@ impl ConnectionPoolMetrics {
                 .build();
         }
         meter
+            .i64_observable_up_down_counter(DB_CLIENT_CONNECTION_PENDING_REQUESTS)
+            .with_unit("{request}")
+            .with_description("The number of current pending requests for an open connection.")
+            .with_callback(|observer| {
+                for (pool, connections) in open() {
+                    if let Some(pending) = connections.pending() {
+                        observer.observe(signed(pending), &[named(pool.as_ref())]);
+                    }
+                }
+            })
+            .build();
+        meter
             .u64_observable_counter(DB_CLIENT_CONNECTION_TIMEOUTS)
             .with_unit("{timeout}")
             .with_description(
@@ -127,7 +139,7 @@ mod tests {
         }
 
         fn connections(&self) -> Option<PoolConnections> {
-            Some(PoolConnections::new(3, 2, 10, 1))
+            Some(PoolConnections::new(3, 2, 10, 1).with_pending(5))
         }
 
         fn timeouts(&self) -> u64 {
@@ -173,6 +185,10 @@ mod tests {
         assert_eq!(
             sums(&exported, DB_CLIENT_CONNECTION_MAX),
             vec![(name(&[]), "10".to_owned())],
+        );
+        assert_eq!(
+            sums(&exported, DB_CLIENT_CONNECTION_PENDING_REQUESTS),
+            vec![(name(&[]), "5".to_owned())],
         );
         assert_eq!(
             sums(&exported, DB_CLIENT_CONNECTION_IDLE_MIN),

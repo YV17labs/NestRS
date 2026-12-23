@@ -1,5 +1,4 @@
 use nest_rs::core::{Problem, ToProblem, code};
-use nest_rs::mail::MailError;
 use nest_rs::queue::QueueError;
 use nest_rs::seaorm::ServiceError;
 use uuid::Uuid;
@@ -17,8 +16,6 @@ pub enum PostError {
     Service(#[from] ServiceError),
     #[error("the post's announcement could not be queued")]
     Queue(#[from] QueueError),
-    #[error("the post's mail could not be written")]
-    Mail(#[from] MailError),
 }
 
 impl ToProblem for PostError {
@@ -28,7 +25,7 @@ impl ToProblem for PostError {
                 Some(ALREADY_PUBLISHED.with_detail(self.to_string()))
             }
             PostError::Service(svc) => svc.to_problem(),
-            PostError::Queue(_) | PostError::Mail(_) => None,
+            PostError::Queue(_) => None,
         }
     }
 }
@@ -38,7 +35,6 @@ mod tests {
     use std::error::Error as _;
 
     use nest_rs::core::{ToProblem, code};
-    use nest_rs::mail::{MailError, Mailbox};
     use nest_rs::queue::QueueError;
     use uuid::Uuid;
 
@@ -68,16 +64,6 @@ mod tests {
             err.to_string(),
             "the post's announcement could not be queued"
         );
-        assert!(err.source().is_some());
-    }
-
-    #[test]
-    fn a_mail_that_could_not_be_written_answers_opaquely() {
-        let refused: MailError = "ada".parse::<Mailbox>().expect_err("no address");
-        let err = PostError::from(refused);
-
-        assert!(err.to_problem().is_none());
-        assert_eq!(err.to_string(), "the post's mail could not be written");
         assert!(err.source().is_some());
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use nest_rs::authz::Action;
-use nest_rs::core::injectable;
+use nest_rs::core::{error_message, injectable};
 use nest_rs::events::EventBus;
 use nest_rs::mail::MailQueue;
 use nest_rs::queue::Jobs;
@@ -77,9 +77,19 @@ impl PostsService {
                 let mail = PostPublishedMail {
                     author: &author.name,
                     title: &published.title,
+                };
+                match mail.to(&author.email) {
+                    Ok(mail) => {
+                        self.jobs.push(MailQueue, mail).await?;
+                    }
+                    Err(refused) => tracing::warn!(
+                        target: crate::posts::TARGET,
+                        id = %post_id,
+                        user_id = %author_id,
+                        error = %error_message(&refused),
+                        "post published with no mail: its mail could not be written",
+                    ),
                 }
-                .to(&author.email)?;
-                self.jobs.push(MailQueue, mail).await?;
             }
             Access::Denied | Access::Missing => tracing::debug!(
                 target: crate::posts::TARGET,

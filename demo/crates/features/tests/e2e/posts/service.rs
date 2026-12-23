@@ -20,7 +20,7 @@ use nest_rs::mail::MailQueueModule;
 use nest_rs::queue::{OutboxRelay, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::{HeadlessApp, wait_until};
+use nest_rs::testing::{HeadlessApp, LogCapture, wait_until};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
 use uuid::Uuid;
 
@@ -248,4 +248,61 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
         "the mail names the committed post: {}",
         mail.text(),
     );
+}
+
+#[tokio::test]
+async fn an_author_whose_address_no_mail_takes_is_published_and_mailed_nothing() {
+    let app = HeadlessApp::builder()
+        .module::<PublishingHarness>()
+        .ephemeral_database::<migrations::Migrator>()
+        .mail_capture()
+        .build_headless()
+        .await
+        .expect("the publishing app boots against a throwaway database");
+    app.init().await.expect("the init hooks run");
+    let conn = connection(app.container());
+    let svc = app
+        .container()
+        .get::<PostsService>()
+        .expect("PostsService is provided");
+    let unit_of_work = app
+        .container()
+        .get_dyn::<dyn UnitOfWork>()
+        .expect("SeaOrmDatabaseModule binds the unit of work");
+    let org_id = seed_org(&conn, "Acme").await;
+
+    for email in ["ada..lovelace@acme.test", "ada@127.0.0.1"] {
+        let author_id = seed_user(&conn, org_id, "Ada", email, UserRole::User).await;
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+        let logs = LogCapture::install();
+        assert_eq!(
+            publish_in_an_attempt(
+                &unit_of_work,
+                &svc,
+                &conn,
+                post,
+                publisher(org_id, author_id),
+                true,
+            )
+            .await,
+            Settlement::Settled,
+            "{email}",
+        );
+        assert_eq!(status(&conn, post).await, PostStatus::Published, "{email}");
+
+        let line = logs.expect_one(
+            features::posts::TARGET,
+            "post published with no mail: its mail could not be written",
+        );
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("id"), Some(post.to_string()));
+        assert_eq!(line.field("user_id"), Some(author_id.to_string()));
+        assert!(
+            line.field("error")
+                .is_some_and(|error| error.starts_with("the mail's address ")),
+            "{line:?}",
+        );
+        assert!(!line.quotes(email), "{line:?}");
+    }
+    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
 }

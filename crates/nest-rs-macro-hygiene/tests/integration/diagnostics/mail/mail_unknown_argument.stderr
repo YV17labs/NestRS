@@ -1,0 +1,5 @@
+error: unknown #[mail] argument `from`; expected `subject`, `text` or `secrets`
+ --> tests/integration/diagnostics/mail/mail_unknown_argument.rs:5:43
+  |
+5 | #[mail(subject = "Hello", text = "Hello", from = "ada@acme.test")]
+  |                                           ^^^^

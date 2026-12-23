@@ -452,9 +452,9 @@ mod tests {
     mod classify {
         use std::any::TypeId;
 
-        use super::super::{InertHost, classify};
         use crate::access::__private::{ModuleDescriptor, ProviderDescriptor};
         use crate::access::Composition;
+        use crate::discoverable::{InertHost, classify};
 
         struct AppModule;
         struct WorkerTasksModule;
@@ -599,7 +599,7 @@ mod tests {
             for origin in ["api::bound", "features::bound"] {
                 let inert = classified(origin, TypeId::of::<Bound>());
                 assert_eq!(inert, InertHost::Unknown, "{origin}");
-                assert_eq!(inert.hint(), super::super::INERT_HOST_HINT);
+                assert_eq!(inert.hint(), crate::discoverable::INERT_HOST_HINT);
             }
         }
 

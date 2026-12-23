@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::backend::bounded;
 use crate::error::Unimplemented;
 use crate::push_options::check_unique_key;
+use crate::push_recorder::{PushRecorder, Recording};
 use crate::{
     Capabilities, Capability, Delay, Envelope, JobId, PushOptions, PushReceipt, QueueBackend,
     QueueError, QueueName, TARGET, envelope,
@@ -171,6 +172,7 @@ pub(crate) async fn push_values(
     queue: &QueueName,
     payloads: Vec<Value>,
     options: &PushOptions,
+    recorder: Option<&PushRecorder>,
 ) -> Result<Vec<PushReceipt>, QueueError> {
     refuse_what_no_push_may_carry(producer.backend(), options)?;
 
@@ -180,6 +182,7 @@ pub(crate) async fn push_values(
         return Ok(Vec::new());
     }
 
+    let recording = Recording::of(recorder, &payloads);
     let envelopes: Vec<Envelope> = payloads
         .into_iter()
         .map(|payload| envelope::seal(payload, JobId::mint(), options.unique_key()))
@@ -189,7 +192,11 @@ pub(crate) async fn push_values(
         .map(|envelope| PushReceipt::new(queue.clone(), envelope.id().clone()))
         .collect();
     if let Some(kept) = keep(queue, &envelopes, options).await {
-        return kept.map(|()| receipts);
+        kept?;
+        if let Some(recording) = recording {
+            recording.tell_after_commit(receipts.clone()).await;
+        }
+        return Ok(receipts);
     }
     let mut envelopes = envelopes.into_iter();
     let mut accepted = 0;
@@ -209,6 +216,9 @@ pub(crate) async fn push_values(
                 source: Box::new(failed),
             });
         }
+        if let Some(recording) = &recording {
+            recording.tell(accepted, &receipts[accepted..accepted + size]);
+        }
         accepted += size;
     }
 }
@@ -219,14 +229,26 @@ pub(crate) async fn push_value(
     queue: &QueueName,
     payload: Value,
     options: &PushOptions,
+    recorder: Option<&PushRecorder>,
 ) -> Result<PushReceipt, QueueError> {
     refuse_what_no_push_may_carry(producer.backend(), options)?;
+    let recording = Recording::of(recorder, std::slice::from_ref(&payload));
     let envelope = envelope::seal(payload, JobId::mint(), options.unique_key());
     let receipt = PushReceipt::new(queue.clone(), envelope.id().clone());
     let envelopes = vec![envelope];
     match keep(queue, &envelopes, options).await {
-        Some(kept) => kept?,
-        None => enqueue(producer, queue, envelopes, options).await?,
+        Some(kept) => {
+            kept?;
+            if let Some(recording) = recording {
+                recording.tell_after_commit(vec![receipt.clone()]).await;
+            }
+        }
+        None => {
+            enqueue(producer, queue, envelopes, options).await?;
+            if let Some(recording) = recording {
+                recording.tell(0, std::slice::from_ref(&receipt));
+            }
+        }
     }
     Ok(receipt)
 }

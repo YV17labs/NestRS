@@ -405,8 +405,8 @@ NESTRS_REDIS__TLS_CERT_FILE=/run/secrets/redis-client.pem
 NESTRS_REDIS__TLS_KEY_FILE=/run/secrets/redis-client.key
 ```
 
-`redis`, `storage`, `authn` and `oauth__client` read them, and the certificate is
-verified whatever is set; `storage`, whose client presents none, refuses the last
+`redis`, `mail`, `storage`, `authn` and `oauth__client` read them, and the certificate
+is verified whatever is set; `storage`, whose client presents none, refuses the last
 two. A config of your own holds its
 [`ClientTls`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ClientTls.html)
 under a field named `tls`, or the boot refuses it. OpenTelemetry reads

@@ -3,22 +3,20 @@
 //! and the queue the port declares, the fact it publishes, its indexes and the names
 //! they hold. Read with `syn` over every file the port's module tree declares, as the
 //! compiler reads it, since a `use` tree names a file by more spellings than a text
-//! search follows. An item under `#[cfg(test)]` is not in it; one under any other
+//! search follows. An item only a test build reads is not in it; one under any other
 //! `#[cfg]` is, and a build leaving it out refuses the adapter that names it. No code
 //! reads such a condition.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
-use syn::{
-    Expr, ExprLit, Ident, ImplItem, Item, Lit, LitStr, Meta, MetaNameValue, Token, Type, UseTree,
-    Visibility,
-};
+use syn::{Ident, ImplItem, Item, LitStr, Token, Type, UseTree, Visibility};
 
 use crate::error::{CliError, CliResult, read_if_exists};
-use crate::lint::{is_cfg_test, is_test_only};
+use crate::lint::{canonical, is_cfg_test, is_test_only, path_attribute};
 use crate::naming::{Names, Transport};
 use crate::scaffold::in_its_own_file;
 
@@ -598,9 +596,10 @@ fn tree(index_file: &Path, root: &Path, index: syn::File) -> CliResult<Vec<Modul
             let Item::Mod(declared) = item else {
                 continue;
             };
-            let name = declared.ident.to_string();
             let mut path = module.path.clone();
-            path.push(name.clone());
+            path.push(declared.ident.to_string());
+            // The file of a module named for a keyword drops the `r#`.
+            let name = declared.ident.unraw().to_string();
             // At a file's top a `#[path]` is read from that file's folder, its
             // own name never added; inside an inline module, from its children's.
             let attributed = path_attribute(&declared.attrs).map(|relative| {
@@ -668,35 +667,12 @@ fn tree(index_file: &Path, root: &Path, index: syn::File) -> CliResult<Vec<Modul
     Ok(modules)
 }
 
-/// `items` but those `#[cfg(test)]` keeps out of the build.
+/// `items` but those only a test build reads.
 fn built(items: Vec<Item>) -> Vec<Item> {
     items
         .into_iter()
         .filter(|item| !is_test_only(item))
         .collect()
-}
-
-/// `path`, resolved where it exists, so two spellings of one file are one.
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// The file a `#[path = "…"]` names, relative to where it is resolved.
-fn path_attribute(attributes: &[syn::Attribute]) -> Option<PathBuf> {
-    attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("path"))
-        .find_map(|attribute| match &attribute.meta {
-            Meta::NameValue(MetaNameValue {
-                value:
-                    Expr::Lit(ExprLit {
-                        lit: Lit::Str(path),
-                        ..
-                    }),
-                ..
-            }) => Some(PathBuf::from(path.value())),
-            _ => None,
-        })
 }
 
 /// One `impl CrudService for <service>`, and the path its `type Entity` spells.
@@ -873,7 +849,8 @@ fn module_file(inside: &[String]) -> Option<PathBuf> {
     match inside {
         [module, ..] if module == "entity" => Some(PathBuf::from("entity.rs")),
         [module, stem, ..] if module == "entities" => {
-            Some(PathBuf::from(format!("entities/{stem}.rs")))
+            let file = stem.trim_prefix("r#");
+            Some(PathBuf::from(format!("entities/{file}.rs")))
         }
         _ => None,
     }
@@ -944,11 +921,16 @@ mod tests {
 
     #[test]
     fn a_moved_entity_is_read_at_its_new_file() {
-        let (_, entity) = crud(
-            "use super::entities::post::{Entity as Post};\n\
-             impl CrudService for PostsService { type Entity = Post; }\n",
-        );
-        assert_eq!(entity, Some(PathBuf::from("entities/post.rs")));
+        for (module, file) in [
+            ("post", "entities/post.rs"),
+            ("r#match", "entities/match.rs"),
+        ] {
+            let (_, entity) = crud(&format!(
+                "use super::entities::{module}::{{Entity as Post}};\n\
+                 impl CrudService for PostsService {{ type Entity = Post; }}\n",
+            ));
+            assert_eq!(entity, Some(PathBuf::from(file)));
+        }
     }
 
     #[test]
@@ -1056,9 +1038,10 @@ mod tests {
             "mod store;\nmod services;\nmod nested;\n#[path = \"legacy/writer.rs\"]\nmod writer;\n\
              mod inline {\n    mod deeper;\n    #[path = \"moved\"]\n    mod shifted {\n        \
              mod leaf;\n    }\n}\n#[path = \"pathed\"]\nmod relocated {\n    mod item;\n}\n\
-             #[cfg(test)]\nmod checks;\n",
+             mod r#match;\n#[cfg(test)]\nmod checks;\n",
         );
         write("store.rs", "");
+        write("match.rs", "");
         write(
             "services.rs",
             "mod articles;\n#[path = \"kept\"]\nmod grouped {\n    mod one;\n}\n",
@@ -1104,6 +1087,7 @@ mod tests {
             ("inline::shifted::leaf", "inline/moved/leaf.rs"),
             ("nested", "nested/mod.rs"),
             ("nested::inner", "nested/inner.rs"),
+            ("r#match", "match.rs"),
             ("relocated", "mod.rs"),
             ("relocated::item", "pathed/item.rs"),
             ("services", "services.rs"),

@@ -165,6 +165,8 @@ helm upgrade --install demo charts/demo \
   --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
   --set config.STORAGE__URL=s3://publish \
   --set config.STORAGE__ENDPOINT=https://s3.example.com \
+  --set config.MAIL__URL=smtps://smtp.example.com \
+  --set config.MAIL__FROM=no-reply@publish.example \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \

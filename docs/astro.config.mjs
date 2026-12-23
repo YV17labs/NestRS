@@ -361,6 +361,7 @@ export default defineConfig({
           items: [
             { autogenerate: { directory: 'queue' } },
             { autogenerate: { directory: 'redis-queue' } },
+            { autogenerate: { directory: 'mail' } },
             { autogenerate: { directory: 'schedule' } },
             { autogenerate: { directory: 'redis-schedule' } },
             { autogenerate: { directory: 'seaorm-schedule' } },

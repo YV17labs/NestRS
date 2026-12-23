@@ -129,18 +129,18 @@ pub enum CliError {
 
     /// `g entity` adding a second entity to a feature whose lone `entity.rs`
     /// cannot move to `entities/` with certainty: a reference the move would
-    /// break, by file and line.
+    /// break, or what holds the file where it stands, by file and line.
     #[error(
         "feature `{feature}` keeps its entity in `entity.rs`, and a second one moves it to \
          `entities/{stem}.rs` — but `{at}` holds {what}, which the move cannot rewrite with \
-         certainty. Point it at `entities::{stem}` yourself (a `super::` path in the moved \
-         file gains one level), then re-run"
+         certainty. {remedy}, then re-run"
     )]
     EntityMoveUncertain {
         feature: String,
         stem: String,
         at: String,
         what: &'static str,
+        remedy: String,
     },
 
     /// `g entity` on a port whose `#[capability]` holds the entity's name, where
@@ -203,6 +203,13 @@ pub enum CliError {
 
     #[error("{0}")]
     InvalidFeatureName(String),
+
+    /// `g entity` adding to `entities/` an entity whose table names no module there.
+    #[error(
+        "an entity in `entities/` is a module named for its table, and no module there can be \
+         `{0}`: pick the domain word around it"
+    )]
+    InvalidEntityName(String),
 
     /// A port's file `syn` does not read: what it would have said of the port cannot
     /// be told from its absence, so a generator writes nothing over a guess.

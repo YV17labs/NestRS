@@ -116,6 +116,10 @@ everything else is `pub(crate)` or private, and a `mod.rs` re-exporting
 everything cancels the encapsulation. **No `*_module.rs`, ever**: one
 `#[module]` per file, one `module.rs` per folder, two modules in two folders.
 
+**A path climbs one level at most**: `super::` names a sibling of the same folder,
+and anything further is written from the crate's root, `crate::<module>::`, by the
+module's re-export where it has one (`crate::posts::PostsService`).
+
 ## Configuration — one seam per config, decided by ownership
 
 | Whose config | Seam | In-code path |
@@ -231,6 +235,7 @@ type reads from its end**:
 | Capability (`#[capability]`) | `City`; `Transcoding` | `capability.rs` for the port's; `transcoding.rs` for one named for what it grants | `blog/blog.rs`, a module inside its namesake |
 | Transfer object, queue payload, GraphQL input | `LoginDto`, `TranscodeCommand`, `NameInput` | `dto.rs`, `dtos/login.rs`, `commands/transcode.rs`, `graphql/inputs/name.rs` | `dtos/login_dto.rs` |
 | Published fact | `PostPublishedEvent` | `event.rs`, `<fact>_event.rs` each where several | a plural folder: `events/` is the edge |
+| Mail (`#[mail]`) | `PostPublishedMail` | `mail.rs`, `mails/password_reset.rs` | `PostPublishedEmail` |
 | Queue marker (`#[queue]`) | `AudioQueue`, for the queue named `audio` | beside the payload it carries | `TranscodeQueue` |
 | Error, public or crate-private | `PostError` | `error.rs`, or beside the one concern raising it | `PostFailure` |
 | Custom provider | `RedisThrottlerStore`, `PublicationStore` | `store.rs`, `publication_store.rs` | a `…Service` |
@@ -264,9 +269,10 @@ edge or first word is another's; a file repeating its plural folder's word; a
 role file declaring no type of its role; and a vocabulary file whose stem
 reaches nothing it declares, where a word shared through the folder or its
 singular, an inflection (`scope.rs` holds `Scoped`), a function's namespace
-(`consume::attempt`) and `inventory.rs` pass. It reads no test and nothing under
-`src/bin/`. A queue marker, a sibling's word and a vocabulary file's exact
-pairing are review's.
+(`consume::attempt`) and `inventory.rs` pass. It also refuses a path climbing two
+levels or more, in every source, an entity's and a crate's root included, and in an
+attribute's string. It reads no test and nothing under `src/bin/`. A queue marker, a
+sibling's word and a vocabulary file's exact pairing are review's.
 
 ## Precedence — when a type carries a primitive role *and* logic
 
@@ -311,8 +317,8 @@ roles       mod  lib  main  module  service  controller  resolver  gateway
             tool  processor  tasks  listener  indicator  guard  strategy
             pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  input  capability
-plurals     services  entities  dtos  commands  inputs  guards
+singulars   dto  command  event  input  mail  capability
+plurals     services  entities  dtos  commands  inputs  mails  guards
             interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events
 families    oauth
@@ -325,6 +331,7 @@ families    oauth
 | REST body, in or out | `Dto` — `LoginDto` |
 | Queue payload, imperative ("do X", verb-led) | `Command` — `TranscodeCommand` |
 | Published fact, on the event bus or a queue (past tense) | `Event` — `OrderPlacedEvent` |
+| Mail, declared by `#[mail]` | `Mail` — `PostPublishedMail` |
 | WS message payload | `Dto` — `SendMessageDto` |
 | MCP parameters: a tool's, a prompt's, a resource's | `Dto` — `SearchPostsDto` |
 | GraphQL input, hand-written | `Input` — `NameInput` |

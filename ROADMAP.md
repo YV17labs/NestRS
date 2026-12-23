@@ -280,7 +280,12 @@ Ours are held to semver from their first release: each design is settled before 
   outbox.
 - **Laravel Rust**: a mail declared by a derive with its subject and view, Resend and SES transports and no SMTP, mail
   components, a preview in development, and a queued send held in memory until its transaction commits.
-- **Today**: nothing sends mail. An app wires its own client by hand and decides alone what happens on a rollback.
+- **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
+  port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit, and `Mailer::send`
+  sends one at once; `.mail_capture()` reads both in a test.
+- **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
+  part and preview; attachments and inline images; DKIM and the unsubscribe headers; a queued mail sealed at rest, so a
+  reset link can be pushed; a second server when the first is down.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;
@@ -292,7 +297,7 @@ Ours are held to semver from their first release: each design is settled before 
   - delivery is at least once, so a duplicate is possible and the docs say so;
   - no address appears in a log line or an error;
   - tests run against an in-process SMTP double over TLS, with no new CI service.
-- **Taken from the references**: a failure that says whether it is permanent, and an SMTP transaction reset when one
+- **Taken from the references**: a failure that says whether it is permanent, and a mail that reaches nobody when one
   recipient is refused, so a retry never sends twice (NestJS); the subject on the declaration and the preview (Laravel
   Rust).
 - **History**: a mail module was declined on 2026-10-08, when NestJS had none. The owner reopened it on 2026-11-17 and
@@ -578,14 +583,13 @@ Ours are held to semver from their first release: each design is settled before 
 
 ### 21. Less to write, simpler to look at
 
-- **References**: Laravel Rust, which writes `Inject<T>` for a dependency and `.with(…)` for a relation, and NestJS, whose
-  constructor takes a service by its type alone. The benchmark holds the same small app written with each.
+- **References**: Laravel Rust, which writes `.with(…)` for a relation, and NestJS, whose decorators say what the framework
+  does. The benchmark holds the same small app written with each.
 - **What it serves**: the fourth value of `AGENTS.md`, elegance. A developer who has never seen NestRS reads the code
   once and says what it does, and writes only what they decide.
 - **To build, before item 11**:
-  - `Inject<T>` in place of `#[inject]` over an `Arc<T>`;
+  - a provider or a `#[config]` held by value, without `#[inject]`, refused in place of filled with its default;
   - `#[capability]` in place of `#[subject]`, a word that names the caller in a token's `sub`;
-  - a path that climbs one level at most, held by `nestrs lint`;
   - guards written the same way on every edge, and the modules every app copies kept by the framework;
   - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
   - an error nobody described answered opaquely through `?` alone, and a log line that names no target;
@@ -594,8 +598,9 @@ Ours are held to semver from their first release: each design is settled before 
 - **To build with item 11**: an entity under the name the app writes, a relation loaded by one call, an authorized row
   and its answer each said once, a tenant said once in a policy, one spelling for an action.
 - **Constraints**: exposure stays explicit, rows stay filtered, an authorization stays declared in sight, and no compile
-  error that protects a developer today is lost.
-- **History**: the owner asked for it on 2026-12-22, and agreed to `Inject<T>` and `#[capability]` by name.
+  error that protects a developer today is lost. A decorator stays the way an app declares, and `#[inject]` stays
+  (`.claude/decisions/a-dependency-is-declared-by-inject.md`).
+- **History**: the owner asked for it on 2026-12-22, and agreed to `#[capability]` by name.
 
 ### Candidates
 

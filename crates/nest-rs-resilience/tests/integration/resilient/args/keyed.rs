@@ -299,8 +299,8 @@ mod scheduled {
     use nest_rs_schedule::{Scheduler, scheduled};
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     #[injectable]
     struct KeyedTasks {
@@ -410,8 +410,8 @@ mod listeners {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     /// A parcel left the depot, which the listener tells the carrier.
     #[derive(Clone)]
@@ -634,8 +634,8 @@ mod indicators {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     #[injectable]
     struct KeyedIndicator {
@@ -741,8 +741,8 @@ mod hooks {
     };
     use nest_rs_testing::{HeadlessApp, LogCapture};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{Journal, counting, fell_back};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     #[injectable]
     struct KeyedHooks {
@@ -842,8 +842,8 @@ mod routes {
     };
     use nest_rs_testing::TestApp;
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     type Preview = Result<String, ResilienceError<UpstreamDown>>;
 
@@ -921,8 +921,8 @@ mod operations {
     use nest_rs_testing::TestApp;
     use serde_json::{Value, json};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     #[resolver]
     struct KeyedResolver {
@@ -992,8 +992,8 @@ mod messages {
     use nest_rs_testing::TestApp;
     use nest_rs_ws::{WsModule, gateway, messages};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::counting;
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     type Preview = Result<String, ResilienceError<UpstreamDown>>;
 
@@ -1060,8 +1060,8 @@ mod tools {
     use nest_rs_testing::mcp::{call_method, call_tool, open_session, result};
     use serde_json::json;
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::{closed, counting};
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     const PATH: &str = "/mcp/keyed";
 
@@ -1160,8 +1160,8 @@ mod processor {
     use nest_rs_resilience::{BreakerState, ResilienceError, ResiliencePolicy, resilient};
     use serde::{Deserialize, Serialize};
 
-    use super::super::{UpstreamDown, upstream_down};
     use super::counting;
+    use crate::resilient::{UpstreamDown, upstream_down};
 
     static BARE: QueueBackend = QueueBackend::new("bare", Capabilities::NONE);
 

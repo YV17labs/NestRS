@@ -3,7 +3,7 @@ title: Batteries included
 description: Every capability NestRS ships, the feature that turns it on, and the page that documents it.
 ---
 
-NestRS ships 33 capabilities behind one dependency. Each is a Cargo feature you
+NestRS ships 34 capabilities behind one dependency. Each is a Cargo feature you
 name on the same line:
 
 ```toml title="apps/api/Cargo.toml"
@@ -161,6 +161,7 @@ impl AudioProcessor {
 |---|---|---|
 | `queue` | typed jobs, retries, dead letters | [Queue](/queue/) |
 | `redis-queue` | the queue on Valkey streams | [Redis queue](/redis-queue/) |
+| `mail` | typed mails, sent by SMTP from the unit that decided them | [Mail](/mail/) |
 | `schedule` | cron and interval jobs | [Schedule](/schedule/) |
 | `redis-schedule` | one firing across replicas, on Valkey | [Redis schedule](/redis-schedule/) |
 | `seaorm-schedule` | one firing across replicas, on Postgres | [SeaORM schedule](/seaorm-schedule/) |

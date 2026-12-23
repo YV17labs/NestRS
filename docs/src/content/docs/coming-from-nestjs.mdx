@@ -84,11 +84,18 @@ outside the caller's org answers `403`, an absent one `404`.
 | `forRootAsync({ useFactory })` | `for_root` and the environment, or [a factory](/extending/#opening-a-resource) |
 | `ServeStaticModule.forRoot()` | `StaticFilesModule::for_root(...)`, a folder or `Embedded::of::<WebAssets>()` |
 | `@nestjs/resilience` | `#[resilient(...)]` ([carrying it over](#carrying-resilience-over)) |
+| `@nestjs/mail`: `mailer.send(WelcomeMail, { to, data })` | `#[mail]`, its struct pushed on `MailQueue` or sent by `Mailer` ([Mail](/mail/)) |
+| `InMemoryMailTransport` | [`mail_capture()`](/mail/#testing) |
 | `Test.createTestingModule()` | `TestApp` booting the real `ApiModule` |
 | `createApplicationContext()` | `build()`, `init()`, `close()` ([no server](/fundamentals/lifecycle/#running-without-serving)) |
 | `nest g resource users` | `nestrs g resource users` |
 | `@nestjs/skills` | the generated `AGENTS.md` and [`nestrs docs`](/cli/#reading-the-docs-offline) |
 | DI resolved at run time | an access graph checked at boot |
+
+The mail rows were read in `@nestjs/mail` 1.0.1 on 2026-12-23. Two reflexes change with
+them: a mail pushed in the transaction that decided it is sent with no outbox handler to
+write, and a server refusing the sign-in (`535`) is tried again, since an operator mends a
+credential.
 
 ## Composing modules
 
@@ -375,7 +382,7 @@ One line replaces the entity's, `@ApiProperty()`'s and `@Field()`'s copies:
 ```rust title="crates/features/src/users/entities/user.rs (from the demo, abridged)"
 #[expose(
     name = "User",
-    service = super::super::service::UsersService,
+    service = crate::users::UsersService,
     graphql,
     soft_delete,
     timestamps

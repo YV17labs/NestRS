@@ -15,6 +15,7 @@ use nest_rs_health::{HealthConfig, HealthModule};
 use nest_rs_http::{
     HttpConfig, HttpControllerMeta, HttpEndpointMeta, HttpFallbackMeta, HttpModule,
 };
+use nest_rs_mail::{MailConfig, MailModule};
 use nest_rs_mcp::{McpConfig, McpModule};
 use nest_rs_oauth_client::{OAuthClientConfig, OAuthClientModule};
 use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule};
@@ -227,6 +228,14 @@ fn pinned_storage() -> StorageConfig {
     }
 }
 
+fn pinned_mail() -> MailConfig {
+    MailConfig {
+        url: "memory:///".into(),
+        from: "setups@acme.test".parse().ok(),
+        ..MailConfig::default()
+    }
+}
+
 imported_twice!(
     http,
     seeds = unseeded,
@@ -302,6 +311,13 @@ imported_twice!(
     seeds = |app| app.provide(pinned_storage()),
     bare = [StorageModule],
     pinned = [StorageModule::for_root(pinned_storage())],
+);
+
+imported_twice!(
+    mail,
+    seeds = |app| app.provide(pinned_mail()),
+    bare = [MailModule],
+    pinned = [MailModule::for_root(pinned_mail())],
 );
 
 imported_twice!(

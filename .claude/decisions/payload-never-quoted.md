@@ -19,18 +19,20 @@ at `error` when the session store fails, each tool call's arguments and reply at
 client's SNI at `warn`, tungstenite 0.27 a close frame's reason at `debug`,
 sqlx-postgres 0.9 a malformed `.pgpass` line with its password at `warn`, and
 opentelemetry-otlp 0.33 its request URL — whose userinfo or query may carry a
-collector's credential — and the collector's error body at `debug`. A line the
-framework's subscriber writes is the framework quoting the value, whoever
-emitted it, so the rule above reads on it.
+collector's credential — and the collector's error body at `debug`, and
+lettre 0.11, once its `tracing` feature is on, a refused address at `warn` and
+the credentials and the whole mail at `debug`. A line the framework's subscriber
+writes is the framework quoting the value, whoever emitted it, so the rule above
+reads on it.
 
 Every subscriber the framework ships therefore narrows the filter it is given
 by each such library's clamp: the library's events are written from the level
 below which it quotes nothing at most (`rmcp=off`, `h2=error`, `rustls=error`,
-`sqlx_postgres=error`, `tungstenite=info`, `opentelemetry-otlp=info`), and only
-those the filter writes. The clamps are a second filter every event must also
-pass, the clamps then the filter's own directives, so a directive naming the
-library, or one of its modules, replaces its clamp (`EnvFilter` keeps the later
-of two directives for one target): the opening is that visible line, and the
+`sqlx_postgres=error`, `tungstenite=info`, `opentelemetry-otlp=info`,
+`lettre=off`), and only those the filter writes. The clamps are a second filter
+every event must also pass, the clamps then the filter's own directives, so a
+directive naming the library, or one of its modules, replaces its clamp
+(`EnvFilter` keeps the later of two directives for one target): the opening is that visible line, and the
 deployment's to write. The framework's own targets and the app's are never
 clamped — a clamp reaching `nest_rs` does not compile — and what an app logs
 stays its own: the framework adds no runtime restriction there.

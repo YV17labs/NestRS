@@ -1,0 +1,84 @@
+[package]
+name = "nest-rs-mail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject and its text checked against its fields, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
+keywords = ["framework", "nestrs", "mail", "smtp", "email"]
+categories = ["web-programming", "email"]
+
+# docs.rs builds default features only, so the queued send, and every link naming
+# it, would be missing from the published page. The CI rustdoc gate builds the
+# same set: `cargo doc --workspace --all-features`.
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# The queued send: `MailQueue`, the job every pushed mail is, and
+# `MailQueueModule`, which drains it. An app sending at once compiles no queue.
+queue = ["dep:nest-rs-queue"]
+
+[dependencies]
+# `Secret`: the credentials, and a mail revealing one.
+nest-rs-core.workspace = true
+# `#[mail]`, re-exported: its expansion names this crate alone.
+nest-rs-mail-macros.workspace = true
+# `MailModule` owns its `#[config]`, `MailConfig` (namespace `mail`), loaded from
+# `<PREFIX>_MAIL__*`.
+nest-rs-config = { workspace = true, features = ["tls"] }
+# The address grammar, the RFC 5322 message and each SMTP command as written.
+# Private: none of its types stands in this crate's API.
+lettre.workspace = true
+# The connection the framework dials itself, so its certificate is verified
+# through `ClientTls` as every client's is.
+tokio.workspace = true
+tokio-rustls.workspace = true
+# `Either`: one type for a connection in plaintext and under TLS.
+tokio-util.workspace = true
+# An address's domain is read with the host parser of a URL, which keeps it in
+# ASCII and tells a name from an IP address.
+url.workspace = true
+# What the stored job holds of a mail.
+serde.workspace = true
+thiserror.workspace = true
+# The line a sent mail is, and the one a transport's panic is filed on.
+tracing.workspace = true
+# The Message-ID of a mail sent at once: a UUID v7.
+uuid.workspace = true
+# Behind `queue`: the port a pushed mail rides and is drained by.
+nest-rs-queue = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Self dev-dependency: the suite drains the mail queue whatever features a caller
+# builds with.
+nest-rs-mail = { path = ".", features = ["queue"] }
+# Pins the decorator's compile-time copies of the rules every mail is checked by
+# (tests/integration/message.rs).
+nest-rs-codegen = { path = "../nest-rs-codegen" }
+# A stored mail is read back from the JSON the queue keeps.
+serde_json.workspace = true
+# `printed`: what a failure holds back, read however it is printed; the
+# authority issuing what the suites' mail server presents; and, for the e2e, a
+# database of its own and the unit a mail is pushed in.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "orm", "queue", "tls"] }
+# `test-util` pauses time, so a transport that never answers meets the send's
+# bound without the suite waiting it.
+tokio = { workspace = true, features = ["test-util"] }
+# `figment::Jail` declares the profile `memory:///` is accepted or refused in.
+figment = { workspace = true, features = ["test"] }
+# The net a send can run under: the authentication guard's, around a strategy
+# injecting `Mailer`.
+nest-rs-authn = { path = "../nest-rs-authn" }
+nest-rs-http = { path = "../nest-rs-http" }
+# The e2e's services: the outbox keeping what a unit pushed, and the queue its
+# job rides. Path-only, so publishing drags neither.
+nest-rs-seaorm = { path = "../nest-rs-seaorm", features = ["queue"] }
+nest-rs-redis = { path = "../nest-rs-redis", features = ["queue"] }
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+
+[lints]
+workspace = true

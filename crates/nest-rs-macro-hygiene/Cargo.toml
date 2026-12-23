@@ -18,7 +18,7 @@ nest-rs = { path = "../nest-rs", default-features = false }
 # One feature per umbrella capability that owns a decorator, or a `for_root`
 # whose refusal a developer reads.
 [features]
-default = ["authn", "authz", "config", "events", "graphql", "health", "http", "mcp", "oauth-resource", "queue", "resilience", "schedule", "seaorm", "static-files", "ws"]
+default = ["authn", "authz", "config", "events", "graphql", "health", "http", "mail", "mcp", "oauth-resource", "queue", "resilience", "schedule", "seaorm", "static-files", "ws"]
 # `#[derive(PrincipalIdentity)]` on a claims type, and the custom `Strategy`
 # whose principal derives it, run by a guard a `#[controller]` binds.
 authn = ["nest-rs/authn"]
@@ -29,6 +29,7 @@ events = ["nest-rs/events"]
 graphql = ["nest-rs/graphql"]
 health = ["nest-rs/health"]
 http = ["nest-rs/http"]
+mail = ["nest-rs/mail"]
 mcp = ["nest-rs/mcp"]
 oauth-resource = ["nest-rs/oauth-resource"]
 queue = ["nest-rs/queue"]

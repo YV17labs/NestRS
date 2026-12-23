@@ -1,0 +1,5 @@
+error: #[mail] takes at most one `subject`
+ --> tests/integration/diagnostics/mail/mail_repeated_argument.rs:5:27
+  |
+5 | #[mail(subject = "Hello", subject = "Hi", text = "Hello")]
+  |                           ^^^^^^^

@@ -88,6 +88,9 @@ before the body: a post the caller may not update answers `403`.
 | an event, its listener | `emit`, [`#[on_event]`](/events/#listening) |
 | broadcasting | [a WebSocket gateway](/ws/#pushing-from-a-service) |
 | `Storage::disk()` | [`Storage`](/storage/) |
+| a mailable | [`#[mail]`](/mail/), its subject and its text written over its fields |
+| `Mail::to(…)->queue()`, `->send()` | [a push on `MailQueue`](/mail/#sending-from-a-unit), [`Mailer::send`](/mail/#sending-at-once) |
+| `Mail::fake()` | [`mail_capture()`](/mail/#testing) |
 | the `throttle` middleware | [`ThrottlerGuard`](/throttler/) |
 | `Http::get()` | your `reqwest` client under [`ReqwestMiddleware`](/reqwest/) |
 | Socialite | [`SocialModule`](/social/) |
@@ -96,6 +99,9 @@ before the body: a post the caller may not update answers `403`.
 | `config()` | [a `#[config]` struct](/configuration/) |
 | `Log::info()` | [`tracing::info!`](/logging/) |
 | an exception's `render()` | [`ToProblem`](/http/#errors) |
+
+The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has the same three, a
+mailable, a queued send and a fake (both read on 2026-12-23).
 
 ## Serving a request
 
@@ -163,7 +169,7 @@ One struct declares the table, the inputs and the wire type:
 ```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
 #[expose(
     name = "Post",
-    service = super::super::service::PostsService,
+    service = crate::posts::PostsService,
     graphql,
     soft_delete,
     timestamps
@@ -447,11 +453,12 @@ async fn users_list_returns_a_page() {
 
 Where `Queue::fake()` stood, a test runs the worker itself:
 
-```rust title="apps/worker/tests/e2e/module.rs (from the demo)"
+```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
 let worker = HeadlessApp::builder()
     .module::<WorkerModule>()
     .ephemeral_database::<migrations::Migrator>()
     .provide(RedisDatabase::WorkerRuns.config())
+    // …
     .build_headless()
     .await
     .expect("WorkerModule boots against the throwaway database and its own Redis database");
@@ -475,9 +482,10 @@ Push a job, then read what it wrote.
 
 ## What you bring yourself
 
-Mail, a cache, sessions, views and translations have no module here. Each is a
+A cache, sessions, views and translations have no module here. Each is a
 provider of your own over the crate you choose, opened and closed with the app
-([Extending](/extending/)).
+([Extending](/extending/)). A mail has no view either: [it is plain
+text](/mail/#limits).
 
 ## What fails if you get it wrong
 

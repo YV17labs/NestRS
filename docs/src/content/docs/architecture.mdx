@@ -123,6 +123,23 @@ pub struct UsersHttpModule;
 
 There is never a `*_module.rs`: a second module is a second folder.
 
+### Writing a path
+
+`super::` names a sibling of the same folder. Write anything further from the crate's
+root, by the name the module's `mod.rs` exports:
+
+```rust title="crates/features/src/posts/entities/post.rs (from the demo, abridged)"
+#[expose(
+    name = "Post",
+    service = crate::posts::PostsService,
+    graphql,
+    // …
+)]
+```
+
+A path then climbs one level at most, and says where it leads. `nestrs lint`
+[refuses one that climbs more](/cli/#checking-the-paths).
+
 ## Naming a provider
 
 The first question that answers settles the name:
@@ -192,6 +209,7 @@ policy, in `ability.rs`, named for what it is.
 | Queue payload | `TranscodeCommand` | `command.rs`, `commands/transcode.rs` | `commands/transcode_command.rs` |
 | GraphQL input | `NameInput` | `graphql/inputs/name.rs` | `graphql/inputs/name_input.rs` |
 | Published fact | `PostPublishedEvent` | `event.rs`, `post_published_event.rs` where several | a plural folder: `events/` is the edge |
+| Mail | `PostPublishedMail` | `mail.rs`, `mails/password_reset.rs` | `PostPublishedEmail` |
 | Queue marker | `AudioQueue`, for the queue named `audio` | beside the payload it carries | `TranscodeQueue` |
 | Error | `PostError` | `error.rs`, or beside the one concern raising it | `PostFailure` |
 | Custom provider | `PublicationStore` | `publication_store.rs` | a `…Service` |
@@ -264,6 +282,7 @@ strategies/jwt.rs        JwtStrategy
 entities/user.rs         User
 dtos/login.rs            LoginDto
 commands/transcode.rs    TranscodeCommand
+mails/password_reset.rs  PasswordResetMail
 ```
 
 The singular trait file stays at the parent. Events take no plural folder, since
@@ -286,8 +305,8 @@ roles       mod  lib  main  module  service  controller  resolver  gateway
             tool  processor  tasks  listener  indicator  guard  strategy
             pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  input  subject
-plurals     services  entities  dtos  commands  inputs  guards
+singulars   dto  command  event  input  mail  subject
+plurals     services  entities  dtos  commands  inputs  mails  guards
             interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events
 families    oauth
@@ -320,7 +339,8 @@ error: `queue` is reserved — the layout already spends it as the name of a tra
 ```
 
 A name that leads to another file is refused by `nestrs lint`, which prints the name or
-the file it should have ([Checking the names](/cli/#checking-the-names)).
+the file it should have ([Checking the names](/cli/#checking-the-names)). So is a path
+climbing two levels, with the path to write ([Checking the paths](/cli/#checking-the-paths)).
 
 ## Going further
 

@@ -3,23 +3,33 @@ use std::time::Duration;
 
 use chrono::Utc;
 use features::authz::AuthzAbility;
-use features::notifications::{Entity as Notifications, NotificationsQueueModule};
+use features::notifications::{
+    Entity as Notifications, NotificationsQueue, NotificationsQueueModule,
+};
 use features::posts::{
-    ActiveModel as PostActive, Entity as Posts, PostStatus, PostsModule, PostsService,
+    ActiveModel as PostActive, Entity as Posts, Model, Post, PostError, PostPublishedMail,
+    PostStatus, PostsModule, PostsService,
 };
 use features::testing::{RedisDatabase, connection, seed_org, seed_user};
-use features::users::UserRole;
+use features::users::{ActiveModel as UserActive, UserRole};
 use features::{Claims, Role, Subject};
 use nest_rs::authz::{Ability, AbilityBuilder, AbilityFactory, with_ability};
-use nest_rs::core::module;
+use nest_rs::core::{async_trait, module};
 use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
-use nest_rs::queue::{OutboxRelay, QueueWorker};
+use nest_rs::mail::{MailQueue, MailQueueModule};
+use nest_rs::queue::{
+    Capabilities, Envelope, JobProducer, Jobs, OutboxRelay, PushOptions, Queue, QueueBackend,
+    QueueError, QueueName, QueueWorker,
+};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::HeadlessApp;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, wait_until};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Set,
+    Statement,
+};
 use uuid::Uuid;
 
 #[module(
@@ -36,13 +46,39 @@ struct PublishingHarness;
         SeaOrmDatabaseModule,
         RedisQueueModule,
         NotificationsQueueModule,
+        MailQueueModule,
     ],
 )]
 struct NotifyingWorkerHarness;
 
-async fn author(conn: &DatabaseConnection) -> (Uuid, Uuid) {
+static REFUSING: QueueBackend = QueueBackend::new("refusing", Capabilities::NONE);
+
+struct RefusingProducer {
+    refused: &'static str,
+}
+
+#[async_trait]
+impl JobProducer for RefusingProducer {
+    fn backend(&self) -> &'static QueueBackend {
+        &REFUSING
+    }
+
+    async fn enqueue(
+        &self,
+        queue: &QueueName,
+        _envelopes: Vec<Envelope>,
+        _options: &PushOptions,
+    ) -> Result<(), QueueError> {
+        if queue.as_str() == self.refused {
+            return Err(QueueError::backend(std::io::Error::other(self.refused)));
+        }
+        Ok(())
+    }
+}
+
+async fn author(conn: &DatabaseConnection, email: &str) -> (Uuid, Uuid) {
     let org_id = seed_org(conn, "Acme").await;
-    let author_id = seed_user(conn, org_id, "Ada", "ada@acme.test", UserRole::User).await;
+    let author_id = seed_user(conn, org_id, "Ada", email, UserRole::User).await;
     (org_id, author_id)
 }
 
@@ -67,13 +103,16 @@ async fn draft(conn: &DatabaseConnection, org_id: Uuid, author_id: Uuid, title: 
     id
 }
 
-async fn status(conn: &DatabaseConnection, id: Uuid) -> PostStatus {
+async fn stored(conn: &DatabaseConnection, id: Uuid) -> Model {
     Posts::find_by_id(id)
         .one(conn)
         .await
         .expect("read the post")
         .expect("the post exists")
-        .status
+}
+
+async fn status(conn: &DatabaseConnection, id: Uuid) -> PostStatus {
+    stored(conn, id).await.status
 }
 
 fn publisher(org_id: Uuid, user: Uuid) -> Arc<Ability> {
@@ -97,11 +136,7 @@ async fn publish_in_an_attempt(
     actor: Arc<Ability>,
     attempt_succeeds: bool,
 ) -> Settlement {
-    let model = Posts::find_by_id(id)
-        .one(conn)
-        .await
-        .expect("read the draft")
-        .expect("the draft exists");
+    let model = stored(conn, id).await;
     let spec = UnitSpec::new(
         nest_rs::queue::unit::JOB,
         ExecutorScope::Job,
@@ -126,6 +161,55 @@ async fn publish_in_an_attempt(
     }
 }
 
+async fn publish_outside_a_transaction(
+    unit_of_work: &Arc<dyn UnitOfWork>,
+    svc: &PostsService,
+    model: Model,
+    actor: Arc<Ability>,
+) -> Result<Post, PostError> {
+    let spec = UnitSpec::new(
+        nest_rs::queue::unit::JOB,
+        ExecutorScope::Job,
+        TransactionPolicy::Pool,
+    );
+    run_unit(
+        Some(unit_of_work),
+        spec,
+        with_ability(actor, svc.publish(model)),
+        Result::is_ok,
+        |why| panic!("the pool honours the unit: {why}"),
+    )
+    .await
+}
+
+async fn publishing(
+    builder: TestAppBuilder,
+) -> (
+    HeadlessApp,
+    Arc<DatabaseConnection>,
+    Arc<PostsService>,
+    Arc<dyn UnitOfWork>,
+) {
+    let app = builder
+        .module::<PublishingHarness>()
+        .ephemeral_database::<migrations::Migrator>()
+        .mail_capture()
+        .build_headless()
+        .await
+        .expect("the publishing app boots against a throwaway database");
+    app.init().await.expect("the init hooks run");
+    let conn = connection(app.container());
+    let svc = app
+        .container()
+        .get::<PostsService>()
+        .expect("PostsService is provided");
+    let unit_of_work = app
+        .container()
+        .get_dyn::<dyn UnitOfWork>()
+        .expect("SeaOrmDatabaseModule binds the unit of work");
+    (app, conn, svc, unit_of_work)
+}
+
 async fn notifications(conn: &DatabaseConnection) -> Vec<String> {
     Notifications::find()
         .all(conn)
@@ -136,8 +220,20 @@ async fn notifications(conn: &DatabaseConnection) -> Vec<String> {
         .collect()
 }
 
+async fn queues_pushed_to(conn: &DatabaseConnection) -> Vec<String> {
+    conn.query_all_raw(Statement::from_string(
+        DatabaseBackend::Postgres,
+        "SELECT queue FROM nestrs_outbox ORDER BY seq",
+    ))
+    .await
+    .expect("read the outbox")
+    .iter()
+    .map(|row| row.try_get("", "queue").expect("a queue's name"))
+    .collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
+async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
     let app = HeadlessApp::builder()
         .module::<PublishingHarness>()
         .ephemeral_database::<migrations::Migrator>()
@@ -146,7 +242,8 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         .await
         .expect("the publishing app boots against a throwaway database and Redis");
     let conn = connection(app.container());
-    let (org_id, author_id) = author(&conn).await;
+    let email = format!("ada.{}@acme.test", Uuid::now_v7().simple());
+    let (org_id, author_id) = author(&conn, &email).await;
     let rolled_back = draft(&conn, org_id, author_id, "Rolled back").await;
     let committed = draft(&conn, org_id, author_id, "Committed").await;
     let relaying = app
@@ -194,6 +291,7 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         .module::<NotifyingWorkerHarness>()
         .provide_arc(conn.clone())
         .provide(RedisDatabase::PostsRollback.config())
+        .mail_capture()
         .build_headless()
         .await
         .expect("the notifications worker boots against the same database and Redis");
@@ -214,6 +312,14 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         seen.iter().any(|message| message.contains("Committed")),
         "the committed publish's notification arrives within 20s: {seen:?}",
     );
+    wait_until(Duration::from_secs(20), || {
+        worker
+            .mail()
+            .sent::<PostPublishedMail>()
+            .iter()
+            .any(|mail| mail.to().address() == email)
+    })
+    .await;
     draining
         .shutdown()
         .await
@@ -229,4 +335,129 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         "the queue is drained in order, one job at a time, so the committed publish's \
          notification lands after any job the rolled-back one could have left",
     );
+    let mail = worker.mail().assert_sent::<PostPublishedMail>(&email);
+    assert!(
+        mail.text().contains("\"Committed\""),
+        "the mail names the committed post: {}",
+        mail.text(),
+    );
+}
+
+#[tokio::test]
+async fn an_author_whose_address_no_mail_takes_is_published_and_only_the_org_is_notified() {
+    let (app, conn, svc, unit_of_work) = publishing(HeadlessApp::builder()).await;
+    let org_id = seed_org(&conn, "Acme").await;
+
+    for email in ["ada..lovelace@acme.test", "ada@127.0.0.1"] {
+        let author_id = seed_user(&conn, org_id, "Ada", email, UserRole::User).await;
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+        let logs = LogCapture::install();
+        assert_eq!(
+            publish_in_an_attempt(
+                &unit_of_work,
+                &svc,
+                &conn,
+                post,
+                publisher(org_id, author_id),
+                true,
+            )
+            .await,
+            Settlement::Settled,
+            "{email}",
+        );
+        assert_eq!(status(&conn, post).await, PostStatus::Published, "{email}");
+
+        let line = logs.expect_one(
+            features::posts::TARGET,
+            "post published with no mail: its mail could not be written",
+        );
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("id"), Some(post.to_string()));
+        assert_eq!(line.field("user_id"), Some(author_id.to_string()));
+        assert!(
+            line.field("error")
+                .is_some_and(|error| error.starts_with("the mail's address ")),
+            "{line:?}",
+        );
+        assert!(!line.quotes(email), "{line:?}");
+    }
+    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    assert_eq!(
+        queues_pushed_to(&conn).await,
+        [NotificationsQueue::NAME; 2],
+        "each publish pushes its notification and nothing else",
+    );
+}
+
+#[tokio::test]
+async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
+    let (app, conn, svc, unit_of_work) = publishing(HeadlessApp::builder()).await;
+    let org_id = seed_org(&conn, "Acme").await;
+    let elsewhere = seed_org(&conn, "Globex").await;
+    let admin = seed_user(&conn, org_id, "Eve", "eve@acme.test", UserRole::Admin).await;
+    let gone = seed_user(&conn, org_id, "Ada", "ada@acme.test", UserRole::User).await;
+    UserActive {
+        id: Set(gone),
+        deleted_at: Set(Some(Utc::now().fixed_offset())),
+        ..Default::default()
+    }
+    .update(&*conn)
+    .await
+    .expect("the author is deleted");
+    let foreign = seed_user(&conn, elsewhere, "Bob", "bob@globex.test", UserRole::User).await;
+
+    for (author_id, why) in [(gone, "deleted"), (foreign, "in another org")] {
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+        let logs = LogCapture::install();
+        assert_eq!(
+            publish_in_an_attempt(
+                &unit_of_work,
+                &svc,
+                &conn,
+                post,
+                publisher(org_id, admin),
+                true,
+            )
+            .await,
+            Settlement::Settled,
+            "{why}",
+        );
+        assert_eq!(status(&conn, post).await, PostStatus::Published, "{why}");
+
+        let line = logs.expect_one(
+            features::posts::TARGET,
+            "post published with no mail: its author cannot be read",
+        );
+        assert_eq!(line.level, "debug");
+        assert_eq!(line.field("id"), Some(post.to_string()));
+    }
+    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    assert_eq!(
+        queues_pushed_to(&conn).await,
+        [NotificationsQueue::NAME; 2],
+        "each publish pushes its notification and nothing else",
+    );
+}
+
+#[tokio::test]
+async fn a_push_the_queue_refuses_fails_the_publish() {
+    for refused in [NotificationsQueue::NAME, MailQueue::NAME] {
+        let jobs = Jobs::new(Arc::new(RefusingProducer { refused }));
+        let (_app, conn, svc, unit_of_work) =
+            publishing(HeadlessApp::builder().provide(jobs)).await;
+        let (org_id, author_id) = author(&conn, "ada@acme.test").await;
+        let post = draft(&conn, org_id, author_id, "Engines").await;
+
+        let published = publish_outside_a_transaction(
+            &unit_of_work,
+            &svc,
+            stored(&conn, post).await,
+            publisher(org_id, author_id),
+        )
+        .await;
+        let Err(PostError::Queue(QueueError::Backend(source))) = published else {
+            panic!("{refused}: {published:?}");
+        };
+        assert_eq!(source.to_string(), refused);
+    }
 }

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use super::climb::climbs;
 use super::evidence::Source;
+use super::modules::{Modules, canonical};
 use super::role::{Package, Place, Role, judge, readings};
 use super::{Breach, Finding};
 use crate::error::CliResult;
@@ -15,34 +17,95 @@ const SKIPPED: &[&str] = &["target", ".git", "node_modules", "migrations"];
 /// `checked` tells an empty finding list apart from a walk that read nothing.
 #[derive(Debug, Default)]
 pub struct Scan {
-    /// Files read that declare a type, an alias included.
+    /// Files the naming law judges: those declaring a type, an alias included.
     pub checked: usize,
     /// Every type whose name and file do not lead to each other, and every file
-    /// that declares no type of its role, or nothing its stem reaches: by path,
-    /// then in source order.
+    /// that declares no type of its role, or nothing its stem reaches, and every
+    /// path climbing more than one level: by file, its names before its paths.
     pub findings: Vec<Finding>,
-    /// Every file or directory the walk could not read, with the system's
-    /// answer: a file left unread is a file left unjudged.
+    /// Every directory the walk could not list, and every file the rules would read that it
+    /// could not, with the system's answer: a file left unread is a file left unjudged.
     pub unreadable: Vec<(PathBuf, std::io::Error)>,
-    /// Every file the rules would judge that Rust's parser refuses, relative to
+    /// Every file the rules would read that Rust's parser refuses, relative to
     /// the root the scan was given, with where it stopped: a file left unparsed
     /// is a file left unjudged.
     pub unparsable: Vec<(PathBuf, syn::Error)>,
 }
 
 /// Walk every `src/` file under `root` and read each type's name against the
-/// file it stands in. A workspace's root manifest that does not read fails it.
+/// file it stands in, and each path against the module it stands in. A
+/// workspace's root manifest that does not read fails it. A file only a `#[cfg(test)]`
+/// leads to answers for neither.
 pub fn scan(root: &Path) -> CliResult<Scan> {
-    let mut out = Scan::default();
-    walk(root, root, None, &mut out)?;
+    let mut walked = Walked::default();
+    walk(root, None, &mut walked)?;
+    let Walked {
+        files,
+        modules,
+        unreadable,
+    } = walked;
+    let mut out = Scan {
+        unreadable,
+        ..Scan::default()
+    };
+    let built = modules.built();
+    for (path, place, read) in files {
+        let by_folder = place.module_path();
+        let Some(module) = built.module(&canonical(&path), by_folder.clone()) else {
+            continue;
+        };
+        let read = if read.is_ok() && module != by_folder {
+            parse(&path).map(|file| judged(&place, &path, &file, module))
+        } else {
+            read
+        };
+        let relative = path.trim_prefix(root);
+        match read {
+            Ok(Judged { named, breaches }) => {
+                out.checked += usize::from(named);
+                out.findings
+                    .extend(breaches.into_iter().map(|breach| Finding {
+                        path: relative.to_path_buf(),
+                        breach,
+                    }));
+            }
+            Err(Unjudged::Unparsable(refused)) => {
+                out.unparsable.push((relative.to_path_buf(), refused));
+            }
+            Err(Unjudged::Unreadable(refused)) => out.unreadable.push((path, refused)),
+        }
+    }
     out.findings.sort_by(|a, b| a.path.cmp(&b.path));
     out.unparsable.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
+/// What a walk read, before it is known which files are a test's and which module each is.
+#[derive(Default)]
+struct Walked {
+    /// Each judged as it was read, as the module its folder makes of it: a tree kept until
+    /// its `mod`s are known would hold every source at once.
+    files: Vec<(PathBuf, Place, Result<Judged, Unjudged>)>,
+    modules: Modules,
+    unreadable: Vec<(PathBuf, std::io::Error)>,
+}
+
+/// What the rules say of one file.
+struct Judged {
+    /// Whether the naming law judges it: it declares a type.
+    named: bool,
+    breaches: Vec<Breach>,
+}
+
+/// Why no rule judged a file.
+enum Unjudged {
+    Unreadable(std::io::Error),
+    Unparsable(syn::Error),
+}
+
 /// `package` is carried down from the innermost `src/` entered: only source is judged, and a
 /// `tests/` tree names its files for the `src/` concern they cover.
-fn walk(dir: &Path, root: &Path, package: Option<&Package>, out: &mut Scan) -> CliResult<()> {
+fn walk(dir: &Path, package: Option<&Package>, out: &mut Walked) -> CliResult<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -67,54 +130,55 @@ fn walk(dir: &Path, root: &Path, package: Option<&Package>, out: &mut Scan) -> C
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if !SKIPPED.contains(&name) && !name.starts_with('.') {
                 let entered = (name == "src").then(|| Package::of(&path)).transpose()?;
-                walk(&path, root, entered.as_ref().or(package), out)?;
+                walk(&path, entered.as_ref().or(package), out)?;
             }
         } else if let Some(package) = package
             && name.ends_with(".rs")
         {
-            inspect(&path, root, package, out);
+            inspect(path, package, out);
         }
     }
     Ok(())
 }
 
-fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
-    let Some(place) = Place::of(path, package).filter(|place| !place.is_unread()) else {
+fn inspect(path: PathBuf, package: &Package, out: &mut Walked) {
+    let Some(place) = Place::of(&path, package) else {
         return;
     };
-    let source = match std::fs::read_to_string(path) {
-        Ok(source) => source,
-        Err(e) => {
-            out.unreadable.push((path.to_path_buf(), e));
-            return;
-        }
-    };
-    let relative = path.trim_prefix(root);
-    // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
-    // template string.
-    let source = match syn::parse_file(&source) {
-        Ok(file) => Source::read(&file),
-        Err(refused) => {
-            out.unparsable.push((relative.to_path_buf(), refused));
-            return;
-        }
-    };
-    if source.types.is_empty() {
-        return;
+    let read = parse(&path);
+    if let Ok(file) = &read {
+        out.modules.add(&path, place.module_path(), file);
     }
-    out.checked += 1;
+    if !place.is_unread() {
+        let judged = read.map(|file| judged(&place, &path, &file, place.module_path()));
+        out.files.push((path, place, judged));
+    }
+}
 
-    let mut breaches = judge(&place, &source);
-    if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
-        breaches.push(Breach::Slot {
-            declared: source.vocabulary,
-        });
+/// Rust's own parser, not a scan: this crate ships a `pub struct` inside a template string.
+fn parse(path: &Path) -> Result<syn::File, Unjudged> {
+    let source = std::fs::read_to_string(path).map_err(Unjudged::Unreadable)?;
+    syn::parse_file(&source).map_err(Unjudged::Unparsable)
+}
+
+/// `module` is the one the file is, from its crate's root.
+fn judged(place: &Place, path: &Path, file: &syn::File, module: Vec<String>) -> Judged {
+    let mut named = false;
+    let mut breaches = Vec::new();
+    if place.names_a_type() {
+        let source = Source::read(file);
+        if !source.types.is_empty() {
+            named = true;
+            breaches = judge(place, &source, &module);
+            if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
+                breaches.push(Breach::Slot {
+                    declared: source.vocabulary,
+                });
+            }
+        }
     }
-    out.findings
-        .extend(breaches.into_iter().map(|breach| Finding {
-            path: relative.to_path_buf(),
-            breach,
-        }));
+    breaches.extend(climbs(file, module));
+    Judged { named, breaches }
 }
 
 /// Whether a vocabulary file's stem reaches nothing the file declares. A role's
@@ -185,8 +249,8 @@ fn abbreviates(short: &str, long: &str) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::super::{Fact, Holder, Home};
     use super::*;
+    use crate::lint::{Fact, Holder, Home};
 
     #[test]
     fn a_word_reaches_its_own_inflections_compounds_and_abbreviation() {
@@ -218,6 +282,419 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join(name), body).unwrap();
         scan(dir).unwrap()
+    }
+
+    #[test]
+    fn a_climbing_path_is_refused_in_every_source_but_a_test_s() {
+        for (file, rooted) in [
+            ("lib.rs", Some("crate::Above")),
+            ("main.rs", Some("crate::Above")),
+            ("posts/mod.rs", Some("crate::posts::Above")),
+            ("posts/entity.rs", Some("crate::posts::entity::Above")),
+            (
+                "posts/entities/mod.rs",
+                Some("crate::posts::entities::Above"),
+            ),
+            (
+                "posts/entities/post.rs",
+                Some("crate::posts::entities::post::Above"),
+            ),
+            ("posts/constants.rs", Some("crate::posts::constants::Above")),
+            (
+                "type/http/controller.rs",
+                Some("crate::r#type::http::controller::Above"),
+            ),
+            ("gen/mod.rs", Some("crate::r#gen::Above")),
+            ("testing.rs", None),
+            ("posts/tests.rs", None),
+            ("posts/tests/post.rs", None),
+            ("bin/seed.rs", None),
+        ] {
+            let scan = scan_tree(&BTreeMap::from([(
+                format!("crates/features/src/{file}"),
+                vec!["mod a { mod b { use super::super::Above; } }".to_owned()],
+            )]));
+            let paths: Vec<&str> = scan
+                .findings
+                .iter()
+                .map(|finding| match &finding.breach {
+                    Breach::Climb { rooted, .. } => rooted.as_str(),
+                    other => panic!("{file}: {other:?}"),
+                })
+                .collect();
+            assert_eq!(paths, Vec::from_iter(rooted), "{file}");
+            assert_eq!(scan.checked, 0, "{file}");
+        }
+    }
+
+    /// A path counts from the module its file is, which the `mod`s leading to it say: a
+    /// `#[path]` sets it apart from the folder it stands in.
+    #[test]
+    fn a_path_counts_from_the_module_a_mod_makes_of_its_file() {
+        const WRITER: &str = "use super::super::orgs::Org;";
+        for (tree, rooted) in [
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "#[path = \"legacy/writer.rs\"]\nmod writer;",
+                    ),
+                    ("posts/legacy/writer.rs", WRITER),
+                ][..],
+                Some("crate::orgs::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/http/mod.rs",
+                        "#[path = \"../../writer.rs\"]\nmod writer;",
+                    ),
+                    ("writer.rs", WRITER),
+                ],
+                Some("crate::posts::orgs::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "#[path = \"legacy/writer.rs\"]\nmod r#match;",
+                    ),
+                    ("posts/legacy/writer.rs", "mod row;"),
+                    (
+                        "posts/legacy/row.rs",
+                        "mod inner {\n    use super::super::Org;\n}",
+                    ),
+                ],
+                Some("crate::posts::r#match::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "mod inner {\n    #[path = \"writer.rs\"]\n    mod r#match;\n}",
+                    ),
+                    (
+                        "posts/inner/writer.rs",
+                        "mod a { mod b { use super::super::Org; } }",
+                    ),
+                ],
+                Some("crate::posts::inner::r#match::Org"),
+            ),
+            // Above its crate's root.
+            (
+                &[
+                    ("lib.rs", "#[path = \"posts/http/writer.rs\"]\nmod writer;"),
+                    ("posts/http/writer.rs", WRITER),
+                ],
+                None,
+            ),
+            // The module its folder makes of it, where a `mod` says that one too.
+            (
+                &[
+                    (
+                        "lib.rs",
+                        "mod posts;\n#[path = \"posts/writer.rs\"]\nmod legacy;",
+                    ),
+                    ("posts/mod.rs", "mod writer;"),
+                    ("posts/writer.rs", WRITER),
+                ],
+                Some("crate::orgs::Org"),
+            ),
+            // The build's own, where a test names the file too.
+            (
+                &[
+                    ("lib.rs", "#[path = \"posts/http/writer.rs\"]\nmod writer;"),
+                    ("posts/mod.rs", "#[cfg(test)]\nmod http;"),
+                    ("posts/http/mod.rs", "mod writer;"),
+                    ("posts/http/writer.rs", "mod row { use super::super::Org; }"),
+                ],
+                Some("crate::Org"),
+            ),
+            // One root leads to it by its folder, as `mod x;` beside a crate's root does.
+            (
+                &[
+                    ("tool.rs", "mod writer;"),
+                    ("writer.rs", "mod row { use super::super::Org; }"),
+                ],
+                Some("crate::Org"),
+            ),
+            // What a binary of `src/bin/` declares, a crate of its own.
+            (
+                &[
+                    ("bin/seed.rs", "#[path = \"../writer.rs\"]\nmod writer;"),
+                    ("writer.rs", WRITER),
+                ],
+                None,
+            ),
+            (
+                &[
+                    ("bin/seed/main.rs", "mod args;"),
+                    (
+                        "bin/seed/args.rs",
+                        "#[path = \"../../writer.rs\"]\nmod writer;",
+                    ),
+                    ("writer.rs", WRITER),
+                ],
+                Some("crate::orgs::Org"),
+            ),
+            // Two files each leading to the other.
+            (
+                &[
+                    ("posts/mod.rs", "mod a;"),
+                    ("posts/a.rs", "#[path = \"b.rs\"]\nmod b;"),
+                    (
+                        "posts/b.rs",
+                        "#[path = \"a.rs\"]\nmod a;\nuse super::super::orgs::Org;",
+                    ),
+                ],
+                Some("crate::posts::orgs::Org"),
+            ),
+        ] {
+            let files = tree
+                .iter()
+                .map(|(path, source)| {
+                    let path = format!("crates/features/src/{path}");
+                    (path, vec![(*source).to_owned()])
+                })
+                .collect();
+            let scan = scan_tree(&files);
+            let paths: Vec<&str> = scan
+                .findings
+                .iter()
+                .map(|finding| match &finding.breach {
+                    Breach::Climb { rooted, .. } => rooted.as_str(),
+                    other => panic!("{tree:?}: {other:?}"),
+                })
+                .collect();
+            assert_eq!(paths, Vec::from_iter(rooted), "{tree:?}");
+        }
+    }
+
+    /// Breaks both rules.
+    const JUDGED: &str = "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
+
+    /// Declares a module, and does not parse.
+    const HALF: &str = "mod user;\nfn half(";
+
+    /// A file every way to which passes a `#[cfg(test)]` is a test's, wherever that gate
+    /// stands; one another way leads to, or none, is not.
+    #[test]
+    fn a_file_only_a_test_leads_to_is_judged_by_no_rule() {
+        let gated: &[&[(&str, &str)]] = &[
+            &[
+                ("posts/http/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(all(unix, all(test)))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/http.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures/mod.rs", "mod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/mod.rs",
+                    "#[cfg(test)]\nmod checks {\n    mod user;\n}",
+                ),
+                ("posts/checks/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/mod.rs",
+                    "mod inner {\n    #[cfg(test)]\n    mod user;\n}",
+                ),
+                ("posts/inner/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/service.rs",
+                    "#[cfg(test)]\n#[path = \"service_checks.rs\"]\nmod checks;",
+                ),
+                ("posts/service_checks.rs", "mod user;"),
+                ("posts/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "mod fixtures;"),
+                ("posts/fixtures/mod.rs", "#![cfg(test)]\nmod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("lib.rs", "#[cfg(test)]\nmod testing;"),
+                ("testing.rs", "mod user;"),
+                ("testing/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod r#match;"),
+                ("posts/match.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", HALF),
+            ],
+        ];
+        let built: &[&[(&str, &str)]] = &[
+            &[
+                ("posts/http/mod.rs", "mod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/http/mod.rs", "#[cfg(not(test))]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(all(unix, any(test, feature = \"fixtures\")))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(any(test, feature = \"fixtures\"))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(test)]\npub mod fixtures;\n#[cfg(not(test))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("lib.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("main.rs", "mod fixtures;"),
+                ("fixtures.rs", JUDGED),
+            ],
+            &[("posts/fixtures.rs", JUDGED)],
+            &[
+                (
+                    "posts/mod.rs",
+                    "#[cfg(test)]\nmod fixtures;\n#[path = \"fixtures/user.rs\"]\nmod user;",
+                ),
+                ("posts/fixtures/mod.rs", "mod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", HALF),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+        ];
+        for (trees, findings, checked) in [(gated, 0, 0), (built, 2, 1)] {
+            for tree in trees {
+                let files = tree
+                    .iter()
+                    .map(|(path, source)| {
+                        let path = format!("crates/features/src/{path}");
+                        (path, vec![(*source).to_owned()])
+                    })
+                    .collect();
+                let scan = scan_tree(&files);
+                assert_eq!(
+                    scan.findings.len(),
+                    findings,
+                    "{tree:?}: {:?}",
+                    scan.findings
+                );
+                assert_eq!(scan.checked, checked, "{tree:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_test_s_file_that_is_no_text_fails_nothing() {
+        for (index, unreadable) in [("#[cfg(test)]\nmod fixtures;", 0), ("mod fixtures;", 1)] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), &[("src/posts/mod.rs", index)]);
+            std::fs::write(dir.path().join("src/posts/fixtures.rs"), [0xff]).unwrap();
+            let scan = scan(dir.path()).unwrap();
+            assert_eq!(
+                scan.unreadable.len(),
+                unreadable,
+                "{index}: {:?}",
+                scan.unreadable
+            );
+        }
+    }
+
+    /// A file no rule reads leaves nothing unjudged in whatever state it is, a `mod` outside
+    /// `#[cfg(test)]` leading to it or none.
+    #[test]
+    fn a_file_no_rule_reads_fails_nothing_half_written_or_no_text() {
+        for file in [
+            "testing.rs",
+            "tests.rs",
+            "posts/testing.rs",
+            "posts/tests.rs",
+            "posts/tests/post.rs",
+            "bin/seed.rs",
+            "bin/seed/main.rs",
+        ] {
+            for source in [HALF.as_bytes(), &[0xff]] {
+                let dir = tempfile::tempdir().unwrap();
+                let index = "mod testing;\nmod tests;";
+                write(
+                    &dir.path().join("src"),
+                    &[("lib.rs", index), ("posts/mod.rs", index), (file, "")],
+                );
+                std::fs::write(dir.path().join("src").join(file), source).unwrap();
+                let scan = scan(dir.path()).unwrap();
+                assert!(scan.unparsable.is_empty(), "{file}: {:?}", scan.unparsable);
+                assert!(scan.unreadable.is_empty(), "{file}: {:?}", scan.unreadable);
+            }
+        }
+    }
+
+    /// The files whose name the law asks nothing of: no name in them is refused, each of
+    /// their paths is, and one the parser refuses is left unjudged like any other.
+    #[test]
+    fn a_file_answering_for_no_name_answers_for_its_paths() {
+        for file in [
+            "lib.rs",
+            "main.rs",
+            "build.rs",
+            "inventory.rs",
+            "posts/constants.rs",
+            "posts/entity.rs",
+            "posts/entities/post.rs",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = format!("crates/features/src/{file}");
+            let source = "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
+
+            write(dir.path(), &[(&path, source)]);
+            let read = scan(dir.path()).unwrap();
+            assert!(
+                matches!(
+                    read.findings.as_slice(),
+                    [Finding {
+                        breach: Breach::Climb { .. },
+                        ..
+                    }]
+                ),
+                "{file}: {:?}",
+                read.findings
+            );
+            assert_eq!(read.checked, 0, "{file}");
+
+            write(dir.path(), &[(&path, "pub struct DeskOperator {")]);
+            let half = scan(dir.path()).unwrap();
+            let unparsable: Vec<&Path> =
+                half.unparsable.iter().map(|(at, _)| at.as_path()).collect();
+            assert_eq!(unparsable, [Path::new(&path)]);
+        }
     }
 
     #[test]
@@ -388,6 +865,18 @@ mod tests {
         ("audit_queue/queue/processor.rs", &["pub struct AuditQueueProcessor; #[processor] impl AuditQueueProcessor {}"], ""),
         ("@apps/api/src/status/controller.rs", &["#[controller] pub struct StatusController;"], ""),
         ("@apps/api/src/status/controller.rs", &["#[controller] pub struct PingController;"], "`PingController` does not open with `Status`, its module's word => name it `StatusController`, or move it to a module of its own, `ping/controller.rs` — a name's first word is its module"),
+        ("posts/mail.rs", &["#[mail] pub struct PostPublishedMail;"], ""),
+        ("identity/mails/password_reset.rs", &["#[mail] pub struct PasswordResetMail;"], ""),
+        ("identity/mail.rs", &["#[mail] pub struct PasswordResetMail;"], "`PasswordResetMail` does not open with `Identity`, its module's word => move it to `identity/mails/password_reset.rs` — a word of its own takes a file of its own"),
+        ("posts/service.rs", &["#[injectable] pub struct PostsService;", "#[mail] pub struct PostPublishedMail;"], "`PostPublishedMail` stands in `service.rs` => move it to `posts/mail.rs` — a name's last word is its file"),
+        ("posts/queue/mail.rs", &["#[mail] pub struct PostPublishedMail;"], "`PostPublishedMail` stands in `queue/` => move it to `posts/mail.rs` — a mail lives at the port"),
+        ("posts/mail.rs", &["#[mail] pub struct PostPublished;"], "`PostPublished` carries `#[mail]` and does not end in `Mail` => name it `PostPublishedMail` — a name's last word is its file"),
+        ("posts/mail.rs", &["#[mail] pub struct PostPublishedEmail;"], "`PostPublishedEmail` carries `#[mail]` and does not end in `Mail` => name it `PostPublishedMail` — a name's last word is its file"),
+        ("identity/mails/password_reset_email.rs", &["#[mail] pub struct PasswordResetEmail;"], "`PasswordResetEmail` carries `#[mail]` and does not end in `Mail` => name it `PasswordResetMail` in `identity/mails/password_reset.rs` — a name's last word is its file"),
+        ("posts/mail.rs", &["#[mail] pub struct Email;"], "`Email` carries `#[mail]` and does not end in `Mail` => name it `PostMail` — a name's last word is its file"),
+        ("identity/mails/verify_email.rs", &["#[mail] pub struct VerifyEmailMail;"], ""),
+        ("posts/mails/welcome_mail.rs", &["#[mail] pub struct WelcomeMail;"], "`WelcomeMail` stands in `mails/welcome_mail.rs` => move it to `posts/mails/welcome.rs` — the folder says the rest"),
+        ("posts/mail.rs", &["pub struct Letter;"], "`mail.rs` declares `Letter`, and no type ending in `Mail` => name the file for what it declares, or the type for its role"),
         ("posts/services/input.rs", &["#[injectable] pub struct InputService;"], ""),
         ("posts/services/billing.rs", &["#[injectable] pub struct BillingService;"], ""),
         ("sign_in/services/oauth_client.rs", &["#[injectable] pub struct OAuthClientService;"], ""),
@@ -572,6 +1061,7 @@ mod tests {
         ("posts/guard.rs", &["use nest_rs::guards::Guard as Fw;", "pub struct Fence; impl Fw for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
         ("posts/guard.rs", &["use nest_rs::guards;", "pub struct Fence; impl guards::Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
         ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::PostGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here, the file's import of that name written in full at each use (`crate::authors::PostGuard`) — a name's last word is its file"),
+        ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::r#match::PostGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here, the file's import of that name written in full at each use (`crate::r#match::PostGuard`) — a name's last word is its file"),
         ("posts/guard.rs", &["use nest_rs::guards::Guard;", "use crate::authors::FenceGuard;", "pub struct Fence; impl Guard for Fence {}"], "`Fence` implements `Guard` and does not end in `Guard` => name it `FenceGuard` in `posts/guards/fence.rs`, or `PostGuard` here — a name's last word is its file"),
         ("authn/module.rs", &["use nest_rs::core::module;", "use nest_rs::authn::AuthnModule;", "#[module] pub struct AuthModule;"], "`AuthModule` does not open with `Authn`, its module's word => name it `AuthnModule`, the file's import of that name written in full at each use (`nest_rs::authn::AuthnModule`) — a name's first word is its module"),
         ("@apps/hello/src/module.rs", &["use nest_rs::core::module;", "use features::hello::HelloModule;", "#[module] pub struct AppModule;"], "`AppModule` does not open with `Hello`, its module's word => name it `HelloModule`, the file's import of that name written in full at each use (`features::hello::HelloModule`) — a name's first word is its module"),
@@ -683,6 +1173,82 @@ mod tests {
         }
     }
 
+    /// The import a remedy writes at each use is one the lint passes there: as the file spells
+    /// it, or from the crate's root where that climbs two levels or more.
+    #[test]
+    fn a_remedy_writes_an_import_in_full_as_the_lint_takes_it() {
+        for (import, written) in [
+            (
+                "super::super::feeds::PostsController",
+                "crate::posts::feeds::PostsController",
+            ),
+            (
+                "super::{super::r#match::PostsController, module}",
+                "crate::posts::r#match::PostsController",
+            ),
+            (
+                "self::super::super::feeds::PostsController",
+                "crate::posts::feeds::PostsController",
+            ),
+            (
+                "super::super::super::PostsController",
+                "crate::PostsController",
+            ),
+            ("super::PostsController", "super::PostsController"),
+            (
+                "crate::feeds::PostsController",
+                "crate::feeds::PostsController",
+            ),
+            (
+                "super::super::super::super::PostsController",
+                "super::super::super::super::PostsController",
+            ),
+        ] {
+            let scan = scan_tree(&BTreeMap::from([(
+                "crates/features/src/posts/http/controller.rs".to_owned(),
+                vec![
+                    "use nest_rs::http::controller;".to_owned(),
+                    format!("use {import};"),
+                    "#[controller]\npub struct AdminController;".to_owned(),
+                ],
+            )]));
+            let Breach::Name { home, .. } = &scan.findings[0].breach else {
+                panic!("{import}: {:?}", scan.findings);
+            };
+            assert_eq!(
+                home.holder,
+                Some(Holder::Import(written.to_owned())),
+                "{import}"
+            );
+        }
+
+        // Its file is the module a `#[path]` makes of it.
+        let scan = scan_tree(&BTreeMap::from([
+            (
+                "crates/features/src/feeds/mod.rs".to_owned(),
+                vec!["#[path = \"../posts/http/controller.rs\"]\nmod controller;".to_owned()],
+            ),
+            (
+                "crates/features/src/posts/http/controller.rs".to_owned(),
+                vec![
+                    "use nest_rs::http::controller;".to_owned(),
+                    "use super::super::orders::PostsController;".to_owned(),
+                    "#[controller]\npub struct AdminController;".to_owned(),
+                ],
+            ),
+        ]));
+        let holders: Vec<&Holder> = scan
+            .findings
+            .iter()
+            .filter_map(|finding| match &finding.breach {
+                Breach::Name { home, .. } => home.holder.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let written = Holder::Import("crate::orders::PostsController".to_owned());
+        assert_eq!(holders, [&written]);
+    }
+
     /// The name a `use` chunk binds and the path it stands for, a glob's aside.
     fn binds(chunk: &str) -> Option<(&str, &str)> {
         let path = chunk.strip_prefix("use ")?.strip_suffix(';')?;
@@ -740,7 +1306,7 @@ mod tests {
                         home,
                         second.as_ref().map(|second| &second.home),
                     )),
-                    Breach::Slot { .. } | Breach::Vacant { .. } => None,
+                    Breach::Slot { .. } | Breach::Vacant { .. } | Breach::Climb { .. } => None,
                 })
                 .collect();
             let firsts = (!remedies.is_empty()).then_some(None);

@@ -244,7 +244,8 @@ impl LazyTransaction {
     }
 
     /// Leave the boundary unable to commit, whatever a statement says next: an
-    /// atomic block left its savepoint in a state nothing can vouch for.
+    /// atomic block left its savepoint in a state nothing can vouch for, or an
+    /// update wrote a row its caller's grants refuse, or that nobody judged.
     pub(crate) fn poison_deterministic(&self) {
         poison_once(&self.poisoned, POISON_DETERMINISTIC);
     }
@@ -700,6 +701,16 @@ impl SeaOrmExecutor {
             SeaOrmExecutor::Pool(pool) => pool,
             SeaOrmExecutor::Lazy(lazy) => lazy.pool(),
             SeaOrmExecutor::Savepoint(block) => block.root().pool(),
+        }
+    }
+
+    /// Leave the transaction this handle runs on unable to commit, whatever its body then
+    /// answers: inside an atomic block, that block alone. The pool holds none.
+    pub(crate) fn poison(&self) {
+        match self {
+            SeaOrmExecutor::Pool(_) => {}
+            SeaOrmExecutor::Lazy(lazy) => lazy.poison_deterministic(),
+            SeaOrmExecutor::Savepoint(block) => block.poison_deterministic(),
         }
     }
 

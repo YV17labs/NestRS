@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use sea_orm::sea_query::Condition;
-use sea_orm::{EntityTrait, IdenStatic, Value};
+use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefused;
@@ -96,7 +96,7 @@ impl FieldSet {
     }
 
     /// The fields both sets permit.
-    fn narrowed(mut self, other: &FieldSet) -> FieldSet {
+    pub(crate) fn narrowed(mut self, other: &FieldSet) -> FieldSet {
         self.narrow(other);
         self
     }
@@ -119,6 +119,18 @@ pub(crate) struct Rule {
 }
 
 impl Rule {
+    fn condition(&self) -> Condition {
+        self.condition.clone()
+    }
+
+    /// Its condition of the one row an update wrote.
+    fn written<E: EntityTrait>(&self) -> Condition {
+        self.when
+            .as_ref()
+            .and_then(When::written::<E>)
+            .unwrap_or_else(|| self.condition())
+    }
+
     /// The grant a row meets by meeting both: the two conditions conjoined, the
     /// two `when`s, the columns both permit.
     fn and(&self, other: &Rule) -> Rule {
@@ -157,7 +169,7 @@ impl Rule {
 }
 
 /// The rows a rule's `when` narrows it to, its entity erased: the predicate a
-/// factory wrote, or two that [`Ability::intersection`] conjoined.
+/// factory wrote, or two conjoined, a rule's own or [`Ability::intersection`]'s.
 #[derive(Clone)]
 pub(crate) enum When {
     /// A `Predicate` of the rule's keyed subject.
@@ -202,6 +214,28 @@ impl When {
             When::Both(mine, theirs) => {
                 mine.pins::<E>(pinned, other) && theirs.pins::<E>(pinned, other)
             }
+        }
+    }
+
+    /// What an update's `RETURNING` asks of it, or `None` when a predicate is not the keyed
+    /// subject's.
+    fn written<E: EntityTrait>(&self) -> Option<Condition> {
+        Some(match self {
+            When::Predicate(predicate) => predicate_of::<E>(&**predicate)?.condition_of_written(),
+            When::Both(mine, theirs) => Condition::all()
+                .add(mine.written::<E>()?)
+                .add(theirs.written::<E>()?),
+        })
+    }
+
+    /// Whether it reads `column`; `true` when a predicate is not the keyed subject's, so a
+    /// write it cannot be read for is judged, never let through.
+    fn reads<E: EntityTrait>(&self, column: E::Column) -> bool {
+        match self {
+            When::Predicate(predicate) => {
+                predicate_of::<E>(&**predicate).is_none_or(|predicate| predicate.reads(column))
+            }
+            When::Both(mine, theirs) => mine.reads::<E>(column) || theirs.reads::<E>(column),
         }
     }
 }
@@ -496,22 +530,27 @@ impl Ability {
     pub fn condition_for<E: EntityTrait>(&self, action: Action) -> Condition {
         let subject = TypeId::of::<E>();
         match self.actions_at_site(action, subject) {
-            [action] => self.condition_of(*action, subject),
+            [action] => self.condition_of(*action, subject, Rule::condition),
             every => every.iter().fold(Condition::all(), |all, &action| {
-                all.add(self.condition_of(action, subject))
+                all.add(self.condition_of(action, subject, Rule::condition))
             }),
         }
     }
 
-    /// [`condition_for`](Self::condition_for) of one concrete action.
-    fn condition_of(&self, action: Action, subject: TypeId) -> Condition {
+    /// [`condition_for`](Self::condition_for) of one concrete action, `of` lowering each rule.
+    fn condition_of(
+        &self,
+        action: Action,
+        subject: TypeId,
+        of: fn(&Rule) -> Condition,
+    ) -> Condition {
         let mut grant = Condition::any();
         let mut deny = Condition::any();
         for rule in self.rules_for(action, subject) {
             if rule.inverted {
-                deny = deny.add(rule.condition.clone());
+                deny = deny.add(of(rule));
             } else {
-                grant = grant.add(rule.condition.clone());
+                grant = grant.add(of(rule));
             }
         }
         if grant.is_empty() {
@@ -574,19 +613,26 @@ impl Ability {
         let subject = TypeId::of::<E>();
         let columns: Vec<&'static str> = columns.iter().map(IdenStatic::as_str).collect();
         match self.actions_at_site(action, subject) {
-            [action] => self.condition_of_columns(*action, subject, &columns),
+            [action] => self.condition_of_columns(*action, subject, &columns, Rule::condition),
             every => every.iter().try_fold(Condition::all(), |all, &action| {
-                Ok(all.add(self.condition_of_columns(action, subject, &columns)?))
+                Ok(all.add(self.condition_of_columns(
+                    action,
+                    subject,
+                    &columns,
+                    Rule::condition,
+                )?))
             }),
         }
     }
 
-    /// [`condition_for_columns`](Self::condition_for_columns) of one concrete action.
+    /// [`condition_for_columns`](Self::condition_for_columns) of one concrete action, `of`
+    /// lowering each rule.
     fn condition_of_columns(
         &self,
         action: Action,
         subject: TypeId,
         columns: &[&'static str],
+        of: fn(&Rule) -> Condition,
     ) -> Result<Condition, ColumnsRefused> {
         let grants: Vec<&Rule> = self
             .rules_for(action, subject)
@@ -609,20 +655,20 @@ impl Ability {
             return Err(ColumnsRefused { columns: refused });
         }
         if permitting.is_empty() {
-            return Ok(self.condition_of(action, subject));
+            return Ok(self.condition_of(action, subject, of));
         }
         let mut out = Condition::all();
         for of_column in permitting {
-            out = out.add(of_column.iter().fold(Condition::any(), |any, &grant| {
-                any.add(grants[grant].condition.clone())
-            }));
+            out = out.add(
+                of_column
+                    .iter()
+                    .fold(Condition::any(), |any, &grant| any.add(of(grants[grant]))),
+            );
         }
         let deny = self
             .rules_for(action, subject)
             .filter(|rule| rule.inverted)
-            .fold(Condition::any(), |any, rule| {
-                any.add(rule.condition.clone())
-            });
+            .fold(Condition::any(), |any, rule| any.add(of(rule)));
         if !deny.is_empty() {
             out = out.add(deny.not());
         }
@@ -890,6 +936,33 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
         );
     }
     predicate
+}
+
+/// The columns of `E` some rule of `action` reads in a `when`, in the entity's order: what a
+/// write may change to take its row out of the caller's grants.
+pub fn columns_read<E: EntityTrait>(ability: &Ability, action: Action) -> Vec<E::Column> {
+    let rules: Vec<&Rule> = ability.rules_for(action, TypeId::of::<E>()).collect();
+    let read = |column| {
+        rules
+            .iter()
+            .filter_map(|rule| rule.when.as_ref())
+            .any(|when| when.reads::<E>(column))
+    };
+    E::Column::iter().filter(|&column| read(column)).collect()
+}
+
+/// The condition the row of `E` a write stored must meet, for that write's `RETURNING` alone:
+/// the rules of `action`, a concrete one, permitting each column of `chosen`, its caller's.
+pub fn condition_as_written<E: EntityTrait>(
+    ability: &Ability,
+    action: Action,
+    chosen: &[E::Column],
+) -> Condition {
+    let columns: Vec<&'static str> = chosen.iter().map(IdenStatic::as_str).collect();
+    ability
+        .condition_of_columns(action, TypeId::of::<E>(), &columns, Rule::written::<E>)
+        // A column no grant permits is refused before the write: closed all the same.
+        .unwrap_or_else(|_| no_row())
 }
 
 #[cfg(test)]

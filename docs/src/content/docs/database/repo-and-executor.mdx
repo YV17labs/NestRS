@@ -38,7 +38,7 @@ Repo::<Posts>::find_by_id(id).await?;      // None if absent OR out of scope
 Repo::<Posts>::scoped(Action::Read);       // RepoSelect<E> pre-filtered, chain freely
 Repo::<Posts>::with_tombstones(Action::Read);  // the same, deleted rows kept
 Repo::<Posts>::update(active).await?;      // RepoError::NotFound if out of scope or deleted;
-                                           // RepoError::Forbidden naming a column `.fields` withholds
+                                           // RepoError::Forbidden naming a column the grants refuse
 Repo::<Posts>::delete(model).await?;       // 0 rows if out of scope; purges a deleted row too
 Repo::<Posts>::can(Action::Update, &model).await?;  // the instance check, in SQL
 Repo::<Posts>::page(first, after, Condition::all()).await?;  // keyset page — see Pagination

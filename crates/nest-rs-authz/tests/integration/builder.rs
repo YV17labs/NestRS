@@ -5,7 +5,7 @@
 
 use std::any::TypeId;
 
-use nest_rs_authz::{AbilityBuilder, Action, FieldSet};
+use nest_rs_authz::{AbilityBuilder, Action, FieldSet, Predicate, PredicateBuilder};
 use nest_rs_guards::Scope;
 use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait};
 
@@ -142,6 +142,44 @@ fn a_malformed_cannot_fails_ability_construction() {
         msg.contains("relation predicate"),
         "the error explains the cause: {msg}"
     );
+}
+
+/// Negated, a malformed relation would hold for every row; beside a sound condition, a denial
+/// carrying it would bar none.
+#[test]
+fn a_malformed_relation_fails_construction_wherever_a_rule_holds_it() {
+    type Predicates = PredicateBuilder<child::Entity>;
+    fn malformed(p: &Predicates) -> Predicate<child::Entity> {
+        p.related::<child::Entity, _>(child::Relation::Parent, |c| c.eq(child::Column::Id, 1))
+    }
+    fn sound(p: &Predicates) -> Predicate<child::Entity> {
+        p.eq(child::Column::Id, 1)
+    }
+    #[track_caller]
+    fn refused(rule: impl FnOnce(&mut AbilityBuilder)) {
+        let mut b = AbilityBuilder::new();
+        rule(&mut b);
+        let err = b.build().err().expect("construction fails");
+        assert!(err.to_string().contains("relation predicate"), "{err}");
+    }
+    let nested: [fn(Predicates) -> Predicate<child::Entity>; 3] = [
+        |p| p.not(malformed(&p)),
+        |p| p.all([sound(&p), malformed(&p)]),
+        |p| p.any([sound(&p), malformed(&p)]),
+    ];
+
+    for condition in nested {
+        refused(|b| drop(b.cannot(Action::Update, child::Entity).when(condition)));
+    }
+    refused(|b| {
+        b.can(Action::Update, child::Entity)
+            .when(|p| p.related::<child::Entity, _>(child::Relation::Elder, |c| malformed(&c)));
+    });
+    refused(|b| {
+        b.can(Action::Update, child::Entity)
+            .when(|p| malformed(&p))
+            .when(|p| sound(&p));
+    });
 }
 
 #[test]

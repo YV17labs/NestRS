@@ -161,9 +161,9 @@ pub struct RuleSpec<'a, S: Subject, K = Can> {
     builder: &'a mut AbilityBuilder,
     action: Action,
     inverted: bool,
-    /// The predicate [`when`](Self::when) narrowed the rule's rows to, `None`
-    /// while the rule holds for every row.
-    rows: Option<Arc<dyn ErasedPredicate>>,
+    /// The predicates [`when`](Self::when) narrowed the rule's rows by, every one
+    /// to hold, empty while the rule holds for every row.
+    rows: Vec<Arc<dyn ErasedPredicate>>,
     /// The columns [`fields`](RuleSpec::fields) narrowed a grant to; named
     /// apart from that method, or a call on a denial would read as reaching a
     /// private field.
@@ -175,8 +175,8 @@ pub struct RuleSpec<'a, S: Subject, K = Can> {
 /// A [`when`](RuleSpec::when) predicate with its entity erased, so a rule on
 /// any [`Subject`] carries one; lowered to SQL only when its rule materializes.
 trait ErasedPredicate: Any + Send + Sync {
-    /// Whether it is the `Deny` a rejected relation leaves.
-    fn is_deny(&self) -> bool;
+    /// Whether it holds the `Deny` a rejected relation leaves, at any depth.
+    fn malformed(&self) -> bool;
 
     /// Whether it holds for every row by its shape, so it narrows nothing.
     fn is_always(&self) -> bool;
@@ -192,8 +192,8 @@ where
     E: EntityTrait,
     E::Column: Send + Sync + 'static,
 {
-    fn is_deny(&self) -> bool {
-        matches!(self, Predicate::Deny)
+    fn malformed(&self) -> bool {
+        Predicate::malformed(self)
     }
 
     fn is_always(&self) -> bool {
@@ -215,7 +215,7 @@ impl<'a, S: Subject, K> RuleSpec<'a, S, K> {
             builder,
             action,
             inverted,
-            rows: None,
+            rows: Vec::new(),
             columns: FieldSet::All,
             required_scopes: Vec::new(),
             kind: PhantomData,
@@ -294,19 +294,21 @@ impl<S: Subject> RuleSpec<'_, S> {
 // with `RowSubject`'s sentence, where an unmet impl bound reads as no method.
 impl<S: Subject, K> RuleSpec<'_, S, K> {
     /// `.when(|p| p.eq(users::Column::OrgId, actor.org_id))`: the rule holds
-    /// for the rows the predicate matches alone.
+    /// for the rows the predicate matches alone. Said more than once, for the rows
+    /// every predicate matches.
     pub fn when(mut self, build: impl FnOnce(PredicateBuilder<S>) -> Predicate<S>) -> Self
     where
         S: RowSubject,
     {
-        self.rows = Some(Arc::new(build(PredicateBuilder::new())));
+        self.rows.push(Arc::new(build(PredicateBuilder::new())));
         self
     }
 }
 
 impl<S: Subject> RuleSpec<'_, S> {
     /// Restrict the grant to these columns, named by their `Column`, whatever the
-    /// database or the wire calls them. Without this, every column is permitted.
+    /// database or the wire calls them. Without this, every column is permitted; said
+    /// more than once, the columns every call names.
     ///
     /// On a grant a reply reads, `Read` or `Manage`, a wire row built under it holds
     /// only these, and every other reads `null`: so a column it leaves out must be
@@ -321,7 +323,8 @@ impl<S: Subject> RuleSpec<'_, S> {
     where
         S: RowSubject<__Column = C>,
     {
-        self.columns = FieldSet::Only(columns.into_iter().map(|c| c.as_str()).collect());
+        self.columns = FieldSet::Only(columns.into_iter().map(|c| c.as_str()).collect())
+            .narrowed(&self.columns);
         if matches!(self.action, Action::Read | Action::Manage)
             && let Some((column, field)) =
                 crate::judged::unanswerable(TypeId::of::<S>(), &self.columns)
@@ -348,12 +351,12 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
     fn drop(&mut self) {
         // A `Deny` predicate only comes from a rejected `related(...)`. Checked
         // before the scope gate, so a developer error surfaces whatever the token.
-        if self.rows.as_deref().is_some_and(|rows| rows.is_deny()) {
+        if self.rows.iter().any(|rows| rows.malformed()) {
             self.malformed(Defect::Relation);
         }
         // No parenthesis of its own holds the rule in the scope, beside its denials
         // and the tombstone's: a text leaving its place there reaches past them.
-        if let Some(why) = self.rows.as_deref().and_then(|rows| rows.uncontained()) {
+        if let Some(why) = self.rows.iter().find_map(|rows| rows.uncontained()) {
             tracing::error!(
                 target: crate::TARGET,
                 action = self.action.as_str(),
@@ -386,21 +389,22 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
 
         // A `when` holding for every row is a rule no `when` narrows, so the
         // class gate reads a denial of that shape as the outright one it is.
-        self.rows.take_if(|rows| rows.is_always());
-        let condition = match self.rows.as_deref() {
-            Some(rows) => rows.condition(),
-            None => Condition::all(),
-        };
+        self.rows.retain(|rows| !rows.is_always());
+        let condition = self
+            .rows
+            .iter()
+            .fold(Condition::all(), |all, rows| all.add(rows.condition()));
+        let when = std::mem::take(&mut self.rows)
+            .into_iter()
+            .map(|rows| When::Predicate(rows as Arc<dyn Any + Send + Sync>))
+            .reduce(|one, other| When::Both(Arc::new(one), Arc::new(other)));
         self.builder.ability.add_rule(
             self.action,
             TypeId::of::<S>(),
             Rule {
                 inverted: self.inverted,
                 condition,
-                when: self
-                    .rows
-                    .take()
-                    .map(|rows| When::Predicate(rows as Arc<dyn Any + Send + Sync>)),
+                when,
                 fields: std::mem::take(&mut self.columns),
             },
         );
@@ -409,6 +413,8 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
 
 #[cfg(test)]
 mod tests {
+    use sea_orm::{DatabaseBackend, QueryFilter, QueryTrait};
+
     use super::*;
 
     mod widget {
@@ -592,5 +598,42 @@ mod tests {
 
         assert!(ability.can_class(Action::Read, subject()));
         assert!(ability.missing_scopes(Action::Read, subject()).is_empty());
+    }
+
+    /// The first `when`'s tenant is not dropped by the second.
+    #[test]
+    fn a_rule_saying_when_twice_holds_for_the_rows_both_admit() {
+        let mut ab = AbilityBuilder::new();
+        ab.can(Action::Read, widget::Entity)
+            .when(|p| p.eq(widget::Column::OrgId, 7))
+            .when(|p| p.eq(widget::Column::Id, 1));
+        let ability = ab.build().expect("a valid rule set");
+
+        let reads =
+            |org_id| ability.can::<widget::Entity>(Action::Read, &widget::Model { id: 1, org_id });
+        assert!(reads(7) && !reads(8));
+        let sql = widget::Entity::find()
+            .filter(ability.condition_for::<widget::Entity>(Action::Read))
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(
+            sql.contains(r#""widgets"."org_id" = 7"#) && sql.contains(r#""widgets"."id" = 1"#),
+            "{sql}",
+        );
+    }
+
+    #[test]
+    fn a_grant_saying_fields_twice_permits_the_columns_both_name() {
+        let mut ab = AbilityBuilder::new();
+        ab.can(Action::Update, widget::Entity)
+            .fields([widget::Column::OrgId])
+            .fields([widget::Column::Id, widget::Column::OrgId]);
+        let ability = ab.build().expect("a valid rule set");
+
+        let permits =
+            |column| ability.condition_for_columns::<widget::Entity>(Action::Update, &[column]);
+        assert!(permits(widget::Column::OrgId).is_ok());
+        let refused = permits(widget::Column::Id).expect_err("the first list leaves it out");
+        assert_eq!(refused.columns, ["id"]);
     }
 }

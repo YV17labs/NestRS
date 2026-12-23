@@ -179,7 +179,11 @@ seaorm-schedule = ["seaorm", "schedule", "nest-rs-seaorm/schedule"]
 # A scheduled method's `TransactionPolicy` is the database port's, a crate
 # `nest-rs-schedule` links already.
 schedule = ["dep:nest-rs-schedule", "database"]
-events = ["dep:nest-rs-events"]
+events = [
+    "dep:nest-rs-events",
+    # Beside `mail`, a mail sent, or given up, is an event.
+    "nest-rs-mail?/events",
+]
 # `Strategy::authenticate` takes a `nest_rs::http::Request` and a custom
 # strategy's neighbouring guard names `nest_rs::guards` — both are types the
 # developer has to *write*, so the capability closes over `http` (which brings
@@ -192,7 +196,12 @@ authn = ["dep:nest-rs-authn", "http", "nest-rs-testing?/authn"]
 # The OAuth 2.0 *client* role: obtaining a token from somebody else's
 # authorization server. Its transaction cookie is `JwtService`-signed, hence
 # `authn`.
-oauth-client = ["dep:nest-rs-oauth-client", "authn"]
+oauth-client = [
+    "dep:nest-rs-oauth-client",
+    "authn",
+    # Beside `mail`, a mailer signs in with a token its `OAUTH_*` variables ask for.
+    "nest-rs-mail?/oauth",
+]
 # The OAuth 2.0 *authorization server* role: RFC 6749 §5.1's access token
 # response, §5.2's token-endpoint error set and §2.3 client authentication.
 # `ClientAuthenticationGuard<S>` runs the app's own authn `Strategy`, which the

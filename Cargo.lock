@@ -3111,15 +3111,21 @@ dependencies = [
 name = "nest-rs-mail"
 version = "7.0.0"
 dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "figment",
+ "icu_normalizer",
  "lettre",
  "nest-rs-authn",
  "nest-rs-codegen",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-events",
  "nest-rs-http",
  "nest-rs-mail",
  "nest-rs-mail-macros",
+ "nest-rs-oauth-client",
  "nest-rs-queue",
  "nest-rs-redis",
  "nest-rs-seaorm",

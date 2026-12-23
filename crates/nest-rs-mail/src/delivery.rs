@@ -1,5 +1,7 @@
 use std::fmt;
+use std::sync::Arc;
 
+use crate::signer::MailSigner;
 use crate::{MailMessage, MailSecretMessage, Mailbox, MessageId};
 
 /// One attempt at a mail, as [`Mailer`](crate::Mailer) hands it to the
@@ -7,35 +9,21 @@ use crate::{MailMessage, MailSecretMessage, Mailbox, MessageId};
 ///
 /// `Debug` prints the Message-ID alone.
 pub struct MailDelivery {
-    message_id: MessageId,
-    from: Mailbox,
-    message: MailSecretMessage,
-    queued: bool,
+    pub(crate) message_id: MessageId,
+    pub(crate) from: Mailbox,
+    pub(crate) message: MailSecretMessage,
+    /// The mail in the place of `message`, where every mail goes to one address.
+    pub(crate) redirected: Option<MailSecretMessage>,
+    pub(crate) return_path: Option<Mailbox>,
+    pub(crate) signer: Option<Arc<MailSigner>>,
+    pub(crate) queued: bool,
 }
 
 impl MailDelivery {
-    pub(crate) fn new(
-        message_id: MessageId,
-        from: Mailbox,
-        message: MailSecretMessage,
-        queued: bool,
-    ) -> Self {
-        Self {
-            message_id,
-            from,
-            message,
-            queued,
-        }
-    }
-
     /// The identifier the mail goes under, the same on every attempt at one
     /// queued mail.
     pub fn message_id(&self) -> &MessageId {
         &self.message_id
-    }
-
-    pub(crate) fn into_message_id(self) -> MessageId {
-        self.message_id
     }
 
     /// Who sends it: the mail's own sender, else the configured one.
@@ -43,14 +31,31 @@ impl MailDelivery {
         &self.from
     }
 
-    /// The mail. What it holds may be a secret: nothing of it is logged.
+    /// Where a failed delivery is reported, SMTP's `MAIL FROM`: the configured
+    /// return path, else who sends it.
+    pub fn return_path(&self) -> &Mailbox {
+        self.return_path.as_ref().unwrap_or(&self.from)
+    }
+
+    /// The mail, its recipients the ones it goes to: where the mailer redirects its
+    /// mails, that one address. What it holds may be a secret: nothing of it is
+    /// logged.
     pub fn message(&self) -> &MailMessage {
+        self.redirected
+            .as_ref()
+            .unwrap_or(&self.message)
+            .expose_secret()
+    }
+
+    /// The mail as the app wrote it, whoever it goes to.
+    pub(crate) const fn as_written(&self) -> &MailMessage {
         self.message.expose_secret()
     }
 
-    /// Whether it comes off the queue, so no one waits on it.
-    pub(crate) const fn is_queued(&self) -> bool {
-        self.queued
+    /// What signs it where it leaves by SMTP: the mailer's own keys, whichever server
+    /// takes it.
+    pub(crate) fn signer(&self) -> Option<&MailSigner> {
+        self.signer.as_deref()
     }
 }
 
@@ -78,7 +83,15 @@ mod tests {
             "Text-marked".into(),
         )
         .expect("a mail");
-        let delivery = MailDelivery::new(MessageId::of("0190", &from), from, message.into(), false);
+        let delivery = MailDelivery {
+            message_id: MessageId::of("0190", &from),
+            from,
+            message: message.into(),
+            redirected: None,
+            return_path: None,
+            signer: None,
+            queued: false,
+        };
         let printed = format!("{delivery:?}");
         assert!(printed.contains("<0190@acme.test>"), "{printed}");
         for marked in ["marked", "ada", "no-reply", "home"] {

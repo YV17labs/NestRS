@@ -1,2 +1,2 @@
 mod memory;
-mod smtp;
+pub(crate) mod smtp;

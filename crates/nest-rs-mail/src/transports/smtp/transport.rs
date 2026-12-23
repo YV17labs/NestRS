@@ -1,6 +1,5 @@
-use lettre::Message;
-use lettre::address::Envelope;
-use lettre::message::SinglePart;
+use std::sync::Arc;
+
 use nest_rs_config::Surface;
 use nest_rs_core::async_trait;
 use nest_rs_core::client_operation::{
@@ -11,9 +10,11 @@ use url::Host;
 
 use super::dialer::SmtpDialer;
 use super::error::SmtpError;
-use super::pool::SmtpPool;
+use super::mail::SmtpMail;
+use super::pool::{SmtpPlaced, SmtpPool};
 use crate::backend::{Security, SmtpServer};
-use crate::{MailConfig, MailDelivery, MailError, MailTransport, Mailbox};
+use crate::instance::MailInstance;
+use crate::{MailConfig, MailDelivery, MailError, MailTokenSource, MailTransport};
 
 // lettre 0.11 quotes at `debug` each AUTH challenge it decodes, and every command
 // and answer of a connection of its own, once anything in the binary turns its
@@ -26,8 +27,8 @@ nest_rs_core::inventory::submit! {
 const PLAINTEXT_OPEN: &str = "the mail server is reached in plaintext outside a dev profile: its \
      credentials and every mail travel unencrypted";
 
-/// Every mail handed to a mail server, from the wait for a connection to the
-/// server's answer.
+/// Every mail handed to a mail server, from the connection it is given to the server's
+/// answer.
 const SMTP_CLIENT_OPERATION_DURATION: DurationHistogram = DurationHistogram::new(
     "smtp.client.operation.duration",
     "Duration of mail transactions sent to the mail server.",
@@ -49,8 +50,12 @@ pub(crate) struct SmtpTransport {
 }
 
 impl SmtpTransport {
-    pub(crate) fn new(server: SmtpServer, config: &MailConfig) -> nest_rs_config::Result<Self> {
-        warn_when_open(&server);
+    pub(crate) fn new(
+        server: SmtpServer,
+        config: &MailConfig,
+        instance: MailInstance,
+    ) -> nest_rs_config::Result<Self> {
+        warn_when_open(&server, &instance);
         Ok(Self {
             address: match &server.host {
                 Host::Domain(name) => name.clone(),
@@ -58,8 +63,47 @@ impl SmtpTransport {
                 Host::Ipv6(address) => address.to_string(),
             },
             port: server.port,
-            pool: SmtpPool::new(SmtpDialer::new(server, config)?, config.max_connections),
+            pool: SmtpPool::new(
+                SmtpDialer::new(server, config, instance)?,
+                config.max_connections,
+            ),
         })
+    }
+
+    /// Finish the sign-in with the token source the app provides, if any: it exists only
+    /// once every transport is built.
+    pub(crate) fn signs_in_by(
+        &self,
+        source: Option<Arc<dyn MailTokenSource>>,
+    ) -> nest_rs_config::Result<()> {
+        let dialer = self.pool.dialer();
+        let env = dialer.instance.reader();
+        dialer.sign_in.by(source, &dialer.server, &env)
+    }
+
+    /// `delivery` written for the wire, once a connection is its own to take.
+    pub(crate) async fn placed(
+        &self,
+        delivery: &MailDelivery,
+    ) -> Result<SmtpPlaced<'_>, MailError> {
+        // A mail that cannot be written fails without waiting.
+        let mail = SmtpMail::of(delivery)?;
+        Ok(self.pool.placed(mail, delivery.queued).await)
+    }
+
+    /// Hand `delivery` over by the connection it was `placed` on.
+    pub(crate) async fn deliver_placed(
+        &self,
+        placed: &SmtpPlaced<'_>,
+        delivery: &MailDelivery,
+    ) -> Result<(), MailError> {
+        let pending = self.pending(delivery.message().name());
+        let sent = self.pool.send(placed).await;
+        if let Some(pending) = pending {
+            let class = sent.as_ref().err().map(SmtpError::class);
+            pending.ended(&[], class.as_deref());
+        }
+        Ok(sent?)
     }
 
     /// The operation a send of `mail` is recorded as, started now; nothing where
@@ -81,14 +125,12 @@ impl SmtpTransport {
 #[async_trait]
 impl MailTransport for SmtpTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
-        let mail = rendered(delivery)?;
-        let pending = self.pending(delivery.message().name());
-        let sent = self.pool.send(&mail, delivery.is_queued()).await;
-        if let Some(pending) = pending {
-            let class = sent.as_ref().err().map(SmtpError::class);
-            pending.ended(&[], class.as_deref());
-        }
-        Ok(sent?)
+        let placed = self.placed(delivery).await?;
+        self.deliver_placed(&placed, delivery).await
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(self.pool.check().await?)
     }
 
     async fn close(&self) -> Result<(), MailError> {
@@ -101,54 +143,16 @@ impl MailTransport for SmtpTransport {
     }
 }
 
-/// `delivery` as RFC 5322 writes it, under the envelope the server is told.
-fn rendered(delivery: &MailDelivery) -> Result<Message, MailError> {
-    const UNWRITABLE: MailError =
-        MailError::invalid("message", "cannot be written as an RFC 5322 message");
-    let mail = delivery.message();
-    let recipients = mail.recipients();
-    let recipients = recipients
-        .into_iter()
-        .map(|to| to.envelope().clone())
-        .collect();
-    let sender = delivery.from();
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "its one case is an envelope with no recipient"
-    )]
-    let envelope =
-        Envelope::new(Some(sender.envelope().clone()), recipients).map_err(|_| UNWRITABLE)?;
-    let mut message = Message::builder()
-        .from(sender.header())
-        .to(mail.to().header())
-        .subject(mail.subject())
-        .message_id(Some(delivery.message_id().to_string()))
-        .date_now()
-        .envelope(envelope);
-    for copied in mail.cc() {
-        message = message.cc(copied.header());
-    }
-    if let Some(reply_to) = mail.reply_to().map(Mailbox::header) {
-        message = message.reply_to(reply_to);
-    }
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "the builder's error may quote an address"
-    )]
-    message
-        .singlepart(SinglePart::plain(mail.text().to_owned()))
-        .map_err(|_| UNWRITABLE)
-}
-
 /// One `warn` when a deployment reaches its server in plaintext off this machine:
 /// honoured, since its URL wrote it, and said once, where the transport is built.
-fn warn_when_open(server: &SmtpServer) {
+fn warn_when_open(server: &SmtpServer, instance: &MailInstance) {
     if server.security == Security::Plaintext
         && !server.on_loopback()
         && let Some(environment) = Surface::Open.opened_in_deployment()
     {
         tracing::warn!(
             target: crate::TARGET,
+            instance = instance.name(),
             environment = environment.as_str(),
             endpoint = %server,
             "{PLAINTEXT_OPEN}",
@@ -170,10 +174,11 @@ mod tests {
             from: "no-reply@acme.test".parse().ok(),
             ..MailConfig::default()
         };
-        let Ok(Backend::Smtp(server)) = config.backend() else {
+        let instance = MailInstance::of::<nest_rs_core::Unnamed>();
+        let Ok(Backend::Smtp(server)) = config.backend(&instance.reader()) else {
             panic!("{url} names a server");
         };
-        SmtpTransport::new(server, &config).unwrap_or_else(|refused| panic!("{refused}"));
+        SmtpTransport::new(server, &config, instance).unwrap_or_else(|refused| panic!("{refused}"));
     }
 
     #[test]

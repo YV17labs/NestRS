@@ -6,13 +6,21 @@
 //! again could end otherwise.
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
-//! one [`MailTransport`] the app is bound to: the one its URL names, or a
-//! vendor's, declared by a module of its own with [`BACKEND_REMEDY`]. A mail
+//! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,
+//! declared by a module of its own with [`BACKEND_REMEDY`]. A mail
 //! revealing a secret is a [`MailSecretMessage`], which is only ever sent so.
 //!
-//! With the feature `queue`, a mail pushed on `MailQueue` inside a unit of work
-//! commits with it, and `MailQueueModule` sends it, each attempt under the same
-//! Message-ID.
+//! An app opens as many mailers as it names, `MailModule<Newsletter>` each, and
+//! one takes over from another by [`MailConfig::fallback`]. Mails are signed with
+//! the keys of [`MailDkim`], the server is signed in to with a password or a
+//! token ([`MailOAuth`], [`MailTokenSource`]), and [`MailRedirect`] sends a staging
+//! deployment's to one address.
+//!
+//! With the feature `queue`, a mail pushed on `MailQueue`, or on the queue of a
+//! mailer the app names, inside a unit of work commits with it, and
+//! `MailQueueModule` sends it, each attempt under the same
+//! Message-ID. With the feature `events`, `MailSentEvent` and `MailFailedEvent`
+//! tell the app's bus how each mail ended.
 
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
@@ -21,24 +29,41 @@
 pub const TARGET: &str = "nest_rs::mail";
 
 mod backend;
+mod carrier;
 mod config;
 mod delivery;
+mod dkim;
 mod error;
+#[cfg(feature = "events")]
+mod failed_event;
+mod instance;
 mod mail;
 mod mailbox;
 mod mailer;
 mod message;
 mod message_id;
 mod module;
+mod oauth;
 #[cfg(feature = "queue")]
 mod queue;
+mod redirect;
 mod secret_message;
+#[cfg(feature = "events")]
+mod sent_event;
+mod signer;
+#[cfg(feature = "events")]
+mod telling;
+mod token;
+mod token_source;
 mod transport;
 mod transports;
 
 pub use config::MailConfig;
 pub use delivery::MailDelivery;
+pub use dkim::MailDkim;
 pub use error::MailError;
+#[cfg(feature = "events")]
+pub use failed_event::MailFailedEvent;
 pub use mail::Mail;
 pub use mailbox::Mailbox;
 pub use mailer::Mailer;
@@ -47,9 +72,15 @@ pub use message::MailMessage;
 pub use message::MailQueue;
 pub use message_id::MessageId;
 pub use module::{MailModule, MailSetup};
+pub use oauth::MailOAuth;
 #[cfg(feature = "queue")]
 pub use queue::MailQueueModule;
+pub use redirect::MailRedirect;
 pub use secret_message::MailSecretMessage;
+#[cfg(feature = "events")]
+pub use sent_event::MailSentEvent;
+pub use token::MailToken;
+pub use token_source::MailTokenSource;
 pub use transport::{BACKEND_REMEDY, MailTransport};
 
 #[doc(hidden)]
@@ -58,7 +89,11 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
+    pub use crate::mailer::sends;
+    #[cfg(feature = "queue")]
+    pub use crate::message::is_mail_queue;
     pub use crate::message::{NAME_MAX, addressed};
+    pub use crate::transport::SeatedTransport;
 }
 
 /// ```

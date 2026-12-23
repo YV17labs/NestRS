@@ -1,6 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use icu_normalizer::ComposingNormalizerBorrowed;
 use lettre::Address;
 use lettre::message::Mailbox as Parsed;
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,8 @@ const NOT_AN_ADDRESS: MailError = MailError::invalid(
 ///
 /// It is read from `ada@acme.test` or `Ada <ada@acme.test>`, and refuses a
 /// control character, a list, and a domain that is an IP address or holds a `%`;
-/// its domain is kept in ASCII. It has no `Display`, and its `Debug` prints neither part:
+/// its domain is kept in ASCII and its local part in NFC, so two spellings of one
+/// address are one. It has no `Display`, and its `Debug` prints neither part:
 /// [`address`](Self::address) is the one read.
 ///
 /// ```
@@ -82,23 +84,21 @@ impl Mailbox {
 
     /// `address`, already parsed, with its domain read as a host name.
     fn checked(name: Option<&str>, address: &Address) -> Result<Self, MailError> {
-        // `Host` reads a URL's host, where `%2E` is a dot: another domain.
-        if address.domain().contains('%') {
-            return Err(NOT_AN_ADDRESS);
-        }
-        let Ok(host) = Host::parse(address.domain()) else {
-            return Err(NOT_AN_ADDRESS);
-        };
-        let Host::Domain(domain) = host else {
-            return Err(MailError::invalid(
-                "address",
-                "names an IP address for a domain: name the domain",
-            ));
+        let domain = match host(address.domain()) {
+            Some(Host::Domain(domain)) => domain,
+            Some(_) => {
+                return Err(MailError::invalid(
+                    "address",
+                    "names an IP address for a domain: name the domain",
+                ));
+            }
+            None => return Err(NOT_AN_ADDRESS),
         };
         let name = name.map(str::trim).filter(|name| !name.is_empty());
+        let user = ComposingNormalizerBorrowed::new_nfc().normalize(address.user());
         Ok(Self {
             name: name.map(str::to_owned),
-            address: parsed(&format!("{}@{domain}", address.user()))?,
+            address: parsed(&format!("{user}@{domain}"))?,
         })
     }
 }
@@ -109,6 +109,33 @@ impl Mailbox {
 )]
 fn parsed<T: FromStr>(input: &str) -> Result<T, MailError> {
     input.parse().map_err(|_| NOT_AN_ADDRESS)
+}
+
+/// The host `text` names, a DNS name in lower-case ASCII.
+pub(crate) fn host(text: &str) -> Option<Host> {
+    // `Host` reads a URL's host, where `%2E` is a dot: another name.
+    if text.contains('%') {
+        return None;
+    }
+    // Nor does it hold a name to its labels: `$(POD_NAME)` and `a..b` are hosts to it.
+    Host::parse(text)
+        .ok()
+        .filter(|host| !matches!(host, Host::Domain(name) if !is_domain(name)))
+}
+
+/// Whether `name` is a domain name as RFC 5321 writes it (section 4.1.2).
+fn is_domain(name: &str) -> bool {
+    name.len() <= 253 && name.split('.').all(is_label)
+}
+
+/// Whether `label` is one of a domain name.
+pub(crate) fn is_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 /// A line break in a header's value starts another header.
@@ -214,6 +241,21 @@ mod tests {
     }
 
     #[test]
+    fn two_spellings_of_one_local_part_are_one_mailbox() {
+        let composed = read("zo\u{e9}@home.test");
+        assert_eq!(composed.address(), "zo\u{e9}@home.test");
+        let decomposed = "zoe\u{301}@home.test";
+        let stored = serde_json::json!({ "address": decomposed });
+        for (by, mailbox) in [
+            ("parsing", read(decomposed)),
+            ("new", Mailbox::new("", decomposed).expect("an address")),
+            ("decoding", serde_json::from_value(stored).expect("stored")),
+        ] {
+            assert_eq!(mailbox, composed, "by {by}");
+        }
+    }
+
+    #[test]
     fn a_name_is_taken_as_written_and_a_blank_one_is_none() {
         let named = |name| Mailbox::new(name, "ada@acme.test").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(named("Lovelace, <Ada>").name(), Some("Lovelace, <Ada>"));
@@ -244,6 +286,9 @@ mod tests {
             "ada@acme%2Etest",
             "Ada <ada@acme%2Etest>",
             "ada@b%6Cocked.test",
+            "ada@acme_mail.test",
+            "ada@acme..test",
+            "ada@-acme.test",
         ] {
             let error = input.parse::<Mailbox>().expect_err(input);
             assert!(error.is_permanent(), "{input}");

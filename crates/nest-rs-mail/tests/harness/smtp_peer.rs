@@ -19,6 +19,9 @@ pub(crate) const MESSAGE: &str = "MESSAGE";
 /// unless scripted.
 pub(crate) const LINE: &str = "LINE";
 
+/// What signs a session in.
+const ACCEPTED: &str = "235 2.7.0 accepted";
+
 /// A mail server on loopback, scripted verb by verb.
 pub(crate) struct SmtpPeer {
     port: u16,
@@ -154,6 +157,13 @@ impl SmtpPeer {
         *lock(&self.state.extensions) = extensions.iter().map(|it| (*it).to_owned()).collect();
     }
 
+    /// Whether every step scripted for `verb` was played.
+    pub(crate) fn taken(&self, verb: &str) -> bool {
+        lock(&self.state.script)
+            .get(verb)
+            .is_none_or(VecDeque::is_empty)
+    }
+
     /// How many connections it accepted.
     pub(crate) fn connections(&self) -> usize {
         lock(&self.state.sessions).len()
@@ -267,22 +277,30 @@ async fn converse<S: AsyncRead + AsyncWrite + Unpin>(
         let usual = match verb.as_str() {
             "EHLO" => state.offered(encrypted),
             "STARTTLS" => "220 go ahead".to_owned(),
-            "AUTH" if line.ends_with("LOGIN") => "334 VXNlcm5hbWU6".to_owned(),
-            "AUTH" => "235 2.7.0 accepted".to_owned(),
+            // A mechanism alone waits for its response.
+            "AUTH" if line.ends_with(" LOGIN") => "334 VXNlcm5hbWU6".to_owned(),
+            "AUTH" if line.split(' ').count() == 2 => "334 ".to_owned(),
+            "AUTH" => ACCEPTED.to_owned(),
             "DATA" => "354 go ahead".to_owned(),
             "QUIT" => "221 2.0.0 bye".to_owned(),
             _ => "250 2.0.0 ok".to_owned(),
         };
-        let reply = state.answer(&verb, &usual).await?;
+        let mut reply = state.answer(&verb, &usual).await?;
         say(&mut stream, &reply).await?;
         let accepted = reply.starts_with('2');
         match verb.as_str() {
             "STARTTLS" if accepted => return Some(stream.into_inner()),
-            "AUTH" if reply.starts_with("334") => {
-                for next in ["334 UGFzc3dvcmQ6", "235 2.7.0 accepted"] {
+            "AUTH" => {
+                let mut password = line.ends_with(" LOGIN");
+                while reply.starts_with("334") {
                     let line = heard(&mut stream).await?;
                     lock(&state.sessions)[session].push(line);
-                    let reply = state.answer("AUTH", next).await?;
+                    let next = if std::mem::take(&mut password) {
+                        "334 UGFzc3dvcmQ6"
+                    } else {
+                        ACCEPTED
+                    };
+                    reply = state.answer("AUTH", next).await?;
                     say(&mut stream, &reply).await?;
                 }
             }

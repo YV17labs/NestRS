@@ -1,15 +1,23 @@
 use std::future::pending;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use nest_rs_core::async_trait;
+use nest_rs_core::{Correlation, async_trait, injectable, module, with_request_scope};
+use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailSecretMessage, MailTransport, Mailer,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule,
+    MailSecretMessage, MailSentEvent, MailTransport, Mailer,
+};
+use nest_rs_queue::__private::nest_rs_database::__private::with_executor;
+use nest_rs_queue::__private::nest_rs_database::{
+    AtomicBlock, Deferred, Executor, HeldTransaction, Holds, Outbox,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture};
 use serde_json::json;
 
-use crate::{Recorder, WELCOME, over, sending};
+use crate::queue::processor::{SlowListener, SlowModule, Slowness};
+use crate::{HearingModule, MailsListener, Recorder, WELCOME, heard, over, sending, stopped};
 
 async fn booted(
     transport: Arc<dyn MailTransport>,
@@ -91,6 +99,10 @@ impl MailTransport for Silent {
     async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
         pending().await
     }
+
+    async fn check(&self) -> Result<(), MailError> {
+        pending().await
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -107,6 +119,13 @@ async fn a_transport_that_never_answers_is_cut_at_the_bound() {
         "{refused:?}"
     );
     assert_eq!(asked.elapsed(), Duration::from_secs(7));
+
+    let refused = mailer.check().await.expect_err("no answer");
+    assert!(
+        matches!(refused, MailError::Unanswered { within } if within == Duration::from_secs(7)),
+        "{refused:?}"
+    );
+    assert_eq!(asked.elapsed(), Duration::from_secs(14));
 }
 
 #[tokio::test]
@@ -150,4 +169,164 @@ async fn a_mail_of_a_newer_format_is_left_to_a_newer_release() {
     let refused = mailer.send(newer).await.expect_err("not whole");
     assert!(matches!(refused, MailError::NewerFormat), "{refused:?}");
     assert!(transport.accepted().is_empty());
+}
+
+/// An app hearing its mails, over a transport answering `answer`.
+async fn hearing(
+    answer: impl Fn() -> Result<(), MailError> + Send + Sync + 'static,
+) -> (HeadlessApp, Arc<Mailer>) {
+    let app = over(Recorder::answering(answer), sending())
+        .module::<HearingModule>()
+        .build_headless()
+        .await
+        .unwrap_or_else(|refused| panic!("{refused:#}"));
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    (app, mailer)
+}
+
+#[tokio::test]
+async fn a_mail_sent_is_heard_by_its_name_and_its_message_id() {
+    let (app, mailer) = hearing(|| Ok(())).await;
+    let id = mailer.send(welcome()).await.expect("accepted");
+    assert_eq!(
+        heard(app).await,
+        [format!(
+            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: {id:?} }}"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_mail_given_up_is_heard_and_whether_for_good() {
+    let refusals: [(fn() -> MailError, bool); 2] = [
+        (|| MailError::unavailable("the server is down"), false),
+        (|| MailError::permanent("unknown sender"), true),
+    ];
+    for (refusal, permanent) in refusals {
+        let (app, mailer) = hearing(move || Err(refusal())).await;
+        mailer.send(welcome()).await.expect_err("refused");
+        let heard = heard(app).await;
+        let [event] = &heard[..] else {
+            panic!("{heard:?}");
+        };
+        assert!(
+            event.starts_with("MailFailedEvent { mail: \"WelcomeMail\", message_id: MessageId("),
+            "{event}"
+        );
+        assert!(
+            event.ends_with(&format!("@acme.test>\"), permanent: {permanent} }}")),
+            "{event}"
+        );
+    }
+}
+
+/// Sends two mails at each end it hears of, one of them from a task of its own, until
+/// its third.
+#[injectable]
+struct AgainListener {
+    #[inject]
+    mailer: Arc<Mailer>,
+    heard: AtomicUsize,
+}
+
+impl AgainListener {
+    async fn again(&self) {
+        if self.heard.fetch_add(1, Ordering::SeqCst) < 2 {
+            drop(self.mailer.send(welcome()).await);
+            let (mailer, mail) = (Arc::clone(&self.mailer), welcome());
+            let spawned = tokio::spawn(async move { mailer.send(mail).await });
+            drop(spawned.await.expect("joined"));
+        }
+    }
+}
+
+#[listeners]
+impl AgainListener {
+    #[on_event]
+    async fn on_sent(&self, _: MailSentEvent) {
+        self.again().await;
+    }
+
+    #[on_event]
+    async fn on_failed(&self, _: MailFailedEvent) {
+        self.again().await;
+    }
+}
+
+#[module(imports = [EventsModule, MailModule], providers = [AgainListener])]
+struct AgainModule;
+
+#[tokio::test]
+async fn a_listener_sending_by_the_mailer_it_hears_is_heard_once() {
+    let answers: [fn() -> Result<(), MailError>; 2] =
+        [|| Ok(()), || Err(MailError::permanent("550"))];
+    for answer in answers {
+        let recorder = Recorder::answering(answer);
+        let app = over(recorder.clone(), sending())
+            .module::<AgainModule>()
+            .build_headless()
+            .await
+            .expect("boots");
+        let mailer = app.container().get::<Mailer>().expect("provided");
+        assert_eq!(mailer.send(welcome()).await.is_ok(), answer().is_ok());
+        let listener = app.container().get::<AgainListener>().expect("provided");
+        stopped(app).await;
+        assert_eq!(listener.heard.load(Ordering::SeqCst), 1);
+        assert_eq!(recorder.asked(), 3);
+    }
+}
+
+/// A job of the app's own waiting for them would be cut by its bound, and the mail sent
+/// again.
+#[tokio::test(start_paused = true)]
+async fn a_send_answers_before_its_listeners_which_outlive_whoever_sent() {
+    let transport = Arc::new(Recorder::default());
+    let app = over(transport.clone(), sending())
+        .provide(Slowness(Duration::from_mins(1)))
+        .module::<SlowModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let job = async move { mailer.send(welcome()).await };
+    let bounded = tokio::time::timeout(Duration::from_secs(1), job).await;
+    bounded.expect("nothing holds the job").expect("accepted");
+    tokio::time::sleep(Duration::from_mins(2)).await;
+    let listener = app.container().get::<SlowListener>().expect("provided");
+    assert_eq!(listener.heard.load(Ordering::SeqCst), 1);
+    assert_eq!(transport.asked(), 1);
+}
+
+/// A transaction that rolls back: what waits for its commit never runs.
+pub(crate) struct RolledBack;
+
+impl Executor for RolledBack {
+    fn holds(&self) -> Holds<'_> {
+        Holds::Transaction(self)
+    }
+}
+
+impl HeldTransaction for RolledBack {
+    fn after_commit(&self, _: Deferred) {}
+
+    fn savepoint(&self) -> Arc<dyn AtomicBlock> {
+        unreachable!("no test opens a savepoint on this unit")
+    }
+
+    fn outbox(&self) -> Option<&dyn Outbox> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn a_mail_is_heard_in_its_sender_s_trace_and_whatever_its_unit_ends_in() {
+    let (app, mailer) = hearing(|| Ok(())).await;
+    let listener = app.container().get::<MailsListener>().expect("provided");
+    let correlation = Correlation::minted(None);
+    let sent = with_executor(Arc::new(RolledBack), mailer.send(welcome()));
+    let sent = with_request_scope(None, correlation.clone(), sent).await;
+    sent.expect("accepted");
+    assert_eq!(heard(app).await.len(), 1, "the mail left all the same");
+    let trace = *listener.trace.lock().expect("lock");
+    assert_eq!(trace, Some(correlation.trace_id()));
 }

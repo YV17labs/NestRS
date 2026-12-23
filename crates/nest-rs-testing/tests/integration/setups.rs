@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nest_rs_authn::{AuthnConfig, AuthnModule};
 use nest_rs_core::{
-    App, CloseContribution, Container, ContestedDeclarationError, Discovery, Module,
+    App, CloseContribution, Container, ContestedDeclarationError, Discovery, Instanced, Module,
     TransportContribution, WiringContribution, instance, module,
 };
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
@@ -319,6 +319,13 @@ imported_twice!(
     seeds = |app| app.provide(pinned_mail()),
     bare = [MailModule],
     pinned = [MailModule::for_root(pinned_mail())],
+);
+
+imported_twice!(
+    mail_instance,
+    seeds = |app| app.provide(Instanced::<Cache, MailConfig>::from(pinned_mail())),
+    bare = [MailModule<Cache>],
+    pinned = [MailModule::for_root((Cache, pinned_mail()))],
 );
 
 imported_twice!(

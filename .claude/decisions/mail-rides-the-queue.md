@@ -84,3 +84,24 @@ unsubscribe headers are keys of the same two kinds.
 
 Held by the types, by the diagnostics of `crates/nest-rs-macro-hygiene` and by the suites of
 `crates/nest-rs-mail`.
+
+## 2026-12-23 — several mailers, a signature, a second server
+
+What this entry deferred is built, each in its own entry: the signature
+(`mail-is-signed-by-ours.md`), the second server (`mail-fails-over-when-untaken.md`), the
+token (`mail-token-asked-once.md`), the events (`mail-events-wait-for-nobody.md`) and the
+staging redirect (`mail-redirect-answered-by-staging.md`). Three lines above move:
+
+- **One queue and one consumer a mailer**: `nestrs_mail` is the default one's,
+  `nestrs_mail_<name>` a named one's, `MailQueue::of(Newsletter)` naming it. A password
+  reset waits behind no newsletter.
+- **Every recipient is asked before the mail is refused, by rank.** "Naming the recipients
+  left after a refusal" was refused because a later `421` hides the first refusal; the
+  refusals already heard are now kept and answer for the mail when the rest cannot be
+  asked. Who sent it finds the wrong address without a mail each.
+- **An idle connection's goodbye is said by a task of the pool's**, which ends with it. A
+  failed mail's is still said in its send.
+
+**`Mailer::check` signs in and sends nothing**, for a task or a route of the app's.
+**Refused:** a default `check` on `MailTransport`, which would call healthy a vendor nobody
+asked. A proof at boot stays refused.

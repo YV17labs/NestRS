@@ -1,13 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nest_rs_mail::{MailConfig, MailError, MailMessage, MailQueueModule, Mailer};
+use nest_rs_mail::{MailConfig, MailError, MailMessage, MailQueue, MailQueueModule, Mailer};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome};
-use nest_rs_testing::{HeadlessApp, TestAuthority, wait_until};
+use nest_rs_queue::Queue as _;
+use nest_rs_testing::{HeadlessApp, TestAuthority, printed, wait_until};
 use tokio::task::JoinSet;
 
-use super::{SHORT, booted, certificate, dialling, verbs};
-use crate::smtp_peer::{MESSAGE, SmtpPeer};
+use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
+use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
 use crate::{WELCOME, delivered, method};
 
 fn mail() -> MailMessage {
@@ -45,9 +46,11 @@ async fn draining(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
 /// One attempt at a mail the queue kept, as its worker runs it.
 fn queued(app: &HeadlessApp) -> impl Future<Output = AttemptOutcome> + use<> {
     let container = app.container().clone();
+    let method = method(app, MailQueue::NAME).expect("the app drains it");
     async move {
         let stored = serde_json::to_value(mail()).expect("it serializes");
-        consume::attempt(method(), &mut delivered(stored), container, None).await
+        let mut delivery = delivered(MailQueue::NAME, stored);
+        consume::attempt(method, &mut delivery, container, None).await
     }
 }
 
@@ -147,11 +150,9 @@ async fn a_mail_waiting_for_a_connection_waits_within_its_own_bound() {
         send_timeout: SHORT,
         ..dialling(&peer, &authority)
     };
-    let (_app, mailer) = booted(config).await;
-    let first = tokio::spawn({
-        let mailer = Arc::clone(&mailer);
-        async move { mailer.send(mail()).await }
-    });
+    let (app, mailer) = draining(config).await;
+    // A queued mail keeps the connection past the bound of one sent at once.
+    let first = tokio::spawn(queued(&app));
     reached(&peer, "DATA", 1).await;
     let asked = Instant::now();
     let refused = mailer.send(mail()).await.expect_err("no connection freed");
@@ -160,7 +161,28 @@ async fn a_mail_waiting_for_a_connection_waits_within_its_own_bound() {
         "{refused:?}"
     );
     assert!(asked.elapsed() < SHORT * 3);
-    first.await.expect("joined").expect_err("cut too");
+    peer.release();
+    let outcome = first.await.expect("joined");
+    assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
+}
+
+/// With no server left to ask, a mail waits on: this one may be back.
+#[tokio::test]
+async fn a_mail_waiting_on_the_only_server_dials_it_once_the_mail_before_it_failed() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.falls_silent(CONNECT);
+    let config = MailConfig {
+        max_connections: 1,
+        connect_timeout: SHORT,
+        command_timeout: SHORT,
+        ..dialling(&peer, &authority)
+    };
+    let (_app, mailer) = booted(config).await;
+    let (first, second) = tokio::join!(mailer.send(mail()), mailer.send(mail()));
+    first.expect_err("the server is silent");
+    second.expect("the server is back");
+    assert_eq!(peer.connections(), 2);
 }
 
 #[tokio::test]
@@ -239,12 +261,47 @@ async fn a_connection_idle_for_a_minute_is_not_reused() {
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
     for (idle, connections) in [(0, 1), (59, 1), (60, 2)] {
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(idle)).await;
-        tokio::time::resume();
+        idle_for(Duration::from_secs(idle)).await;
         sent(&mailer).await;
         assert_eq!(peer.connections(), connections, "idle for {idle}s");
     }
+}
+
+/// Move the clock `idle` on, whatever the connections do meanwhile.
+async fn idle_for(idle: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(idle).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn a_connection_idle_for_a_minute_is_told_goodbye_with_no_mail_sent() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    sent(&mailer).await;
+    idle_for(Duration::from_secs(59)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    reached(&peer, "QUIT", 0).await;
+    idle_for(Duration::from_secs(1)).await;
+    reached(&peer, "QUIT", 1).await;
+    assert_eq!(peer.connections(), 1);
+}
+
+#[tokio::test]
+async fn a_connection_carries_a_hundred_mails() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    for _ in 0..101 {
+        sent(&mailer).await;
+    }
+    reached(&peer, "QUIT", 1).await;
+    assert_eq!(peer.connections(), 2);
+    let first = verbs(&peer).remove(0);
+    assert_eq!(first.last().map(String::as_str), Some("QUIT"));
+    let mails = first.iter().filter(|verb| *verb == "MAIL").count();
+    assert_eq!(mails, 100);
 }
 
 #[tokio::test]
@@ -299,4 +356,35 @@ async fn closing_the_app_says_goodbye_on_every_idle_connection() {
             assert_eq!(session.last().map(String::as_str), Some("QUIT"));
         }
     }
+}
+
+#[tokio::test]
+async fn a_check_signs_in_and_leaves() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let config = MailConfig {
+        max_connections: 1,
+        ..signing_in(dialling(&peer, &authority))
+    };
+    let (_app, mailer) = booted(config).await;
+    mailer.check().await.expect("signed in");
+    reached(&peer, "QUIT", 1).await;
+    assert_eq!(verbs(&peer), [["EHLO", "AUTH", "QUIT"]]);
+
+    sent(&mailer).await;
+    mailer.check().await.expect("signed in");
+    reached(&peer, "QUIT", 3).await;
+    let sessions = verbs(&peer);
+    assert_eq!(sessions.len(), 3, "{sessions:?}");
+    let idle = sessions[1].last().map(String::as_str);
+    assert_eq!(idle, Some("QUIT"), "{sessions:?}");
+    assert_eq!(sessions[2], ["EHLO", "AUTH", "QUIT"]);
+    assert_eq!(peer.messages().len(), 1);
+
+    peer.answers("AUTH", "535 5.7.8 Words-marked");
+    let refused = mailer.check().await.expect_err("not signed in");
+    let said = printed(&refused);
+    assert!(matches!(refused, MailError::Unavailable(_)), "{said}");
+    assert!(said.contains("refused AUTH with 535"), "{said}");
+    assert!(!said.contains("marked"), "{said}");
 }

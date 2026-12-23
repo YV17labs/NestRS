@@ -24,6 +24,8 @@ async fn memory_accepts_every_mail_under_a_test_profile() {
         .send(WELCOME.to("ada@acme.test").expect("a mail"))
         .await
         .expect("accepted");
+    let checked = mailer(app.container()).check().await;
+    checked.expect("no server to ask");
     let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
     assert_eq!(line.field("backend").as_deref(), Some("memory"));
 }

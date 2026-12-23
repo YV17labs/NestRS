@@ -1,6 +1,6 @@
 # nest-rs-mail
 
-Mail for NestRS: a mail is a struct under `#[mail(subject = "…", text = "…")]`, whose placeholders are its fields, checked at compile time. An injectable `Mailer` sends it at once by SMTP over verified TLS — STARTTLS or implicit TLS — and answers whether a failure is permanent; pushed on the queue from a unit of work, it commits with that unit, survives a crash and is retried by the queue, at least once. No address, subject, text or credential reaches a log line, an error or a span.
+Mail for NestRS: a mail is a struct under `#[mail(subject = "…", text = "…")]`, whose placeholders are its fields, checked at compile time. An injectable `Mailer` sends it at once by SMTP over verified TLS — STARTTLS or implicit TLS — and answers whether a failure is permanent; pushed on the queue from a unit of work, it commits with that unit, survives a crash and is retried by the queue, at least once. A mail is signed with DKIM where the app sets a key, the server is signed in to with a password or an OAuth token, an app opens several mailers and one takes over from another, and events tell how each mail ended. No address, subject, text or credential reaches a log line, an error or a span.
 
 Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 

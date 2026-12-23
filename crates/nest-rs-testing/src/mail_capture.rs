@@ -7,15 +7,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, ensure};
 use nest_rs_core::{Container, async_trait};
-use nest_rs_mail::{Mail, MailDelivery, MailError, MailMessage, MailTransport, Mailbox, Mailer};
+use nest_rs_mail::__private::SeatedTransport;
+use nest_rs_mail::{Mail, MailDelivery, MailError, MailMessage, MailTransport, Mailbox};
 
 use crate::TestAppBuilder;
 use crate::app::Kept;
 
 impl TestAppBuilder {
-    /// Keep every mail the app sends in place of handing it to a mail server,
-    /// whatever its URL names or a vendor binds, and, with the `queue` feature,
-    /// every mail it pushes on `MailQueue`: once filed, so after the commit of
+    /// Keep every mail the app's mailers send in place of handing it to a mail
+    /// server, whatever a URL names or a vendor binds, and, with the `queue` feature,
+    /// every mail it pushes on a mailer's queue: once filed, so after the commit of
     /// the unit that pushed it and never on a rollback. A test reads them through
     /// the app's `mail()`. A mail pushed while the app builds is not recorded.
     ///
@@ -69,7 +70,7 @@ impl TestAppBuilder {
     pub fn mail_capture(self) -> Self {
         let capture = MailCapture::default();
         self.provide(capture.clone())
-            .provide_dyn::<dyn MailTransport>(Arc::new(capture))
+            .provide(SeatedTransport(Arc::new(capture)))
     }
 }
 
@@ -136,7 +137,7 @@ impl MailCapture {
         let Some(capture) = container.get::<Self>() else {
             return Ok(None);
         };
-        let sends = container.get::<Mailer>().is_some();
+        let sends = nest_rs_mail::__private::sends(container);
         #[cfg(feature = "queue")]
         if let Some(jobs) = container.get::<nest_rs_queue::Jobs>() {
             capture.record_pushes(&jobs)?;
@@ -164,12 +165,12 @@ impl MailCapture {
 
 #[cfg(feature = "queue")]
 impl MailCapture {
-    /// Every `M` pushed on `MailQueue`, in the order they were filed, one cancelled
-    /// since included.
+    /// Every `M` pushed on a mailer's queue, in the order they were filed, one
+    /// cancelled since included.
     ///
     /// # Panics
     ///
-    /// Where a job pushed on that queue is no mail.
+    /// Where a job pushed on such a queue is no mail.
     #[track_caller]
     pub fn pushed<M: Mail>(&self) -> Vec<MailMessage> {
         of::<M>(&self.pushed_mails())
@@ -216,13 +217,11 @@ impl MailCapture {
     }
 
     fn record_pushes(&self, jobs: &nest_rs_queue::Jobs) -> Result<()> {
-        use nest_rs_queue::Queue as _;
-
         let capture = self.clone();
         let seated = nest_rs_queue::__private::set_push_recorder(
             jobs,
             Arc::new(move |receipt, payload| {
-                if receipt.queue().as_str() == nest_rs_mail::MailQueue::NAME {
+                if nest_rs_mail::__private::is_mail_queue(receipt.queue().as_str()) {
                     capture.kept().pushed.push(payload.clone());
                 }
             }),
@@ -244,6 +243,10 @@ impl MailTransport for MailCapture {
             return Err(failure);
         }
         kept.sent.push(delivery.message().clone());
+        Ok(())
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
         Ok(())
     }
 

@@ -1,6 +1,14 @@
+#[cfg(feature = "queue")]
+use std::borrow::Cow;
 use std::fmt;
+#[cfg(feature = "queue")]
+use std::marker::PhantomData;
 
-use serde::{Deserialize, Serialize};
+#[cfg(feature = "queue")]
+use nest_rs_core::Instance;
+#[cfg(feature = "queue")]
+use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::mailbox::refuse_control;
 use crate::{MailError, Mailbox};
@@ -42,6 +50,8 @@ pub struct MailMessage {
     reply_to: Option<Mailbox>,
     subject: String,
     text: String,
+    #[serde(skip_serializing_if = "is_told", serialize_with = "marked_untold")]
+    untold: bool,
 }
 
 /// A mail as stored, before it is checked.
@@ -58,6 +68,8 @@ struct Stored {
     reply_to: Option<Mailbox>,
     subject: String,
     text: String,
+    #[serde(default)]
+    untold: bool,
 }
 
 /// The mail `name` declares, written to `address`.
@@ -77,8 +89,24 @@ pub fn addressed(
         reply_to: None,
         subject,
         text,
+        untold: false,
     }
     .try_into()
+}
+
+/// Whether what becomes of a mail is told: not of one marked `untold`, nor of one built,
+/// stored or sent while a listener of a mail's end runs, which marks it wherever it goes.
+fn is_told(untold: &bool) -> bool {
+    #[cfg(feature = "events")]
+    if crate::telling::is_running() {
+        return false;
+    }
+    !untold
+}
+
+/// Written only where [`is_told`] says no.
+fn marked_untold<S: Serializer>(_: &bool, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(true)
 }
 
 impl TryFrom<Stored> for MailMessage {
@@ -95,6 +123,7 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            untold,
         } = stored;
         let named = (1..=NAME_MAX).contains(&mail.chars().count())
             && mail.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -123,6 +152,7 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            untold: !is_told(&untold),
         })
     }
 }
@@ -209,6 +239,22 @@ impl MailMessage {
         self.v > FORMAT
     }
 
+    /// Whether nobody is told what becomes of it, sent now.
+    #[cfg(feature = "events")]
+    pub(crate) fn is_untold(&self) -> bool {
+        !is_told(&self.untold)
+    }
+
+    /// This mail, written to `address` alone.
+    pub(crate) fn redirected(&self, address: &Mailbox) -> Self {
+        Self {
+            to: address.clone(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     /// Everyone it reaches, each address once.
     pub(crate) fn recipients(&self) -> Vec<&Mailbox> {
         let mut recipients: Vec<&Mailbox> = Vec::with_capacity(1 + self.cc.len() + self.bcc.len());
@@ -232,7 +278,8 @@ impl fmt::Debug for MailMessage {
     }
 }
 
-/// The queue every pushed mail rides.
+/// The queue a pushed mail rides: this marker names the default mailer's, and
+/// [`MailQueue::of`] a named one's.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -271,6 +318,44 @@ impl fmt::Debug for MailMessage {
 #[cfg(feature = "queue")]
 #[nest_rs_queue::queue(name = "nestrs_mail", job = MailMessage)]
 pub struct MailQueue;
+
+#[cfg(feature = "queue")]
+impl MailQueue {
+    /// The queue of the mailer `instance` names, which `MailQueueModule<Newsletter>`
+    /// drains: `jobs.push(MailQueue::of(Newsletter), mail)`.
+    pub fn of<I: Instance>(_instance: I) -> impl Destination<Job = MailMessage> {
+        NamedMailQueue::<I>(PhantomData)
+    }
+}
+
+/// The queue of `I`'s mailer, as a push names it.
+#[cfg(feature = "queue")]
+struct NamedMailQueue<I>(PhantomData<fn() -> I>);
+
+#[cfg(feature = "queue")]
+impl<I: Instance> Destination for NamedMailQueue<I> {
+    type Job = MailMessage;
+
+    fn queue_name(&self) -> Result<QueueName, QueueError> {
+        QueueName::new(queue_of::<I>())
+    }
+}
+
+/// The name of the queue `I`'s mailer drains.
+#[cfg(feature = "queue")]
+pub(crate) fn queue_of<I: Instance>() -> Cow<'static, str> {
+    match I::NAME {
+        "" => Cow::Borrowed(MailQueue::NAME),
+        named => Cow::Owned(format!("{}_{named}", MailQueue::NAME)),
+    }
+}
+
+/// Whether the queue `name` is a mailer's, the default one's or a named one's.
+#[cfg(feature = "queue")]
+pub fn is_mail_queue(name: &str) -> bool {
+    name.strip_prefix(MailQueue::NAME)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+}
 
 #[cfg(test)]
 mod tests {
@@ -367,6 +452,15 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_spelled_two_ways_is_written_to_once() {
+        let mail = message("Hello", "text")
+            .and_then(|mail| mail.with_cc("zo\u{e9}@home.test"))
+            .and_then(|mail| mail.with_bcc("zoe\u{301}@home.test"))
+            .expect("a mail");
+        assert_eq!(mail.recipients().len(), 2);
+    }
+
+    #[test]
     fn a_stored_mail_is_read_back_whole() {
         let mail = message("Héllo", "one\r\ntwo")
             .and_then(|mail| mail.with_bcc("dan@acme.test"))
@@ -413,6 +507,34 @@ mod tests {
         assert_eq!(odd.subject(), "Hello");
         let newer = stored(json!({ "v": 2, "html": "<p>" })).expect("a newer format decodes");
         assert_eq!(serde_json::to_value(newer).expect("written")["v"], 2);
+    }
+
+    #[cfg(feature = "queue")]
+    #[test]
+    fn each_mailer_s_queue_is_named_by_its_marker() {
+        #[nest_rs_core::instance]
+        struct Newsletter;
+
+        let named = |queue: Result<QueueName, QueueError>| {
+            queue.map(|name| name.to_string()).expect("a valid name")
+        };
+        for (name, expected) in [
+            (named(MailQueue.queue_name()), "nestrs_mail"),
+            (
+                named(MailQueue::of(nest_rs_core::Unnamed).queue_name()),
+                "nestrs_mail",
+            ),
+            (
+                named(MailQueue::of(Newsletter).queue_name()),
+                "nestrs_mail_newsletter",
+            ),
+        ] {
+            assert_eq!(name, expected);
+            assert!(is_mail_queue(&name), "{name}");
+        }
+        for other in ["nestrs_mails", "mail", "audio"] {
+            assert!(!is_mail_queue(other), "{other}");
+        }
     }
 
     #[test]

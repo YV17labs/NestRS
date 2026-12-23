@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject and its text checked against its fields, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
+description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject and its text checked against its fields, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, DKIM signatures, several mailers and a server taking over from another, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
 keywords = ["framework", "nestrs", "mail", "smtp", "email"]
 categories = ["web-programming", "email"]
 
@@ -17,9 +17,14 @@ categories = ["web-programming", "email"]
 all-features = true
 
 [features]
+# `MailSentEvent` and `MailFailedEvent`, on the bus of an app importing `EventsModule`.
+events = ["dep:nest-rs-events"]
 # The queued send: `MailQueue`, the job every pushed mail is, and
 # `MailQueueModule`, which drains it. An app sending at once compiles no queue.
 queue = ["dep:nest-rs-queue"]
+# A token asked of its endpoint by the `OAUTH_*` variables. An app providing a
+# `MailTokenSource` of its own needs none of it.
+oauth = ["dep:nest-rs-oauth-client"]
 
 [dependencies]
 # `Secret`: the credentials, and a mail revealing one.
@@ -32,6 +37,10 @@ nest-rs-config = { workspace = true, features = ["tls"] }
 # The address grammar, the RFC 5322 message and each SMTP command as written.
 # Private: none of its types stands in this crate's API.
 lettre.workspace = true
+# What signs a mail with DKIM: the framework's one crypto provider, under the text a
+# signature is written in.
+aws-lc-rs.workspace = true
+base64.workspace = true
 # The connection the framework dials itself, so its certificate is verified
 # through `ClientTls` as every client's is.
 tokio.workspace = true
@@ -41,6 +50,8 @@ tokio-util.workspace = true
 # An address's domain is read with the host parser of a URL, which keeps it in
 # ASCII and tells a name from an IP address.
 url.workspace = true
+# The one form, NFC, an address's local part is kept in (RFC 6532 section 3.1).
+icu_normalizer.workspace = true
 # What the stored job holds of a mail.
 serde.workspace = true
 thiserror.workspace = true
@@ -48,13 +59,20 @@ thiserror.workspace = true
 tracing.workspace = true
 # The Message-ID of a mail sent at once: a UUID v7.
 uuid.workspace = true
+# What `MailQueueModule` refuses in its `register`, whose error channel is anyhow
+# (the container's).
+anyhow.workspace = true
 # Behind `queue`: the port a pushed mail rides and is drained by.
 nest-rs-queue = { workspace = true, optional = true }
+# Behind `events`: the bus a mail sent, or given up, is told on.
+nest-rs-events = { workspace = true, optional = true }
+# Behind `oauth`: the client of the token endpoint, and the rule a scope is held to.
+nest-rs-oauth-client = { workspace = true, optional = true }
 
 [dev-dependencies]
-# Self dev-dependency: the suite drains the mail queue whatever features a caller
-# builds with.
-nest-rs-mail = { path = ".", features = ["queue"] }
+# Self dev-dependency: the suite drains the mail queue, signs in by a token and hears
+# the events whatever features a caller builds with.
+nest-rs-mail = { path = ".", features = ["events", "oauth", "queue"] }
 # Pins the decorator's compile-time copies of the rules every mail is checked by
 # (tests/integration/message.rs).
 nest-rs-codegen = { path = "../nest-rs-codegen" }

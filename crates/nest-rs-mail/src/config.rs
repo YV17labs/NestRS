@@ -1,15 +1,17 @@
 use std::fmt;
 use std::time::Duration;
 
+use lettre::transport::smtp::extension::ClientId;
 use nest_rs_config::{
     Bound, BoundedSetting, ClientTls, Config, ConfigError, ConfigField as _, ConfigService,
-    CountBounds, DurationBounds, Environment, Field, Floor, Namespaced, Setting, config,
-    endpoint_shown,
+    CountBounds, DurationBounds, Environment, Field, Floor, Setting, config, endpoint_shown,
 };
 use nest_rs_core::Secret;
+use url::Host;
 
-use crate::Mailbox;
 use crate::backend::{Backend, Security};
+use crate::mailbox::host;
+use crate::{MailDkim, MailOAuth, MailRedirect, Mailbox};
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 5;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -20,7 +22,8 @@ const DEFAULT_SEND_TIMEOUT_SECS: u64 = 15;
 const WITHIN_A_SEND: Bound = Bound::new(5 * 60, "the whole send waits no longer");
 
 /// How mail is sent, read from the `<PREFIX>_MAIL__*` keys: [`url`](Self::url)
-/// names the mail server, and [`from`](Self::from) who sends.
+/// names the mail server, and [`from`](Self::from) who sends. A named mailer's are
+/// under its instance's name, `<PREFIX>_MAIL__NEWSLETTER__*`.
 ///
 /// `Default` names neither, since both are the deployment's: a boot reading no
 /// sender is refused, and so is one naming no server, but where the app or a test
@@ -36,24 +39,51 @@ pub struct MailConfig {
     /// development or test profile alone. Blank is unset.
     pub url: String,
     /// Who a mail is from when it names no sender of its own, `ada@acme.test` or
-    /// `Acme <no-reply@acme.test>`. Its domain is also the name each connection
-    /// gives the mail server in EHLO, whatever sender a mail names.
+    /// `Acme <no-reply@acme.test>`.
     pub from: Option<Mailbox>,
-    /// The user the server is signed in to as, by AUTH PLAIN or LOGIN; blank
-    /// signs in to none. Set with [`password`](Self::password), never alone.
+    /// Who the app says it is to the mail server in EHLO, a DNS name or an IP
+    /// address, an IPv6 one in brackets: [`from`](Self::from)'s domain where unset,
+    /// whatever sender a mail names. Read from `<PREFIX>_MAIL__HOSTNAME`.
+    pub hostname: Option<String>,
+    /// Where a mail its server could not deliver is returned to, in place of the
+    /// mail's sender; no header shows it, and a name beside the address is said
+    /// nowhere. Read from `<PREFIX>_MAIL__RETURN_PATH`.
+    pub return_path: Option<Mailbox>,
+    /// Who the mails really go to: one address in place of all their recipients, or
+    /// `none` for the recipients themselves. A staging deployment says one of the two,
+    /// and a production profile, an undeclared one included, refuses an address. By
+    /// SMTP the headers still show who a mail was written to. Read from
+    /// `<PREFIX>_MAIL__REDIRECT_TO`.
+    pub redirect_to: MailRedirect,
+    /// The mailer whose server takes a mail this one's could not, or refused for now:
+    /// its instance's name, `backup` for `MailModule<Backup>`, or `default`. The mail
+    /// keeps this mailer's sender and Message-ID, and all are asked within one
+    /// [`send_timeout`](Self::send_timeout). Read from `<PREFIX>_MAIL__FALLBACK`.
+    pub fallback: Option<String>,
+    /// The user the server is signed in to as: with [`password`](Self::password), or
+    /// with a token, [`oauth`](Self::oauth)'s or the one a
+    /// [`MailTokenSource`](crate::MailTokenSource) of the app answers. Blank signs in
+    /// to none.
     pub username: Secret<String>,
-    /// The password [`username`](Self::username) signs in with.
+    /// The password [`username`](Self::username) signs in with, by AUTH PLAIN or LOGIN.
     pub password: Secret<String>,
+    /// Where the token [`username`](Self::username) signs in with is asked for, read
+    /// from `<PREFIX>_MAIL__OAUTH_*`, with the feature `oauth-client` of `nest-rs`.
+    pub oauth: MailOAuth,
     /// The authorities the server's certificate must chain to, in place of the
     /// system's, and the certificate presented to it, read from
     /// `<PREFIX>_MAIL__TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY`.
     pub tls: ClientTls,
+    /// The keys the mails sent by SMTP are signed with, read from
+    /// `<PREFIX>_MAIL__DKIM_*`; none signs nothing.
+    pub dkim: MailDkim,
     /// The most connections open to the server at once, reused from mail to mail.
-    /// Queued mails hold all of them but one, kept for a mail sent at once; a
-    /// pool of one is shared. A mail with no connection left waits for one within
-    /// its own bound: [`send_timeout`](Self::send_timeout), or a queued mail's ten
-    /// minutes. Read from `<PREFIX>_MAIL__MAX_CONNECTIONS`, from 1 to 100; defaults
-    /// to 5.
+    /// The queue sends one mail fewer at once, keeping a connection for a mail
+    /// somebody waits for. With one connection, that mail waits behind the queue's, so
+    /// an app that sends mails and drains the queue too keeps two or more. A mail with
+    /// no connection left waits for one within its own bound:
+    /// [`send_timeout`](Self::send_timeout), or a queued mail's ten minutes. Read from
+    /// `<PREFIX>_MAIL__MAX_CONNECTIONS`, from 1 to 100; defaults to 5.
     pub max_connections: u32,
     /// The most a connection to the server waits to open, and its TLS handshake
     /// again. Read from `<PREFIX>_MAIL__CONNECT_TIMEOUT_SECS`; defaults to 5s, and
@@ -76,9 +106,15 @@ impl fmt::Debug for MailConfig {
         f.debug_struct("MailConfig")
             .field("url", &endpoint_shown(&self.url))
             .field("from", &self.from)
+            .field("hostname", &self.hostname)
+            .field("return_path", &self.return_path)
+            .field("redirect_to", &self.redirect_to)
+            .field("fallback", &self.fallback)
             .field("username", &self.username)
             .field("password", &self.password)
+            .field("oauth", &self.oauth)
             .field("tls", &self.tls)
+            .field("dkim", &self.dkim)
             .field("max_connections", &self.max_connections)
             .field("connect_timeout", &self.connect_timeout)
             .field("command_timeout", &self.command_timeout)
@@ -92,9 +128,15 @@ impl Default for MailConfig {
         Self {
             url: String::new(),
             from: None,
+            hostname: None,
+            return_path: None,
+            redirect_to: MailRedirect::default(),
+            fallback: None,
             username: Secret::new(String::new()),
             password: Secret::new(String::new()),
+            oauth: MailOAuth::default(),
             tls: ClientTls::default(),
+            dkim: MailDkim::default(),
             max_connections: DEFAULT_MAX_CONNECTIONS,
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
             command_timeout: Duration::from_secs(DEFAULT_COMMAND_TIMEOUT_SECS),
@@ -109,34 +151,40 @@ impl Config for MailConfig {
             .setting(Self::URL.key())?
             .filter(|url| !url.value.trim().is_empty());
         if let Some(set) = &url {
-            Backend::parse(&set.value).map_err(|why| set.refuse(why))?;
+            Backend::parse(&set.value).map_err(|why| set.refuse(why.reason(env)))?;
         }
-        let from = match env.setting(Self::FROM.key())? {
-            Some(set) => Some(
-                set.value
-                    .parse::<Mailbox>()
-                    .map_err(|refused| set.refuse(refused.reason()))?,
-            ),
-            None => base.from,
-        };
+        let url = url.map_or(base.url, |set| set.value);
+        if Backend::parse(&url).is_ok_and(|named| named == Backend::Memory) {
+            refuse_smtp_settings(env)?;
+        }
         let username = env.setting(Self::USERNAME.key())?;
         let password = env.setting(Self::PASSWORD.key())?;
-        refuse_half_a_credential(username.as_ref(), password.as_ref())?;
+        refuse_half_a_credential(env, username.as_ref(), password.as_ref(), &base.password)?;
         let resolved = Self {
-            url: url.map_or(base.url, |set| set.value),
-            from,
+            url,
+            from: resolve_mailbox(env, Self::FROM, base.from)?,
+            hostname: env
+                .setting(Self::HOSTNAME.key())?
+                .map(|set| set.value)
+                .or(base.hostname),
+            return_path: resolve_mailbox(env, Self::RETURN_PATH, base.return_path)?,
+            redirect_to: MailRedirect::overlay(env, Self::REDIRECT_TO.key(), base.redirect_to)?,
+            fallback: env
+                .setting(Self::FALLBACK.key())?
+                .map(|set| set.value)
+                .or(base.fallback),
             username: resolve_credential(username, base.username)?,
             password: resolve_credential(password, base.password)?,
+            oauth: MailOAuth::overlay(env, "OAUTH", base.oauth)?,
             tls: ClientTls::overlay(env, "TLS", base.tls)?,
+            dkim: MailDkim::overlay(env, "DKIM", base.dkim)?,
             max_connections: Self::MAX_CONNECTIONS.read(env, base.max_connections)?,
             connect_timeout: Self::CONNECT_TIMEOUT.read(env, base.connect_timeout)?,
             command_timeout: Self::COMMAND_TIMEOUT.read(env, base.command_timeout)?,
             send_timeout: Self::SEND_TIMEOUT.read(env, base.send_timeout)?,
         };
-        if resolved.checked(env)? == Some(Backend::Memory) {
-            refuse_smtp_settings(env)?;
-        }
-        resolved.sender()?;
+        resolved.checked(env)?;
+        resolved.sender(env)?;
         Ok(resolved)
     }
 }
@@ -149,6 +197,14 @@ impl MailConfig {
     pub const URL: Field = Field::new("URL", "MailConfig::url");
     /// [`from`](Self::from)'s key and path.
     pub const FROM: Field = Field::new("FROM", "MailConfig::from");
+    /// [`hostname`](Self::hostname)'s key and path.
+    pub const HOSTNAME: Field = Field::new("HOSTNAME", "MailConfig::hostname");
+    /// [`return_path`](Self::return_path)'s key and path.
+    pub const RETURN_PATH: Field = Field::new("RETURN_PATH", "MailConfig::return_path");
+    /// [`redirect_to`](Self::redirect_to)'s key and path.
+    pub const REDIRECT_TO: Field = Field::new("REDIRECT_TO", "MailConfig::redirect_to");
+    /// [`fallback`](Self::fallback)'s key and path.
+    pub const FALLBACK: Field = Field::new("FALLBACK", "MailConfig::fallback");
     /// [`username`](Self::username)'s key and path.
     pub const USERNAME: Field = Field::new("USERNAME", "MailConfig::username");
     /// [`password`](Self::password)'s key and path.
@@ -195,52 +251,59 @@ impl MailConfig {
 
     /// Who sends a mail that names no sender, refused where none is configured,
     /// for a config built in code too.
-    pub(crate) fn sender(&self) -> nest_rs_config::Result<&Mailbox> {
+    pub(crate) fn sender(&self, env: &ConfigService) -> nest_rs_config::Result<&Mailbox> {
         self.from.as_ref().ok_or_else(|| {
             ConfigError::unset(
-                Self::NAMESPACE,
+                env.namespace(),
                 Self::FROM.key(),
                 "a mail names who sends it",
             )
         })
     }
 
+    /// The name said to the server in EHLO.
+    pub(crate) fn hello(&self, env: &ConfigService) -> nest_rs_config::Result<ClientId> {
+        let Some(hostname) = &self.hostname else {
+            return Ok(ClientId::Domain(self.sender(env)?.domain().to_owned()));
+        };
+        match host(hostname) {
+            Some(Host::Domain(name)) => Ok(ClientId::Domain(name)),
+            Some(Host::Ipv4(address)) => Ok(ClientId::Ipv4(address)),
+            Some(Host::Ipv6(address)) => Ok(ClientId::Ipv6(address)),
+            None => Err(ConfigError::parse(
+                env.var_name(Self::HOSTNAME.key()),
+                "is no name a mail server is told: write a DNS name, or an IP address, an IPv6 \
+                 one in brackets",
+            )),
+        }
+    }
+
     /// The transport this config names, once every refusal the read makes holds
     /// for one built in code too.
-    pub(crate) fn backend(&self) -> nest_rs_config::Result<Backend> {
-        Self::MAX_CONNECTIONS.check(Self::NAMESPACE, self.max_connections)?;
-        Self::CONNECT_TIMEOUT.check(Self::NAMESPACE, self.connect_timeout)?;
-        Self::COMMAND_TIMEOUT.check(Self::NAMESPACE, self.command_timeout)?;
-        self.checked(&ConfigService::for_namespace(Self::NAMESPACE))?
-            .ok_or_else(|| {
-                ConfigError::unset(
-                    Self::NAMESPACE,
-                    Self::URL.key(),
-                    "a mail leaves through the server it names, or `memory:///` in development",
-                )
-            })
+    pub(crate) fn backend(&self, env: &ConfigService) -> nest_rs_config::Result<Backend> {
+        Self::MAX_CONNECTIONS.check(env.namespace(), self.max_connections)?;
+        Self::CONNECT_TIMEOUT.check(env.namespace(), self.connect_timeout)?;
+        Self::COMMAND_TIMEOUT.check(env.namespace(), self.command_timeout)?;
+        self.checked(env)?.ok_or_else(|| {
+            ConfigError::unset(
+                env.namespace(),
+                Self::URL.key(),
+                "a mail leaves through the server it names, or `memory:///` in development",
+            )
+        })
     }
 
     /// What the settings refuse of one another, wherever each was set, and the
     /// transport they name, if any.
     fn checked(&self, env: &ConfigService) -> nest_rs_config::Result<Option<Backend>> {
-        if let Some(missing) = match (held(&self.username), held(&self.password)) {
-            (true, false) => Some(Self::PASSWORD),
-            (false, true) => Some(Self::USERNAME),
-            _ => None,
-        } {
-            return Err(ConfigError::unset(
-                Self::NAMESPACE,
-                missing.key(),
-                "a user signs in with a password: set both, or neither",
-            ));
-        }
         self.tls.check(env)?;
-        if self.url.trim().is_empty() {
+        let backend = (!self.url.trim().is_empty())
+            .then(|| Backend::parse(&self.url))
+            .transpose()
+            .map_err(|why| ConfigError::parse(env.var_name(Self::URL.key()), why.reason(env)))?;
+        let Some(backend) = backend else {
             return Ok(None);
-        }
-        let backend = Backend::parse(&self.url)
-            .map_err(|why| ConfigError::parse(env.var_name(Self::URL.key()), why.to_string()))?;
+        };
         match &backend {
             Backend::Memory => refuse_memory_deployed(env)?,
             Backend::Smtp(server) => {
@@ -248,8 +311,9 @@ impl MailConfig {
                     self.tls
                         .refuse_beside_plaintext(env, &env.var_name(Self::URL.key()))?;
                 }
-                self.refuse_past_the_send(Self::CONNECT_TIMEOUT, self.connect_timeout)?;
-                self.refuse_past_the_send(Self::COMMAND_TIMEOUT, self.command_timeout)?;
+                self.refuse_past_the_send(env, Self::CONNECT_TIMEOUT, self.connect_timeout)?;
+                self.refuse_past_the_send(env, Self::COMMAND_TIMEOUT, self.command_timeout)?;
+                self.hello(env)?;
             }
         }
         Ok(Some(backend))
@@ -258,6 +322,7 @@ impl MailConfig {
     /// Refuse a bound of the exchange the whole send's would always meet first.
     fn refuse_past_the_send(
         &self,
+        env: &ConfigService,
         setting: BoundedSetting<Duration>,
         value: Duration,
     ) -> nest_rs_config::Result<()> {
@@ -265,12 +330,12 @@ impl MailConfig {
             return Ok(());
         }
         Err(ConfigError::parse(
-            setting.var_or_field(Self::NAMESPACE),
+            setting.var_or_field(env.namespace()),
             format!(
                 "is {value:?}, at or past the {:?} of {}, which cuts the whole send first: lower \
                  it, or raise the other",
                 self.send_timeout,
-                Self::SEND_TIMEOUT.var_or_field(Self::NAMESPACE),
+                Self::SEND_TIMEOUT.var_or_field(env.namespace()),
             ),
         ))
     }
@@ -281,27 +346,54 @@ pub(crate) fn held(credential: &Secret<String>) -> bool {
     !credential.expose_secret().trim().is_empty()
 }
 
-/// Refuse a user or a password the environment set without the other, whatever
-/// the code pins: the environment replaces the pair whole or not at all.
+/// Refuse a password the environment set without its user, and a user it set over the
+/// `pinned` password of another: the environment replaces the pair whole or not at all.
 fn refuse_half_a_credential(
+    env: &ConfigService,
     username: Option<&Setting>,
     password: Option<&Setting>,
+    pinned: &Secret<String>,
 ) -> nest_rs_config::Result<()> {
     let (set, other) = match (username, password) {
-        (Some(set), None) => (set, MailConfig::PASSWORD),
+        (Some(set), None) if held(pinned) => (set, MailConfig::PASSWORD),
         (None, Some(set)) => (set, MailConfig::USERNAME),
         _ => return Ok(()),
     };
     Err(ConfigError::unset(
-        MailConfig::NAMESPACE,
+        env.namespace(),
         other.key(),
         format!("{} is set: set both, or neither", set.var()),
     ))
 }
 
+/// The address the environment sets for `field`, refused where it is none, or
+/// `base` when unset.
+fn resolve_mailbox(
+    env: &ConfigService,
+    field: Field,
+    base: Option<Mailbox>,
+) -> nest_rs_config::Result<Option<Mailbox>> {
+    let Some(set) = env.setting(field.key())? else {
+        return Ok(base);
+    };
+    let read = set.value.parse::<Mailbox>();
+    Ok(Some(read.map_err(|refused| set.refuse(refused.reason()))?))
+}
+
+/// The text the environment sets under `key`, blank counting as unset, or `base`.
+pub(crate) fn resolve_text(
+    env: &ConfigService,
+    key: &str,
+    base: String,
+) -> nest_rs_config::Result<String> {
+    let set = env.setting(key)?;
+    let set = set.filter(|set| !set.value.trim().is_empty());
+    Ok(set.map_or(base, |set| set.value))
+}
+
 /// The resolved credential: the setting's, refusing a blank one under the
 /// spelling that set it, or `base` when unset.
-fn resolve_credential(
+pub(crate) fn resolve_credential(
     setting: Option<Setting>,
     base: Secret<String>,
 ) -> nest_rs_config::Result<Secret<String>> {
@@ -314,19 +406,34 @@ fn resolve_credential(
     }
 }
 
-/// Refuse an SMTP setting the environment set beside `memory:///`, which reads
-/// none of it, naming the first one set.
+/// What a mailer reads of its mail server, and memory does not, two bounds aside.
+const SMTP_KEYS: [&str; 18] = [
+    MailConfig::HOSTNAME.key(),
+    MailConfig::FALLBACK.key(),
+    MailConfig::USERNAME.key(),
+    MailConfig::PASSWORD.key(),
+    MailOAuth::TOKEN_URL,
+    MailOAuth::CLIENT_ID,
+    MailOAuth::CLIENT_SECRET,
+    MailOAuth::SCOPES,
+    MailOAuth::REFRESH_TOKEN,
+    "TLS_CA_CERT",
+    "TLS_CERT",
+    "TLS_KEY",
+    MailDkim::SELECTOR,
+    MailDkim::KEY,
+    MailDkim::DOMAIN,
+    MailDkim::SECOND_SELECTOR,
+    MailDkim::SECOND_KEY,
+    MailConfig::MAX_CONNECTIONS.field().key(),
+];
+
+/// Refuse a setting of a mail server the environment set beside `memory:///`, naming
+/// the first one set.
 fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
     const UNREAD: &str = "is set beside `memory:///`, which sends nothing and reads none of it: \
                           unset it, or name the mail server";
-    for key in [
-        MailConfig::USERNAME.key(),
-        MailConfig::PASSWORD.key(),
-        "TLS_CA_CERT",
-        "TLS_CERT",
-        "TLS_KEY",
-        MailConfig::MAX_CONNECTIONS.field().key(),
-    ] {
+    for key in SMTP_KEYS {
         if let Some(set) = env.setting(key)? {
             return Err(set.refuse(UNREAD));
         }
@@ -335,7 +442,7 @@ fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
         // Over no base, what is read is what the environment set.
         let set = BoundedSetting::<Option<Duration>>::new(bound.bounds(), bound.field());
         if set.read(env, None)?.is_some() {
-            return Err(ConfigError::parse(bound.var(MailConfig::NAMESPACE), UNREAD));
+            return Err(ConfigError::parse(bound.var(env.namespace()), UNREAD));
         }
     }
     Ok(())
@@ -365,6 +472,10 @@ mod tests {
     use nest_rs_config::var_name;
 
     use super::*;
+
+    fn env() -> ConfigService {
+        ConfigService::for_namespace("mail")
+    }
 
     fn read(set: &[(&str, &str)]) -> Result<MailConfig, String> {
         MailConfig::from_env(
@@ -424,14 +535,17 @@ mod tests {
         for profile in ["development", "test"] {
             under(Some(profile), || {
                 read(&memory).expect(profile);
-                assert_eq!(built.backend().expect(profile), Backend::Memory);
+                assert_eq!(built.backend(&env()).expect(profile), Backend::Memory);
             });
         }
         for profile in [Some("production"), Some("staging"), None] {
             under(profile, || {
                 for refused in [
                     read(&memory).expect_err("sends nothing"),
-                    built.backend().expect_err("sends nothing").to_string(),
+                    built
+                        .backend(&env())
+                        .expect_err("sends nothing")
+                        .to_string(),
                 ] {
                     assert!(refused.contains(&var_name("mail", "URL")), "{refused}");
                     assert!(refused.contains("sends none"), "{refused}");
@@ -452,26 +566,29 @@ mod tests {
     #[test]
     fn half_a_credential_or_a_blank_one_is_refused_naming_its_setting() {
         const FROM: (&str, &str) = ("FROM", "no-reply@acme.test");
-        for (set, missing) in [("USERNAME", "PASSWORD"), ("PASSWORD", "USERNAME")] {
-            let refused = read(&[FROM, (set, "s3cr3t")]).expect_err("half a credential");
-            for key in [set, missing] {
-                assert!(refused.contains(&var_name("mail", key)), "{refused}");
-            }
-            assert!(!refused.contains("s3cr3t"), "{refused}");
+        let refused = read(&[FROM, ("PASSWORD", "s3cr3t")]).expect_err("no user");
+        for key in ["PASSWORD", "USERNAME"] {
+            assert!(refused.contains(&var_name("mail", key)), "{refused}");
+        }
+        assert!(!refused.contains("s3cr3t"), "{refused}");
+        // A token may yet sign a user in, but never with another's password beside.
+        read(&[FROM, ("USERNAME", "ada")]).expect("a user alone");
+        let pinned = MailConfig {
+            username: "ada".into(),
+            password: "s3cr3t".into(),
+            ..MailConfig::default()
+        };
+        let set = ConfigService::with_vars("mail", [FROM, ("USERNAME", "eve")]);
+        let refused = MailConfig::from_env(&set, pinned).expect_err("ada's password");
+        let refused = refused.to_string();
+        for key in ["PASSWORD", "USERNAME"] {
+            assert!(refused.contains(&var_name("mail", key)), "{refused}");
         }
         let refused =
             read(&[FROM, ("USERNAME", "ada"), ("PASSWORD", " ")]).expect_err("a blank one");
         assert!(refused.contains(&var_name("mail", "PASSWORD")), "{refused}");
         assert!(refused.contains("is blank"), "{refused}");
         read(&[FROM, ("USERNAME", "ada"), ("PASSWORD", "s3cr3t")]).expect("both");
-
-        let built = MailConfig {
-            url: "smtps://mail.test".into(),
-            username: Secret::new("ada".into()),
-            ..MailConfig::default()
-        };
-        let refused = built.backend().expect_err("half a credential").to_string();
-        assert!(refused.contains(&var_name("mail", "PASSWORD")), "{refused}");
     }
 
     #[test]
@@ -479,12 +596,15 @@ mod tests {
         let tls = nest_rs_testing::TestAuthority::new().client_tls();
         let config = |url: &str| MailConfig {
             url: url.into(),
+            from: "no-reply@acme.test".parse().ok(),
             tls: tls.clone(),
             ..MailConfig::default()
         };
-        config("smtps://mail.test").backend().expect("verified");
+        config("smtps://mail.test")
+            .backend(&env())
+            .expect("verified");
         let refused = config("smtp://mail.test?tls=none")
-            .backend()
+            .backend(&env())
             .expect_err("unused")
             .to_string();
         assert!(refused.contains("TLS_CA_CERT"), "{refused}");
@@ -512,36 +632,103 @@ mod tests {
             command_timeout: Duration::from_secs(20),
             ..MailConfig::default()
         };
-        built.backend().expect_err("past the send's");
+        built.backend(&env()).expect_err("past the send's");
     }
 
     #[test]
     fn an_smtp_setting_beside_memory_is_refused_in_every_profile() {
-        let authority = nest_rs_testing::TestAuthority::new();
-        let client = authority.client("mailer");
-        let settings: [&[(&str, &str)]; 6] = [
-            &[("USERNAME", "s3cr3t"), ("PASSWORD", "s3cr3t")],
-            &[("TLS_CA_CERT", authority.pem())],
-            &[("TLS_CERT", &client.cert), ("TLS_KEY", &client.key)],
-            &[("MAX_CONNECTIONS", "3")],
-            &[("CONNECT_TIMEOUT_SECS", "3")],
-            &[("COMMAND_TIMEOUT_SECS", "3")],
-        ];
         for profile in ["development", "test"] {
             under(Some(profile), || {
-                for set in settings {
-                    let mut vars = vec![("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
-                    vars.extend(set);
-                    let first = set[0].0;
-                    let refused = read(&vars).expect_err(first);
+                let texts = SMTP_KEYS.map(|key| (key, "s3cr3t"));
+                let bounds = [("CONNECT_TIMEOUT_SECS", "3"), ("COMMAND_TIMEOUT_SECS", "3")];
+                for (key, value) in texts.into_iter().chain(bounds) {
+                    let memory = [("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
+                    let refused = read(&[memory[0], memory[1], (key, value)]).expect_err(key);
                     assert!(refused.contains("is set beside `memory:///`"), "{refused}");
-                    assert!(refused.contains(&var_name("mail", first)), "{refused}");
-                    for marked in ["s3cr3t", "-----BEGIN"] {
-                        assert!(!refused.contains(marked), "{refused}");
-                    }
+                    assert!(refused.contains(&var_name("mail", key)), "{refused}");
+                    assert!(!refused.contains("s3cr3t"), "{refused}");
                 }
             });
         }
+    }
+
+    #[test]
+    fn the_server_is_told_a_name_or_an_address_and_nothing_else() {
+        const SERVER: [(&str, &str); 2] =
+            [("FROM", "no-reply@acme.test"), ("URL", "smtps://mail.test")];
+        let told = |config: &MailConfig| config.hello(&env()).expect("a name").to_string();
+        assert_eq!(told(&read(&SERVER).expect("unset")), "acme.test");
+        for (hostname, said) in [
+            ("mail.acme.test", "mail.acme.test"),
+            ("Mail-7d9f", "mail-7d9f"),
+            ("caf\u{e9}.example", "xn--caf-dma.example"),
+            ("192.0.2.7", "[192.0.2.7]"),
+            ("[2001:db8::7]", "[IPv6:2001:db8::7]"),
+        ] {
+            let read = read(&[SERVER[0], SERVER[1], ("HOSTNAME", hostname)]).expect(hostname);
+            assert_eq!(told(&read), said);
+        }
+        // The environment's empty variable is unset, as every other is.
+        let built = MailConfig {
+            url: "smtps://mail.test".into(),
+            from: "no-reply@acme.test".parse().ok(),
+            hostname: Some(String::new()),
+            ..MailConfig::default()
+        };
+        built.backend(&env()).expect_err("an empty one");
+        let (label, whole) = ("a".repeat(64) + ".test", vec!["a".repeat(63); 4].join("."));
+        for hostname in [
+            " ",
+            "2001:db8::7",
+            "a%2Eb",
+            "a\r\nQUIT",
+            "$(POD_NAME)",
+            "mail..acme.test",
+            "mail.acme.test.",
+            "-mail.acme.test",
+            &label,
+            &whole,
+        ] {
+            let built = MailConfig {
+                hostname: Some(hostname.into()),
+                ..built.clone()
+            };
+            for refused in [
+                read(&[SERVER[0], SERVER[1], ("HOSTNAME", hostname)]).expect_err(hostname),
+                built.backend(&env()).expect_err(hostname).to_string(),
+            ] {
+                assert_eq!(
+                    refused,
+                    format!(
+                        "invalid value for {}: is no name a mail server is told: write a DNS \
+                         name, or an IP address, an IPv6 one in brackets",
+                        var_name("mail", "HOSTNAME")
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_return_path_is_an_address_every_transport_reads() {
+        let from = ("FROM", "no-reply@acme.test");
+        let bounced = ("RETURN_PATH", "bounces@acme.test");
+        under(Some("test"), || {
+            for set in [
+                &[from, bounced][..],
+                &[from, bounced, ("URL", "memory:///")],
+            ] {
+                let read = read(set).expect("a return path");
+                let address = read.return_path.as_ref().map(Mailbox::address);
+                assert_eq!(address, Some("bounces@acme.test"));
+            }
+        });
+        let refused = read(&[from, ("RETURN_PATH", "s3cr3t")]).expect_err("no address");
+        assert!(
+            refused.contains(&var_name("mail", "RETURN_PATH")),
+            "{refused}"
+        );
+        assert!(!refused.contains("s3cr3t"), "{refused}");
     }
 
     #[test]
@@ -575,6 +762,12 @@ mod tests {
             url: "smtps://ada:s3cr3t@mail.test".into(),
             username: Secret::new("s3cr3t".into()),
             password: Secret::new("s3cr3t".into()),
+            oauth: MailOAuth {
+                token_url: "https://ada:s3cr3t@login.test/token".into(),
+                client_secret: "s3cr3t".into(),
+                refresh_token: "s3cr3t".into(),
+                ..MailOAuth::default()
+            },
             from: "Acme <no-reply@acme.test>".parse().ok(),
             ..MailConfig::default()
         };

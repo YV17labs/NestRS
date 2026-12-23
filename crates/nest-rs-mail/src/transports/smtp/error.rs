@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::client_operation::TIMEOUT;
@@ -35,6 +36,15 @@ pub(super) enum SmtpError {
          sent with"
     )]
     NoAuth,
+    #[error(
+        "the mail server offers neither AUTH OAUTHBEARER nor AUTH XOAUTH2, which a token is \
+         sent with"
+    )]
+    NoTokenAuth,
+    #[error("no token could be fetched to sign in with")]
+    NoToken(#[source] Arc<MailError>),
+    #[error("the token source did not answer within {within:?}")]
+    TokenUnanswered { within: Duration },
     #[error("the mail server did not answer {step} within {within:?}")]
     Unanswered { step: Step, within: Duration },
     #[error("the connection to the mail server was lost at {step}: {kind}")]
@@ -47,11 +57,37 @@ pub(super) enum SmtpError {
     Early { code: u16 },
     #[error("the mail server refused {step} with {refusal}")]
     Refused { step: Step, refusal: Refusal },
+    /// Each recipient refused by its rank from 1, over the mail's `to`, its cc then
+    /// its bcc, one address once: the rank finds it in the caller's own list.
+    #[error("the mail server refused {}", ranked(.refused, *.of))]
+    RefusedRecipients {
+        refused: Vec<(usize, Refusal)>,
+        of: usize,
+    },
     #[error(
         "an address holds a character outside ASCII, and the mail server takes none: it does \
          not offer SMTPUTF8 and 8BITMIME"
     )]
     NonAscii,
+    #[error("the mail is {size} bytes, more than the {limit} the mail server takes")]
+    TooLarge { size: usize, limit: u64 },
+}
+
+fn ranked(refused: &[(usize, Refusal)], of: usize) -> String {
+    let said: Vec<_> = refused
+        .iter()
+        .map(|(rank, refusal)| format!("recipient {rank} of {of} with {refusal}"))
+        .collect();
+    said.join(", ")
+}
+
+/// The refusal that answers for the mail: the first for good, else the first.
+fn answering(refused: &[(usize, Refusal)]) -> Option<&Refusal> {
+    let mut heard = refused.iter().map(|(_, refusal)| refusal);
+    heard
+        .clone()
+        .find(|refusal| refusal.is_permanent())
+        .or_else(|| heard.next())
 }
 
 /// A server's refusal: its reply code, and its enhanced one where it gave one.
@@ -76,15 +112,31 @@ impl Refusal {
         }
     }
 
-    /// Whether the same mail would be refused again: a 5yz, but for the four
-    /// that say the credentials are wanting, which an operator mends.
-    pub(super) const fn is_permanent(&self) -> bool {
-        self.code >= 500 && !matches!(self.code, 530 | 534 | 535 | 538)
-    }
-
     /// Whether the server closes the connection with it, whatever it answers.
     pub(super) const fn closes(&self) -> bool {
         self.code == 421
+    }
+
+    /// Whether it says the credentials are wanting, which an operator mends: it is
+    /// no word on the mail.
+    const fn wants_sign_in(&self) -> bool {
+        matches!(self.code, 530 | 534 | 535 | 538)
+    }
+
+    /// Whether the same mail would be refused again.
+    const fn is_permanent(&self) -> bool {
+        self.code >= 500 && !self.wants_sign_in()
+    }
+
+    /// What the mail it answers has become.
+    fn verdict(&self) -> fn(SmtpError) -> MailError {
+        if self.closes() || self.wants_sign_in() {
+            MailError::unavailable
+        } else if self.is_permanent() {
+            MailError::permanent
+        } else {
+            MailError::transient
+        }
     }
 }
 
@@ -121,6 +173,8 @@ pub(super) enum Step {
     Rcpt,
     Data,
     Message,
+    /// A message written whole, its answer awaited.
+    End,
     Quit,
 }
 
@@ -148,6 +202,7 @@ impl fmt::Display for Step {
             Self::Rcpt => "RCPT",
             Self::Data => "DATA",
             Self::Message => "the message",
+            Self::End => "the end of the message",
             Self::Quit => "QUIT",
         })
     }
@@ -159,6 +214,19 @@ impl SmtpError {
         Self::Lost {
             step,
             kind: error.kind(),
+        }
+    }
+
+    /// This failure of the message's answer, awaited once the message was written
+    /// whole: the server may have taken it.
+    pub(super) fn past_the_end(self) -> Self {
+        let step = Step::End;
+        match self {
+            Self::Lost { kind, .. } => Self::Lost { step, kind },
+            Self::Unreadable { .. } => Self::Unreadable { step },
+            Self::OutOfStep { code, .. } => Self::OutOfStep { step, code },
+            // A refusal says the server took nothing.
+            refused => refused,
         }
     }
 
@@ -177,37 +245,51 @@ impl SmtpError {
         }
     }
 
+    /// Whether the server refused for good what it was signed in to with.
+    pub(super) const fn is_sign_in_refused(&self) -> bool {
+        matches!(self, Self::Refused { step: Step::Auth, refusal } if refusal.code >= 500)
+    }
+
     /// The class a failed send is recorded under: the server's code, a wait of
     /// the transport's own run out, else the conventions' `_OTHER`.
     pub(super) fn class(&self) -> Cow<'static, str> {
-        match self {
-            Self::Refused { refusal, .. } => Cow::Owned(refusal.code.to_string()),
-            Self::Unanswered { .. } => Cow::Borrowed(TIMEOUT),
-            _ => Cow::Borrowed(OTHER),
-        }
-    }
-
-    /// Whether the same mail would be refused again. What fails while a session
-    /// opens is the server's state or the deployment's settings, never the mail.
-    fn is_permanent(&self) -> bool {
-        match self {
-            Self::NonAscii => true,
-            Self::Refused {
-                step: Step::Mail | Step::Rcpt | Step::Data | Step::Message,
-                refusal,
-            } => refusal.is_permanent(),
-            _ => false,
-        }
+        let refusal = match self {
+            Self::Refused { refusal, .. } => Some(refusal),
+            Self::RefusedRecipients { refused, .. } => answering(refused),
+            Self::Unanswered { .. } | Self::TokenUnanswered { .. } => {
+                return Cow::Borrowed(TIMEOUT);
+            }
+            _ => None,
+        };
+        refusal.map_or(Cow::Borrowed(OTHER), |refusal| {
+            Cow::Owned(refusal.code.to_string())
+        })
     }
 }
 
 impl From<SmtpError> for MailError {
     fn from(error: SmtpError) -> Self {
-        if error.is_permanent() {
-            Self::permanent(error)
-        } else {
-            Self::transient(error)
-        }
+        let verdict: fn(SmtpError) -> Self = match &error {
+            SmtpError::NonAscii | SmtpError::TooLarge { .. } => Self::permanent,
+            SmtpError::Refused {
+                step: Step::Mail | Step::Rcpt | Step::Data | Step::Message,
+                refusal,
+            } => refusal.verdict(),
+            SmtpError::RefusedRecipients { refused, .. } => {
+                answering(refused).map_or(Self::unavailable, Refusal::verdict)
+            }
+            SmtpError::Lost {
+                step: Step::End, ..
+            }
+            | SmtpError::Unreadable { step: Step::End }
+            | SmtpError::OutOfStep {
+                step: Step::End, ..
+            } => Self::unconfirmed,
+            // What fails while a session opens is the server's state or the
+            // deployment's settings, never the mail.
+            _ => Self::unavailable,
+        };
+        verdict(error)
     }
 }
 

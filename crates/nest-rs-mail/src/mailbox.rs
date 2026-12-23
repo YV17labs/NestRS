@@ -82,6 +82,10 @@ impl Mailbox {
 
     /// `address`, already parsed, with its domain read as a host name.
     fn checked(name: Option<&str>, address: &Address) -> Result<Self, MailError> {
+        // `Host` reads a URL's host, where `%2E` is a dot: another domain.
+        if address.domain().contains('%') {
+            return Err(NOT_AN_ADDRESS);
+        }
         let Ok(host) = Host::parse(address.domain()) else {
             return Err(NOT_AN_ADDRESS);
         };
@@ -198,6 +202,7 @@ mod tests {
             ("\"  \" <ada@acme.test>", None, "ada@acme.test"),
             ("ada@café.example", None, "ada@xn--caf-dma.example"),
             ("zoé@acme.test", None, "zoé@acme.test"),
+            ("ada%40home@acme.test", None, "ada%40home@acme.test"),
         ] {
             let mailbox = read(input);
             assert_eq!(
@@ -236,6 +241,9 @@ mod tests {
             "ada@[IPv6:::1]",
             "ada@127.0.0.1",
             "ada@::1",
+            "ada@acme%2Etest",
+            "Ada <ada@acme%2Etest>",
+            "ada@b%6Cocked.test",
         ] {
             let error = input.parse::<Mailbox>().expect_err(input);
             assert!(error.is_permanent(), "{input}");
@@ -293,6 +301,7 @@ mod tests {
             serde_json::json!({ "address": "ada@acme.test\r\nBcc: eve@evil.test" }),
             serde_json::json!({ "address": "ada@acme.test", "name": "Ada\r\nBcc: x" }),
             serde_json::json!({ "name": "Ada" }),
+            serde_json::json!({ "address": "ada@acme%2Etest" }),
         ] {
             serde_json::from_value::<Mailbox>(refused).expect_err("refused again");
         }

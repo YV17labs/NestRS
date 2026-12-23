@@ -14,7 +14,7 @@ pub enum PostError {
     AlreadyPublished { id: Uuid },
     #[error(transparent)]
     Service(#[from] ServiceError),
-    #[error("the post's notification could not be queued")]
+    #[error("the post's announcement could not be queued")]
     Queue(#[from] QueueError),
 }
 
@@ -55,14 +55,14 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_the_queue_refused_answers_opaquely() {
+    fn an_announcement_the_queue_refused_answers_opaquely() {
         let leaky = std::io::Error::other("connect redis://cache.internal:6379 refused");
         let err = PostError::from(QueueError::backend(leaky));
 
         assert!(err.to_problem().is_none());
         assert_eq!(
             err.to_string(),
-            "the post's notification could not be queued"
+            "the post's announcement could not be queued"
         );
         assert!(err.source().is_some());
     }

@@ -56,7 +56,7 @@ full = [
     "schedule", "events", "authn", "authz",
     "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry",
     "openapi", "health", "throttler", "server-timing", "guards", "pipes",
-    "storage", "static-files", "reqwest", "resilience",
+    "storage", "mail", "static-files", "reqwest", "resilience",
 ]
 
 # `#[controller]` / `#[routes]` expand to the per-route layer chain — guard
@@ -151,6 +151,8 @@ queue = [
     # Beside `seaorm`, the database binding keeps the outbox a push inside a
     # transaction is written to, with no import of the app's.
     "nest-rs-seaorm?/queue",
+    # Beside `mail`, a mail is pushed on the queue the port drains.
+    "nest-rs-mail?/queue",
 ]
 # The one Redis connection (`RedisModule`, `RedisConnection`) and nothing else:
 # an app that sends its own commands compiles no port. Beside `health`, each
@@ -254,6 +256,8 @@ testing = ["dep:nest-rs-testing", "nest-rs-testing/tls"]
 guards = ["dep:nest-rs-guards"]
 pipes = ["dep:nest-rs-pipes"]
 storage = ["dep:nest-rs-storage"]
+# Beside `testing`, the harness reads back the mails an app sends.
+mail = ["dep:nest-rs-mail", "nest-rs-testing?/mail"]
 
 [dependencies]
 nest-rs-core.workspace = true
@@ -287,6 +291,7 @@ nest-rs-testing = { workspace = true, optional = true }
 nest-rs-guards = { workspace = true, optional = true }
 nest-rs-pipes = { workspace = true, optional = true }
 nest-rs-storage = { workspace = true, optional = true }
+nest-rs-mail = { workspace = true, optional = true }
 
 [lints]
 workspace = true

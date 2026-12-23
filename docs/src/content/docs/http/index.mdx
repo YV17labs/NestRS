@@ -890,7 +890,7 @@ pub enum PostError {
     AlreadyPublished { id: Uuid },
     #[error(transparent)]
     Service(#[from] ServiceError),
-    #[error("the post's notification could not be queued")]
+    #[error("the post's announcement could not be queued")]
     Queue(#[from] QueueError),
 }
 

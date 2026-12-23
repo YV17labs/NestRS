@@ -74,6 +74,7 @@ mod instance;
 mod item;
 mod job;
 mod layers;
+mod mail;
 mod mcp;
 mod meta;
 mod mount;
@@ -148,6 +149,10 @@ pub mod __private {
         JobDecorator, JobKey, RETRIES, TIMEOUT, TRANSACTIONAL, job_argument_needs_a_value, job_key,
         job_keys, job_returns_a_result, job_timeout, job_transaction, timeout_value,
         transactional_value, unread_job_key,
+    };
+    pub use crate::mail::{
+        invalid_mail_name, invalid_mail_subject, invalid_mail_text, is_valid_mail_name,
+        is_valid_mail_subject, is_valid_mail_text,
     };
     pub use crate::mcp::{MCP_GRAMMAR, mcp_answers};
     pub use crate::meta::{

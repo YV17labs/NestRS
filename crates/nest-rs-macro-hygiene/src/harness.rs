@@ -15,6 +15,18 @@ pub async fn hygiene_headless() -> anyhow::Result<HeadlessApp> {
         .await
 }
 
+/// Boot `M` keeping the mails it sends, and read them back by type.
+#[cfg(feature = "mail")]
+pub async fn hygiene_mails<M: nest_rs::core::Module + 'static>()
+-> anyhow::Result<Vec<nest_rs::mail::MailMessage>> {
+    let app = HeadlessApp::builder()
+        .module::<M>()
+        .mail_capture()
+        .build_headless()
+        .await?;
+    Ok(app.mail().sent::<crate::mail::HygieneNoticeMail>())
+}
+
 /// The authority a TLS test double presents.
 pub fn hygiene_authority() -> TestAuthority {
     TestAuthority::new()

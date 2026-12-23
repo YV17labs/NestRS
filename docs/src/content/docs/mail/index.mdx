@@ -1,0 +1,486 @@
+---
+title: Mail
+description: "A mail is a struct whose subject and text are checked against its fields, sent over verified TLS by SMTP from the transaction that decided it."
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A mail is a struct under [`#[mail]`](/decorators/#mail). Its `subject` and its
+`text` are format strings over its fields:
+
+```rust title="crates/features/src/posts/mail.rs (from the demo)"
+use nest_rs::mail::mail;
+
+#[mail(
+    subject = "Your post is published",
+    text = "Hello {author},\n\nYour post \"{title}\" is now published.\n"
+)]
+pub struct PostPublishedMail<'a> {
+    pub author: &'a str,
+    pub title: &'a str,
+}
+```
+
+A placeholder naming no field does not compile. The struct gains
+`to(address)`, which writes the mail to a reader, and one push commits it with
+the transaction that decided it.
+
+## Install
+
+```bash
+cargo add nest-rs --features mail
+```
+
+Sending from a unit of work takes a queue too. `redis-queue`, its first-party
+driver, implies the `queue` feature:
+
+```bash
+cargo add nest-rs --features mail,redis-queue
+```
+
+## Wire it in
+
+### The app that sends
+
+The worker imports `MailQueueModule` beside its queue backend:
+
+```rust title="apps/worker/src/module.rs (from the demo, abridged)"
+use nest_rs::core::module;
+// …
+use nest_rs::mail::MailQueueModule;
+use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
+// …
+
+#[module(
+    imports = [
+        // …
+        RedisQueueModule,
+        // …
+        MailQueueModule,
+    ],
+)]
+pub struct WorkerModule;
+```
+
+An app that only pushes imports nothing of mail's and holds no SMTP credential.
+One that sends at once, without the queue, imports `MailModule`; `MailQueueModule`
+brings it along.
+
+### Naming the mail server
+
+The URL names the server and how the connection is encrypted; the sender is
+whom a mail is from when it names none:
+
+```bash title=".env"
+NESTRS_MAIL__URL=smtps://smtp.publish.example
+NESTRS_MAIL__FROM="Publish <no-reply@publish.example>"
+```
+
+| URL | Connection | Port, unless named |
+|---|---|---|
+| `smtps://<host>` | TLS from the first byte | 465 |
+| `smtp://<host>` | opened in clear, then STARTTLS, required | 587 |
+| `smtp://<host>?tls=none` | plaintext | 587 |
+| `memory:///` | none: every mail is accepted and none is sent | none |
+
+The certificate and its host are always verified, and a server offering no
+STARTTLS is given neither a credential nor a mail. The boot refuses `memory:///`
+outside a development or test profile. It dials no mail server, so a server that
+is down stops no app.
+
+### Signing in
+
+The credentials have two variables of their own, set together or not at all:
+
+```bash title=".env.local"
+NESTRS_MAIL__USERNAME=publish
+NESTRS_MAIL__PASSWORD_FILE=/run/secrets/smtp-password
+```
+
+The sign-in is AUTH PLAIN or LOGIN. A URL carrying a user or a password fails
+the boot, which names these two variables.
+
+## Run it
+
+```bash
+nestrs run dev worker
+```
+
+```text frame="terminal"
+ INFO nest_rs::queue: mounted host="MailProcessor" method="deliver" queue="nestrs_mail" retries=20 concurrency=5
+DEBUG nest_rs::mail: mail sent mail="PostPublishedMail" backend=smtp recipients=1 message_id=<01a2a273-e8c5-7577-aa38-94aba4496b47@publish.example> trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
+ INFO nest_rs::operation: queue.job outcome="ok" duration_ms=43.885 queue=nestrs_mail host="MailProcessor" method="deliver" job_id=01a2a273-e8c5-7577-aa38-94aba4496b47 backend_id="1798021834949-0" attempt=1 trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
+```
+
+The line counts the recipients and names none of them. It shares the `trace_id`
+of the request that pushed the mail, and its Message-ID is the job's id at the
+sender's domain.
+
+## Sending a mail
+
+### Sending from a unit
+
+Push the mail on `MailQueue` with
+[`Jobs`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/struct.Jobs.html):
+
+```rust title="crates/features/src/posts/service.rs"
+let mail = PostPublishedMail {
+    author: &author.name,
+    title: &post.title,
+};
+self.jobs.push(MailQueue, mail.to(&author.email)?).await?;
+```
+
+The mail commits with the unit of work around it, through
+[the outbox](/queue/#pushing-inside-a-transaction), and a rollback sends
+nothing. It is written here, so a value that cannot be written fails the request
+that holds it and never a job an hour later.
+
+### Sending at once
+
+An app without a queue injects the
+[`Mailer`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.Mailer.html)
+and waits for the server's answer:
+
+```rust title="crates/features/src/posts/service.rs"
+#[injectable]
+pub struct PostsService {
+    #[inject]
+    mailer: Arc<Mailer>,
+}
+
+impl PostsService {
+    pub async fn announce(&self, post: &Post, author: &User) -> Result<(), PostError> {
+        let mail = PostPublishedMail {
+            author: &author.name,
+            title: &post.title,
+        };
+        self.mailer.send(mail.to(&author.email)?).await?;
+        Ok(())
+    }
+}
+```
+
+It answers the Message-ID the mail left under, once the server accepted it for
+every recipient.
+
+<Aside type="caution">
+**A mail sent this way leaves immediately, whatever becomes of an open
+transaction.** Inside a unit, push it: a rollback cannot call back what a server
+accepted.
+</Aside>
+
+### Adding copies and a reply address
+
+The mail `to` answers takes copies, a reply address and a sender of its own:
+
+```rust title="crates/features/src/posts/service.rs"
+let mail = PostPublishedMail {
+    author: &author.name,
+    title: &post.title,
+}
+.to(&author.email)?
+.with_bcc("archive@publish.example")?
+.with_reply_to("Publish's editors <editors@publish.example>")?;
+```
+
+`with_cc` and `with_from` read the same way. An address is `ada@acme.test` or
+`Ada <ada@acme.test>`, a [`Mailbox`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.Mailbox.html)
+that refuses a line break, so no value a client sends adds a header. An address
+written twice in one mail receives it once.
+
+### Keeping an operation whose mail cannot be written
+
+`validate(email)` accepts addresses no mail takes: two dots in a row, or an IP
+address for a domain. Where the mail is not the point of the operation, handle
+the refusal of `to` and say it at `warn`:
+
+```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
+match mail.to(&author.email) {
+    Ok(mail) => {
+        self.jobs.push(MailQueue, mail).await?;
+    }
+    Err(refused) => tracing::warn!(
+        target: crate::posts::TARGET,
+        id = %post_id,
+        user_id = %author_id,
+        error = %error_message(&refused),
+        "post published with no mail: its mail could not be written",
+    ),
+}
+```
+
+The post is published either way. The error says what the address does wrong and
+never quotes it.
+
+## Mailing a secret
+
+### Declaring the secret
+
+A pushed mail is a payload at rest: readable in the outbox, on the queue and, once
+dead, for up to seven days in a dead letter. So a link that opens an account is
+held in a [`Secret`](/configuration/#holding-a-credential) and named by
+`secrets(…)`:
+
+```rust title="crates/features/src/identity/mails/password_reset.rs"
+use nest_rs::core::Secret;
+use nest_rs::mail::mail;
+
+#[mail(
+    subject = "Reset your password",
+    text = "Hello {name},\n\nChoose a new password within the hour:\n{link}\n",
+    secrets(link)
+)]
+pub struct PasswordResetMail<'a> {
+    pub name: &'a str,
+    pub link: Secret<String>,
+}
+```
+
+Its `to` answers a
+[`MailSecretMessage`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailSecretMessage.html),
+which takes copies, a sender and a reply address like any mail. `Mailer::send`
+takes it and no queue does: pushing it does not compile.
+
+<Aside type="caution">
+**The compiler knows only the secrets you declare.** A `String` holding a link
+can still be pushed: hold it in a `Secret` from the line that mints it.
+</Aside>
+
+### Sending it from a unit all the same
+
+Push a command of your own in the unit, one holding an id and no secret, and
+send the mail from its processor:
+
+```rust title="crates/features/src/identity/queue/processor.rs"
+#[processor]
+impl IdentityProcessor {
+    #[process(queue = IdentityQueue, retries = 5, transactional = false)]
+    async fn reset_password(&self, job: ResetPasswordCommand) -> Result<(), JobError> {
+        self.svc.send_reset(job.user_id).await
+    }
+}
+```
+
+The service mints the token, stores its hash, then calls `Mailer::send`:
+
+```rust title="crates/features/src/identity/service.rs"
+pub async fn send_reset(&self, user_id: Uuid) -> Result<(), JobError> {
+    let user = self.account(user_id).await.map_err(JobError::retry)?;
+    let link = self.new_reset_link(user_id).await.map_err(JobError::retry)?;
+    let mail = PasswordResetMail { name: &user.name, link }.to(&user.email)?;
+    self.mailer.send(mail).await?;
+    Ok(())
+}
+```
+
+`transactional = false` commits the hash before the mail leaves, so a link never
+arrives ahead of it. A retry mints a new token, and the queue never holds one.
+
+## Delivery and failure
+
+### Recognizing a mail sent twice
+
+Delivery is at least once: a worker killed between the server's acceptance and
+the end of its job sends the mail again. Both go under one Message-ID, the job's
+id:
+
+```text
+From: Publish <no-reply@publish.example>
+To: ada@acme.test
+Subject: Your post is published
+Message-ID: <01a2a273-e8c5-7577-aa38-94aba4496b47@publish.example>
+```
+
+A mailbox may fold the two by it, and none has to.
+
+### Reading a failure
+
+A server that refuses an address for good makes the job a dead letter at its first
+attempt. One line says why, ahead of
+[the attempt's own](/queue/#following-one-job):
+
+```text frame="terminal"
+ERROR nest_rs::queue: job dead-lettered: non-retryable failure error=the mail was refused, and sending it again would be refused too: the mail server refused RCPT with 550 5.1.1
+```
+
+A mail reaches every recipient or none: the first one refused fails it at once.
+The failure carries the server's code, never its words, and says neither which
+recipient nor how many. Where each reader must be told apart, push one mail each.
+
+| What happened | The queue | Who received it |
+|---|---|---|
+| the server refused the sender, a recipient or the message with a `5yz` code, but for the four of the next row | a dead letter at once | nobody |
+| the server answered `4yz`, asked for other credentials or for encryption (`530`, `534`, `535`, `538`), refused the connection, its `EHLO` or the sign-in with any code, presented a certificate that does not verify, or was unreachable | twenty retries over about an hour, then a dead letter | nobody |
+| the connection was lost, or the wait ended, while the server answered the message | the same retries, under the same Message-ID | perhaps everyone |
+
+A server refusing a mail while it is still being handed over, one too big for it
+for instance, is heard at once: its code is said, and a queued mail it refuses
+for good is dead at its first attempt.
+
+In a job of your own, answer `JobError`: `?` on a
+[`MailError`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/enum.MailError.html)
+dead-letters a refusal for good and retries the rest. An `anyhow::Result` would
+send the refused mail again until the retries run out.
+
+### Setting how long a send waits
+
+`Mailer::send` waits 15 seconds, since somebody waits on it:
+
+```bash title=".env"
+NESTRS_MAIL__SEND_TIMEOUT_SECS=12
+```
+
+Keep it above `CONNECT_TIMEOUT_SECS` and `COMMAND_TIMEOUT_SECS`, 5 and 10 unless
+set: the boot refuses either one at or past it.
+
+A queued mail waits up to ten minutes, whatever this says. A server may take that
+long to answer a whole message ([RFC 5321 §4.5.3.2.6](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.3.2.6)),
+and a client giving up sooner sends again a mail the server accepted.
+
+## Reaching the server
+
+### Reading mails in development
+
+Run a local mail catcher and point the app at it, in plaintext:
+
+```bash title=".env.local"
+NESTRS_MAIL__URL=smtp://localhost:1025?tls=none
+```
+
+The catcher shows each mail as its reader would see it, and none leaves your
+machine.
+
+### Opening the connection in plaintext
+
+A server with no TLS is reached by the same visible line, `?tls=none`. A
+deployment says so once, at `warn`, on `nest_rs::mail`, unless the server is on
+the loopback:
+
+```text frame="terminal"
+ WARN nest_rs::mail: the mail server is reached in plaintext outside a dev profile: its credentials and every mail travel unencrypted environment="production" endpoint="smtp://mail.publish.example:587"
+```
+
+A server under a private authority needs none of it: name that authority in
+`<PREFIX>_MAIL__TLS_CA_CERT` and the connection stays verified.
+
+## Testing
+
+### Reading what the app sent
+
+`.mail_capture()` on the builder keeps every mail the app sends, in place of
+handing it to a server:
+
+```rust title="apps/worker/tests/e2e/module.rs (from the demo, abridged)"
+let worker = HeadlessApp::builder()
+    .module::<WorkerModule>()
+    .ephemeral_database::<migrations::Migrator>()
+    .provide(RedisDatabase::WorkerRuns.config())
+    .mail_capture()
+    .build_headless()
+    .await
+    .expect("WorkerModule boots against the throwaway database and its own Redis database");
+// …
+let _ = worker.mail().assert_sent::<PostPublishedMail>(&author);
+```
+
+`assert_sent` finds the one `PostPublishedMail` sent to that address, a copy's
+reader included, and answers it. `sent::<M>()` lists them all, and
+`assert_not_sent::<M>(address)` holds the opposite.
+
+### Reading what the app pushed
+
+The app that pushes is captured the same way, and the test reads the text its
+reader would get:
+
+```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
+let app = boot_with(
+    TestApp::builder()
+        .provide(RedisDatabase::PostsNotify.config())
+        .mail_capture(),
+)
+.await;
+// …
+let pushed = app.mail().assert_pushed::<PostPublishedMail>(&email);
+assert_eq!(
+    pushed.text(),
+    "Hello Author,\n\nYour post \"Launch\" is now published.\n",
+    // …
+);
+```
+
+A push is listed once its unit commits, and never on a rollback, so
+`assert_not_pushed` proves the rollback too. One cancelled since stays listed. A
+mail sent at once in a unit is listed at once, whatever becomes of the unit.
+
+### Failing the next mail
+
+`fail_next` refuses the next mail with the error you give it:
+
+```rust title="from nest-rs-testing's suite, abridged"
+app.mail()
+    .fail_next(MailError::permanent(std::io::Error::other("no such box")));
+// …
+let first = mailer.send(published()).await.expect_err("refused");
+// …
+app.mail().assert_not_sent::<PostPublishedMail>(ADA);
+```
+
+Several queue up in the order asked, and a mail that fails is listed nowhere.
+
+## Configuration
+
+A bare import reads these; `MailModule::for_root(cfg)` pins a base the process's
+variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). Bounds are on the
+[environment reference](/configuration/env-reference/#mail--prefix_mail__):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_MAIL__URL` | required | the mail server, and how the connection to it is encrypted |
+| `<PREFIX>_MAIL__FROM` | required | who a mail is from when it names no sender |
+| `<PREFIX>_MAIL__USERNAME`, `PASSWORD` | none | the credentials, both or neither |
+| `<PREFIX>_MAIL__TLS_CA_CERT` | the system's store | the authorities the server's certificate chains to |
+| `<PREFIX>_MAIL__TLS_CERT`, `TLS_KEY` | none | the certificate presented to the server |
+| `<PREFIX>_MAIL__MAX_CONNECTIONS` | `5` | connections open at once, one of them kept from the queue: keep it past 1 where one process both drains the queue and sends at once |
+| `<PREFIX>_MAIL__CONNECT_TIMEOUT_SECS` | `5` | how long the dial waits, and the TLS handshake again |
+| `<PREFIX>_MAIL__COMMAND_TIMEOUT_SECS` | `10` | how long each exchange with the server waits |
+| `<PREFIX>_MAIL__SEND_TIMEOUT_SECS` | `15` | how long `Mailer::send` waits, whole |
+
+## Limits
+
+- **A mail is plain text.** It carries no HTML part and no attachment.
+- **A pushed mail is readable where it waits**, like every job's payload. Its
+  addresses, subject and text are in the outbox, on the queue and in a dead
+  letter.
+- **No health check covers the mail server.** A readiness probe failing with it
+  would stop an app whose other requests need no mail.
+- **An address with letters outside ASCII before its `@`** needs a server
+  announcing `SMTPUTF8`; another refuses the mail for good. A domain outside ASCII
+  is written in ASCII and needs nothing.
+
+## What fails if you get it wrong
+
+- A placeholder naming no field does not compile:
+  `` #[mail] `text` writes `{autor}`, which is no field of `PostPublishedMail`: its fields are `author`, `title` ``.
+- A line break or any other control character among the words of a `subject`, or a
+  NUL among a `text`'s, does not compile.
+- A `Secret` a mail writes without naming it in `secrets(…)` does not compile, and
+  neither does one named by the `subject`.
+- Pushing a mail that reveals a secret does not compile:
+  `` expected `MailMessage`, found `MailSecretMessage` ``.
+- An app importing `MailModule` with no `<PREFIX>_MAIL__URL` or no
+  `<PREFIX>_MAIL__FROM` fails its boot, which names the variable.
+- `memory:///` in a deployment fails the boot, which says it accepts every mail and
+  sends none.
+
+## Going further
+
+- [Writing a mail transport](/mail/writing-a-transport/) — send through a
+  provider's own API.
+- [Queue](/queue/) — the outbox, the retries and the dead letters a pushed mail
+  rides on.
+- [OpenTelemetry](/opentelemetry/#mails-sent) — the span and the duration of each
+  mail.

@@ -1,0 +1,7 @@
+error: #[mail] requires `subject` — write `subject = "Your post is published"`
+ --> tests/integration/diagnostics/mail/mail_without_a_subject.rs:5:1
+  |
+5 | #[mail(text = "Hello")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

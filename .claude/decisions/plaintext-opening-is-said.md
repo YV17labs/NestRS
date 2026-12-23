@@ -16,9 +16,10 @@ naming the endpoint without what its URL carries, and connects all the same:
 | Postgres | the pool's `connect`, the app's and `connect_from_env`, never a connection a tool opens itself from `SeaOrmConfig::connect_options` | pool | a resolved mode of `disable`, off the loopback and off a socket |
 | OTLP | after `init` installs the subscriber | signal | an `http://` endpoint off the loopback |
 | Storage | `Store::open` (already) | store | `ALLOW_HTTP` open beside an `http://` endpoint, on any host |
+| SMTP | where the transport is built | transport | `?tls=none` beside a server off the loopback |
 
-The four sentences keep one shape, `<subject> outside a dev profile: <what>
-travel unencrypted`, each on its crate's target; a fifth driver takes the same
+The five sentences keep one shape, `<subject> outside a dev profile: <what>
+travel unencrypted`, each on its crate's target; a sixth driver takes the same
 shape. Held by each driver's unit tests.
 
 - **Redis says it at the open, not in `tls::material`.** `material` runs at every

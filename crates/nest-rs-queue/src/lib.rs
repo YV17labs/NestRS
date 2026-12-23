@@ -105,6 +105,7 @@ mod process_options;
 mod producer;
 mod push_options;
 mod push_receipt;
+mod push_recorder;
 mod queue;
 mod queue_name;
 #[cfg(test)]
@@ -160,6 +161,7 @@ pub mod __private {
     pub use crate::jobs::__private::producer_of;
     pub use crate::module::RUNTIME;
     pub use crate::outbox::arm_outbox;
+    pub use crate::push_recorder::{PushRecorder, set_push_recorder};
     pub use crate::queue::IsJob;
     pub use crate::queue_name::is_valid_queue_name;
 

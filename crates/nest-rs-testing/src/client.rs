@@ -315,9 +315,12 @@ impl fmt::Debug for TestRequestBuilder<'_> {
 /// # Panics
 ///
 /// Naming it, when it is not one.
+#[track_caller]
 pub(crate) fn header_name(name: &str) -> HeaderName {
-    HeaderName::from_bytes(name.as_bytes())
-        .unwrap_or_else(|_| panic!("{name:?} is not a valid header name"))
+    let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+        panic!("{name:?} is not a valid header name")
+    };
+    name
 }
 
 #[cfg(test)]

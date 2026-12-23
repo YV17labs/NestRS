@@ -509,6 +509,9 @@ error: 2 names break the naming law in 2 of the 44 files checked
 It exits non-zero on a refusal, on a source that does not parse, named by line and
 column, and on a root `Cargo.toml` that does not. The scaffold's `lint` recipe runs it.
 
+A struct under `#[mail]` ends in `Mail` and stands in `mail.rs` at the port, or in `mails/`
+under a word of its own: `mails/password_reset.rs` is `PasswordResetMail`.
+
 It judges one file at a time, so a move may land on a name the other file has already,
 which the next run says. The first word is asked for only in a workspace whose root
 manifest names `crates/*` and `apps/*`, as `nestrs new` writes it.

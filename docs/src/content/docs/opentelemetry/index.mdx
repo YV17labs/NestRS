@@ -311,6 +311,22 @@ since an export recorded would be exported in turn.
 Neither the path nor the query is recorded, where the conventions ask for
 `url.full`: a webhook's secret sits in its path, a signed URL's in its query.
 
+## Mails sent
+
+Every mail handed to an SMTP server is a `client` span and a point in
+`smtp.client.operation.duration`, from the wait for a connection to the server's
+answer:
+
+| Recorded | Value |
+|---|---|
+| span name | `send` and the mail's type, `send PostPublishedMail` |
+| `server.address`, `server.port` | the mail server's, as its URL names it |
+| `error.type` | the server's code, `550`; `timeout` for an exchange it left unanswered; `_OTHER` for any other failure, a connection lost among them |
+
+A send cut by its whole bound, `<PREFIX>_MAIL__SEND_TIMEOUT_SECS` or a queued mail's
+ten minutes, carries no `error.type`: nothing answered it. No address, subject or
+text is recorded.
+
 ## Every name a span exports
 
 Each span exports the names in its row, and
@@ -328,7 +344,7 @@ Each span exports the names in its row, and
 | `schedule.tick` | `host`, `method`, `occurrence` | — |
 | `events.dispatch` | `event`, `host`, `method` | — |
 | `lifecycle.hook` | `phase`, `host`, `method`, `origin` | — |
-| a statement, a command, an outbound request | every name [Statements and commands](#statements-and-commands) and [Outbound HTTP requests](#outbound-http-requests) list | `redis` as a value of `db.system.name`, and `QUERY` as a value of `http.request.method` |
+| a statement, a command, an outbound request, a mail | every name [Statements and commands](#statements-and-commands), [Outbound HTTP requests](#outbound-http-requests) and [Mails sent](#mails-sent) list | `redis` as a value of `db.system.name`, and `QUERY` as a value of `http.request.method` |
 
 A span's name is stable for `{method} {route}`, a statement's summary and an
 outbound request's method; in development for a job's `process <queue>` and an
@@ -488,6 +504,10 @@ Each statement and Redis command is timed the same way in
 keyed by its database and what it did, into `[0.001, 0.005, … 10]` seconds
 ([statements and commands](#statements-and-commands)). A package's unit declares
 its own histogram with `unit!`'s `duration:` ([declaring a unit](/logging/#declaring-a-unit-in-a-package)).
+
+Each [mail sent](#mails-sent) is timed in `smtp.client.operation.duration`, a name of
+NestRS's own, keyed by its server and its `error.type`, into `[0.01, 0.05, … 600]`
+seconds.
 
 The process and its runtime report their load, read at each export and never
 between:

@@ -280,7 +280,12 @@ Ours are held to semver from their first release: each design is settled before 
   outbox.
 - **Laravel Rust**: a mail declared by a derive with its subject and view, Resend and SES transports and no SMTP, mail
   components, a preview in development, and a queued send held in memory until its transaction commits.
-- **Today**: nothing sends mail. An app wires its own client by hand and decides alone what happens on a rollback.
+- **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
+  port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit, and `Mailer::send`
+  sends one at once; `.mail_capture()` reads both in a test.
+- **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
+  part and preview; attachments and inline images; DKIM and the unsubscribe headers; a queued mail sealed at rest, so a
+  reset link can be pushed; a second server when the first is down.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;
@@ -292,7 +297,7 @@ Ours are held to semver from their first release: each design is settled before 
   - delivery is at least once, so a duplicate is possible and the docs say so;
   - no address appears in a log line or an error;
   - tests run against an in-process SMTP double over TLS, with no new CI service.
-- **Taken from the references**: a failure that says whether it is permanent, and an SMTP transaction reset when one
+- **Taken from the references**: a failure that says whether it is permanent, and a mail that reaches nobody when one
   recipient is refused, so a retry never sends twice (NestJS); the subject on the declaration and the preview (Laravel
   Rust).
 - **History**: a mail module was declined on 2026-10-08, when NestJS had none. The owner reopened it on 2026-11-17 and

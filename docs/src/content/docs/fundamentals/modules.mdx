@@ -69,7 +69,7 @@ gateway:
 ```rust title="crates/features/src/posts/module.rs (from the demo, abridged)"
 // …
 #[module(
-    imports = [EventsModule],
+    imports = [EventsModule, UsersModule],
     providers = [PostsService, PublicationStore, PostAuthorGuard],
 )]
 pub struct PostsModule;

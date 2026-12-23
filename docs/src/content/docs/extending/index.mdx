@@ -60,6 +60,7 @@ the concern; one with no contract says so in its module docs:
 | A transport, or a surface your package serves over HTTP | [Shipping a transport](#shipping-a-transport) |
 | A decorator | [Shipping a decorator](#shipping-a-decorator) |
 | A queue backend: `JobProducer`, `JobConsumer` | [Writing a queue driver](/queue/writing-a-driver/) |
+| A mail transport: `MailTransport` | [Writing a mail transport](/mail/writing-a-transport/) |
 | A rate-limit store: `ThrottlerStore` | [Writing a rate-limit store](/throttler/writing-a-store/) |
 | An occurrence lock: `OccurrenceLock` | [Writing an occurrence lock](/schedule/writing-a-lock/) |
 | A database driver: `UnitOfWork`, `Executor` | [Writing a database driver](/database/writing-a-driver/) |
@@ -74,7 +75,7 @@ The crate binding a port, never the one declaring it, owns the driver problem:
 
 | | Delegated | Owned |
 |---|---|---|
-| Abstracted by | a library: `sea-orm` (PostgreSQL alone), `object_store` | NestRS: `ThrottlerStore`, `JobProducer`, `JobConsumer`, `OccurrenceLock`, `SocialProvider`, `Strategy` |
+| Abstracted by | a library: `sea-orm` (PostgreSQL alone), `object_store` | NestRS: `ThrottlerStore`, `JobProducer`, `JobConsumer`, `MailTransport`, `OccurrenceLock`, `SocialProvider`, `Strategy` |
 | The NestRS crate | a thin adapter keeping the vendor's types in: `nest-rs-seaorm`, `nest-rs-storage` | the trait, the seam and the arbitration sentence |
 | Its contract | thin: `nest-rs-database` declares no configuration, `<PREFIX>_STORAGE__*` configures the wrapped library | the semantics: retries, backoff, trace and the consume loop are `nest-rs-queue`'s |
 | A new backend | the library's: `object_store`'s `gs://`, `az://` or `file://` is a scheme `nest-rs-storage` learns in a minor, asked on the issue tracker | an adapter carrying only its transport, as `nest-rs-redis` moves jobs and keeps leases |

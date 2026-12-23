@@ -20,6 +20,8 @@ disallowed-methods = [
     { path = "reqwest::blocking::ClientBuilder::tls_danger_accept_invalid_certs", allow-invalid = true, reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
     { path = "reqwest::blocking::ClientBuilder::tls_danger_accept_invalid_hostnames", allow-invalid = true, reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
     { path = "object_store::ClientOptions::with_allow_invalid_certificates", reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
+    { path = "lettre::transport::smtp::client::TlsParametersBuilder::dangerous_accept_invalid_certs", allow-invalid = true, reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
+    { path = "lettre::transport::smtp::client::TlsParametersBuilder::dangerous_accept_invalid_hostnames", allow-invalid = true, reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
     { path = "rustls::ConfigBuilder::dangerous", reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
     { path = "rustls::ClientConfig::dangerous", reason = "verification is never optional (AGENTS.md, hard no): trust a private authority through ClientTls" },
     { path = "sqlx::postgres::PgConnectOptions::ssl_mode", reason = "verification is never optional (AGENTS.md, hard no): set through SeaOrmConfig::connect_options, the one constructor, which refuses a mode that encrypts without verifying" },

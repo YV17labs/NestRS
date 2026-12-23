@@ -108,6 +108,7 @@ The worker lists others, from the same crate:
 ```rust title="apps/worker/src/module.rs (from the demo)"
 use nest_rs::core::module;
 use nest_rs::health::HealthModule;
+use nest_rs::mail::MailQueueModule;
 use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 
@@ -123,6 +124,7 @@ use features::notifications::{NotificationsQueueModule, NotificationsScheduleMod
         AudioQueueModule,
         NotificationsQueueModule,
         NotificationsScheduleModule,
+        MailQueueModule,
     ],
 )]
 pub struct WorkerModule;
@@ -228,7 +230,7 @@ pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
         .map_err(ServiceError::from)?;
     // …
     let receipt = self.jobs.push(NotificationsQueue, notification).await?;
-
+    // …
     self.publications
         .create(publication::ActiveModel {
             post_id: Set(post_id),

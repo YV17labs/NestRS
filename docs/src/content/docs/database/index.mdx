@@ -20,7 +20,7 @@ pub async fn publish(&self, model: Model) -> Result<Post, PostError> {
         .map_err(ServiceError::from)?;
     // …
     let receipt = self.jobs.push(NotificationsQueue, notification).await?;
-
+    // …
     self.publications
         .create(publication::ActiveModel {
             post_id: Set(post_id),

@@ -1,0 +1,5 @@
+error: #[mail] applies to a struct with named fields or a unit struct, and this is a tuple struct — a mail is declared by its type, and each value its subject and its text write is one of its fields (e.g. `#[mail(subject = "Your post is published", text = "Hello {author}")] pub struct PostPublishedMail { author: String }`)
+ --> tests/integration/diagnostics/mail/mail_on_a_tuple_struct.rs:6:1
+  |
+6 | struct WelcomeMail(String);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^

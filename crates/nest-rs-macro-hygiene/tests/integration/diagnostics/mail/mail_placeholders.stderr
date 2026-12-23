@@ -1,0 +1,29 @@
+error: #[mail] `subject` writes `{}`, which names no field: a mail writes its struct's fields by name, as `{author}`
+ --> tests/integration/diagnostics/mail/mail_placeholders.rs:6:18
+  |
+6 | #[mail(subject = "Hello {}", text = "Hello {autor}, {0}, {title:width$}, {title:.*}")]
+  |                  ^^^^^^^^^^
+
+error: #[mail] `text` writes `{0}`, which names no field: a mail writes its struct's fields by name, as `{author}`
+ --> tests/integration/diagnostics/mail/mail_placeholders.rs:6:37
+  |
+6 | #[mail(subject = "Hello {}", text = "Hello {autor}, {0}, {title:width$}, {title:.*}")]
+  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail] `text` takes a width or a precision from an argument, which a mail has none of: write it in place, as `{title:10}`
+ --> tests/integration/diagnostics/mail/mail_placeholders.rs:6:37
+  |
+6 | #[mail(subject = "Hello {}", text = "Hello {autor}, {0}, {title:width$}, {title:.*}")]
+  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail] `text` writes `{autor}`, which is no field of `PostPublishedMail`: its fields are `author`, `title`
+ --> tests/integration/diagnostics/mail/mail_placeholders.rs:6:37
+  |
+6 | #[mail(subject = "Hello {}", text = "Hello {autor}, {0}, {title:width$}, {title:.*}")]
+  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail] `text` writes `{name}`, which is no field of `MaintenanceMail`: it has none
+  --> tests/integration/diagnostics/mail/mail_placeholders.rs:12:34
+   |
+12 | #[mail(subject = "Hello", text = "Hello {name}")]
+   |                                  ^^^^^^^^^^^^^^

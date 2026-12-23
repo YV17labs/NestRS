@@ -702,6 +702,17 @@ in a `use`, and prints its file, its line and the `crate::` path to write.
 wrote, and for one whose `lib.rs` or entity does not parse, since the lint now reads them
 (upgrading, step 32).
 
+#### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
+
+A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
+checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
+worker importing `MailQueueModule` sends it, retried by the queue; `Mailer::send` sends one
+at once. One revealing a `Secret` is a `MailSecretMessage`, which no queue takes. A test
+reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
+`MailTransport` of its own, and `nestrs lint` reads a mail's name, `PostPublishedMail` in
+`mail.rs`.
+([Mail](https://nestrs.dev/main/mail/))
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
@@ -1141,8 +1152,8 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for code naming one, and for a log filter on a `guard`, a `layer` or a
   throttler's failure (upgrading, step 29).
 - **`bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
-  `interceptors`, `input` and `inputs` are reserved words**, refused in any case for a
-  module and for an `#[instance]`, and `filter` is one no longer.
+  `interceptors`, `input`, `inputs`, `mail` and `mails` are reserved words**, refused in
+  any case for a module and for an `#[instance]`, and `filter` is one no longer.
   ([What a folder may not be called](https://nestrs.dev/main/architecture/#what-a-folder-may-not-be-called))
   **Breaking** for an `#[instance]` holding one, or `OAuth` (upgrading, step 30).
 - **`nestrs g auth` writes `authn/guard.rs` and a module of its own for the development

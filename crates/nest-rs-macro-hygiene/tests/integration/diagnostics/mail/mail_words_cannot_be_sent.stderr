@@ -1,0 +1,11 @@
+error: #[mail] `subject`: the mail's subject holds a control character
+ --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:6:18
+  |
+6 | #[mail(subject = "Your order\nhas shipped", text = "Hello {name}\0")]
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail] `text`: the mail's text holds a NUL
+ --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:6:52
+  |
+6 | #[mail(subject = "Your order\nhas shipped", text = "Hello {name}\0")]
+  |                                                    ^^^^^^^^^^^^^^^^

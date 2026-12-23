@@ -23,6 +23,8 @@ helm upgrade --install demo demo/charts/demo \
   --set config.HTTP__TRUSTED_PROXIES=10.42.0.0/16 \
   --set config.STORAGE__URL=s3://publish \
   --set config.STORAGE__ENDPOINT=https://s3.example.com \
+  --set config.MAIL__URL=smtps://smtp.example.com \
+  --set config.MAIL__FROM=no-reply@publish.example \
   --set secrets.SEAORM__URL="postgres://user:pass@db:5432/nestrs" \
   --set secrets.REDIS__URL="rediss://redis:6379" \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
@@ -50,6 +52,16 @@ is refused.
 `HTTP__TRUSTED_PROXIES` lists the addresses the controller's pods take: left out, every
 caller has the controller's address, so all share one rate limit. On AWS, leave
 `STORAGE__ENDPOINT` out and set `config.STORAGE__REGION`.
+
+The worker alone sends mail, through the server `config.MAIL__URL` names, from the address
+`config.MAIL__FROM` gives:
+
+| Key | Under | |
+|---|---|---|
+| `MAIL__URL` | `config` | required: `smtps://host`, or `smtp://host`, which requires STARTTLS |
+| `MAIL__FROM` | `config` | required: `no-reply@publish.example`, or `Publish <no-reply@publish.example>` |
+| `MAIL__USERNAME` | `secrets` | optional: the user the worker signs in as |
+| `MAIL__PASSWORD` | `secrets` | optional: its password, set with the user or not at all |
 
 The secrets are the *Required* list in [`values.yaml`](values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients
@@ -136,11 +148,12 @@ in `auth`'s `existingSecret`, which the chart does not read, takes
 from the framework's own source decide this:
 
 1. A `#[process]` method runs as many jobs at once as its `concurrency`
-   declares, in each replica — four transcodes, one notification write — and
-   throughput past that comes from replicas. Both jobs are pure I/O (an S3
-   round-trip, one INSERT), so a pod draining a backlog of thousands sits near
-   0% CPU and a CPU-driven HPA never fires. `autoscaling` is there for a
-   processor that is genuinely CPU-bound; on these jobs it is inert.
+   declares, in each replica — four transcodes, five mails, one notification
+   write — and throughput past that comes from replicas. Every job is pure I/O
+   (an S3 round-trip, an SMTP transaction, one INSERT), so a pod draining a
+   backlog of thousands sits near 0% CPU and a CPU-driven HPA never fires.
+   `autoscaling` is there for a processor that is genuinely CPU-bound; on these
+   jobs it is inert.
 2. Kubernetes has no native queue-depth trigger. HPA reads CPU, memory, or an
    external metric that something else must publish — and `HPAScaleToZero` was
    alpha from 1.16 to 1.36. [KEDA](https://keda.sh) is the one moving part that
@@ -174,12 +187,13 @@ prescribe; its credentials ride in the worker pod's env, named by
 `keda.redis.usernameFromEnv` and `passwordFromEnv` — and, for its user on the
 sentinels, `sentinelUsernameFromEnv` and `sentinelPasswordFromEnv`.
 
-The triggers ship pre-wired to the demo's two queues, as `redis-streams`
+The triggers ship pre-wired to the demo's three queues, as `redis-streams`
 triggers on `streamLength`. Each names the stream a worker reads,
 `nestrs:queue:{<queue>}:jobs`, where `<queue>` is the name the `#[queue]`
 declaration gives it. Its `streamLength` is the backlog one replica is sized
 for, so it moves with the method's `concurrency`: the audio trigger asks for a
-replica per 20 on the stream because each one runs four transcodes at once.
+replica per 20 on the stream because each one runs four transcodes at once, and
+the mail's per 25, for five mails.
 
 The stream holds a job until it ends, so the trigger counts jobs **waiting and
 running**: a replica busy with long transcodes does not read as idle. KEDA can

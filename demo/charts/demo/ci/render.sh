@@ -341,6 +341,30 @@ if renders "the mail server's credentials reach the worker alone" "${install[@]}
   holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}" MAIL__USERNAME MAIL__PASSWORD
   holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
 fi
+if renders "the key mails are signed with reaches the worker alone" "${install[@]}" \
+  --set config.MAIL__DKIM_SELECTOR=s2026 --set-file secrets.MAIL__DKIM_KEY="$work/signing.pem"; then
+  holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}" MAIL__DKIM_KEY
+  holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+fi
+
+# --- who a release's mails go to ----------------------------------------------------
+redirected='MAIL__REDIRECT_TO, handed to apps\.worker, sends every mail to one address'
+to_qa=(--set config.MAIL__REDIRECT_TO=qa@publish.example)
+for environment in staging stage; do
+  refuses "$environment with no answer to where its mails go refuses the worker" "$(needs MAIL__REDIRECT_TO worker)" \
+    "${install[@]}" --set environment=$environment
+done
+renders "staging sending every mail to one address" "${install[@]}" --set environment=staging "${to_qa[@]}" || true
+renders "staging writing to the real recipients" "${install[@]}" --set environment=staging --set config.MAIL__REDIRECT_TO=none || true
+renders "staging reading its one address from a file" "${install[@]}" --set environment=staging \
+  --set apps.worker.config.MAIL__REDIRECT_TO_FILE=/vault/redirect || true
+for environment in production live; do
+  refuses "$environment sending every mail to one address refuses" "$redirected" "${install[@]}" --set environment=$environment "${to_qa[@]}"
+done
+if grep -qF qa@publish.example "$work/err.txt"; then fail "the refusal quotes the address"; fi
+refuses "production sending every mail to an address in the worker's extraEnv refuses" "$redirected" "${install[@]}" \
+  --set apps.worker.extraEnv[0].name=NESTRS_MAIL__REDIRECT_TO --set apps.worker.extraEnv[0].value=qa@publish.example
+renders "production writing to the real recipients" "${install[@]}" --set config.MAIL__REDIRECT_TO=none || true
 
 # --- a value the chart cannot see is no refusal ----------------------------------
 without OAUTH__SERVER__CLIENTS

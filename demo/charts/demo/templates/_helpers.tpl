@@ -378,8 +378,9 @@ whose apps would refuse to boot on what it renders (`demo.validateReads`).
 Each app's `reads`, held against what the chart renders for it: a `required` setting
 nothing hands it, under its name or as `<KEY>_FILE`, and a social provider named in
 part, refuse the install, since the app would refuse its boot on it (`auth` without its
-signing key boots, and answers 500 at its token endpoint); so does a setting an app is
-handed both under its name and as `<KEY>_FILE`. An app with an `existingSecret` is left
+signing key boots, and answers 500 at its token endpoint); so do a setting an app is
+handed both under its name and as `<KEY>_FILE`, and a `MAIL__REDIRECT_TO` missing in
+staging or naming an address in production. An app with an `existingSecret` is left
 to it: the chart cannot read a Secret it does not write. A key of `secrets` no app reads
 is refused too, rather than dropped.
 */}}
@@ -427,6 +428,25 @@ is refused too, rather than dropped.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $key := "MAIL__REDIRECT_TO" -}}
+{{- if hasKey $reads $key -}}
+{{- $environment := trim (toString $.Values.environment) -}}
+{{- if has $environment (list "staging" "stage") -}}
+{{- if not (or (hasKey $seen $key) (hasKey $seen (printf "%s_FILE" $key))) -}}
+{{- $missing = append $missing $key -}}
+{{- end -}}
+{{- else if not (has $environment (list "development" "dev" "test")) -}}
+{{- $redirect := coalesce (get (default dict $cfg.config) $key) (get (default dict $.Values.secrets) $key) (get (default dict $.Values.config) $key) "none" -}}
+{{- range default list $cfg.extraEnv -}}
+{{- if eq (toString .name) (printf "%s_%s" $.Values.envPrefix $key) -}}
+{{- $redirect = default "none" .value -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (toString $redirect) "none" -}}
+{{- $problems = append $problems (printf "%s, handed to apps.%s, sends every mail to one address, which an app refuses at boot in the environment `%s`: leave it out, or set `environment: staging`." $key $app $environment) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range $key := $missing -}}
 {{- $_ := set $needed $key (append (default list (get $needed $key)) (printf "apps.%s" $app)) -}}
 {{- end -}}
@@ -457,7 +477,8 @@ is refused too, rather than dropped.
 {{/*
 Where a missing setting comes from: a hostname, for those the chart derives
 (`demo.derivedConfig`, `demo.appDerived`); the other half, for a social provider named
-in part; the operator's values for the rest.
+in part; an address or `none`, for where a staging release's mails go; the operator's
+values for the rest.
 */}}
 {{- define "demo.hint" -}}
 {{- $derived := dict
@@ -474,6 +495,8 @@ in part; the operator's values for the rest.
 {{- printf "the chart derives it from %s. Set that, or pin it in `config`." (index $derived .) -}}
 {{- else if hasPrefix "SOCIAL__" . -}}
 {{- printf "a provider named in part refuses the boot. Set `secrets.%s` too, or drop the provider's other settings." . -}}
+{{- else if eq . "MAIL__REDIRECT_TO" -}}
+{{- print "a staging `environment` requires it. Set `config.MAIL__REDIRECT_TO` to the one address that receives every mail, or to `none`." -}}
 {{- else -}}
 {{- printf "set `secrets.%s` (`config.%s` if it is no secret), or give each an `existingSecret` that carries it." . . -}}
 {{- end -}}

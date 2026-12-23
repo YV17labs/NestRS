@@ -629,6 +629,71 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     }
 }
 
+/// A module of `entities/` is named for its entity's table, which `super`, `mod` and what
+/// is no identifier name none: the entity added and the one moved are both refused before
+/// anything is written, and one alone in `entity.rs` is not.
+#[test]
+fn generate_entity_refuses_a_table_no_module_in_entities_can_take() {
+    let workspace = |in_folder: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        if in_folder {
+            write_feature_with_entities_folder(dir.path(), "posts");
+        } else {
+            run_ok(dir.path(), &["g", "feature", "posts"]);
+        }
+        dir
+    };
+
+    for in_folder in [false, true] {
+        let dir = workspace(in_folder);
+        if !in_folder {
+            run_ok(dir.path(), &["g", "entity", "posts"]);
+        }
+        let before = files_under(dir.path());
+        for (target, table) in [("posts/supers", "super"), ("posts/mods", "mod")] {
+            let refused = run_err(dir.path(), &["g", "entity", target]);
+            assert!(
+                refused.contains(&format!("no module there can be `{table}`")),
+                "{target}: {refused}"
+            );
+            assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        }
+    }
+
+    for table in ["super", "mod", "blog-post"] {
+        let dir = workspace(false);
+        run_ok(dir.path(), &["g", "entity", "posts"]);
+        let entity = dir.path().join("crates/features/src/posts/entity.rs");
+        let standing = fs::read_to_string(&entity).unwrap();
+        let named = format!("table_name = \"{table}\"");
+        let renamed = standing.replace("table_name = \"post\"", &named);
+        assert_ne!(renamed, standing);
+        fs::write(&entity, &renamed).unwrap();
+        let line = renamed.lines().position(|l| l.contains(&named)).unwrap() + 1;
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments"]);
+
+        for said in [
+            &format!("crates/features/src/posts/entity.rs:{line}`"),
+            "a table no module in `entities/` can be named for",
+            "Move the entity to `entities/` yourself, under a name of your own, then re-run",
+        ] {
+            assert!(refused.contains(said), "{table}: {said}: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+
+    let dir = workspace(false);
+    run_ok(dir.path(), &["g", "entity", "posts/mods"]);
+    assert!(
+        dir.path()
+            .join("crates/features/src/posts/entity.rs")
+            .is_file()
+    );
+}
+
 /// `g graphql|mcp` over a port with no entity wrote its `#[subject]` under the
 /// port's singular, the name the entity's wire type takes. `g entity` retires
 /// it as written: the file and its two lines in `mod.rs` go, each operation

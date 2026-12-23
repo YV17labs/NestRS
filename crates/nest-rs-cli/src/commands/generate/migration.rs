@@ -208,6 +208,7 @@ pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
     crate::naming::validate_feature_name(&opts.name).map_err(CliError::InvalidFeatureName)?;
     let names = Names::parse(&opts.name);
     let subject = crate::naming::migration_subject(&opts.name);
+    crate::naming::validate_entity(&subject).map_err(CliError::InvalidFeatureName)?;
     match framework_named(&names.snake, &subject.snake)? {
         Some(framework) => register(&ws, framework, opts.dry_run),
         None => generate(&ws, &names, &subject, opts.dry_run),

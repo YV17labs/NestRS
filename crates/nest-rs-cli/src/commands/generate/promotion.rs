@@ -18,7 +18,7 @@ use syn::{Item, Visibility};
 use super::support::{is_ident_char, words};
 use crate::error::{CliError, CliResult, FileAction};
 use crate::lint::path_attribute;
-use crate::naming::path_segment;
+use crate::naming::{is_module_stem, path_segment};
 use crate::scaffold::{Scaffold, Transform, ensure_lines};
 
 /// The move of `<feature>/entity.rs` to `<feature>/entities/<stem>.rs`.
@@ -57,6 +57,8 @@ enum Uncertain {
     /// A path climbing two levels or more through a group, `super::{super::X, Y}`, in
     /// which no `crate::` path stands.
     GroupedPath,
+    /// A table no module in `entities/` can be named for: `super`, `blog-post`, `mod`.
+    UnnameableTable,
 }
 
 impl Uncertain {
@@ -74,6 +76,7 @@ impl Uncertain {
                 "a `mod` or an `include` naming a file from where `entity.rs` stands"
             }
             Self::GroupedPath => "a path climbing more than one level through a `{…}` group",
+            Self::UnnameableTable => "a table no module in `entities/` can be named for",
         }
     }
 }
@@ -99,6 +102,10 @@ impl Promotion {
     pub(super) fn queue(&self, s: &mut Scaffold, mod_lines: Vec<String>) -> CliResult<()> {
         let from = self.root.join("entity.rs");
         let source = read(&from)?;
+        if !is_module_stem(&self.stem) {
+            let at = source.find("table_name = \"").unwrap_or_default();
+            return Err(self.refusal(&from, line_of(&source, at), Uncertain::UnnameableTable));
+        }
         let tokens: TokenStream =
             syn::parse_str(&source).map_err(CliError::invalid_port_file(&from))?;
         if let Some((line, why)) = anchored(tokens) {
@@ -180,6 +187,9 @@ impl Promotion {
     fn refusal(&self, path: &Path, line: usize, why: Uncertain) -> CliError {
         let remedy = match why {
             Uncertain::GroupedPath => "Give it a `use` of its own".to_owned(),
+            Uncertain::UnnameableTable => {
+                "Move the entity to `entities/` yourself, under a name of your own".to_owned()
+            }
             Uncertain::RelativeFile => "Take it out of `entity.rs`".to_owned(),
             Uncertain::SecondModule => "Give it a name of its own".to_owned(),
             Uncertain::ModuleImported

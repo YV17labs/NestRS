@@ -204,6 +204,13 @@ pub enum CliError {
     #[error("{0}")]
     InvalidFeatureName(String),
 
+    /// `g entity` adding to `entities/` an entity whose table names no module there.
+    #[error(
+        "an entity in `entities/` is a module named for its table, and no module there can be \
+         `{0}`: pick the domain word around it"
+    )]
+    InvalidEntityName(String),
+
     /// A port's file `syn` does not read: what it would have said of the port cannot
     /// be told from its absence, so a generator writes nothing over a guess.
     #[error("cannot read the port off `{}`, line {line}", path.display())]

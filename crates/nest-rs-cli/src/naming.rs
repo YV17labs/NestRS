@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use syn::ext::IdentExt;
+
 /// The transports a feature can expose. Drives adapter folder names,
 /// module struct names, and the access-graph imports a generator wires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,9 +199,8 @@ fn reserved_role(category: &str, word: &str) -> String {
     }
 }
 
-/// Reject path segments that would escape the features workspace, names whose
-/// derived kebab form would not be a valid crate/package identifier, and names
-/// the layout has already spent.
+/// Reject path segments that would escape the features workspace, names whose derived
+/// forms no crate, module or type could take, and names the layout has already spent.
 pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -222,9 +223,22 @@ pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
              (`post_types`, not `type`)"
         ));
     }
+    validate_entity(&Names::parse(trimmed))?;
     validate_not_reserved(&snake)?;
     // `OAuth` splits as `o_auth`, and is the family's word all the same.
     validate_not_reserved(&trimmed.to_lowercase().replace('-', "_"))
+}
+
+/// Reject names whose entity no type could be: `Self`, the one keyword shaped as a type.
+pub(crate) fn validate_entity(names: &Names) -> Result<(), String> {
+    let (name, entity) = (&names.snake, names.entity());
+    if is_keyword(&entity) {
+        return Err(format!(
+            "`{name}` names its entity `{entity}`, a Rust keyword no type takes: pick the \
+             domain word around it"
+        ));
+    }
+    Ok(())
 }
 
 /// The keywords edition 2024, the scaffold's, reserves beyond those `syn`
@@ -246,6 +260,14 @@ pub(crate) fn path_segment(name: &str) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// Whether `<stem>.rs` can hold a module below another: `super` takes no `r#`, `foo-bar` is
+/// no identifier, and `mod.rs` is that other module's own.
+pub(crate) fn is_module_stem(stem: &str) -> bool {
+    stem != "mod"
+        && syn::parse_str::<syn::Ident>(&path_segment(stem))
+            .is_ok_and(|module| module.unraw() == stem)
 }
 
 /// Refuse a name the structural vocabulary has already spent — `ModuleModule`,
@@ -682,12 +704,40 @@ mod tests {
     /// snake form cannot be a keyword of the edition they write it under.
     #[test]
     fn a_keyword_names_no_module() {
-        for name in ["type", "gen", "self", "async", "Gen"] {
+        for name in ["type", "gen", "self", "async", "Gen", "selfs"] {
             let refused = validate_feature_name(name).expect_err(name);
             assert!(refused.contains("keyword"), "{name}: {refused}");
         }
-        for name in ["types", "generator", "self_service", "async-jobs"] {
+        for name in [
+            "types",
+            "generator",
+            "self_service",
+            "async-jobs",
+            "supers",
+            "mods",
+        ] {
             assert!(validate_feature_name(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stem_no_mod_leads_to_names_no_module() {
+        for stem in ["post", "blog_post", "type", "gen"] {
+            assert!(is_module_stem(stem), "{stem}");
+        }
+        for stem in [
+            "super",
+            "self",
+            "crate",
+            "mod",
+            "blog-post",
+            "public.posts",
+            "../x",
+            "post ",
+            "r#match",
+            "",
+        ] {
+            assert!(!is_module_stem(stem), "{stem}");
         }
     }
 

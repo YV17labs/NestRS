@@ -27,7 +27,7 @@ use crate::column::{self, Column, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, read_if_exists};
-use crate::naming::{Names, Transport, path_segment};
+use crate::naming::{Names, Transport, is_module_stem, path_segment};
 use crate::scaffold::{
     Renderer, Scaffold, Transform, ensure_decl, ensure_lines, rel, rustfmt_source, standing,
 };
@@ -133,6 +133,10 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
         None
     };
     let stem = target.stem();
+    // A lone entity's module is `entity`, whatever its table.
+    if placement != Placement::Lone && !is_module_stem(&stem) {
+        return Err(CliError::InvalidEntityName(stem));
+    }
     let module = path_segment(&stem);
 
     let r = Renderer::new(&target.entity)

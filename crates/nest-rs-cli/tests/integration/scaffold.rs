@@ -669,7 +669,7 @@ fn every_adapter_over_a_plain_port_compiles() {
     generate.push(vec!["new", "admin"]);
     check_all(
         &generate,
-        "every adapter over a plain port, the entity retiring its subject, and a second app",
+        "every adapter over a plain port, the entity retiring its capability, and a second app",
     );
 }
 

@@ -172,7 +172,7 @@ fn a_next_step_names_no_generator_the_workspace_refuses() {
     run_err(dir.path(), &on_posts);
     run_err(dir.path(), &creating_posts);
 
-    // The edge in a file of its own, over a port with no subject.
+    // The edge in a file of its own, over a port with no capability.
     run_ok(dir.path(), &["g", "feature", "tags", "-p", path]);
     let tags = dir.path().join("crates/features/src/tags");
     fs::write(tags.join("graphql.rs"), "").unwrap();
@@ -409,10 +409,10 @@ fn generate_entity_declares_its_port_in_the_features_crate() {
     assert_eq!(wired.matches("pub mod posts;").count(), 1, "{wired}");
 }
 
-/// An edge the developer laid out by hand may gate on the subject in words no generator
-/// reads, so the subject stays until they move it.
+/// An edge the developer laid out by hand may gate on the capability in words no generator
+/// reads, so the capability stays until they move it.
 #[test]
-fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
+fn generate_entity_leaves_a_capability_an_edge_laid_out_by_hand_may_name() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     run_ok(dir.path(), &["g", "feature", "posts"]);
@@ -546,7 +546,7 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
 /// is gated on the entity instead, and the grant is printed, never written —
 /// `ability.rs` is the developer's.
 #[test]
-fn generate_entity_retires_the_subject_the_generators_wrote() {
+fn generate_entity_retires_the_capability_the_generators_wrote() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
@@ -557,17 +557,17 @@ fn generate_entity_retires_the_subject_the_generators_wrote() {
     let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
     let ability = dir.path().join("crates/features/src/authz/ability.rs");
     let policy = fs::read_to_string(&ability).unwrap();
-    assert!(feature.join("subject.rs").is_file());
+    assert!(feature.join("capability.rs").is_file());
     assert!(read("graphql/resolver.rs").contains("#[authorize(Read, Post)]"));
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts", "-p", path]);
 
     assert!(
-        !feature.join("subject.rs").exists(),
-        "the subject is retired"
+        !feature.join("capability.rs").exists(),
+        "the capability is retired"
     );
     let index = read("mod.rs");
-    for gone in ["mod subject;", "pub use subject::Post;"] {
+    for gone in ["mod capability;", "pub use capability::Post;"] {
         assert!(!index.contains(gone), "{gone}: {index}");
     }
     for line in ["mod entity;", "pub use entity::*;"] {
@@ -590,39 +590,39 @@ fn generate_entity_retires_the_subject_the_generators_wrote() {
     assert!(
         printed.contains("ab.can(nest_rs::authz::Action::Read, crate::posts::Entity);")
             && printed.contains("crate::posts::Post"),
-        "the run prints the grant that replaces the subject's: {printed}"
+        "the run prints the grant that replaces the capability's: {printed}"
     );
 }
 
-/// A `subject.rs` that does not parse says nothing of the name it holds, so no entity
+/// A `capability.rs` that does not parse says nothing of the name it holds, so no entity
 /// is written over a guess: the run names the file and its line.
 #[test]
-fn generate_entity_refuses_a_subject_that_does_not_parse() {
+fn generate_entity_refuses_a_capability_that_does_not_parse() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
     run_ok(dir.path(), &["g", "mcp", "posts", "-p", path]);
-    let subject = dir.path().join("crates/features/src/posts/subject.rs");
-    let source = fs::read_to_string(&subject).unwrap();
+    let capability = dir.path().join("crates/features/src/posts/capability.rs");
+    let source = fs::read_to_string(&capability).unwrap();
     let line = source.lines().count() + 1;
-    fs::write(&subject, format!("{source}fn half(\n")).unwrap();
+    fs::write(&capability, format!("{source}fn half(\n")).unwrap();
     let before = files_under(dir.path());
 
     let refused = run_err(dir.path(), &["g", "entity", "posts", "-p", path]);
 
     assert!(
-        refused.contains("subject.rs") && refused.contains(&format!("line {line}")),
+        refused.contains("capability.rs") && refused.contains(&format!("line {line}")),
         "line {line}: {refused}"
     );
     assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
 }
 
-/// A subject or a posture edited beyond what the generator wrote is the
+/// A capability or a posture edited beyond what the generator wrote is the
 /// developer's: `g entity` refuses, naming the file, and writes nothing. An
-/// entity of another name joins the port beside its subject.
+/// entity of another name joins the port beside its capability.
 #[test]
-fn generate_entity_refuses_a_subject_edited_beyond_the_template() {
+fn generate_entity_refuses_a_capability_edited_beyond_the_template() {
     let dir = tempfile::tempdir().unwrap();
     write_fake_workspace(dir.path());
     let path = dir.path().to_str().unwrap();

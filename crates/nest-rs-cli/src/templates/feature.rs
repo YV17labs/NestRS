@@ -23,7 +23,7 @@ pub struct {{module}};
 
 /// The port's `#[capability]`, written by the first adapter over a port with no
 /// entity that gates an operation on it.
-pub(crate) const SUBJECT: &str = r#"use nest_rs::authz::capability;
+pub(crate) const CAPABILITY: &str = r#"use nest_rs::authz::capability;
 
 /// What an operation over this port is gated on until the port serves rows: a
 /// capability no table holds.

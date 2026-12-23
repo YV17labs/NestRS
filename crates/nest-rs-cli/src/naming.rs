@@ -555,6 +555,7 @@ mod tests {
             ("indicator", "roles"),
             ("exception_filter", "roles"),
             ("input", "singulars"),
+            ("capability", "singulars"),
             ("services", "plurals"),
             ("dtos", "plurals"),
             ("inputs", "plurals"),
@@ -575,6 +576,7 @@ mod tests {
         assert_eq!(reserved_category("events"), Some("edges"));
         assert_eq!(reserved_category("programs"), None);
         assert_eq!(reserved_category("filter"), None);
+        assert_eq!(reserved_category("subject"), None);
         assert!(validate_not_reserved("apps").is_err());
         assert!(validate_not_reserved("programs").is_ok());
         for name in ["bin", "lib", "main"] {
@@ -605,6 +607,7 @@ mod tests {
             assert!(refused.contains(&format!("`{word}`")), "{name}: {refused}");
         }
         assert!(validate_feature_name("filter").is_ok());
+        assert!(validate_feature_name("subject").is_ok());
     }
 
     /// A run of capitals is one word, as `#[instance]` reads an ident; the words of a
@@ -645,7 +648,12 @@ mod tests {
     #[test]
     fn every_file_a_generator_writes_at_a_port_takes_a_word_no_port_may_take() {
         for stem in [
-            "module", "service", "entity", "commands", "event", "subject",
+            "module",
+            "service",
+            "entity",
+            "commands",
+            "event",
+            "capability",
         ] {
             assert!(
                 validate_feature_name(stem).is_err(),

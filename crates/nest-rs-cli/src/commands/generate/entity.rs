@@ -126,12 +126,12 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     {
         return Err(CliError::AlreadyExists(root.join("entity.rs")));
     }
-    let retirement = if placement == Placement::Lone && port.holds_subject(&target.entity.entity())
-    {
-        Some(Retirement::read(&root, &ws.root, &port, &target.feature)?)
-    } else {
-        None
-    };
+    let retirement =
+        if placement == Placement::Lone && port.holds_capability(&target.entity.entity()) {
+            Some(Retirement::read(&root, &ws.root, &port, &target.feature)?)
+        } else {
+            None
+        };
     let stem = target.stem();
 
     let r = Renderer::new(&target.entity)
@@ -208,7 +208,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
 /// entity takes, retired as it was written: the file and its two lines in
 /// `mod.rs` go, and each operation gated on it is gated on the entity.
 struct Retirement {
-    /// The subject's name, the port's singular.
+    /// The capability's name, the port's singular.
     name: String,
     /// `mod.rs`'s two lines declaring and re-exporting it.
     lines: [String; 2],
@@ -217,26 +217,26 @@ struct Retirement {
 }
 
 impl Retirement {
-    /// What retiring `feature`'s subject takes, read off its `port` at `root`;
-    /// refused, naming the file, when the subject, its lines in `mod.rs` or an
+    /// What retiring `feature`'s capability takes, read off its `port` at `root`;
+    /// refused, naming the file, when the capability, its lines in `mod.rs` or an
     /// edge gating operations on it is no longer what the generator wrote.
     fn read(root: &Path, ws_root: &Path, port: &Port, feature: &Names) -> CliResult<Self> {
         let name = feature.entity();
-        let edited = |file: &Path| CliError::SubjectEdited {
+        let edited = |file: &Path| CliError::CapabilityEdited {
             feature: feature.snake.clone(),
             name: name.clone(),
             file: rel(file, ws_root),
         };
 
-        let subject = root.join("subject.rs");
-        let written = Renderer::new(feature).render(feature::SUBJECT);
-        let held = port.child("subject").unwrap_or(&subject);
-        if held != subject || !as_generated(&subject, &written)? {
+        let capability = root.join("capability.rs");
+        let written = Renderer::new(feature).render(feature::CAPABILITY);
+        let held = port.child("capability").unwrap_or(&capability);
+        if held != capability || !as_generated(&capability, &written)? {
             return Err(edited(held));
         }
         let lines = [
-            "mod subject;".to_owned(),
-            format!("pub use subject::{name};"),
+            "mod capability;".to_owned(),
+            format!("pub use capability::{name};"),
         ];
         let index = read_if_exists(&root.join("mod.rs"))?.unwrap_or_default();
         if !lines
@@ -257,8 +257,8 @@ impl Retirement {
                 return Err(edited(held));
             }
             let (template, _) = templates_for(transport, false);
-            let on_subject = adapter_renderer(feature, transport, false, false).render(template);
-            if !as_generated(&handler, &on_subject)? {
+            let on_capability = adapter_renderer(feature, transport, false, false).render(template);
+            if !as_generated(&handler, &on_capability)? {
                 return Err(edited(&handler));
             }
             let on_entity = adapter_renderer(feature, transport, false, true).render(template);
@@ -273,7 +273,7 @@ impl Retirement {
 
     /// Queue the retirement, `port_lines` joining `mod_rs` in its one edit.
     fn queue(&self, s: &mut Scaffold, root: &Path, mod_rs: PathBuf, port_lines: Vec<String>) {
-        s.remove(root.join("subject.rs"));
+        s.remove(root.join("capability.rs"));
         let retired = self.lines.clone();
         let declare = ensure_lines(port_lines);
         let index: Transform = Box::new(move |current: &str| {
@@ -367,7 +367,7 @@ fn print_next_steps(
             })
             .collect();
         println!(
-            "`{name}` stood in for the entity in `{feature}/subject.rs`, which is retired: {}.",
+            "`{name}` stood in for the entity in `{feature}/capability.rs`, which is retired: {}.",
             if handlers.is_empty() {
                 "nothing was gated on it".to_owned()
             } else {
@@ -443,7 +443,7 @@ fn print_next_steps(
     if let Some(retirement) = retirement {
         println!();
         println!(
-            "     A grant of `crate::{feature}::{}` there names a subject that is gone: grant",
+            "     A grant of `crate::{feature}::{}` there names a capability that is gone: grant",
             retirement.name
         );
         println!("     the entity in its place, which no generator does for you:");

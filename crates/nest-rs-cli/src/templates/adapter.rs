@@ -86,7 +86,7 @@ pub(crate) const ROWS_AS_JSON: &str =
 /// The note above a single operation gated on the port's `#[capability]`: rows
 /// wait for the posture on their entity, which refuses a caller holding no grant
 /// on them.
-pub(crate) const GATED_ON_SUBJECT: &str =
+pub(crate) const GATED_ON_CAPABILITY: &str =
     "    // Gated on {{entity}}, this port's #[capability], which no table holds. It
     // answers FORBIDDEN until AuthzAbility grants
     // `ab.can(nest_rs::authz::Action::Read, crate::{{snake}}::{{entity}})`. Before it
@@ -95,7 +95,7 @@ pub(crate) const GATED_ON_SUBJECT: &str =
     // refused rather than handed an empty answer.";
 
 /// The GraphQL adapter for a port with no `CrudService`: guarded like its
-/// `#[crud]` twin, its operation gated on `{{subject}}` — the port's entity, or
+/// `#[crud]` twin, its operation gated on `{{gated}}` — the port's entity, or
 /// the `#[capability]` the generator writes for a port with none.
 pub(crate) const GRAPHQL_RESOLVER: &str = r#"use std::sync::Arc;
 
@@ -104,7 +104,7 @@ use nest_rs::authz::Read;
 use nest_rs::graphql::{operations, resolver};
 
 use crate::authz::AuthzGuard;
-use crate::{{snake}}::{{{subject_use}}, {{service}}};
+use crate::{{snake}}::{{{gated_use}}, {{service}}};
 
 // `/graphql` authenticates at its request, through the guards
 // AuthzGraphqlModule declares for it, so the resolver binds the ability guard
@@ -121,7 +121,7 @@ pub struct {{resolver}} {
 impl {{resolver}} {
 {{posture_note}}
     #[query]
-    #[authorize(Read, {{subject}})]
+    #[authorize(Read, {{gated}})]
     async fn {{snake}}_count(&self) -> Result<usize> {
         Ok(self.svc.count())
     }
@@ -371,7 +371,7 @@ use std::sync::Arc;
 use nest_rs::authz::Read;
 use nest_rs::mcp::{McpError, mcp, tools};
 
-use crate::{{snake}}::{{{subject_use}}, {{service}}};
+use crate::{{snake}}::{{{gated_use}}, {{service}}};
 
 #[mcp]
 #[derive(Clone)]
@@ -388,7 +388,7 @@ impl {{tool}} {
     // doc comment as a fallback; an operation with neither does not compile.
     #[tool(description = "{{op_description}}")]
 {{posture_note}}
-    #[authorize(Read, {{subject}})]
+    #[authorize(Read, {{gated}})]
     async fn {{op}}(&self) -> Result<String, McpError> {
 {{op_body}}
         Ok({{op_value}})

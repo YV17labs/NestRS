@@ -147,12 +147,12 @@ pub enum CliError {
     /// a file the retirement rewrites is no longer what the generator wrote.
     #[error(
         "feature `{feature}` gates its operations on `{name}`, the `#[capability]` in \
-         `subject.rs`, and the entity takes that name — but `{file}` is no longer what \
-         the generator wrote, so `g entity` leaves it to you: gate on \
-         `crate::{feature}::Entity` what `{name}` gates, delete `subject.rs` and its two \
-         lines in `{feature}/mod.rs`, then re-run"
+         `capability.rs`, and the entity takes that name — but `{file}` is no longer \
+         what the generator wrote, so `g entity` leaves it to you: gate on \
+         `crate::{feature}::Entity` what `{name}` gates, delete `capability.rs` and its \
+         two lines in `{feature}/mod.rs`, then re-run"
     )]
-    SubjectEdited {
+    CapabilityEdited {
         feature: String,
         name: String,
         file: String,

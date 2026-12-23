@@ -133,7 +133,7 @@ fn is_a_slot(path: &Path, stem: &str, source: &Source) -> bool {
         return false;
     }
 
-    // A folder also reaches its singular: `cities/subject.rs` holds `City`.
+    // A folder also reaches its singular: `duties/capability.rs` holds `Duty`.
     let folders = readings(folder);
     let mut subject: Vec<&str> = stem.split('_').collect();
     if folder != "src" {
@@ -274,25 +274,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let scan = scan_at(
             dir.path(),
-            "cities",
-            "subject.rs",
-            "#[subject]\npub struct City;",
+            "duties",
+            "capability.rs",
+            "#[capability]\npub struct Duty;",
         );
         assert_eq!(scan.checked, 1);
         assert!(scan.findings.is_empty(), "{:?}", scan.findings);
     }
 
     #[test]
-    fn a_capability_named_for_what_it_grants_is_not_its_ports_subject() {
+    fn a_capability_named_for_what_it_grants_is_not_its_ports_own() {
         let dir = tempfile::tempdir().unwrap();
         let scan = scan_at(
             dir.path(),
             "audio",
-            "subject.rs",
-            "#[subject]\npub struct Transcoding;",
+            "capability.rs",
+            "#[capability]\npub struct Transcoding;",
         );
         assert_eq!(scan.findings.len(), 1);
-        assert_eq!(scan.findings[0].path, Path::new("src/audio/subject.rs"));
+        assert_eq!(scan.findings[0].path, Path::new("src/audio/capability.rs"));
     }
 
     #[test]

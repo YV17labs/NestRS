@@ -578,12 +578,12 @@ Ours are held to semver from their first release: each design is settled before 
 
 ### 21. Less to write, simpler to look at
 
-- **References**: Laravel Rust, which writes `Inject<T>` for a dependency and `.with(…)` for a relation, and NestJS, whose
-  constructor takes a service by its type alone. The benchmark holds the same small app written with each.
+- **References**: Laravel Rust, which writes `.with(…)` for a relation, and NestJS, whose decorators say what the framework
+  does. The benchmark holds the same small app written with each.
 - **What it serves**: the fourth value of `AGENTS.md`, elegance. A developer who has never seen NestRS reads the code
   once and says what it does, and writes only what they decide.
 - **To build, before item 11**:
-  - `Inject<T>` in place of `#[inject]` over an `Arc<T>`;
+  - a provider or a `#[config]` held by value, without `#[inject]`, refused in place of filled with its default;
   - `#[capability]` in place of `#[subject]`, a word that names the caller in a token's `sub`;
   - guards written the same way on every edge, and the modules every app copies kept by the framework;
   - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
@@ -593,8 +593,9 @@ Ours are held to semver from their first release: each design is settled before 
 - **To build with item 11**: an entity under the name the app writes, a relation loaded by one call, an authorized row
   and its answer each said once, a tenant said once in a policy, one spelling for an action.
 - **Constraints**: exposure stays explicit, rows stay filtered, an authorization stays declared in sight, and no compile
-  error that protects a developer today is lost.
-- **History**: the owner asked for it on 2026-12-22, and agreed to `Inject<T>` and `#[capability]` by name.
+  error that protects a developer today is lost. A decorator stays the way an app declares, and `#[inject]` stays
+  (`.claude/decisions/a-dependency-is-declared-by-inject.md`).
+- **History**: the owner asked for it on 2026-12-22, and agreed to `#[capability]` by name.
 
 ### Candidates
 

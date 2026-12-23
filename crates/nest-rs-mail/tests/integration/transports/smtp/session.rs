@@ -278,6 +278,9 @@ async fn a_refusal_is_permanent_by_its_code_and_its_step() {
         ("EHLO", "550 never", false),
         (CONNECT, "554 never", false),
         ("MAIL", "421 closing", false),
+        ("RCPT", "571 5.7.1 never", true),
+        (MESSAGE, "571 5.7.1 never", true),
+        ("MAIL", "471 4.7.1 later", false),
     ] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.answers(verb, reply);
@@ -325,11 +328,20 @@ async fn an_answer_no_step_takes_drops_the_connection() {
         ("MAIL", "354 go ahead", "answered MAIL with 354"),
         (MESSAGE, "354 go ahead", "answered the message with 354"),
         ("DATA", "words", "answer to DATA could not be read"),
-        ("RCPT", "571 never", "answer to RCPT could not be read"),
+        ("RCPT", "650 what", "answer to RCPT could not be read"),
+        ("AUTH", "354 go ahead", "answered AUTH with 354"),
+        ("EHLO", "354 go ahead", "answered EHLO with 354"),
+        (CONNECT, "354 go ahead", "answered EHLO with 354"),
+        ("STARTTLS", "354 go ahead", "answered STARTTLS with 354"),
     ] {
-        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        let certificate = certificate(&authority);
+        let peer = if verb == "STARTTLS" {
+            SmtpPeer::starttls(&certificate).await
+        } else {
+            SmtpPeer::implicit_tls(&certificate).await
+        };
         peer.answers(verb, reply);
-        let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+        let (_app, mailer) = booted(signing_in(dialling(&peer, &authority))).await;
         let (refused, said) = refused(&mailer).await;
         assert!(!refused.is_permanent(), "{said}");
         assert!(said.contains(why), "{said}");

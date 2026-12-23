@@ -1,29 +1,26 @@
+use std::fmt::Display;
 use std::time::Duration;
 
 use lettre::Message;
-use lettre::transport::smtp::authentication::Mechanism;
-use lettre::transport::smtp::client::AsyncSmtpConnection;
-use lettre::transport::smtp::commands::{Data, Ehlo, Mail, Rcpt, Rset, Starttls};
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+use lettre::transport::smtp::commands::{Auth, Data, Ehlo, Mail, Quit, Rcpt, Rset, Starttls};
 use lettre::transport::smtp::extension::{Extension, MailBodyParameter, MailParameter, ServerInfo};
-use lettre::transport::smtp::response::{Response, Severity};
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
+use tokio_util::either::Either;
 
 use super::dialer::{SmtpDialer, within};
 use super::error::{Refusal, SmtpError, Step};
-use super::stream::SmtpStream;
+use super::reply::Reply;
 use crate::backend::Security;
-
-/// The most a reply read by hand may hold.
-const LONGEST_REPLY: u64 = 100_000;
-
-/// What lettre reads as the greeting of a connection whose own went by in clear.
-const GREETING: &[u8] = b"220 ready\r\n";
 
 /// A connection the server answers mail commands on: opened, encrypted as its
 /// URL says, and signed in to where the config holds a credential.
 pub(super) struct SmtpSession {
-    connection: AsyncSmtpConnection,
+    stream: BufReader<Either<TcpStream, TlsStream<TcpStream>>>,
+    /// What the server offers, as it said it on the connection a mail takes.
+    offered: ServerInfo,
     command_timeout: Duration,
     /// Whether the last transaction ended with the server awaiting another.
     usable: bool,
@@ -32,39 +29,27 @@ pub(super) struct SmtpSession {
 impl SmtpSession {
     pub(super) async fn open(dialer: &SmtpDialer) -> Result<Self, SmtpError> {
         let connected = dialer.connect().await?;
-        let stream = match dialer.server.security {
-            Security::Plaintext => SmtpStream::plain(connected),
-            Security::Tls => SmtpStream::tls(dialer.encrypt(connected).await?),
+        // A server greets once: in clear, where STARTTLS encrypts.
+        let (stream, greets) = match dialer.server.security {
+            Security::Plaintext => (Either::Left(connected), true),
+            Security::Tls => (Either::Right(dialer.encrypt(connected).await?), true),
             Security::StartTls => {
                 let agreed = start_tls(dialer, connected).await?;
-                SmtpStream::tls(dialer.encrypt(agreed).await?).replaying(GREETING)
+                (Either::Right(dialer.encrypt(agreed).await?), false)
             }
         };
-        let mut connection = within(Step::Ehlo, dialer.command_timeout, async {
-            AsyncSmtpConnection::connect_with_transport(Box::new(stream), &dialer.hello)
-                .await
-                .map_err(|error| SmtpError::at(Step::Ehlo, &error))
-        })
-        .await?;
+        let mut stream = BufReader::new(stream);
+        let offered = introduced(dialer, &mut stream, greets).await?;
         if let Some(credentials) = dialer.credentials() {
-            const MECHANISMS: [Mechanism; 2] = [Mechanism::Plain, Mechanism::Login];
-            if connection
-                .server_info()
-                .get_auth_mechanism(&MECHANISMS)
-                .is_none()
-            {
-                return Err(SmtpError::NoAuth);
-            }
-            within(Step::Auth, dialer.command_timeout, async {
-                connection
-                    .auth(&MECHANISMS, &credentials)
-                    .await
-                    .map_err(|error| SmtpError::at(Step::Auth, &error))
-            })
-            .await?;
+            let mechanism = offered
+                .get_auth_mechanism(&[Mechanism::Plain, Mechanism::Login])
+                .ok_or(SmtpError::NoAuth)?;
+            let signing_in = sign_in(&mut stream, mechanism, &credentials);
+            within(Step::Auth, dialer.command_timeout, signing_in).await?;
         }
         Ok(Self {
-            connection,
+            stream,
+            offered,
             command_timeout: dialer.command_timeout,
             usable: true,
         })
@@ -101,8 +86,9 @@ impl SmtpSession {
         self.ask(Step::Data, Data).await?;
         // Under the whole send's bound alone: a server scans a mail before it
         // answers, and one cut here may have been accepted.
-        let answered = self.connection.message(&written).await;
-        in_step(Step::Message, answered)
+        say(&mut self.stream, Step::Message, &stuffed(&written)).await?;
+        hear(&mut self.stream, Step::Message).await?;
+        Ok(())
     }
 
     /// What `MAIL` asks of the server for an address outside ASCII, wherever the
@@ -116,7 +102,7 @@ impl SmtpSession {
         {
             return Ok(vec![]);
         }
-        let offered = self.connection.server_info();
+        let offered = &self.offered;
         if offered.supports_feature(Extension::SmtpUtfEight)
             && offered.supports_feature(Extension::EightBitMime)
         {
@@ -165,125 +151,136 @@ impl SmtpSession {
 
     /// Say goodbye, and wait no longer than one command for the answer.
     pub(super) async fn quit(mut self) -> Result<(), SmtpError> {
-        within(Step::Quit, self.command_timeout, async {
-            self.connection
-                .quit()
-                .await
-                .map_err(|error| SmtpError::at(Step::Quit, &error))
-        })
-        .await?;
-        Ok(())
+        self.ask(Step::Quit, Quit).await
     }
 
-    async fn ask(&mut self, step: Step, command: impl std::fmt::Display) -> Result<(), SmtpError> {
-        within(step, self.command_timeout, async {
-            in_step(step, self.connection.command(command).await)
-        })
-        .await
+    async fn ask(&mut self, step: Step, command: impl Display) -> Result<(), SmtpError> {
+        let asked = ask(&mut self.stream, step, command);
+        within(step, self.command_timeout, asked).await?;
+        Ok(())
     }
 }
 
-/// The answer to `step`, of the one class it takes: another positive one answers
-/// some other command, and going on would hand the mail to whatever reads next.
-fn in_step(
-    step: Step,
-    answered: Result<Response, lettre::transport::smtp::Error>,
-) -> Result<(), SmtpError> {
-    let code = answered
-        .map_err(|error| SmtpError::at(step, &error))?
-        .code();
-    let taken = match step {
-        Step::Data => Severity::PositiveIntermediate,
-        _ => Severity::PositiveCompletion,
-    };
-    if code.severity == taken {
-        Ok(())
-    } else {
-        Err(SmtpError::OutOfStep {
-            step,
-            code: code.into(),
-        })
-    }
+/// What the server offers once told who the client is, its greeting heard first
+/// where it `greets`.
+async fn introduced<S: AsyncRead + AsyncWrite + Unpin>(
+    dialer: &SmtpDialer,
+    stream: &mut BufReader<S>,
+    greets: bool,
+) -> Result<ServerInfo, SmtpError> {
+    within(Step::Ehlo, dialer.command_timeout, async {
+        if greets {
+            hear(stream, Step::Ehlo).await?;
+        }
+        ask(stream, Step::Ehlo, Ehlo::new(dialer.hello.clone()))
+            .await?
+            .offered()
+            .ok_or(SmtpError::Unreadable { step: Step::Ehlo })
+    })
+    .await
 }
 
-/// Agree on STARTTLS in clear, by hand: lettre dials its own handshake, whose
-/// trust is not `ClientTls`'s. What the server says here is believed for nothing
-/// but the upgrade: it says EHLO again once encrypted.
+/// Agree on STARTTLS in clear. What the server says here is believed for nothing
+/// but the upgrade: it is asked EHLO again once encrypted.
 async fn start_tls(dialer: &SmtpDialer, stream: TcpStream) -> Result<TcpStream, SmtpError> {
     let mut stream = BufReader::new(stream);
-    let offered = within(Step::Ehlo, dialer.command_timeout, async {
-        reply(&mut stream, Step::Ehlo).await?;
-        say(&mut stream, Step::Ehlo, Ehlo::new(dialer.hello.clone())).await?;
-        reply(&mut stream, Step::Ehlo).await
-    })
-    .await?;
-    let offered =
-        ServerInfo::from_response(&offered).map_err(|error| SmtpError::at(Step::Ehlo, &error))?;
+    let offered = introduced(dialer, &mut stream, true).await?;
     if !offered.supports_feature(Extension::StartTls) {
         return Err(SmtpError::NoStartTls);
     }
-    within(Step::StartTls, dialer.command_timeout, async {
-        say(&mut stream, Step::StartTls, Starttls).await?;
-        reply(&mut stream, Step::StartTls).await
-    })
-    .await?;
+    let asked = ask(&mut stream, Step::StartTls, Starttls);
+    within(Step::StartTls, dialer.command_timeout, asked).await?;
     if !stream.buffer().is_empty() {
         return Err(SmtpError::Injected);
     }
     Ok(stream.into_inner())
 }
 
-async fn say(
-    stream: &mut BufReader<TcpStream>,
-    step: Step,
-    command: impl std::fmt::Display,
+/// Sign in by `mechanism`, answering each challenge until the server is done.
+async fn sign_in<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut BufReader<S>,
+    mechanism: Mechanism,
+    credentials: &Credentials,
 ) -> Result<(), SmtpError> {
-    stream
-        .write_all(command.to_string().as_bytes())
-        .await
-        .map_err(|error| lost(step, &error))
-}
-
-/// The server's next reply, whole and positive: its last line is the one whose
-/// code no `-` follows.
-async fn reply(stream: &mut BufReader<TcpStream>, step: Step) -> Result<Response, SmtpError> {
-    let mut read = Vec::new();
-    let mut capped = stream.take(LONGEST_REPLY);
+    let mut next = Auth::new(mechanism, credentials.clone(), None);
     loop {
-        let start = read.len();
-        let more = capped
-            .read_until(b'\n', &mut read)
-            .await
-            .map_err(|error| lost(step, &error))?;
-        let line = &read[start..];
-        if !line.ends_with(b"\n") {
-            return Err(if more == 0 && capped.limit() > 0 {
-                lost(step, &std::io::ErrorKind::UnexpectedEof.into())
-            } else {
-                SmtpError::Unreadable { step }
-            });
-        }
-        if line.get(3) != Some(&b'-') {
-            break;
-        }
-    }
-    let answer = std::str::from_utf8(&read)
-        .ok()
-        .and_then(|read| read.parse::<Response>().ok())
-        .ok_or(SmtpError::Unreadable { step })?;
-    if answer.is_positive() {
-        Ok(answer)
-    } else {
-        Err(SmtpError::Refused {
-            step,
-            refusal: Refusal::of(&answer),
-        })
+        // lettre's error may quote the challenge.
+        let Ok(command) = next else {
+            return Err(SmtpError::Unreadable { step: Step::Auth });
+        };
+        let Some(challenge) = ask(stream, Step::Auth, command).await?.challenge() else {
+            return Ok(());
+        };
+        next = Auth::new_from_response(mechanism, credentials.clone(), &challenge);
     }
 }
 
-fn lost(step: Step, error: &std::io::Error) -> SmtpError {
-    SmtpError::Lost {
-        step,
-        kind: error.kind(),
+async fn ask<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut BufReader<S>,
+    step: Step,
+    command: impl Display,
+) -> Result<Reply, SmtpError> {
+    say(stream, step, command.to_string().as_bytes()).await?;
+    hear(stream, step).await
+}
+
+async fn say(
+    stream: &mut (impl AsyncWrite + Unpin),
+    step: Step,
+    written: &[u8],
+) -> Result<(), SmtpError> {
+    let lost = |error| SmtpError::lost(step, &error);
+    stream.write_all(written).await.map_err(lost)?;
+    stream.flush().await.map_err(lost)
+}
+
+/// The server's next reply, where `step` takes it.
+async fn hear(stream: &mut (impl AsyncBufRead + Unpin), step: Step) -> Result<Reply, SmtpError> {
+    let reply = Reply::read(stream, step).await?;
+    match reply.code() {
+        400.. => Err(SmtpError::Refused {
+            step,
+            refusal: reply.refusal(),
+        }),
+        code if !step.takes(code) => Err(SmtpError::OutOfStep { step, code }),
+        _ => Ok(reply),
+    }
+}
+
+/// `mail` as DATA hands it over, ended by the line holding a dot alone: a line
+/// opening with a dot takes a second (RFC 5321 §4.5.2). A bare CR or LF opens one
+/// too, since some servers read it as a line's end.
+fn stuffed(mail: &[u8]) -> Vec<u8> {
+    let mut written = Vec::with_capacity(mail.len() + b"\r\n.\r\n".len());
+    let mut opens = true;
+    for &byte in mail {
+        if opens && byte == b'.' {
+            written.push(b'.');
+        }
+        written.push(byte);
+        opens = matches!(byte, b'\r' | b'\n');
+    }
+    if !mail.ends_with(b"\r\n") {
+        written.extend_from_slice(b"\r\n");
+    }
+    written.extend_from_slice(b".\r\n");
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_opening_with_a_dot_takes_a_second_and_the_mail_ends_on_a_line_of_its_own() {
+        for (mail, written) in [
+            (".\r\n", "..\r\n.\r\n"),
+            ("a\r\n.b\r\n", "a\r\n..b\r\n.\r\n"),
+            ("a\n.\nb", "a\n..\nb\r\n.\r\n"),
+            ("a\r.", "a\r..\r\n.\r\n"),
+            ("a.b", "a.b\r\n.\r\n"),
+        ] {
+            assert_eq!(stuffed(mail.as_bytes()), written.as_bytes(), "{mail:?}");
+        }
     }
 }

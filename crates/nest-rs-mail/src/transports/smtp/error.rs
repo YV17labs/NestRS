@@ -1,18 +1,15 @@
 use std::borrow::Cow;
-use std::error::Error as _;
 use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use lettre::transport::smtp::response::Response;
 use nest_rs_core::client_operation::TIMEOUT;
 use nest_rs_core::operation_log::OTHER;
 
 use crate::MailError;
 
 /// Why an exchange with the mail server failed: the command and the code, never
-/// the server's words, which repeat the address it refused. It holds no error of
-/// lettre's, whose own sentence quotes them.
+/// the server's words, which repeat the address it refused.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SmtpError {
     #[error("the mail server could not be reached")]
@@ -73,7 +70,7 @@ pub(super) struct Refusal {
 impl Refusal {
     /// `text` is what the server wrote after the code: its first word alone is
     /// read, and kept as a code or not at all.
-    fn new(code: u16, text: &str) -> Self {
+    pub(super) fn new(code: u16, text: &str) -> Self {
         let enhanced = text
             .split_whitespace()
             .next()
@@ -82,10 +79,6 @@ impl Refusal {
             code,
             enhanced: enhanced.map(str::to_owned),
         }
-    }
-
-    pub(super) fn of(reply: &Response) -> Self {
-        Self::new(reply.code().into(), reply.first_line().unwrap_or_default())
     }
 
     /// Whether the same mail would be refused again: a 5yz, but for the four
@@ -137,6 +130,18 @@ pub(super) enum Step {
     Quit,
 }
 
+impl Step {
+    /// Whether `code` answers it: another positive one answers some other command,
+    /// and going on would hand the mail to whatever reads next.
+    pub(super) const fn takes(self, code: u16) -> bool {
+        match self {
+            Self::Data => code / 100 == 3,
+            Self::Auth => code / 100 == 2 || code == 334,
+            _ => code / 100 == 2,
+        }
+    }
+}
+
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -156,23 +161,11 @@ impl fmt::Display for Step {
 }
 
 impl SmtpError {
-    /// What lettre's error at `step` was, read by kind.
-    pub(super) fn at(step: Step, error: &lettre::transport::smtp::Error) -> Self {
-        if let Some(code) = error.status() {
-            // lettre keeps the words of a refusal as the source of its error.
-            let words = error.source().map(ToString::to_string).unwrap_or_default();
-            return Self::Refused {
-                step,
-                refusal: Refusal::new(code.into(), &words),
-            };
-        }
-        let lost = error
-            .source()
-            .and_then(|source| source.downcast_ref::<io::Error>())
-            .map(io::Error::kind);
-        match lost {
-            Some(kind) => Self::Lost { step, kind },
-            None => Self::Unreadable { step },
+    /// The connection failing at `step`.
+    pub(super) fn lost(step: Step, error: &io::Error) -> Self {
+        Self::Lost {
+            step,
+            kind: error.kind(),
         }
     }
 
@@ -232,20 +225,12 @@ impl From<SmtpError> for MailError {
 mod tests {
     use super::*;
 
-    /// lettre reads no second digit past five: a reply code RFC 5321 does not name,
-    /// `571`, is an answer it cannot read, so it drops the connection and is tried
-    /// again. The day it reads one, that refusal is permanent as its class says.
-    #[test]
-    fn lettre_reads_no_code_whose_second_digit_is_past_five() {
-        "571 no\r\n".parse::<Response>().expect_err("unread");
-        "551 no\r\n".parse::<Response>().expect("read");
-    }
-
     #[test]
     fn an_enhanced_code_is_three_numbers_of_the_reply_s_class() {
         for (code, text, shown) in [
             (550, "5.1.1 unknown", "550 5.1.1"),
             (450, "4.2.100", "450 4.2.100"),
+            (571, "5.7.1 no", "571 5.7.1"),
             (550, "4.1.1 unknown", "550"),
             (550, "5.1 unknown", "550"),
             (550, "5.1.1.1 unknown", "550"),

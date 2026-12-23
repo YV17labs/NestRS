@@ -81,10 +81,10 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 
 object_store = { version = "0.14", features = ["aws"] }
-# None of its TLS, its pool or its `tracing`: the framework dials and pools, so
-# every client trusts through `ClientTls`, and lettre's records quote the
-# addresses and the credentials it sends.
-lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1"] }
+# Its addresses, its message and its commands alone, none of its connections,
+# TLS, pool or `tracing`: the framework dials, speaks and pools, so every client
+# trusts through `ClientTls`, and lettre's records quote what it sends.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport"] }
 http = "1.5"  # public
 
 http-body = "1.1"  # public

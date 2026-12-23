@@ -15,8 +15,9 @@ use super::pool::SmtpPool;
 use crate::backend::{Security, SmtpServer};
 use crate::{MailConfig, MailDelivery, MailError, MailTransport, Mailbox};
 
-// lettre 0.11 quotes every command and answer at `debug`, the credentials of an
-// AUTH PLAIN included, once anything in the binary turns its `tracing` on.
+// lettre 0.11 quotes at `debug` each AUTH challenge it decodes, and every command
+// and answer of a connection of its own, once anything in the binary turns its
+// `tracing` on.
 nest_rs_core::inventory::submit! {
     nest_rs_core::__private::LibraryClamp::new("lettre", tracing::level_filters::LevelFilter::OFF)
 }

@@ -29,13 +29,15 @@ nest-rs-mail-macros.workspace = true
 # `MailModule` owns its `#[config]`, `MailConfig` (namespace `mail`), loaded from
 # `<PREFIX>_MAIL__*`.
 nest-rs-config = { workspace = true, features = ["tls"] }
-# The address grammar, the RFC 5322 message and the SMTP exchanges. Private: none
-# of its types stands in this crate's API.
+# The address grammar, the RFC 5322 message and each SMTP command as written.
+# Private: none of its types stands in this crate's API.
 lettre.workspace = true
 # The connection the framework dials itself, so its certificate is verified
 # through `ClientTls` as every client's is.
 tokio.workspace = true
 tokio-rustls.workspace = true
+# `Either`: one type for a connection in plaintext and under TLS.
+tokio-util.workspace = true
 # An address's domain is read with the host parser of a URL, which keeps it in
 # ASCII and tells a name from an IP address.
 url.workspace = true
@@ -77,8 +79,6 @@ nest-rs-seaorm = { path = "../nest-rs-seaorm", features = ["queue"] }
 nest-rs-redis = { path = "../nest-rs-redis", features = ["queue"] }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
-# The token a worker the test kills is served under.
-tokio-util.workspace = true
 
 [lints]
 workspace = true

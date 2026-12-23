@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use nest_rs_core::client_operation::ClientOperation;
-use nest_rs_mail::MailConfig;
+use nest_rs_mail::{MailConfig, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
 use super::{SHORT, booted, certificate, dialling, signing_in};
@@ -75,6 +75,24 @@ async fn a_blind_copy_is_a_recipient_no_header_names() {
     assert!(head.contains("Reply-To: help@acme.test"), "{head}");
     assert!(!accepted.data.contains("eve"), "{}", accepted.data);
     assert!(!head.to_lowercase().contains("bcc"), "{head}");
+}
+
+#[mail(subject = "Dots", text = "first\n.\n..second\n.")]
+struct DottedMail;
+
+/// A line holding a dot alone ends a message on the wire.
+#[tokio::test]
+async fn a_line_of_the_text_opening_with_a_dot_reaches_its_reader_as_written() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let mail = DottedMail.to("ada@home.test").expect("a mail");
+    mailer.send(mail).await.expect("accepted");
+    let data = peer.messages().remove(0).data;
+    assert!(
+        data.ends_with("\r\n\r\nfirst\r\n.\r\n..second\r\n.\r\n"),
+        "{data:?}"
+    );
 }
 
 /// What the recorder was handed of each operation: its histogram, its name, its

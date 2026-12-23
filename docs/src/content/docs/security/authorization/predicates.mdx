@@ -120,12 +120,13 @@ A state an update is meant to leave therefore takes a second grant, naming the s
 it arrives at:
 
 ```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Update, post::Entity).when(|p| {
+    p.all([p.eq(post::Column::OrgId, actor.org_id), p.eq(post::Column::Status, Status::Draft)])
+});
 ab.can(Action::Update, post::Entity)
-    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
-    .when(|p| p.eq(post::Column::Status, Status::Draft));
-ab.can(Action::Update, post::Entity)
-    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
-    .when(|p| p.eq(post::Column::Status, Status::Published))
+    .when(|p| {
+        p.all([p.eq(post::Column::OrgId, actor.org_id), p.eq(post::Column::Status, Status::Published)])
+    })
     .fields([post::Column::Status]);
 ```
 

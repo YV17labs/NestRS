@@ -206,7 +206,9 @@ defaults:
 #        add a key here when your own module reads one, and its secret reaches it
 apps:
   # Schema migrations. An app like any other — the same image, another binary —
-  # that runs to completion before any deployment is updated.
+  # that runs to completion before any deployment is updated. Give it an
+  # `existingSecret` with the URL of the role owning the tables, so that no app
+  # holds that role: `roles.sql` creates both.
   migrate:
     kind: job
     bin: migrate

@@ -32,12 +32,13 @@ settings=(
   --set ingress.enabled=true
   --set ingress.className=nginx
   --set ingress.tls.secretName=publish-tls
+  --set apps.migrate.existingSecret=publish-migrate
   --set config.STORAGE__URL=s3://publish
   --set config.STORAGE__ENDPOINT=https://s3.example.com
 )
 # `@` reads the value from a file, as `--set-file` does.
 secret_values=(
-  SEAORM__URL=postgres://user:pass@db:5432/nestrs
+  SEAORM__URL=postgres://publish_app:pass@db:5432/publish
   REDIS__URL=rediss://redis:6379
   REDIS__TRANSCODES__URL=rediss://cache:6379
   STORAGE__ACCESS_KEY=stand-in
@@ -207,15 +208,14 @@ else
 fi
 
 if renders "the install line renders" "${install[@]}"; then
-  secrets_are demo-api demo-assistant demo-auth demo-live demo-migrate demo-worker
+  secrets_are demo-api demo-assistant demo-auth demo-live demo-worker
   holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   holds demo-assistant SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   holds demo-auth SEAORM__URL AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS
   holds demo-live SEAORM__URL AUTHN__PUBLIC_KEY
   holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}"
-  holds demo-migrate SEAORM__URL
   for app in api assistant auth live worker; do reads "Deployment/demo-$app" "demo-$app"; done
-  reads Job/demo-migrate demo-migrate
+  reads Job/demo-migrate publish-migrate
   [ "$(configmap AUTHN__ISSUER)" = https://auth.example.com ] || fail "the issuer is not auth's origin"
   for app in api auth live; do
     [ "$(podenv "demo-$app" AUTHN__AUDIENCE)" = "https://$app.example.com" ] || fail "demo-$app's audience is not its own origin"
@@ -235,6 +235,26 @@ if renders "the install line renders" "${install[@]}"; then
   [ "$(configmap MAIL__URL)" = smtps://smtp.example.com ] || fail "the mail server is not the one named"
   [ "$(configmap MAIL__FROM)" = no-reply@publish.example ] || fail "the mails' sender is not the one named"
 fi
+
+# --- the migrations, which run before the release creates anything but its hooks ------
+if renders "the migrations with no Secret of their own read the apps' database URL" \
+  "${install[@]}" --set apps.migrate.existingSecret=; then
+  holds demo-migrate SEAORM__URL
+  reads Job/demo-migrate demo-migrate
+fi
+
+# migrates_as <account> <serviceAccount values>: the Job names this account, empty for none,
+# and mounts no token. A pod naming the account the chart creates would never start.
+migrates_as() {
+  local got
+  renders "the migrations start, given $2" "${install[@]}" --set "$2" || return 0
+  got="$(yq 'select(.kind == "Job") | .spec.template.spec | [.serviceAccountName, .automountServiceAccountToken] | join(" ")' "$work/out.yaml" | words)"
+  [ "$got" = "$1 false " ] || fail "the Job's account and token are [$got], expected [$1 false ]"
+}
+migrates_as "" serviceAccount.create=true
+migrates_as "" serviceAccount.create=true,serviceAccount.name=own
+migrates_as default serviceAccount.create=false
+migrates_as own serviceAccount.create=false,serviceAccount.name=own
 
 if renders "an issuer's annotation leaves each app its own TLS Secret" "${install[@]}" --set ingress.tls.secretName= \
   --set 'ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt'; then

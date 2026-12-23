@@ -23,8 +23,8 @@ pub struct Scan {
     /// that declares no type of its role, or nothing its stem reaches, and every
     /// path climbing more than one level: by file, its names before its paths.
     pub findings: Vec<Finding>,
-    /// Every file or directory the walk could not read, with the system's
-    /// answer: a file left unread is a file left unjudged.
+    /// Every directory the walk could not list, and every file the rules would read that it
+    /// could not, with the system's answer: a file left unread is a file left unjudged.
     pub unreadable: Vec<(PathBuf, std::io::Error)>,
     /// Every file the rules would read that Rust's parser refuses, relative to
     /// the root the scan was given, with where it stopped: a file left unparsed
@@ -63,7 +63,10 @@ pub fn scan(root: &Path) -> CliResult<Scan> {
                         breach,
                     }));
             }
-            Err(refused) => out.unparsable.push((relative.to_path_buf(), refused)),
+            Err(Unjudged::Unparsable(refused)) => {
+                out.unparsable.push((relative.to_path_buf(), refused));
+            }
+            Err(Unjudged::Unreadable(refused)) => out.unreadable.push((path, refused)),
         }
     }
     out.findings.sort_by(|a, b| a.path.cmp(&b.path));
@@ -74,7 +77,7 @@ pub fn scan(root: &Path) -> CliResult<Scan> {
 /// What a walk read, before it is known which files are a test's.
 #[derive(Default)]
 struct Walked {
-    files: Vec<(PathBuf, syn::Result<Judged>)>,
+    files: Vec<(PathBuf, Result<Judged, Unjudged>)>,
     modules: Modules,
     unreadable: Vec<(PathBuf, std::io::Error)>,
 }
@@ -84,6 +87,12 @@ struct Judged {
     /// Whether the naming law judges it: it declares a type.
     named: bool,
     breaches: Vec<Breach>,
+}
+
+/// Why no rule judged a file.
+enum Unjudged {
+    Unreadable(std::io::Error),
+    Unparsable(syn::Error),
 }
 
 /// `package` is carried down from the innermost `src/` entered: only source is judged, and a
@@ -128,23 +137,14 @@ fn inspect(path: PathBuf, package: &Package, out: &mut Walked) {
     let Some(place) = Place::of(&path, package) else {
         return;
     };
-    let source = match std::fs::read_to_string(&path) {
-        Ok(source) => source,
-        // No rule reads it, so nothing is left unjudged.
-        Err(_) if place.is_unread() => return,
-        Err(e) => {
-            out.unreadable.push((path, e));
-            return;
-        }
-    };
     // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
     // template string.
-    let parsed = syn::parse_file(&source);
-    if let Ok(file) = &parsed {
-        out.modules.add(&path, file);
-    }
+    let read = std::fs::read_to_string(&path)
+        .map_err(Unjudged::Unreadable)
+        .and_then(|source| syn::parse_file(&source).map_err(Unjudged::Unparsable));
+    out.modules.add(&path, read.as_ref().ok());
     if !place.is_unread() {
-        let judged = parsed.map(|file| judged(&place, &path, &file));
+        let judged = read.map(|file| judged(&place, &path, &file));
         out.files.push((path, judged));
     }
 }
@@ -314,13 +314,16 @@ mod tests {
         }
     }
 
+    /// Breaks both rules.
+    const JUDGED: &str = "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
+
+    /// Declares a module, and does not parse.
+    const HALF: &str = "mod user;\nfn half(";
+
     /// A file every way to which passes a `#[cfg(test)]` is a test's, wherever that gate
     /// stands; one another way leads to, or none, is not.
     #[test]
     fn a_file_only_a_test_leads_to_is_judged_by_no_rule() {
-        /// Breaks both rules.
-        const JUDGED: &str =
-            "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
         let gated: &[&[(&str, &str)]] = &[
             &[
                 ("posts/http/mod.rs", "#[cfg(test)]\nmod fixtures;"),
@@ -375,6 +378,27 @@ mod tests {
                 ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
                 ("posts/fixtures.rs", "fn half("),
             ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures/mod.rs", HALF),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", HALF),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures/mod.rs", HALF),
+                ("posts/fixtures/user/mod.rs", "mod row;"),
+                ("posts/fixtures/user/row.rs", JUDGED),
+            ],
+            &[
+                ("lib.rs", "#[cfg(test)]\nmod testing;"),
+                ("testing.rs", HALF),
+                ("testing/user.rs", JUDGED),
+            ],
         ];
         let built: &[&[(&str, &str)]] = &[
             &[
@@ -405,6 +429,19 @@ mod tests {
                 ("fixtures.rs", JUDGED),
             ],
             &[("posts/fixtures.rs", JUDGED)],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", HALF),
+                ("posts/stray.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/mod.rs",
+                    "#[cfg(test)]\nmod fixtures;\n#[path = \"fixtures/user.rs\"]\nmod user;",
+                ),
+                ("posts/fixtures/mod.rs", HALF),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
         ];
         for (trees, findings, checked) in [(gated, 0, 0), (built, 2, 1)] {
             for tree in trees {
@@ -424,6 +461,71 @@ mod tests {
                 );
                 assert_eq!(scan.checked, checked, "{tree:?}");
             }
+        }
+    }
+
+    /// What a file that does not parse declares is unknown: a file below it, which no `mod`
+    /// read leads to, is that file's, the nearest where several stand above.
+    #[test]
+    fn a_file_below_one_that_does_not_parse_is_judged_as_that_one_is() {
+        let unparsable = "crates/features/src/posts/fixtures/mod.rs";
+        for (tree, refused, findings, checked) in [
+            (
+                &[
+                    ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                    ("posts/fixtures/mod.rs", HALF),
+                    ("posts/fixtures/user.rs", JUDGED),
+                ][..],
+                None,
+                0,
+                0,
+            ),
+            (
+                &[
+                    ("posts/mod.rs", "mod fixtures;"),
+                    ("posts/fixtures/mod.rs", HALF),
+                    ("posts/fixtures/user.rs", JUDGED),
+                ],
+                Some(unparsable),
+                2,
+                1,
+            ),
+            (
+                &[
+                    ("posts/mod.rs", HALF),
+                    ("posts/service.rs", "#[cfg(test)]\nmod checks;"),
+                    ("posts/service/checks.rs", HALF),
+                    ("posts/service/checks/user.rs", JUDGED),
+                ],
+                Some("crates/features/src/posts/mod.rs"),
+                0,
+                0,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), &[("Cargo.toml", WORKSPACE)]);
+            write(&dir.path().join("crates/features/src"), tree);
+            let scan = scan(dir.path()).unwrap();
+            let paths: Vec<&Path> = scan.unparsable.iter().map(|(at, _)| at.as_path()).collect();
+            assert_eq!(paths, Vec::from_iter(refused.map(Path::new)), "{tree:?}");
+            assert_eq!(scan.findings.len(), findings, "{tree:?}");
+            assert_eq!(scan.checked, checked, "{tree:?}");
+        }
+    }
+
+    #[test]
+    fn a_test_s_file_that_is_no_text_fails_nothing() {
+        for (index, unreadable) in [("#[cfg(test)]\nmod fixtures;", 0), ("mod fixtures;", 1)] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), &[("src/posts/mod.rs", index)]);
+            std::fs::write(dir.path().join("src/posts/fixtures.rs"), [0xff]).unwrap();
+            let scan = scan(dir.path()).unwrap();
+            assert_eq!(
+                scan.unreadable.len(),
+                unreadable,
+                "{index}: {:?}",
+                scan.unreadable
+            );
         }
     }
 

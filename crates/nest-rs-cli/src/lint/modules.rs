@@ -9,9 +9,14 @@ use syn::{Expr, ExprLit, Item, Lit, Meta, MetaNameValue};
 
 use super::evidence::{is_cfg_test, is_test_only};
 
-/// Every module declared in a file of its own.
+/// Every file of a `src/`, and every module declared in one of its own.
 #[derive(Debug, Default)]
-pub(super) struct Modules(Vec<Declaration>);
+pub(super) struct Modules {
+    files: Vec<PathBuf>,
+    declared: Vec<Declaration>,
+    /// Those of `files` whose `mod`s are unknown: they cannot be read, or do not parse.
+    unparsed: Vec<PathBuf>,
+}
 
 /// One `mod name;`.
 #[derive(Debug)]
@@ -25,14 +30,21 @@ struct Declaration {
 }
 
 impl Modules {
-    /// Adds what `source`, the file at `path`, declares.
-    pub(super) fn add(&mut self, path: &Path, source: &syn::File) {
+    /// Adds the file at `path` with what it declares, `source` being what it parses to:
+    /// none where it cannot be read or does not parse.
+    pub(super) fn add(&mut self, path: &Path, source: Option<&syn::File>) {
+        let by = canonical(path);
+        self.files.push(by.clone());
+        let Some(source) = source else {
+            self.unparsed.push(by);
+            return;
+        };
         let own = path.parent().map(Path::to_path_buf).unwrap_or_default();
         // Its modules stand in the folder named for it, or beside it where it owns its
         // folder, as a `mod.rs`, a crate's root and a `#[path]` file do.
         let named = [path.with_extension(""), own.clone()];
         let gated = source.attrs.iter().any(is_cfg_test);
-        self.read(&canonical(path), &source.items, gated, &[own], &named);
+        self.read(&by, &source.items, gated, &[own], &named);
     }
 
     /// Reads `items`, of the file `by`: a `#[path]` there counts from one of `pathed`, a
@@ -66,7 +78,7 @@ impl Modules {
                 .flat_map(|at| [at.clone(), at.with_extension("rs"), at.join("mod.rs")])
                 .find(|file| file.is_file());
             if let Some(to) = to {
-                self.0.push(Declaration {
+                self.declared.push(Declaration {
                     by: by.to_path_buf(),
                     to: canonical(&to),
                     gated,
@@ -75,14 +87,34 @@ impl Modules {
         }
     }
 
-    /// Each file every way to which passes a `#[cfg(test)]`.
+    /// Each file every way to which passes a `#[cfg(test)]`. One no `mod` read leads to is
+    /// taken as declared by the nearest file above it whose own `mod`s are unknown.
     pub(super) fn test_only(&self) -> HashSet<&Path> {
-        let mut held: HashSet<&Path> = self.0.iter().map(|found| found.to.as_path()).collect();
+        let mut ways: Vec<(&Path, &Path, bool)> = self
+            .declared
+            .iter()
+            .map(|Declaration { by, to, gated }| (by.as_path(), to.as_path(), *gated))
+            .collect();
+        let led: HashSet<&Path> = ways.iter().map(|(_, to, _)| *to).collect();
+        for file in self
+            .files
+            .iter()
+            .filter(|file| !led.contains(file.as_path()))
+        {
+            let above = self
+                .unparsed
+                .iter()
+                .filter(|by| *by != file && file.starts_with(children(by)))
+                .max_by_key(|by| children(by).components().count());
+            ways.extend(above.map(|by| (by.as_path(), file.as_path(), false)));
+        }
+
+        let mut held: HashSet<&Path> = ways.iter().map(|(_, to, _)| *to).collect();
         loop {
             let before = held.len();
-            for Declaration { by, to, gated } in &self.0 {
-                if !gated && !held.contains(by.as_path()) {
-                    held.remove(to.as_path());
+            for (by, to, gated) in &ways {
+                if !gated && !held.contains(by) {
+                    held.remove(to);
                 }
             }
             if held.len() == before {
@@ -95,6 +127,16 @@ impl Modules {
 /// `path`, resolved where it exists, so two spellings of one file are one.
 pub(crate) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The folder the modules `file` declares stand in: its own for a `mod.rs`, else the one
+/// named for it.
+fn children(file: &Path) -> PathBuf {
+    if file.ends_with("mod.rs") {
+        file.parent().map(Path::to_path_buf).unwrap_or_default()
+    } else {
+        file.with_extension("")
+    }
 }
 
 /// The file a `#[path = "…"]` names, relative to where it is resolved.

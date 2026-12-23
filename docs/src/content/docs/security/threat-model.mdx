@@ -33,6 +33,7 @@ back on you.
 | [Connection deadlines](/http/#setting-the-connection-deadlines) | A client holding connections it does not use: a head sent a byte at a time, a TLS handshake never finished, an idle socket, a peer that stops reading | Many clients each staying inside the deadlines (the connection cap holds them back; a CDN sheds them) |
 | [MCP session binding](/mcp/#binding-a-session-to-its-principal) | A caller with a valid token of its own and another principal's session id: posting into the session, opening or resuming its stream, closing it — `404`, as for a session the endpoint does not hold, here and on an instance restoring it from a `SessionStore` | A public endpoint's sessions, which authenticate no one; two principals sharing one actor id and one tenant |
 | [MCP session cap](/mcp/#sessions) | A client opening MCP sessions in a loop, each holding a worker until it idles out — `503` with `Retry-After` past the cap, an idle session closed after its timeout | Many callers sharing the cap, which is per endpoint and not per caller (a throttler holds one caller back). On an endpoint `McpAccess::Public` opens, no guard runs at the request, so no throttler meters its sessions: `<PREFIX>_MCP__LEGACY_SESSION_MODE=false` or a proxy's limit does. |
+| [`#[mail]`](/mail/) | Header injection: a line break in an address, a name or a subject, refused by the type that holds it, before any mail is written; a mail revealing a declared `Secret` stored by the queue, which does not compile | A secret held in a `String` nobody declared one; the text of a mail a reader forwards |
 
 ## What the framework dials
 
@@ -45,6 +46,7 @@ call site cannot open a door the configuration kept shut.
 |--------|--------------------------|-----------|
 | Postgres pool and `EphemeralDatabase` | `<PREFIX>_SEAORM__URL` | only with `sslmode=disable` written in the URL, or libpq's `PGSSLMODE=disable` beside a URL naming no mode; any other mode short of `verify-full` is refused |
 | Redis, all three topologies | `<PREFIX>_REDIS__URL` | only a URL whose scheme says it (`redis://`, `redis-sentinel://`, `redis-cluster://`); a `#insecure` fragment is refused |
+| Mail server | `<PREFIX>_MAIL__URL` | only with `?tls=none` written in the URL; `smtp://` alone requires STARTTLS, so a server that offers none, or an attacker who strips the offer, is given neither a credential nor a mail |
 | Storage | `<PREFIX>_STORAGE__ENDPOINT` | only with `<PREFIX>_STORAGE__ALLOW_HTTP` open: a declared development or test profile opens it by default, and `true` in any other is honoured and said at `warn` |
 | JWK Set | `<PREFIX>_AUTHN__JWKS_URI` | refused when the module is built, and by the client on every fetch |
 | OAuth token and userinfo endpoints | `<PREFIX>_OAUTH__CLIENT__TOKEN_URL`, `USERINFO_URL` | refused when the client is built (RFC 6749 §3.2), and by the client on every call |
@@ -60,9 +62,10 @@ still never leaves the process in plaintext with a token on it.
 A plaintext opening is a visible line. A deployed profile — staging, production,
 or none declared — files one `warn` for each, naming the endpoint and never what
 its URL carries: Postgres when the pool opens, Redis when each instance opens,
-OTLP for each signal it exports, storage when the store opens, and a connection
-you open yourself as `SeaOrmConfig::connect_options` builds its options, which
-every Postgres opening goes through. What reaches this machine's loopback or a socket crosses no network, the
+OTLP for each signal it exports, storage when the store opens, the mail server
+when its transport is built, and a connection you open yourself as
+`SeaOrmConfig::connect_options` builds its options, which every Postgres opening
+goes through. What reaches this machine's loopback or a socket crosses no network, the
 common shape of a sidecar or an authenticating proxy, and says nothing; storage
 alone says it there too,
 since `ALLOW_HTTP` is a setting a deployment opts into anywhere, and a Sentinel or
@@ -86,6 +89,7 @@ before any request, login or credential crosses.
 |--------|--------|-------------------|
 | Postgres pool, `connect_from_env`, `EphemeralDatabase` | the system's store, `verify-full` by default, and the public authorities sqlx compiles in | the file `sslrootcert` names in `<PREFIX>_SEAORM__URL`, or libpq's `PGSSLROOTCERT` beside a URL naming none, in the store's place and beside sqlx's authorities |
 | Redis, all three topologies | the system's store, for a `rediss://` URL | `<PREFIX>_REDIS__TLS_CA_CERT` |
+| Mail server | the system's store, after STARTTLS as from the first byte | `<PREFIX>_MAIL__TLS_CA_CERT` |
 | Storage | the system's store, for an `https://` endpoint | `<PREFIX>_STORAGE__TLS_CA_CERT` |
 | JWK Set | the system's store | `<PREFIX>_AUTHN__TLS_CA_CERT` |
 | OAuth client | the system's store | `<PREFIX>_OAUTH__CLIENT__TLS_CA_CERT` |
@@ -145,6 +149,11 @@ deployment, and they are not part of the framework's surface.
   [`HttpConfig`](/http/#serving-https). The transport serves whichever you configure
   and does not assume an edge it cannot see, so pick one and pin it in your
   deployment checklist.
+- **A payload at rest.** A job's payload lies readable where it waits: in the outbox,
+  on the queue and in a dead letter, for up to a week. A
+  [pushed mail](/mail/#declaring-the-secret) is one, its addresses and its text included.
+  Encrypt the disks under Postgres and Valkey, hold who reads them, and push an id in
+  place of a secret.
 - **Network-level DDoS.** The throttler is a per-handler guard, not a network
   defense. A real deployment fronts the app with a CDN, WAF, or rate-limiter that
   sheds load before the request reaches the process.

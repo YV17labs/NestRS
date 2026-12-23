@@ -1,0 +1,141 @@
+# lettre
+
+nestrs takes lettre for the addresses, the message, the commands and the sign-in
+mechanisms, without its `tracing`, its pool and its TLS: the session, the pool and the
+bounds are `crates/nest-rs-mail/src/transports/smtp/`. So the entries below say what
+lettre's own connection would cost us, more than what a user meets.
+
+## A reply whose second digit is past 5 is unreadable
+
+- **Seen** — 0.11.26: `parse_category` (`src/transport/smtp/response.rs:272-282`) reads a
+  second digit from `0` to `5` alone, and `read_response_line`
+  (`src/transport/smtp/client/async_connection.rs:489`) no reply text outside UTF-8. RFC
+  5321 §4.3.2 asks a client to read a code it does not know by its first digit.
+- **Effect** — none on a nestrs user. On lettre's connection, a `571`, which servers answer
+  a policy refusal with, is no permanent error but a reply nobody could read, worth a retry.
+- **Our side** — `Reply::read` in `crates/nest-rs-mail/src/transports/smtp/reply.rs`.
+- **Canary** — none: nothing of ours rests on lettre's reader.
+- **Upstream** — not filed.
+- **When fixed** — nothing changes here. The session stays ours, since STARTTLS is agreed
+  by hand to run its handshake under `ClientTls`.
+- **Ticket** —
+
+  > **A reply code whose second digit is above 5 is a parse error**
+  >
+  > `parse_category` accepts `0` to `5`, so `571 5.7.1 Message refused` is an unreadable
+  > response in place of a permanent error, and a caller deciding on `is_permanent()`
+  > sends the mail again. RFC 5321 §4.3.2 asks a client that does not know a code to act on
+  > its first digit. Could `Category` hold the digits it does not name, and the reply's text
+  > be read lossily where it is not UTF-8?
+
+## A refusal given before a message's end is never read
+
+- **Seen** — 0.11.26: `message_iter` writes the whole message and its terminator before it
+  calls `read_response`, in `src/transport/smtp/client/async_connection.rs` and in
+  `connection.rs`.
+- **Effect** — none on a nestrs user. On lettre's connection, a `552` given mid-message
+  reads as a network error, worth a retry, or the client waits on a write nobody reads.
+- **Our side** — `hand_over` in `crates/nest-rs-mail/src/transports/smtp/session.rs`, on
+  the connection nestrs opens itself.
+- **Canary** — none, since no lettre connection is opened.
+- **Upstream** — not filed.
+- **When fixed** — nothing by itself, but a return to lettre's own connection waits for it
+  as well as for its reply parser.
+- **Ticket** —
+
+  > **A refusal given before the end of a message is never read**
+  >
+  > `SmtpConnection::message_iter` and its async twin write the whole message, then read
+  > the response. A server may refuse a message while it is still being sent (`552 5.3.4
+  > message too big`), then close or stop reading: the caller gets a network error in place
+  > of the permanent refusal already received, or a write that blocks until the timeout.
+  > Could the response be read while the message is written, or at least what was already
+  > received be read when a write fails?
+
+## The async transport's `timeout` bounds the dial alone
+
+- **Seen** — 0.11.26: `AsyncSmtpTransportBuilder::timeout` reaches `connect_tokio1`
+  (`src/transport/smtp/client/async_net.rs:166`), which waits it on each address's TCP
+  connect. The TLS handshake after it, the greeting, and every command and message
+  (`async_connection.rs`) wait under none. The blocking transport sets it on the socket's
+  reads and writes (`connection.rs:263-267`).
+- **Effect** — none on a nestrs user. On lettre's connection, a server that accepts the
+  dial and falls silent holds the send for ever.
+- **Our side** — `within` in `crates/nest-rs-mail/src/transports/smtp/dialer.rs` bounds the
+  dial, the handshake and each exchange, and `Mailer` the whole send.
+- **Canary** — none, since no lettre connection is opened.
+- **Upstream** — not filed.
+- **When fixed** — nothing by itself: our bounds name the step that did not answer.
+- **Ticket** —
+
+  > **`AsyncSmtpTransport`'s timeout covers the TCP connect only**
+  >
+  > `AsyncSmtpTransportBuilder::timeout` bounds each `connect` in
+  > `AsyncNetworkStream::connect_tokio1`. The TLS handshake, the greeting and every command
+  > then run unbounded, where the blocking transport sets the same value as the socket's
+  > read and write timeout. A server that accepts and never answers hangs the send. Could
+  > the async connection apply it to the handshake and to each command, or its
+  > documentation say what it covers?
+
+## The pool bounds idle connections, never the open ones
+
+- **Seen** — 0.11.26: `PoolConfig::max_size` is the most connections kept idle, as its
+  documentation says, and `Pool::connection` (`src/transport/smtp/pool/async_impl.rs`)
+  opens a new one whenever none is idle.
+- **Effect** — none on a nestrs user. On lettre's pool, a burst of mails opens as many
+  connections, and a server refuses a client past its own limit.
+- **Our side** — `SmtpPool` in `crates/nest-rs-mail/src/transports/smtp/pool.rs`, whose
+  permits bound what is open and keep one connection from the queue.
+- **Canary** — none, since lettre's pool is not compiled in.
+- **Upstream** — not filed.
+- **When fixed** — nothing: a bound upstream would still not keep one from the queue.
+- **Ticket** —
+
+  > **A way to bound the connections a pooled transport opens**
+  >
+  > `PoolConfig::max_size` limits the idle connections kept; a send finding none idle
+  > always opens another. Under a burst, the server's own limit (`421 too many
+  > connections`) is what stops it. Could a pool take a bound on the connections open at
+  > once, a send past it waiting for one?
+
+## An error's text is the server's
+
+- **Seen** — 0.11.26: `code_from_response` (`src/transport/smtp/error.rs:185`) keeps the
+  reply's every line as the error's source, which `Display` prints after the code.
+- **Effect** — none on a nestrs user. Printed, lettre's error quotes what the server wrote,
+  which often holds the recipient's address.
+- **Our side** — `SmtpError` in `crates/nest-rs-mail/src/transports/smtp/error.rs` keeps
+  the step, the code and the enhanced code, and no word of the server's.
+- **Canary** — none: no lettre error reaches ours.
+- **Upstream** — not filed.
+- **When fixed** — nothing changes here.
+- **Ticket** —
+
+  > **Read a refusal's code without printing the server's text**
+  >
+  > `smtp::Error`'s `Display` ends with the reply's text, and a rejected recipient's reply
+  > usually quotes the address (`550 5.1.1 <ada@example.com>: user unknown`), so logging
+  > the error logs personal data. `status()` gives the code; could the enhanced code be read
+  > too, and the text be left to `source()` instead of `Display`?
+
+## The `tracing` feature writes the credentials
+
+- **Seen** — 0.11.26: `write` logs every command at `debug`
+  (`src/transport/smtp/client/async_connection.rs:436`), `AUTH PLAIN` and its encoded
+  credentials among them, and the message whole; `Auth::new_from_response` logs each
+  challenge decoded (`src/transport/smtp/commands.rs:281-286`).
+- **Effect** — none unless an app's own lettre turns the feature on and its filter names the
+  target at `debug`: the app then writes its credentials.
+- **Our side** — `default-features = false` in the root `Cargo.toml`, and the
+  `LibraryClamp` in `crates/nest-rs-mail/src/transports/smtp/transport.rs`.
+- **Canary** — none: the clamp stands whatever lettre logs.
+- **Upstream** — not filed.
+- **When fixed** — the clamp goes, once no record holds a credential, an address or a mail.
+- **Ticket** —
+
+  > **The `tracing` feature logs SMTP credentials**
+  >
+  > `SmtpConnection::write` and its async twin log every byte sent at `debug`, so `AUTH
+  > PLAIN <base64>` and the replies to `AUTH LOGIN`'s challenges are in the log, with each
+  > message whole. Could commands carrying credentials be logged by their verb alone, and a
+  > message by its size?

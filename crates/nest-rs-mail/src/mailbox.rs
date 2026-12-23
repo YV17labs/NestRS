@@ -16,8 +16,8 @@ const NOT_AN_ADDRESS: MailError = MailError::invalid(
 /// An address and the name shown beside it, RFC 5322's *mailbox*.
 ///
 /// It is read from `ada@acme.test` or `Ada <ada@acme.test>`, and refuses a
-/// control character, a list, and a domain that is an IP address; its domain is
-/// kept in ASCII. It has no `Display`, and its `Debug` prints neither part:
+/// control character, a list, and a domain that is an IP address or holds a `%`;
+/// its domain is kept in ASCII. It has no `Display`, and its `Debug` prints neither part:
 /// [`address`](Self::address) is the one read.
 ///
 /// ```

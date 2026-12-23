@@ -1351,7 +1351,7 @@ names `RedisThrottlerStore`.
 ## 30. Rename what took a newly reserved word
 
 `bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
-`interceptors`, `input` and `inputs` join
+`interceptors`, `input`, `inputs`, `mail` and `mails` join
 [the words a module may not take](/architecture/#what-a-folder-may-not-be-called), and an
 `#[instance]` may take none of them either. `filter` left the list.
 
@@ -1470,6 +1470,21 @@ done
 A stem that is a Rust keyword is then written by hand, `mod r#match;`.
 
 **What to search for:** `_dto.rs`, `_command.rs`
+
+### Renaming a `mail.rs` that declares no mail
+
+A `mail.rs` holds a [`#[mail]`](/mail/) struct, and a `mails/` folder one a file. A file of
+yours that sends mail takes the name of what it declares:
+
+```diff lang="rust" title="crates/features/src/posts/mod.rs"
+-mod mail;
++mod smtp_client;
+```
+
+Under `mails/`, a file drops the word its folder says: `mails/welcome_mail.rs` becomes
+`mails/welcome.rs`.
+
+**What to search for:** `mail.rs`, `mails/`
 
 ### Reading what is refused
 

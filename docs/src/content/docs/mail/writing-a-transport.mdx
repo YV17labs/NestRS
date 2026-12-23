@@ -1,0 +1,202 @@
+---
+title: Writing a mail transport
+description: "Hand the mails to a vendor's own API: the MailTransport contract, its binding, the bound it answers under, and which failures are for good."
+sidebar:
+  order: 2
+---
+
+`Mailer` and the mail queue hand each mail to a
+[`MailTransport`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/trait.MailTransport.html).
+The port keeps the rendering, the Message-ID, the bound and the line a sent mail
+files; a transport hands one mail over and says how it went:
+
+```rust title="crates/nestrs-<vendor>/src/transport.rs"
+use nest_rs::core::async_trait;
+use nest_rs::mail::{MailDelivery, MailError, MailTransport};
+
+pub struct VendorMailTransport;
+
+#[async_trait]
+impl MailTransport for VendorMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+        todo!()
+    }
+
+    fn name(&self) -> &'static str {
+        "vendor"
+    }
+
+    async fn close(&self) -> Result<(), MailError> {
+        todo!()
+    }
+}
+```
+
+`deliver` alone is required. A provider that speaks SMTP needs no transport: name
+its server in [`<PREFIX>_MAIL__URL`](/mail/#naming-the-mail-server).
+
+## Install
+
+```bash
+cargo add nest-rs --no-default-features --features mail
+cargo add nest-rs --dev --no-default-features --features mail,testing
+```
+
+Your crate is `nestrs-<vendor>`, depending on the umbrella alone, and the
+[naming rule](/semver/#naming-a-package) roots its target and its settings at
+that name. One with settings of its own adds `config`.
+
+## The contract
+
+### Handing a mail over
+
+`deliver` hands the mail to every recipient or to none. Every excerpt below is the
+framework's own suite, where `sent` stands for the vendor's client:
+
+```rust title="from nest-rs-mail's suite"
+struct AcmeMailTransport {
+    sent: Arc<Recorder>,
+}
+
+#[async_trait]
+impl MailTransport for AcmeMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+        let message = delivery.message();
+        if message.subject().is_empty() {
+            return Err(MailError::permanent("a mail has a subject here"));
+        }
+        self.sent.deliver(delivery).await
+    }
+}
+```
+
+[`MailDelivery`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailDelivery.html)
+holds the mail, `from()`, who sends it, and `message_id()`, the same on every
+attempt at one queued mail. Hand that identifier to your vendor as its idempotency
+key: a mail is delivered [at least once](/mail/#recognizing-a-mail-sent-twice).
+
+### Saying what a failure is
+
+`MailError::permanent` and `MailError::transient` say it, and the port reads the kind
+alone:
+
+```rust title="from nest-rs-mail's suite, abridged"
+let transport = Recorder::answering(|| Err(MailError::permanent("550")));
+// …
+let refused = mailer.send(welcome()).await.expect_err("refused");
+assert!(refused.is_permanent(), "{refused:?}");
+```
+
+A permanent failure makes a queued mail a dead letter at its first attempt; a
+transient one is tried again. Return `permanent` for what the vendor would refuse
+of this mail again, an unknown address for instance, and `transient` for the rest: a
+limit reached, an outage, a key an operator can mend.
+
+Quote no value: neither the vendor's reply, which often holds the address, nor
+anything of the mail, which may be a secret. A status and a code are enough, and a
+transport logs nothing itself.
+
+### Letting go at the close
+
+`close` runs once, as the app closes. The suite proves it on a double that remembers
+the call:
+
+```rust title="from nest-rs-mail's suite"
+async fn close(&self) -> Result<(), MailError> {
+    *self.closed.lock().expect("lock") = true;
+    Ok(())
+}
+```
+
+A client holding nothing open leaves the default, which does nothing. `name` is
+what the `mail sent` line reports as its `backend`, your type's name by default.
+
+## The binding
+
+Your binding is a bare module that **declares** your transport as the
+`dyn MailTransport`, carrying the port's `BACKEND_REMEDY`:
+
+```rust title="from nest-rs-mail's suite"
+struct AcmeMailModule;
+
+impl Module for AcmeMailModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder.provide_declared_factory::<Arc<dyn MailTransport>, _, _>(
+            BACKEND_REMEDY,
+            |container| async move {
+                let sent = container.get::<Recorder>().unwrap_or_default();
+                Ok(Arc::new(AcmeMailTransport { sent }) as Arc<dyn MailTransport>)
+            },
+        )
+    }
+}
+```
+
+It supersedes the transport the URL names wherever it stands in `imports`, so the
+app imports it beside `MailModule` or `MailQueueModule` and needs no
+`<PREFIX>_MAIL__URL`. The sender, `<PREFIX>_MAIL__FROM`, stays the port's. What
+your factory opens is your crate's own [resource](/extending/#opening-a-resource).
+
+## Budget
+
+The port waits on each `deliver`: `<PREFIX>_MAIL__SEND_TIMEOUT_SECS`, 15 seconds
+unless set, for a mail sent at once, and ten minutes for a queued one. Past it the
+port drops the call and reports a failure worth a retry, since the mail may have left.
+
+Bound each request of your client inside the shorter wait, so its own error is what
+the caller reads.
+
+A panic is contained and filed once, at `error` on `nest_rs::mail`. The boot dials
+no mail server, and a transport proves nothing there: an app whose mail is down still
+serves.
+
+## TLS
+
+A transport whose crate opens its own client reads `nest_rs::config::ClientTls`
+under its namespace, as the [queue driver page](/queue/writing-a-driver/#tls) shows,
+and verifies the server's certificate always.
+
+## Testing
+
+Boot the binding, send one mail, and read what your client received. The port's own
+suite does it with the vendor imported before `MailModule` and after it:
+
+```rust title="from nest-rs-mail's suite, abridged"
+let sent = Arc::new(Recorder::default());
+let app = app
+    .provide_arc(sent.clone())
+    .build_headless()
+    .await
+    .expect("one binding boots");
+let mailer = app.container().get::<Mailer>().expect("provided");
+mailer
+    .send(WELCOME.to("ada@acme.test").expect("a mail"))
+    .await
+    .expect("accepted");
+assert_eq!(sent.accepted().len(), 1, "the vendor's transport sent it");
+```
+
+Run your client against a double of your vendor's API, over TLS under a
+[`TestAuthority`](/testing/#standing-in-for-a-service-the-app-calls), and hold each
+of its refusals to its kind. No kit ships for transports yet, so these cases are
+yours to write. An app under test keeps `.mail_capture()`, which
+[takes your transport's place](/mail/#reading-what-the-app-sent).
+
+## What fails if you get it wrong
+
+- **A refusal for good returned as `transient`** is sent again twenty times, over
+  about an hour, before it is a dead letter.
+- **A mail accepted for some recipients and reported as failed** is sent again to
+  those who have it.
+- **An error quoting the vendor's reply** writes an address into your logs.
+- **A second binding** fails the boot, which names both modules and ends in
+  `BACKEND_REMEDY`.
+
+## Going further
+
+- [Mail](/mail/) — the declaration, the two sends and what a failure does.
+- [Extending NestRS](/extending/) — every contract a driver's crate may implement.

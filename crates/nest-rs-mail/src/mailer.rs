@@ -58,11 +58,14 @@ impl Mailer {
         }
     }
 
-    /// Send `mail` and answer the Message-ID it left under, once the server
-    /// accepted it for every recipient: at most
-    /// [`send_timeout`](crate::MailConfig::send_timeout), past which it may have
-    /// left. A failure reached no recipient, and says whether sending again could
-    /// end otherwise.
+    /// Send `mail`, a [`MailMessage`](crate::MailMessage) or a
+    /// [`MailSecretMessage`], and answer the Message-ID it left under, once the
+    /// server accepted it for every recipient: at most
+    /// [`send_timeout`](crate::MailConfig::send_timeout).
+    ///
+    /// A refusal reached no recipient. Past the bound, or on a connection lost
+    /// while the server answers the message, the mail may have left. The error
+    /// says whether sending again could end otherwise.
     pub async fn send(&self, mail: impl Into<MailSecretMessage>) -> Result<MessageId, MailError> {
         self.deliver(Uuid::now_v7(), mail.into(), self.send_timeout, false)
             .await

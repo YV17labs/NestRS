@@ -62,6 +62,7 @@ harness rides the feature your app already enables:
 | `graphql_socket` | `graphql` |
 | `build_ws` | `ws` |
 | `queue_kit!` | `queue` |
+| `mail_capture`, [`mail()`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.MailCapture.html) on every app it boots | `mail`; what the app pushed, beside `queue` |
 | [`TestAuthority`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.TestAuthority.html), [`HttpsPeer`](https://docs.rs/nest-rs-testing/latest/nest_rs_testing/struct.HttpsPeer.html) | none, on with `testing` |
 
 A crate that serves no HTTP, a worker or a queue driver, leaves the default
@@ -955,6 +956,8 @@ at its `Testing`, and names the headings above its tests start from:
 | Queue | [Queue](/queue/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | Queue on Valkey | [Queue on Valkey](/redis-queue/#testing) | [Seeding a config](#seeding-a-config) |
 | Queue drivers | [Writing a queue driver](/queue/writing-a-driver/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Mail | [Mail](/mail/#testing) | [Booting the app](#booting-the-app), [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
+| Mail transports | [Writing a mail transport](/mail/writing-a-transport/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | Schedule | [Schedule](/schedule/#testing) | [Booting an app with no HTTP edge](#booting-an-app-with-no-http-edge) |
 | Schedule on Valkey | [Schedule on Valkey](/redis-schedule/#testing) | [Seeding a config](#seeding-a-config) |
 | Schedule on Postgres | [Schedule on Postgres](/seaorm-schedule/#testing) | [Booting on a throwaway database](#booting-on-a-throwaway-database) |

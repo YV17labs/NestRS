@@ -245,6 +245,9 @@ async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
 carries the job's id, the same on every attempt, and the attempt's `number()`
 from 1. The other is a `Checkpoint<S>` ([resuming](#resuming-from-a-checkpoint)).
 
+A notification sent by mail needs no handler: push it on
+[`MailQueue`](/mail/#sending-from-a-unit).
+
 ### Validating the payload
 
 A job is held to the `validator` rules of every value it carries once it
@@ -863,7 +866,8 @@ async fn notify(&self, job: NotifyCommand, attempt: Attempt) -> Result<()> {
 ```
 
 A worker crashing between its commit and the job's outcome leaves the job to its
-lease, and the next delivery runs the body from its start. How a backend
+lease, and the next delivery runs the body from its start. A
+[mail](/mail/#recognizing-a-mail-sent-twice) is keyed this way for you. How a backend
 holds the lease is its own ([on Valkey](/redis-queue/#at-least-once-and-the-fence)).
 
 ### Draining on shutdown
@@ -1006,6 +1010,7 @@ let worker = HeadlessApp::builder()
     .module::<WorkerModule>()
     .ephemeral_database::<migrations::Migrator>()
     .provide(RedisDatabase::WorkerRuns.config())
+    // …
     .build_headless()
     .await
     .expect("WorkerModule boots against the throwaway database and its own Redis database");
@@ -1025,7 +1030,12 @@ A harness arms the outbox and runs no relay, so a job pushed inside a unit waits
 in the throwaway database. A test needing it run spawns one:
 
 ```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
-let app = boot_on(RedisDatabase::PostsNotify).await;
+let app = boot_with(
+    TestApp::builder()
+        .provide(RedisDatabase::PostsNotify.config())
+        // …
+)
+.await;
 // …
 let relaying = worker
     .spawn_transport(OutboxRelay::new())
@@ -1061,7 +1071,8 @@ The lease is the backend's
   for more.
 - **A retry replays the whole body.** The transaction bounds what the database
   keeps, never an email sent or an API called before the failure: key those on
-  the job's id.
+  the job's id, as [a mail pushed on `MailQueue`](/mail/#recognizing-a-mail-sent-twice)
+  is.
 - **Delivery is at least once.** No backend promises more, and a handler is
   idempotent.
 

@@ -53,3 +53,7 @@ not run over the framework's own crates.
 
 Held by the unit tests of `crates/nest-rs-cli/src/lint/`, by the scaffold suite, which
 lints every tree the generators write, and by `nestrs lint` over the demo.
+
+2026-12-23: the lint reads a mail, a struct under `#[mail]`, whose last word is `Mail`: it
+stands in `mail.rs`, or in `mails/` under a word of its own, `mails/password_reset.rs`. It
+stands at the port, never under an edge, since any edge may decide one and none sends it.

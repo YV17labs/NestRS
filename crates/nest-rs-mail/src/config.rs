@@ -47,9 +47,12 @@ pub struct MailConfig {
     /// system's, and the certificate presented to it, read from
     /// `<PREFIX>_MAIL__TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY`.
     pub tls: ClientTls,
-    /// The most connections open to the server at once, reused from mail to mail;
-    /// one more mail waits for one within its own bound. Read from
-    /// `<PREFIX>_MAIL__MAX_CONNECTIONS`, from 1 to 100; defaults to 5.
+    /// The most connections open to the server at once, reused from mail to mail.
+    /// Queued mails hold all of them but one, kept for a mail sent at once; a
+    /// pool of one is shared. A mail with no connection left waits for one within
+    /// its own bound: [`send_timeout`](Self::send_timeout), or a queued mail's ten
+    /// minutes. Read from `<PREFIX>_MAIL__MAX_CONNECTIONS`, from 1 to 100; defaults
+    /// to 5.
     pub max_connections: u32,
     /// The most a connection to the server waits to open, and its TLS handshake
     /// again. Read from `<PREFIX>_MAIL__CONNECT_TIMEOUT_SECS`; defaults to 5s, and

@@ -242,6 +242,7 @@ shape an off-canon feature leaks in as.
 | WebSockets | `chat` / the `notifications` ws edge (`demo/crates/features`, served by `demo/apps/live`) |
 | Queue + Schedule | `audio` / `TranscodeCommand` (`demo/apps/worker`) |
 | Valkey, the queue on Valkey | the `worker` app's connection, `Cache` for a second instance |
+| Mail | `PostPublishedMail` (`posts` pushes it, `demo/apps/worker` sends it) |
 | Events | `PostPublishedEvent` (the `posts` feed listener) |
 | MCP | `posts` (`PostsTool`, its own `/mcp/posts`), beside `users` and `audio` on `/mcp` (`demo/apps/assistant`); `hello` for the first tool |
 | OpenAPI, Health, Rate limiting, OTel, Testing | the `api` app over `users`/`posts` |
@@ -357,7 +358,7 @@ The groups, and what each gathers:
 | Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, and the GraphQL, WebSocket and MCP edges |
 | Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
-| Background work | the queue, the queue on Valkey, the schedule, the schedule on Valkey, the schedule on Postgres, events |
+| Background work | the queue, the queue on Valkey, mail, the schedule, the schedule on Valkey, the schedule on Postgres, events |
 | Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
 | Reference | the CLI, the decorators, the glossary, extending |
 

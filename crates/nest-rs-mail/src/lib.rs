@@ -7,7 +7,8 @@
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] the app is bound to: the one its URL names, or a
-//! vendor's, declared by a module of its own with [`BACKEND_REMEDY`].
+//! vendor's, declared by a module of its own with [`BACKEND_REMEDY`]. A mail
+//! revealing a secret is a [`MailSecretMessage`], which is only ever sent so.
 //!
 //! With the feature `queue`, a mail pushed on `MailQueue` inside a unit of work
 //! commits with it, and `MailQueueModule` sends it, each attempt under the same

@@ -74,6 +74,7 @@ mod instance;
 mod item;
 mod job;
 mod layers;
+mod mail_name;
 mod mcp;
 mod meta;
 mod mount;
@@ -149,6 +150,7 @@ pub mod __private {
         job_keys, job_returns_a_result, job_timeout, job_transaction, timeout_value,
         transactional_value, unread_job_key,
     };
+    pub use crate::mail_name::{invalid_mail_name, is_valid_mail_name};
     pub use crate::mcp::{MCP_GRAMMAR, mcp_answers};
     pub use crate::meta::{
         HandlerDeclaration, HandlerSite, HostMeta, SitePosture, declared_handler, handler_const,

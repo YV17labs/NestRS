@@ -1,7 +1,9 @@
 //! `#[mail(subject = "…", text = "…", secrets(…))]` — what a mail is written
 //! with, checked against the fields of the struct declaring it.
 
-use nest_rs_codegen::__private::{item_shape, missing_argument, takes_value};
+use nest_rs_codegen::__private::{
+    invalid_mail_name, is_valid_mail_name, item_shape, missing_argument, takes_value,
+};
 use nest_rs_codegen::{Grammar, Refusals};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{quote, quote_spanned};
@@ -170,6 +172,9 @@ impl MailArgs {
             fields,
         };
         let mut refusals = Refusals::default();
+        if !is_valid_mail_name(&known.mail.to_string()) {
+            refusals.push(syn::Error::new(item.ident.span(), invalid_mail_name()));
+        }
         let subject = known.written("subject", &self.subject, &mut refusals);
         let text = known.written("text", &self.text, &mut refusals);
 

@@ -3099,6 +3099,7 @@ dependencies = [
  "figment",
  "lettre",
  "nest-rs-authn",
+ "nest-rs-codegen",
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-http",

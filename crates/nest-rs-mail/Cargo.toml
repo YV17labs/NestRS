@@ -53,6 +53,9 @@ nest-rs-queue = { workspace = true, optional = true }
 # Self dev-dependency: the suite drains the mail queue whatever features a caller
 # builds with.
 nest-rs-mail = { path = ".", features = ["queue"] }
+# Pins the decorator's compile-time copy of a mail's name rule against the one
+# every mail is checked by (tests/integration/message.rs).
+nest-rs-codegen = { path = "../nest-rs-codegen" }
 # A stored mail is read back from the JSON the queue keeps.
 serde_json.workspace = true
 # `printed`: what a failure holds back, read however it is printed; the

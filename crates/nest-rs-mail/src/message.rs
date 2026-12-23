@@ -10,7 +10,7 @@ use crate::{MailError, Mailbox};
 const FORMAT: u32 = 1;
 
 /// The longest name a mail is stored under, in characters.
-const NAME_MAX: usize = 128;
+pub const NAME_MAX: usize = 128;
 
 /// One mail, addressed and written, as `Mailer` sends it and as the queue stores
 /// it.
@@ -99,7 +99,10 @@ impl TryFrom<Stored> for MailMessage {
         let named = (1..=NAME_MAX).contains(&mail.chars().count())
             && mail.chars().all(|c| c.is_alphanumeric() || c == '_');
         if !named {
-            return Err(MailError::invalid("type", "is named by no Rust identifier"));
+            return Err(MailError::invalid(
+                "type",
+                "is not named by 1 to 128 letters, digits and `_`",
+            ));
         }
         refuse_control("subject", &subject)?;
         if text.contains('\0') {
@@ -318,12 +321,18 @@ mod tests {
 
     #[test]
     fn a_mail_is_named_by_a_rust_type() {
-        for name in ["", "Welcome Mail", "a\nb", &"a".repeat(129)] {
+        for name in [
+            "",
+            "Welcome Mail",
+            "a\nb",
+            "Order\u{b7}Mail",
+            &"a".repeat(129),
+        ] {
             let error = addressed(name, mailbox("ada@acme.test"), String::new(), String::new())
                 .expect_err(name);
             assert_eq!(
                 error.to_string(),
-                "the mail's type is named by no Rust identifier"
+                "the mail's type is not named by 1 to 128 letters, digits and `_`"
             );
         }
     }

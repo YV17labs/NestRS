@@ -10,6 +10,7 @@
 
 mod mail;
 mod mailer;
+mod message;
 mod module;
 mod queue;
 #[path = "../harness/smtp_peer.rs"]

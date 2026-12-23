@@ -57,7 +57,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
-    pub use crate::message::addressed;
+    pub use crate::message::{NAME_MAX, addressed};
 }
 
 /// ```

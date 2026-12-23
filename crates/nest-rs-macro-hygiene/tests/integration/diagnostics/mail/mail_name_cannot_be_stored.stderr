@@ -1,0 +1,17 @@
+error: #[mail]: the mail's type is not named by 1 to 128 letters, digits and `_`
+ --> tests/integration/diagnostics/mail/mail_name_cannot_be_stored.rs:8:12
+  |
+8 | ...ct AaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaMail;
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail]: the mail's type is not named by 1 to 128 letters, digits and `_`
+  --> tests/integration/diagnostics/mail/mail_name_cannot_be_stored.rs:11:12
+   |
+11 | pub struct Col·leccióMail;
+   |            ^^^^^^^^^^^^^^
+
+error: #[mail] `subject` writes `{name}`, which is no field of `Col·leccióMail`: it has none
+  --> tests/integration/diagnostics/mail/mail_name_cannot_be_stored.rs:10:18
+   |
+10 | #[mail(subject = "Hello {name}", text = "Hello")]
+   |                  ^^^^^^^^^^^^^^

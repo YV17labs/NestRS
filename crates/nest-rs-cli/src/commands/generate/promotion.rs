@@ -5,16 +5,19 @@
 //! reference it cannot rewrite with certainty.
 //!
 //! Text, not a parse: SeaORM spells some paths inside string literals, which a
-//! syntax tree leaves opaque, so every occurrence is read where it stands. Only the
-//! `{…}` group a path stands in is read off the tokens, which no comment shifts.
+//! syntax tree leaves opaque, so every occurrence is read where it stands. What no string
+//! holds is read off the tokens, which no comment shifts: the `{…}` group a path stands in,
+//! and the `mod entity;` of the feature's index.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::{Item, Visibility};
 
 use super::support::{is_ident_char, words};
 use crate::error::{CliError, CliResult, FileAction};
+use crate::lint::path_attribute;
 use crate::naming::path_segment;
 use crate::scaffold::{Scaffold, Transform, ensure_lines};
 
@@ -42,6 +45,9 @@ enum Uncertain {
     UnreachedPath,
     /// `pub mod entity;`: the module is named from outside the feature.
     VisibleModule,
+    /// A second `entity` module, inline or under a `#[path]`: it stays, and its paths read
+    /// as those of the one that moves.
+    SecondModule,
     /// An inline module in the moved file, whose `super::` counts from it, not
     /// from the feature.
     InlineModule,
@@ -59,6 +65,7 @@ impl Uncertain {
                 "a path to an `entity` module the move cannot place from this file"
             }
             Self::VisibleModule => "a visible `entity` module, which other modules may name",
+            Self::SecondModule => "a second `entity` module beside the file `entity.rs`",
             Self::InlineModule => "an inline module, whose `super::` paths count from it",
             Self::GroupedPath => "a path climbing more than one level through a `{…}` group",
         }
@@ -104,7 +111,8 @@ impl Promotion {
             }
             let source = read(&path)?;
             let rewritten = if depth == 0 {
-                self.rewrite_index(&source)
+                let index = syn::parse_str(&source).map_err(CliError::invalid_port_file(&path))?;
+                self.rewrite_index(&source, &index)
             } else {
                 self.rewrite(&source, depth)
             };
@@ -129,8 +137,9 @@ impl Promotion {
                 s.edit(
                     path,
                     Box::new(move |current: &str| {
+                        let index = syn::parse_str(current)?;
                         let rewritten = promotion
-                            .rewrite_index(current)
+                            .rewrite_index(current, &index)
                             .ok()
                             .flatten()
                             .unwrap_or_else(|| current.to_owned());
@@ -165,6 +174,7 @@ impl Promotion {
     fn refusal(&self, path: &Path, line: usize, why: Uncertain) -> CliError {
         let remedy = match why {
             Uncertain::GroupedPath => "Give it a `use` of its own".to_owned(),
+            Uncertain::SecondModule => "Give it a name of its own".to_owned(),
             Uncertain::ModuleImported
             | Uncertain::BarePath
             | Uncertain::UnreachedPath
@@ -185,28 +195,39 @@ impl Promotion {
         }
     }
 
-    /// The feature's `mod.rs`: `mod entity;` becomes `mod entities;`, and
-    /// every `entity::` path it starts names `entities::<stem>::`.
-    fn rewrite_index(&self, source: &str) -> Result<Option<String>, (usize, Uncertain)> {
-        let mut lines = Vec::new();
-        let mut changed = false;
-        for (at, line) in source.split_inclusive('\n').enumerate() {
-            let body = line.trim_end_matches(['\n', '\r']);
-            let trimmed = body.trim();
-            if trimmed == "mod entity;" {
-                lines.push(line.replacen("mod entity;", "mod entities;", 1));
-                changed = true;
+    /// `source`, the feature's `mod.rs`, with each `mod entity;` made `mod entities;` and
+    /// every `entity::` path it starts naming `entities::<stem>::`. `index` is `source` read
+    /// by `syn::parse_str`: `parse_file` cuts a byte order mark off, which shifts every byte.
+    fn rewrite_index(
+        &self,
+        source: &str,
+        index: &syn::File,
+    ) -> Result<Option<String>, (usize, Uncertain)> {
+        let mut declared = String::with_capacity(source.len());
+        let mut last = 0;
+        for item in &index.items {
+            let Item::Mod(module) = item else {
+                continue;
+            };
+            if module.ident != "entity" {
                 continue;
             }
-            if trimmed.ends_with(" mod entity;") {
-                return Err((at + 1, Uncertain::VisibleModule));
+            let name = module.ident.span();
+            if !matches!(module.vis, Visibility::Inherited) {
+                return Err((name.start().line, Uncertain::VisibleModule));
             }
-            lines.push(line.to_owned());
+            if module.content.is_some() || path_attribute(&module.attrs).is_some() {
+                return Err((name.start().line, Uncertain::SecondModule));
+            }
+            let at = name.byte_range();
+            declared.push_str(&source[last..at.start]);
+            declared.push_str("entities");
+            last = at.end;
         }
-        let declared = lines.concat();
+        declared.push_str(&source[last..]);
         match self.rewrite(&declared, 0)? {
             Some(rewritten) => Ok(Some(rewritten)),
-            None => Ok(changed.then_some(declared)),
+            None => Ok((last > 0).then_some(declared)),
         }
     }
 
@@ -451,6 +472,12 @@ mod tests {
         Promotion::new(Path::new("posts"), "posts", "post")
     }
 
+    /// What the move makes of `source`, the feature's `mod.rs`.
+    fn indexed(source: &str) -> Result<Option<String>, (usize, Uncertain)> {
+        let index = syn::parse_str(source).expect("the index parses");
+        promotion().rewrite_index(source, &index)
+    }
+
     #[test]
     fn the_moved_file_writes_its_paths_from_the_crate_s_root() {
         let source = "#[expose(name = \"Post\", service = super::service::PostsService)]\n\
@@ -544,11 +571,45 @@ mod tests {
         let index =
             "mod entity;\nmod service;\n\npub use entity::*;\npub use service::PostsService;\n";
         assert_eq!(
-            promotion().rewrite_index(index).unwrap().as_deref(),
+            indexed(index).unwrap().as_deref(),
             Some(
                 "mod entities;\nmod service;\n\npub use entities::post::*;\npub use service::PostsService;\n"
             )
         );
+    }
+
+    #[test]
+    fn each_declaration_of_the_module_is_rewritten_where_it_stands() {
+        for (source, written) in [
+            (
+                "mod entity; // the row\npub use entity::*;\n",
+                "mod entities; // the row\npub use entities::post::*;\n",
+            ),
+            (
+                "/* the row */ mod entity;\n",
+                "/* the row */ mod entities;\n",
+            ),
+            ("mod entity; mod service;\n", "mod entities; mod service;\n"),
+            (
+                "#[cfg(unix)]\nmod entity;\n#[cfg(not(unix))] mod entity;\n",
+                "#[cfg(unix)]\nmod entities;\n#[cfg(not(unix))] mod entities;\n",
+            ),
+            (
+                "// mod entity;\nmod entity;\n",
+                "// mod entity;\nmod entities;\n",
+            ),
+            ("\u{feff}mod entity;\n", "\u{feff}mod entities;\n"),
+            (
+                "mod entity;\nmod legacy {\n    mod entity;\n}\n",
+                "mod entities;\nmod legacy {\n    mod entity;\n}\n",
+            ),
+        ] {
+            assert_eq!(
+                indexed(source).unwrap().as_deref(),
+                Some(written),
+                "{source}"
+            );
+        }
     }
 
     #[test]
@@ -616,10 +677,23 @@ mod tests {
             let line = source.lines().position(|l| l.contains("entity")).unwrap() + 1;
             assert_eq!(refused, (line, why), "{source}");
         }
-        assert_eq!(
-            promotion().rewrite_index("pub mod entity;\n").unwrap_err(),
-            (1, Uncertain::VisibleModule)
-        );
+        for (source, refused) in [
+            ("pub mod entity;\n", (1, Uncertain::VisibleModule)),
+            (
+                "mod service;\npub(crate) mod entity; // the row\n",
+                (2, Uncertain::VisibleModule),
+            ),
+            (
+                "#[path = \"entity_other.rs\"]\nmod entity;\nmod entity;\n",
+                (2, Uncertain::SecondModule),
+            ),
+            (
+                "mod entity;\nmod entity {\n}\n",
+                (2, Uncertain::SecondModule),
+            ),
+        ] {
+            assert_eq!(indexed(source), Err(refused), "{source}");
+        }
     }
 
     #[test]

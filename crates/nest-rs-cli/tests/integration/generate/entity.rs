@@ -467,6 +467,10 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     );
     assert_ne!(linked, generated);
     fs::write(feature.join("entity.rs"), linked).unwrap();
+    let declared = read("mod.rs");
+    let commented = declared.replacen("mod entity;", "mod entity; // the row", 1);
+    assert_ne!(commented, declared);
+    fs::write(feature.join("mod.rs"), commented).unwrap();
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
@@ -492,7 +496,7 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     assert!(read("entities/comment.rs").contains("name = \"Comment\""));
     let index = read("mod.rs");
     for line in [
-        "mod entities;",
+        "mod entities; // the row",
         "pub use entities::post::*;",
         "pub use entities::comment;",
     ] {

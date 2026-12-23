@@ -269,6 +269,46 @@ mod tests {
         }
     }
 
+    /// The files whose name the law asks nothing of: no name in them is refused, each of
+    /// their paths is, and one the parser refuses is left unjudged like any other.
+    #[test]
+    fn a_file_answering_for_no_name_answers_for_its_paths() {
+        for file in [
+            "lib.rs",
+            "main.rs",
+            "build.rs",
+            "inventory.rs",
+            "posts/constants.rs",
+            "posts/entity.rs",
+            "posts/entities/post.rs",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = format!("crates/features/src/{file}");
+            let source = "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
+
+            write(dir.path(), &[(&path, source)]);
+            let read = scan(dir.path()).unwrap();
+            assert!(
+                matches!(
+                    read.findings.as_slice(),
+                    [Finding {
+                        breach: Breach::Climb { .. },
+                        ..
+                    }]
+                ),
+                "{file}: {:?}",
+                read.findings
+            );
+            assert_eq!(read.checked, 0, "{file}");
+
+            write(dir.path(), &[(&path, "pub struct DeskOperator {")]);
+            let half = scan(dir.path()).unwrap();
+            let unparsable: Vec<&Path> =
+                half.unparsable.iter().map(|(at, _)| at.as_path()).collect();
+            assert_eq!(unparsable, [Path::new(&path)]);
+        }
+    }
+
     #[test]
     fn a_stem_that_reaches_nothing_is_reported() {
         let dir = tempfile::tempdir().unwrap();

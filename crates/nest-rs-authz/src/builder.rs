@@ -72,8 +72,8 @@ impl AbilityBuilder {
     }
 
     /// Begin a grant on `subject`: an entity, narrowed with
-    /// [`when`](RuleSpec::when) / [`fields`](RuleSpec::fields), or a subject
-    /// `#[subject]` declares, which no table holds and the grant covers whole.
+    /// [`when`](RuleSpec::when) / [`fields`](RuleSpec::fields), or a capability
+    /// `#[capability]` declares, which no table holds and the grant covers whole.
     pub fn can<S: Subject>(&mut self, action: Action, _subject: S) -> RuleSpec<'_, S> {
         RuleSpec::new(self, action, false)
     }
@@ -277,8 +277,8 @@ impl<S: Subject> RuleSpec<'_, S> {
     /// holds:
     ///
     /// ```compile_fail,E0308
-    /// # use nest_rs_authz::{AbilityBuilder, Action, subject};
-    /// # #[subject]
+    /// # use nest_rs_authz::{AbilityBuilder, Action, capability};
+    /// # #[capability]
     /// # struct Exporting;
     /// # let mut ab = AbilityBuilder::new();
     /// ab.can(Action::Manage, Exporting).requires_scope("reports:export");

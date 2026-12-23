@@ -83,11 +83,11 @@ pub(crate) const ROWS_AS_JSON: &str =
     "    // An answer made of its rows returns the `#[expose]`d wire type wrapped in
     // `Json<...>`, each row judged for the caller where it is built.";
 
-/// The note above a single operation gated on the port's `#[subject]`: rows wait
-/// for the posture on their entity, which refuses a caller holding no grant on
-/// them.
+/// The note above a single operation gated on the port's `#[capability]`: rows
+/// wait for the posture on their entity, which refuses a caller holding no grant
+/// on them.
 pub(crate) const GATED_ON_SUBJECT: &str =
-    "    // Gated on {{entity}}, this port's #[subject]: a capability no table holds. It
+    "    // Gated on {{entity}}, this port's #[capability], which no table holds. It
     // answers FORBIDDEN until AuthzAbility grants
     // `ab.can(nest_rs::authz::Action::Read, crate::{{snake}}::{{entity}})`. Before it
     // answers with an entity's rows, it is re-gated on that entity,
@@ -96,7 +96,7 @@ pub(crate) const GATED_ON_SUBJECT: &str =
 
 /// The GraphQL adapter for a port with no `CrudService`: guarded like its
 /// `#[crud]` twin, its operation gated on `{{subject}}` — the port's entity, or
-/// the `#[subject]` the generator writes for a port with none.
+/// the `#[capability]` the generator writes for a port with none.
 pub(crate) const GRAPHQL_RESOLVER: &str = r#"use std::sync::Arc;
 
 use async_graphql::Result;
@@ -348,9 +348,9 @@ pub(crate) const MCP_TOOL: &str = r#"//! MCP tool for `{{snake}}`.
 //!   caller's ability. Reach for it whenever the answer is entity data, and
 //!   return the `#[expose]`d wire type (`Json<T>`), each row judged for the
 //!   caller where it is built.
-//! * `#[authorize(Action, Subject)]` on a `#[subject]` — the same gate on a
-//!   capability no table holds, and reads under the caller's ability, as an
-//!   entity's does.
+//! * `#[authorize(Action, Capability)]` — the same gate on a `#[capability]`,
+//!   which no table holds, and reads under the caller's ability, as an entity's
+//!   does.
 //!
 //! `#[public]` admits a caller with no credential, so it belongs on an endpoint
 //! `McpAccess::Public` opens, where every operation states its posture; behind

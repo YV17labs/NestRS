@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nest_rs_authz::{AbilityBuilder, Action, Read, current_ability, subject};
+use nest_rs_authz::{AbilityBuilder, Action, Read, capability, current_ability};
 use nest_rs_core::{Layer, async_trait, injectable, module};
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 use nest_rs_guards::{Denial, Guard, GuardFor};
@@ -18,7 +18,7 @@ use serde_json::json;
 
 /// What `inspect` is gated on: a capability, whose posture opens the unit's
 /// reads to the ability its guards kept, as an entity's does.
-#[subject]
+#[capability]
 struct Inspection;
 
 /// Attaches an ability to every upgrade, as the authorization guard does.

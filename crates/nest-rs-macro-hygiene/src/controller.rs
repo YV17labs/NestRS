@@ -129,14 +129,14 @@ impl HygieneController {
     /// The same opening on a capability, which gates alone, on a stream too.
     #[cfg(feature = "authz")]
     #[get("/exports/open")]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_export(&self) -> String {
         "open".into()
     }
 
     #[cfg(feature = "authz")]
     #[sse("/exports/open/progress")]
-    #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+    #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
     fn open_export_progress(&self) -> SseStream {
         SseStream::new(stream::iter([SseEvent::message("open")]))
     }
@@ -144,14 +144,14 @@ impl HygieneController {
     /// A gate-only posture, on a route and on a stream alike.
     #[cfg(feature = "authz")]
     #[post("/exports")]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn export(&self) -> String {
         "queued".into()
     }
 
     #[cfg(feature = "authz")]
     #[sse("/exports/progress")]
-    #[authorize(nest_rs::authz::Manage, crate::subject::HygieneExports)]
+    #[authorize(nest_rs::authz::Manage, crate::capability::HygieneExports)]
     fn export_progress(&self) -> SseStream {
         SseStream::new(stream::iter([SseEvent::message("done")]))
     }

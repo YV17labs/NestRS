@@ -844,7 +844,7 @@ pub mod routes {
 /// A root field and two subscriptions of an `#[operations]` block, sent once
 /// and again; the decorator under another name and under a condition, which
 /// `#[operations]` leaves on the method like any attribute; and a subscription
-/// under a posture naming a subject, answering a stream a type names.
+/// under a posture naming a capability, answering a stream a type names.
 #[cfg(feature = "graphql")]
 pub mod operations {
     use std::sync::Arc;
@@ -918,7 +918,7 @@ pub mod operations {
 
         #[cfg(feature = "authz")]
         #[subscription]
-        #[authorize(nest_rs::authz::Read, crate::subject::HygieneExports)]
+        #[authorize(nest_rs::authz::Read, crate::capability::HygieneExports)]
         #[resilient(upstream)]
         async fn hygiene_gated_feed(
             &self,
@@ -928,7 +928,7 @@ pub mod operations {
 
         #[cfg(feature = "authz")]
         #[subscription]
-        #[public(nest_rs::authz::Read, crate::subject::HygieneExports)]
+        #[public(nest_rs::authz::Read, crate::capability::HygieneExports)]
         #[resilient(upstream, idempotent)]
         async fn hygiene_gated_arrivals(
             &self,

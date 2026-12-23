@@ -10,8 +10,8 @@
 //! gets its `authz/` adapter ([`auth::authz_for`]) whenever the workspace has a
 //! policy to enforce. An HTTP controller and a WebSocket gateway bind the guards
 //! over either port shape, and a GraphQL operation and an MCP tool gate on the
-//! port's subject — its entity, or a `#[subject]` written beside the service
-//! for a port with none — so no generated operation is open by default: the
+//! port's entity, or on a `#[capability]` written beside the service for a port
+//! with none — so no generated operation is open by default: the
 //! workspace gets its auth adapter first when it has none.
 //!
 //! A queue the port declares is drained ([`Port::queue`]) and a fact it publishes is
@@ -431,7 +431,7 @@ fn flag_entity(
 /// What an adapter for `transport` over `names`' port is written with: the
 /// port's names, the transport's, the handler a `CrudService` port takes, and
 /// what its operation is gated on — the port's entity, or, over a port with
-/// none, the `#[subject]` written beside its service.
+/// none, the `#[capability]` written beside its service.
 pub(crate) fn adapter_renderer(
     names: &Names,
     transport: Transport,

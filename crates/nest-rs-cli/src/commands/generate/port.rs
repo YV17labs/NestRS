@@ -36,7 +36,7 @@ pub(super) struct CrudPort {
 pub(super) struct Port {
     pub(super) crud: Option<CrudPort>,
     /// Whether an operation gates on the port's own `Entity`, rather than on a
-    /// `#[subject]` written beside its service.
+    /// `#[capability]` written beside its service.
     pub(super) has_entity: bool,
     /// Whether the port's `mod.rs` re-exports its entity, so `crate::<port>::Entity` names it.
     pub(super) names_entity: bool,

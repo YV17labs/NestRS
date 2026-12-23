@@ -10,7 +10,7 @@
 //! ([`Port`]), as an adapter reads them: a file no `mod` declares is none of it. A lone
 //! `entity.rs` becoming the first of several moves into `entities/` in the same
 //! transaction ([`Promotion`]), its paths rewritten — or the run is refused naming the
-//! reference it cannot rewrite with certainty. A port whose `#[subject]`, written by
+//! reference it cannot rewrite with certainty. A port whose `#[capability]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
 //! edited beyond what the generator wrote.
@@ -204,7 +204,7 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     Ok(())
 }
 
-/// The port's `#[subject]`, written by `g graphql|mcp` under the name the
+/// The port's `#[capability]`, written by `g graphql|mcp` under the name the
 /// entity takes, retired as it was written: the file and its two lines in
 /// `mod.rs` go, and each operation gated on it is gated on the entity.
 struct Retirement {

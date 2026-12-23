@@ -1,4 +1,4 @@
-use nest_rs::authz::subject;
+use nest_rs::authz::capability;
 
-#[subject]
+#[capability]
 pub struct Posting;

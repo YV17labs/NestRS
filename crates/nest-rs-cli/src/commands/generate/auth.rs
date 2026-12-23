@@ -401,8 +401,8 @@ static GRAPHQL_AUTHZ: AuthzAdapter = AuthzAdapter {
     rationale: &[
         "AuthzGraphqlModule runs authn and the ability at the /graphql request, and",
         "every operation runs under what they attach. Every resolver imports it, and",
-        "each operation declares #[authorize(Action, Subject)] — an entity, or a",
-        "#[subject] no table holds — or #[public], naming what it reads the same way.",
+        "each operation declares #[authorize(Action, Entity)], or a #[capability] in",
+        "the entity's place, or #[public], naming what it reads the same way.",
     ],
     deps: &[&super::cargo::AUTHZ, &super::cargo::GRAPHQL],
     written_by_g_auth: false,
@@ -421,7 +421,7 @@ static MCP_AUTHZ: AuthzAdapter = AuthzAdapter {
     rationale: &[
         "/mcp denies every request until a guard runs at it. AuthzMcpModule declares",
         "its guards: callers are authenticated and the ambient Ability is attached, so",
-        "each tool's #[authorize(Action, Subject)] gate reads it.",
+        "each tool's #[authorize(Action, Entity)] gate reads it.",
     ],
     deps: &[&super::cargo::AUTHZ, &super::cargo::MCP],
     written_by_g_auth: false,

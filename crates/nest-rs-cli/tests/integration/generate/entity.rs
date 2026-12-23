@@ -540,7 +540,7 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
 }
 
-/// `g graphql|mcp` over a port with no entity wrote its `#[subject]` under the
+/// `g graphql|mcp` over a port with no entity wrote its `#[capability]` under the
 /// port's singular, the name the entity's wire type takes. `g entity` retires
 /// it as written: the file and its two lines in `mod.rs` go, each operation
 /// is gated on the entity instead, and the grant is printed, never written —

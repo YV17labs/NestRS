@@ -1209,11 +1209,11 @@ fn gate_of(attr: &Attribute, word: &'static str, inputs: &[FnArg]) -> syn::Resul
 }
 
 /// What an `#[sse]` route whose posture names an entity is told.
-const SSE_NAMES_AN_ENTITY: &str = "an `#[sse]` route's posture names a subject no table holds: an \
-     entity's posture opens reads whose rows the stream writes after the route's unit ended, \
-     where no ability is left to judge them. Declare the capability with `#[subject]` on a unit struct and gate the stream with \
-     `#[authorize(Action, ThatSubject)]` or `#[public(Action, ThatSubject)]`, then load what it \
-     needs inside the handler";
+const SSE_NAMES_AN_ENTITY: &str = "an `#[sse]` route's posture names a capability: an entity's \
+     posture opens reads whose rows the stream writes after the route's unit ended, where no \
+     ability is left to judge them. Declare one with `#[capability]` on a unit struct and gate \
+     the stream with `#[authorize(Action, ThatCapability)]` or \
+     `#[public(Action, ThatCapability)]`, then load what it needs inside the handler";
 
 /// The keys a route's posture takes beside its action and subject.
 const POSTURE_KEYS: &[&str] = &["bind"];

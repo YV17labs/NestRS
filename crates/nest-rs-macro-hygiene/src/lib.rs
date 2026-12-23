@@ -18,6 +18,8 @@
 
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+#[cfg(feature = "authz")]
+pub mod capability;
 #[cfg(feature = "config")]
 pub mod config;
 #[cfg(feature = "http")]
@@ -69,8 +71,6 @@ pub mod resolver;
 pub mod seaorm_schedule;
 #[cfg(feature = "authn")]
 pub mod strategy;
-#[cfg(feature = "authz")]
-pub mod subject;
 #[cfg(feature = "schedule")]
 pub mod tasks;
 #[cfg(feature = "mcp")]

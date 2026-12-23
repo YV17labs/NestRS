@@ -379,7 +379,7 @@ mod a_parameters_type {
     use nest_rs_http::{FromRequest, HttpView, Json, Request, RequestBody, controller, routes};
     use nest_rs_testing::TestApp;
 
-    #[nest_rs_authz::subject]
+    #[nest_rs_authz::capability]
     struct Browsing;
 
     #[derive(Clone)]
@@ -426,8 +426,8 @@ mod a_parameters_type {
         }
     }
 
-    /// A parameter whose type is what a posture names, a subject.
-    #[nest_rs_authz::subject]
+    /// A parameter whose type is what a posture names, a capability.
+    #[nest_rs_authz::capability]
     struct Innocent;
 
     impl<'a> FromRequest<'a> for Innocent {

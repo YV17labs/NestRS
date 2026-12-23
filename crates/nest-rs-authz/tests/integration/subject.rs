@@ -1,12 +1,12 @@
-//! Covers `src/subject.rs` — a subject no table holds, declared with
-//! `#[subject]`: `#[authorize(Manage, Exporting)]` runs the class gate on every
+//! Covers `src/subject.rs` — a capability, declared with
+//! `#[capability]`: `#[authorize(Manage, Exporting)]` runs the class gate on every
 //! edge, with its refusals and RFC 6750 §3.1's scope challenge, a reply no entity
 //! could reconcile goes out as written, and the unit reads under the caller's
 //! ability, as one naming an entity does.
 
 use std::sync::Arc;
 
-use nest_rs_authz::{Ability, AbilityBuilder, Action, Manage, Read, current_ability, subject};
+use nest_rs_authz::{Ability, AbilityBuilder, Action, Manage, Read, capability, current_ability};
 use nest_rs_core::{Discovery, Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::async_graphql::{Result as GqlResult, SimpleObject};
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
@@ -21,7 +21,7 @@ use nest_rs_testing::mcp::{call_method_with, call_tool_as, open_session_with};
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
 
 /// May run the org's exports.
-#[subject]
+#[capability]
 struct Exporting;
 
 /// The scope a token must carry for the grant to materialize.

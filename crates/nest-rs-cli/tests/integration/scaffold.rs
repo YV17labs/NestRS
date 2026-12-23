@@ -388,7 +388,7 @@ fn the_auth_adapters_compile_with_the_orm_off() {
 
 /// A port that grew `entities/` takes the adapters gating an operation, over either
 /// port shape: `crate::<port>::Entity` still names its first entity, the `#[expose]`
-/// the port's `CrudService` reads takes the `graphql` flag, and no `#[subject]` lands
+/// the port's `CrudService` reads takes the `graphql` flag, and no `#[capability]` lands
 /// beside them.
 #[test]
 fn the_gated_adapters_compile_over_a_port_keeping_its_entities_in_a_folder() {
@@ -662,7 +662,7 @@ fn check_all(generate: &[Vec<&str>], what: &str) {
 fn every_adapter_over_a_plain_port_compiles() {
     let mut generate = vec![vec!["g", "feature", "blog"]];
     generate.extend(every_edge("blog", &[]));
-    // The entity retires the `#[subject]` `g graphql` and `g mcp` wrote,
+    // The entity retires the `#[capability]` `g graphql` and `g mcp` wrote,
     // re-gating both edges' operations on it.
     generate.push(vec!["g", "entity", "blog"]);
     // An app added to a workspace that already has one.

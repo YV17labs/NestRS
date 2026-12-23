@@ -156,8 +156,8 @@ impl Posture {
     }
 
     /// Whether what the unit's reads run under is withheld from them, as a
-    /// `bool` expression: true where the posture names no subject. One naming an
-    /// entity or a `#[subject]` opens the unit's reads to the caller's ability,
+    /// `bool` expression: true where the posture names nothing. One naming an
+    /// entity or a `#[capability]` opens the unit's reads to the caller's ability,
     /// since each row the unit answers is judged for that caller where it is built.
     pub fn withheld(&self) -> TokenStream {
         withheld(self.gate().is_some())

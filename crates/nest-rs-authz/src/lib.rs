@@ -7,9 +7,9 @@
 //! row-level filtering), and which rows and columns of an entity a caller may
 //! read, which `#[expose]`'s conversion asks where it builds a wire row.
 //!
-//! A rule names a [`Subject`]: an entity, or a capability no table holds that
-//! [`#[subject]`](macro@subject) declares, which a rule grants whole and a posture
-//! gates. Either posture opens its unit's reads to the caller's ability.
+//! A rule names an entity, or a capability no table holds that
+//! [`#[capability]`](macro@capability) declares, which a rule grants whole and a
+//! posture gates. Either posture opens its unit's reads to the caller's ability.
 //!
 //! `AuthzGuard` is the one guard, answering all four edges; each binding's
 //! feature turns it on.
@@ -48,16 +48,16 @@ pub use guard::AuthzGuard;
 pub use predicate::{Predicate, PredicateBuilder};
 pub use subject::{RowSubject, Subject};
 
-/// Declares a unit struct a [`Subject`] no table holds — a capability a rule
-/// grants whole and `#[authorize(Action, Subject)]` gates on every edge, opening
-/// no read since the subject has no rows.
+/// Declares a unit struct a capability: what no table holds, which a rule
+/// grants whole and `#[authorize(Action, Capability)]` gates on every edge,
+/// opening its unit's reads to the caller's ability as an entity's posture does.
 ///
 /// ```
-/// use nest_rs_authz::{AbilityBuilder, Action, subject};
+/// use nest_rs_authz::{AbilityBuilder, Action, capability};
 /// use nest_rs_guards::Scope;
 ///
 /// /// May export the org's reports.
-/// #[subject]
+/// #[capability]
 /// pub struct Exporting;
 ///
 /// const REPORTS_EXPORT: Scope = Scope::new("reports:export");
@@ -69,14 +69,14 @@ pub use subject::{RowSubject, Subject};
 /// ```
 ///
 /// A rule on it takes no `when` and no `fields`, which narrow an entity's rows
-/// and columns, and no `cannot`: the class gate is the subject's one layer, so
+/// and columns, and no `cannot`: the class gate is a capability's one layer, so
 /// a grant not written is the denial.
 ///
 /// # Expands to
 ///
-/// The struct unchanged, plus its `Subject` impl, which tells every edge's posture
-/// it has no rows to read.
-pub use nest_rs_authz_macros::subject;
+/// The struct unchanged, plus the impl that tells every edge's posture it has no
+/// rows.
+pub use nest_rs_authz_macros::capability;
 
 #[cfg(feature = "graphql")]
 pub mod graphql;

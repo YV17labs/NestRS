@@ -1,4 +1,4 @@
-//! `#[authorize]` names an entity or a subject `#[subject]` declares; a plain
+//! `#[authorize]` names an entity or a capability `#[capability]` declares; a plain
 //! struct is neither, so the posture has nothing to gate and does not compile.
 
 use nest_rs::authz::Manage;

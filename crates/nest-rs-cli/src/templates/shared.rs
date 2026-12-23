@@ -523,11 +523,11 @@ the caller:
   the `#[expose]`d wire type built from the rows (`User::from(&row)`, wrapped in
   `Json<T>` where the transport needs it): each row is judged for the caller where
   it is built, a column its grant withholds reading `null`.
-- `#[authorize(Action, Subject)]` on a `#[subject]` — the same gate, with its
-  scope challenge, on a capability no table holds (`#[subject] pub struct
-  Exporting;`, granted with `ab.can(Action::Manage, Exporting)`), reading under
-  the caller's ability as an entity's posture does.
-- `#[public(Action, Subject)]` — the same arguments and the same gate, on the
+- `#[authorize(Action, Capability)]` — the same gate, with its scope challenge,
+  on a capability no table holds (`#[capability] pub struct Exporting;`, granted
+  with `ab.can(Action::Manage, Exporting)`), reading under the caller's ability
+  as an entity's posture does.
+- `#[public(Action, Entity)]` — the same arguments and the same gate, on the
   ability a caller with no credential has: `define_visitor`'s, or
   `define`'s for a valid token. It is what a visitor's read says.
 - `#[public]` — a caller with no credential is admitted, and the unit reads
@@ -544,14 +544,14 @@ with sea-query's typed builders. A scaffolded HTTP route or WebSocket gateway is
 guarded already — `nestrs g http` and `g ws` bind the two
 guards and write the auth adapter they come from — a GraphQL operation or an
 MCP tool `nestrs g graphql|mcp` writes over a port with no entity is gated on
-the `#[subject]` it writes beside the service, and an operation that declares a
-bare `#[public]` answers no entity data. Before an operation serves real rows, it
-declares `#[authorize]` on the entity they come from, or `#[public(Read, Entity)]`
-where a visitor reads them — one gated on the port's `#[subject]` re-points its
-posture to the entity, so a caller holding no grant on its rows is refused rather
-than handed an empty answer — and its edge is wired: the
-guards on the struct, and the edge's authz module imported in that adapter's
-`module.rs`:
+the `#[capability]` it writes beside the service, and an operation that declares
+a bare `#[public]` answers no entity data. Before an operation serves real rows,
+it declares `#[authorize]` on the entity they come from, or
+`#[public(Read, Entity)]` where a visitor reads them — one gated on the port's
+`#[capability]` re-points its posture to the entity, so a caller holding no
+grant on its rows is refused rather than handed an empty answer — and its edge
+is wired: the guards on the struct, and the edge's authz module imported in that
+adapter's `module.rs`:
 
 | Edge | `#[use_guards(…)]` on the struct | Imported in `module.rs` |
 |---|---|---|
@@ -587,7 +587,7 @@ if let Some(user_id) = actor.sub.user_id() {
 ```
 
 `define` answers for an authenticated actor; `define_visitor` answers for a
-caller with no token, on what `#[public(Action, Subject)]` opens — such a route
+caller with no token, on what `#[public(Action, Entity)]` opens — such a route
 reached *with* a valid token uses `define`. `nestrs g resource` prints the lines to paste
 for the resource it just generated.
 

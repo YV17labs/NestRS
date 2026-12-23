@@ -75,7 +75,7 @@ mod sealed {
 }
 
 /// A capability no table holds, which a visitor's grant reaches.
-#[nest_rs_authz::subject]
+#[nest_rs_authz::capability]
 struct Browsing;
 
 use article::Article;

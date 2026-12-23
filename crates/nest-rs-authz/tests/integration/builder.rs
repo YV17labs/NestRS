@@ -331,11 +331,11 @@ fn no_grant_for_a_subject_produces_a_one_equals_zero_filter() {
 }
 
 /// May export the org's reports: a capability no table holds.
-#[nest_rs_authz::subject]
+#[nest_rs_authz::capability]
 struct Exporting;
 
 #[test]
-fn a_subject_no_table_holds_is_granted_whole_by_class() {
+fn a_capability_is_granted_whole_by_class() {
     let mut b = AbilityBuilder::new();
     b.can(Action::Manage, Exporting);
     let ability = b.build().expect("valid test ability");
@@ -343,7 +343,7 @@ fn a_subject_no_table_holds_is_granted_whole_by_class() {
     assert!(ability.can_class(Action::Manage, TypeId::of::<Exporting>()));
     assert!(
         ability.can_class(Action::Read, TypeId::of::<Exporting>()),
-        "`Manage` is the wildcard on a subject no table holds as on an entity",
+        "`Manage` is the wildcard on a capability as on an entity",
     );
     assert!(
         !ability.can_class(Action::Read, TypeId::of::<widget::Entity>()),
@@ -352,7 +352,7 @@ fn a_subject_no_table_holds_is_granted_whole_by_class() {
 }
 
 #[test]
-fn four_grants_on_a_subject_no_table_holds_pass_a_site_gated_on_manage() {
+fn four_grants_on_a_capability_pass_a_site_gated_on_manage() {
     let mut b = AbilityBuilder::new();
     for action in [Action::Read, Action::Create, Action::Update] {
         b.can(action, Exporting);

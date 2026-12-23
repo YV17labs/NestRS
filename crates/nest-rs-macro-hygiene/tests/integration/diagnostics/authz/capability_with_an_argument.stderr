@@ -1,0 +1,5 @@
+error: unknown #[capability] argument `name`; expected no arguments
+ --> tests/integration/diagnostics/authz/capability_with_an_argument.rs:5:14
+  |
+5 | #[capability(name = "exporting")]
+  |              ^^^^

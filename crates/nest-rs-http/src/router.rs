@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use http::Method;
+use nest_rs_core::__private::percent_decoded;
 
 use crate::allow::{Chosen, HeadAsGet, Methods, head_of};
 use crate::endpoint::{BoxEndpoint, Endpoint};
@@ -278,32 +279,6 @@ pub(crate) fn percent_encoded(value: &str) -> Cow<'_, str> {
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
-/// `raw` with each `%XX` escape decoded once, an escape that is not one left
-/// as written; `None` when the bytes are not UTF-8.
-pub fn percent_decoded(raw: &str) -> Option<Cow<'_, str>> {
-    if !raw.contains('%') {
-        return Some(Cow::Borrowed(raw));
-    }
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
-        match (byte, hex(at + 1), hex(at + 2)) {
-            (b'%', Some(high), Some(low)) => {
-                // Two hex digits make one byte: `high * 16 + low` < 256.
-                decoded.push(u8::try_from(high * 16 + low).unwrap_or(byte));
-                at += 3;
-            }
-            _ => {
-                decoded.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(decoded).ok().map(Cow::Owned)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,22 +414,6 @@ mod tests {
             assert_eq!(percent_decoded(&encoded).as_deref(), Some(value));
         }
         assert!(matches!(percent_encoded("ab-1"), Cow::Borrowed("ab-1")));
-    }
-
-    #[test]
-    fn a_value_is_percent_decoded_once_and_an_escape_that_is_none_kept() {
-        assert_eq!(percent_decoded("a%2Fb").as_deref(), Some("a/b"));
-        assert_eq!(
-            percent_decoded("caf%C3%A9%252F").as_deref(),
-            Some("café%2F")
-        );
-        assert_eq!(percent_decoded("100%").as_deref(), Some("100%"));
-        assert_eq!(percent_decoded("%zz%4").as_deref(), Some("%zz%4"));
-        assert!(matches!(
-            percent_decoded("plain"),
-            Some(Cow::Borrowed("plain"))
-        ));
-        assert_eq!(percent_decoded("%FF%FE"), None);
     }
 
     /// The entry the router reaches records its template in nestrs's

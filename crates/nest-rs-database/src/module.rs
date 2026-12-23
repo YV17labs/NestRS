@@ -1,0 +1,67 @@
+//! [`DatabaseModule`] — the import that opens the pool, proves it at boot and
+//! closes it after the hooks. It ships no health indicator: no app reaches the pool
+//! yet, and the change opening it to apps brings one.
+
+use nest_rs_config::{ConfigModule, ConfigSetup, Namespaced};
+use nest_rs_core::{Budget, Collecting, ContainerBuilder, Module, Registering, Unnamed};
+
+use crate::config::DatabaseConfig;
+use crate::pool::DatabasePool;
+
+/// The database: its one pool, opened and proved as the app boots, and closed
+/// once every shutdown hook ran.
+///
+/// Imported bare it reads `<PREFIX>_DATABASE__*`. It binds nothing to the unit of
+/// work, so what runs through [`run_unit`](crate::run_unit) does not reach it. It
+/// is the framework's until the ORM that runs on it is handed to apps, so no path
+/// an app writes reaches it:
+///
+/// ```compile_fail,E0432
+/// use nest_rs_database::DatabaseModule;
+/// ```
+pub struct DatabaseModule;
+
+impl DatabaseModule {
+    /// Pin `config` as the base the process's `<PREFIX>_DATABASE__*` variables
+    /// overlay, per field, never a `.env` file's
+    /// ([`Config`](nest_rs_config::Config)); the bare import reads
+    /// `<PREFIX>_DATABASE__*` over [`DatabaseConfig`]'s defaults.
+    pub fn for_root(config: DatabaseConfig) -> DatabaseSetup {
+        ConfigModule::setup(config)
+    }
+}
+
+/// The configured import [`DatabaseModule::for_root`] returns.
+pub type DatabaseSetup = ConfigSetup<DatabaseModule, DatabaseConfig>;
+
+impl Module for DatabaseModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_feature::<Unnamed, DatabaseConfig>(builder)
+            .provide_meta(Budget::of::<DatabasePool>(
+                "the database pool",
+                DatabaseConfig::CONNECT_TIMEOUT.var_or_field(DatabaseConfig::NAMESPACE),
+                |pool| Some(pool.lease_wait()),
+            ))
+            .provide_meta(Budget::of::<DatabasePool>(
+                "the database's statements",
+                DatabaseConfig::STATEMENT_TIMEOUT.var_or_field(DatabaseConfig::NAMESPACE),
+                |pool| Some(pool.statement_wait()),
+            ))
+            .provide_factory_after::<DatabasePool, (DatabaseConfig,), _, _>(
+                |container| async move {
+                    let pool =
+                        DatabasePool::new(&*ConfigModule::resolved::<DatabaseConfig>(&container)?)?;
+                    pool.prove().await?;
+                    Ok(pool)
+                },
+            )
+            .provide_close::<DatabasePool, _, _>(|pool| async move {
+                pool.close().await;
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}

@@ -702,6 +702,16 @@ in a `use`, and prints its file, its line and the `crate::` path to write.
 wrote, and for one whose `lib.rs` or entity does not parse, since the lint now reads them
 (upgrading, step 32).
 
+#### A connection pool says how many callers wait
+
+`PoolConnections::with_pending` and `pending` hold the callers waiting for a connection, exported
+as `db.client.connection.pending_requests`. SeaORM's pool counts none, and reports none.
+
+#### A setting read from a file is read again
+
+`Setting::read_again` answers what the file a `<KEY>_FILE` variable names holds now, so a
+credential a deployment renews in a mounted file is taken without a restart.
+
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
 A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
@@ -1403,6 +1413,10 @@ A developer runs it on their own machine, like every other provider
   ([Migrate and seed the database](https://nestrs.dev/main/database/migrations/))
   **Breaking** for a script running one of the three in a deployment, once the app's own
   binary, which no upgrade rewrites, is replaced by that call (upgrading, step 33).
+- **A database's notice is written under no plain level.** sqlx files a server's
+  `NOTICE` or `WARNING` whole, and one a function or a trigger raises quotes the row it
+  was given: an app at `info` wrote it. A filter naming `sqlx::postgres::notice` opens it
+  ([Opening a library's lines](https://nestrs.dev/main/logging/#opening-a-librarys-lines)).
 
 ### Fixed
 

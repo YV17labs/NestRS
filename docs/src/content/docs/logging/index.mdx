@@ -345,6 +345,7 @@ closes: under `warn`, `tungstenite` writes its warnings alone, and under
 | `h2` | `error` | a PING's opaque data (`warn`); a GOAWAY's debug data (`debug`) |
 | `rustls` | `error` | a client's SNI (`warn`); its whole ClientHello (`trace`) |
 | `sqlx_postgres` | `error` | a malformed `.pgpass` line, password included, and an unknown connection parameter's value (`warn`) |
+| `sqlx::postgres::notice` | nothing (`off`) | a notice or a warning the server sends, whose text holds what a `RAISE` was given (`info`, `warn`) |
 | `sea_orm` | `debug` | its `connect` span's whole connection options, the URL's password included (`trace`): a span's fields reach your exporter whatever the console prints |
 | `tungstenite` | `info` | a close frame's reason (`debug`); every message (`trace`) |
 | `lettre` | nothing (`off`) | an address the server refused, with its answer (`warn`); the commands and answers of a connection your app opens with it, `AUTH`'s credentials and whole mails included (`debug`). It writes none of it until a crate of your app turns on its `tracing` feature |

@@ -2906,10 +2906,25 @@ dependencies = [
 name = "nest-rs-database"
 version = "7.0.0"
 dependencies = [
+ "anyhow",
+ "figment",
  "futures-util",
+ "nest-rs-authn",
+ "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-database",
+ "nest-rs-http",
+ "nest-rs-seaorm",
  "nest-rs-testing",
+ "sea-orm",
+ "sea-orm-migration",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
  "uuid",
 ]
 

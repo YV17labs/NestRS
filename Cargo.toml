@@ -136,8 +136,9 @@ url = "2.5"
 sea-orm = { version = "=2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio", "macros", "with-uuid"] }
 # No `cli`: `nest_rs::seaorm::migrate` is the migration command line.
 sea-orm-migration = { version = "=2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio"] }
-# Named for its feature alone: sea-orm's `runtime-tokio-rustls` selects sqlx's
-# ring backend, which deny.toml bans.
+# The driver `nest-rs-database` opens one connection with, and the one sea-orm
+# runs on. Named with aws-lc-rs because sea-orm's `runtime-tokio-rustls` selects
+# sqlx's ring backend, which deny.toml bans.
 sqlx = { version = "0.9", default-features = false, features = ["tls-rustls-aws-lc-rs"] }
 
 # Public through `nest_rs::reqwest::ReqwestMiddleware`, which an app adds to its

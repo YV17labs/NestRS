@@ -1,0 +1,286 @@
+//! [`PostgresEngine`] — Postgres, one connection at a time through sqlx's.
+
+use std::time::Duration;
+
+use futures_util::FutureExt as _;
+use futures_util::future::BoxFuture;
+use nest_rs_config::{ClientTls, ConfigError};
+use nest_rs_core::{AppIdentity, error_message};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgDatabaseError, PgSeverity, PgSslMode};
+use sqlx::{ConnectOptions as _, Connection as _, Error as SqlxError, Executor as _, Row as _};
+
+use crate::config::{DatabaseConfig, Pooler};
+use crate::engine::{Engine, Session};
+use crate::engine_error::{EngineError, ErrorClass};
+use crate::statement::Statement;
+use crate::url::Address;
+
+/// The variables of libpq's that sqlx reads and leaves no way to unset.
+const UNSETTABLE: [&str; 4] = ["PGHOSTADDR", "PGOPTIONS", "PGSSLCERT", "PGSSLKEY"];
+
+/// How often the server looks, while a statement runs, whether its client is still
+/// there: a caller giving up frees its place at once, and its backend this soon.
+const GONE: Duration = Duration::from_secs(1);
+
+/// What stands around a value a server quotes, whichever language it speaks.
+const QUOTES: [char; 4] = ['"', '«', '„', '“'];
+
+pub(crate) struct PostgresEngine;
+
+impl Engine for PostgresEngine {
+    fn system(&self) -> &'static str {
+        "postgresql"
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "libpq's own names, which no prefix renames and no config may read"
+    )]
+    fn check(&self) -> Result<(), ConfigError> {
+        match UNSETTABLE
+            .iter()
+            .find(|name| std::env::var_os(name).is_some())
+        {
+            Some(name) => Err(ConfigError::parse(
+                *name,
+                "would change the connection, which the database's URL alone describes: unset it",
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn open<'a>(
+        &'a self,
+        address: &'a Address,
+        config: &'a DatabaseConfig,
+    ) -> BoxFuture<'a, Result<Box<dyn Session>, EngineError>> {
+        async {
+            let opened = options(address, config).connect().await;
+            let session = opened.map_err(|met| refused_at_opening(&met, config))?;
+            Ok(Box::new(PostgresSession(session)) as Box<dyn Session>)
+        }
+        .boxed()
+    }
+}
+
+/// What a connection opens with, all of it read off `address` and `config`.
+///
+/// sqlx starts from libpq's `PG*` variables, so each setting it reads there is set
+/// again here, the authority where there is a server to verify, or refused by
+/// [`check`](Engine::check).
+fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one call: the server is verified, or the URL says `sslmode=disable`"
+    )]
+    let mut options = PgConnectOptions::new_without_pgpass()
+        .host(&address.host)
+        .port(address.port)
+        .username(&address.user)
+        .password(address.password.expose_secret())
+        .database(&address.database)
+        .application_name(AppIdentity::current().map_or("nestrs", |app| &app.name))
+        .ssl_mode(match address.tls {
+            Some(_) => PgSslMode::VerifyFull,
+            None => PgSslMode::Disable,
+        })
+        .disable_statement_logging();
+    if let Some(tls) = &address.tls {
+        options = match &tls.authority {
+            Some(file) => options.ssl_root_cert(file),
+            None => options.ssl_root_cert_from_pem(nest_rs_config::system_authorities().to_vec()),
+        };
+        if let Some((certificate, key)) = &tls.client {
+            options = options.ssl_client_cert(certificate).ssl_client_key(key);
+        }
+    }
+    match config.pooler {
+        None => options.options([
+            ("statement_timeout", config.statement_timeout.as_millis()),
+            ("client_connection_check_interval", GONE.as_millis()),
+        ]),
+        // It takes no setting, and gives each transaction another of the server's
+        // connections, where nothing prepared before is.
+        Some(Pooler::Transaction) => options.extra_float_digits(None).statement_cache_capacity(0),
+    }
+}
+
+struct PostgresSession(PgConnection);
+
+impl Session for PostgresSession {
+    fn bound(&mut self) -> BoxFuture<'_, Result<Option<Duration>, EngineError>> {
+        async {
+            // In milliseconds, where `SHOW` picks a unit; `0` is off.
+            let row = self
+                .0
+                .fetch_one(sqlx::raw_sql(
+                    "SELECT setting::int8 FROM pg_settings WHERE name = 'statement_timeout'",
+                ))
+                .await
+                .map_err(|met| refused(&met))?;
+            let millis: i64 = row.try_get(0).map_err(|met| refused(&met))?;
+            let millis = u64::try_from(millis).unwrap_or_default();
+            Ok((millis > 0).then(|| Duration::from_millis(millis)))
+        }
+        .boxed()
+    }
+
+    fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>> {
+        let asked = self.0.ping();
+        asked.map(|met| met.map_err(|met| refused(&met))).boxed()
+    }
+
+    fn run(&mut self, statement: Statement) -> BoxFuture<'_, Result<u64, EngineError>> {
+        let ran = self.0.execute(sqlx::raw_sql(statement.text));
+        ran.map(|answer| match answer {
+            Ok(done) => Ok(done.rows_affected()),
+            Err(met) => Err(refused(&met)),
+        })
+        .boxed()
+    }
+
+    fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
+        let said = self.0.close();
+        said.map(|met| met.map_err(|met| refused(&met))).boxed()
+    }
+}
+
+/// What a connection met as it opened.
+fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
+    let server = match met {
+        SqlxError::Tls(why) => return EngineError::met(ErrorClass::Tls, error_message(&**why)),
+        SqlxError::Io(why) if ClientTls::negotiation_failed(why) => {
+            return EngineError::met(ErrorClass::Tls, error_message(why));
+        }
+        // Its text may quote a line of the key.
+        SqlxError::Configuration(_) => {
+            return EngineError::met(
+                ErrorClass::Tls,
+                "a certificate or a key the URL names does not read as one",
+            );
+        }
+        met => match server(met) {
+            Some(server) => server,
+            None => return unanswered(met, ErrorClass::Unreachable),
+        },
+    };
+    let (code, words) = (server.code(), server.message());
+    let class = match code {
+        "28P01" | "28000" => ErrorClass::Credentials,
+        "3D000" => ErrorClass::UnknownDatabase,
+        "53300" => ErrorClass::TooManyConnections,
+        // PgBouncer's, whose code says no more than a protocol violation.
+        "08P01" if config.pooler.is_none() && words.contains("unsupported startup parameter") => {
+            ErrorClass::Pooler
+        }
+        // Starting, stopping, out of something, or a pooler that cannot reach it.
+        code if ["57P", "53", "08"]
+            .iter()
+            .any(|kind| code.starts_with(kind)) =>
+        {
+            ErrorClass::Unreachable
+        }
+        _ => ErrorClass::Refused,
+    };
+    // The server writes a value it was sent between quotes.
+    let words = (!words.contains(QUOTES)).then(|| format!(": {words}"));
+    EngineError::refused(class, code, &words.unwrap_or_default())
+}
+
+/// What an open connection met. The server's message, its detail and its hint quote
+/// rows, so its code and the names it gives are all that is kept.
+fn refused(met: &SqlxError) -> EngineError {
+    let Some(server) = server(met) else {
+        return unanswered(met, ErrorClass::ConnectionLost);
+    };
+    let class = match (server.severity(), server.code()) {
+        (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
+        (_, "25P02") => ErrorClass::TransactionAborted,
+        _ => ErrorClass::Refused,
+    };
+    let names: Vec<String> = [
+        ("constraint", server.constraint()),
+        ("table", server.table()),
+        ("column", server.column()),
+    ]
+    .into_iter()
+    .filter_map(|(what, name)| Some(format!("{what} {:?}", name?)))
+    .collect();
+    let names = (!names.is_empty()).then(|| format!(" on {}", names.join(", ")));
+    EngineError::refused(class, server.code(), &names.unwrap_or_default())
+}
+
+fn server(met: &SqlxError) -> Option<&PgDatabaseError> {
+    met.as_database_error()?.try_downcast_ref()
+}
+
+/// What was met short of the server's answer.
+fn unanswered(met: &SqlxError, class: ErrorClass) -> EngineError {
+    match met {
+        SqlxError::Io(why) => EngineError::met(class, error_message(why)),
+        // Its text may quote what was read.
+        _ => EngineError::met(class, "the database's answer does not follow its protocol"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pool::DatabasePool;
+
+    fn config(pooler: Option<Pooler>) -> DatabaseConfig {
+        DatabaseConfig {
+            url: "postgres://app@db/app".into(),
+            pooler,
+            ..DatabaseConfig::default()
+        }
+    }
+
+    /// All a connection opens with: sqlx gives no other way to read some of it.
+    fn printed(config: &DatabaseConfig) -> String {
+        let address = config.url.address().expect("a URL");
+        format!("{:?}", options(&address, config))
+    }
+
+    #[test]
+    fn behind_a_pooler_no_prepared_statement_is_kept() {
+        let printed = printed(&config(Some(Pooler::Transaction)));
+        assert!(printed.contains("statement_cache_capacity: 0,"));
+    }
+
+    /// Read off the options whole: a setting sqlx takes from a variable of libpq's that
+    /// is not set again would differ. One that cannot be set again opens no pool.
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail fixes the closure's error type"
+    )]
+    fn none_of_libpqs_variables_counts() {
+        figment::Jail::expect_with(|jail| {
+            jail.clear_env();
+            let config = config(None);
+            let unset = printed(&config);
+            for (name, value) in [
+                ("PGHOST", "elsewhere"),
+                ("PGPORT", "6432"),
+                ("PGUSER", "other"),
+                ("PGPASSWORD", "s3cr3t"),
+                ("PGDATABASE", "other"),
+                ("PGAPPNAME", "other"),
+                ("PGSSLMODE", "disable"),
+                ("PGSSLROOTCERT", "/other.pem"),
+            ] {
+                jail.set_env(name, value);
+            }
+            assert!(printed(&config) == unset, "one of them counts");
+            for name in ["PGHOSTADDR", "PGOPTIONS", "PGSSLCERT", "PGSSLKEY"] {
+                jail.clear_env();
+                jail.set_env(name, "marked");
+                let refused = DatabasePool::new(&config).expect_err(name).to_string();
+                assert!(refused.contains(name), "{refused}");
+                assert!(!refused.contains("marked"), "{refused}");
+            }
+            Ok(())
+        });
+    }
+}

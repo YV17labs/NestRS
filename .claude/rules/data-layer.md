@@ -521,3 +521,14 @@ loader belongs to its owner's service**, never the consumer's.
 async-graphql allows one `#[ComplexObject]` per wire type, so a custom
 `#[field_resolver]` and an auto-resolved relation cannot share an entity: pick
 one source per type.
+
+## The framework's own pool
+
+`nest-rs-database`'s `postgres` feature opens the connections of the ORM to come, reached
+through `__private` alone until it is handed to apps
+(`.claude/decisions/the-orm-opens-its-own-pool.md`: what the pool guarantees, and what it
+refused). Three things a change to it keeps: a setting of a connection comes from the URL
+and from nowhere else; a session is spoken to through `Connection`, which closes it on
+any exchange that did not end; and an error, a line or a metric says a server's code and
+the names of the schema, its words only where a connection was opening and they quote
+nothing.

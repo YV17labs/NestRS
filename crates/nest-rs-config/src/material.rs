@@ -6,6 +6,8 @@ use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::error::ConfigError;
+
 /// The most a `<KEY>_FILE` is read for — a bound on a path naming `/dev/zero` or
 /// a log file by mistake.
 pub(crate) const MAX_MATERIAL_BYTES: u64 = 1024 * 1024;
@@ -89,6 +91,14 @@ pub fn read_material(path: &Path) -> io::Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+/// The bytes of `path`, the file `var` names.
+pub(crate) fn read_named(var: &str, path: &Path) -> Result<Vec<u8>, ConfigError> {
+    read_material(path).map_err(|source| ConfigError::File {
+        var: var.to_owned(),
+        source,
+    })
 }
 
 #[cfg(all(test, unix))]

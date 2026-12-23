@@ -207,7 +207,7 @@ nest-rs-authn = { path = "../nest-rs-authn" }
 # `units.rs` runs bodies in a unit of a binding written as a driver writes
 # one, granted an ability.
 nest-rs-authz = { path = "../nest-rs-authz" }
-nest-rs-database = { path = "../nest-rs-database" }
+nest-rs-database = { path = "../nest-rs-database", features = ["postgres"] }
 nest-rs-health = { path = "../nest-rs-health" }
 nest-rs-mail = { path = "../nest-rs-mail" }
 nest-rs-oauth-client = { path = "../nest-rs-oauth-client" }

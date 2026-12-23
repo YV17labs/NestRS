@@ -6,7 +6,8 @@ backend swap. Otherwise the adapter's config takes the namespace its path gives
 it (`SeaOrmConfig` → `<PREFIX>_SEAORM__*`, `RedisWorkerConfig` →
 `<PREFIX>_REDIS__WORKER__*`). `<PREFIX>_QUEUE__URL` (a connection filed under
 whichever binding asked first) and `<PREFIX>_DATABASE__URL` (naming neither the
-crate nor the type that parsed it) were retired by this rule.
+crate nor the type that parsed it) were retired by this rule; the second came back on
+2026-12-23 as `nest-rs-database`'s own, whose pool the port opens itself.
 
 Three earlier tests were rejected, so none is re-proposed:
 

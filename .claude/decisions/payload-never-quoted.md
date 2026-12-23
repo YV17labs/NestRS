@@ -28,8 +28,8 @@ reads on it.
 Every subscriber the framework ships therefore narrows the filter it is given
 by each such library's clamp: the library's events are written from the level
 below which it quotes nothing at most (`rmcp=off`, `h2=error`, `rustls=error`,
-`sqlx_postgres=error`, `tungstenite=info`, `opentelemetry-otlp=info`,
-`lettre=off`), and only those the filter writes. The clamps are a second filter
+`sqlx_postgres=error`, `sqlx::postgres::notice=off`, `tungstenite=info`,
+`opentelemetry-otlp=info`, `lettre=off`), and only those the filter writes. The clamps are a second filter
 every event must also pass, the clamps then the filter's own directives, so a
 directive naming the library, or one of its modules, replaces its clamp
 (`EnvFilter` keeps the later of two directives for one target): the opening is that visible line, and the

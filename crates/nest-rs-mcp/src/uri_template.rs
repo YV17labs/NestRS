@@ -8,8 +8,9 @@
 //! percent-encoded octets, and ends at the first occurrence of the literal
 //! after it.
 
-use std::borrow::Cow;
 use std::str::FromStr;
+
+use nest_rs_core::__private::percent_decoded;
 
 /// One piece of a [`UriTemplate`], in the order the template writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,28 +102,6 @@ fn is_expanded_value(value: &str) -> bool {
         }
     }
     !bytes.is_empty()
-}
-
-/// `value`, every percent-encoded octet decoded (RFC 3986 §2.1); `None` when the
-/// octets are no UTF-8 text. `value` is one [`is_expanded_value`] admitted.
-fn percent_decoded(value: &str) -> Option<Cow<'_, str>> {
-    if !value.contains('%') {
-        return Some(Cow::Borrowed(value));
-    }
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
-            decoded.push(u8::from_str_radix(hex, 16).ok()?);
-            at += 3;
-        } else {
-            decoded.push(bytes[at]);
-            at += 1;
-        }
-    }
-    String::from_utf8(decoded).ok().map(Cow::Owned)
 }
 
 #[cfg(test)]

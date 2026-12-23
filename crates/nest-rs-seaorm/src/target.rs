@@ -1,7 +1,7 @@
 //! The span targets this crate owns.
 
 /// The ORM: every query, transaction and row-level filter applied.
-pub const ORM: &str = "nest_rs::orm";
+pub const ORM: &str = nest_rs_database::__private::target::ORM;
 /// Relation dataloaders `#[expose(…, graphql)]` emits, and their batches.
 pub const LOADER: &str = "nest_rs::loader";
 

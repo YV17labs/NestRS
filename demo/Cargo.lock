@@ -2759,6 +2759,7 @@ dependencies = [
  "futures-util",
  "nest-rs-core",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

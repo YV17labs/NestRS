@@ -32,6 +32,9 @@
   > saturates. Would a `Pool::num_waiting()` and a hook (or a stats struct)
   > reporting acquire and connect durations be welcome?
 
+- **2026-12-23** — `PoolConnections` holds the callers waiting
+  (`with_pending`), which `nest-rs-database`'s own pool counts; SeaORM's still cannot.
+
 ## A connection dropped mid-statement is pinged with no bound before it is pooled
 
 - **Seen** — 0.9.1: dropping a `PoolConnection` hands it to
@@ -84,3 +87,50 @@
   > held for as long: a pool of one connection lends nothing more. Could the
   > release ping be bounded (by `acquire_timeout`, or an option of its own), or
   > a connection dropped mid-query be closed rather than pinged?
+
+## A connection's options start from libpq's variables, and four cannot be unset
+
+- **Seen** — 0.9.1: every constructor of `PgConnectOptions` reads the `PG*` variables
+  (`sqlx-postgres/src/options/mod.rs:67-115`, `new_without_pgpass` included). Each has a
+  setter that replaces it but `PGOPTIONS` (`options` appends), `PGHOSTADDR`
+  (`hostaddr` takes an address, never none) and `PGSSLCERT` with `PGSSLKEY` (a
+  certificate can be named, never dropped).
+- **Effect** — a process carrying one of them would open the pool with it, whatever the
+  URL says: settings before the pool's own, another address than the host's, where an
+  `sslmode=disable` sends the password in plaintext, or a client certificate the URL does
+  not name.
+- **Our side** — `crates/nest-rs-database/src/engines/postgres.rs`: `options` sets every
+  other one again from the URL, and `check` refuses the boot naming one of these.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — `options` starts from the empty constructor, and `check` goes with the
+  engine's method. An hour.
+- **Ticket** —
+
+  > **A `PgConnectOptions` that reads no environment variable**
+  >
+  > An app whose configuration names its whole connection wants none of `PGHOST`,
+  > `PGOPTIONS` or `PGSSLCERT` to change it. Most can be overridden with a setter, but
+  > `PGOPTIONS`, `PGHOSTADDR`, `PGSSLCERT` and `PGSSLKEY` cannot be cleared. Would a
+  > constructor reading no variable be welcome?
+
+## A statement refused with `26000` is sent again
+
+- **Seen** — 0.9.1: outside a transaction, `run` sends a statement once more when the
+  server refuses it with `26000`, or with `0A000` from `RevalidateCachedQuery`
+  (`sqlx-postgres/src/connection/executor.rs:329-355`, `:560-572`), a simple query that
+  prepared nothing included.
+- **Effect** — none for a statement the server undoes whole. One that commits part of its
+  work before it raises that code (`CALL`, a `DO` holding a `COMMIT`) does it twice.
+- **Our side** — `Statement::write` in `crates/nest-rs-database/src/statement.rs` says it
+  takes neither.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — that sentence goes.
+- **Ticket** —
+
+  > **A simple query refused with SQLSTATE 26000 is executed twice**
+  >
+  > `check_stale_plan` retries on `26000` whether or not the statement was a prepared
+  > one. For `raw_sql`, which prepares nothing, the retry can only repeat it: a procedure
+  > that commits and then raises `26000` commits twice.

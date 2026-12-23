@@ -3,12 +3,14 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use nest_rs_core::DecodeError;
 use serde::de::DeserializeOwned;
 
 use crate::error::ConfigError;
+use crate::material::read_named;
 
 /// One key's value and the variable that supplied it: `<KEY>` when it was
 /// inline, `<KEY>_FILE` when it was read from the file that variable names.
@@ -26,16 +28,13 @@ pub struct Setting<T = String> {
     /// [`ConfigService::material`](crate::ConfigService::material).
     pub value: T,
     var: String,
-    from_file: bool,
+    file: Option<PathBuf>,
 }
 
 impl<T> Setting<T> {
-    pub(crate) fn new(value: T, var: String, from_file: bool) -> Self {
-        Self {
-            value,
-            var,
-            from_file,
-        }
+    /// `value`, supplied by `var`, read from `file` where one held it.
+    pub(crate) fn new(value: T, var: String, file: Option<PathBuf>) -> Self {
+        Self { value, var, file }
     }
 
     /// The fully-qualified variable that supplied the value — `<KEY>` or
@@ -46,7 +45,7 @@ impl<T> Setting<T> {
 
     /// Whether the value was read from the file `<KEY>_FILE` names.
     pub fn from_file(&self) -> bool {
-        self.from_file
+        self.file.is_some()
     }
 
     /// The boot error refusing this value for `reason`, naming the variable that
@@ -57,6 +56,51 @@ impl<T> Setting<T> {
 }
 
 impl Setting {
+    /// The text of `path`, the file `var` names, its trailing line breaks
+    /// removed; `None` for a file holding nothing else.
+    pub(crate) fn from_text_file(var: String, path: PathBuf) -> Result<Option<Self>, ConfigError> {
+        let bytes = read_named(&var, &path)?;
+        #[expect(
+            clippy::map_err_ignore,
+            reason = "FromUtf8Error carries the file's bytes, and the file may hold a secret"
+        )]
+        let text = String::from_utf8(bytes)
+            .map_err(|_| ConfigError::parse(var.clone(), "names a file that is not UTF-8 text"))?;
+        let value = text.trim_end_matches(['\n', '\r']);
+        Ok((!value.is_empty()).then(|| Self::new(value.to_owned(), var, Some(path))))
+    }
+
+    /// The value its file holds now, for a credential a deployment renews in
+    /// the file it mounted: a password the server refuses is read again, and
+    /// the renewed one tried.
+    ///
+    /// `Ok(None)` for a value set inline, which a process never sees change, and
+    /// for a file emptied since. A file that no longer reads is refused naming
+    /// `<KEY>_FILE`, never quoting what it held. Reading blocks, so an async
+    /// caller reads off the runtime, in `tokio::task::spawn_blocking`.
+    ///
+    /// ```
+    /// use nest_rs_config::ConfigService;
+    ///
+    /// # let mounted = tempfile::tempdir()?;
+    /// let file = mounted.path().join("password");
+    /// std::fs::write(&file, "before\n")?;
+    /// let path = file.to_string_lossy();
+    /// let env = ConfigService::with_vars("fixture", [("PASSWORD_FILE", path.as_ref())]);
+    /// let password = env.setting("PASSWORD")?.expect("the file holds one");
+    ///
+    /// std::fs::write(&file, "renewed\n")?;
+    /// let renewed = password.read_again()?.expect("and still does");
+    /// assert_eq!(renewed.value, "renewed");
+    /// # Ok::<_, Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn read_again(&self) -> Result<Option<Self>, ConfigError> {
+        match &self.file {
+            Some(path) => Self::from_text_file(self.var.clone(), path.clone()),
+            None => Ok(None),
+        }
+    }
+
     /// The value parsed as `T`, refused under this setting's variable when it
     /// does not parse.
     ///
@@ -90,7 +134,7 @@ impl<T> fmt::Debug for Setting<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setting")
             .field("var", &self.var)
-            .field("from_file", &self.from_file)
+            .field("from_file", &self.from_file())
             .finish_non_exhaustive()
     }
 }

@@ -471,7 +471,7 @@ Ours are held to semver from their first release: each design is settled before 
   - `Repo` stays the one door to the database (`AGENTS.md`), and no way to read or write a row is public before the row
     filter is around it, each path held by a test under two tenants;
   - migrations take a lock, so two instances never apply the same one;
-  - Postgres alone first; `architecture.md`'s "no driver trait" is amended in the change that builds the engine seam.
+  - Postgres alone first.
 - **History**: the owner said yes on 2026-12-02, and named the crates the same day. They approved the design on
   2026-12-22, and on 2026-12-23 asked for migrations that go down and for the whole of it in one go. The build has
   run since that day, beside what remains of item 4.

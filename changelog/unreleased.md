@@ -1234,6 +1234,21 @@ A developer runs it on their own machine, like every other provider
   or DEL panicked inside the upload and the others reached the store;
   `memory:///` stored each.
 
+- **An update leaves its row inside the caller's grants, or is refused and undone.**
+  `Repo::update` and `Repo::update_many` read an `Update` rule's `.when` on the row as it
+  was, never on the row written, so an update could hand a row to another tenant. The
+  statement now answers whether the row as stored, its triggers' and generated columns
+  included, still meets the grants: `RepoError::Forbidden`, a `403`, where it does not. A
+  state an update may leave, a draft being published, goes in the rule's new `.from`
+  ([Leaving a state](https://nestrs.dev/main/authz/#leaving-a-state)). A second `.when` or
+  `.fields` on one rule narrows it, where it replaced the first, and a rule holding a
+  malformed relation at any depth fails `build()`, where a negated one matched every row.
+  **Breaking** for an update leaving the state its own `.when` names, and for one entering a
+  denial's: `cannot(Action::Update, …)` on archived posts let a post be archived, and now
+  answers `403` unless said in `.from` (upgrading, step 34). A refusal also leaves the
+  transaction it ran in unable to commit, unless `atomic` holds the update, and on the pool
+  an update under a `.when` runs in a transaction of its own.
+
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
   the rule reached rows neither names; it now narrows the filter whole. A `has_many` to

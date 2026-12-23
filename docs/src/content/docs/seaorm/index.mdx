@@ -643,7 +643,7 @@ Repo::<Posts>::find_by_id(id).await?;      // None if absent OR out of scope
 Repo::<Posts>::scoped(Action::Read);       // RepoSelect<E> pre-filtered, chain freely
 Repo::<Posts>::with_tombstones(Action::Read);  // the same, deleted rows kept
 Repo::<Posts>::update(active).await?;      // RepoError::NotFound if out of scope or deleted;
-                                           // RepoError::Forbidden naming a column `.fields` withholds
+                                           // RepoError::Forbidden naming a column the grants refuse
 Repo::<Posts>::update_many(patch, Column::OrgId.eq(org)).await?;  // rows touched, under the same scope
 Repo::<Posts>::delete(model).await?;       // 0 rows if out of scope; purges a deleted row too
 Repo::<Posts>::can(Action::Update, &model).await?;  // the instance check, in SQL
@@ -654,7 +654,8 @@ A write by id ANDs the caller's condition with the primary key, so a leaked id
 mutates nothing outside its scope; an update setting nothing reads its row back
 under it. A grant's `.fields` limits what the write sets, in the same statement
 ([what a write may
-set](/authz/#what-a-write-may-set)).
+set](/authz/#what-a-write-may-set)), and the row it leaves is held to the grant too
+([leaving a state](/authz/#leaving-a-state)).
 
 `update_many` sets one patch on every row a condition matches, in one `UPDATE`.
 No row is loaded, so no hook runs, and a `timestamps` entity's `updated_at` is

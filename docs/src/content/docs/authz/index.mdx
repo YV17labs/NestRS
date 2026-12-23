@@ -124,7 +124,7 @@ guards:
 | no ability reached the unit all the same — a guard answering for one attached none | refused opaquely, and one `error` on `nest_rs::authz` names the site and the remedy |
 | an anonymous caller on a site that is not `#[public]` | `401`, whatever the visitor's rules grant: a visitor grant never satisfies an `#[authorize]` |
 | no grant on the class | `403`, `forbidden` |
-| a denial no `when` narrows — `cannot(Create, E)` beside `can(Manage, E)` — and a site gated on `Manage`, which means every action | `403`, `forbidden`, the same whatever the token carries, since no scope lifts a denial |
+| a denial neither `when` nor `from` narrows — `cannot(Create, E)` beside `can(Manage, E)` — and a site gated on `Manage`, which means every action | `403`, `forbidden`, the same whatever the token carries, since no scope lifts a denial |
 | a grant the token's scopes withhold | `403` naming the scopes to ask for ([Gating on OAuth scopes](#gating-on-oauth-scopes)) |
 
 A grant or a denial a `when` narrows passes the gate: the rows decide it, in the
@@ -280,13 +280,13 @@ does: what its body reads through `Repo` is filtered by the caller's grants, and
 each wire row it answers is judged for that caller. A visitor's reads stay closed
 there, since a capability names no rows a visitor may read.
 
-The type system keeps the two kinds apart. `when` and `fields` narrow an entity's
+The type system keeps the two kinds apart. `when`, `from` and `fields` narrow an entity's
 rows and columns, so a capability refuses them, and so does `cannot`, because the
 class gate is a capability's one layer and a grant you do not write is already the
 denial:
 
 ```text
-error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when` and `fields` take a SeaORM entity
+error[E0277]: `Exporting` has no rows to deny or narrow: `cannot`, `when`, `from` and `fields` take a SeaORM entity
    = note: a capability has no rows: a grant covers it whole, and a grant not written is its denial
 ```
 
@@ -311,16 +311,37 @@ ab.can(Action::Read, user::Entity)
 |--------|--------------|
 | `.can(action, entity)` | Begin a grant, on an entity or a capability |
 | `.cannot(action, entity)` | Begin a denial — a matching denial overrides a matching grant |
-| `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate |
+| `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate, before an update and after it |
+| `.from(\|p\| ...)` | Constrain an `Update` rule to rows starting from the predicate ([Leaving a state](#leaving-a-state)) |
 | `.fields([col, ...])` | Restrict a grant to these columns: what a reply shows, and what a write sets |
 | `.requires_scope(scope)` | Withhold a grant from a token without the scope ([Gating on OAuth scopes](#gating-on-oauth-scopes)) |
 
 Skip `.when` and the rule is unconditional; skip `.fields` and every field is
-permitted. A denial takes `.when` alone: it hides rows, never columns, and holds
-whatever the token carries, so `cannot(..).fields(..)` and
+permitted. Said twice, each narrows further. A denial takes `.when` and `.from` alone:
+it hides rows, never columns, and holds whatever the token carries, so `cannot(..).fields(..)` and
 `cannot(..).requires_scope(..)` do not compile. The closure handed to `when`
 receives a `PredicateBuilder<E>` typed to the rule's entity, so a rule scoped to
 `user::Entity` cannot reference `org::Column::Id`.
+
+### Leaving a state
+
+An update may not take its row out of the caller's `.when`: moved to another org, the
+row answers `403`, `FORBIDDEN`, and nothing is written, even where a trigger or a
+generated column moved it. What the update is meant to change goes in `.from`, asked of
+the row before it alone:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+    .from(|p| p.eq(post::Column::Status, Status::Draft));
+```
+
+A draft is edited, then published; once published, it is out of the rule's reach. On a
+`cannot`, `.from` freezes the rows it matches and still lets a row become one.
+
+A refusal undoes the transaction it ran in, even where its caller ignores the error. To
+go on after one, wrap the update in
+[an atomic block](/database/#atomic-blocks), which is then undone alone.
 
 ### Matching on a role
 

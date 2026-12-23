@@ -5,7 +5,7 @@ veut pas d'angle mort", then "facile, sécurisé sans qu'il se prenne la tête, 
 meilleures performances"), its point 9, and proved first: under `.fields([Name])` on
 `Update`, an active model setting another column reached the driver.
 
-`.fields` on `Update` and `Create` restricted nothing written. `Repo::scoped_save` and
+`.fields` on `Update` and `Create` restricted nothing written. `Repo::update` and
 `Creatable` read no field set, while the mask used it to narrow the reply. Now
 `Repo::update`, `Updatable::update`, `Creatable::create` and `create_from_active` read
 the columns a write chooses before a hook, a pin or a default fills the row, through
@@ -94,7 +94,7 @@ set, and sea-orm then sends none and reads the row back by its key alone, the sc
 on the `WHERE` it did not send. Proved against Postgres: `Repo::update` handed over a row
 outside its scope, a tombstone, and through `Updatable::update` a row outside a narrowed grant.
 The hole predates this decision on `Repo::update`; this decision added the path through a
-`PUT`. `Repo::scoped_save` now reads the row itself in that case, under the same scope, which
+`PUT`. `Repo::update` now reads the row itself in that case, under the same scope, which
 keeps "no extra round trip": sea-orm's read was there already, and a write that sends an
 `UPDATE` reads nothing.
 
@@ -146,3 +146,42 @@ The refusal of "a new error type on `Repo::update`" is reversed on the owner's w
 2026-11-11, which agreed the break: `?` into `ServiceError` compiles unchanged, and what
 breaks is a signature naming `DbErr` or a `match` on its variants, each mapped in the
 upgrading guide's step 11.
+
+## 2026-12-23 — an update keeps its row in its grant
+
+`Repo::update` and `Repo::update_many` judged the row as it was, never the row written: under
+`.when(org = mine)` an update handed its row to another org. The statement now answers whether
+the row it stored still meets the `Update` rules having a `.when`, in its `RETURNING`, or in a
+count by answer for a bulk patch. It is asked whatever columns are set, so what a trigger or a
+generated column writes is judged with nothing known of the table. `.from` says what is asked
+of the row before alone, the state an update leaves: the same `RETURNING` reads it of
+PostgreSQL 18's `old`, a relation's join key included, so a grant whose `.from` the row did not
+start in admits nothing it is written into. A denial's `.from` bars by the start alone, its
+`.when` before and after. Under `.when` alone, a row found under one grant may be written into
+the rows of another: both are the caller's. A refusal tells its caller the columns it set that a
+rule reads, never one the table alone moved, which the `warn` names.
+
+A `belongs_to` is asked of the row written by its own key, `EXISTS`, where the `WHERE` asks `IN`:
+`IN` in a `RETURNING` read every parent the rule admits for the one row, 15 ms over 200,000,
+and `EXISTS` in the `WHERE`, keeping `IN`'s answer for a `NULL` key, loses the semi-join, a
+count of 400,000 rows going from 50 to 187 ms.
+
+**A refusal undoes its unit**, by performance and elegance: a savepoint per update is two
+round trips on the hot path, paid by every update that is not refused, for a caller who
+swallows the refusal, and `atomic` already undoes one statement alone. An update dropped before
+it answers does the same, since nobody read its answer. On the pool, where a statement commits
+as it answers, the update takes a transaction of its own.
+
+**Refused:**
+
+- **Reading at boot which columns each table derives**, to judge only an update setting one a
+  rule reads: a catalog query at every boot, a proof that views, partitions, inheritance and
+  rewrite rules each break, a table changed since the boot, and two ways to undo.
+- **Judging the active model before the statement**: blind to what the table writes, and to a
+  relational rule.
+- **Asking nothing of `.from` after the write**: such a grant then admits any row its `.when`
+  does, and a row found under another grant leaves the tenant through it.
+- **Judging an update by its `.when` before alone, with a lint on the tenant column**: the
+  framework cannot name that column, and the opening stays silent.
+
+Held by the seaorm e2e's `repo.rs` and `relational_authz.rs`, and `nest-rs-authz`'s `ability.rs`.

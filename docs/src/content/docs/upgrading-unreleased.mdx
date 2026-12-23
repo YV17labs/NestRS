@@ -10,7 +10,7 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 33, part of step 3, one entry
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
 each of steps 14 and 17 and two each of steps 19, 26 and 29 change behaviour alone, so no
 compiler sends you there.
 
@@ -1638,6 +1638,41 @@ A deployment's script then names its environment to run `fresh`, `refresh` or `r
 
 **What to search for:** `Migrator::fresh`
 
+## 34. Say in `from` the state an update leaves
+
+### Moving a state out of `when`
+
+An update's row is held to `.when` after the write too, so an update leaving what its rule
+says there answers `403` and undoes its transaction. Name that state in `.from`:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+ ab.can(Action::Update, post::Entity)
+-    .when(|p| p.all([
+-        p.eq(post::Column::OrgId, actor.org_id),
+-        p.eq(post::Column::Status, Status::Draft),
+-    ]));
++    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
++    .from(|p| p.eq(post::Column::Status, Status::Draft));
+```
+
+A denial's `.when` bars the row written as well: `cannot(Action::Update, …)` on archived posts
+let a post be archived, and now answers `403`. Say it in `.from` to freeze the archived alone:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+ ab.cannot(Action::Update, post::Entity)
+-    .when(|p| p.eq(post::Column::Status, Status::Archived));
++    .from(|p| p.eq(post::Column::Status, Status::Archived));
+```
+
+A `Manage` rule takes no `.from`: write its `Update` apart, a
+`cannot(Action::Manage, …).when(…)` as one denial per action it bars.
+
+A second `.when` or `.fields` on one rule now narrows it, where the last one said replaced
+the others, and a rule holding a rejected relation inside `not`, `all`, `any` or `related`
+fails to build ([Leaving a state](/authz/#leaving-a-state)).
+
+**What to search for:** `Action::Update`, `Action::Manage`, `.cannot(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1676,6 +1711,7 @@ A deployment's script then names its environment to run `fresh`, `refresh` or `r
 | A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | `nestrs lint` says a path climbs 2 levels | [Step 32](#32-write-a-path-from-the-crates-root) |
 | `migrate fresh` asks for `--in production` | [Step 33](#33-make-your-migrate-binary-one-call) |
+| An update answers `403`, "the row as written is outside the caller's scope" in the log | [Step 34](#34-say-in-from-the-state-an-update-leaves) |
 
 ## Going further
 

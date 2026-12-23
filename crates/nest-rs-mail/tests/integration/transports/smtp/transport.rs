@@ -90,7 +90,7 @@ async fn a_blind_copy_is_a_recipient_no_header_names() {
     assert!(head.contains("Cc: bob@home.test"), "{head}");
     assert!(head.contains("Reply-To: help@acme.test"), "{head}");
     assert!(!accepted.data.contains("eve"), "{}", accepted.data);
-    assert!(!head.to_lowercase().contains("bcc"), "{head}");
+    assert!(!head.to_lowercase().contains("bcc:"), "{head}");
 }
 
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]

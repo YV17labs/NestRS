@@ -39,10 +39,8 @@ We chose Rust for what it gives, and these values order every trade-off:
 3. **Performance** — raw speed, close to the machine, measured against NestJS on
    Node (`bench/`): work moves to compile time (macros) rather than per request,
    and the hot path pays for nothing it does not use.
-4. **Elegance** — what a human understands at a glance. What a developer reads,
-   ours or what we write for them, is simple to look at; what hurts to read is a
-   defect to fix, never a pattern to copy, whatever the reason it compiles that
-   way. Standard names (`naming.md`, `architecture.md`); one responsibility per
+4. **Elegance** — what a human understands at a glance (*Simple to look at*).
+   Standard names (`naming.md`, `architecture.md`); one responsibility per
    module, service and file, so each thing has exactly one place to be found; one
    way to do a thing. Standards over invention: an existing specification, even a
    recent one, beats a homemade scheme.
@@ -159,6 +157,25 @@ A name holds what it takes to find its file and to tell it from its siblings,
 and nothing more, and it is judged in its set. `.claude/rules/naming.md` holds
 the principles for every name; `.claude/rules/architecture.md` applies them to
 modules, files and types, each role with its name and its file.
+
+## Simple to look at
+
+A developer who has never seen NestRS reads the code once and says what it does:
+the demo, a page's example, what `nestrs new` and `nestrs g` write, and the API
+an app calls.
+
+1. One thing has one name everywhere, never an alias to import it. SeaORM's
+   `Entity as Posts` breaks it until `ROADMAP.md` item 11.
+2. A path climbs one level at most (`architecture.md`, *Modules*).
+3. A developer writes only what they decide: a line every app writes the same is
+   the framework's.
+4. A fact is said once.
+5. A simple idea takes a simple line, never a chain of technical calls.
+6. One need is written one way, on every edge.
+
+What fails one is a defect of the framework, fixed there and never copied,
+whatever the reason it compiles that way. Only security may cost a line, and that
+line says what it protects. `nestrs lint` holds the second, review the rest.
 
 ## Hard "no" — security and data
 

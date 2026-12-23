@@ -55,9 +55,10 @@ nest-rs-queue = { workspace = true, optional = true }
 nest-rs-mail = { path = ".", features = ["queue"] }
 # A stored mail is read back from the JSON the queue keeps.
 serde_json.workspace = true
-# `printed`: what a failure holds back, read however it is printed; and the
-# authority issuing what the suites' mail server presents.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
+# `printed`: what a failure holds back, read however it is printed; the
+# authority issuing what the suites' mail server presents; and, for the e2e, a
+# database of its own and the unit a mail is pushed in.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "orm", "queue", "tls"] }
 # `test-util` pauses time, so a transport that never answers meets the send's
 # bound without the suite waiting it.
 tokio = { workspace = true, features = ["test-util"] }
@@ -67,6 +68,14 @@ figment = { workspace = true, features = ["test"] }
 # injecting `Mailer`.
 nest-rs-authn = { path = "../nest-rs-authn" }
 nest-rs-http = { path = "../nest-rs-http" }
+# The e2e's services: the outbox keeping what a unit pushed, and the queue its
+# job rides. Path-only, so publishing drags neither.
+nest-rs-seaorm = { path = "../nest-rs-seaorm", features = ["queue"] }
+nest-rs-redis = { path = "../nest-rs-redis", features = ["queue"] }
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+# The token a worker the test kills is served under.
+tokio-util.workspace = true
 
 [lints]
 workspace = true

@@ -147,7 +147,7 @@ const BUDGET: Duration = Duration::from_millis(500);
 /// The logical databases the suite selects, all declared here so that no two
 /// collide: one per test whose keys or connections must not meet another
 /// test's, and [`DB_SHARED`] for every other, on queue names of its own. The
-/// framework's are 9 to 16: development drains 0 and the demo's suites, on the
+/// framework's are 9 to 18: development drains 0 and the demo's suites, on the
 /// same Valkey, hold 1 to 8, so nothing here files a key where either reads,
 /// and a [`flush`] never reaches a job one of theirs filed.
 const DB_SHARED: u8 = 16;
@@ -164,6 +164,10 @@ const DB_SCHEDULE: u8 = 14;
 /// Also the `cache` instance of [`module`]'s test, whose one key expires with
 /// its window: the select test only proves a connection.
 const DB_SELECT_RETRIED: u8 = 15;
+/// nest-rs-mail's e2e's, on the same Valkey: a worker killed mid-send.
+const DB_MAIL_KILLED: u8 = 17;
+/// nest-rs-mail's e2e's too: a unit rolled back beside one committed.
+const DB_MAIL_ROLLED_BACK: u8 = 18;
 
 /// On the TLS Redis — another server, which only the framework's suite uses —
 /// so its blocked read is the one `CLIENT LIST` finds there.
@@ -203,6 +207,8 @@ const _: () = {
         DB_TLS_REFUSED_REOPEN,
         DB_SCHEDULE,
         DB_SELECT_RETRIED,
+        DB_MAIL_KILLED,
+        DB_MAIL_ROLLED_BACK,
     ]);
     hold_apart(&[DB_TLS_BLOCKED_READ]);
 };

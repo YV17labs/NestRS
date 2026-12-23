@@ -12,6 +12,7 @@ use syn::{Arm, Expr, Field, FieldValue, FnArg, GenericParam, Lit, Meta, Stmt, To
 
 use super::evidence::gates_on_test;
 use super::finding::Breach;
+use crate::naming::path_segment;
 
 /// Every path of `file`, the source of `module`, climbing two levels or more, in
 /// source order.
@@ -142,7 +143,7 @@ impl Reader {
         {
             let above: String = self.module[..depth]
                 .iter()
-                .map(|name| format!("::{name}"))
+                .map(|name| format!("::{}", path_segment(name)))
                 .collect();
             self.found.push(Breach::Climb {
                 line: first.span().start().line,
@@ -308,6 +309,13 @@ mod tests {
                 2,
                 "super::super::Model",
                 "crate::posts::entities::Model",
+            ),
+            (
+                "mod r#type {\n    mod a {\n        mod b {\n            \
+                 use super::super::Model;\n        }\n    }\n}",
+                4,
+                "super::super::Model",
+                "crate::posts::entities::post::r#type::Model",
             ),
             (
                 "#[cfg(test)]\nuse super::One;\nuse super::super::Model;",

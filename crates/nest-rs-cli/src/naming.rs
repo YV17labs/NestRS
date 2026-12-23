@@ -237,6 +237,17 @@ pub(crate) fn is_keyword(word: &str) -> bool {
     syn::parse_str::<syn::Ident>(word).is_err() || EDITION_KEYWORDS.contains(&word)
 }
 
+/// `name`, a module's as its file spells it, as a path spells it: `r#type` for `type`.
+pub(crate) fn path_segment(name: &str) -> String {
+    let raw = format!("r#{name}");
+    // `crate` and `super` take no `r#`, nor does a file's name that is no identifier.
+    if is_keyword(name) && syn::parse_str::<syn::Ident>(&raw).is_ok() {
+        raw
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Refuse a name the structural vocabulary has already spent — `ModuleModule`,
 /// or an `HttpModule` colliding with `nest_rs::http::HttpModule`.
 fn validate_not_reserved(snake: &str) -> Result<(), String> {
@@ -677,6 +688,20 @@ mod tests {
         }
         for name in ["types", "generator", "self_service", "async-jobs"] {
             assert!(validate_feature_name(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_path_spells_a_keyword_raw() {
+        for (name, segment) in [
+            ("type", "r#type"),
+            ("gen", "r#gen"),
+            ("types", "types"),
+            ("crate", "crate"),
+            ("super", "super"),
+            ("foo-bar", "foo-bar"),
+        ] {
+            assert_eq!(path_segment(name), segment);
         }
     }
 

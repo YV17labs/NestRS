@@ -9,7 +9,7 @@ use super::evidence::Source;
 use super::finding::{Breach, Fact, Holder, Home, Second};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
-use crate::naming::{Names, Transport, to_kebab, validate_feature_name};
+use crate::naming::{Names, Transport, path_segment, to_kebab, validate_feature_name};
 
 /// What a type is, which its name's last word says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1155,7 +1155,10 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
     let mut taken: Vec<String> = declared.iter().map(|name| (*name).to_owned()).collect();
     let imported = |home: &Home| {
         let path = source.imported.get(&home.name)?;
-        (home.path == place.below).then(|| Holder::Import(path.join("::")))
+        (home.path == place.below).then(|| {
+            let path: Vec<String> = path.iter().map(|name| path_segment(name)).collect();
+            Holder::Import(path.join("::"))
+        })
     };
 
     // A name is given once a file: every first remedy before any second.

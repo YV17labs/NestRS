@@ -208,6 +208,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 | 20 | Speed, tier by tier | `bench/`, and the crates it points at | — | item 11 | Accepted |
+| 21 | Less to write, simpler to look at | the crates that own each decorator | — | item 11 for a part | Accepted |
 
 Items 16 and 18 were asked for by the owner on 2026-12-03, and stay `Proposed` until the questions their sections list are
 answered.
@@ -216,8 +217,8 @@ answered.
 
 The items are numbered as they were written down, and built in this order:
 
-1. **Mail** (4), which keeps no row.
-2. **The ORM** (11), whose investigation is read-only and runs beside mail, then **speed, tier by tier** (20), then
+1. **Mail** (4), which keeps no row, and beside it **less to write** (21), but for the part the ORM settles.
+2. **The ORM** (11), designed and approved, then **speed, tier by tier** (20), then
    **MySQL and MariaDB** (12). The owner moved the ORM up on 2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
@@ -282,8 +283,9 @@ Ours are held to semver from their first release: each design is settled before 
 - **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
   port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit, and `Mailer::send`
   sends one at once; `.mail_capture()` reads both in a test.
-- **What remains**, in two changes: templates, their locale, the derived text part and the preview; then DKIM and the
-  unsubscribe headers.
+- **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
+  part and preview; attachments and inline images; DKIM and the unsubscribe headers; a queued mail sealed at rest, so a
+  reset link can be pushed; a second server when the first is down.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;
@@ -446,19 +448,29 @@ Ours are held to semver from their first release: each design is settled before 
   `nest-rs-storage` does (`architecture.md`). `nest-rs-orm` holds entities, queries, relations, `Repo` and migrations,
   and `nest-rs-orm-macros` its decorators. `nest-rs-database`, the port, gains the connection and the engines, so its
   variable is read off its stem, `<PREFIX>_DATABASE__URL`, in place of today's `<PREFIX>_SEAORM__URL`.
-- **First, the investigation**, its design a `.claude/decisions/` entry before any code: what each reference gives and
-  what is refused; one entity, one query and one migration in the target's API beside today's; the engine seam and how a
-  new engine is added; the names with their sets; SeaORM's cost per statement against raw sqlx in `bench/`, and the
-  compile time of an app with many entities; and how each of today's tests is carried over.
+- **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres; its `.claude/decisions/`
+  entry comes with the first change:
+  - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
+    reaches an edge, and `#[expose]` stays on each field;
+  - a column is `Post::title`, in the field's own case;
+  - `.with(Post::author)` loads a relation in one statement, under the related entity's own row filter, and
+    `#[expose(embed)]` puts it in the answer; a relation nobody loaded is a compile error, never a panic;
+  - a policy says its tenant once, and every rule inherits it: `ab.tenant(org).can(Read, Post)`;
+  - a migration is a `.sql` file compiled into the binary, forward only;
+  - an instant is a type of ours over jiff, spelled on the wire as today;
+  - a job, a tick and a hook read across tenants through `unscoped` alone, never by naming nothing;
+  - a unit keeps its one transaction, committed on success and rolled back whole on a failure.
 - **Constraints**:
   - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
     entity and a migration, and the demo, `nestrs g` and the docs' `Data` pages moved in the same change;
   - a rewrite that keeps the work: every guarantee of today keeps its test, carried over first, and the rewrite is done
     when they pass;
-  - `Repo` stays the one door to the database (`AGENTS.md`);
+  - `Repo` stays the one door to the database (`AGENTS.md`), and no way to read or write a row is public before the row
+    filter is around it, each path held by a test under two tenants;
   - migrations take a lock, so two instances never apply the same one;
   - Postgres alone first; `architecture.md`'s "no driver trait" is amended in the change that builds the engine seam.
-- **History**: the owner said yes on 2026-12-02, and named the crates the same day.
+- **History**: the owner said yes on 2026-12-02, and named the crates the same day. They approved the design on
+  2026-12-22; the build starts once item 4 is in.
 
 ### 12. A second engine: MySQL and MariaDB — `nest-rs-database`
 
@@ -568,6 +580,27 @@ Ours are held to semver from their first release: each design is settled before 
   - the benchmark runs on a developer's machine, never in CI, and only the owner publishes a figure.
 - **Open**: its size, known once the tiers are measured with the ORM in.
 - **History**: the owner asked for it on 2026-12-22, to start once item 11 is in.
+
+### 21. Less to write, simpler to look at
+
+- **References**: Laravel Rust, which writes `.with(…)` for a relation, and NestJS, whose decorators say what the framework
+  does. The benchmark holds the same small app written with each.
+- **What it serves**: the fourth value of `AGENTS.md`, elegance. A developer who has never seen NestRS reads the code
+  once and says what it does, and writes only what they decide.
+- **To build, before item 11**:
+  - a provider or a `#[config]` held by value, without `#[inject]`, refused in place of filled with its default;
+  - `#[capability]` in place of `#[subject]`, a word that names the caller in a token's `sub`;
+  - guards written the same way on every edge, and the modules every app copies kept by the framework;
+  - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
+  - an error nobody described answered opaquely through `?` alone, and a log line that names no target;
+  - an interceptor or an exception filter bound on an edge it does not serve refused at compile time;
+  - `nestrs lint` run over the framework's own crates.
+- **To build with item 11**: an entity under the name the app writes, a relation loaded by one call, an authorized row
+  and its answer each said once, a tenant said once in a policy, one spelling for an action.
+- **Constraints**: exposure stays explicit, rows stay filtered, an authorization stays declared in sight, and no compile
+  error that protects a developer today is lost. A decorator stays the way an app declares, and `#[inject]` stays
+  (`.claude/decisions/a-dependency-is-declared-by-inject.md`).
+- **History**: the owner asked for it on 2026-12-22, and agreed to `#[capability]` by name.
 
 ### Candidates
 

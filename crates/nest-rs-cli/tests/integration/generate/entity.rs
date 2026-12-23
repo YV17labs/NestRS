@@ -450,7 +450,7 @@ fn generate_entity_leaves_a_subject_an_edge_laid_out_by_hand_may_name() {
 
 /// A module holds either one `entity.rs` or an `entities/` folder, so a second
 /// entity moves the first into `entities/`, in the same run: its `super::`
-/// paths gain the level it gains, and every path naming it follows.
+/// paths are written from the crate's root, and every path naming it follows.
 #[test]
 fn generate_entity_moves_the_lone_entity_beside_the_second() {
     let dir = tempfile::tempdir().unwrap();
@@ -467,6 +467,10 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     );
     assert_ne!(linked, generated);
     fs::write(feature.join("entity.rs"), linked).unwrap();
+    let declared = read("mod.rs");
+    let commented = declared.replacen("mod entity;", "mod entity; // the row", 1);
+    assert_ne!(commented, declared);
+    fs::write(feature.join("mod.rs"), commented).unwrap();
 
     let printed = run_ok(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
@@ -482,8 +486,8 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     assert!(!feature.join("entity.rs").exists());
     let moved = read("entities/post.rs");
     assert!(
-        moved.contains("service = super::super::service::PostsService"),
-        "the moved entity reaches its service one level up: {moved}"
+        moved.contains("service = crate::posts::service::PostsService"),
+        "the moved entity reaches its service from the crate's root: {moved}"
     );
     let entities = read("entities/mod.rs");
     for line in ["pub mod post;", "pub mod comment;"] {
@@ -492,7 +496,7 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     assert!(read("entities/comment.rs").contains("name = \"Comment\""));
     let index = read("mod.rs");
     for line in [
-        "mod entities;",
+        "mod entities; // the row",
         "pub use entities::post::*;",
         "pub use entities::comment;",
     ] {
@@ -512,8 +516,51 @@ fn generate_entity_moves_the_lone_entity_beside_the_second() {
     );
 }
 
-/// A reference the move cannot rewrite with certainty — the module imported
-/// by name — refuses the run, naming its file and line, and writes nothing.
+/// A table may be named for a Rust keyword: its file takes the bare word, and every path
+/// to its module the `r#` Rust reads it by, the one moved and each added beside it.
+#[test]
+fn generate_entity_spells_a_module_named_for_a_keyword_raw() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "resource", "matches"]);
+
+    let printed = run_ok(dir.path(), &["g", "entity", "matches/moves"]);
+    run_ok(dir.path(), &["g", "entity", "matches/types"]);
+
+    let feature = dir.path().join("crates/features/src/matches");
+    let read = |file: &str| fs::read_to_string(feature.join(file)).unwrap();
+    for file in ["match.rs", "move.rs", "type.rs"] {
+        assert!(feature.join("entities").join(file).is_file(), "{file}");
+    }
+    for (file, lines) in [
+        (
+            "entities/mod.rs",
+            &["pub mod r#match;", "pub mod r#move;", "pub mod r#type;"][..],
+        ),
+        (
+            "mod.rs",
+            &[
+                "pub use entities::r#match::*;",
+                "pub use entities::r#move;",
+                "pub use entities::r#type;",
+            ],
+        ),
+        ("service.rs", &["use super::entities::r#match::{"]),
+    ] {
+        let source = read(file);
+        for line in lines {
+            assert!(source.contains(line), "{file} {line}: {source}");
+        }
+    }
+    assert!(
+        printed.contains("crate::matches::r#move::Entity"),
+        "{printed}"
+    );
+}
+
+/// What the move cannot rewrite with certainty, in the feature's files or in the one it
+/// moves, refuses the run, naming its file and line and what to write there, and writes
+/// nothing.
 #[test]
 fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     let dir = tempfile::tempdir().unwrap();
@@ -521,23 +568,130 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
     run_ok(dir.path(), &["g", "entity", "posts/articles", "-p", path]);
-    let service = dir.path().join("crates/features/src/posts/service.rs");
-    let imported = format!(
-        "use super::entity;\n{}",
-        fs::read_to_string(&service).unwrap()
-    );
-    fs::write(&service, imported).unwrap();
-    let before = files_under(dir.path());
+    let feature = dir.path().join("crates/features/src/posts");
+    let pointed = "Point it at `entities::article` yourself (in the moved file, a `super::` \
+                   path is written `crate::posts::`), then re-run";
+    let inline = "an inline module, whose `super::` paths count from it";
+    for (file, opening, line, reason, advice) in [
+        (
+            "service.rs",
+            "use super::entity;\n",
+            1,
+            "an import of the `entity` module itself",
+            pointed,
+        ),
+        (
+            "entity.rs",
+            "use super::{\n    super::orgs::Entity as Orgs,\n    service::PostsService,\n};\n",
+            2,
+            "a path climbing more than one level through a `{…}` group",
+            "Give it a `use` of its own, then re-run",
+        ),
+        (
+            "entity.rs",
+            "mod tests {\n    use super::*;\n}\n",
+            1,
+            inline,
+            pointed,
+        ),
+        (
+            "entity.rs",
+            "const MAX: usize = 80;\npub(crate) mod title {\n    use super::MAX;\n}\n",
+            2,
+            inline,
+            pointed,
+        ),
+        (
+            "entity.rs",
+            "#[cfg(test)]\nmod tests;\n",
+            2,
+            "a `mod` or an `include` naming a file from where `entity.rs` stands",
+            "Take it out of `entity.rs`, then re-run",
+        ),
+    ] {
+        let edited = feature.join(file);
+        let standing = fs::read_to_string(&edited).unwrap();
+        fs::write(&edited, format!("{opening}{standing}")).unwrap();
+        let before = files_under(dir.path());
 
-    let refused = run_err(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
+        for said in [
+            &format!("crates/features/src/posts/{file}:{line}"),
+            reason,
+            advice,
+            "entities/article.rs",
+        ] {
+            assert!(refused.contains(said), "{opening}: {said}: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        fs::write(&edited, standing).unwrap();
+    }
+}
+
+/// A module of `entities/` is named for its entity's table, which `super`, `mod` and what
+/// is no identifier name none: the entity added and the one moved are both refused before
+/// anything is written, and one alone in `entity.rs` is not.
+#[test]
+fn generate_entity_refuses_a_table_no_module_in_entities_can_take() {
+    let workspace = |in_folder: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        if in_folder {
+            write_feature_with_entities_folder(dir.path(), "posts");
+        } else {
+            run_ok(dir.path(), &["g", "feature", "posts"]);
+        }
+        dir
+    };
+
+    for in_folder in [false, true] {
+        let dir = workspace(in_folder);
+        if !in_folder {
+            run_ok(dir.path(), &["g", "entity", "posts"]);
+        }
+        let before = files_under(dir.path());
+        for (target, table) in [("posts/supers", "super"), ("posts/mods", "mod")] {
+            let refused = run_err(dir.path(), &["g", "entity", target]);
+            assert!(
+                refused.contains(&format!("no module there can be `{table}`")),
+                "{target}: {refused}"
+            );
+            assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        }
+    }
+
+    for table in ["super", "mod", "blog-post"] {
+        let dir = workspace(false);
+        run_ok(dir.path(), &["g", "entity", "posts"]);
+        let entity = dir.path().join("crates/features/src/posts/entity.rs");
+        let standing = fs::read_to_string(&entity).unwrap();
+        let named = format!("table_name = \"{table}\"");
+        let renamed = standing.replace("table_name = \"post\"", &named);
+        assert_ne!(renamed, standing);
+        fs::write(&entity, &renamed).unwrap();
+        let line = renamed.lines().position(|l| l.contains(&named)).unwrap() + 1;
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments"]);
+
+        for said in [
+            &format!("crates/features/src/posts/entity.rs:{line}`"),
+            "a table no module in `entities/` can be named for",
+            "Move the entity to `entities/` yourself, under a name of your own, then re-run",
+        ] {
+            assert!(refused.contains(said), "{table}: {said}: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+
+    let dir = workspace(false);
+    run_ok(dir.path(), &["g", "entity", "posts/mods"]);
     assert!(
-        refused.contains("crates/features/src/posts/service.rs:1")
-            && refused.contains("an import of the `entity` module itself")
-            && refused.contains("entities/article.rs"),
-        "the refusal names the reference and where the entity was going: {refused}"
+        dir.path()
+            .join("crates/features/src/posts/entity.rs")
+            .is_file()
     );
-    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
 }
 
 /// `g graphql|mcp` over a port with no entity wrote its `#[subject]` under the

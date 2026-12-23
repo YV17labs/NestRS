@@ -2800,6 +2800,7 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-seaorm",
  "proc-macro2",
+ "quote",
  "rust-embed",
  "sea-orm-migration",
  "semver",

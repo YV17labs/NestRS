@@ -689,6 +689,19 @@ and says which type holds that name where another does.
 **Breaking** for a project running it, the published scaffold's `lint` recipe among them:
 four of the names the published generators wrote are refused (upgrading, step 31).
 
+A test's code answers for neither its names nor its paths: what `#[cfg(test)]` or
+`#[cfg(all(test, …))]` gates, and a file only such a `mod` leads to.
+
+#### `nestrs lint` refuses a path climbing more than one level
+
+`super::super::service::PostsService` does not say where it leads. `nestrs lint` refuses
+each path climbing two levels or more, in an attribute's string and a macro's argument as
+in a `use`, and prints its file, its line and the `crate::` path to write.
+([Checking the paths](https://nestrs.dev/main/cli/#checking-the-paths))
+**Breaking** for a project holding such a path, which the published `nestrs g entity`
+wrote, and for one whose `lib.rs` or entity does not parse, since the lint now reads them
+(upgrading, step 32).
+
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
 A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
@@ -1155,6 +1168,10 @@ A developer runs it on their own machine, like every other provider
   `entities/`, and no generator gives a module a second file or joins one no `mod` line
   declares: the run refuses, naming the file.
   ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- **`nestrs g entity` writes the entity it moves from the crate's root**,
+  `crate::posts::service::PostsService` and `pub(in crate::posts)`, where it lengthened
+  each `super::` by a level.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
 
 ### Security
 
@@ -1449,6 +1466,23 @@ A developer runs it on their own machine, like every other provider
   `crates/migrations/src/lib.rs` that cannot be read refuses the run, and nothing is
   written.
   ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- `nestrs g entity` moves a lone entity its feature imports in a `{…}` group.
+  `use super::{entity::Model, …}` and `use sea_orm::{entity::prelude::*, …}` were refused.
+  A group over several lines importing `entity` by name was left naming a module that is
+  gone: it now refuses the run, as does a `super::` path inside a group of the entity,
+  which the run lengthened twice.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- `nestrs g entity` moves a lone entity whose `mod entity;` has a comment beside it, where
+  the run left two modules declared. It refuses, by file and line and before it writes, a
+  second `entity` module, a `mod` or an `include` whose file is found from `entity.rs`, and
+  a table no module in `entities/` can be named for: `super`, `blog-post`, or `mod`, whose
+  file replaced the folder's index.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- A module named for a Rust keyword is spelled `r#match` and stands in `match.rs`. An
+  entity over the table `match` was declared `pub mod match;`, which does not compile, and
+  a generator looked for a port's `mod r#match;` in `r#match.rs`.
+- A generator refuses to join a `mod` or an import a test build alone reads, under
+  `#[cfg(test)]` or `#[cfg(all(test, …))]`, where it took it for one every build reads.
 - The architecture rules a scaffold writes say that the process's variables, never a
   `.env` file, overlay a `for_root` pin, and that `#[module]` refuses a turbofish.
 - The RFC 9728 pointer joins each `Bearer` challenge an app writes on a `401`, wherever a

@@ -5,12 +5,13 @@
 use std::collections::BTreeMap;
 
 use syn::ext::IdentExt;
-use syn::{Attribute, Item, UseTree, Visibility};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Item, Meta, Token, UseTree, Visibility};
 
 use super::role::{Declared, Evidence, Role};
 use crate::naming::Transport;
 
-/// One file, as the rules read it: an item under `#[cfg(test)]` is not in it.
+/// One file, as the rules read it: an item only a test build reads is not in it.
 #[derive(Debug, Default)]
 pub(super) struct Source {
     /// Every top-level type, trait and alias, in source order.
@@ -271,15 +272,34 @@ fn declared_by(item: &Item) -> Option<(String, bool)> {
     Some((ident.unraw().to_string(), vocabulary))
 }
 
-/// Whether `attr` is `#[cfg(test)]`, written so.
+/// Whether `attr` is a `#[cfg]` only a test build meets.
 pub(crate) fn is_cfg_test(attr: &Attribute) -> bool {
-    attr.path().is_ident("cfg")
-        && attr
-            .parse_args::<syn::Path>()
-            .is_ok_and(|predicate| predicate.is_ident("test"))
+    gates_on_test(&attr.meta)
 }
 
-/// Whether `#[cfg(test)]` keeps `item` out of what its crate builds.
+/// Whether `meta`, an attribute's, is a `cfg` only a test build meets: `cfg(test)`, or a
+/// `cfg(all(…))` holding it.
+pub(super) fn gates_on_test(meta: &Meta) -> bool {
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    list.path.is_ident("cfg")
+        && list
+            .parse_args()
+            .is_ok_and(|predicate| needs_test(&predicate))
+}
+
+fn needs_test(predicate: &Meta) -> bool {
+    match predicate {
+        Meta::Path(name) => name.is_ident("test"),
+        Meta::List(all) if all.path.is_ident("all") => all
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|each| each.iter().any(needs_test)),
+        _ => false,
+    }
+}
+
+/// Whether a `#[cfg]` only a test build meets stands over `item`.
 pub(crate) fn is_test_only(item: &Item) -> bool {
     attrs_of(item).iter().any(is_cfg_test)
 }

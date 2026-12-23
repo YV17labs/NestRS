@@ -104,7 +104,8 @@ framework half.
   registers in its own phase after the import, that order
   (`UnbuiltCause::RegisteredByARoot`) — app-wide infrastructure is a
   factory's output, and a gated provider is listed in `providers`. It
-  governs `#[inject]`, optional or not — an optional dependency no module the
+  governs `#[inject]`, the one way a field declares a dependency
+  (`.claude/decisions/a-dependency-is-declared-by-inject.md`), optional or not — an optional dependency no module the
   app reaches provides is absent, never a leak — the `#[use_*]` layer lists (a
   provider-hosted site's through the `HostLayers` entry its decorator
   submits, since the host's struct is `#[injectable]`'s, and an app-wide

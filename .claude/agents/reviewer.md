@@ -26,5 +26,10 @@ that compiles, then the wrong outcome — and one class:
 - **prose** — wording, a comment, a name's spelling, rustdoc phrasing: nothing
   a test could fail on.
 
+Ask one question of every line a developer will read or write because of this
+change: would someone discovering NestRS understand it at first reading
+(`AGENTS.md`, *Simple to look at*)? A no is a **defect**, with the simpler line
+beside it.
+
 Report what is inside the change's reach, and nothing you cannot give a
 scenario for. An empty list is an answer.

@@ -10,8 +10,8 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31, part of step 3, one entry each
-of steps 14, 17 and 29 and two each of steps 19 and 26 change behaviour alone, so no
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 and 32, part of step 3, one entry
+each of steps 14, 17 and 29 and two each of steps 19 and 26 change behaviour alone, so no
 compiler sends you there.
 
 ## 1. Move the manifest
@@ -995,7 +995,7 @@ now a compile error at the key, naming what to add or drop.
 Nothing was emitted on it. `nestrs g resource` wrote the key, so every entity it
 generated holds it; one that names `graphql` keeps it.
 
-**What to search for:** `service = super::service::`
+**What to search for:** `super::service::` in an `#[expose(…)]`
 
 ### Taking the key and the stamps off an input
 
@@ -1533,6 +1533,24 @@ in the same change.
 
 **What to search for:** `operationId` in the diff of your committed document
 
+## 32. Write a path from the crate's root
+
+`nestrs lint` now refuses [a path climbing two levels or more](/cli/#checking-the-paths).
+
+### Replacing `super::super::`
+
+Name the item from the crate's root, by the name its module exports:
+
+```diff lang="rust" title="crates/features/src/posts/entities/post.rs"
+-    service = super::super::service::PostsService,
++    service = crate::posts::PostsService,
+```
+
+The published `nestrs g entity` wrote such a path when a feature took its second entity.
+The lint prints each one's file, line and `crate::` path.
+
+**What to search for:** `super::super`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1567,6 +1585,7 @@ in the same change.
 | The build says an `#[instance]` takes a word the layout reserves | [Step 30](#30-rename-what-took-a-newly-reserved-word) |
 | `nestrs lint` refuses names it let through | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
+| `nestrs lint` says a path climbs 2 levels | [Step 32](#32-write-a-path-from-the-crates-root) |
 
 ## Going further
 

@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::climb::in_full;
 use super::evidence::Source;
 use super::finding::{Breach, Fact, Holder, Home, Second};
 use crate::context::NestrsWorkspace;
@@ -365,24 +366,36 @@ impl Place {
         role.plural().is_some() && self.plural.as_deref() == role.plural() && self.stem != "mod"
     }
 
-    /// Whether the file is one no rule reads: Rust's own, Cargo's `src/bin/`, and
-    /// what holds no role by its table.
+    /// Whether the file is one no rule reads: a test's, and Cargo's `src/bin/`.
     pub(super) fn is_unread(&self) -> bool {
-        const UNREAD: [&str; 8] = [
-            "lib",
-            "main",
-            "build",
-            "testing",
-            "tests",
-            "inventory",
-            "constants",
-            "entity",
-        ];
         let mut folders = self.below.rsplit('/').skip(1);
-        UNREAD.contains(&self.stem.as_str())
-            || self.plural.as_deref() == Some("entities")
+        matches!(self.stem.as_str(), "testing" | "tests")
             || self.below.starts_with("bin/")
             || folders.any(|folder| folder == "tests")
+    }
+
+    /// Whether the file's name answers for what it declares: Rust's own does not, nor
+    /// what holds no role by its table.
+    pub(super) fn names_a_type(&self) -> bool {
+        const NAMELESS: [&str; 6] = ["lib", "main", "build", "inventory", "constants", "entity"];
+        !NAMELESS.contains(&self.stem.as_str()) && self.plural.as_deref() != Some("entities")
+    }
+
+    /// The module its folder makes of the file, from its crate's root: empty for the
+    /// root's own file.
+    pub(super) fn module_path(&self) -> Vec<String> {
+        let mut module: Vec<String> = self.below.split('/').map(str::to_owned).collect();
+        module.pop();
+        let mut is_root = module.is_empty() && matches!(self.stem.as_str(), "lib" | "main");
+        // Cargo makes a crate of `src/bin/seed.rs`, and of `src/bin/seed/main.rs`.
+        if module.first().is_some_and(|folder| folder == "bin") {
+            is_root = module.len() == 1 || module.len() == 2 && self.stem == "main";
+            module.drain(..module.len().min(2));
+        }
+        if self.stem != "mod" && !is_root {
+            module.push(self.stem.clone());
+        }
+        module
     }
 
     /// The role its file, or its plural folder, is named for.
@@ -1124,9 +1137,9 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
     }
 }
 
-/// Judge every type of one file, in source order, then the file itself where
-/// none was refused.
-pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
+/// Judge every type of one file, the source of `module`, in source order, then the file
+/// itself where none was refused.
+pub(super) fn judge(place: &Place, source: &Source, module: &[String]) -> Vec<Breach> {
     let slot = place.slot();
     let in_host = place.plural.is_none() && matches!(slot, Some(Role::Host(_)));
     let ends_in = |name: &str, role: Role| {
@@ -1164,7 +1177,7 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
     let mut taken: Vec<String> = declared.iter().map(|name| (*name).to_owned()).collect();
     let imported = |home: &Home| {
         let path = source.imported.get(&home.name)?;
-        (home.path == place.below).then(|| Holder::Import(path.join("::")))
+        (home.path == place.below).then(|| Holder::Import(in_full(path, module)))
     };
 
     // A name is given once a file: every first remedy before any second.
@@ -1239,8 +1252,8 @@ fn vacancy(place: &Place, declared: &[&str], exports_fn: bool) -> Option<&'stati
 mod tests {
     use nest_rs_codegen::__private::pair::{ALL, PairKind};
 
-    use super::super::evidence::paired;
     use super::*;
+    use crate::lint::evidence::paired;
     use crate::naming::reserved_category;
 
     /// The lint finds a host by the word its decorator is written with: one a

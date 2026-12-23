@@ -279,9 +279,9 @@ mod tests {
     use nest_rs_testing::TestAuthority;
     use tokio::io::{AsyncReadExt as _, DuplexStream, duplex};
 
-    use super::super::dialer::connector;
     use super::*;
     use crate::MailError;
+    use crate::transports::smtp::dialer::connector;
 
     /// What the pipe to a server holds: less than a cut mail, and more than what is
     /// left of one once it was emptied.

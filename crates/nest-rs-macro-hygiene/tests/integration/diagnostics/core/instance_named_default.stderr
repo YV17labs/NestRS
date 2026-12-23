@@ -1,0 +1,5 @@
+error: #[instance]: `Default` reads `default`, the word a setting names the default instance by — name this one for what it holds, e.g. `Cache`
+ --> tests/integration/diagnostics/core/instance_named_default.rs:7:12
+  |
+7 | pub struct Default;
+  |            ^^^^^^^

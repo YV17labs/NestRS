@@ -1183,6 +1183,10 @@ A developer runs it on their own machine, like every other provider
   free again.
   ([What a folder may not be called](https://nestrs.dev/main/architecture/#what-a-folder-may-not-be-called))
   **Breaking** for an `#[instance]` holding one, or `OAuth` (upgrading, step 30).
+- **`#[instance]` refuses a marker reading `default`**, the word a setting names the default
+  instance by, as `<PREFIX>_MAIL__FALLBACK=default` does.
+  ([A mailer standing in for another](https://nestrs.dev/main/mail/several-mailers/#naming-a-fallback))
+  **Breaking** for an `#[instance]` named `Default` (upgrading, step 30).
 - **`nestrs g auth` writes `authn/guard.rs` and a module of its own for the development
   token route**, `dev_token/`, whose `DevTokenHttpModule` the app imports; the route is
   unchanged. `nestrs g queue` writes its payload in `commands/`, and a generated listener's

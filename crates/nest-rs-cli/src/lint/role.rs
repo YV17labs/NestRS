@@ -623,7 +623,8 @@ fn split_version(name: &str) -> (&str, &str) {
 }
 
 /// `name` without its role's word, read with its `s` added or dropped where something
-/// stands before it, and as `Filter` for an exception filter; `name` where it ends in none.
+/// stands before it, and as `Filter` for an exception filter, `Email` for a mail; `name`
+/// where it ends in none.
 fn core_of(name: &str, role: Role) -> &str {
     let word = role.word();
     let other = word
@@ -635,8 +636,12 @@ fn core_of(name: &str, role: Role) -> &str {
                 .filter(|core| !core.is_empty())
         })
         .or_else(|| {
-            name.strip_suffix("Filter")
-                .filter(|_| role == Role::ExceptionFilter)
+            let other = match role {
+                Role::ExceptionFilter => "Filter",
+                Role::Mail => "Email",
+                _ => return None,
+            };
+            name.strip_suffix(other)
         })
         .unwrap_or(name)
 }

@@ -1341,6 +1341,15 @@ mod tests {
                 None,
             ),
             (
+                &[
+                    ("mod.rs", "mod r#match;\npub use r#match::*;\n"),
+                    ("match.rs", "pub struct Fact;\n"),
+                ][..],
+                &[][..],
+                "Fact",
+                Some("match.rs"),
+            ),
+            (
                 &[("mod.rs", "pub use crate::orders::PostsQueue;\n")][..],
                 &[][..],
                 "PostsQueue",

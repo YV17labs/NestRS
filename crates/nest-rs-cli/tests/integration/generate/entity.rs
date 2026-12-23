@@ -1206,7 +1206,8 @@ fn an_entity_whose_table_takes_the_nestrs_prefix_is_refused() {
 }
 
 /// What an entity's name hides in its own file is rustc's to refuse: no generator keeps a list
-/// of those names, wherever the entity lands.
+/// of those names, wherever the entity lands. `Box`'s module there is a keyword, `r#box`,
+/// whether the entity joins the folder or moves into it.
 #[test]
 fn an_entity_called_for_a_type_its_own_file_holds_is_written() {
     let dir = tempfile::tempdir().unwrap();
@@ -1231,6 +1232,10 @@ fn an_entity_called_for_a_type_its_own_file_holds_is_written() {
             "Result",
         ),
         ("resource", "boxes", "boxes/entity.rs", "Box"),
+        ("entity", "columns/boxes", "columns/entities/box.rs", "Box"),
+        ("entity", "posts/boxes", "posts/entities/box.rs", "Box"),
+        // `Lid` moves the lone `Box` beside it.
+        ("entity", "boxes/lids", "boxes/entities/box.rs", "Box"),
     ] {
         run_ok(dir.path(), &["g", generator, target]);
         let written = dir.path().join("crates/features/src").join(file);

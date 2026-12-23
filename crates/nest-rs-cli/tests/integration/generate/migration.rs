@@ -1,8 +1,7 @@
 //! `nestrs g migration` — registration in both `lib.rs` and `migrator.rs`.
 
 use crate::harness::{
-    files_under, migration_named, run_err, run_ok, write_fake_migrations_crate,
-    write_fake_workspace,
+    migration_named, run_err, run_ok, write_fake_migrations_crate, write_fake_workspace,
 };
 use std::fs;
 
@@ -381,22 +380,6 @@ fn a_create_migration_refuses_an_entity_that_does_not_parse() {
         before,
         "no skeleton is written"
     );
-}
-
-/// The migration types its table by the entity's name, `Self` for `selfs`.
-#[test]
-fn a_migration_over_a_table_no_type_is_named_for_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    write_fake_workspace(dir.path());
-    let before = files_under(dir.path());
-    for name in ["selfs", "create_selfs", "add_name_to_selfs"] {
-        let refused = run_err(dir.path(), &["g", "migration", name]);
-        assert!(
-            refused.contains("`selfs` names its entity `Self`, a Rust keyword no type takes"),
-            "{name}: {refused}"
-        );
-        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
-    }
 }
 
 #[test]

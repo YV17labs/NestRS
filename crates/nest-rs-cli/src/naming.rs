@@ -199,8 +199,9 @@ fn reserved_role(category: &str, word: &str) -> String {
     }
 }
 
-/// Reject path segments that would escape the features workspace, names whose derived
-/// forms no crate, module or type could take, and names the layout has already spent.
+/// Reject path segments that would escape the features workspace, names whose
+/// derived kebab form would not be a valid crate/package identifier, and names
+/// the layout has already spent.
 pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -223,22 +224,9 @@ pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
              (`post_types`, not `type`)"
         ));
     }
-    validate_entity(&Names::parse(trimmed))?;
     validate_not_reserved(&snake)?;
     // `OAuth` splits as `o_auth`, and is the family's word all the same.
     validate_not_reserved(&trimmed.to_lowercase().replace('-', "_"))
-}
-
-/// Reject names whose entity no type could be: `Self`, the one keyword shaped as a type.
-pub(crate) fn validate_entity(names: &Names) -> Result<(), String> {
-    let (name, entity) = (&names.snake, names.entity());
-    if is_keyword(&entity) {
-        return Err(format!(
-            "`{name}` names its entity `{entity}`, a Rust keyword no type takes: pick the \
-             domain word around it"
-        ));
-    }
-    Ok(())
 }
 
 /// The keywords edition 2024, the scaffold's, reserves beyond those `syn`
@@ -704,18 +692,11 @@ mod tests {
     /// snake form cannot be a keyword of the edition they write it under.
     #[test]
     fn a_keyword_names_no_module() {
-        for name in ["type", "gen", "self", "async", "Gen", "selfs"] {
+        for name in ["type", "gen", "self", "async", "Gen"] {
             let refused = validate_feature_name(name).expect_err(name);
             assert!(refused.contains("keyword"), "{name}: {refused}");
         }
-        for name in [
-            "types",
-            "generator",
-            "self_service",
-            "async-jobs",
-            "supers",
-            "mods",
-        ] {
+        for name in ["types", "generator", "self_service", "async-jobs"] {
             assert!(validate_feature_name(name).is_ok(), "{name}");
         }
     }

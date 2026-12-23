@@ -39,7 +39,7 @@ pub enum Predicate<E: EntityTrait> {
     Always,
     /// Malformation sentinel: renders `1 = 0` and matches no row in memory.
     /// Produced when [`PredicateBuilder::related`] rejects a relation; a rule
-    /// carrying it fails [`AbilityBuilder::build`](crate::AbilityBuilder::build).
+    /// carrying it, at any depth, fails [`AbilityBuilder::build`](crate::AbilityBuilder::build).
     Deny,
     /// Column equals a bound value — `col = value`.
     Eq(E::Column, Value),
@@ -81,6 +81,8 @@ pub struct RelatedPredicate {
     /// The relation's custom `on_condition`, lowered once and checked alone, as the
     /// one parenthesized operand the subquery's `WHERE` folds in.
     on: Option<Expr>,
+    /// Whether `R`'s filter holds a rejected relation of its own.
+    malformed: bool,
     /// Why the `on_condition`'s text or a value of `R`'s filter would not stay where
     /// the scope writes it, if either would not.
     uncontained: Option<Uncontained>,
@@ -239,6 +241,22 @@ impl<E: EntityTrait> Predicate<E> {
             Predicate::Or(parts) => parts.iter().all(Self::holds_for_no_row),
             Predicate::Not(inner) => inner.holds_for_every_row(),
             _ => false,
+        }
+    }
+
+    /// Whether it holds, at any depth, the `Deny` a rejected relation leaves: negated, that
+    /// one holds for every row.
+    pub(crate) fn malformed(&self) -> bool {
+        match self {
+            Predicate::Deny => true,
+            Predicate::Always
+            | Predicate::Eq(..)
+            | Predicate::In(..)
+            | Predicate::Cmp(..)
+            | Predicate::IsNull(..) => false,
+            Predicate::And(parts) | Predicate::Or(parts) => parts.iter().any(Self::malformed),
+            Predicate::Not(inner) => inner.malformed(),
+            Predicate::Related(rp) => rp.malformed,
         }
     }
 
@@ -615,6 +633,7 @@ impl<E: EntityTrait> PredicateBuilder<E> {
             relation: def,
             sub_condition: sub.to_condition(),
             on: on.map(|on| Expr::tuple([on])),
+            malformed: sub.malformed(),
             uncontained,
         }))
     }
@@ -1162,6 +1181,7 @@ mod tests {
             relation: def,
             sub_condition: sub.to_condition(),
             on: None,
+            malformed: false,
             uncontained: None,
         };
         let s = parent::Entity::find()

@@ -106,6 +106,8 @@ pub(crate) mod child {
             to = "super::parent::Column::Id"
         )]
         Parent,
+        #[sea_orm(belongs_to = "Entity", from = "Column::ParentId", to = "Column::Id")]
+        Elder,
     }
 
     impl ActiveModelBehavior for ActiveModel {}

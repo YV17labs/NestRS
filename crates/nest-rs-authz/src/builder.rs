@@ -175,8 +175,8 @@ pub struct RuleSpec<'a, S: Subject, K = Can> {
 /// A [`when`](RuleSpec::when) predicate with its entity erased, so a rule on
 /// any [`Subject`] carries one; lowered to SQL only when its rule materializes.
 trait ErasedPredicate: Any + Send + Sync {
-    /// Whether it is the `Deny` a rejected relation leaves.
-    fn is_deny(&self) -> bool;
+    /// Whether it holds the `Deny` a rejected relation leaves, at any depth.
+    fn malformed(&self) -> bool;
 
     /// Whether it holds for every row by its shape, so it narrows nothing.
     fn is_always(&self) -> bool;
@@ -192,8 +192,8 @@ where
     E: EntityTrait,
     E::Column: Send + Sync + 'static,
 {
-    fn is_deny(&self) -> bool {
-        matches!(self, Predicate::Deny)
+    fn malformed(&self) -> bool {
+        Predicate::malformed(self)
     }
 
     fn is_always(&self) -> bool {
@@ -351,7 +351,7 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
     fn drop(&mut self) {
         // A `Deny` predicate only comes from a rejected `related(...)`. Checked
         // before the scope gate, so a developer error surfaces whatever the token.
-        if self.rows.iter().any(|rows| rows.is_deny()) {
+        if self.rows.iter().any(|rows| rows.malformed()) {
             self.malformed(Defect::Relation);
         }
         // No parenthesis of its own holds the rule in the scope, beside its denials

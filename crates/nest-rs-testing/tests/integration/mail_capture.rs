@@ -317,6 +317,26 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     );
 }
 
+#[tokio::test]
+async fn a_mail_sent_in_a_unit_leaves_before_it_settles_whatever_becomes_of_it() {
+    let app = capturing()
+        .module::<SendingModule>()
+        .provide_dyn::<dyn UnitOfWork>(Arc::new(Keeping))
+        .build_headless()
+        .await
+        .expect("an app sending mail boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let rolled_back: Result<(), &str> = app
+        .system_unit(|| async {
+            mailer.send(published()).await.expect("captured");
+            let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+            Err("the service refused")
+        })
+        .await;
+    rolled_back.expect_err("rolled back");
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
 fn refused(booted: anyhow::Result<HeadlessApp>) -> String {
     let Err(error) = booted else {
         panic!("the boot is refused");

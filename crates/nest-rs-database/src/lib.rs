@@ -70,6 +70,7 @@
 mod atomic;
 mod error;
 mod executor;
+mod notice;
 mod outbox;
 mod unit;
 

@@ -23,6 +23,8 @@ uuid.workspace = true
 # `run_unit` settles once its body is gone: `then` drops the body's future
 # before the settle's is built.
 futures-util.workspace = true
+# The level a notice of the database is written from.
+tracing.workspace = true
 
 [dev-dependencies]
 # `test-util` pauses time, so a deadline and a settle that outlives it are read

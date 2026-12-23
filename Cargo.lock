@@ -2910,6 +2910,7 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-testing",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

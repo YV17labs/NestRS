@@ -1325,6 +1325,11 @@ mod tests {
                 written!(directive, "sqlx_postgres::advisory_lock", ERROR),
                 "{directive}"
             );
+            // `nest-rs-database` clamps it, for every crate running on sqlx's driver.
+            assert!(
+                !written!(directive, "sqlx::postgres::notice", ERROR),
+                "{directive}"
+            );
             assert!(written!(directive, "sqlx::query", INFO), "{directive}");
         }
         assert!(written!(

@@ -1413,6 +1413,11 @@ A developer runs it on their own machine, like every other provider
   ([Migrate and seed the database](https://nestrs.dev/main/database/migrations/))
   **Breaking** for a script running one of the three in a deployment, once the app's own
   binary, which no upgrade rewrites, is replaced by that call (upgrading, step 33).
+- **A database's notice is written under no plain level.** sqlx files a server's
+  `NOTICE` or `WARNING` whole, and one a function or a trigger raises quotes the row it
+  was given: an app at `info` wrote it. A filter naming `sqlx::postgres::notice` opens it
+  ([Opening a library's lines](https://nestrs.dev/main/logging/#opening-a-librarys-lines)).
+
 ### Fixed
 
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its

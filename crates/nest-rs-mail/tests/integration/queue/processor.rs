@@ -3,26 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::async_trait;
-use nest_rs_mail::{
-    MailDelivery, MailError, MailMessage, MailQueue, MailQueueModule, MailTransport,
-};
+use nest_rs_mail::{MailDelivery, MailError, MailMessage, MailQueueModule, MailTransport};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
-use nest_rs_queue::{
-    Capabilities, ProcessMethod, Queue as _, QueueBackend, QueueName, WIRE_FORMAT_VERSION,
-};
 use nest_rs_testing::HeadlessApp;
 use serde_json::{Value, json};
 
-use crate::{Recorder, WELCOME, sending};
-
-/// The attempt runs in process, so the backend it names only labels the span.
-static IN_PROCESS: QueueBackend = QueueBackend::new("in-process", Capabilities::NONE);
-
-fn method() -> &'static ProcessMethod {
-    nest_rs_core::inventory::iter::<ProcessMethod>()
-        .find(|method| method.queue() == MailQueue::NAME)
-        .expect("the port drains its own queue")
-}
+use crate::{JOB, Recorder, WELCOME, delivered, method, sending};
 
 async fn worker(transport: Arc<dyn MailTransport>) -> HeadlessApp {
     HeadlessApp::builder()
@@ -32,17 +18,6 @@ async fn worker(transport: Arc<dyn MailTransport>) -> HeadlessApp {
         .build_headless()
         .await
         .expect("a worker draining the mail queue boots")
-}
-
-/// The id the job was pushed under.
-const JOB: &str = "01997c5e-0000-7000-8000-000000000001";
-
-fn delivered(payload: Value) -> Delivery {
-    Delivery::new(
-        &IN_PROCESS,
-        QueueName::new(MailQueue::NAME).expect("a queue's name"),
-        json!({ "v": WIRE_FORMAT_VERSION, "id": JOB, "payload": payload }),
-    )
 }
 
 fn welcome() -> Value {

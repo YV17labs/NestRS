@@ -20,8 +20,13 @@ mod transports;
 use std::sync::{Arc, Mutex};
 
 use nest_rs_core::async_trait;
-use nest_rs_mail::{MailConfig, MailDelivery, MailError, MailTransport, mail};
+use nest_rs_mail::{MailConfig, MailDelivery, MailError, MailQueue, MailTransport, mail};
+use nest_rs_queue::__private::consume::Delivery;
+use nest_rs_queue::{
+    Capabilities, ProcessMethod, Queue as _, QueueBackend, QueueName, WIRE_FORMAT_VERSION,
+};
 use nest_rs_testing::{HeadlessApp, TestAppBuilder};
+use serde_json::{Value, json};
 
 #[mail(subject = "Subject-marked {name}", text = "Text-marked {name}")]
 struct WelcomeMail {
@@ -90,4 +95,24 @@ fn over(transport: Arc<dyn MailTransport>, config: MailConfig) -> TestAppBuilder
         .provide(config)
         .provide_dyn::<dyn MailTransport>(transport)
         .module::<nest_rs_mail::MailModule>()
+}
+
+/// The attempt runs in process, so the backend it names only labels the span.
+static IN_PROCESS: QueueBackend = QueueBackend::new("in-process", Capabilities::NONE);
+
+fn method() -> &'static ProcessMethod {
+    nest_rs_core::inventory::iter::<ProcessMethod>()
+        .find(|method| method.queue() == MailQueue::NAME)
+        .expect("the port drains its own queue")
+}
+
+/// The id the job was pushed under.
+const JOB: &str = "01997c5e-0000-7000-8000-000000000001";
+
+fn delivered(payload: Value) -> Delivery {
+    Delivery::new(
+        &IN_PROCESS,
+        QueueName::new(MailQueue::NAME).expect("a queue's name"),
+        json!({ "v": WIRE_FORMAT_VERSION, "id": JOB, "payload": payload }),
+    )
 }

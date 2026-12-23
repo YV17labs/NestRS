@@ -64,23 +64,36 @@ impl Mailer {
     /// left. A failure reached no recipient, and says whether sending again could
     /// end otherwise.
     pub async fn send(&self, mail: impl Into<MailSecretMessage>) -> Result<MessageId, MailError> {
-        self.deliver(Uuid::now_v7(), mail.into(), self.send_timeout)
+        self.deliver(Uuid::now_v7(), mail.into(), self.send_timeout, false)
             .await
     }
 
+    /// Send a mail the queue kept, under the Message-ID its job's `id` gives and
+    /// within `wait`.
+    #[cfg(feature = "queue")]
+    pub(crate) async fn send_queued(
+        &self,
+        id: impl Display,
+        mail: crate::MailMessage,
+        wait: Duration,
+    ) -> Result<MessageId, MailError> {
+        self.deliver(id, mail.into(), wait, true).await
+    }
+
     /// Send `mail` under the Message-ID `id` gives, within `wait`.
-    pub(crate) async fn deliver(
+    async fn deliver(
         &self,
         id: impl Display,
         mail: MailSecretMessage,
         wait: Duration,
+        queued: bool,
     ) -> Result<MessageId, MailError> {
         let message = mail.expose_secret();
         if message.is_newer() {
             return Err(MailError::NewerFormat);
         }
         let from = message.from().unwrap_or(&self.from).clone();
-        let delivery = MailDelivery::new(MessageId::of(id, &from), from, mail);
+        let delivery = MailDelivery::new(MessageId::of(id, &from), from, mail, queued);
         let message = delivery.message();
         match within(wait, async { self.transport.deliver(&delivery).await }).await {
             Ok(accepted) => accepted?,

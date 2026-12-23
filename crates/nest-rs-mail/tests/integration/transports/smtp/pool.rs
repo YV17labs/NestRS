@@ -1,13 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nest_rs_mail::{MailConfig, MailError, MailMessage, Mailer};
-use nest_rs_testing::{TestAuthority, wait_until};
+use nest_rs_mail::{MailConfig, MailError, MailMessage, MailQueueModule, Mailer};
+use nest_rs_queue::__private::consume::{self, AttemptOutcome};
+use nest_rs_testing::{HeadlessApp, TestAuthority, wait_until};
 use tokio::task::JoinSet;
 
 use super::{SHORT, booted, certificate, dialling, verbs};
-use crate::WELCOME;
 use crate::smtp_peer::{MESSAGE, SmtpPeer};
+use crate::{WELCOME, delivered, method};
 
 fn mail() -> MailMessage {
     WELCOME.to("ada@home.test").expect("a mail")
@@ -27,6 +28,27 @@ async fn reached(peer: &SmtpPeer, verb: &str, expected: usize) {
             == expected
     })
     .await;
+}
+
+/// An app sending at once and draining the mail queue, under `config`.
+async fn draining(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
+    let app = HeadlessApp::builder()
+        .provide(config)
+        .module::<MailQueueModule>()
+        .build_headless()
+        .await
+        .unwrap_or_else(|refused| panic!("{refused:#}"));
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    (app, mailer)
+}
+
+/// One attempt at a mail the queue kept, as its worker runs it.
+fn queued(app: &HeadlessApp) -> impl Future<Output = AttemptOutcome> + use<> {
+    let container = app.container().clone();
+    async move {
+        let stored = serde_json::to_value(mail()).expect("it serializes");
+        consume::attempt(method(), &mut delivered(stored), container, None).await
+    }
 }
 
 #[tokio::test]
@@ -66,6 +88,52 @@ async fn mails_at_once_open_no_more_connections_than_the_pool_holds() {
     }
     assert_eq!(peer.connections(), 2);
     assert_eq!(peer.messages().len(), 5);
+}
+
+#[tokio::test]
+async fn queued_mails_leave_a_connection_to_a_mail_somebody_waits_on() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.hold(MESSAGE);
+    let config = MailConfig {
+        max_connections: 2,
+        ..dialling(&peer, &authority)
+    };
+    let (app, mailer) = draining(config).await;
+    let mut attempts = JoinSet::new();
+    for _ in 0..3 {
+        attempts.spawn(queued(&app));
+    }
+    reached(&peer, "DATA", 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(peer.connections(), 1, "the queue holds all but one");
+
+    let waited_on = tokio::spawn(async move { mailer.send(mail()).await });
+    reached(&peer, "DATA", 2).await;
+    peer.release();
+    waited_on.await.expect("joined").expect("accepted");
+    for outcome in attempts.join_all().await {
+        assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
+    }
+    assert_eq!(peer.connections(), 2);
+    assert_eq!(peer.messages().len(), 4);
+}
+
+#[tokio::test]
+async fn a_pool_of_one_is_shared_with_the_queue() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let config = MailConfig {
+        max_connections: 1,
+        ..dialling(&peer, &authority)
+    };
+    let (app, mailer) = draining(config).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(5), queued(&app))
+        .await
+        .expect("the queue finds the one connection");
+    assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
+    sent(&mailer).await;
+    assert_eq!(peer.connections(), 1);
 }
 
 #[tokio::test]

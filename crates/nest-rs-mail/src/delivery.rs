@@ -10,14 +10,21 @@ pub struct MailDelivery {
     message_id: MessageId,
     from: Mailbox,
     message: MailSecretMessage,
+    queued: bool,
 }
 
 impl MailDelivery {
-    pub(crate) fn new(message_id: MessageId, from: Mailbox, message: MailSecretMessage) -> Self {
+    pub(crate) fn new(
+        message_id: MessageId,
+        from: Mailbox,
+        message: MailSecretMessage,
+        queued: bool,
+    ) -> Self {
         Self {
             message_id,
             from,
             message,
+            queued,
         }
     }
 
@@ -39,6 +46,11 @@ impl MailDelivery {
     /// The mail. What it holds may be a secret: nothing of it is logged.
     pub fn message(&self) -> &MailMessage {
         self.message.expose_secret()
+    }
+
+    /// Whether it comes off the queue, so no one waits on it.
+    pub(crate) const fn is_queued(&self) -> bool {
+        self.queued
     }
 }
 
@@ -66,7 +78,7 @@ mod tests {
             "Text-marked".into(),
         )
         .expect("a mail");
-        let delivery = MailDelivery::new(MessageId::of("0190", &from), from, message.into());
+        let delivery = MailDelivery::new(MessageId::of("0190", &from), from, message.into(), false);
         let printed = format!("{delivery:?}");
         assert!(printed.contains("<0190@acme.test>"), "{printed}");
         for marked in ["marked", "ada", "no-reply", "home"] {

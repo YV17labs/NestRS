@@ -24,6 +24,10 @@ pub(super) struct SmtpPool {
     /// One permit a connection in use. An idle one holds none, and is always
     /// taken before one is opened, so the permits bound what is open.
     places: Semaphore,
+    /// The places queued mails may hold, taken before one of `places`: all but
+    /// one, since each may hold its connection for minutes while somebody waits on
+    /// a mail sent at once.
+    queued: Semaphore,
     /// Never held across an await; the most recently used last.
     idle: Mutex<Vec<Idle>>,
 }
@@ -35,17 +39,25 @@ struct Idle {
 
 impl SmtpPool {
     pub(super) fn new(dialer: SmtpDialer, max_connections: u32) -> Self {
+        let places = max_connections as usize;
         Self {
             dialer,
-            places: Semaphore::new(max_connections as usize),
+            places: Semaphore::new(places),
+            // A pool of one is shared, else the queue would never send.
+            queued: Semaphore::new(places.saturating_sub(1).max(1)),
             idle: Mutex::default(),
         }
     }
 
     /// Hand `mail` over on an idle connection, else on one opened for it. A
     /// reused one the server gave up before it took the mail is replaced, once.
-    pub(super) async fn send(&self, mail: &Message) -> Result<(), SmtpError> {
+    pub(super) async fn send(&self, mail: &Message, queued: bool) -> Result<(), SmtpError> {
         // `None` only if the places were closed, which nothing does.
+        let _queued = if queued {
+            self.queued.acquire().await.ok()
+        } else {
+            None
+        };
         let _place = self.places.acquire().await.ok();
         if let Some(reused) = self.reusable() {
             let sent = self.send_on(reused, mail).await;

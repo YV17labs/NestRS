@@ -83,7 +83,7 @@ impl MailTransport for SmtpTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let mail = rendered(delivery)?;
         let pending = self.pending(delivery.message().name());
-        let sent = self.pool.send(&mail).await;
+        let sent = self.pool.send(&mail, delivery.is_queued()).await;
         if let Some(pending) = pending {
             let class = sent.as_ref().err().map(SmtpError::class);
             pending.ended(&[], class.as_deref());

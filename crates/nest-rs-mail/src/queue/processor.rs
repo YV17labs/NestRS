@@ -28,7 +28,7 @@ impl MailProcessor {
     )]
     async fn deliver(&self, mail: MailMessage, attempt: Attempt) -> Result<(), JobError> {
         self.mailer
-            .deliver(attempt.job_id(), mail.into(), QUEUED_SEND)
+            .send_queued(attempt.job_id(), mail, QUEUED_SEND)
             .await?;
         Ok(())
     }

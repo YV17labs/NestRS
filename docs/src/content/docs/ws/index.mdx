@@ -601,13 +601,13 @@ caller covers says `#[public]`, or the boot fails, naming every such message.
 
 ### Gating a message
 
-`#[authorize(Action, Subject)]` gates one message on the caller's ability, here
-on a capability no table holds:
+`#[authorize(Action, Entity)]` gates one message on the caller's ability; here a
+capability no table holds stands in the entity's place:
 
 ```rust title="crates/features/src/chat/posting.rs (from the demo)"
-use nest_rs::authz::subject;
+use nest_rs::authz::capability;
 
-#[subject]
+#[capability]
 pub struct Posting;
 ```
 
@@ -635,7 +635,7 @@ Here a service token, which names no user, tries to post:
 
 The gate runs right after the message's guards, before any interceptor, filter
 or pipe. A rule about the caller alone needs no guard: it is a
-[capability](/authz/#subjects-no-table-holds) the policy grants.
+[capability](/authz/#declaring-a-capability) the policy grants.
 
 A `4xx` denial says its sentence and, beside its `code`, what the client acts
 on: `data.requiredScopes` for a token too narrow, `data.retryAfterSeconds` for
@@ -1308,7 +1308,7 @@ namespace's home on the [environment reference](/configuration/env-reference/):
   boot, naming the guard.
 - An `#[authorize]` message whose upgrade attaches no ability fails the boot:
   bind `AuthzGuard` at the upgrade or in `GlobalGuards`, or declare the message
-  `#[public(Action, Subject)]`.
+  `#[public(Action, Entity)]`.
 - `WsServer<TheGateway>` injected by a module that does not import `WsModule`
   fails the boot, naming the key and `WsModule`; a `WsServer<T>` for a `T` that
   is no `#[gateway]` carrying a `#[messages]` block fails it saying so.

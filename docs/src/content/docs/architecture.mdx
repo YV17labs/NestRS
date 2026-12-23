@@ -19,7 +19,7 @@ audio/dtos/transcode.rs      TranscodeDto
 Read it from its end:
 
 1. **Its last word is its file.** `PostsController` is in `controller.rs`. A provider
-   always ends in its role. An entity or a subject has no role word: `User`, `City`.
+   always ends in its role. An entity or a capability has no role word: `User`, `City`.
 2. **The word before it is the folder, where several folders may hold that file.** A
    guard may stand in any edge or at the module's root, so `SignInHttpGuard` is in
    `sign_in/http/guard.rs` and `PostAuthorGuard` in `posts/guard.rs`. Only `http/` holds
@@ -204,7 +204,7 @@ policy, in `ability.rs`, named for what it is.
 | App-wide pipe | `TrimStringsPipe` | `pipe.rs`, `pipes/` | `TrimStrings` |
 | An argument's pipe | `Trim` | `pipes/trim.rs` | `TrimPipe` |
 | Entity | `User` | `entity.rs`, `entities/user.rs` | `UserModel` |
-| Subject | `City`, `Transcoding` | `subject.rs`, `transcoding.rs` | `blog/blog.rs` |
+| Capability | `City`, `Transcoding` | `capability.rs`, `transcoding.rs` | `blog/blog.rs` |
 | Transfer object | `LoginDto` | `dto.rs`, `dtos/login.rs` | `dtos/login_dto.rs` |
 | Queue payload | `TranscodeCommand` | `command.rs`, `commands/transcode.rs` | `commands/transcode_command.rs` |
 | GraphQL input | `NameInput` | `graphql/inputs/name.rs` | `graphql/inputs/name_input.rs` |
@@ -259,7 +259,7 @@ redis/src/connection.rs          RedisConnection
 events/src/bus.rs                EventBus
 throttler/store.rs               RedisThrottlerStore
 audio/transcoding.rs             Transcoding
-cities/subject.rs                City
+cities/capability.rs             City
 core/src/scope.rs                Scoped
 queue/src/consume.rs             consume::attempt, a function
 ```
@@ -268,8 +268,8 @@ The shared word may stand in the folder or its singular, or be an inflection or 
 abbreviation (`Ctx`). A file whose main export is a function is a namespace, and owes no pairing. `nestrs lint`
 refuses one shape here: a stem that appears nowhere in what the file declares.
 
-A [`#[subject]`](/authz/#subjects-no-table-holds) named for what it grants is a file of
-its own, as `Transcoding` is. One named for its port is `subject.rs`, as `City` is.
+A [`#[capability]`](/authz/#declaring-a-capability) named for what it grants is a file of
+its own, as `Transcoding` is. One named for its port is `capability.rs`, as `City` is.
 
 ## When a role repeats
 
@@ -305,7 +305,7 @@ roles       mod  lib  main  module  service  controller  resolver  gateway
             tool  processor  tasks  listener  indicator  guard  strategy
             pipe  config  interceptor  exception_filter
             entity  error  constants  testing
-singulars   dto  command  event  input  mail  subject
+singulars   dto  command  event  input  mail  capability
 plurals     services  entities  dtos  commands  inputs  mails  guards
             interceptors  exception_filters  strategies  pipes
 edges       http  graphql  ws  queue  schedule  mcp  events

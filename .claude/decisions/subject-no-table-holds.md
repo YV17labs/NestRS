@@ -84,3 +84,26 @@ on a capability now opens its unit's reads to the caller's ability, as one on an
 does, on every edge (`unmasked-reply-withholds-the-ability.md`, this date, with the red
 runs). A visitor's reads stay withheld there: a capability names no rows a visitor may
 read. The `#[sse]` refusal of an entity's posture stands, by the same type.
+
+## 2026-12-23 — the decorator is `#[capability]`, and what a rule takes is `Grantable`
+
+The owner agreed to `#[capability]` by name on 2026-12-22. A *subject* is the caller: the
+`sub` of RFC 7519, which RFC 9068 requires, and the party a policy decides for in NIST
+SP 800-162, the reverse of what a rule names. The prose here already said *capability*.
+
+- **`#[capability]` replaces `#[subject]`**, and a generator writes it in `capability.rs`.
+- **`Grantable` is what `can` and a posture take, `Narrowable` what `cannot`, `when` and
+  `fields` do**, for `Subject` and `RowSubject`. Each names what a policy's verbs do to
+  it, as the framework's marker traits do (`Creatable`).
+- **A line says `entity` or `capability`**, the table or the ident, never both: the two are
+  read by different filters.
+
+Refused:
+
+- **`Object`, `Resource`, `Target`, `Securable` or `Class` for the trait**: nouns another
+  part of the framework or a standard already uses (`Object` async-graphql's, *resource*
+  OAuth's and MCP's, *target* a log line's).
+- **Hiding the trait**: a package's decorator emits `class_gate::<A, G>` for its own
+  posture and names its bound.
+
+The gate, its refusals and a visitor's withheld reads are unchanged.

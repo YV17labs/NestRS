@@ -62,7 +62,7 @@ review. Change a table, a heading or the fence with them.
 — the note above the GraphQL adapter's generated query, naming the grant it
 waits for, is the case. A generated route or gateway is guarded, and a
 generated GraphQL operation or MCP tool is gated on its port's entity or the
-`#[subject]` the generator writes beside a port with none (`subject.rs`, placed
+`#[capability]` the generator writes beside a port with none (`capability.rs`, placed
 by `architecture.md`), so an opening is always the developer's line, never the
 generator's. **What a port holds is read off its source, as the compiler reads it**: its
 `CrudService` in any file the port's module tree declares, the
@@ -73,12 +73,16 @@ line is added to included, refuses the run by its line, never a skip in silence.
 **One reader, `Port`, answers what a port holds**, for every adapter and for
 `g entity`: a contract the port declares is taken, never written twice, and a run
 leaves each module one file, joining none no `mod` declares
-(`decisions/generator-wires-its-app.md`). A grant a next step prints names its subject by
-the path `authz/ability.rs` resolves. `g entity` retires a subject holding the
+(`decisions/generator-wires-its-app.md`). A grant a next step prints names what it grants
+by the path `authz/ability.rs` resolves. `g entity` retires a capability holding the
 entity's name, which its re-export would shadow, while it is what the generator wrote —
 the operations gated on it re-gated on the entity, which fails closed, and
 their grant printed, never written — and refuses, naming the file, one edited
-beyond that. Prose the framework compiles into behaviour is still an argument
+beyond that, a comment or an attribute right above one of its two lines in `mod.rs`
+included. An entity's names are asked for where rustc is silent, that is where the
+port's `mod.rs` already names, from anywhere else, a type the entity brings (`TYPES`, in
+`src/templates/entity.rs`), which refuses the run, and nowhere else (same decision,
+2026-12-23). Prose the framework compiles into behaviour is still an argument
 there, as in `demo/` (`demo.md`).
 
 ## Scaffolds emit exactly what the rules mandate
@@ -108,7 +112,7 @@ suite's every-type compile and the e2e replay.
 adapter generator — every edge `Transport` carries — over both port shapes,
 from the root of a one-app workspace, which wires that app, so the edits it
 makes to that app's `module.rs` and manifest compile too, plus `nestrs new`'s
-second app, `g migration` and `g entity`'s retirement of a subject, and holds
+second app, `g migration` and `g entity`'s retirement of a capability, and holds
 the result to the scaffold's own `clippy -D warnings`; `g auth`, `g graphql` and
 `g mcp` also compile with `seaorm` off the root, the features crate alone, since
 `migrations` and `seed` read it there. Its e2e half replays

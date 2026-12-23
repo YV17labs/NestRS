@@ -1151,9 +1151,23 @@ A developer runs it on their own machine, like every other provider
   ([Reading a name](https://nestrs.dev/main/architecture/#reading-a-name))
   **Breaking** for code naming one, and for a log filter on a `guard`, a `layer` or a
   throttler's failure (upgrading, step 29).
+- **A capability no table holds is declared `#[capability]`**, with the shape, the
+  refusals and the class gate `#[subject]` had: a subject is the caller a token names in
+  its `sub`. A rule grants what is `Grantable`, where it was a `Subject`, and narrows what
+  is `Narrowable`, where it was a `RowSubject`; `MalformedRuleError` names its `entity`.
+  `nestrs g graphql` and `nestrs g mcp` write `capability.rs`.
+  ([Declaring a capability](https://nestrs.dev/main/authz/#declaring-a-capability))
+  **Breaking** for every `#[subject]`, and for code naming one of the traits or the field
+  (upgrading, step 29).
+- **A denial's line says whether it names an `entity` or a `capability`**, and a withheld
+  rule's with it, where both said `subject`. An invalid rule's line says `entity`, and
+  `a bound subject cannot be loaded` reads `a bound row cannot be loaded`.
+  ([One class gate on every edge](https://nestrs.dev/main/authz/#one-class-gate-on-every-edge))
+  **Breaking** for a log filter, a query or an alert on `subject` (upgrading, step 29).
 - **`bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
-  `interceptors`, `input`, `inputs`, `mail` and `mails` are reserved words**, refused in
-  any case for a module and for an `#[instance]`, and `filter` is one no longer.
+  `interceptors`, `input`, `inputs`, `mail`, `mails` and `capability` are reserved words**,
+  refused in any case for a module and for an `#[instance]`, and `filter` and `subject` are
+  free again.
   ([What a folder may not be called](https://nestrs.dev/main/architecture/#what-a-folder-may-not-be-called))
   **Breaking** for an `#[instance]` holding one, or `OAuth` (upgrading, step 30).
 - **`nestrs g auth` writes `authn/guard.rs` and a module of its own for the development
@@ -1478,6 +1492,15 @@ A developer runs it on their own machine, like every other provider
   a table no module in `entities/` can be named for: `super`, `blog-post`, or `mod`, whose
   file replaced the folder's index.
   ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- `nestrs g entity` refuses a port that already names a type the entity brings, naming the
+  file. It wrote the entity, and the operations it re-gated and the grant it printed stayed
+  on the type the port had.
+  ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- `nestrs g entity` takes the capability's own two lines out of the port's `mod.rs`, and no
+  other. The released line, retiring a `subject.rs`, also took out `mod subject;` and
+  `pub use subject::Post;` standing in an inline module, for a `#[subject]` of its own, or
+  in a comment, and said success.
+  ([Granting a generated operation](https://nestrs.dev/main/cli/#granting-a-generated-operation))
 - A module named for a Rust keyword is spelled `r#match` and stands in `match.rs`. An
   entity over the table `match` was declared `pub mod match;`, which does not compile, and
   a generator looked for a port's `mod r#match;` in `r#match.rs`.

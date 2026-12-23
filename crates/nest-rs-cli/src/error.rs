@@ -260,6 +260,14 @@ pub enum CliError {
         path: PathBuf,
     },
 
+    /// An entity called for a type its own file holds: SeaORM's, or one of Rust's prelude.
+    #[error(
+        "no entity can be called `{name}`, a type SeaORM or Rust already has in its file: pick the \
+         domain word around it (`board_columns`, not `columns`), which `nestrs g entity \
+         <feature>/<name>` takes in a feature of any name"
+    )]
+    EntityTypeExists { name: String },
+
     /// A port's own `#[queue]` marker, standing where no processor of its can import it.
     #[error(
         "`{feature}` declares its queue `{marker}` in {}, where `{feature}/queue/` cannot name \

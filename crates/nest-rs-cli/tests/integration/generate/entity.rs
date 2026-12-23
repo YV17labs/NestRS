@@ -968,3 +968,58 @@ fn an_entity_whose_table_takes_the_nestrs_prefix_is_refused() {
         );
     }
 }
+
+/// An entity called for a type its own file holds compiles in no placement, so its name is
+/// refused in each, and the word around it is taken.
+#[test]
+fn an_entity_called_for_a_type_its_own_file_holds_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "columns"]);
+    run_ok(dir.path(), &["g", "feature", "boards"]);
+    run_ok(dir.path(), &["g", "entity", "boards"]);
+    write_feature_with_entities_folder(dir.path(), "posts");
+    let before = files_under(dir.path());
+
+    for (target, name) in [
+        ("columns", "Column"),
+        ("boards/columns", "Column"),
+        ("posts/columns", "Column"),
+        ("columns/entitys", "Entity"),
+        ("columns/models", "Model"),
+        ("columns/model_ex", "ModelEx"),
+        ("columns/active_models", "ActiveModel"),
+        ("columns/active_model_ex", "ActiveModelEx"),
+        ("columns/primary_keys", "PrimaryKey"),
+        ("columns/relations", "Relation"),
+        ("columns/options", "Option"),
+        ("columns/results", "Result"),
+        ("columns/strings", "String"),
+        ("columns/vecs", "Vec"),
+    ] {
+        let refused = run_err(dir.path(), &["g", "entity", target]);
+
+        for said in [
+            format!("no entity can be called `{name}`"),
+            "pick the domain word around it".to_owned(),
+            "`nestrs g entity <feature>/<name>`".to_owned(),
+        ] {
+            assert!(refused.contains(&said), "`{target}`, `{said}`: {refused}");
+        }
+        assert_eq!(
+            files_under(dir.path()),
+            before,
+            "`{target}`: a refusal writes nothing"
+        );
+    }
+
+    for (target, file) in [
+        ("columns/board_columns", "columns/entity.rs"),
+        ("boards/board_columns", "boards/entities/board_column.rs"),
+    ] {
+        run_ok(dir.path(), &["g", "entity", target]);
+        let written = dir.path().join("crates/features/src").join(file);
+        let entity = fs::read_to_string(written).unwrap();
+        assert!(entity.contains("name = \"BoardColumn\""), "{entity}");
+    }
+}

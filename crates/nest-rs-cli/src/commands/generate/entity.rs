@@ -13,8 +13,8 @@
 //! reference it cannot rewrite with certainty. A port whose `#[capability]`, written by
 //! `g graphql|mcp`, holds the entity's name has it retired in the same transaction, every
 //! operation gated on it re-gated on the entity — or the run is refused naming the file
-//! edited beyond what the generator wrote. A type the entity brings ([`entity::TYPES`]) that
-//! the port already names from anywhere else refuses the run, naming the file.
+//! edited beyond what the generator wrote. A type the entity brings, `#[expose]`'s or
+//! SeaORM's, that the port already names from anywhere else refuses the run, naming the file.
 
 use std::path::{Path, PathBuf};
 
@@ -107,12 +107,24 @@ impl Existing {
     }
 }
 
+/// Refuse an entity called for a type its own file holds, SeaORM's or one of Rust's prelude:
+/// declared twice or hidden, it would not compile.
+pub(super) fn refuse_taken(names: &Names) -> CliResult<()> {
+    let name = names.entity();
+    if entity::TYPES_SEAORM.contains(&name.as_str()) || entity::TYPES_RUST.contains(&name.as_str())
+    {
+        return Err(CliError::EntityTypeExists { name });
+    }
+    Ok(())
+}
+
 pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     let ctx = Context::detect(&resolve_start(opts.path))?;
     let ws = ctx.workspace.ok_or(CliError::NotNestrsWorkspace)?;
 
     let target = Target::parse(&opts.target)?;
     refuse_reserved(&target.entity.snake, &target.stem())?;
+    refuse_taken(&target.entity)?;
     if !ws.feature_exists(&target.feature.snake) {
         return Err(CliError::FeatureNotFound {
             name: target.feature.snake.clone(),
@@ -143,7 +155,8 @@ pub(crate) fn run(opts: EntityOptions) -> CliResult<()> {
     // A type the port already names would win over the glob below, in silence. An `entity`
     // the port holds in a form this run cannot write is the scaffold's to refuse.
     if placement == Placement::Lone && port.child("entity").is_none() {
-        for name in entity::TYPES.map(|name| r.render(name)) {
+        for name in entity::TYPES_EXPOSE.iter().chain(&entity::TYPES_SEAORM) {
+            let name = r.render(name);
             if let Some(file) = port.holder(&[], &name) {
                 return Err(CliError::PortTypeExists {
                     feature: target.feature.snake.clone(),

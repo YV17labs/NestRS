@@ -153,6 +153,14 @@ impl WsApp {
         self.app.kept.bearer(claims)
     }
 
+    /// The mails the app sent and pushed. Panics when it was booted without
+    /// [`mail_capture`](crate::TestAppBuilder::mail_capture).
+    #[cfg(feature = "mail")]
+    #[track_caller]
+    pub fn mail(&self) -> &crate::MailCapture {
+        self.app.mail()
+    }
+
     /// Open a socket against a mounted gateway path.
     pub fn socket(&self, path: &str) -> WsSocketBuilder {
         WsSocketBuilder {

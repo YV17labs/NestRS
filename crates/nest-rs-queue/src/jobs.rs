@@ -1,9 +1,10 @@
 //! [`Jobs`] — the handle a feature pushes jobs through, and cancels them.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::producer::{cancel, cancel_unique, push_value, push_values};
+use crate::push_recorder::PushRecorder;
 use crate::{Destination, JobProducer, PushOptions, PushReceipt, QueueBackend, QueueError};
 
 /// The queue port's one handle: what a feature injects as `Arc<Jobs>` to push a
@@ -45,13 +46,18 @@ use crate::{Destination, JobProducer, PushOptions, PushReceipt, QueueBackend, Qu
 #[derive(Clone)]
 pub struct Jobs {
     producer: Arc<dyn JobProducer>,
+    /// What a test reads the pushes back through; empty in a binary.
+    recorder: Arc<OnceLock<PushRecorder>>,
 }
 
 impl Jobs {
     /// The handle over `producer`, a backend's: what its binding registers, and
     /// what a test seeds over a backend of its own.
     pub fn new(producer: Arc<dyn JobProducer>) -> Self {
-        Self { producer }
+        Self {
+            producer,
+            recorder: Arc::default(),
+        }
     }
 
     /// Which backend files the jobs, and what it honours.
@@ -88,7 +94,14 @@ impl Jobs {
     ) -> Result<PushReceipt, QueueError> {
         let queue = destination.queue_name()?;
         let payload = serde_json::to_value(&job)?;
-        push_value(self.producer.as_ref(), &queue, payload, &options).await
+        push_value(
+            self.producer.as_ref(),
+            &queue,
+            payload,
+            &options,
+            self.recorder.get(),
+        )
+        .await
     }
 
     /// Push every job of `jobs` onto `destination`, at once, in calls to the
@@ -139,7 +152,14 @@ impl Jobs {
             .into_iter()
             .map(|job| serde_json::to_value(&job))
             .collect::<Result<Vec<_>, _>>()?;
-        push_values(self.producer.as_ref(), &queue, payloads, &options).await
+        push_values(
+            self.producer.as_ref(),
+            &queue,
+            payloads,
+            &options,
+            self.recorder.get(),
+        )
+        .await
     }
 
     /// Cancel the job `receipt` names, so it never starts.
@@ -174,6 +194,10 @@ impl Jobs {
         key: &str,
     ) -> Result<bool, QueueError> {
         cancel_unique(self.producer.as_ref(), destination.queue_name()?, key).await
+    }
+
+    pub(crate) fn recorder(&self) -> &OnceLock<PushRecorder> {
+        &self.recorder
     }
 }
 

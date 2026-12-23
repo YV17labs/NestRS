@@ -27,6 +27,7 @@ lint:
     cargo hack check --workspace --no-default-features --all-targets --keep-going "{{deny_warnings}}"
     cargo check -p nest-rs-macro-hygiene --no-default-features --features queue,testing "{{deny_warnings}}"
     cargo check -p nest-rs-macro-hygiene --no-default-features --features authn,testing "{{deny_warnings}}"
+    cargo check -p nest-rs-macro-hygiene --no-default-features --features mail,testing "{{deny_warnings}}"
 
 # A link to nestrs.dev is read one way wherever a release ships one as text, a
 # crate's README (crates.io) and a rustdoc page (docs.rs), and as the CLI's own

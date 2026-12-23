@@ -256,7 +256,8 @@ testing = ["dep:nest-rs-testing", "nest-rs-testing/tls"]
 guards = ["dep:nest-rs-guards"]
 pipes = ["dep:nest-rs-pipes"]
 storage = ["dep:nest-rs-storage"]
-mail = ["dep:nest-rs-mail"]
+# Beside `testing`, the harness reads back the mails an app sends.
+mail = ["dep:nest-rs-mail", "nest-rs-testing?/mail"]
 
 [dependencies]
 nest-rs-core.workspace = true

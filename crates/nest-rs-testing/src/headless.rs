@@ -84,6 +84,14 @@ impl HeadlessApp {
         self.app.lifecycle()
     }
 
+    /// The mails the app sent and pushed. Panics when it was booted without
+    /// [`mail_capture`](TestAppBuilder::mail_capture).
+    #[cfg(feature = "mail")]
+    #[track_caller]
+    pub fn mail(&self) -> &crate::MailCapture {
+        self.kept.mail()
+    }
+
     /// The name of each transport the app's modules attach, as [`App::run`]
     /// names them: which edges a composition would serve, none of them started.
     pub fn attached_transports(&self) -> Vec<String> {

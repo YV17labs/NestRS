@@ -1,0 +1,431 @@
+//! Covers `src/mail_capture.rs`: what a test reads of the mails an app sent
+//! and pushed, what each assertion says, and the apps the capture refuses.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use nest_rs_core::{ContainerBuilder, Module, Registering, async_trait, module};
+use nest_rs_database::{
+    AtomicBlock, Deferred, Executor, HeldTransaction, Holds, OpenUnit, Outbox, OutboxError,
+    OutboxKept, OutboxRecord, Settlement, UnhonouredError, UnitOfWork, UnitSpec,
+};
+use nest_rs_mail::{
+    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailQueue, MailTransport, Mailer,
+    mail,
+};
+use nest_rs_queue::{
+    Capabilities, Envelope, JobProducer, Jobs, PushOptions, QueueBackend, QueueError, QueueName,
+};
+use nest_rs_testing::{HeadlessApp, MailCapture, TestApp, TestAppBuilder};
+use nest_rs_ws::WsModule;
+
+#[mail(subject = "Your post is published", text = "Hello {author}")]
+struct PostPublishedMail<'a> {
+    author: &'a str,
+}
+
+#[mail(subject = "Welcome", text = "Hello")]
+struct WelcomeMail;
+
+const ADA: &str = "ada@acme.test";
+
+fn published() -> MailMessage {
+    PostPublishedMail { author: "Ada" }
+        .to("Ada <ada@acme.test>")
+        .expect("a mail")
+}
+
+fn sending() -> MailConfig {
+    MailConfig {
+        from: "no-reply@acme.test".parse().ok(),
+        ..MailConfig::default()
+    }
+}
+
+#[module(imports = [MailModule])]
+struct SendingModule;
+
+#[module]
+struct PushingModule;
+
+#[module(imports = [MailModule, WsModule])]
+struct GatewayModule;
+
+static FILING: QueueBackend = QueueBackend::new("filing", Capabilities::NONE);
+
+/// A queue backend accepting every job.
+struct Filing;
+
+#[async_trait]
+impl JobProducer for Filing {
+    fn backend(&self) -> &'static QueueBackend {
+        &FILING
+    }
+
+    async fn enqueue(
+        &self,
+        _queue: &QueueName,
+        _envelopes: Vec<Envelope>,
+        _options: &PushOptions,
+    ) -> Result<(), QueueError> {
+        Ok(())
+    }
+}
+
+fn filing() -> Jobs {
+    Jobs::new(Arc::new(Filing))
+}
+
+/// The data driver of an app whose pushes its units keep.
+struct Keeping;
+
+/// One unit: the work it holds until it settles, over an outbox.
+#[derive(Clone, Default)]
+struct Unit(Arc<Mutex<Vec<Deferred>>>);
+
+impl Unit {
+    fn held(&self) -> Vec<Deferred> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl UnitOfWork for Keeping {
+    fn open(&self, _spec: &UnitSpec) -> Result<Box<dyn OpenUnit>, UnhonouredError> {
+        Ok(Box::new(Unit::default()))
+    }
+
+    fn settle_net(&self) -> Duration {
+        Duration::from_secs(16)
+    }
+}
+
+impl OpenUnit for Unit {
+    fn executor(&self) -> Arc<dyn Executor> {
+        Arc::new(self.clone())
+    }
+
+    fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
+        Box::pin(async move {
+            let held = self.held();
+            if ok {
+                for work in held {
+                    work.await;
+                }
+            }
+            Settlement::Settled
+        })
+    }
+}
+
+impl Executor for Unit {
+    fn holds(&self) -> Holds<'_> {
+        Holds::Transaction(self)
+    }
+}
+
+impl HeldTransaction for Unit {
+    fn after_commit(&self, work: Deferred) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(work);
+    }
+
+    fn savepoint(&self) -> Arc<dyn AtomicBlock> {
+        unreachable!("no test opens a savepoint on this unit")
+    }
+
+    fn outbox(&self) -> Option<&dyn Outbox> {
+        Some(self)
+    }
+}
+
+impl Outbox for Unit {
+    fn write(
+        &self,
+        _records: Vec<OutboxRecord>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), OutboxError>> + Send + '_>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+impl OutboxKept for Unit {
+    fn remove<'a>(
+        &'a self,
+        _queue: &'a str,
+        _id: uuid::Uuid,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, OutboxError>> + Send + 'a>> {
+        unreachable!("no test cancels")
+    }
+
+    fn remove_unique<'a>(
+        &'a self,
+        _queue: &'a str,
+        _key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, OutboxError>> + Send + 'a>> {
+        unreachable!("no test cancels")
+    }
+}
+
+fn capturing() -> TestAppBuilder {
+    HeadlessApp::builder().provide(sending()).mail_capture()
+}
+
+async fn sender() -> (HeadlessApp, Arc<Mailer>) {
+    let app = capturing()
+        .module::<SendingModule>()
+        .build_headless()
+        .await
+        .expect("an app sending mail boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    (app, mailer)
+}
+
+async fn pusher() -> (HeadlessApp, Arc<Jobs>) {
+    let app = capturing()
+        .module::<PushingModule>()
+        .provide(filing())
+        .provide_dyn::<dyn UnitOfWork>(Arc::new(Keeping))
+        .build_headless()
+        .await
+        .expect("an app pushing mail boots");
+    let jobs = app.container().get::<Jobs>().expect("provided");
+    (app, jobs)
+}
+
+/// What the assertion `failing` panicked with.
+fn said(failing: impl FnOnce()) -> String {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(failing))
+        .expect_err("the assertion fails");
+    nest_rs_core::panic::panic_message(payload.as_ref())
+}
+
+#[tokio::test]
+async fn a_mail_sent_is_read_back_by_its_type_and_its_recipient() {
+    let (app, mailer) = sender().await;
+    mailer.send(published()).await.expect("captured");
+    let mail = app.mail().assert_sent::<PostPublishedMail>(ADA);
+    assert_eq!(mail.text(), "Hello Ada");
+    assert_eq!(app.mail().sent::<PostPublishedMail>().len(), 1);
+    assert!(app.mail().sent::<WelcomeMail>().is_empty());
+    app.mail().assert_not_sent::<WelcomeMail>(ADA);
+    app.mail()
+        .assert_not_sent::<PostPublishedMail>("bob@acme.test");
+}
+
+#[tokio::test]
+async fn a_copy_s_reader_is_a_recipient_blind_or_not() {
+    let (app, mailer) = sender().await;
+    let mail = published()
+        .with_cc("bob@acme.test")
+        .and_then(|mail| mail.with_bcc("cat@acme.test"))
+        .expect("a mail");
+    mailer.send(mail).await.expect("captured");
+    for reader in [ADA, "bob@acme.test", "Cat <cat@acme.test>"] {
+        app.mail().assert_sent::<PostPublishedMail>(reader);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_assertion_names_the_mails_by_type_and_no_address_but_its_own() {
+    let (app, mailer) = sender().await;
+    let nothing = said(|| {
+        app.mail().assert_sent::<PostPublishedMail>(ADA);
+    });
+    assert_eq!(
+        nothing,
+        "expected exactly one `PostPublishedMail` sent to ada@acme.test, found 0 — nothing was sent"
+    );
+
+    let hidden = |mail: MailMessage| mail.with_cc("hidden@acme.test").expect("a mail");
+    for _ in 0..2 {
+        mailer.send(hidden(published())).await.expect("captured");
+    }
+    mailer
+        .send(hidden(WelcomeMail.to("bob@acme.test").expect("a mail")))
+        .await
+        .expect("captured");
+    let twice = said(|| {
+        app.mail().assert_sent::<PostPublishedMail>(ADA);
+    });
+    assert_eq!(
+        twice,
+        "expected exactly one `PostPublishedMail` sent to ada@acme.test, found 2 — sent so far: \
+         `PostPublishedMail` 2, `WelcomeMail` 1"
+    );
+    let unexpected = said(|| app.mail().assert_not_sent::<PostPublishedMail>(ADA));
+    assert_eq!(
+        unexpected,
+        "expected no `PostPublishedMail` sent to ada@acme.test, found 2"
+    );
+}
+
+#[tokio::test]
+async fn the_next_mails_fail_in_the_order_asked_and_are_listed_nowhere() {
+    let (app, mailer) = sender().await;
+    app.mail()
+        .fail_next(MailError::permanent(std::io::Error::other("no such box")));
+    app.mail()
+        .fail_next(MailError::transient(std::io::Error::other("busy")));
+    let first = mailer.send(published()).await.expect_err("refused");
+    let second = mailer.send(published()).await.expect_err("refused");
+    assert_eq!([first.is_permanent(), second.is_permanent()], [true, false]);
+    app.mail().assert_not_sent::<PostPublishedMail>(ADA);
+    mailer.send(published()).await.expect("the third leaves");
+    app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
+#[tokio::test]
+async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
+    let (app, jobs) = pusher().await;
+    let rolled_back: Result<(), &str> = app
+        .system_unit(|| async {
+            jobs.push(MailQueue, published()).await.expect("kept");
+            Err("the service refused")
+        })
+        .await;
+    rolled_back.expect_err("rolled back");
+    app.mail().assert_not_pushed::<PostPublishedMail>(ADA);
+
+    app.system_unit(|| async {
+        jobs.push(MailQueue, published()).await?;
+        app.mail().assert_not_pushed::<PostPublishedMail>(ADA);
+        Ok::<_, QueueError>(())
+    })
+    .await
+    .expect("committed");
+    let mail = app.mail().assert_pushed::<PostPublishedMail>(ADA);
+    assert_eq!(mail.text(), "Hello Ada");
+    assert_eq!(app.mail().pushed::<PostPublishedMail>().len(), 1);
+    app.mail().assert_not_sent::<PostPublishedMail>(ADA);
+
+    let missing = said(|| {
+        app.mail().assert_pushed::<WelcomeMail>(ADA);
+    });
+    assert_eq!(
+        missing,
+        "expected exactly one `WelcomeMail` pushed to ada@acme.test, found 0 — pushed so far: \
+         `PostPublishedMail` 1"
+    );
+    let unexpected = said(|| app.mail().assert_not_pushed::<PostPublishedMail>(ADA));
+    assert_eq!(
+        unexpected,
+        "expected no `PostPublishedMail` pushed to ada@acme.test, found 1"
+    );
+}
+
+fn refused(booted: anyhow::Result<HeadlessApp>) -> String {
+    let Err(error) = booted else {
+        panic!("the boot is refused");
+    };
+    error.to_string()
+}
+
+#[tokio::test]
+async fn an_app_sending_and_pushing_no_mail_is_refused() {
+    let booted = capturing().module::<PushingModule>().build_headless().await;
+    assert_eq!(
+        refused(booted),
+        "mail_capture records the mails an app sends or pushes, and this app provides neither \
+         `Mailer` nor `Jobs`: import `MailModule`, `MailQueueModule` or the queue backend its \
+         pushes go through"
+    );
+}
+
+#[tokio::test]
+async fn an_app_sharing_its_jobs_with_a_captured_one_is_refused() {
+    let jobs = filing();
+    let boot = |jobs: Jobs| {
+        capturing()
+            .module::<PushingModule>()
+            .provide(jobs)
+            .build_headless()
+    };
+    let first = boot(jobs.clone()).await.expect("the first one boots");
+    assert_eq!(
+        refused(boot(jobs).await),
+        "this app's `Jobs` is shared with an app whose capture already records its pushes: boot \
+         one of the two without `mail_capture`"
+    );
+    first.close().await;
+}
+
+/// A vendor's transport, bound as its module binds it.
+struct Vendor;
+
+#[async_trait]
+impl MailTransport for Vendor {
+    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+        unreachable!("the capture takes its place")
+    }
+}
+
+struct VendorModule;
+
+impl Module for VendorModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder.provide_declared_factory::<Arc<dyn MailTransport>, _, _>(
+            nest_rs_mail::BACKEND_REMEDY,
+            |_| async { Ok(Arc::new(Vendor) as Arc<dyn MailTransport>) },
+        )
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [MailModule, VendorModule])]
+struct VendorSendingModule;
+
+#[tokio::test]
+async fn the_capture_takes_the_place_of_a_vendor_s_transport() {
+    let app = capturing()
+        .module::<VendorSendingModule>()
+        .build_headless()
+        .await
+        .expect("an app over a vendor's transport boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("captured");
+    app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
+#[tokio::test]
+async fn every_app_the_harness_boots_reads_its_capture() {
+    let http = TestApp::builder()
+        .provide(sending())
+        .mail_capture()
+        .module::<SendingModule>()
+        .build()
+        .await
+        .expect("the HTTP app boots");
+    let _: &MailCapture = http.mail();
+    http.close().await;
+
+    let ws = TestApp::builder()
+        .provide(sending())
+        .mail_capture()
+        .module::<GatewayModule>()
+        .build_ws()
+        .await
+        .expect("the gateway app serves");
+    let _: &MailCapture = ws.mail();
+    ws.close().await;
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "the app was booted with no mail capture: add `.mail_capture()` to its \
+                           builder"
+)]
+async fn an_app_booted_without_a_capture_says_how_to_have_one() {
+    let app = HeadlessApp::builder()
+        .provide(sending())
+        .module::<PushingModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    app.mail();
+}

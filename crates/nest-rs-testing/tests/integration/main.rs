@@ -31,6 +31,7 @@ mod https_peer;
 mod interceptors;
 mod layer_pool;
 mod lifecycle_hooks;
+mod mail_capture;
 mod mcp;
 mod operation_lines;
 mod pipe_codes;

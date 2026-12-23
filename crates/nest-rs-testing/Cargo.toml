@@ -53,7 +53,16 @@ ws = ["http", "dep:tokio-tungstenite", "dep:futures-util", "dep:nest-rs-ws"]
 # `test-util` (not part of `full`) is what pauses time under a backend running
 # in process. With it, a test app's boot arms the outbox of an app binding a
 # store and a queue backend, as the binary's relay does.
-queue = ["dep:nest-rs-queue", "dep:serde", "tokio/test-util"]
+queue = [
+    "dep:nest-rs-queue",
+    "dep:serde",
+    "tokio/test-util",
+    # Beside `mail`, the capture records the mails an app pushes too.
+    "nest-rs-mail?/queue",
+]
+# The mails an app sends, and pushes beside `queue`, read back by a test in
+# place of leaving (`TestAppBuilder::mail_capture`, `MailCapture`).
+mail = ["dep:nest-rs-mail"]
 # A test certificate authority (`TestAuthority`): the certificates a TLS test
 # presents or trusts, issued in process rather than committed, and the
 # handshakes a double accepts with them and dials a service with; and the
@@ -114,6 +123,8 @@ nest-rs-ws = { workspace = true, optional = true }
 # kit's job's derives, and the HTTP client's `body_json`, `form` and
 # `assert_json`.
 nest-rs-queue = { workspace = true, optional = true }
+# Behind `mail`: the transport the capture stands in for, and the mails it reads.
+nest-rs-mail = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 # Behind `authn`: the `JwtService` `TestApp::bearer` signs with, and the seam
 # the app's own verifies through.
@@ -137,7 +148,7 @@ sea-orm-migration = { workspace = true, optional = true }
 # `TestAuthority` on whatever features a caller builds with, `guard_markers`
 # opens a real socket (`build_ws`), and `graphql` drives a subscription
 # (`graphql_socket`).
-nest-rs-testing = { path = ".", features = ["authn", "authz", "graphql", "http", "orm", "tls", "ws"] }
+nest-rs-testing = { path = ".", features = ["authn", "authz", "graphql", "http", "mail", "orm", "queue", "tls", "ws"] }
 # `transport_parity` boots one module serving both in-band endpoints to pin
 # that they answer one app wiring identically. That is cross-crate wiring (the
 # global pool × graphql × mcp), so it lives here rather than in any single
@@ -161,6 +172,8 @@ validator.workspace = true
 # trait + a typed error to throw and catch.
 thiserror.workspace = true
 async-trait.workspace = true
+# What an outbox's record is named by, in the data driver `mail_capture.rs` writes.
+uuid.workspace = true
 # The suite declares guards, global pools and per-argument pipes as an app
 # does, so it names their contracts. Path-only, so publishing drags none.
 nest-rs-guards = { path = "../nest-rs-guards" }

@@ -19,6 +19,7 @@ mod module;
 mod outbox;
 #[path = "../harness/outbox.rs"]
 mod outbox_store;
+mod push_recorder;
 mod queue;
 mod queue_name;
 mod unit;

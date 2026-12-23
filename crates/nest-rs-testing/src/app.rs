@@ -44,6 +44,10 @@ pub(crate) struct Kept {
     /// [`ephemeral_signing_key`](TestAppBuilder::ephemeral_signing_key).
     #[cfg(feature = "authn")]
     pub(crate) signer: Option<crate::signer::Signer>,
+    /// The mails the app sent and pushed, with
+    /// [`mail_capture`](TestAppBuilder::mail_capture).
+    #[cfg(feature = "mail")]
+    pub(crate) mail: Option<Arc<crate::MailCapture>>,
 }
 
 impl TestAppBuilder {
@@ -58,8 +62,8 @@ impl TestAppBuilder {
     }
 
     /// Build the app: its database first, the connection seeded, then the
-    /// four phases, then its outbox armed and the signer of its tokens
-    /// proven. A boot failing past the build is closed before the error
+    /// four phases, then its outbox armed, its mail capture seated and the
+    /// signer of its tokens proven. A boot failing past the build is closed before the error
     /// returns.
     pub(crate) async fn boot(self) -> Result<(App, Kept)> {
         #[cfg(feature = "orm")]
@@ -72,6 +76,14 @@ impl TestAppBuilder {
             app.close().await;
             return Err(refused);
         }
+        #[cfg(feature = "mail")]
+        let mail = match crate::MailCapture::seated(app.container()) {
+            Ok(mail) => mail,
+            Err(refused) => {
+                app.close().await;
+                return Err(refused);
+            }
+        };
         #[cfg(feature = "authn")]
         let signer = match crate::signer::Signer::proven(app.container()).await {
             Ok(signer) => signer,
@@ -85,6 +97,8 @@ impl TestAppBuilder {
             database,
             #[cfg(feature = "authn")]
             signer,
+            #[cfg(feature = "mail")]
+            mail,
         };
         Ok((app, kept))
     }
@@ -228,6 +242,14 @@ mod http {
         /// [`Draining`](nest_rs_core::AppState::Draining).
         pub fn lifecycle(&self) -> &Arc<AppLifecycle> {
             self.app.lifecycle()
+        }
+
+        /// The mails the app sent and pushed. Panics when it was booted without
+        /// [`mail_capture`](TestAppBuilder::mail_capture).
+        #[cfg(feature = "mail")]
+        #[track_caller]
+        pub fn mail(&self) -> &crate::MailCapture {
+            self.kept.mail()
         }
 
         /// Stop the app as [`App::close`] does: the shutdown phases in reverse, the

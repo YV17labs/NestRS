@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::climb::climbs;
 use super::evidence::Source;
+use super::modules::{Modules, canonical};
 use super::role::{Package, Place, Role, judge, readings};
 use super::{Breach, Finding};
 use crate::error::CliResult;
@@ -33,18 +34,61 @@ pub struct Scan {
 
 /// Walk every `src/` file under `root` and read each type's name against the
 /// file it stands in, and each path against the module it stands in. A
-/// workspace's root manifest that does not read fails it.
+/// workspace's root manifest that does not read fails it. A file only a `#[cfg(test)]`
+/// leads to answers for neither.
 pub fn scan(root: &Path) -> CliResult<Scan> {
-    let mut out = Scan::default();
-    walk(root, root, None, &mut out)?;
+    let mut walked = Walked::default();
+    walk(root, None, &mut walked)?;
+    let Walked {
+        files,
+        modules,
+        unreadable,
+    } = walked;
+    let mut out = Scan {
+        unreadable,
+        ..Scan::default()
+    };
+    let test_only = modules.test_only();
+    for (path, read) in files {
+        if test_only.contains(canonical(&path).as_path()) {
+            continue;
+        }
+        let relative = path.trim_prefix(root);
+        match read {
+            Ok(Judged { named, breaches }) => {
+                out.checked += usize::from(named);
+                out.findings
+                    .extend(breaches.into_iter().map(|breach| Finding {
+                        path: relative.to_path_buf(),
+                        breach,
+                    }));
+            }
+            Err(refused) => out.unparsable.push((relative.to_path_buf(), refused)),
+        }
+    }
     out.findings.sort_by(|a, b| a.path.cmp(&b.path));
     out.unparsable.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
+/// What a walk read, before it is known which files are a test's.
+#[derive(Default)]
+struct Walked {
+    files: Vec<(PathBuf, syn::Result<Judged>)>,
+    modules: Modules,
+    unreadable: Vec<(PathBuf, std::io::Error)>,
+}
+
+/// What the rules say of one file.
+struct Judged {
+    /// Whether the naming law judges it: it declares a type.
+    named: bool,
+    breaches: Vec<Breach>,
+}
+
 /// `package` is carried down from the innermost `src/` entered: only source is judged, and a
 /// `tests/` tree names its files for the `src/` concern they cover.
-fn walk(dir: &Path, root: &Path, package: Option<&Package>, out: &mut Scan) -> CliResult<()> {
+fn walk(dir: &Path, package: Option<&Package>, out: &mut Walked) -> CliResult<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -69,45 +113,50 @@ fn walk(dir: &Path, root: &Path, package: Option<&Package>, out: &mut Scan) -> C
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if !SKIPPED.contains(&name) && !name.starts_with('.') {
                 let entered = (name == "src").then(|| Package::of(&path)).transpose()?;
-                walk(&path, root, entered.as_ref().or(package), out)?;
+                walk(&path, entered.as_ref().or(package), out)?;
             }
         } else if let Some(package) = package
             && name.ends_with(".rs")
         {
-            inspect(&path, root, package, out);
+            inspect(path, package, out);
         }
     }
     Ok(())
 }
 
-fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
-    let Some(place) = Place::of(path, package).filter(|place| !place.is_unread()) else {
+fn inspect(path: PathBuf, package: &Package, out: &mut Walked) {
+    let Some(place) = Place::of(&path, package) else {
         return;
     };
-    let source = match std::fs::read_to_string(path) {
+    let source = match std::fs::read_to_string(&path) {
         Ok(source) => source,
+        // No rule reads it, so nothing is left unjudged.
+        Err(_) if place.is_unread() => return,
         Err(e) => {
-            out.unreadable.push((path.to_path_buf(), e));
+            out.unreadable.push((path, e));
             return;
         }
     };
-    let relative = path.trim_prefix(root);
     // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
     // template string.
-    let file = match syn::parse_file(&source) {
-        Ok(file) => file,
-        Err(refused) => {
-            out.unparsable.push((relative.to_path_buf(), refused));
-            return;
-        }
-    };
+    let parsed = syn::parse_file(&source);
+    if let Ok(file) = &parsed {
+        out.modules.add(&path, file);
+    }
+    if !place.is_unread() {
+        let judged = parsed.map(|file| judged(&place, &path, &file));
+        out.files.push((path, judged));
+    }
+}
 
+fn judged(place: &Place, path: &Path, file: &syn::File) -> Judged {
+    let mut named = false;
     let mut breaches = Vec::new();
     if place.names_a_type() {
-        let source = Source::read(&file);
+        let source = Source::read(file);
         if !source.types.is_empty() {
-            out.checked += 1;
-            breaches = judge(&place, &source);
+            named = true;
+            breaches = judge(place, &source);
             if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
                 breaches.push(Breach::Slot {
                     declared: source.vocabulary,
@@ -115,12 +164,8 @@ fn inspect(path: &Path, root: &Path, package: &Package, out: &mut Scan) {
             }
         }
     }
-    breaches.extend(climbs(&file, place.module_path()));
-    out.findings
-        .extend(breaches.into_iter().map(|breach| Finding {
-            path: relative.to_path_buf(),
-            breach,
-        }));
+    breaches.extend(climbs(file, place.module_path()));
+    Judged { named, breaches }
 }
 
 /// Whether a vocabulary file's stem reaches nothing the file declares. A role's
@@ -266,6 +311,119 @@ mod tests {
                 .collect();
             assert_eq!(paths, Vec::from_iter(rooted), "{file}");
             assert_eq!(scan.checked, 0, "{file}");
+        }
+    }
+
+    /// A file every way to which passes a `#[cfg(test)]` is a test's, wherever that gate
+    /// stands; one another way leads to, or none, is not.
+    #[test]
+    fn a_file_only_a_test_leads_to_is_judged_by_no_rule() {
+        /// Breaks both rules.
+        const JUDGED: &str =
+            "pub struct DeskOperator;\nmod a { mod b { use super::super::Above; } }";
+        let gated: &[&[(&str, &str)]] = &[
+            &[
+                ("posts/http/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/http.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures/mod.rs", "mod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/mod.rs",
+                    "#[cfg(test)]\nmod checks {\n    mod user;\n}",
+                ),
+                ("posts/checks/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/mod.rs",
+                    "mod inner {\n    #[cfg(test)]\n    mod user;\n}",
+                ),
+                ("posts/inner/user.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/service.rs",
+                    "#[cfg(test)]\n#[path = \"service_checks.rs\"]\nmod checks;",
+                ),
+                ("posts/service_checks.rs", "mod user;"),
+                ("posts/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "mod fixtures;"),
+                ("posts/fixtures/mod.rs", "#![cfg(test)]\nmod user;"),
+                ("posts/fixtures/user.rs", JUDGED),
+            ],
+            &[
+                ("lib.rs", "#[cfg(test)]\nmod testing;"),
+                ("testing.rs", "mod user;"),
+                ("testing/user.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod r#match;"),
+                ("posts/match.rs", JUDGED),
+            ],
+            &[
+                ("posts/mod.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("posts/fixtures.rs", "fn half("),
+            ],
+        ];
+        let built: &[&[(&str, &str)]] = &[
+            &[
+                ("posts/http/mod.rs", "mod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("posts/http/mod.rs", "#[cfg(not(test))]\nmod fixtures;"),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(any(test, feature = \"fixtures\"))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                (
+                    "posts/http/mod.rs",
+                    "#[cfg(test)]\npub mod fixtures;\n#[cfg(not(test))]\nmod fixtures;",
+                ),
+                ("posts/http/fixtures.rs", JUDGED),
+            ],
+            &[
+                ("lib.rs", "#[cfg(test)]\nmod fixtures;"),
+                ("main.rs", "mod fixtures;"),
+                ("fixtures.rs", JUDGED),
+            ],
+            &[("posts/fixtures.rs", JUDGED)],
+        ];
+        for (trees, findings, checked) in [(gated, 0, 0), (built, 2, 1)] {
+            for tree in trees {
+                let files = tree
+                    .iter()
+                    .map(|(path, source)| {
+                        let path = format!("crates/features/src/{path}");
+                        (path, vec![(*source).to_owned()])
+                    })
+                    .collect();
+                let scan = scan_tree(&files);
+                assert_eq!(
+                    scan.findings.len(),
+                    findings,
+                    "{tree:?}: {:?}",
+                    scan.findings
+                );
+                assert_eq!(scan.checked, checked, "{tree:?}");
+            }
         }
     }
 

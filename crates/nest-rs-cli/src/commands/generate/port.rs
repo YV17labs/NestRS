@@ -13,13 +13,10 @@ use std::path::{Path, PathBuf};
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
-use syn::{
-    Expr, ExprLit, Ident, ImplItem, Item, Lit, LitStr, Meta, MetaNameValue, Token, Type, UseTree,
-    Visibility,
-};
+use syn::{Ident, ImplItem, Item, LitStr, Token, Type, UseTree, Visibility};
 
 use crate::error::{CliError, CliResult, read_if_exists};
-use crate::lint::{is_cfg_test, is_test_only};
+use crate::lint::{canonical, is_cfg_test, is_test_only, path_attribute};
 use crate::naming::{Names, Transport};
 use crate::scaffold::in_its_own_file;
 
@@ -663,29 +660,6 @@ fn built(items: Vec<Item>) -> Vec<Item> {
         .into_iter()
         .filter(|item| !is_test_only(item))
         .collect()
-}
-
-/// `path`, resolved where it exists, so two spellings of one file are one.
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// The file a `#[path = "…"]` names, relative to where it is resolved.
-fn path_attribute(attributes: &[syn::Attribute]) -> Option<PathBuf> {
-    attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("path"))
-        .find_map(|attribute| match &attribute.meta {
-            Meta::NameValue(MetaNameValue {
-                value:
-                    Expr::Lit(ExprLit {
-                        lit: Lit::Str(path),
-                        ..
-                    }),
-                ..
-            }) => Some(PathBuf::from(path.value())),
-            _ => None,
-        })
 }
 
 /// One `impl CrudService for <service>`, and the path its `type Entity` spells.

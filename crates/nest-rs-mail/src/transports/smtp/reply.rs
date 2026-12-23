@@ -1,10 +1,10 @@
 use std::io;
 
-use lettre::transport::smtp::extension::ServerInfo;
 use lettre::transport::smtp::response::{Category, Code, Detail, Response, Severity};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _};
 
 use super::error::{Refusal, SmtpError, Step};
+use super::offer::SmtpOffer;
 
 /// The most one reply may hold, its line endings included.
 const LONGEST: u64 = 100_000;
@@ -67,15 +67,10 @@ impl Reply {
         Refusal::new(self.code, self.lines.first().map_or("", String::as_str))
     }
 
-    /// What the server offers, where this answers EHLO; `None` where it names
-    /// itself by no word.
-    pub(super) fn offered(self) -> Option<ServerInfo> {
-        let code = Code::new(
-            Severity::PositiveCompletion,
-            Category::MailSystem,
-            Detail::Zero,
-        );
-        ServerInfo::from_response(&Response::new(code, self.lines)).ok()
+    /// What the server offers, where this answers EHLO: its first line names the
+    /// server.
+    pub(super) fn offered(&self) -> SmtpOffer {
+        SmtpOffer::read(self.lines.iter().skip(1).map(String::as_str))
     }
 
     /// The challenge a 334 is, as an AUTH mechanism reads one.

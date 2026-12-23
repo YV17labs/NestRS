@@ -8,23 +8,32 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod carrier;
 mod mail;
 mod mailer;
 mod message;
 mod module;
 mod queue;
+mod redirect;
+mod signer;
 #[path = "../harness/smtp_peer.rs"]
 mod smtp_peer;
+#[path = "../harness/system_store.rs"]
+mod system_store;
 mod transports;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nest_rs_core::async_trait;
-use nest_rs_mail::{MailConfig, MailDelivery, MailError, MailQueue, MailTransport, mail};
-use nest_rs_queue::__private::consume::Delivery;
-use nest_rs_queue::{
-    Capabilities, ProcessMethod, Queue as _, QueueBackend, QueueName, WIRE_FORMAT_VERSION,
+use nest_rs_core::__private::current_correlation;
+use nest_rs_core::{Instanced, TraceId, async_trait, injectable, instance, module};
+use nest_rs_events::{EventsModule, listeners};
+use nest_rs_mail::{
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailSentEvent, MailTransport, mail,
 };
+use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
+use nest_rs_queue::__private::nest_rs_database::UnitOfWork;
+use nest_rs_queue::{Capabilities, ProcessMethod, QueueBackend, QueueName, WIRE_FORMAT_VERSION};
 use nest_rs_testing::{HeadlessApp, TestAppBuilder};
 use serde_json::{Value, json};
 
@@ -37,12 +46,17 @@ const WELCOME: WelcomeMail = WelcomeMail {
     name: "Name-marked",
 };
 
+/// The mailer an app opens beside the default one.
+#[instance]
+struct Newsletter;
+
 /// What a transport double answers the next mail.
 type Answer = Box<dyn Fn() -> Result<(), MailError> + Send + Sync>;
 
 /// A transport keeping each delivery it accepted.
 #[derive(Default)]
 struct Recorder {
+    asked: AtomicUsize,
     accepted: Mutex<Vec<(String, String)>>,
     answer: Option<Answer>,
     closed: Mutex<bool>,
@@ -56,6 +70,11 @@ impl Recorder {
         })
     }
 
+    /// How many mails it was asked to take, refused ones included.
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+
     /// The Message-ID and the sender of each mail accepted.
     fn accepted(&self) -> Vec<(String, String)> {
         self.accepted.lock().expect("lock").clone()
@@ -65,6 +84,7 @@ impl Recorder {
 #[async_trait]
 impl MailTransport for Recorder {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         if let Some(answer) = &self.answer {
             answer()?;
         }
@@ -75,10 +95,59 @@ impl MailTransport for Recorder {
         Ok(())
     }
 
+    async fn check(&self) -> Result<(), MailError> {
+        self.answer.as_ref().map_or(Ok(()), |answer| answer())
+    }
+
     async fn close(&self) -> Result<(), MailError> {
         *self.closed.lock().expect("lock") = true;
         Ok(())
     }
+}
+
+/// What an app hears of its mails, printed whole.
+#[injectable]
+#[derive(Default)]
+struct MailsListener {
+    heard: Mutex<Vec<String>>,
+    /// The trace the last one sent was heard under.
+    trace: Mutex<Option<TraceId>>,
+}
+
+#[listeners]
+impl MailsListener {
+    #[on_event]
+    async fn on_sent(&self, event: MailSentEvent) {
+        *self.trace.lock().expect("lock") = current_correlation().map(|it| it.trace_id());
+        self.heard.lock().expect("lock").push(format!("{event:?}"));
+    }
+
+    #[on_event]
+    async fn on_failed(&self, event: MailFailedEvent) {
+        self.heard.lock().expect("lock").push(format!("{event:?}"));
+    }
+}
+
+#[module(imports = [EventsModule], providers = [MailsListener])]
+struct HearingModule;
+
+/// Stop `app`, its hooks run: a queued mail's listeners outlive its job.
+async fn stopped(app: HeadlessApp) {
+    app.init().await.expect("no init hook fails");
+    app.close().await;
+}
+
+/// Everything `app` heard of its mails until it stopped, oldest first.
+async fn heard(app: HeadlessApp) -> Vec<String> {
+    let listener = app.container().get::<MailsListener>().expect("provided");
+    stopped(app).await;
+    let heard = listener.heard.lock().expect("lock").clone();
+    for event in &heard {
+        for marked in ["ada", "no-reply", "marked"] {
+            assert!(!event.contains(marked), "{event}");
+        }
+    }
+    heard
 }
 
 /// A config naming a sender and no server.
@@ -87,6 +156,17 @@ fn sending() -> MailConfig {
         from: Some("Acme <no-reply@acme.test>".parse().expect("an address")),
         ..MailConfig::default()
     }
+}
+
+/// What `Newsletter`'s mailer sends by, under a sender of its own.
+fn newsletter(app: TestAppBuilder, transport: Arc<dyn MailTransport>) -> TestAppBuilder {
+    app.provide(Instanced::<Newsletter, MailConfig>::from(MailConfig {
+        from: Some("news@letters.test".parse().expect("an address")),
+        ..MailConfig::default()
+    }))
+    .provide(Instanced::<Newsletter, Arc<dyn MailTransport>>::from(
+        transport,
+    ))
 }
 
 /// An app whose transport is `transport`, seeded, under `config`.
@@ -100,19 +180,28 @@ fn over(transport: Arc<dyn MailTransport>, config: MailConfig) -> TestAppBuilder
 /// The attempt runs in process, so the backend it names only labels the span.
 static IN_PROCESS: QueueBackend = QueueBackend::new("in-process", Capabilities::NONE);
 
-fn method() -> &'static ProcessMethod {
-    nest_rs_core::inventory::iter::<ProcessMethod>()
-        .find(|method| method.queue() == MailQueue::NAME)
-        .expect("the port drains its own queue")
+/// What `app` drains `queue` with, where it drains it.
+fn method(app: &HeadlessApp, queue: &str) -> Option<&'static ProcessMethod> {
+    consume::discover(app.container(), &IN_PROCESS)
+        .expect("the declared consumers are honoured")
+        .into_iter()
+        .find(|method| method.queue() == queue)
+}
+
+/// One attempt at `delivery`, as the worker of `app` runs it.
+async fn attempt(app: &HeadlessApp, delivery: &mut Delivery) -> AttemptOutcome {
+    let method = method(app, delivery.queue().as_str()).expect("the app drains the queue");
+    let unit_of_work = app.container().get_dyn::<dyn UnitOfWork>();
+    consume::attempt(method, delivery, app.container().clone(), unit_of_work).await
 }
 
 /// The id the job was pushed under.
 const JOB: &str = "01997c5e-0000-7000-8000-000000000001";
 
-fn delivered(payload: Value) -> Delivery {
+fn delivered(queue: &str, payload: Value) -> Delivery {
     Delivery::new(
         &IN_PROCESS,
-        QueueName::new(MailQueue::NAME).expect("a queue's name"),
+        QueueName::new(queue.to_owned()).expect("a queue's name"),
         json!({ "v": WIRE_FORMAT_VERSION, "id": JOB, "payload": payload }),
     )
 }

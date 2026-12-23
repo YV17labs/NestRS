@@ -93,6 +93,25 @@ async fn a_blind_copy_is_a_recipient_no_header_names() {
     assert!(!head.to_lowercase().contains("bcc:"), "{head}");
 }
 
+#[tokio::test]
+async fn a_bounce_returns_to_the_configured_address_and_no_header_shows_it() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let config = MailConfig {
+        return_path: "Bounces <bounces@mail.acme.test>".parse().ok(),
+        ..dialling(&peer, &authority)
+    };
+    let (_app, mailer) = booted(config).await;
+    let mail = WELCOME.to("ada@home.test").expect("a mail");
+    let id = mailer.send(mail).await.expect("accepted");
+    let accepted = peer.messages().remove(0);
+    assert_eq!(accepted.from, "bounces@mail.acme.test");
+    let head = headers(&accepted.data);
+    assert!(head.contains("From: Acme <no-reply@acme.test>"), "{head}");
+    assert!(!head.to_lowercase().contains("bounces"), "{head}");
+    assert!(id.to_string().ends_with("@acme.test>"), "{id}");
+}
+
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]
 struct DottedMail;
 

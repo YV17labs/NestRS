@@ -4,18 +4,18 @@ use std::time::Duration;
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
 use nest_rs_config::{Environment, Namespaced as _, var_name};
 use nest_rs_core::{
-    App, BudgetPastNetError, Collecting, ContainerBuilder, ContestedDeclarationError, Module,
-    Registering, async_trait, injectable, module,
+    App, BudgetPastNetError, Collecting, ContainerBuilder, ContestedDeclarationError, Instanced,
+    Module, Registering, async_trait, injectable, module,
 };
 use nest_rs_http::Request;
 use nest_rs_mail::{
     BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailModule, MailTransport, Mailer,
 };
-use nest_rs_testing::HeadlessApp;
+use nest_rs_testing::{HeadlessApp, LogCapture};
 
-use crate::{Recorder, WELCOME, over, sending};
+use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending, stopped};
 
-/// A vendor's transport: the one method a transport writes, over whatever the
+/// A vendor's transport: the two methods a transport writes, over whatever the
 /// vendor's own client is.
 struct AcmeMailTransport {
     sent: Arc<Recorder>,
@@ -29,6 +29,10 @@ impl MailTransport for AcmeMailTransport {
             return Err(MailError::permanent("a mail has a subject here"));
         }
         self.sent.deliver(delivery).await
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.sent.check().await
     }
 }
 
@@ -155,7 +159,7 @@ async fn an_app_naming_no_server_or_no_sender_is_refused_naming_the_variable() {
 }
 
 #[injectable]
-struct Newsletter {
+struct NewsletterService {
     #[inject]
     #[expect(
         dead_code,
@@ -164,7 +168,7 @@ struct Newsletter {
     mailer: Arc<Mailer>,
 }
 
-#[module(providers = [Newsletter])]
+#[module(providers = [NewsletterService])]
 struct WithoutThePort;
 
 #[tokio::test]
@@ -174,6 +178,61 @@ async fn an_app_injecting_the_mailer_alone_is_told_the_import() {
     };
     let said = format!("{refused:#}");
     assert!(said.contains("`nest_rs::mail::MailModule`"), "{said}");
+}
+
+/// The vendor bound to the named mailer alone.
+struct AcmeNewsletterModule;
+
+impl Module for AcmeNewsletterModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder.provide_declared_factory::<Instanced<Newsletter, Arc<dyn MailTransport>>, _, _>(
+            BACKEND_REMEDY,
+            |container| async move {
+                let sent = container.get::<Recorder>().unwrap_or_default();
+                let transport: Arc<dyn MailTransport> = Arc::new(AcmeMailTransport { sent });
+                Ok(transport.into())
+            },
+        )
+    }
+}
+
+#[module(imports = [
+    MailModule::for_root(in_memory()),
+    MailModule::for_root((Newsletter, in_memory())),
+    AcmeNewsletterModule,
+])]
+struct VendorOfOne;
+
+#[tokio::test]
+async fn a_vendor_declared_for_one_mailer_replaces_that_one_s_transport_alone() {
+    let logs = LogCapture::install();
+    let sent = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide_arc(sent.clone())
+        .module::<VendorOfOne>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let mail = || WELCOME.to("ada@acme.test").expect("a mail");
+    let default = app.container().get::<Mailer>().expect("provided");
+    default.send(mail()).await.expect("accepted");
+    let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+    assert_eq!(line.field("backend").as_deref(), Some("memory"));
+    assert_eq!(line.field("instance"), None);
+    assert!(sent.accepted().is_empty(), "the default keeps its URL's");
+
+    let named = app
+        .container()
+        .get::<Mailer<Newsletter>>()
+        .expect("provided");
+    named.send(mail()).await.expect("accepted");
+    assert_eq!(sent.accepted().len(), 1, "the vendor's transport sent it");
+    let line = logs.events().pop().expect("its own line");
+    assert_eq!(line.field("instance").as_deref(), Some("newsletter"));
 }
 
 /// A strategy mailing on a sign-in, so the authentication guard's net reaches
@@ -244,15 +303,93 @@ async fn a_send_waiting_as_long_as_the_guard_around_it_fails_the_boot() {
     }
 }
 
+/// With no bus in the app no listener is waited for, and no hook is said to have run.
 #[tokio::test]
-async fn closing_the_app_closes_the_transport() {
-    let transport = Arc::new(Recorder::default());
-    let app = over(transport.clone(), sending())
+async fn closing_the_app_closes_every_mailer_s_transport_and_that_alone() {
+    let logs = LogCapture::install();
+    let transports = [(); 2].map(|()| Arc::new(Recorder::default()));
+    let app = over(transports[0].clone(), sending());
+    let app = newsletter(app, transports[1].clone())
+        .module::<MailModule<Newsletter>>()
         .build_headless()
         .await
         .expect("boots");
-    app.close().await;
-    assert!(*transport.closed.lock().expect("lock"));
+    stopped(app).await;
+    for transport in transports {
+        assert!(*transport.closed.lock().expect("lock"));
+    }
+    let said = logs.events_at(tracing::Level::INFO);
+    let ran = |it: &str| {
+        said.iter()
+            .any(|line| line.field("method").as_deref() == Some(it))
+    };
+    assert!(!ran("hear_listeners_out"));
+}
+
+#[module(imports = [MailModule, MailModule<Newsletter>])]
+struct Both;
+
+/// Boot `M` on the process's variables, and answer what it was refused with.
+pub(crate) async fn refused_at_boot<M: Module>() -> String {
+    let Err(refused) = App::builder().module::<M>().build().await else {
+        panic!("the boot is refused");
+    };
+    format!("{refused:#}")
+}
+
+pub(crate) fn block_on<T>(run: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(run)
+}
+
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn each_mailer_reads_its_own_variables_and_is_refused_by_their_names() {
+    figment::Jail::expect_with(|jail| {
+        jail.clear_env();
+        jail.set_env(Environment::var_name(), "test");
+        let named = |key| var_name("mail__newsletter", key);
+        for (key, value) in [("URL", "memory:///"), ("FROM", "no-reply@acme.test")] {
+            jail.set_env(var_name("mail", key), value);
+        }
+        jail.set_env(named("URL"), "memory:///");
+        let refused = block_on(refused_at_boot::<Both>());
+        assert!(
+            refused.contains(&named("FROM")) && refused.contains("a mail names who sends it"),
+            "nothing is inherited: {refused}"
+        );
+
+        jail.set_env(named("FROM"), "news@letters.test");
+        block_on(async {
+            let app = App::builder()
+                .module::<Both>()
+                .build()
+                .await
+                .unwrap_or_else(|refused| panic!("{refused:#}"));
+            let container = app.container();
+            let mail = || WELCOME.to("ada@acme.test").expect("a mail");
+            let default = container.get::<Mailer>().expect("provided");
+            let sent = default.send(mail()).await.expect("accepted");
+            assert!(sent.to_string().ends_with("@acme.test>"), "{sent}");
+            let named = container.get::<Mailer<Newsletter>>().expect("provided");
+            let sent = named.send(mail()).await.expect("accepted");
+            assert!(sent.to_string().ends_with("@letters.test>"), "{sent}");
+        });
+
+        jail.set_env(named("URL"), "smtps://ada:s3cr3t@mail.test");
+        let refused = block_on(refused_at_boot::<Both>());
+        for key in ["URL", "USERNAME", "PASSWORD"] {
+            assert!(refused.contains(&named(key)), "{refused}");
+        }
+        assert!(!refused.contains("s3cr3t"), "{refused}");
+        Ok(())
+    });
 }
 
 #[module(imports = [MailModule::for_root(MailConfig { send_timeout: Duration::from_secs(9), ..in_memory() })])]
@@ -285,28 +422,20 @@ fn a_pin_is_the_base_the_process_s_variables_overlay_and_a_bare_import_reads_the
         let var = |key| var_name(MailConfig::NAMESPACE, key);
         jail.set_env(Environment::var_name(), "test");
         jail.set_env(var("FROM"), "Ops <ops@acme.test>");
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(async {
-                assert_eq!(
-                    config::<Pinned>().await,
-                    ("memory:///".into(), "ops@acme.test".into(), 9)
-                );
-            });
+        block_on(async {
+            assert_eq!(
+                config::<Pinned>().await,
+                ("memory:///".into(), "ops@acme.test".into(), 9)
+            );
+        });
         jail.set_env(var("URL"), "memory:///");
         jail.set_env(var("SEND_TIMEOUT_SECS"), "12");
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("a runtime")
-            .block_on(async {
-                assert_eq!(
-                    config::<Bare>().await,
-                    ("memory:///".into(), "ops@acme.test".into(), 12)
-                );
-            });
+        block_on(async {
+            assert_eq!(
+                config::<Bare>().await,
+                ("memory:///".into(), "ops@acme.test".into(), 12)
+            );
+        });
         Ok(())
     });
 }

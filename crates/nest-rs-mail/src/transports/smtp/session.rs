@@ -2,10 +2,10 @@ use std::fmt::Display;
 use std::pin::pin;
 use std::time::Duration;
 
-use lettre::Message;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::commands::{Auth, Data, Ehlo, Mail, Quit, Rcpt, Starttls};
-use lettre::transport::smtp::extension::{Extension, MailBodyParameter, MailParameter, ServerInfo};
+use lettre::transport::smtp::extension::{MailBodyParameter, MailParameter};
+use nest_rs_core::Secret;
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
@@ -13,20 +13,57 @@ use tokio_util::either::Either;
 
 use super::dialer::{SmtpDialer, within};
 use super::error::{SmtpError, Step};
+use super::mail::SmtpMail;
+use super::offer::SmtpOffer;
 use super::reply::Reply;
-use crate::backend::Security;
+use super::sign_in::SmtpSignIn;
+use crate::backend::{Security, SmtpServer};
 
 /// A connection the server answers mail commands on: opened, encrypted as its
 /// URL says, and signed in to where the config holds a credential.
 pub(super) struct SmtpSession<S = TcpStream> {
     stream: BufReader<Either<S, TlsStream<S>>>,
     /// What the server offers, as it said it on the connection a mail takes.
-    offered: ServerInfo,
+    offered: SmtpOffer,
     command_timeout: Duration,
+    /// The mails accepted on it.
+    carried: u32,
 }
 
 impl SmtpSession {
+    /// A session signed in as `dialer` says. A token the server refuses for good is
+    /// dropped, and a fresh one tried once, on a new connection.
     pub(super) async fn open(dialer: &SmtpDialer) -> Result<Self, SmtpError> {
+        let tokens = match &dialer.sign_in {
+            SmtpSignIn::Nobody => return Self::greeted(dialer).await,
+            SmtpSignIn::Password(held) => {
+                let mut session = Self::greeted(dialer).await?;
+                session.sign_in_by_password(held).await?;
+                return Ok(session);
+            }
+            SmtpSignIn::Token(tokens) => tokens,
+        };
+        let mut retried = false;
+        loop {
+            let token = tokens.token(dialer.command_timeout).await?;
+            let mut session = Self::greeted(dialer).await?;
+            let sent = tokens.user_and(&token);
+            match session.sign_in_by_token(sent, &dialer.server).await {
+                Ok(()) => return Ok(session),
+                Err(refused) if refused.is_sign_in_refused() => {
+                    tokens.forget(&token);
+                    if retried {
+                        return Err(refused);
+                    }
+                    retried = true;
+                }
+                Err(failed) => return Err(failed),
+            }
+        }
+    }
+
+    /// A session told who the client is, encrypted as its URL says.
+    async fn greeted(dialer: &SmtpDialer) -> Result<Self, SmtpError> {
         let connected = dialer.connect().await?;
         // A server greets once: in clear, where STARTTLS encrypts.
         let (stream, greets) = match dialer.server.security {
@@ -39,18 +76,47 @@ impl SmtpSession {
         };
         let mut stream = BufReader::new(stream);
         let offered = introduced(dialer, &mut stream, greets).await?;
-        if let Some(credentials) = dialer.credentials() {
-            let mechanism = offered
-                .get_auth_mechanism(&[Mechanism::Plain, Mechanism::Login])
-                .ok_or(SmtpError::NoAuth)?;
-            let signing_in = sign_in(&mut stream, mechanism, &credentials);
-            within(Step::Auth, dialer.command_timeout, signing_in).await?;
-        }
         Ok(Self {
             stream,
             offered,
             command_timeout: dialer.command_timeout,
+            carried: 0,
         })
+    }
+
+    async fn sign_in_by_password(
+        &mut self,
+        held: &Secret<(String, String)>,
+    ) -> Result<(), SmtpError> {
+        let mechanism = self.offered.password_mechanism().ok_or(SmtpError::NoAuth)?;
+        let (user, password) = held.expose_secret().clone();
+        let credentials = Credentials::new(user, password);
+        let signing_in = sign_in(&mut self.stream, mechanism, &credentials);
+        within(Step::Auth, self.command_timeout, signing_in).await
+    }
+
+    async fn sign_in_by_token(
+        &mut self,
+        (user, token): (&str, &str),
+        server: &SmtpServer,
+    ) -> Result<(), SmtpError> {
+        let mechanism = self.offered.token_mechanism();
+        let lines = mechanism
+            .ok_or(SmtpError::NoTokenAuth)?
+            .lines(user, token, server);
+        within(Step::Auth, self.command_timeout, async {
+            for line in lines {
+                let answered = ask(&mut self.stream, Step::Auth, line).await?;
+                if answered.challenge().is_none() {
+                    return Ok(());
+                }
+            }
+            Err(SmtpError::OutOfStep {
+                step: Step::Auth,
+                code: 334,
+            })
+        })
+        .await
     }
 }
 
@@ -59,9 +125,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SmtpSession<S> {
     /// answer the session the next mail may take. The first failure is the answer,
     /// at once, and its connection closes with it: the transaction may still be
     /// open on the server, its recipients named.
-    pub(super) async fn send(mut self, mail: &Message) -> Result<Self, SmtpError> {
+    pub(super) async fn send(mut self, mail: &SmtpMail) -> Result<Self, SmtpError> {
         match self.transact(mail).await {
-            Ok(()) => Ok(self),
+            Ok(()) => {
+                self.carried += 1;
+                Ok(self)
+            }
             Err(failed) => {
                 // A zero wait still says it: `timeout` polls the exchange before
                 // its clock.
@@ -71,43 +140,78 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SmtpSession<S> {
         }
     }
 
-    async fn transact(&mut self, mail: &Message) -> Result<(), SmtpError> {
-        let (envelope, written) = (mail.envelope(), mail.formatted());
-        let parameters = self.parameters(mail, &written)?;
+    /// How many mails the server accepted on it.
+    pub(super) const fn carried(&self) -> u32 {
+        self.carried
+    }
+
+    async fn transact(&mut self, mail: &SmtpMail) -> Result<(), SmtpError> {
+        let SmtpMail { envelope, written } = mail;
+        let parameters = self.parameters(mail)?;
         self.ask(Step::Mail, Mail::new(envelope.from().cloned(), parameters))
             .await?;
-        for recipient in envelope.to() {
-            self.ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]))
-                .await?;
-        }
+        self.name_recipients(envelope.to()).await?;
         self.ask(Step::Data, Data).await?;
         // Under the whole send's bound alone: a server scans a mail before it
         // answers, and one cut here may have been accepted.
-        hand_over(&mut self.stream, &stuffed(&written)).await
+        hand_over(&mut self.stream, &stuffed(written)).await
     }
 
-    /// What `MAIL` asks of the server for an address outside ASCII, wherever the
-    /// mail holds it: in its envelope or, whole, in a header.
-    fn parameters(&self, mail: &Message, written: &[u8]) -> Result<Vec<MailParameter>, SmtpError> {
-        let envelope = mail.envelope();
+    /// Ask the server for every recipient, and refuse the mail where it refused one:
+    /// DATA is then never said, so nobody is mailed.
+    async fn name_recipients(&mut self, recipients: &[lettre::Address]) -> Result<(), SmtpError> {
+        let mut refused = Vec::new();
+        for (rank, recipient) in (1..).zip(recipients) {
+            let asked = self.ask(Step::Rcpt, Rcpt::new(recipient.clone(), vec![]));
+            match asked.await {
+                Ok(()) => {}
+                Err(SmtpError::Refused { refusal, .. }) if !refusal.closes() => {
+                    refused.push((rank, refusal));
+                }
+                Err(failed) if refused.is_empty() => return Err(failed),
+                // What was already refused is the answer, whatever cut the asking short.
+                Err(_) => break,
+            }
+        }
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(SmtpError::RefusedRecipients {
+            refused,
+            of: recipients.len(),
+        })
+    }
+
+    /// What `MAIL` tells the server of `mail`: its length where the server asks for
+    /// one, and that an address is outside ASCII, wherever the mail holds it, in its
+    /// envelope or, whole, in a header.
+    fn parameters(&self, mail: &SmtpMail) -> Result<Vec<MailParameter>, SmtpError> {
+        let SmtpMail { envelope, written } = mail;
+        let mut parameters = Vec::new();
+        if let Some(limit) = self.offered.size {
+            // RFC 1870 counts the line endings, and neither the dots DATA doubles nor
+            // the one ending it.
+            let size = written.len();
+            if limit > 0 && size as u64 > limit {
+                return Err(SmtpError::TooLarge { size, limit });
+            }
+            parameters.push(MailParameter::Size(size));
+        }
         let ascii = |address: &lettre::Address| AsRef::<str>::as_ref(address).is_ascii();
         if written.is_ascii()
             && envelope.from().is_none_or(ascii)
             && envelope.to().iter().all(ascii)
         {
-            return Ok(vec![]);
+            return Ok(parameters);
         }
-        let offered = &self.offered;
-        if offered.supports_feature(Extension::SmtpUtfEight)
-            && offered.supports_feature(Extension::EightBitMime)
-        {
-            Ok(vec![
-                MailParameter::SmtpUtfEight,
-                MailParameter::Body(MailBodyParameter::EightBitMime),
-            ])
-        } else {
-            Err(SmtpError::NonAscii)
+        if !(self.offered.smtp_utf8 && self.offered.eight_bit) {
+            return Err(SmtpError::NonAscii);
         }
+        parameters.extend([
+            MailParameter::SmtpUtfEight,
+            MailParameter::Body(MailBodyParameter::EightBitMime),
+        ]);
+        Ok(parameters)
     }
 
     /// Say goodbye, as a client does before it closes (RFC 5321 §4.1.1.10), and
@@ -135,15 +239,13 @@ async fn introduced<S: AsyncRead + AsyncWrite + Unpin>(
     dialer: &SmtpDialer,
     stream: &mut BufReader<S>,
     greets: bool,
-) -> Result<ServerInfo, SmtpError> {
+) -> Result<SmtpOffer, SmtpError> {
     within(Step::Ehlo, dialer.command_timeout, async {
         if greets {
             hear(stream, Step::Ehlo).await?;
         }
-        ask(stream, Step::Ehlo, Ehlo::new(dialer.hello.clone()))
-            .await?
-            .offered()
-            .ok_or(SmtpError::Unreadable { step: Step::Ehlo })
+        let greeted = ask(stream, Step::Ehlo, Ehlo::new(dialer.hello.clone())).await?;
+        Ok(greeted.offered())
     })
     .await
 }
@@ -153,7 +255,7 @@ async fn introduced<S: AsyncRead + AsyncWrite + Unpin>(
 async fn start_tls(dialer: &SmtpDialer, stream: TcpStream) -> Result<TcpStream, SmtpError> {
     let mut stream = BufReader::new(stream);
     let offered = introduced(dialer, &mut stream, true).await?;
-    if !offered.supports_feature(Extension::StartTls) {
+    if !offered.starttls {
         return Err(SmtpError::NoStartTls);
     }
     let asked = ask(&mut stream, Step::StartTls, Starttls);
@@ -218,9 +320,9 @@ async fn hear(stream: &mut (impl AsyncBufRead + Unpin), step: Step) -> Result<Re
 /// What is written of a message between two hearings of the server: a TLS record.
 const PIECE: usize = 16 * 1024;
 
-/// Hand `message` over whole and hear the server accept it. The server is heard
-/// all along: one refusing a message before its end may then close, read no
-/// further, or read on.
+/// Hand `message` over whole and hear the server accept it. The server is heard all
+/// along: one refusing a message before its end may then close, read no further, or
+/// read on.
 async fn hand_over<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut BufReader<S>,
     message: &[u8],
@@ -245,19 +347,21 @@ async fn hand_over<S: AsyncRead + AsyncWrite + Unpin>(
         // Where the writing fails, the server may have said why before it closed.
         said = saying => (said.is_ok(), answer.await),
     };
-    let code = answered?.code();
-    if whole {
-        Ok(())
-    } else {
-        Err(SmtpError::Early { code })
+    match answered {
+        Ok(_) if whole => Ok(()),
+        Ok(answer) => Err(SmtpError::Early {
+            code: answer.code(),
+        }),
+        Err(failed) if whole => Err(failed.past_the_end()),
+        Err(failed) => Err(failed),
     }
 }
 
-/// `mail` as DATA hands it over, ended by the line holding a dot alone: a line
+/// `mail`, ended by CRLF, as DATA hands it over, with the line holding a dot alone: a line
 /// opening with a dot takes a second (RFC 5321 §4.5.2). A bare CR or LF opens one
 /// too, since some servers read it as a line's end.
 fn stuffed(mail: &[u8]) -> Vec<u8> {
-    let mut written = Vec::with_capacity(mail.len() + b"\r\n.\r\n".len());
+    let mut written = Vec::with_capacity(mail.len() + b".\r\n".len());
     let mut opens = true;
     for &byte in mail {
         if opens && byte == b'.' {
@@ -266,15 +370,14 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
         written.push(byte);
         opens = matches!(byte, b'\r' | b'\n');
     }
-    if !mail.ends_with(b"\r\n") {
-        written.extend_from_slice(b"\r\n");
-    }
     written.extend_from_slice(b".\r\n");
     written
 }
 
 #[cfg(test)]
 mod tests {
+    use lettre::address::Envelope;
+    use nest_rs_config::ConfigService;
     use nest_rs_core::operation_log::OTHER;
     use nest_rs_testing::TestAuthority;
     use tokio::io::{AsyncReadExt as _, DuplexStream, duplex};
@@ -372,6 +475,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_whole_message_whose_answer_never_fits_may_have_left() {
+        let message = b"a\r\n.\r\n";
+        for (words, sentence) in [
+            ("", "was lost at the end of the message"),
+            ("words\r\n", "answer to the end of the message could not"),
+            (
+                "354 go ahead\r\n",
+                "answered the end of the message with 354",
+            ),
+        ] {
+            let (client, mut server) = duplex(64);
+            let mut stream = BufReader::new(client);
+            let (handed, ()) = tokio::join!(handed_over(&mut stream, message), async move {
+                server
+                    .read_exact(&mut [0; 6])
+                    .await
+                    .expect("the whole message");
+                server.write_all(words.as_bytes()).await.expect("said");
+            });
+            let failed = handed.expect_err(words);
+            assert!(failed.to_string().contains(sentence), "{failed}");
+            let failed = MailError::from(failed);
+            assert!(matches!(failed, MailError::Unconfirmed(_)), "{failed:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_server_reading_on_is_heard_before_the_message_s_end() {
         let message = vec![b'a'; 1024 * 1024];
         for answer in ["250 ok", "552 5.3.4 too big"] {
@@ -435,15 +565,20 @@ mod tests {
         mut server: impl AsyncRead + AsyncWrite + Unpin,
         answer: &str,
     ) -> String {
-        let mail = Message::builder()
-            .from("no-reply@acme.test".parse().expect("a mailbox"))
-            .to("ada@home.test".parse().expect("a mailbox"))
-            .body("a line\r\n".repeat(PIPE / 8))
-            .expect("a mail");
+        let address = |address: &str| address.parse().expect("an address");
+        let mail = SmtpMail {
+            envelope: Envelope::new(
+                Some(address("no-reply@acme.test")),
+                vec![address("ada@home.test")],
+            )
+            .expect("an envelope"),
+            written: "a line\r\n".repeat(PIPE / 8).into_bytes(),
+        };
         let session = SmtpSession {
             stream: BufReader::new(stream),
-            offered: ServerInfo::default(),
+            offered: SmtpOffer::default(),
             command_timeout: Duration::from_secs(1),
+            carried: 0,
         };
         let taken = b"250 ok\r\n250 ok\r\n354 go ahead\r\n";
         server.write_all(taken).await.expect("answered");
@@ -472,7 +607,11 @@ mod tests {
     async fn a_message_cut_short_is_never_ended() {
         let authority = TestAuthority::new();
         let acceptor = authority.server(&["localhost"]).acceptor(None);
-        let connector = connector(&authority.client_tls()).expect("a connector");
+        let connector = connector(
+            &authority.client_tls(),
+            &ConfigService::for_namespace("mail"),
+        )
+        .expect("a connector");
         for answer in ["552 5.3.4 too big", "250 ok"] {
             let (client, server) = duplex(PIPE);
             let heard = heard_of_a_cut_mail(Either::Left(client), server, answer).await;
@@ -497,9 +636,9 @@ mod tests {
         for (mail, written) in [
             (".\r\n", "..\r\n.\r\n"),
             ("a\r\n.b\r\n", "a\r\n..b\r\n.\r\n"),
-            ("a\n.\nb", "a\n..\nb\r\n.\r\n"),
-            ("a\r.", "a\r..\r\n.\r\n"),
-            ("a.b", "a.b\r\n.\r\n"),
+            ("a\n.\nb\r\n", "a\n..\nb\r\n.\r\n"),
+            ("a\r.\r\n", "a\r..\r\n.\r\n"),
+            ("a.b\r\n", "a.b\r\n.\r\n"),
         ] {
             assert_eq!(stuffed(mail.as_bytes()), written.as_bytes(), "{mail:?}");
         }

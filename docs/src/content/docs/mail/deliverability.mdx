@@ -1,0 +1,172 @@
+---
+title: Signing your mails
+description: "Sign each mail with DKIM: make the key, publish its record, change it without a gap, and name where a mail that could not be delivered returns."
+sidebar:
+  order: 2
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A signature proves to the reader's mail provider that a mail is your domain's and
+that nothing changed it on the way. Two variables sign every mail an app sends:
+
+```bash title=".env.local"
+NESTRS_MAIL__DKIM_SELECTOR=s2026
+NESTRS_MAIL__DKIM_KEY_FILE=/run/secrets/dkim.pem
+```
+
+The key is private, and its public half stands in your domain's DNS under the
+selector's name. The boot refuses one of the two set alone.
+
+## Install
+
+```bash
+cargo add nest-rs --features mail
+```
+
+Signing takes no feature of its own.
+
+## Wire it in
+
+### Making the key
+
+```bash
+openssl genrsa -out dkim.pem 2048
+```
+
+An RSA key of 2048 bits is the one every reader verifies, and the boot refuses a
+shorter one. `openssl genpkey -algorithm ED25519` makes a smaller key, to sign
+[beside it](#signing-with-two-keys).
+
+### Publishing its record
+
+Print the public half, on one line:
+
+```bash
+openssl pkey -in dkim.pem -pubout -outform DER | openssl base64 -A
+```
+
+It goes in a TXT record named after the selector:
+
+```text
+s2026._domainkey.publish.example.  TXT  "v=DKIM1; k=rsa; p=<what the command printed>"
+```
+
+For an Ed25519 key, write `k=ed25519` and keep the last 32 bytes alone:
+
+```bash
+openssl pkey -in dkim-ed25519.pem -pubout -outform DER | tail -c 32 | openssl base64 -A
+```
+
+## Run it
+
+```bash
+nestrs run dev worker
+```
+
+```text frame="terminal"
+ INFO nest_rs::mail: mails sent by SMTP are signed domain="publish.example" selector="s2026" algorithm="rsa-sha256"
+```
+
+The boot reads the key and no DNS: a record that is missing shows in the
+`Authentication-Results` header of a mail you send yourself.
+
+## Signing your mails
+
+### Signing for a parent domain
+
+The domain signed for is the one of `<PREFIX>_MAIL__FROM`. Name its parent where the
+record stands there:
+
+```bash title=".env"
+NESTRS_MAIL__FROM="Publish <no-reply@news.publish.example>"
+NESTRS_MAIL__DKIM_DOMAIN=publish.example
+```
+
+A mail naming a sender of its own is sent if that domain covers it, and refused for good
+otherwise: a signature by another domain proves nothing of its sender.
+
+### Signing with two keys
+
+A second key signs beside the first:
+
+```bash title=".env.local"
+NESTRS_MAIL__DKIM_SECOND_SELECTOR=s2027
+NESTRS_MAIL__DKIM_SECOND_KEY_FILE=/run/secrets/dkim-next.pem
+```
+
+To change a key without a gap, publish the new record, sign with both, then move the
+new key to the first place. Leave the old record up for a few days: a mail still on its
+way is verified by it.
+
+### Leaving the signature to your provider
+
+<Aside type="caution">
+**Set a key for a server that relays a mail as it is.** A provider that rewrites
+headers, as Amazon SES does `Date` and `Message-ID`, signs for you: leave it unset.
+</Aside>
+
+Your provider then gives you the records to publish, and the app names the server alone:
+
+```bash title=".env"
+NESTRS_MAIL__URL=smtp://email-smtp.eu-west-1.amazonaws.com
+```
+
+A [transport of a vendor's own API](/mail/writing-a-transport/) signs nothing either.
+
+## Being recognized as the sender
+
+### Declaring the servers that send for you
+
+SPF is the list of servers allowed to send for a domain, in one record of its DNS:
+
+```text
+publish.example.  TXT  "v=spf1 include:_spf.first-provider.example include:_spf.second-provider.example -all"
+```
+
+List each server your mailers reach, [a fallback's](/mail/several-mailers/#naming-a-fallback)
+included: a mail it sends unlisted is taken for a forgery.
+
+### Naming where a failure returns
+
+A server that cannot deliver a mail after all returns it to its sender. Name a mailbox
+somebody reads:
+
+```bash title=".env"
+NESTRS_MAIL__RETURN_PATH=bounces@publish.example
+```
+
+No header shows it. SPF is read on this address's domain.
+
+### Naming the app to the server
+
+The app says who it is with the domain of `FROM`. Name the machine where a server
+checks it:
+
+```bash title=".env"
+NESTRS_MAIL__HOSTNAME=mail.publish.example
+```
+
+An IP address is written as it is, an IPv6 one in brackets.
+
+## Limits
+
+- **An app signs what it sends by SMTP, and reads no mail.** It verifies no signature and
+  reads no return: the mailbox `RETURN_PATH` names is yours to open.
+- **A list or a relay that rewrites a mail breaks its signature**, whoever signed it.
+
+## What fails if you get it wrong
+
+- A selector without its key fails the boot:
+  `` a signature takes a selector and its key: set both, or neither ``.
+- A key that is not one, or an RSA key under 2048 bits, fails the boot naming its
+  variable.
+- A `DKIM_DOMAIN` that does not cover the domain of `FROM` fails the boot.
+- A record that does not hold the key's public half fails no boot: the mails leave, and
+  their readers' providers say the signature is wrong.
+
+## Going further
+
+- [Several mailers](/mail/several-mailers/) — each signs with its own key, whichever server
+  takes the mail.
+- [Mail](/mail/) — the declaration, the two sends and what a failure does.

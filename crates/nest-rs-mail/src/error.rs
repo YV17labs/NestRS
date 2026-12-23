@@ -11,8 +11,8 @@ pub enum MailError {
     /// address that is none.
     #[error("the mail's {part} {reason}")]
     Invalid {
-        /// The part refused: `address`, `name`, `subject`, `text`, `type` or
-        /// `message`.
+        /// The part refused: `address`, `name`, `sender`, `subject`, `text`, `type`
+        /// or `message`.
         part: &'static str,
         /// What the part does wrong, never its value.
         reason: &'static str,
@@ -20,14 +20,19 @@ pub enum MailError {
     /// The server refused the mail for good.
     #[error("the mail was refused, and sending it again would be refused too")]
     Permanent(#[source] Box<dyn Error + Send + Sync>),
-    /// The mail did not leave, for a reason another attempt may not meet.
-    #[error("the mail could not be sent, and another attempt may be accepted")]
+    /// The server refused the mail for now.
+    #[error("the mail was refused for now, and another attempt may be accepted")]
     Transient(#[source] Box<dyn Error + Send + Sync>),
-    /// The transport did not answer within the send's bound: the mail may have
-    /// left.
+    /// The server could not be used, so the mail did not leave.
+    #[error("the mail did not leave: its server could not be used")]
+    Unavailable(#[source] Box<dyn Error + Send + Sync>),
+    /// The mail was handed over whole and its answer never came: it may have left.
+    #[error("the mail was handed over and its answer was lost: it may have left")]
+    Unconfirmed(#[source] Box<dyn Error + Send + Sync>),
+    /// The bound of the whole send, or of a check, ran out: the mail may have left.
     #[error("the mail was not accepted within {within:?}")]
     Unanswered {
-        /// The bound the send ran under.
+        /// The bound that ran out.
         within: Duration,
     },
     /// The transport panicked; the panic is filed where it was caught.
@@ -40,14 +45,25 @@ pub enum MailError {
 }
 
 impl MailError {
-    /// A refusal another attempt would meet again, as a transport reports one.
+    /// The server refused the mail for good, as a transport reports it.
     pub fn permanent(source: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self::Permanent(source.into())
     }
 
-    /// A failure another attempt may not meet, as a transport reports one.
+    /// The server refused the mail for now, as a transport reports it.
     pub fn transient(source: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self::Transient(source.into())
+    }
+
+    /// The server could not be used and the mail cannot have left, as a transport
+    /// reports it.
+    pub fn unavailable(source: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self::Unavailable(source.into())
+    }
+
+    /// The mail was handed over and no answer came, as a transport reports it.
+    pub fn unconfirmed(source: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self::Unconfirmed(source.into())
     }
 
     pub(crate) const fn invalid(part: &'static str, reason: &'static str) -> Self {
@@ -62,6 +78,19 @@ impl MailError {
         }
     }
 
+    /// The server cannot have taken the mail, which another may be asked to take.
+    pub(crate) const fn is_untaken(&self) -> bool {
+        matches!(self, Self::Transient(_) | Self::Unavailable(_))
+    }
+
+    /// The mail may have left, so no other server is asked.
+    pub(crate) const fn may_have_left(&self) -> bool {
+        matches!(
+            self,
+            Self::Unconfirmed(_) | Self::Unanswered { .. } | Self::Panicked
+        )
+    }
+
     /// Whether sending the same mail again would fail the same way.
     ///
     /// ```
@@ -74,9 +103,12 @@ impl MailError {
     pub const fn is_permanent(&self) -> bool {
         match self {
             Self::Invalid { .. } | Self::Permanent(_) => true,
-            Self::Transient(_) | Self::Unanswered { .. } | Self::Panicked | Self::NewerFormat => {
-                false
-            }
+            Self::Transient(_)
+            | Self::Unavailable(_)
+            | Self::Unconfirmed(_)
+            | Self::Unanswered { .. }
+            | Self::Panicked
+            | Self::NewerFormat => false,
         }
     }
 }
@@ -119,6 +151,8 @@ mod tests {
             ),
             (MailError::permanent(refused()), true),
             (MailError::transient(refused()), false),
+            (MailError::unavailable(refused()), false),
+            (MailError::unconfirmed(refused()), false),
             (
                 MailError::Unanswered {
                     within: Duration::from_secs(15),
@@ -152,7 +186,15 @@ mod tests {
             ),
             (
                 MailError::transient(io::Error::other("why")),
-                "the mail could not be sent, and another attempt may be accepted",
+                "the mail was refused for now, and another attempt may be accepted",
+            ),
+            (
+                MailError::unavailable(io::Error::other("why")),
+                "the mail did not leave: its server could not be used",
+            ),
+            (
+                MailError::unconfirmed(io::Error::other("why")),
+                "the mail was handed over and its answer was lost: it may have left",
             ),
             (
                 MailError::Unanswered {

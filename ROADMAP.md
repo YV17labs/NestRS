@@ -194,7 +194,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 |---|---|---|---|---|---|
 | 2 | Distributed locks | `nest-rs-locks`, plus Valkey and SeaORM bindings | 25–40 h | — | Proposed |
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
-| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-is-sent-from-a-unit` |
+| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-is-signed-and-fails-over` |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
 | 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
@@ -282,10 +282,13 @@ Ours are held to semver from their first release: each design is settled before 
   components, a preview in development, and a queued send held in memory until its transaction commits.
 - **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
   port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit, and `Mailer::send`
-  sends one at once; `.mail_capture()` reads both in a test.
+  sends one at once; `.mail_capture()` reads both in a test. Mails are signed with DKIM; the server is signed in to with
+  a password or an OAuth token; an app names several mailers, each with its server and its queue, and one takes over
+  from another; a staging deployment sends to one address; `Mailer::check` asks the server; two events say how a mail
+  ended.
 - **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
-  part and preview; attachments and inline images; DKIM and the unsubscribe headers; a queued mail sealed at rest, so a
-  reset link can be pushed; a second server when the first is down.
+  part and preview; attachments and inline images; the unsubscribe headers; a queued mail sealed at rest, so a reset
+  link can be pushed.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;

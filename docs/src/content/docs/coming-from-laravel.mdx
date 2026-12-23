@@ -91,6 +91,10 @@ before the body: a post the caller may not update answers `403`.
 | a mailable | [`#[mail]`](/mail/), its subject and its text written over its fields |
 | `Mail::to(…)->queue()`, `->send()` | [a push on `MailQueue`](/mail/#sending-from-a-unit), [`Mailer::send`](/mail/#sending-at-once) |
 | `Mail::fake()` | [`mail_capture()`](/mail/#testing) |
+| `Mail::mailer('postmark')` | [`Mailer<Newsletter>`](/mail/several-mailers/), a marker naming it |
+| the `failover` transport | [`<PREFIX>_MAIL__FALLBACK`](/mail/several-mailers/#naming-a-fallback) |
+| `Mail::alwaysTo()` | [`<PREFIX>_MAIL__REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), which a staging deployment must answer |
+| `MessageSent` | [`MailSentEvent`](/mail/#hearing-what-became-of-a-mail), and `MailFailedEvent` beside it |
 | the `throttle` middleware | [`ThrottlerGuard`](/throttler/) |
 | `Http::get()` | your `reqwest` client under [`ReqwestMiddleware`](/reqwest/) |
 | Socialite | [`SocialModule`](/social/) |
@@ -100,8 +104,8 @@ before the body: a post the caller may not update answers `403`.
 | `Log::info()` | [`tracing::info!`](/logging/) |
 | an exception's `render()` | [`ToProblem`](/http/#errors) |
 
-The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has the same three, a
-mailable, a queued send and a fake (both read on 2026-12-23).
+The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has the first
+three, a mailable, a queued send and a fake (both read on 2026-12-23).
 
 ## Serving a request
 

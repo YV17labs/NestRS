@@ -1,5 +1,6 @@
 mod pool;
 mod session;
+mod sign_in;
 mod transport;
 
 use std::sync::Arc;
@@ -13,14 +14,14 @@ use crate::sending;
 use crate::smtp_peer::SmtpPeer;
 
 /// A bound short enough to wait out, long enough for a loopback answer.
-const SHORT: Duration = Duration::from_millis(400);
+pub(crate) const SHORT: Duration = Duration::from_millis(400);
 
-fn certificate(authority: &TestAuthority) -> TestCertificate {
+pub(crate) fn certificate(authority: &TestAuthority) -> TestCertificate {
     authority.server(&["localhost", "127.0.0.1"])
 }
 
 /// A config dialling `peer` and trusting `authority`.
-fn dialling(peer: &SmtpPeer, authority: &TestAuthority) -> MailConfig {
+pub(crate) fn dialling(peer: &SmtpPeer, authority: &TestAuthority) -> MailConfig {
     MailConfig {
         url: peer.url(),
         tls: if peer.url().ends_with("tls=none") {
@@ -33,7 +34,7 @@ fn dialling(peer: &SmtpPeer, authority: &TestAuthority) -> MailConfig {
 }
 
 /// `config`, signing in.
-fn signing_in(config: MailConfig) -> MailConfig {
+pub(crate) fn signing_in(config: MailConfig) -> MailConfig {
     MailConfig {
         username: Secret::new("User-marked".to_owned()),
         password: Secret::new("Password-marked".to_owned()),
@@ -41,7 +42,7 @@ fn signing_in(config: MailConfig) -> MailConfig {
     }
 }
 
-async fn booted(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
+pub(crate) async fn booted(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
     let app = HeadlessApp::builder()
         .provide(config)
         .module::<MailModule>()
@@ -53,7 +54,7 @@ async fn booted(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
 }
 
 /// The verb of each command every session sent.
-fn verbs(peer: &SmtpPeer) -> Vec<Vec<String>> {
+pub(crate) fn verbs(peer: &SmtpPeer) -> Vec<Vec<String>> {
     peer.commands()
         .iter()
         .map(|session| {

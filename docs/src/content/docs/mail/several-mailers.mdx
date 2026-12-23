@@ -1,0 +1,171 @@
+---
+title: Several mailers
+description: "Open a second mailer for another server, push on its own queue, and name the one that takes over when a server is down."
+sidebar:
+  order: 3
+---
+
+A newsletter leaves by another server than a password reset, so that a complaint
+about one costs the other nothing. A mailer of its own is a marker:
+
+```rust title="crates/features/src/newsletter/service.rs"
+use nest_rs::core::{injectable, instance};
+use nest_rs::mail::{MailError, Mailer};
+
+#[instance]
+pub struct Newsletter;
+
+#[injectable]
+pub struct NewsletterService {
+    #[inject]
+    mailer: Arc<Mailer<Newsletter>>,
+}
+
+impl NewsletterService {
+    pub async fn send_issue(&self, reader: &User, issue: &Issue) -> Result<(), MailError> {
+        let mail = IssueMail { title: &issue.title, text: &issue.text };
+        self.mailer.send(mail.to(&reader.email)?).await?;
+        Ok(())
+    }
+}
+```
+
+`Mailer<Newsletter>` has its own server, sender, pool of connections and signature.
+
+## Install
+
+```bash
+cargo add nest-rs --features mail
+```
+
+A mailer more takes no feature more.
+
+## Wire it in
+
+### Opening the mailer
+
+Import `MailModule` once a mailer, the marker as its type:
+
+```rust title="crates/features/src/newsletter/module.rs"
+use nest_rs::core::module;
+use nest_rs::mail::MailModule;
+
+use super::{Newsletter, NewsletterService};
+
+#[module(imports = [MailModule<Newsletter>], providers = [NewsletterService])]
+pub struct NewsletterModule;
+```
+
+`MailModule` alone stays the default mailer's.
+
+### Naming its server
+
+It reads the [same variables](/mail/#configuration), its name after `MAIL`:
+
+```bash title=".env"
+NESTRS_MAIL__NEWSLETTER__URL=smtps://smtp.letters.example
+NESTRS_MAIL__NEWSLETTER__FROM="Publish's letter <letter@letters.example>"
+```
+
+It inherits nothing from the default mailer: a sender, a key or a password set for one
+is never used by the other. `MailModule::for_root((Newsletter, cfg))` pins it in code.
+
+### Pushing on its queue
+
+`MailQueue::of` names the queue of a mailer, `nestrs_mail_newsletter` here:
+
+```rust title="crates/features/src/newsletter/service.rs"
+let mail = IssueMail { title: &issue.title, text: &issue.text }.to(&reader.email)?;
+self.jobs.push(MailQueue::of(Newsletter), mail).await?;
+```
+
+The worker drains it by the module of the same name:
+
+```rust title="apps/worker/src/module.rs"
+#[module(imports = [RedisQueueModule, MailQueueModule, MailQueueModule<Newsletter>])]
+pub struct WorkerModule;
+```
+
+Each queue has its own dead letters and its own share of its mailer's connections, so
+fifty thousand letters hold back no password reset.
+
+## Handing over to another server
+
+### Naming a fallback
+
+A mailer names the one whose server takes over from its own:
+
+```bash title=".env"
+NESTRS_MAIL__URL=smtps://smtp.publish.example
+NESTRS_MAIL__FALLBACK=backup
+NESTRS_MAIL__BACKUP__URL=smtps://smtp.second-provider.example
+NESTRS_MAIL__BACKUP__FROM=no-reply@publish.example
+```
+
+`backup` is `MailModule<Backup>`, imported beside `MailModule`, and `default` names the
+default mailer. A fallback may name one of its own, and a chain that leads back to itself
+fails the boot.
+
+The mail keeps the sender, the Message-ID, the signature and the redirect of the mailer it
+was given to. Only the server changes, so
+[its SPF record](/mail/deliverability/#declaring-the-servers-that-send-for-you) lists both.
+
+### Knowing when the next one is asked
+
+The next server is asked when no reader can have the mail yet:
+
+| The mailer's own server | The next one |
+|---|---|
+| could not be used, or refused the mail for now | is asked |
+| refused the mail for good | is not: it would be refused there too |
+| was handed the mail and lost its answer, or used up the wait | is not: the mail may have left |
+
+One wait covers them all: `<PREFIX>_MAIL__SEND_TIMEOUT_SECS` for a mail sent at once.
+Where no server takes the mail, the caller and the queue read the first one's error.
+
+One line says which server did not take the mail, and the next which one did:
+
+```text frame="terminal"
+ WARN nest_rs::mail: the mail server did not take the mail backend=smtp fallback="backup" mail="PostPublishedMail" message_id=<01a2a4c7-692f-7391-8f22-119e6848b107@publish.example> error=the mail did not leave: its server could not be used: the mail server refused EHLO with 421 4.3.2 trace_id=01a2a4c7692f76bd9239a4611011af9d span_id=a63cba5d22fa6027
+DEBUG nest_rs::mail: mail sent mail="PostPublishedMail" backend=smtp fallback="backup" recipients=2 message_id=<01a2a4c7-692f-7391-8f22-119e6848b107@publish.example> trace_id=01a2a4c7692f76bd9239a4611011af9d span_id=a63cba5d22fa6027
+```
+
+A server that could not be used is asked last for five seconds, then for up to a minute
+as it keeps failing, so a mail does not wait on it each time.
+
+## Testing
+
+[`.mail_capture()`](/mail/#reading-what-the-app-sent) stands for the server of every
+mailer. Fail the next mail as a server that is down would, and the fallback takes it:
+
+```rust title="apps/worker/tests/e2e/newsletter.rs"
+worker
+    .mail()
+    .fail_next(MailError::unavailable(std::io::Error::other("down")));
+mailer.send(mail).await.expect("the fallback takes it");
+let _ = worker.mail().assert_sent::<IssueMail>(&reader.email);
+```
+
+`MailError::permanent` in its place shows that no fallback is asked, and the send fails.
+
+## Limits
+
+- **Which server is resting is known to one process.** Each replica finds out for itself.
+- **A fallback is chosen for a failure, never for load.** Mails are not spread over
+  several servers: give each its mailer.
+
+## What fails if you get it wrong
+
+- A `FALLBACK` naming no mailer of the app fails the boot, which lists those it opens:
+  `` names no mailer this app opens (it opens default, backup) ``.
+- A marker named `Default` does not compile: that is the word a setting names the default
+  mailer by.
+- A mail pushed on a queue no worker drains waits there: import the `MailQueueModule` of its
+  mailer.
+
+## Going further
+
+- [Signing your mails](/mail/deliverability/) — the key and the records of each mailer.
+- [Mail](/mail/#reading-a-failure) — what each failure says of the mail.
+- [Providers](/fundamentals/providers/#instances) — the marker, and the other resources it
+  names.

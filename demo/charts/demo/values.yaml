@@ -75,7 +75,12 @@ config:
 # address its mails are from.
 #
 # Optional, the worker alone: MAIL__USERNAME / MAIL__PASSWORD, what it signs in to the
-# mail server with, both or neither.
+# mail server with, both or neither; and MAIL__DKIM_KEY, the PEM key its mails are signed
+# with, beside `MAIL__DKIM_SELECTOR`, the name it is published under, in `config`.
+#
+# Under `config` too, `MAIL__REDIRECT_TO`: one address that receives every mail in place
+# of its recipients, or `none`. `environment: staging` refuses the render without it, and
+# production with an address.
 #
 # Optional, `auth` alone: SOCIAL__GITHUB__CLIENT_ID / __CLIENT_SECRET, SOCIAL__GOOGLE__*.
 # A provider is on once `auth` is handed both, here, in `config` or in its own
@@ -301,10 +306,12 @@ apps:
       MAIL__FROM: required
       MAIL__USERNAME: optional
       MAIL__PASSWORD: optional
+      MAIL__DKIM_KEY: optional
+      MAIL__REDIRECT_TO: optional
     # Two facts about this worker, both from the framework's own source:
     #
     # 1. A `#[process]` method runs as many jobs at once as its `concurrency`
-    #    declares, in each replica — four transcodes, five mails, one
+    #    declares, in each replica — four transcodes, four mails, one
     #    notification write — and throughput past that comes from replicas. Every
     #    demo job is pure I/O (an S3 round-trip, an SMTP transaction, one INSERT),
     #    so a pod draining a huge backlog sits near 0% CPU and a CPU-driven HPA
@@ -339,7 +346,7 @@ apps:
         - type: redis-streams
           metadata:
             stream: "nestrs:queue:{nestrs_mail}:jobs"
-            streamLength: "25"
+            streamLength: "20"
 
 # --- KEDA ---------------------------------------------------------------------
 # KEDA connects to Redis itself, from the operator — not through the app's env.

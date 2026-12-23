@@ -38,7 +38,7 @@ async fn a_server_no_trusted_authority_signed_is_told_nothing() {
     ] {
         let (_app, mailer) = booted(signing_in(dialling(&peer, &authority))).await;
         let (refused, said) = refused(&mailer).await;
-        assert!(matches!(refused, MailError::Transient(_)), "{said}");
+        assert!(matches!(refused, MailError::Unavailable(_)), "{said}");
         assert!(said.contains("the mail server's certificate"), "{said}");
         let heard = verbs(&peer).concat();
         assert!(
@@ -132,7 +132,7 @@ async fn every_exchange_is_cut_at_its_own_bound() {
             };
             let (_app, mailer) = booted(config).await;
             let (refused, said) = refused(&mailer).await;
-            assert!(matches!(refused, MailError::Transient(_)), "{said}");
+            assert!(matches!(refused, MailError::Unavailable(_)), "{said}");
             assert!(
                 said.contains(&format!("did not answer {step} within {bound:?}")),
                 "{verb}: {said}"
@@ -270,34 +270,75 @@ async fn told_goodbye(peer: &SmtpPeer) {
     .await;
 }
 
+/// How many recipients `peer` was asked to take.
+fn named(peer: &SmtpPeer) -> usize {
+    let heard = verbs(peer).concat();
+    heard.iter().filter(|verb| *verb == "RCPT").count()
+}
+
 #[tokio::test]
-async fn the_first_recipient_refused_refuses_the_mail_and_no_one_is_mailed() {
+async fn a_refused_recipient_is_named_by_its_rank_and_no_one_is_mailed() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     peer.answers("RCPT", "250 ok");
     peer.answers("RCPT", "450 4.2.1 <bob@home.test> Words-marked");
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
     let (refused, said) = refused_three(&mailer).await;
-    assert!(!refused.is_permanent(), "{said}");
+    assert!(matches!(refused, MailError::Transient(_)), "{refused:?}");
     assert!(
-        said.contains("the mail server refused RCPT with 450 4.2.1"),
+        said.contains("the mail server refused recipient 2 of 3 with 450 4.2.1"),
         "{said}"
     );
     told_goodbye(&peer).await;
-    assert_eq!(verbs(&peer), [["EHLO", "MAIL", "RCPT", "RCPT", "QUIT"]]);
+    assert_eq!(
+        verbs(&peer),
+        [["EHLO", "MAIL", "RCPT", "RCPT", "RCPT", "QUIT"]]
+    );
     assert!(peer.messages().is_empty());
 }
 
 #[tokio::test]
-async fn a_refusal_for_good_stands_whatever_the_server_would_do_next() {
+async fn one_recipient_refused_for_good_refuses_the_mail_for_good() {
     let authority = TestAuthority::new();
-    let next: [fn(&SmtpPeer); 4] = [
-        |peer| peer.answers("RCPT", "421 4.7.0 too many errors"),
-        |peer| peer.answers("RCPT", "450 later"),
-        |peer| peer.hangs_up("RCPT"),
-        |peer| peer.falls_silent("RCPT"),
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.answers("RCPT", "450 4.2.0 later");
+    peer.answers("RCPT", "550 5.1.1 never");
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let (refused, said) = refused_three(&mailer).await;
+    assert!(refused.is_permanent(), "{said}");
+    assert!(
+        said.contains("refused recipient 1 of 3 with 450 4.2.0, recipient 2 of 3 with 550 5.1.1"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_heard_stands_whatever_cuts_the_asking_short() {
+    let authority = TestAuthority::new();
+    type Scripted = fn(&SmtpPeer);
+    let next: [(Scripted, usize, &str); 4] = [
+        (
+            |peer| peer.answers("RCPT", "421 4.7.0 too many errors"),
+            2,
+            "refused recipient 1 of 3 with 550 5.1.1\n",
+        ),
+        (
+            |peer| peer.hangs_up("RCPT"),
+            2,
+            "refused recipient 1 of 3 with 550 5.1.1\n",
+        ),
+        (
+            |peer| peer.falls_silent("RCPT"),
+            2,
+            "refused recipient 1 of 3 with 550 5.1.1\n",
+        ),
+        (
+            |peer| peer.answers("RCPT", "450 later"),
+            3,
+            "refused recipient 1 of 3 with 550 5.1.1, recipient 2 of 3 with 450\n",
+        ),
     ];
-    for (at, scripted) in next.into_iter().enumerate() {
+    for (at, (scripted, asked, sentence)) in next.into_iter().enumerate() {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.answers("RCPT", "550 5.1.1 never");
         scripted(&peer);
@@ -308,28 +349,23 @@ async fn a_refusal_for_good_stands_whatever_the_server_would_do_next() {
         let (_app, mailer) = booted(config).await;
         let (refused, said) = refused_three(&mailer).await;
         assert!(refused.is_permanent(), "{at}: {said}");
-        assert!(said.contains("refused RCPT with 550 5.1.1"), "{at}: {said}");
-        let heard = verbs(&peer).concat();
-        let named = heard.iter().filter(|verb| *verb == "RCPT").count();
-        assert_eq!(named, 1, "{at}: {heard:?}");
+        assert!(said.contains(sentence), "{at}: {said}");
+        assert_eq!(named(&peer), asked, "{at}");
+        assert!(peer.messages().is_empty(), "{at}");
     }
-
-    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
-    peer.answers("RCPT", "450 4.2.0 later");
-    peer.answers("RCPT", "550 5.1.1 never");
-    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
-    let (refused, said) = refused_three(&mailer).await;
-    assert!(!refused.is_permanent(), "{said}");
-    assert!(said.contains("refused RCPT with 450 4.2.0"), "{said}");
 }
 
 #[tokio::test]
 async fn a_failure_is_said_without_waiting_for_the_goodbye_s_answer() {
     let authority = TestAuthority::new();
     let whole = ["EHLO", "MAIL", "RCPT", "RCPT", "RCPT", "DATA", "QUIT"];
-    for (verb, step, heard) in [
+    for (verb, refused_at, heard) in [
         ("MAIL", "MAIL", &["EHLO", "MAIL", "QUIT"][..]),
-        ("RCPT", "RCPT", &["EHLO", "MAIL", "RCPT", "QUIT"]),
+        (
+            "RCPT",
+            "recipient 1 of 3",
+            &["EHLO", "MAIL", "RCPT", "RCPT", "RCPT", "QUIT"],
+        ),
         ("DATA", "DATA", &whole),
         (MESSAGE, "the message", &whole),
     ] {
@@ -346,7 +382,7 @@ async fn a_failure_is_said_without_waiting_for_the_goodbye_s_answer() {
         );
         assert!(refused.is_permanent(), "{said}");
         assert!(
-            said.contains(&format!("refused {step} with 550 5.1.1")),
+            said.contains(&format!("refused {refused_at} with 550 5.1.1")),
             "{said}"
         );
         told_goodbye(&peer).await;
@@ -363,12 +399,39 @@ struct ReportMail {
     lines: String,
 }
 
+fn unread() -> MailMessage {
+    let line = format!("{}\n", "a".repeat(70));
+    let lines = line.repeat(UNREAD / line.len() + 1);
+    ReportMail { lines }.to("ada@home.test").expect("a mail")
+}
+
+#[tokio::test]
+async fn a_server_that_stops_reading_is_cut_at_the_send_s_bound() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.falls_silent(LINE);
+    let config = dialling(&peer, &authority);
+    let bound = config.send_timeout;
+    let (_app, mailer) = booted(config).await;
+    let (sent, ()) = tokio::join!(
+        tokio::time::timeout(4 * bound, mailer.send(unread())),
+        async {
+            // DATA's own bound is behind once the message is read.
+            wait_until(Duration::from_secs(5), || peer.taken(LINE)).await;
+            tokio::time::pause();
+        }
+    );
+    let failed = sent.expect("bounded").expect_err("nothing is accepted");
+    assert!(
+        matches!(failed, MailError::Unanswered { within } if within == bound),
+        "{failed:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_refusal_given_before_the_message_s_end_is_the_answer() {
     let authority = TestAuthority::new();
-    let line = format!("{}\n", "a".repeat(70));
-    let lines = line.repeat(UNREAD / line.len() + 1);
-    let report = ReportMail { lines }.to("ada@home.test").expect("a mail");
+    let report = unread();
     // It then closes, reads no further, or reads on.
     let next: [fn(&SmtpPeer); 3] = [
         |peer| peer.hangs_up(LINE),
@@ -390,35 +453,36 @@ async fn a_refusal_given_before_the_message_s_end_is_the_answer() {
 }
 
 #[tokio::test]
-async fn a_refusal_is_permanent_by_its_code_and_its_step() {
+async fn a_refusal_says_what_became_of_the_mail_by_its_code_and_its_step() {
     let authority = TestAuthority::new();
-    for (verb, reply, permanent) in [
-        ("MAIL", "451 later", false),
-        ("MAIL", "550 never", true),
-        ("MAIL", "530 5.7.0 sign in first", false),
-        ("RCPT", "452 later", false),
-        ("RCPT", "553 never", true),
-        ("DATA", "451 later", false),
-        ("DATA", "554 never", true),
-        (MESSAGE, "452 later", false),
-        (MESSAGE, "554 never", true),
-        ("AUTH", "535 5.7.8 not that password", false),
-        ("AUTH", "454 later", false),
-        ("EHLO", "550 never", false),
-        (CONNECT, "554 never", false),
-        ("MAIL", "421 closing", false),
-        ("RCPT", "571 5.7.1 never", true),
-        (MESSAGE, "571 5.7.1 never", true),
-        ("MAIL", "471 4.7.1 later", false),
-        ("MAIL", "534 5.7.9 another mechanism", false),
-        ("RCPT", "535 5.7.8 not that password", false),
-        (MESSAGE, "538 5.7.11 encrypt first", false),
+    for (verb, reply, becomes) in [
+        ("MAIL", "451 later", "Transient"),
+        ("MAIL", "550 never", "Permanent"),
+        ("MAIL", "530 5.7.0 sign in first", "Unavailable"),
+        ("RCPT", "452 later", "Transient"),
+        ("RCPT", "553 never", "Permanent"),
+        ("DATA", "451 later", "Transient"),
+        ("DATA", "554 never", "Permanent"),
+        (MESSAGE, "452 later", "Transient"),
+        (MESSAGE, "554 never", "Permanent"),
+        ("AUTH", "535 5.7.8 not that password", "Unavailable"),
+        ("AUTH", "454 later", "Unavailable"),
+        ("EHLO", "550 never", "Unavailable"),
+        (CONNECT, "554 never", "Unavailable"),
+        ("MAIL", "421 closing", "Unavailable"),
+        ("RCPT", "571 5.7.1 never", "Permanent"),
+        (MESSAGE, "571 5.7.1 never", "Permanent"),
+        ("MAIL", "471 4.7.1 later", "Transient"),
+        ("MAIL", "534 5.7.9 another mechanism", "Unavailable"),
+        ("RCPT", "535 5.7.8 not that password", "Unavailable"),
+        (MESSAGE, "538 5.7.11 encrypt first", "Unavailable"),
     ] {
         let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
         peer.answers(verb, reply);
         let (_app, mailer) = booted(signing_in(dialling(&peer, &authority))).await;
         let (refused, said) = refused(&mailer).await;
-        assert_eq!(refused.is_permanent(), permanent, "{verb} {reply}: {said}");
+        let became = format!("{refused:?}");
+        assert!(became.starts_with(becomes), "{verb} {reply}: {became}");
         assert!(said.contains(&reply[..3]), "{verb} {reply}: {said}");
         assert!(peer.messages().is_empty(), "{verb} {reply}");
     }
@@ -451,7 +515,11 @@ async fn an_answer_no_step_takes_drops_the_connection() {
     for (verb, reply, why) in [
         ("DATA", "250 ok", "answered DATA with 250"),
         ("MAIL", "354 go ahead", "answered MAIL with 354"),
-        (MESSAGE, "354 go ahead", "answered the message with 354"),
+        (
+            MESSAGE,
+            "354 go ahead",
+            "answered the end of the message with 354",
+        ),
         ("DATA", "words", "answer to DATA could not be read"),
         ("RCPT", "650 what", "answer to RCPT could not be read"),
         ("AUTH", "354 go ahead", "answered AUTH with 354"),
@@ -542,6 +610,53 @@ async fn an_ascii_mail_asks_the_server_for_nothing() {
         asked.contains(&"MAIL FROM:<no-reply@acme.test>".to_owned()),
         "{asked:?}"
     );
+}
+
+/// The one MAIL line `peer` heard.
+fn announced(peer: &SmtpPeer) -> String {
+    let said = peer.commands().concat();
+    let mut mails = said.into_iter().filter(|line| line.starts_with("MAIL"));
+    mails.next().expect("a mail was announced")
+}
+
+#[tokio::test]
+async fn a_mail_larger_than_the_server_takes_is_refused_before_mail_is_said() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    peer.extensions(&["SIZE 200"]);
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let (refused, said) = refused(&mailer).await;
+    assert!(refused.is_permanent(), "{said}");
+    assert!(said.contains("more than the 200 the mail server"), "{said}");
+    let size = said
+        .split_once("the mail is ")
+        .and_then(|(_, rest)| rest.split_once(" bytes"))
+        .and_then(|(size, _)| size.parse::<usize>().ok());
+    assert!(size.is_some_and(|size| size > 200), "{said}");
+    told_goodbye(&peer).await;
+    assert_eq!(verbs(&peer), [["EHLO", "QUIT"]]);
+}
+
+#[tokio::test]
+async fn a_mail_s_length_is_announced_where_the_server_asks_for_it() {
+    let authority = TestAuthority::new();
+    for offered in ["SIZE 100000", "SIZE", "SIZE 0"] {
+        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        peer.extensions(&[offered]);
+        let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+        // A dot DATA doubles is counted once.
+        let report = ReportMail {
+            lines: ".first\n.second".to_owned(),
+        };
+        let mail = report.to("ada@home.test").expect("a mail");
+        mailer.send(mail).await.expect("accepted");
+        let size = peer.messages().remove(0).data.len();
+        let line = announced(&peer);
+        assert!(
+            line.ends_with(&format!(" SIZE={size}")),
+            "{offered}: {line}"
+        );
+    }
 }
 
 /// A server scans a mail before it answers: only the whole send's bound cuts it,

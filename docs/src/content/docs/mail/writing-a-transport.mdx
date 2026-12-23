@@ -2,7 +2,7 @@
 title: Writing a mail transport
 description: "Hand the mails to a vendor's own API: the MailTransport contract, its binding, the bound it answers under, and which failures are for good."
 sidebar:
-  order: 2
+  order: 4
 ---
 
 `Mailer` and the mail queue hand each mail to a
@@ -22,6 +22,10 @@ impl MailTransport for VendorMailTransport {
         todo!()
     }
 
+    async fn check(&self) -> Result<(), MailError> {
+        todo!()
+    }
+
     fn name(&self) -> &'static str {
         "vendor"
     }
@@ -32,7 +36,7 @@ impl MailTransport for VendorMailTransport {
 }
 ```
 
-`deliver` alone is required. A provider that speaks SMTP needs no transport: name
+`deliver` and `check` are required. A provider that speaks SMTP needs no transport: name
 its server in [`<PREFIX>_MAIL__URL`](/mail/#naming-the-mail-server).
 
 ## Install
@@ -67,18 +71,30 @@ impl MailTransport for AcmeMailTransport {
         }
         self.sent.deliver(delivery).await
     }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.sent.check().await
+    }
 }
 ```
 
 [`MailDelivery`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailDelivery.html)
-holds the mail, `from()`, who sends it, and `message_id()`, the same on every
-attempt at one queued mail. Hand that identifier to your vendor as its idempotency
-key: a mail is delivered [at least once](/mail/#recognizing-a-mail-sent-twice).
+holds the mail, `from()`, who sends it, `return_path()`, where a failed delivery is
+reported, and `message_id()`, the same on every attempt at one queued mail. Hand that
+identifier to your vendor as its idempotency key: a mail is delivered
+[at least once](/mail/#recognizing-a-mail-sent-twice).
+
+`message()` names whom the mail goes to: under
+[`REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), the one
+address. Your vendor signs the mail, or your transport does: the port's DKIM keys sign
+what leaves by SMTP.
+
+`check` reaches the vendor and proves the credentials without sending, for
+[`Mailer::check`](/mail/#checking-the-server).
 
 ### Saying what a failure is
 
-`MailError::permanent` and `MailError::transient` say it, and the port reads the kind
-alone:
+Four constructors of `MailError` say it, and the port reads the kind alone:
 
 ```rust title="from nest-rs-mail's suite, abridged"
 let transport = Recorder::answering(|| Err(MailError::permanent("550")));
@@ -87,10 +103,12 @@ let refused = mailer.send(welcome()).await.expect_err("refused");
 assert!(refused.is_permanent(), "{refused:?}");
 ```
 
-A permanent failure makes a queued mail a dead letter at its first attempt; a
-transient one is tried again. Return `permanent` for what the vendor would refuse
-of this mail again, an unknown address for instance, and `transient` for the rest: a
-limit reached, an outage, a key an operator can mend.
+| Return | Where the vendor | The queue | A [fallback](/mail/several-mailers/#naming-a-fallback) |
+|---|---|---|---|
+| `permanent` | would refuse this mail again: an unknown address | a dead letter at once | is not asked |
+| `transient` | refused it for now: a limit on this mail | tries again | is asked |
+| `unavailable` | could not be used, and the mail cannot have left: an outage, a key an operator can mend | tries again | is asked, and this vendor last for a while |
+| `unconfirmed` | was handed the mail and never answered | tries again | is not asked |
 
 Quote no value: neither the vendor's reply, which often holds the address, nor
 anything of the mail, which may be a secret. A status and a code are enough, and a
@@ -141,18 +159,28 @@ app imports it beside `MailModule` or `MailQueueModule` and needs no
 `<PREFIX>_MAIL__URL`. The sender, `<PREFIX>_MAIL__FROM`, stays the port's. What
 your factory opens is your crate's own [resource](/extending/#opening-a-resource).
 
+For a [named mailer](/mail/several-mailers/), the module declares the same under its
+marker:
+
+```rust title="from nest-rs-testing's suite, abridged"
+builder.provide_declared_factory::<Instanced<Newsletter, Arc<dyn MailTransport>>, _, _>(
+    nest_rs_mail::BACKEND_REMEDY,
+    // …
+)
+```
+
 ## Budget
 
 The port waits on each `deliver`: `<PREFIX>_MAIL__SEND_TIMEOUT_SECS`, 15 seconds
 unless set, for a mail sent at once, and ten minutes for a queued one. Past it the
-port drops the call and reports a failure worth a retry, since the mail may have left.
+port drops the call and reports `Unanswered`, a failure worth a retry that asks no
+fallback, since the mail may have left. `check` waits no longer than a mail sent at once.
 
 Bound each request of your client inside the shorter wait, so its own error is what
 the caller reads.
 
-A panic is contained and filed once, at `error` on `nest_rs::mail`. The boot dials
-no mail server, and a transport proves nothing there: an app whose mail is down still
-serves.
+A panic is contained and filed once, at `error` on `nest_rs::mail`. The boot calls
+neither `deliver` nor `check`: an app whose mail is down still serves.
 
 ## TLS
 
@@ -192,6 +220,8 @@ yours to write. An app under test keeps `.mail_capture()`, which
   about an hour, before it is a dead letter.
 - **A mail accepted for some recipients and reported as failed** is sent again to
   those who have it.
+- **A mail that may have left, reported as `unavailable`**, is sent again at once by the
+  fallback: its readers have it twice.
 - **An error quoting the vendor's reply** writes an address into your logs.
 - **A second binding** fails the boot, which names both modules and ends in
   `BACKEND_REMEDY`.

@@ -550,7 +550,8 @@ doubt, never a retryable timeout — written once for the units no edge
 deadline bounds, `run_unit_bounded`. **A command whose
 answer is the only record of what it claimed is never cut** — a timeout does
 not undo it — so it waits on the socket's liveness
-instead (`queue.md`). **Every port method the framework awaits returns a
+instead (`queue.md`), or runs on a task of its own that no caller cuts, a mailer's token
+(`decisions/mail-token-asked-once.md`). **Every port method the framework awaits returns a
 `Result`, and the port, never the backend, decides the fail-closed answer**:
 a backend answers its error and logs nothing of its own. **Every such wait
 goes through `nest_rs_core::within`**, which polls the call once bare and

@@ -14,6 +14,9 @@ pub const INSTANCE: Grammar = Grammar::new("instance", &[]).elsewhere(named_by_i
 /// The default instance's marker, which no `#[instance]` may take.
 pub const DEFAULT_INSTANCE: &str = "Unnamed";
 
+/// The word a setting names the default instance by, which no marker may read.
+const DEFAULT_INSTANCE_WORD: &str = "default";
+
 /// The layout's structural vocabulary — `architecture.md`'s *Reserved
 /// vocabulary* — which no instance may take: a namespace segment there would
 /// read as a binding's or a folder's.
@@ -108,6 +111,12 @@ pub fn instance_name(ident: &Ident) -> Result<String, String> {
              an instance's name holds no `__` and neither starts nor ends with `_`"
         ));
     }
+    if name == DEFAULT_INSTANCE_WORD {
+        return Err(format!(
+            "#[instance]: `{written}` reads `{DEFAULT_INSTANCE_WORD}`, the word a setting names \
+             the default instance by — name this one for what it holds, e.g. `Cache`"
+        ));
+    }
     // `OAuth` reads `o_auth`, and is the family's word all the same.
     let in_one_case = written.to_lowercase();
     if let Some(word) = RESERVED_VOCABULARY
@@ -149,6 +158,12 @@ mod tests {
             instance_name(&ident)
                 .unwrap_err()
                 .contains("the default instance's marker")
+        );
+        let ident: Ident = parse_quote!(Default);
+        assert_eq!(
+            instance_name(&ident).unwrap_err(),
+            "#[instance]: `Default` reads `default`, the word a setting names the default \
+             instance by — name this one for what it holds, e.g. `Cache`"
         );
         for ident in [parse_quote!(Read_Replica), parse_quote!(_Cache)] {
             let refused = instance_name(&ident).unwrap_err();

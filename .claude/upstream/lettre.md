@@ -139,3 +139,50 @@ lettre's own connection would cost us, more than what a user meets.
   > PLAIN <base64>` and the replies to `AUTH LOGIN`'s challenges are in the log, with each
   > message whole. Could commands carrying credentials be logged by their verb alone, and a
   > message by its size?
+
+## A DKIM signature closes no header by default, and a message holds one
+
+- **Seen** — 0.11.26: `DkimConfig::default_config` (`src/message/dkim.rs`) names `From`,
+  `Subject`, `To` and `Date` once each, and the documentation of its `headers` says naming
+  one twice is not supported, which is RFC 6376 §8.15's way to refuse a header added later.
+  `dkim_sign` adds its signature by `Headers::insert_raw` (`src/message/header/mod.rs:108`),
+  which replaces the one before. The `dkim` feature brings `rsa`, `sha2` and
+  `ed25519-dalek`.
+- **Effect** — none on a nestrs user. Signed by lettre's default, a mail can be given a
+  second `Subject` on its way and still verify, and a second key's signature replaces the
+  first's.
+- **Our side** — `MailSigner` in `crates/nest-rs-mail/src/signer.rs`, on aws-lc-rs.
+- **Canary** — none: the feature is not compiled in.
+- **Upstream** — not filed.
+- **When fixed** — nothing by itself: the second crypto provider would remain.
+- **Ticket** —
+
+  > **DKIM: support oversigning, and signing with more than one key**
+  >
+  > `DkimConfig`'s default names each header once, so a `Subject` prepended to a signed
+  > message still verifies; RFC 6376 §8.15 answers it by naming a header once more than it
+  > stands, which `headers` documents as unsupported. `Message::sign` called twice, for RSA
+  > and Ed25519 (RFC 8463), keeps the last signature alone, `insert_raw` replacing the first.
+  > Could the default name each header once more, and `sign` add its header rather than
+  > replace it?
+
+## A server's offer keeps neither its size nor OAUTHBEARER
+
+- **Seen** — 0.11.26: `ServerInfo::from_response` (`src/transport/smtp/extension.rs:154-170`)
+  drops every extension it does not name, `SIZE` among them, and every mechanism but PLAIN,
+  LOGIN and XOAUTH2; `Mechanism` has no OAUTHBEARER (RFC 7628).
+- **Effect** — none on a nestrs user. On lettre's connection, a mail past the announced size
+  is transferred whole to be refused, and a server offering the standard mechanism alone
+  takes no token.
+- **Our side** — `offer.rs` and `sign_in.rs` in `crates/nest-rs-mail/src/transports/smtp/`.
+- **Canary** — none: nothing of ours rests on lettre's reader.
+- **Upstream** — not filed.
+- **When fixed** — `offer.rs` could read through it, for no gain by itself.
+- **Ticket** —
+
+  > **Expose `SIZE` and support `OAUTHBEARER`**
+  >
+  > `ServerInfo` ignores `SIZE <n>` (RFC 1870), so a caller cannot refuse a message the
+  > server announced it will not take, and `Mechanism` lacks `OAUTHBEARER` (RFC 7628), the
+  > standard successor of `XOAUTH2`. Could `Extension` hold the size, and `Mechanism` gain
+  > the variant?

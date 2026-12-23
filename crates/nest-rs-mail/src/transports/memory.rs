@@ -11,6 +11,10 @@ impl MailTransport for MemoryTransport {
         Ok(())
     }
 
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+
     fn name(&self) -> &'static str {
         "memory"
     }

@@ -329,3 +329,16 @@ instance's, no config opened per instance having one, and is judged by the read 
 the namespace it moved to. Each comparison sets case aside, a reader holding its
 namespace in lowercase whatever its declaration wrote. **Refused:** each marker's
 namespace declared beside the retired key, which the crate retiring it cannot know.
+
+## 2026-12-23 — a port opened more than once, mail first
+
+`MailModule<Newsletter>` is the first port to take an instance, so its name follows the port:
+`<PREFIX>_MAIL__NEWSLETTER__*`, there being no vendor to follow. A binding of another port
+under a named vendor keeps vendor, instance, port. Each marker has a queue of its own,
+attached to the container by its module's `register`, since a link-time entry cannot depend
+on a type parameter; only an app importing the module drains it.
+
+**`default` names the default instance in a setting's value** (`FALLBACK=default`), so
+`#[instance]` refuses a marker reading it. Decided on Correctness: one word naming two
+mailers would send by the wrong one. **Refused:** an empty value, which is unset everywhere
+else, and `unnamed`, the type's word, which no operator has read.

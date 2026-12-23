@@ -15,8 +15,8 @@ use nest_rs_core::__private::{
 use nest_rs_core::operation_log::{FiledOnce, Line, Unwinding};
 use nest_rs_core::panic::panic_message;
 use nest_rs_core::{
-    Container, Correlation, Failure, Handler, Outcome, Problem, ReachableProviders, RequestScope,
-    UngatedDiscoveryError, UnitContext, with_request_scope,
+    Container, Correlation, Discovery, Failure, Handler, Outcome, Problem, ReachableProviders,
+    RequestScope, UngatedDiscoveryError, UnitContext, with_request_scope,
 };
 use nest_rs_database::__private::run_unit_bounded;
 use nest_rs_database::{ExecutorScope, UnitOfWork, UnitSpec};
@@ -27,7 +27,7 @@ use crate::answer::dead_letters;
 use crate::capability::unsupported;
 use crate::checkpoint::CheckpointCell;
 use crate::envelope::{self, Carried, Opened, Unusable};
-use crate::inventory::{HandlerContext, JobHandler};
+use crate::inventory::{AttachedMethod, HandlerContext, JobHandler};
 use crate::{
     Attempt, CheckpointStore, Envelope, JobError, JobId, ProcessMethod, QueueBackend, QueueName,
     QueueView, TARGET, Throttle, backoff, unit,
@@ -71,7 +71,8 @@ pub(crate) fn unsupported_by<'a>(
 
 /// The `#[process]` methods this app serves on `backend`: every entry whose
 /// provider is reachable from the running app's root, with a boot `warn` for
-/// each that is linked but unreachable.
+/// each that is linked but unreachable, and every method a module the app
+/// imported attached.
 ///
 /// A container no app sealed is refused ([`UngatedDiscoveryError`]): discovery
 /// never runs ungated. The boot fails — naming every offender at once — when a
@@ -88,7 +89,8 @@ pub fn discover(
 }
 
 /// The `#[process]` methods whose provider is reachable from the running app's
-/// root, with a boot `warn` for each that is linked but unreachable, or a
+/// root, with a boot `warn` for each that is linked but unreachable, then the
+/// attached ones, which are there only through a module the app imported; or a
 /// refusal of a container no app sealed.
 pub(crate) fn reachable(
     container: &Container,
@@ -111,6 +113,12 @@ pub(crate) fn reachable(
         }
         methods.push(entry);
     }
+    methods.extend(
+        Discovery::new(container)
+            .meta::<AttachedMethod>()
+            .iter()
+            .map(|found| found.meta.0),
+    );
     Ok(methods)
 }
 

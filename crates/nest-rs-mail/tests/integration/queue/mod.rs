@@ -1,1 +1,1 @@
-mod processor;
+pub(crate) mod processor;

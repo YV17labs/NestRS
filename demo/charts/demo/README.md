@@ -66,6 +66,9 @@ The worker alone sends mail, through the server `config.MAIL__URL` names, from t
 | `MAIL__FROM` | `config` | required: `no-reply@publish.example`, or `Publish <no-reply@publish.example>` |
 | `MAIL__USERNAME` | `secrets` | optional: the user the worker signs in as |
 | `MAIL__PASSWORD` | `secrets` | optional: its password, set with the user or not at all |
+| `MAIL__DKIM_SELECTOR` | `config` | optional: the name the key its mails are signed with is published under |
+| `MAIL__DKIM_KEY` | `secrets` | optional: that key, in PEM, set with the selector or not at all |
+| `MAIL__REDIRECT_TO` | `config` | required under `environment: staging`: one address that receives every mail, or `none`; an address is refused in production |
 
 The secrets are the *Required* list in [`values.yaml`](values.yaml): a cluster's own services, the
 object store's credentials, the signing keypair, and `clients.json`, the array of clients
@@ -152,7 +155,7 @@ in `auth`'s `existingSecret`, which the chart does not read, takes
 from the framework's own source decide this:
 
 1. A `#[process]` method runs as many jobs at once as its `concurrency`
-   declares, in each replica — four transcodes, five mails, one notification
+   declares, in each replica — four transcodes, four mails, one notification
    write — and throughput past that comes from replicas. Every job is pure I/O
    (an S3 round-trip, an SMTP transaction, one INSERT), so a pod draining a
    backlog of thousands sits near 0% CPU and a CPU-driven HPA never fires.
@@ -197,7 +200,7 @@ triggers on `streamLength`. Each names the stream a worker reads,
 declaration gives it. Its `streamLength` is the backlog one replica is sized
 for, so it moves with the method's `concurrency`: the audio trigger asks for a
 replica per 20 on the stream because each one runs four transcodes at once, and
-the mail's per 25, for five mails.
+the mail's per 20, for four mails.
 
 The stream holds a job until it ends, so the trigger counts jobs **waiting and
 running**: a replica busy with long transcodes does not read as idle. KEDA can

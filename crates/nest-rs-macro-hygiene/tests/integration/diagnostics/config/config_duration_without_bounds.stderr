@@ -11,9 +11,9 @@ error[E0277]: `Duration` is no type a `#[config]` field reads from the environme
              IpAddr
              Ipv4Addr
              Ipv6Addr
+             MailRedirect
              PathBuf
              Secret<T>
              Surface
-             bool
            and $N others
    = note: required for `Duration` to implement `ConfigField`

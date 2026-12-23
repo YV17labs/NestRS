@@ -40,6 +40,10 @@ driver, implies the `queue` feature:
 cargo add nest-rs --features mail,redis-queue
 ```
 
+Two features add to it: `events`, to [hear what became of each
+mail](#hearing-what-became-of-a-mail), and `oauth-client`, to
+[sign in with a token](#signing-in-with-a-token).
+
 ## Wire it in
 
 ### The app that sends
@@ -92,7 +96,7 @@ is down stops no app.
 
 ### Signing in
 
-The credentials have two variables of their own, set together or not at all:
+The credentials have two variables of their own:
 
 ```bash title=".env.local"
 NESTRS_MAIL__USERNAME=publish
@@ -102,6 +106,48 @@ NESTRS_MAIL__PASSWORD_FILE=/run/secrets/smtp-password
 The sign-in is AUTH PLAIN or LOGIN. A URL carrying a user or a password fails
 the boot, which names these two variables.
 
+### Signing in with a token
+
+A server that takes no password signs the same user in with an OAuth token. Turn
+on the feature `oauth-client` and name the endpoint that issues it:
+
+```bash title=".env.local"
+NESTRS_MAIL__USERNAME=no-reply@publish.example
+NESTRS_MAIL__OAUTH_TOKEN_URL=https://login.publish.example/oauth/token
+NESTRS_MAIL__OAUTH_CLIENT_ID=publish-mail
+NESTRS_MAIL__OAUTH_CLIENT_SECRET_FILE=/run/secrets/mail-client-secret
+NESTRS_MAIL__OAUTH_SCOPES=mail.send
+```
+
+The app asks by the client credentials grant, or by the refresh token
+`OAUTH_REFRESH_TOKEN` holds. A token serves every mail until a minute before its
+end, and is sent by OAUTHBEARER or XOAUTH2, whichever the server offers.
+
+### Answering the token yourself
+
+A token that comes from elsewhere, a vault for instance, is a
+[`MailTokenSource`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/trait.MailTokenSource.html)
+of the app's, in place of the `OAUTH_*` variables:
+
+```rust title="crates/features/src/vault/token_source.rs"
+#[injectable]
+pub struct VaultTokenSource {
+    #[inject]
+    vault: Arc<VaultClient>,
+}
+
+#[async_trait]
+impl MailTokenSource for VaultTokenSource {
+    async fn token(&self) -> Result<MailToken, MailError> {
+        let issued = self.vault.mail_token().await.map_err(MailError::unavailable)?;
+        Ok(MailToken::new(issued, Duration::from_mins(60)))
+    }
+}
+```
+
+List it in `providers` as `VaultTokenSource as dyn MailTokenSource`. It answers within
+a minute, outside any mail's transaction: the token is every mail's.
+
 ## Run it
 
 ```bash
@@ -109,7 +155,7 @@ nestrs run dev worker
 ```
 
 ```text frame="terminal"
- INFO nest_rs::queue: mounted host="MailProcessor" method="deliver" queue="nestrs_mail" retries=20 concurrency=5
+ INFO nest_rs::queue: mounted host="MailProcessor" method="deliver" queue="nestrs_mail" retries=20 concurrency=4
 DEBUG nest_rs::mail: mail sent mail="PostPublishedMail" backend=smtp recipients=1 message_id=<01a2a273-e8c5-7577-aa38-94aba4496b47@publish.example> trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
  INFO nest_rs::operation: queue.job outcome="ok" duration_ms=43.885 queue=nestrs_mail host="MailProcessor" method="deliver" job_id=01a2a273-e8c5-7577-aa38-94aba4496b47 backend_id="1798021834949-0" attempt=1 trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
 ```
@@ -303,26 +349,26 @@ attempt. One line says why, ahead of
 [the attempt's own](/queue/#following-one-job):
 
 ```text frame="terminal"
-ERROR nest_rs::queue: job dead-lettered: non-retryable failure error=the mail was refused, and sending it again would be refused too: the mail server refused RCPT with 550 5.1.1
+ERROR nest_rs::queue: job dead-lettered: non-retryable failure error=the mail was refused, and sending it again would be refused too: the mail server refused recipient 2 of 2 with 550 5.1.1
 ```
 
-A mail reaches every recipient or none: the first one refused fails it at once.
-The failure carries the server's code, never its words, and says neither which
-recipient nor how many. Where each reader must be told apart, push one mail each.
+A mail reaches every recipient or none. The server is asked for each of them, and
+the line says the rank of those it refused, over the mail's `to`, its cc, then its
+bcc. It carries the server's code, never its words nor an address.
 
-| What happened | The queue | Who received it |
-|---|---|---|
-| the server refused the sender, a recipient or the message with a `5yz` code, but for the four of the next row | a dead letter at once | nobody |
-| the server answered `4yz`, asked for other credentials or for encryption (`530`, `534`, `535`, `538`), refused the connection, its `EHLO` or the sign-in with any code, presented a certificate that does not verify, or was unreachable | twenty retries over about an hour, then a dead letter | nobody |
-| the connection was lost, or the wait ended, while the server answered the message | the same retries, under the same Message-ID | perhaps everyone |
+The [`MailError`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/enum.MailError.html)
+says what became of the mail:
 
-A server refusing a mail while it is still being handed over, one too big for it
-for instance, is heard at once: its code is said, and a queued mail it refuses
-for good is dead at its first attempt.
+| Error | What happened | The queue | Who received it |
+|---|---|---|---|
+| `Permanent` | the server refused the sender, a recipient or the message with a `5yz` code, or announced a size the mail is past | a dead letter at once | nobody |
+| `Transient` | it refused one of them with a `4yz` code | twenty retries over about an hour, then a dead letter | nobody |
+| `Unavailable` | it could not be used: unreachable, a certificate that does not verify, a connection or a sign-in refused with any code | the same retries | nobody |
+| `Unconfirmed` | the connection was lost while the server answered the message | the same retries, under the same Message-ID | perhaps everyone |
+| `Unanswered` | the wait ended first | the same retries, under the same Message-ID | perhaps everyone |
 
-In a job of your own, answer `JobError`: `?` on a
-[`MailError`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/enum.MailError.html)
-dead-letters a refusal for good and retries the rest. An `anyhow::Result` would
+In a job of your own, answer `JobError`: `?` on a `MailError` dead-letters a
+refusal for good and retries the rest. An `anyhow::Result` would
 send the refused mail again until the retries run out.
 
 ### Setting how long a send waits
@@ -333,12 +379,46 @@ send the refused mail again until the retries run out.
 NESTRS_MAIL__SEND_TIMEOUT_SECS=12
 ```
 
-Keep it above `CONNECT_TIMEOUT_SECS` and `COMMAND_TIMEOUT_SECS`, 5 and 10 unless
+The wait for a connection counts, and so does every
+[fallback](/mail/several-mailers/#naming-a-fallback) asked. Keep it above `CONNECT_TIMEOUT_SECS` and `COMMAND_TIMEOUT_SECS`, 5 and 10 unless
 set: the boot refuses either one at or past it.
 
 A queued mail waits up to ten minutes, whatever this says. A server may take that
 long to answer a whole message ([RFC 5321 §4.5.3.2.6](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.3.2.6)),
 and a client giving up sooner sends again a mail the server accepted.
+
+### Hearing what became of a mail
+
+With the feature `events` and `EventsModule` imported, each mail tells the
+[event bus](/events/) how it ended:
+
+```rust title="crates/features/src/posts/events/listener.rs"
+use nest_rs::mail::{MailFailedEvent, MailSentEvent};
+
+#[listeners]
+impl PostsListener {
+    #[on_event]
+    async fn mail_sent(&self, event: MailSentEvent) -> anyhow::Result<()> {
+        self.svc.mail_left(&event.message_id).await
+    }
+
+    #[on_event]
+    async fn mail_failed(&self, event: MailFailedEvent) -> anyhow::Result<()> {
+        self.svc.mail_given_up(&event.message_id, event.permanent).await
+    }
+}
+```
+
+Both name the mail and its Message-ID, never an address. A queued mail that fails is
+told once no attempt follows. Nobody waits for the listeners, neither `Mailer::send`
+nor the job, and a rollback of the sender's transaction drops no event, since the mail
+left.
+
+<Aside type="note">
+**A mail a listener of these events sends tells none**, so answering a failure
+with a mail never loops. A job that listener pushes, and which sends one, does tell:
+keep it from sending another at each.
+</Aside>
 
 ## Reaching the server
 
@@ -366,6 +446,38 @@ the loopback:
 A server under a private authority needs none of it: name that authority in
 `<PREFIX>_MAIL__TLS_CA_CERT` and the connection stays verified.
 
+### Sending a staging deployment's mails to one address
+
+A staging deployment works on real accounts, so it says where its mails go. The
+boot refuses one that does not:
+
+```bash title=".env.staging"
+NESTRS_MAIL__REDIRECT_TO=qa@publish.example
+```
+
+Every mail goes to that address in place of all its recipients, and its headers still
+show whom it was written to. `none` writes to the real recipients, which the boot says
+at `warn`. Production refuses an address, and so does a profile
+[nothing declares](/configuration/#declaring-the-active-profile).
+
+### Checking the server
+
+The boot dials no mail server. Ask from a scheduled task, or from a route an operator
+calls, whether it takes a connection and the sign-in:
+
+```rust title="crates/features/src/posts/schedule/tasks.rs"
+#[scheduled]
+impl PostsTasks {
+    #[every("5m")]
+    async fn check_mail(&self) -> anyhow::Result<()> {
+        self.mailer.check().await?;
+        Ok(())
+    }
+}
+```
+
+No mail is sent and no fallback is asked. The error is the one a mail would have met.
+
 ## Testing
 
 ### Reading what the app sent
@@ -388,7 +500,8 @@ let _ = worker.mail().assert_sent::<PostPublishedMail>(&author);
 
 `assert_sent` finds the one `PostPublishedMail` sent to that address, a copy's
 reader included, and answers it. `sent::<M>()` lists them all, and
-`assert_not_sent::<M>(address)` holds the opposite.
+`assert_not_sent::<M>(address)` holds the opposite. The mails of every
+[named mailer](/mail/several-mailers/) are kept there too.
 
 ### Reading what the app pushed
 
@@ -441,10 +554,18 @@ variables overlay, never a `.env` file's
 |---|---|---|
 | `<PREFIX>_MAIL__URL` | required | the mail server, and how the connection to it is encrypted |
 | `<PREFIX>_MAIL__FROM` | required | who a mail is from when it names no sender |
-| `<PREFIX>_MAIL__USERNAME`, `PASSWORD` | none | the credentials, both or neither |
+| `<PREFIX>_MAIL__USERNAME`, `PASSWORD` | none | the user, and the password it signs in with where no token does |
+| `<PREFIX>_MAIL__OAUTH_TOKEN_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | none | the endpoint a token is asked of, and the client asking |
+| `<PREFIX>_MAIL__OAUTH_SCOPES`, `OAUTH_REFRESH_TOKEN` | none | the scopes asked for, and the refresh token to ask with |
+| `<PREFIX>_MAIL__REDIRECT_TO` | none, and staging must say | the one address that receives every mail, or `none` |
+| `<PREFIX>_MAIL__FALLBACK` | none | [the mailer asked next](/mail/several-mailers/#naming-a-fallback) |
+| `<PREFIX>_MAIL__DKIM_SELECTOR`, `DKIM_KEY`, `DKIM_DOMAIN` | none | [the signature](/mail/deliverability/#signing-your-mails) |
+| `<PREFIX>_MAIL__DKIM_SECOND_SELECTOR`, `DKIM_SECOND_KEY` | none | a second signature, for a rotation |
+| `<PREFIX>_MAIL__RETURN_PATH` | the mail's sender | where a mail that could not be delivered is returned |
+| `<PREFIX>_MAIL__HOSTNAME` | the domain of `FROM` | who the app says it is to the server |
 | `<PREFIX>_MAIL__TLS_CA_CERT` | the system's store | the authorities the server's certificate chains to |
 | `<PREFIX>_MAIL__TLS_CERT`, `TLS_KEY` | none | the certificate presented to the server |
-| `<PREFIX>_MAIL__MAX_CONNECTIONS` | `5` | connections open at once, one of them kept from the queue: keep it past 1 where one process both drains the queue and sends at once |
+| `<PREFIX>_MAIL__MAX_CONNECTIONS` | `5` | connections open at once, which queued mails hold all but one of |
 | `<PREFIX>_MAIL__CONNECT_TIMEOUT_SECS` | `5` | how long the dial waits, and the TLS handshake again |
 | `<PREFIX>_MAIL__COMMAND_TIMEOUT_SECS` | `10` | how long each exchange with the server waits |
 | `<PREFIX>_MAIL__SEND_TIMEOUT_SECS` | `15` | how long `Mailer::send` waits, whole |
@@ -456,7 +577,18 @@ variables overlay, never a `.env` file's
   addresses, subject and text are in the outbox, on the queue and in a dead
   letter.
 - **No health check covers the mail server.** A readiness probe failing with it
-  would stop an app whose other requests need no mail.
+  would stop an app whose other requests need no mail:
+  [check it](#checking-the-server) from a task.
+- **An event is told by the process that ended the mail.** A mail its queue buried
+  without running it, or whose failure an interceptor of the app's answered, tells none,
+  and the listeners a killed process was running do not run again.
+- **A shutdown gives those listeners three seconds**, then says at `warn` that one was
+  still running. Work that must not be lost is a job the listener pushes.
+- **A refresh token the endpoint issues in place of yours is held in memory.** The next
+  boot starts from the one configured: an endpoint that refuses it after one use needs a
+  [source of your own](#answering-the-token-yourself), which stores each.
+- **With `MAX_CONNECTIONS` at `1`, a mail somebody waits for waits behind the queue's.**
+  An app that sends mails and drains the queue too keeps two or more.
 - **An address with letters outside ASCII before its `@`** needs a server
   announcing `SMTPUTF8`; another refuses the mail for good. A domain outside ASCII
   is written in ASCII and needs nothing.
@@ -473,14 +605,19 @@ variables overlay, never a `.env` file's
   `` expected `MailMessage`, found `MailSecretMessage` ``.
 - An app importing `MailModule` with no `<PREFIX>_MAIL__URL` or no
   `<PREFIX>_MAIL__FROM` fails its boot, which names the variable.
+- A staging deployment with no `<PREFIX>_MAIL__REDIRECT_TO` fails the boot, which asks
+  for one address or `none`.
+- A user with neither a password nor a token fails the boot, and so do both at once, and
+  a token beside `?tls=none`.
 - `memory:///` in a deployment fails the boot, which says it accepts every mail and
   sends none.
 
 ## Going further
 
+- [Signing your mails](/mail/deliverability/) — the key, its DNS record and where
+  failures return.
+- [Several mailers](/mail/several-mailers/) — a second server, and one that takes over.
 - [Writing a mail transport](/mail/writing-a-transport/) — send through a
   provider's own API.
-- [Queue](/queue/) — the outbox, the retries and the dead letters a pushed mail
-  rides on.
 - [OpenTelemetry](/opentelemetry/#mails-sent) — the span and the duration of each
   mail.

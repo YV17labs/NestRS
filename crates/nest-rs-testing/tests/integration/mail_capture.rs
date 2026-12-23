@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use nest_rs_core::{ContainerBuilder, Module, Registering, async_trait, module};
+use nest_rs_core::{
+    ContainerBuilder, Instanced, Module, Registering, async_trait, instance, module,
+};
 use nest_rs_database::{
     AtomicBlock, Deferred, Executor, HeldTransaction, Holds, OpenUnit, Outbox, OutboxError,
     OutboxKept, OutboxRecord, Settlement, UnhonouredError, UnitOfWork, UnitSpec,
@@ -308,13 +310,19 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     assert_eq!(app.mail().pushed::<PostPublishedMail>().len(), 1);
     app.mail().assert_not_sent::<PostPublishedMail>(ADA);
 
+    let to_a_named_one = WelcomeMail.to("bob@acme.test").expect("a mail");
+    jobs.push(MailQueue::of(Newsletter), to_a_named_one)
+        .await
+        .expect("filed");
+    let _ = app.mail().assert_pushed::<WelcomeMail>("bob@acme.test");
+
     let missing = said(|| {
         let _ = app.mail().assert_pushed::<WelcomeMail>(ADA);
     });
     assert_eq!(
         missing,
         "expected exactly one `WelcomeMail` pushed to ada@acme.test, found 0 — pushed so far: \
-         `PostPublishedMail` 1"
+         `PostPublishedMail` 1, `WelcomeMail` 1"
     );
     let unexpected = said(|| app.mail().assert_not_pushed::<PostPublishedMail>(ADA));
     assert_eq!(
@@ -441,6 +449,10 @@ impl MailTransport for Vendor {
     async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
         unreachable!("the capture takes its place")
     }
+
+    async fn check(&self) -> Result<(), MailError> {
+        unreachable!("the capture takes its place")
+    }
 }
 
 struct VendorModule;
@@ -469,6 +481,44 @@ async fn the_capture_takes_the_place_of_a_vendor_s_transport() {
         .await
         .expect("an app over a vendor's transport boots");
     let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("captured");
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
+#[instance]
+struct Newsletter;
+
+struct NewsletterVendorModule;
+
+impl Module for NewsletterVendorModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder.provide_declared_factory::<Instanced<Newsletter, Arc<dyn MailTransport>>, _, _>(
+            nest_rs_mail::BACKEND_REMEDY,
+            |_| async { unreachable!("no transport of any mailer is built") },
+        )
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [MailModule<Newsletter>, NewsletterVendorModule])]
+struct LettersModule;
+
+#[tokio::test]
+async fn the_capture_keeps_what_a_named_mailer_sends() {
+    let app = HeadlessApp::builder()
+        .provide(Instanced::<Newsletter, MailConfig>::from(sending()))
+        .mail_capture()
+        .module::<LettersModule>()
+        .build_headless()
+        .await
+        .expect("an app opening a named mailer alone boots");
+    let mailer = app
+        .container()
+        .get::<Mailer<Newsletter>>()
+        .expect("provided");
     mailer.send(published()).await.expect("captured");
     let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
 }

@@ -39,8 +39,8 @@ impl Module for EventsModule {
     }
 }
 
-// The report fires exactly when `EventsModule` is absent, so no wiring of its
-// can carry it: this hook is ungated (`present: |_| true`) and wires nothing.
+// The report fires exactly when `EventsModule` is absent, so no wiring of its can carry
+// it: the hook runs where a listener is linked and no bus stands, and wires nothing.
 nest_rs_core::inventory::submit! {
     LifecycleHook {
         phase: LifecyclePhase::OnApplicationBootstrap,
@@ -49,7 +49,9 @@ nest_rs_core::inventory::submit! {
         declaration_index: 0,
         origin: module_path!(),
         host_type_id: std::any::TypeId::of::<EventsModule>,
-        present: |_| true,
+        present: |container| {
+            container.get::<EventBus>().is_none() && inventory::iter::<ListenerMethod>().next().is_some()
+        },
         run: report_missing_bus,
     }
 }
@@ -64,17 +66,15 @@ fn report_missing_bus(
     container: &Container,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + '_>> {
     Box::pin(async move {
-        if container.get::<EventBus>().is_none() {
-            let reachable = ReachableProviders::of(container, LISTENERS)?;
-            for entry in reachable_listeners(&reachable) {
-                tracing::warn!(
-                    target: crate::TARGET,
-                    host = entry.host(),
-                    method = entry.method(),
-                    origin = entry.origin(),
-                    "{NO_BUS_REPORT}",
-                );
-            }
+        let reachable = ReachableProviders::of(container, LISTENERS)?;
+        for entry in reachable_listeners(&reachable) {
+            tracing::warn!(
+                target: crate::TARGET,
+                host = entry.host(),
+                method = entry.method(),
+                origin = entry.origin(),
+                "{NO_BUS_REPORT}",
+            );
         }
         Ok(())
     })

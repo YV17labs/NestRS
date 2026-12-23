@@ -171,7 +171,9 @@ supersedes a bare import; two fail the boot
 **A named instance inserts its name after the vendor** —
 `<PREFIX>_<VENDOR>__<INSTANCE>__<PORT>__*`, `<PREFIX>_REDIS__CACHE__URL` for
 `#[instance] struct Cache` — read off the marker's ident like a namespace off
-its path; the default instance, `Unnamed`, inserts nothing. A resource opened
+its path; a port opened more than once, naming no vendor, inserts it after the port
+(`<PREFIX>_MAIL__NEWSLETTER__URL`). The default instance, `Unnamed`, inserts nothing, and
+a setting's value names it `default`, which no marker may read. A resource opened
 more than once names the instance as a type argument where it is imported bare,
 written as a type (`RedisModule<Cache>`, `<Vendor><Port>Module<Cache>`, which
 `#[module]` holds by refusing the turbofish), and in the value

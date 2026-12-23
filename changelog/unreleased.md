@@ -723,6 +723,14 @@ reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
 `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
 
+Mails are signed with DKIM, by an RSA key, an Ed25519 one or both
+([Signing your mails](https://nestrs.dev/main/mail/deliverability/)). `MailModule<Newsletter>`
+opens another mailer, with its server and its queue, and `<PREFIX>_MAIL__FALLBACK` names the
+one that takes over when a server is down
+([Several mailers](https://nestrs.dev/main/mail/several-mailers/)). The server is signed in to
+with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
+asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
+
 #### The benchmark contract reads a database
 
 `bench/` gains two tiers over Postgres: T6 answers the 50 newest chirps with their
@@ -1183,6 +1191,10 @@ A developer runs it on their own machine, like every other provider
   free again.
   ([What a folder may not be called](https://nestrs.dev/main/architecture/#what-a-folder-may-not-be-called))
   **Breaking** for an `#[instance]` holding one, or `OAuth` (upgrading, step 30).
+- **`#[instance]` refuses a marker reading `default`**, the word a setting names the default
+  instance by, as `<PREFIX>_MAIL__FALLBACK=default` does.
+  ([A mailer standing in for another](https://nestrs.dev/main/mail/several-mailers/#naming-a-fallback))
+  **Breaking** for an `#[instance]` named `Default` (upgrading, step 30).
 - **`nestrs g auth` writes `authn/guard.rs` and a module of its own for the development
   token route**, `dev_token/`, whose `DevTokenHttpModule` the app imports; the route is
   unchanged. `nestrs g queue` writes its payload in `commands/`, and a generated listener's
@@ -1420,6 +1432,9 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- A token endpoint refusing the OAuth client's request is said by its code,
+  `invalid_client` for instance, and no longer with the description the server wrote, which
+  may repeat a credential.
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its
   `Cache-Control`, `Content-Disposition`, `Content-Encoding` or
   `Content-Language` holds, which a presigned `PUT`'s uploader sets unsigned:

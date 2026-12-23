@@ -1,18 +1,26 @@
 use std::fmt::Display;
-use std::sync::Arc;
+use std::marker::PhantomData;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use nest_rs_core::__private::shorten;
-use nest_rs_core::{Unanswered, within};
+use nest_rs_config::ConfigError;
+use nest_rs_core::{Container, Discovery, Instance, Unnamed, async_trait};
+use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::carrier::MailCarrier;
+use crate::signer::MailSigner;
+#[cfg(feature = "events")]
+use crate::telling::MailTelling;
 use crate::{
-    MailDelivery, MailError, MailSecretMessage, MailTransport, Mailbox, MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailSecretMessage, MailToken, MailTokenSource, Mailbox,
+    MessageId, TARGET,
 };
 
-/// Sends a mail at once, through the transport the app is bound to.
+/// Sends a mail at once, through the transport it is bound to.
 ///
-/// [`MailModule`](crate::MailModule) provides it. A mail sent here leaves
+/// [`MailModule`](crate::MailModule) provides it, and `MailModule<Newsletter>` the
+/// `Mailer<Newsletter>` of another server. A mail sent here leaves
 /// whatever becomes of the unit of work around it; one that must commit with the
 /// unit is pushed on the queue instead.
 ///
@@ -39,22 +47,147 @@ use crate::{
 ///     }
 /// }
 /// ```
-pub struct Mailer {
-    transport: Arc<dyn MailTransport>,
+pub struct Mailer<I = Unnamed> {
+    own: Arc<MailCarrier>,
+    /// The servers asked after its own, in order, set once by the boot's wiring.
+    fallbacks: OnceLock<Vec<Arc<MailCarrier>>>,
     from: Mailbox,
+    return_path: Option<Mailbox>,
+    redirect: Option<Mailbox>,
+    signer: Option<Arc<MailSigner>>,
     send_timeout: Duration,
+    #[cfg(feature = "events")]
+    telling: Arc<MailTelling>,
+    marker: PhantomData<fn() -> I>,
 }
 
-impl Mailer {
+/// What each mailer's module leaves in the container of an app opening it.
+pub(crate) struct OpenedMailer {
+    carrier: fn(&Container) -> Option<Arc<MailCarrier>>,
+    #[cfg(feature = "events")]
+    telling: fn(&Container) -> Option<Arc<MailTelling>>,
+}
+
+impl OpenedMailer {
+    pub(crate) fn of<I: Instance>() -> Self {
+        Self {
+            carrier: |container| {
+                let mailer = container.get::<Mailer<I>>()?;
+                Some(Arc::clone(&mailer.own))
+            },
+            #[cfg(feature = "events")]
+            telling: |container| Some(Arc::clone(&container.get::<Mailer<I>>()?.telling)),
+        }
+    }
+}
+
+/// The server of each mailer this app opens.
+fn opened(container: &Container) -> Vec<Arc<MailCarrier>> {
+    Discovery::new(container)
+        .meta::<OpenedMailer>()
+        .iter()
+        .filter_map(|opened| (opened.meta.carrier)(container))
+        .collect()
+}
+
+/// What tells the bus of the mails of each mailer this app opens.
+#[cfg(feature = "events")]
+pub(crate) fn tellings(container: &Container) -> Vec<Arc<MailTelling>> {
+    Discovery::new(container)
+        .meta::<OpenedMailer>()
+        .iter()
+        .filter_map(|opened| (opened.meta.telling)(container))
+        .collect()
+}
+
+/// The servers the `FALLBACK` of `own` leads to, in order, refusing a name no opened
+/// mailer carries and a chain that never ends.
+fn fallbacks_of(
+    own: &Arc<MailCarrier>,
+    opened: &[Arc<MailCarrier>],
+) -> nest_rs_config::Result<Vec<Arc<MailCarrier>>> {
+    let mut chain = Vec::new();
+    let mut last = own;
+    while let Some(named) = last.fallback() {
+        let refuse = |why: String| {
+            let env = last.instance().reader();
+            ConfigError::parse(env.var_name(MailConfig::FALLBACK.key()), why)
+        };
+        let Some(next) = opened.iter().find(|it| it.instance().label() == named) else {
+            let labels: Vec<_> = opened.iter().map(|it| it.instance().label()).collect();
+            return Err(refuse(format!(
+                "names no mailer this app opens (it opens {}): import the `MailModule` of the \
+                 one it names",
+                labels.join(", ")
+            )));
+        };
+        if Arc::ptr_eq(own, next) || chain.iter().any(|asked| Arc::ptr_eq(asked, next)) {
+            return Err(refuse(
+                "leads back to a mailer already in its chain: a chain of fallbacks ends at a \
+                 mailer that names none"
+                    .to_owned(),
+            ));
+        }
+        chain.push(Arc::clone(next));
+        last = next;
+    }
+    Ok(chain)
+}
+
+/// Whether the app in `container` opens a mailer.
+pub fn sends(container: &Container) -> bool {
+    !Discovery::new(container).meta::<OpenedMailer>().is_empty()
+}
+
+/// The token source of `I`'s mailer, as the transport asks it.
+struct OwnSource<I>(Arc<dyn MailTokenSource<I>>);
+
+#[async_trait]
+impl<I: Instance> MailTokenSource for OwnSource<I> {
+    async fn token(&self) -> Result<MailToken, MailError> {
+        self.0.token().await
+    }
+}
+
+/// Give `I`'s mailer what exists only once every provider does: the token source it
+/// signs in by, the bus its events go on, and the servers its `FALLBACK` leads to.
+pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
+    let Some(mailer) = container.get::<Mailer<I>>() else {
+        return Ok(());
+    };
+    if let Some(smtp) = mailer.own.smtp() {
+        let source = container.get_dyn::<dyn MailTokenSource<I>>();
+        smtp.signs_in_by(source.map(|source| Arc::new(OwnSource(source)) as _))?;
+    }
+    #[cfg(feature = "events")]
+    if let Some(bus) = container.get() {
+        mailer.telling.on(bus);
+    }
+    let fallbacks = fallbacks_of(&mailer.own, &opened(container))?;
+    mailer.fallbacks.get_or_init(|| fallbacks);
+    Ok(())
+}
+
+impl<I> Mailer<I> {
     pub(crate) fn new(
-        transport: Arc<dyn MailTransport>,
+        own: MailCarrier,
         from: Mailbox,
+        return_path: Option<Mailbox>,
+        redirect: Option<Mailbox>,
+        signer: Option<Arc<MailSigner>>,
         send_timeout: Duration,
     ) -> Self {
         Self {
-            transport,
+            own: Arc::new(own),
+            fallbacks: OnceLock::new(),
             from,
+            return_path,
+            redirect,
+            signer,
             send_timeout,
+            #[cfg(feature = "events")]
+            telling: Arc::default(),
+            marker: PhantomData,
         }
     }
 
@@ -66,66 +199,133 @@ impl Mailer {
     /// A refusal reached no recipient. Past the bound, or on a connection lost
     /// while the server answers the message, the mail may have left. The error
     /// says whether sending again could end otherwise.
+    ///
+    /// With the feature `events`, [`MailSentEvent`](crate::MailSentEvent) or
+    /// [`MailFailedEvent`](crate::MailFailedEvent) is told, and its listeners are not
+    /// waited for.
     pub async fn send(&self, mail: impl Into<MailSecretMessage>) -> Result<MessageId, MailError> {
-        self.deliver(Uuid::now_v7(), mail.into(), self.send_timeout, false)
-            .await
+        let delivery = self.delivery(Uuid::now_v7(), mail.into(), false);
+        let sent = self.hand_over(&delivery, self.send_timeout).await;
+        #[cfg(feature = "events")]
+        self.telling.tell(&delivery, &sent);
+        sent.map(|()| delivery.message_id)
     }
 
-    /// Send a mail the queue kept, under the Message-ID its job's `id` gives and
-    /// within `wait`.
+    /// Whether this mailer's own server takes a connection and the sign-in now, asked
+    /// within [`send_timeout`](crate::MailConfig::send_timeout): no mail is sent, and
+    /// no fallback asked.
+    ///
+    /// A scheduled task or an admin route calls it. The boot does not, so a mail server
+    /// that is down keeps no app from starting.
+    pub async fn check(&self) -> Result<(), MailError> {
+        self.own.check(self.send_timeout).await
+    }
+
+    /// Send a mail the queue kept, under the Message-ID its job's id gives and within
+    /// `wait`. Its listeners are told once no attempt follows.
     #[cfg(feature = "queue")]
     pub(crate) async fn send_queued(
         &self,
-        id: impl Display,
+        attempt: &nest_rs_queue::Attempt,
         mail: crate::MailMessage,
         wait: Duration,
-    ) -> Result<MessageId, MailError> {
-        self.deliver(id, mail.into(), wait, true).await
+    ) -> Result<(), MailError> {
+        let delivery = self.delivery(attempt.job_id(), mail.into(), true);
+        let sent = self.hand_over(&delivery, wait).await;
+        #[cfg(feature = "events")]
+        if attempt.number() > crate::queue::RETRIES
+            || sent.as_ref().err().is_none_or(MailError::is_permanent)
+        {
+            self.telling.tell(&delivery, &sent);
+        }
+        sent
     }
 
-    /// Send `mail` under the Message-ID `id` gives, within `wait`.
-    async fn deliver(
-        &self,
-        id: impl Display,
-        mail: MailSecretMessage,
-        wait: Duration,
-        queued: bool,
-    ) -> Result<MessageId, MailError> {
-        let message = mail.expose_secret();
-        if message.is_newer() {
+    /// `mail` as it leaves, under the Message-ID `id` gives.
+    fn delivery(&self, id: impl Display, mail: MailSecretMessage, queued: bool) -> MailDelivery {
+        let from = mail.expose_secret().from().unwrap_or(&self.from).clone();
+        let address = self.redirect.as_ref();
+        MailDelivery {
+            message_id: MessageId::of(id, &from),
+            from,
+            redirected: address.map(|to| mail.expose_secret().redirected(to).into()),
+            message: mail,
+            return_path: self.return_path.clone(),
+            signer: self.signer.clone(),
+            queued,
+        }
+    }
+
+    /// Hand `delivery` over within `wait`, where this mailer may send it.
+    async fn hand_over(&self, delivery: &MailDelivery, wait: Duration) -> Result<(), MailError> {
+        if delivery.as_written().is_newer() {
             return Err(MailError::NewerFormat);
         }
-        let from = message.from().unwrap_or(&self.from).clone();
-        let delivery = MailDelivery::new(MessageId::of(id, &from), from, mail, queued);
-        let message = delivery.message();
-        match within(wait, async { self.transport.deliver(&delivery).await }).await {
-            Ok(accepted) => accepted?,
-            Err(Unanswered::Panicked(payload)) => {
-                nest_rs_core::contained_panic!(
-                    target: TARGET,
-                    payload.as_ref(),
-                    "the mail transport panicked",
-                    mail = message.name(),
-                    backend = %self.backend(),
-                );
-                return Err(MailError::Panicked);
-            }
-            Err(_) => return Err(MailError::Unanswered { within: wait }),
+        if self
+            .signer
+            .as_ref()
+            .is_some_and(|signer| !signer.covers(delivery.from()))
+        {
+            return Err(MailError::invalid(
+                "sender",
+                "stands outside the domain its mails are signed for",
+            ));
         }
+        let carrier = self.carry(delivery, wait).await?;
+        let message = delivery.message();
         tracing::debug!(
             target: TARGET,
+            instance = self.own.instance().name(),
             mail = message.name(),
-            backend = %self.backend(),
+            backend = %carrier.backend(),
+            fallback = (!self.is_own(carrier)).then(|| carrier.instance().label()),
             recipients = message.recipients().len(),
             message_id = %delivery.message_id(),
             "mail sent",
         );
-        Ok(delivery.into_message_id())
+        Ok(())
     }
 
-    /// The transport as a line names it.
-    fn backend(&self) -> String {
-        shorten(self.transport.name())
+    /// Hand `delivery` to the mailer's own server, then to each one its `FALLBACK`
+    /// leads to for as long as none can have taken it, all within `wait`: the server
+    /// that took it, or what the mailer's own answered. A fallback's refusal never decides
+    /// for the mail.
+    async fn carry(
+        &self,
+        delivery: &MailDelivery,
+        wait: Duration,
+    ) -> Result<&Arc<MailCarrier>, MailError> {
+        let cut = Instant::now() + wait;
+        let mut left: Vec<&Arc<MailCarrier>> = std::iter::once(&self.own)
+            .chain(self.fallbacks.get().into_iter().flatten())
+            .collect();
+        let mut carrier = next_of(&mut left).unwrap_or(&self.own);
+        let mut own = None;
+        loop {
+            let failed = match carrier.deliver(delivery, cut, wait, &left).await {
+                Ok(()) => return Ok(carrier),
+                Err(failed) => failed,
+            };
+            let is_own = self.is_own(carrier);
+            if failed.may_have_left() || (is_own && !failed.is_untaken()) {
+                return Err(failed);
+            }
+            let next = (Instant::now() < cut).then(|| next_of(&mut left)).flatten();
+            if next.is_some() || !is_own {
+                carrier.not_taken(delivery, next, &failed);
+            }
+            if is_own {
+                own = Some(failed);
+            }
+            let Some(next) = next else {
+                return Err(own.unwrap_or(MailError::Unanswered { within: wait }));
+            };
+            carrier = next;
+        }
+    }
+
+    fn is_own(&self, carrier: &Arc<MailCarrier>) -> bool {
+        Arc::ptr_eq(carrier, &self.own)
     }
 
     pub(crate) const fn send_timeout(&self) -> Duration {
@@ -133,6 +333,13 @@ impl Mailer {
     }
 
     pub(crate) async fn close(&self) -> Result<(), MailError> {
-        self.transport.close().await
+        self.own.close().await
     }
+}
+
+/// Take the server to ask next off `left`: the first that does not rest, read now, since
+/// another mail may have found one unusable meanwhile; else the first.
+fn next_of<'a>(left: &mut Vec<&'a Arc<MailCarrier>>) -> Option<&'a Arc<MailCarrier>> {
+    let at = left.iter().position(|server| !server.rests()).unwrap_or(0);
+    (!left.is_empty()).then(|| left.remove(at))
 }

@@ -156,7 +156,8 @@ pub mod __private {
     pub use crate::checkpoint::{CheckpointCell, open_checkpoint};
     pub use crate::error::undecodable;
     pub use crate::inventory::{
-        HandlerContext, JobHandler, decode, process_method, required_capabilities,
+        HandlerContext, JobHandler, attach_process_method, decode, process_method,
+        required_capabilities,
     };
     pub use crate::jobs::__private::producer_of;
     pub use crate::module::RUNTIME;

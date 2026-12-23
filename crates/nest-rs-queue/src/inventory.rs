@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use nest_rs_core::__private::Site;
-use nest_rs_core::Container;
+use nest_rs_core::{Container, ContainerBuilder};
 
 use crate::checkpoint::CheckpointCell;
 use crate::{Attempt, Capabilities, Capability, JobError, ProcessOptions};
@@ -101,8 +101,9 @@ impl ProcessMethod {
     }
 }
 
-/// The entry `#[processor]` submits for one `#[process]` method; a hand-built
-/// entry is a test's, never an app's.
+/// The entry `#[processor]` submits for one `#[process]` method; one built by hand
+/// is a framework module's, attached by [`attach_process_method`], or a test's,
+/// never an app's.
 pub const fn process_method(
     origin: &'static str,
     name: &'static str,
@@ -121,6 +122,17 @@ pub const fn process_method(
         site,
         handler,
     }
+}
+
+/// A method a module attached to the container, no link-time entry.
+pub(crate) struct AttachedMethod(pub(crate) &'static ProcessMethod);
+
+/// Attach `method` from a framework module's `register`, for a consumer that
+/// depends on a type parameter: only an app importing that module drains it.
+pub fn attach_process_method(builder: ContainerBuilder, method: ProcessMethod) -> ContainerBuilder {
+    // Leaked once a boot: a worker holds its methods for the process's life, and one
+    // built for a type parameter has no `static` to stand in.
+    builder.provide_meta(AttachedMethod(Box::leak(Box::new(method))))
 }
 
 /// The optional capabilities `method`'s declarations need from a backend.

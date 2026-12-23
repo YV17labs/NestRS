@@ -3,7 +3,7 @@
 use std::fmt;
 
 use nest_rs_config::__private::{carries_userinfo, is_loopback};
-use nest_rs_config::Namespaced as _;
+use nest_rs_config::ConfigService;
 use url::{Host, Url};
 
 use crate::MailConfig;
@@ -57,33 +57,32 @@ pub(crate) enum Unsendable {
     TlsRequired,
 }
 
-impl fmt::Display for Unsendable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Unsendable {
+    /// The sentence `env`'s mailer refuses its URL with.
+    pub(crate) fn reason(self, env: &ConfigService) -> String {
         match self {
-            Self::NoServer => f.write_str(
-                "names no mail server: write `smtps://<host>` or `smtp://<host>`, or \
-                 `memory:///` in development",
-            ),
-            Self::MemoryPart => {
-                f.write_str("names something after `memory:///`, which takes nothing: drop it")
+            Self::NoServer => {
+                "names no mail server: write `smtps://<host>` or `smtp://<host>`, \
+                               or `memory:///` in development"
             }
-            Self::Userinfo => write!(
-                f,
-                "carries a user or a password: set them in {} and {}",
-                MailConfig::USERNAME.var(MailConfig::NAMESPACE),
-                MailConfig::PASSWORD.var(MailConfig::NAMESPACE),
-            ),
-            Self::Path => f.write_str("names a path, which a mail server has none of: drop it"),
-            Self::Parameter => f.write_str(
-                "takes no parameter but `tls=none`, which opens the connection in plaintext",
-            ),
-            Self::TlsBesideSmtps => f.write_str(
-                "says `tls` beside `smtps://`, which speaks TLS from its first byte: drop it",
-            ),
-            Self::TlsRequired => {
-                f.write_str("says `tls=required`, which `smtp://` already is: drop it")
+            Self::MemoryPart => "names something after `memory:///`, which takes nothing: drop it",
+            Self::Userinfo => {
+                return format!(
+                    "carries a user or a password: set them in {} and {}",
+                    env.var_name(MailConfig::USERNAME.key()),
+                    env.var_name(MailConfig::PASSWORD.key()),
+                );
             }
+            Self::Path => "names a path, which a mail server has none of: drop it",
+            Self::Parameter => {
+                "takes no parameter but `tls=none`, which opens the connection in plaintext"
+            }
+            Self::TlsBesideSmtps => {
+                "says `tls` beside `smtps://`, which speaks TLS from its first byte: drop it"
+            }
+            Self::TlsRequired => "says `tls=required`, which `smtp://` already is: drop it",
         }
+        .to_owned()
     }
 }
 
@@ -224,11 +223,14 @@ mod tests {
         ] {
             let refused = Backend::parse(url).expect_err(url);
             assert_eq!(refused, why, "{url}");
-            assert!(!refused.to_string().contains("s3cr3t"), "{refused}");
+            let said = refused.reason(&ConfigService::for_namespace("mail"));
+            assert!(!said.contains("s3cr3t"), "{said}");
         }
-        let userinfo = Unsendable::Userinfo.to_string();
-        for key in ["USERNAME", "PASSWORD"] {
-            assert!(userinfo.contains(&var_name("mail", key)), "{userinfo}");
+        for namespace in ["mail", "mail__newsletter"] {
+            let said = Unsendable::Userinfo.reason(&ConfigService::for_namespace(namespace));
+            for key in ["USERNAME", "PASSWORD"] {
+                assert!(said.contains(&var_name(namespace, key)), "{said}");
+            }
         }
     }
 

@@ -12,9 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_core::__private::field;
-use nest_rs_core::Container;
+use nest_rs_core::{App, Collecting, Container, ContainerBuilder, Module, Registering};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
-use nest_rs_queue::__private::{HandlerContext, nest_rs_database};
+use nest_rs_queue::__private::{
+    HandlerContext, attach_process_method, nest_rs_database, process_method,
+};
 use nest_rs_queue::{
     JobError, JobId, NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT, ProcessMethod, ProcessOptions,
     QueueBackend, QueueName, Throttle, WIRE_FORMAT_VERSION, processor, queue,
@@ -1789,6 +1791,83 @@ fn two_methods_on_one_queue_fail_the_boot_naming_both() {
     .expect_err("two claimants on one queue must not boot")
     .to_string();
     for part in ["contested", "FirstClaimant::drain", "SecondClaimant::drain"] {
+        assert!(refusal.contains(part), "{refusal}");
+    }
+}
+
+/// A module attaching from its `register` the method `$name`, on the queue
+/// `attached`.
+macro_rules! attaching {
+    ($module:ident, $name:literal) => {
+        struct $module;
+
+        impl Module for $module {
+            fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+                builder
+            }
+
+            fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+                attach_process_method(
+                    builder,
+                    process_method(
+                        module_path!(),
+                        $name,
+                        "attached",
+                        ProcessOptions::DEFAULT,
+                        TypeId::of::<Self>,
+                        &HAND_BUILT,
+                        never_runs,
+                    ),
+                )
+            }
+        }
+    };
+}
+
+attaching!(FirstAttaching, "FirstAttached::run");
+attaching!(SecondAttaching, "SecondAttached::run");
+
+#[nest_rs_core::module(imports = [FirstAttaching])]
+struct DrainingModule;
+
+#[nest_rs_core::module(imports = [FirstAttaching, SecondAttaching])]
+struct ContestingModule;
+
+#[nest_rs_core::module]
+struct IdleModule;
+
+/// What discovery answers for an app booted on `M`.
+async fn discovered_by<M: Module>() -> anyhow::Result<Vec<&'static ProcessMethod>> {
+    let app = App::builder()
+        .module::<M>()
+        .build()
+        .await
+        .expect("the app boots");
+    consume::discover(app.container(), &FULL)
+}
+
+#[tokio::test]
+async fn an_attached_method_is_drained_by_the_app_importing_its_module_alone() {
+    let attached = |methods: Vec<&'static ProcessMethod>| {
+        methods
+            .into_iter()
+            .filter(|method| method.queue() == "attached")
+            .map(ProcessMethod::name)
+            .collect::<Vec<_>>()
+    };
+    let importing = discovered_by::<DrainingModule>().await.expect("discovered");
+    assert_eq!(attached(importing), ["FirstAttached::run"]);
+    let neither = discovered_by::<IdleModule>().await.expect("discovered");
+    assert!(attached(neither).is_empty());
+}
+
+#[tokio::test]
+async fn two_attached_methods_on_one_queue_fail_the_boot_naming_both() {
+    let refusal = discovered_by::<ContestingModule>()
+        .await
+        .expect_err("two consumers on one queue must not boot")
+        .to_string();
+    for part in ["attached", "FirstAttached::run", "SecondAttached::run"] {
         assert!(refusal.contains(part), "{refusal}");
     }
 }

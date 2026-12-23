@@ -1417,7 +1417,8 @@ The first is on `nest_rs::authz`, the second on `nest_rs::orm`.
 `bin`, `lib`, `main`, `indicator`, `exception_filter`, `exception_filters`, `guards`,
 `interceptors`, `input`, `inputs`, `mail`, `mails` and `capability` join
 [the words a module may not take](/architecture/#what-a-folder-may-not-be-called), and an
-`#[instance]` may take none of them either. `filter` and `subject` left the list.
+`#[instance]` may take none of them either, nor `default`. `filter` and `subject` left the
+list.
 
 ### Renaming a module
 
@@ -1449,6 +1450,10 @@ deployment. The old one does not compile: `` `Main` reads `main`, a word the lay
 reserves ``. The main connection needs no name: import `RedisModule` bare, and it reads
 `<PREFIX>_REDIS__URL`. `#[instance] struct OAuth` is refused too, as the family's word in
 another case.
+
+`#[instance] struct Default` is refused as well: a setting names the default instance
+`default`, as `<PREFIX>_MAIL__FALLBACK` does. Name it for what it holds, and its variables
+follow.
 
 **What to search for:** `#[instance]`
 
@@ -1706,7 +1711,7 @@ fails to build ([Leaving a state](/authz/#leaving-a-state)).
 | The build finds no `subject` in `nest_rs::authz` | [Step 29](#29-take-the-frameworks-new-names) |
 | A log filter on a guard, a layer or a denial's `subject` matches nothing | [Step 29](#29-take-the-frameworks-new-names) |
 | `nestrs g entity` refuses a type its port already names | [Step 29](#29-take-the-frameworks-new-names) |
-| The build says an `#[instance]` takes a word the layout reserves | [Step 30](#30-rename-what-took-a-newly-reserved-word) |
+| The build says an `#[instance]` takes a word the layout reserves, or the word a setting names the default instance by | [Step 30](#30-rename-what-took-a-newly-reserved-word) |
 | `nestrs lint` refuses names it let through | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | `nestrs lint` says a path climbs 2 levels | [Step 32](#32-write-a-path-from-the-crates-root) |

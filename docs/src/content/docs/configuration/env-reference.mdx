@@ -193,19 +193,30 @@ survives a swap of the backend underneath.
 
 How mail is sent, read by `MailModule`, which `MailQueueModule` imports, and
 pinned through `MailModule::for_root`. An app that only pushes its mail reads none
-of it ([Mail](/mail/)).
+of it ([Mail](/mail/)). A [named mailer](/mail/several-mailers/) reads the same keys
+under its marker's name, `<PREFIX>_MAIL__NEWSLETTER__*`, and none of the default one's.
 
 | Key | Meaning |
 |---|---|
-| `URL` | the mail server: `smtps://<host>` speaks TLS from the first byte, on 465 unless the URL names a port; `smtp://<host>` requires STARTTLS, on 587; `smtp://<host>?tls=none` is in plaintext, said at `warn` in a deployment whose server is off the loopback; `memory:///` accepts every mail and sends none, in a declared development or test profile alone. Unset fails the boot, unless the app binds a transport of its own, and so do a path, another parameter, and a user or a password, which `USERNAME` and `PASSWORD` hold. Beside `memory:///`, any of `USERNAME`, `PASSWORD`, `TLS_*`, `MAX_CONNECTIONS`, `CONNECT_TIMEOUT_SECS` and `COMMAND_TIMEOUT_SECS` set in the deployment fails the boot naming it |
-| `FROM` | who a mail is from when it names no sender, `ada@acme.test` or `Acme <no-reply@acme.test>`; a mail's Message-ID ends in the domain of the sender it leaves from, this one or its own. The domain set here is also the name each connection gives the mail server in `EHLO`, whatever sender a mail names. Unset fails the boot |
-| `USERNAME` / `PASSWORD` | the credentials the server is signed in to with, by AUTH PLAIN or LOGIN; one without the other fails the boot naming the missing one. Unset signs in to none |
+| `URL` | the mail server: `smtps://<host>` speaks TLS from the first byte, on 465 unless the URL names a port; `smtp://<host>` requires STARTTLS, on 587; `smtp://<host>?tls=none` is in plaintext, said at `warn` in a deployment whose server is off the loopback; `memory:///` accepts every mail and sends none, in a declared development or test profile alone. Unset fails the boot, unless the app binds a transport of its own, and so do a path, another parameter, and a user or a password, which `USERNAME` and `PASSWORD` hold. Beside `memory:///`, any key below set in the deployment fails the boot naming it, but for `FROM`, `RETURN_PATH`, `REDIRECT_TO` and `SEND_TIMEOUT_SECS` |
+| `FROM` | who a mail is from when it names no sender, `ada@acme.test` or `Acme <no-reply@acme.test>`; a mail's Message-ID ends in the domain of the sender it leaves from, this one or its own. Unset fails the boot |
+| `HOSTNAME` | who the app says it is to the mail server in `EHLO`, whatever sender a mail names: a DNS name or an IP address, an IPv6 one in brackets. Defaults to the domain of `FROM` |
+| `RETURN_PATH` | the address a mail its server could not deliver is returned to, in place of the mail's sender |
+| `REDIRECT_TO` | the one address that receives every mail in place of its recipients, or `none` for the recipients themselves. Unset fails the boot of a staging deployment, and an address the boot of a production one, an undeclared profile included |
+| `FALLBACK` | the mailer whose server takes a mail this one's could not or refused for now: the name of its marker, or `default`. One the app does not open, or a chain leading back to itself, fails the boot |
+| `USERNAME` / `PASSWORD` | the user the server is signed in to as, and its password, sent by AUTH PLAIN or LOGIN. A password without a user fails the boot, and so does a user with neither a password nor a token, or with both. Unset signs in to none |
+| `OAUTH_TOKEN_URL` / `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` | the endpoint the token `USERNAME` signs in with is asked of, `https` alone, and the client asking; the three or none, with the feature `oauth-client`. Beside `?tls=none` they fail the boot |
+| `OAUTH_SCOPES` | the scopes asked for, separated by commas; the endpoint's own where unset |
+| `OAUTH_REFRESH_TOKEN` | the refresh token to ask with, in place of the client credentials grant. One the endpoint issues in its place is held in memory alone |
+| `DKIM_SELECTOR` / `DKIM_KEY` | the name the public key is published under, `<selector>._domainkey.<domain>`, and the private key each mail sent by SMTP is signed with, in PEM: RSA from 2048 bits, or Ed25519. Both or neither |
+| `DKIM_DOMAIN` | the domain the keys are published under, the one of `FROM` or a parent of it. Defaults to the one of `FROM` |
+| `DKIM_SECOND_SELECTOR` / `DKIM_SECOND_KEY` | a second key, signing beside the first |
 | `TLS_CA_CERT` | PEM certificates of the authorities the server's certificate must chain to, replacing the system's; `TLS_CA_CERT_FILE` reads them from a path instead |
 | `TLS_CERT` / `TLS_KEY` | the certificate presented to the server and its key, both or neither. Beside `?tls=none`, any of the three fails the boot |
-| `MAX_CONNECTIONS` | the connections open to the server at once, reused from mail to mail. Queued mails hold all of them but one, kept for a mail sent at once; a pool of `1` is shared. Defaults to `5`; from `1` to `100`, refused outside |
+| `MAX_CONNECTIONS` | the connections open to the server at once, reused from mail to mail. Queued mails hold all of them but one, kept for a mail sent at once. With `1`, a mail somebody waits for waits behind the queue's, so an app doing both keeps two or more. Defaults to `5`; from `1` to `100`, refused outside |
 | `CONNECT_TIMEOUT_SECS` | the most the dial waits, and the TLS handshake again. Defaults to `5`; whole seconds from `1` to `300`, refused outside, and at or past `SEND_TIMEOUT_SECS` |
 | `COMMAND_TIMEOUT_SECS` | the most each exchange with the server waits for its answer; the transfer of a mail is held by the whole send's bound alone. Defaults to `10`; whole seconds from `1` to `300`, refused outside, and at or past `SEND_TIMEOUT_SECS` |
-| `SEND_TIMEOUT_SECS` | the most `Mailer::send` waits for a mail to be accepted, the wait for a connection included; a queued mail waits up to ten minutes whatever this says. Defaults to `15`; whole seconds from `1` to `300`, refused outside. An app whose authentication strategy injects `Mailer` keeps it under the guard's 18 seconds: the boot refuses one at or past it |
+| `SEND_TIMEOUT_SECS` | the most `Mailer::send` waits for a mail to be accepted, the wait for a connection and every fallback included; a queued mail waits up to ten minutes whatever this says. Defaults to `15`; whole seconds from `1` to `300`, refused outside. An app whose authentication strategy injects `Mailer` keeps it under the guard's 18 seconds: the boot refuses one at or past it |
 
 ## `storage` — `<PREFIX>_STORAGE__*`
 

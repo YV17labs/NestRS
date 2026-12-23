@@ -130,6 +130,7 @@ validator = { version = "0.21", features = ["derive"] }  # public
 # syscall (`nest-rs-core`'s `trace_context` bench).
 uuid = { version = "1.29", features = ["v4", "v7", "serde", "fast-rng"] }  # public
 url = "2.5"
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 # Public. `=`: sea-orm's types are `Repo`'s API, so even a minor is a reviewed
 # bump, both pins together.

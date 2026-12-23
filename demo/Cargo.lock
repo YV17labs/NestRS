@@ -2909,10 +2909,16 @@ dependencies = [
 name = "nest-rs-mail"
 version = "7.0.0"
 dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "icu_normalizer",
  "lettre",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-events",
  "nest-rs-mail-macros",
+ "nest-rs-oauth-client",
  "nest-rs-queue",
  "serde",
  "thiserror 2.0.21",

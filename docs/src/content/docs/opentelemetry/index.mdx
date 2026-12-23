@@ -314,8 +314,9 @@ Neither the path nor the query is recorded, where the conventions ask for
 ## Mails sent
 
 Every mail handed to an SMTP server is a `client` span and a point in
-`smtp.client.operation.duration`, from the wait for a connection to the server's
-answer:
+`smtp.client.operation.duration`, from the connection it is given to the server's
+answer. A mail a [fallback](/mail/several-mailers/#naming-a-fallback) took over has one for
+each server asked:
 
 | Recorded | Value |
 |---|---|
@@ -324,7 +325,8 @@ answer:
 | `error.type` | the server's code, `550`; `timeout` for an exchange it left unanswered; `_OTHER` for any other failure, a connection lost among them |
 
 A send cut by its whole bound, `<PREFIX>_MAIL__SEND_TIMEOUT_SECS` or a queued mail's
-ten minutes, carries no `error.type`: nothing answered it. No address, subject or
+ten minutes, carries no `error.type`: nothing answered it. One still waiting for a connection then
+is not recorded. No address, subject or
 text is recorded.
 
 ## Every name a span exports

@@ -2,11 +2,9 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::extension::ClientId;
 use nest_rs_config::__private::crypto_provider;
-use nest_rs_config::{ClientTls, ConfigError, ConfigService, Namespaced as _};
-use nest_rs_core::Secret;
+use nest_rs_config::{ClientTls, ConfigError, ConfigService};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -16,16 +14,18 @@ use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 use url::Host;
 
 use super::error::{SmtpError, Step};
+use super::sign_in::SmtpSignIn;
 use crate::MailConfig;
 use crate::backend::SmtpServer;
-use crate::config::held;
+use crate::instance::MailInstance;
 
 /// What opening a session with the configured server takes, read once at the boot.
 pub(super) struct SmtpDialer {
+    pub(super) instance: MailInstance,
     pub(super) server: SmtpServer,
-    /// Who the client says it is: the configured sender's domain.
+    /// Who the client says it is.
     pub(super) hello: ClientId,
-    credentials: Option<Secret<(String, String)>>,
+    pub(super) sign_in: SmtpSignIn,
     connector: TlsConnector,
     /// The name the server's certificate must carry.
     name: ServerName<'static>,
@@ -34,41 +34,34 @@ pub(super) struct SmtpDialer {
 }
 
 impl SmtpDialer {
-    pub(super) fn new(server: SmtpServer, config: &MailConfig) -> nest_rs_config::Result<Self> {
-        let credentials = held(&config.username).then(|| {
-            Secret::new((
-                config.username.expose_secret().clone(),
-                config.password.expose_secret().clone(),
-            ))
-        });
+    pub(super) fn new(
+        server: SmtpServer,
+        config: &MailConfig,
+        instance: MailInstance,
+    ) -> nest_rs_config::Result<Self> {
+        let env = &instance.reader();
         Ok(Self {
-            name: server_name(&server)?,
+            name: server_name(&server, env)?,
+            hello: config.hello(env)?,
+            sign_in: SmtpSignIn::of(config, &server, &instance)?,
             server,
-            hello: ClientId::Domain(config.sender()?.domain().to_owned()),
-            credentials,
-            connector: connector(&config.tls)?,
+            connector: connector(&config.tls, env)?,
             connect_timeout: config.connect_timeout,
             command_timeout: config.command_timeout,
+            instance,
         })
     }
 
     pub(super) async fn connect(&self) -> Result<TcpStream, SmtpError> {
         let port = self.server.port;
-        let stream = within(Step::Connection, self.connect_timeout, async {
+        reached(self.connect_timeout, async {
             match &self.server.host {
                 Host::Domain(name) => TcpStream::connect((name.as_str(), port)).await,
                 Host::Ipv4(address) => TcpStream::connect((*address, port)).await,
                 Host::Ipv6(address) => TcpStream::connect((*address, port)).await,
             }
-            .and_then(|stream| {
-                // Each command is one small write awaiting its answer.
-                stream.set_nodelay(true)?;
-                Ok(stream)
-            })
-            .map_err(SmtpError::Unreachable)
         })
-        .await?;
-        Ok(stream)
+        .await
     }
 
     pub(super) async fn encrypt(
@@ -79,17 +72,28 @@ impl SmtpDialer {
             self.connector
                 .connect(self.name.clone(), stream)
                 .await
-                .map_err(handshake)
+                .map_err(|error| handshake(&self.instance.reader(), error))
         })
         .await
     }
+}
 
-    pub(super) fn credentials(&self) -> Option<Credentials> {
-        self.credentials.as_ref().map(|held| {
-            let (user, password) = held.expose_secret().clone();
-            Credentials::new(user, password)
-        })
-    }
+/// The connection `dial` opens, or the host said unreachable, or unanswered once
+/// `wait` is over.
+async fn reached(
+    wait: Duration,
+    dial: impl Future<Output = io::Result<TcpStream>>,
+) -> Result<TcpStream, SmtpError> {
+    within(Step::Connection, wait, async {
+        dial.await
+            .and_then(|stream| {
+                // Each command is one small write awaiting its answer.
+                stream.set_nodelay(true)?;
+                Ok(stream)
+            })
+            .map_err(SmtpError::Unreachable)
+    })
+    .await
 }
 
 /// `exchange`, or `step` said unanswered once `wait` is over.
@@ -104,15 +108,17 @@ pub(super) async fn within<T>(
     }
 }
 
-fn handshake(error: io::Error) -> SmtpError {
-    let env = ConfigService::for_namespace(MailConfig::NAMESPACE);
+fn handshake(env: &ConfigService, error: io::Error) -> SmtpError {
     SmtpError::Handshake {
-        remedy: ClientTls::remedy(&env, "the mail server", MailConfig::URL.key(), &error),
+        remedy: ClientTls::remedy(env, "the mail server", MailConfig::URL.key(), &error),
         error,
     }
 }
 
-fn server_name(server: &SmtpServer) -> nest_rs_config::Result<ServerName<'static>> {
+fn server_name(
+    server: &SmtpServer,
+    env: &ConfigService,
+) -> nest_rs_config::Result<ServerName<'static>> {
     match &server.host {
         Host::Ipv4(address) => Ok(ServerName::from(std::net::IpAddr::from(*address))),
         Host::Ipv6(address) => Ok(ServerName::from(std::net::IpAddr::from(*address))),
@@ -122,7 +128,7 @@ fn server_name(server: &SmtpServer) -> nest_rs_config::Result<ServerName<'static
         )]
         Host::Domain(name) => ServerName::try_from(name.clone()).map_err(|_| {
             ConfigError::parse(
-                MailConfig::URL.var(MailConfig::NAMESPACE),
+                env.var_name(MailConfig::URL.key()),
                 "names a host no certificate can: write the mail server's DNS name",
             )
         }),
@@ -130,10 +136,13 @@ fn server_name(server: &SmtpServer) -> nest_rs_config::Result<ServerName<'static
 }
 
 /// The client side of every handshake, its verifier rustls's own.
-pub(super) fn connector(tls: &ClientTls) -> nest_rs_config::Result<TlsConnector> {
+pub(super) fn connector(
+    tls: &ClientTls,
+    env: &ConfigService,
+) -> nest_rs_config::Result<TlsConnector> {
     let refuse = |key: &str, error: &dyn std::fmt::Display| {
         ConfigError::parse(
-            nest_rs_config::var_name(MailConfig::NAMESPACE, key),
+            env.var_name(key),
             format!("cannot be used for a TLS connection: {error}"),
         )
     };
@@ -163,4 +172,26 @@ pub(super) fn connector(tls: &ClientTls) -> nest_rs_config::Result<TlsConnector>
         }
     };
     Ok(TlsConnector::from(Arc::new(config)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_never_answers_is_cut_at_the_dial_s_bound() {
+        let bound = Duration::from_secs(5);
+        let begun = tokio::time::Instant::now();
+        let dialled = reached(bound, std::future::pending());
+        let dialled = tokio::time::timeout(2 * bound, dialled).await;
+        let failed = dialled.expect("bounded").expect_err("no host answers");
+        assert!(
+            matches!(
+                failed,
+                SmtpError::Unanswered { step: Step::Connection, within } if within == bound
+            ),
+            "{failed}"
+        );
+        assert_eq!(begun.elapsed(), bound);
+    }
 }

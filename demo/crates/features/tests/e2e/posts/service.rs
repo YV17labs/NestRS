@@ -5,7 +5,8 @@ use chrono::Utc;
 use features::authz::AuthzAbility;
 use features::notifications::{Entity as Notifications, NotificationsQueueModule};
 use features::posts::{
-    ActiveModel as PostActive, Entity as Posts, PostStatus, PostsModule, PostsService,
+    ActiveModel as PostActive, Entity as Posts, PostPublishedMail, PostStatus, PostsModule,
+    PostsService,
 };
 use features::testing::{RedisDatabase, connection, seed_org, seed_user};
 use features::users::UserRole;
@@ -15,10 +16,11 @@ use nest_rs::core::module;
 use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
+use nest_rs::mail::MailQueueModule;
 use nest_rs::queue::{OutboxRelay, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::HeadlessApp;
+use nest_rs::testing::{HeadlessApp, wait_until};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
 use uuid::Uuid;
 
@@ -36,13 +38,14 @@ struct PublishingHarness;
         SeaOrmDatabaseModule,
         RedisQueueModule,
         NotificationsQueueModule,
+        MailQueueModule,
     ],
 )]
 struct NotifyingWorkerHarness;
 
-async fn author(conn: &DatabaseConnection) -> (Uuid, Uuid) {
+async fn author(conn: &DatabaseConnection, email: &str) -> (Uuid, Uuid) {
     let org_id = seed_org(conn, "Acme").await;
-    let author_id = seed_user(conn, org_id, "Ada", "ada@acme.test", UserRole::User).await;
+    let author_id = seed_user(conn, org_id, "Ada", email, UserRole::User).await;
     (org_id, author_id)
 }
 
@@ -137,7 +140,7 @@ async fn notifications(conn: &DatabaseConnection) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
+async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
     let app = HeadlessApp::builder()
         .module::<PublishingHarness>()
         .ephemeral_database::<migrations::Migrator>()
@@ -146,7 +149,8 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         .await
         .expect("the publishing app boots against a throwaway database and Redis");
     let conn = connection(app.container());
-    let (org_id, author_id) = author(&conn).await;
+    let email = format!("ada.{}@acme.test", Uuid::now_v7().simple());
+    let (org_id, author_id) = author(&conn, &email).await;
     let rolled_back = draft(&conn, org_id, author_id, "Rolled back").await;
     let committed = draft(&conn, org_id, author_id, "Committed").await;
     let relaying = app
@@ -194,6 +198,7 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         .module::<NotifyingWorkerHarness>()
         .provide_arc(conn.clone())
         .provide(RedisDatabase::PostsRollback.config())
+        .mail_capture()
         .build_headless()
         .await
         .expect("the notifications worker boots against the same database and Redis");
@@ -214,6 +219,14 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         seen.iter().any(|message| message.contains("Committed")),
         "the committed publish's notification arrives within 20s: {seen:?}",
     );
+    wait_until(Duration::from_secs(20), || {
+        worker
+            .mail()
+            .sent::<PostPublishedMail>()
+            .iter()
+            .any(|mail| mail.to().address() == email)
+    })
+    .await;
     draining
         .shutdown()
         .await
@@ -228,5 +241,11 @@ async fn a_publish_whose_transaction_rolls_back_enqueues_no_notification() {
         ["Post \"Committed\" was published"],
         "the queue is drained in order, one job at a time, so the committed publish's \
          notification lands after any job the rolled-back one could have left",
+    );
+    let mail = worker.mail().assert_sent::<PostPublishedMail>(&email);
+    assert!(
+        mail.text().contains("\"Committed\""),
+        "the mail names the committed post: {}",
+        mail.text(),
     );
 }

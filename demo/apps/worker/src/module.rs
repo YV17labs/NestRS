@@ -1,5 +1,6 @@
 use nest_rs::core::module;
 use nest_rs::health::HealthModule;
+use nest_rs::mail::MailQueueModule;
 use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 
@@ -15,6 +16,7 @@ use features::notifications::{NotificationsQueueModule, NotificationsScheduleMod
         AudioQueueModule,
         NotificationsQueueModule,
         NotificationsScheduleModule,
+        MailQueueModule,
     ],
 )]
 pub struct WorkerModule;

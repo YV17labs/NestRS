@@ -70,7 +70,12 @@ config:
 #                            registers — auth alone
 # Also required, under `apps`: the `host` of `api`, `assistant`, `auth` and `live`, from
 # which the chart derives the URLs the apps name each other by and the audience each
-# one requires (see `host` below).
+# one requires (see `host` below); and, under `config`, the worker's alone,
+# `MAIL__URL`, the mail server (smtps://smtp.example.com), and `MAIL__FROM`, the
+# address its mails are from.
+#
+# Optional, the worker alone: MAIL__USERNAME / MAIL__PASSWORD, what it signs in to the
+# mail server with, both or neither.
 #
 # Optional, `auth` alone: SOCIAL__GITHUB__CLIENT_ID / __CLIENT_SECRET, SOCIAL__GOOGLE__*.
 # A provider is on once `auth` is handed both, here, in `config` or in its own
@@ -290,14 +295,19 @@ apps:
       STORAGE__URL: required
       STORAGE__ACCESS_KEY: required
       STORAGE__SECRET_KEY: required
+      MAIL__URL: required
+      MAIL__FROM: required
+      MAIL__USERNAME: optional
+      MAIL__PASSWORD: optional
     # Two facts about this worker, both from the framework's own source:
     #
     # 1. A `#[process]` method runs as many jobs at once as its `concurrency`
-    #    declares, in each replica — four transcodes, one notification write —
-    #    and throughput past that comes from replicas. Both demo jobs are pure
-    #    I/O (an S3 round-trip, one INSERT), so a pod draining a huge backlog
-    #    sits near 0% CPU and a CPU-driven HPA never fires. Turn `autoscaling`
-    #    on only if your own processor is genuinely CPU-bound.
+    #    declares, in each replica — four transcodes, five mails, one
+    #    notification write — and throughput past that comes from replicas. Every
+    #    demo job is pure I/O (an S3 round-trip, an SMTP transaction, one INSERT),
+    #    so a pod draining a huge backlog sits near 0% CPU and a CPU-driven HPA
+    #    never fires. Turn `autoscaling` on only if your own processor is
+    #    genuinely CPU-bound.
     # 2. A scale-up never moves a peer's jobs: a job changes hands only once
     #    the lease of the worker holding it lapsed. The queue is still
     #    at-least-once, so a handler stays idempotent.
@@ -324,6 +334,10 @@ apps:
           metadata:
             stream: "nestrs:queue:{notifications}:jobs"
             streamLength: "20"
+        - type: redis-streams
+          metadata:
+            stream: "nestrs:queue:{nestrs_mail}:jobs"
+            streamLength: "25"
 
 # --- KEDA ---------------------------------------------------------------------
 # KEDA connects to Redis itself, from the operator — not through the app's env.

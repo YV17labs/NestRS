@@ -1,12 +1,14 @@
 use std::time::Duration;
 
 use features::notifications::{Entity as Notifications, NotificationsQueueModule};
+use features::posts::PostPublishedMail;
 use nest_rs::core::module;
 use nest_rs::http::{StatusCode, header};
+use nest_rs::mail::MailQueueModule;
 use nest_rs::queue::{OutboxRelay, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::{HeadlessApp, wait_for};
+use nest_rs::testing::{HeadlessApp, wait_for, wait_until};
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -185,18 +187,26 @@ async fn posts_graphql_scopes_reads_and_publish_transitions() {
         SeaOrmDatabaseModule,
         RedisQueueModule,
         NotificationsQueueModule,
+        MailQueueModule,
     ],
 )]
 struct NotificationsWorkerHarness;
 
 #[tokio::test]
-async fn a_publish_notifies_its_org_once_after_its_commit_and_never_after_its_rollback() {
-    let app = boot_on(RedisDatabase::PostsNotify).await;
+async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_and_never_after_its_rollback()
+ {
+    let app = boot_with(
+        TestApp::builder()
+            .provide(RedisDatabase::PostsNotify.config())
+            .mail_capture(),
+    )
+    .await;
 
     let worker = HeadlessApp::builder()
         .module::<NotificationsWorkerHarness>()
         .provide_arc(connection(app.container()))
         .provide(RedisDatabase::PostsNotify.config())
+        .mail_capture()
         .build_headless()
         .await
         .expect("the notifications worker boots against the ephemeral DB and Redis");
@@ -214,9 +224,9 @@ async fn a_publish_notifies_its_org_once_after_its_commit_and_never_after_its_ro
     let org_b = create_org(&app, &bootstrap, "NotifyGlobex").await;
     let admin_a = sign(&app, org_a, Role::Admin);
     let admin_b = sign(&app, org_b, Role::Admin);
-    let author_id =
-        Uuid::parse_str(&create_user(&app, &admin_a, "Author", "author@notify.test").await)
-            .expect("valid user uuid");
+    let email = format!("author.{}@notify.test", Uuid::now_v7().simple());
+    let author_id = Uuid::parse_str(&create_user(&app, &admin_a, "Author", &email).await)
+        .expect("valid user uuid");
     let author_a = sign_as(&app, org_a, Role::Admin, author_id);
 
     let launched = create_post(&app, &author_a, "Launch", "Big news").await;
@@ -241,6 +251,23 @@ async fn a_publish_notifies_its_org_once_after_its_commit_and_never_after_its_ro
     publish(&refused).await.assert_status(StatusCode::CONFLICT);
     publish(&launched).await.assert_status_is_ok();
     publish(&launched).await.assert_status(StatusCode::CONFLICT);
+
+    let pushed = app.mail().assert_pushed::<PostPublishedMail>(&email);
+    assert_eq!(
+        pushed.text(),
+        "Hello Author,\n\nYour post \"Launch\" is now published.\n",
+        "the refused publish's mail rolled back with its transaction, and the republish was \
+         refused before pushing",
+    );
+    wait_until(Duration::from_secs(20), || {
+        worker
+            .mail()
+            .sent::<PostPublishedMail>()
+            .iter()
+            .any(|mail| mail.to().address() == email)
+    })
+    .await;
+    worker.mail().assert_sent::<PostPublishedMail>(&email);
 
     wait_for(Duration::from_secs(20), || async {
         Notifications::find()

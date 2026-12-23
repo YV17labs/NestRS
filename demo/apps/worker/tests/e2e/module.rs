@@ -2,12 +2,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use features::notifications::{Column, Entity, NotificationsQueue, NotifyCommand};
+use features::posts::PostPublishedMail;
 use features::testing::{RedisDatabase, connection};
 use nest_rs::core::module;
+use nest_rs::mail::MailQueue;
 use nest_rs::queue::{Jobs, PushReceipt, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::schedule::Scheduler;
-use nest_rs::testing::HeadlessApp;
+use nest_rs::testing::{HeadlessApp, wait_until};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 use worker::WorkerModule;
@@ -48,6 +50,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         .module::<WorkerModule>()
         .ephemeral_database::<migrations::Migrator>()
         .provide(RedisDatabase::WorkerRuns.config())
+        .mail_capture()
         .build_headless()
         .await
         .expect("WorkerModule boots against the throwaway database and its own Redis database");
@@ -65,6 +68,17 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
     let foreign_job = notify(&suites, foreign).await;
     let ours = Uuid::now_v7();
     notify(&worker, ours).await;
+    let author = format!("ada.{}@acme.test", Uuid::now_v7().simple());
+    let mail = PostPublishedMail {
+        author: "Ada",
+        title: "Launch",
+    }
+    .to(&author)
+    .expect("the mail is written");
+    jobs(&worker)
+        .push(MailQueue, mail)
+        .await
+        .expect("enqueue a mail");
 
     let conn = connection(worker.container());
     let mut ran = false;
@@ -75,6 +89,14 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    wait_until(Duration::from_secs(15), || {
+        worker
+            .mail()
+            .sent::<PostPublishedMail>()
+            .iter()
+            .any(|mail| mail.to().address() == author)
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stolen = notifications(&conn, foreign).await;
 
@@ -88,6 +110,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
         .expect("the suites' database answers the cancel");
 
     assert!(ran, "the worker ran the job enqueued on its own database");
+    worker.mail().assert_sent::<PostPublishedMail>(&author);
     assert_eq!(
         (stolen, waiting),
         (0, true),

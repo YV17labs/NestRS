@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use nest_rs::authz::Action;
 use nest_rs::core::injectable;
 use nest_rs::events::EventBus;
+use nest_rs::mail::MailQueue;
 use nest_rs::queue::Jobs;
 use nest_rs::seaorm::{
-    Creatable, CrudService, Deletable, Repo, RepoError, ServiceError, Updatable,
+    Access, Creatable, CrudService, Deletable, Repo, RepoError, ServiceError, Updatable,
 };
 use sea_orm::{IntoActiveModel, Set};
 
@@ -12,8 +14,10 @@ use super::entities::post::{CreatePost, Entity as Posts, Model, Post, PostStatus
 use super::entities::publication;
 use super::error::PostError;
 use super::event::PostPublishedEvent;
+use super::mail::PostPublishedMail;
 use super::publication_store::PublicationStore;
 use crate::notifications::{NotificationsQueue, NotifyCommand};
+use crate::users::UsersService;
 
 #[injectable]
 pub struct PostsService {
@@ -23,6 +27,8 @@ pub struct PostsService {
     jobs: Arc<Jobs>,
     #[inject]
     publications: Arc<PublicationStore>,
+    #[inject]
+    users_svc: Arc<UsersService>,
 }
 
 impl CrudService for PostsService {
@@ -47,6 +53,7 @@ impl PostsService {
 
         let post_id = model.id;
         let org_id = model.org_id;
+        let author_id = model.author_id;
 
         let mut active = model.into_active_model();
         active.status = Set(PostStatus::Published);
@@ -59,6 +66,27 @@ impl PostsService {
             message: format!("Post \"{}\" was published", published.title),
         };
         let receipt = self.jobs.push(NotificationsQueue, notification).await?;
+
+        match self
+            .users_svc
+            .access(Action::Read, author_id)
+            .await
+            .map_err(ServiceError::from)?
+        {
+            Access::Found(author) => {
+                let mail = PostPublishedMail {
+                    author: &author.name,
+                    title: &published.title,
+                }
+                .to(&author.email)?;
+                self.jobs.push(MailQueue, mail).await?;
+            }
+            Access::Denied | Access::Missing => tracing::debug!(
+                target: crate::posts::TARGET,
+                id = %post_id,
+                "post published with no mail: its author cannot be read",
+            ),
+        }
 
         self.publications
             .create(publication::ActiveModel {

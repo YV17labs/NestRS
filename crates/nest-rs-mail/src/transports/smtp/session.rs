@@ -256,29 +256,59 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_core::operation_log::OTHER;
     use tokio::io::{AsyncReadExt as _, duplex};
 
     use super::*;
+    use crate::MailError;
 
     /// What handing `message` over on `stream` ends in, a hang said unanswered.
     async fn handed_over<S: AsyncRead + AsyncWrite + Unpin>(
         stream: &mut BufReader<S>,
         message: &[u8],
-    ) -> Result<(), String> {
+    ) -> Result<(), SmtpError> {
         let handing_over = hand_over(stream, message);
-        within(Step::Message, Duration::from_secs(1), handing_over)
-            .await
-            .map_err(|failed| failed.to_string())
+        within(Step::Message, Duration::from_secs(1), handing_over).await
+    }
+
+    /// Hold `failed` to its sentence, the class it is recorded under and whether
+    /// the same mail would be refused again.
+    #[track_caller]
+    fn assert_said(failed: SmtpError, sentence: &str, class: &str, permanent: bool) {
+        let said = failed.to_string();
+        assert!(said.contains(sentence), "{said}");
+        assert_eq!(failed.class(), class, "{said}");
+        assert_eq!(MailError::from(failed).is_permanent(), permanent, "{said}");
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_answer_given_before_the_message_s_end_is_heard_at_once_and_accepts_nothing() {
-        for (answer, expected) in [
-            ("552 5.3.4 too big", "refused the message with 552 5.3.4"),
-            ("452 later", "refused the message with 452"),
-            ("250 ok", "answered the message with 250 before its end"),
-            ("354 go ahead", "answered the message with 354, an answer"),
-            ("words", "answer to the message could not be read"),
+        for (answer, sentence, class, permanent) in [
+            (
+                "552 5.3.4 too big",
+                "refused the message with 552 5.3.4",
+                "552",
+                true,
+            ),
+            ("452 later", "refused the message with 452", "452", false),
+            (
+                "250 ok",
+                "answered the message with 250 before its end",
+                OTHER,
+                false,
+            ),
+            (
+                "354 go ahead",
+                "answered the message with 354, an answer",
+                OTHER,
+                false,
+            ),
+            (
+                "words",
+                "answer to the message could not be read",
+                OTHER,
+                false,
+            ),
         ] {
             let (client, mut server) = duplex(64);
             let mut stream = BufReader::new(client);
@@ -288,20 +318,21 @@ mod tests {
                 let answer = format!("{answer}\r\n");
                 server.write_all(answer.as_bytes()).await.expect("answered");
             });
-            let said = handed.expect_err(answer);
-            assert!(said.contains(expected), "{answer}: {said}");
+            assert_said(handed.expect_err(answer), sentence, class, permanent);
         }
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_message_that_cannot_be_written_ends_in_what_the_server_said() {
-        for (words, expected) in [
+        for (words, sentence, class, permanent) in [
             (
                 "552 5.3.4 too big\r\n",
                 "refused the message with 552 5.3.4",
+                "552",
+                true,
             ),
-            ("552 5.3.4 too", "was lost at the message"),
-            ("", "was lost at the message"),
+            ("552 5.3.4 too", "was lost at the message", OTHER, false),
+            ("", "was lost at the message", OTHER, false),
         ] {
             let (client, mut server) = duplex(64);
             // Every write fails, its reader gone, before the server's words come.
@@ -313,8 +344,7 @@ mod tests {
                     server.write_all(words.as_bytes()).await.expect("said");
                 }
             );
-            let said = handed.expect_err(words);
-            assert!(said.contains(expected), "{words:?}: {said}");
+            assert_said(handed.expect_err(words), sentence, class, permanent);
         }
     }
 
@@ -327,11 +357,9 @@ mod tests {
         let data = hear(&mut stream, Step::Data).await.map(drop);
         data.expect("DATA is taken");
         let handed = handed_over(&mut stream, b"a\r\n.\r\n").await;
-        let said = handed.expect_err("nothing was handed over yet");
-        assert!(
-            said.contains("answered the message with 250 before its end"),
-            "{said}"
-        );
+        let failed = handed.expect_err("nothing was handed over yet");
+        let sentence = "answered the message with 250 before its end";
+        assert_said(failed, sentence, OTHER, false);
     }
 
     #[tokio::test(start_paused = true)]

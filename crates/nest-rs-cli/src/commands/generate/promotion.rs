@@ -5,9 +5,13 @@
 //! reference it cannot rewrite with certainty.
 //!
 //! Text, not a parse: SeaORM spells some paths inside string literals, which a
-//! syntax tree leaves opaque, so every occurrence is read where it stands.
+//! syntax tree leaves opaque, so every occurrence is read where it stands. Only the
+//! `{…}` group a path stands in is read off the tokens, which no comment shifts.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 use super::support::{is_ident_char, words};
 use crate::error::{CliError, CliResult, FileAction};
@@ -41,6 +45,9 @@ enum Uncertain {
     /// An inline module in the moved file, whose `super::` counts from it, not
     /// from the feature.
     InlineModule,
+    /// A path climbing two levels or more through a group, `super::{super::X, Y}`, in
+    /// which no `crate::` path stands.
+    GroupedPath,
 }
 
 impl Uncertain {
@@ -53,6 +60,7 @@ impl Uncertain {
             }
             Self::VisibleModule => "a visible `entity` module, which other modules may name",
             Self::InlineModule => "an inline module, whose `super::` paths count from it",
+            Self::GroupedPath => "a path climbing more than one level through a `{…}` group",
         }
     }
 }
@@ -78,8 +86,13 @@ impl Promotion {
     pub(super) fn queue(&self, s: &mut Scaffold, mod_lines: Vec<String>) -> CliResult<()> {
         let from = self.root.join("entity.rs");
         let source = read(&from)?;
-        if let Some(line) = inline_module(&source) {
+        let tokens: TokenStream =
+            syn::parse_str(&source).map_err(CliError::invalid_port_file(&from))?;
+        if let Some(line) = inline_module(tokens) {
             return Err(self.refusal(&from, line, Uncertain::InlineModule));
+        }
+        if let Some(line) = grouped_climb(&source) {
+            return Err(self.refusal(&from, line, Uncertain::GroupedPath));
         }
         self.rewrite(&source, 1)
             .map_err(|(line, why)| self.refusal(&from, line, why))?;
@@ -150,11 +163,25 @@ impl Promotion {
     }
 
     fn refusal(&self, path: &Path, line: usize, why: Uncertain) -> CliError {
+        let remedy = match why {
+            Uncertain::GroupedPath => "Give it a `use` of its own".to_owned(),
+            Uncertain::ModuleImported
+            | Uncertain::BarePath
+            | Uncertain::UnreachedPath
+            | Uncertain::VisibleModule
+            | Uncertain::InlineModule => format!(
+                "Point it at `entities::{}` yourself (in the moved file, a `super::` path is \
+                 written `crate::{}::`)",
+                path_segment(&self.stem),
+                self.feature,
+            ),
+        };
         CliError::EntityMoveUncertain {
             feature: self.feature.clone(),
             stem: self.stem.clone(),
             at: format!("{}:{line}", path.display()),
             what: why.describe(),
+            remedy,
         }
     }
 
@@ -187,12 +214,13 @@ impl Promotion {
     /// modules below the feature, pointed at `entities::<stem>`, from the crate's root
     /// where it climbs more than one level.
     fn rewrite(&self, source: &str, depth: usize) -> Result<Option<String>, (usize, Uncertain)> {
+        let elements = elements(source);
         let mut out = String::with_capacity(source.len());
         let mut last = 0;
         for at in words(source, "entity") {
-            let segments = path_before(source, at);
+            let segments = path_before(source, &elements, at);
             let rest = &source[at + "entity".len()..];
-            let line = || source[..at].matches('\n').count() + 1;
+            let line = || line_of(source, at);
             let through_feature =
                 matches!(segments.as_slice(), [.., last] if *last == self.feature);
             let crate_path = segments == ["crate", self.feature.as_str()];
@@ -207,7 +235,11 @@ impl Promotion {
                 if certain {
                     let climbs = !crate_path && segments.len() > 1;
                     let from = if climbs {
-                        at - "super::".len() * segments.len()
+                        let written = "super::".repeat(segments.len());
+                        let Some(before) = source[..at].strip_suffix(written.as_str()) else {
+                            return Err((line(), Uncertain::GroupedPath));
+                        };
+                        before.len()
                     } else {
                         at
                     };
@@ -250,10 +282,12 @@ impl Promotion {
                 2 => "crate",
                 _ => continue,
             };
-            let opens = !source[..at].ends_with("::");
-            let a_path = source[end..].starts_with("::") || source[..at].ends_with("pub(in ");
+            // `self::super::` is `super::`.
+            let from = source[..at].strip_suffix("self::").map_or(at, str::len);
+            let opens = !source[..from].ends_with("::");
+            let a_path = source[end..].starts_with("::") || source[..from].ends_with("pub(in ");
             if opens && a_path {
-                out.push_str(&source[last..at]);
+                out.push_str(&source[last..from]);
                 out.push_str(root);
                 last = end;
             }
@@ -294,12 +328,61 @@ fn rust_files(root: &Path) -> CliResult<Vec<(PathBuf, usize)>> {
     Ok(found)
 }
 
+/// Where each element of a `{…}` group opens in `source`, to the brace opening its group,
+/// both in bytes: read off the tokens, which no comment and no string shifts. A file that
+/// is no Rust, which no build reads, has none, and its grouped paths read as bare ones.
+fn elements(source: &str) -> HashMap<usize, usize> {
+    fn gather(tokens: TokenStream, brace: Option<usize>, found: &mut HashMap<usize, usize>) {
+        let mut opens = brace;
+        for tree in tokens {
+            let at = tree.span().byte_range().start;
+            if let Some(brace) = opens.take() {
+                found.insert(at, brace);
+            }
+            match tree {
+                TokenTree::Group(group) => {
+                    let brace = (group.delimiter() == Delimiter::Brace).then_some(at);
+                    gather(group.stream(), brace, found);
+                }
+                TokenTree::Punct(comma) if comma.as_char() == ',' => opens = brace,
+                _ => {}
+            }
+        }
+    }
+    let mut found = HashMap::new();
+    if let Ok(tokens) = source.parse::<TokenStream>() {
+        gather(tokens, None, &mut found);
+    }
+    found
+}
+
+/// The line of the first `super` opening an element of a `…::{…}` group, if any.
+fn grouped_climb(source: &str) -> Option<usize> {
+    let elements = elements(source);
+    words(source, "super")
+        .find(|at| elements.contains_key(at) && !path_before(source, &elements, *at).is_empty())
+        .map(|at| line_of(source, at))
+}
+
+/// The line of `source` the byte `at` stands on, counted from one.
+fn line_of(source: &str, at: usize) -> usize {
+    source[..at].matches('\n').count() + 1
+}
+
 /// The path segments right before `at`, read back over `segment::` pairs:
-/// `super::super::` → `["super", "super"]`, nothing → `[]`.
-fn path_before(source: &str, at: usize) -> Vec<&str> {
+/// `super::super::` → `["super", "super"]`, nothing → `[]`, and, from an element of a
+/// group, over what opens the group: `super::{author, super::` reads the same.
+fn path_before<'a>(source: &'a str, elements: &HashMap<usize, usize>, at: usize) -> Vec<&'a str> {
     let mut segments = Vec::new();
     let mut end = at;
-    while let Some(before) = source[..end].strip_suffix("::") {
+    loop {
+        let Some(before) = source[..end].strip_suffix("::") else {
+            let Some(&brace) = elements.get(&end) else {
+                break;
+            };
+            end = brace;
+            continue;
+        };
         let start = before
             .char_indices()
             .rev()
@@ -328,9 +411,14 @@ fn climb(source: &str, at: usize) -> (usize, usize) {
     (end, levels)
 }
 
-/// Whether the line holding `at` is a `use` declaration, in any visibility.
+/// Whether `at` stands in a `use` declaration opening its line, in any visibility, and
+/// in no comment beside it.
 fn in_use_line(source: &str, at: usize) -> bool {
     let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+    let before = &source[start..at];
+    if before.contains("//") || before.rfind("/*") > before.rfind("*/") {
+        return false;
+    }
     let line = source[start..].trim_start();
     let line = match line.strip_prefix("pub") {
         Some(rest) if rest.starts_with('(') => rest.split_once(')').map_or(rest, |(_, r)| r),
@@ -340,14 +428,18 @@ fn in_use_line(source: &str, at: usize) -> bool {
     line.trim_start().starts_with("use ")
 }
 
-/// The first line declaring an inline module (`mod tests {`), if any.
-fn inline_module(source: &str) -> Option<usize> {
-    source.lines().enumerate().find_map(|(at, line)| {
-        let rest = line.trim_start();
-        let rest = rest.trim_prefix("pub ");
-        let name = rest.strip_prefix("mod ")?;
-        let name = name.trim_end();
-        (!name.ends_with(';')).then_some(at + 1)
+/// The line of the first inline module (`mod tests {`) of `tokens`, if any.
+fn inline_module(tokens: TokenStream) -> Option<usize> {
+    let trees: Vec<TokenTree> = tokens.into_iter().collect();
+    (0..trees.len()).find_map(|at| match &trees[at..] {
+        [
+            TokenTree::Ident(word),
+            TokenTree::Ident(_),
+            TokenTree::Group(_),
+            ..,
+        ] if word == "mod" => Some(word.span().start().line),
+        [TokenTree::Group(group), ..] => inline_module(group.stream()),
+        _ => None,
     })
 }
 
@@ -365,14 +457,20 @@ mod tests {
                       use super::super::orgs::Entity;\n\
                       pub(super) fn helper() {}\n\
                       pub(in super::super) fn shared() {}\n\
-                      #[sea_orm(belongs_to = \"super::author::Entity\")]\n";
+                      #[sea_orm(belongs_to = \"super::author::Entity\")]\n\
+                      use self::super::service::PostsService;\n\
+                      pub(in self::super) fn kept() {}\n\
+                      use super::{service::PostsService, author::Entity};\n";
         assert_eq!(
             promotion().rooted(source),
             "#[expose(name = \"Post\", service = crate::posts::service::PostsService)]\n\
              use crate::orgs::Entity;\n\
              pub(in crate::posts) fn helper() {}\n\
              pub(in crate) fn shared() {}\n\
-             #[sea_orm(belongs_to = \"crate::posts::author::Entity\")]\n"
+             #[sea_orm(belongs_to = \"crate::posts::author::Entity\")]\n\
+             use crate::posts::service::PostsService;\n\
+             pub(in crate::posts) fn kept() {}\n\
+             use crate::posts::{service::PostsService, author::Entity};\n"
         );
     }
 
@@ -390,6 +488,43 @@ mod tests {
                 "use crate::posts::entities::post::Model;\nuse crate::posts::entities::post::Column;\n"
             )
         );
+    }
+
+    #[test]
+    fn a_path_in_a_group_is_read_from_what_opens_it() {
+        for (depth, source, written) in [
+            (
+                1,
+                "use super::{service::PostsService, entity::Model};",
+                "use super::{service::PostsService, entities::post::Model};",
+            ),
+            (
+                1,
+                "use super::{\n    // a row } kept\n    entity::Model,\n};",
+                "use super::{\n    // a row } kept\n    entities::post::Model,\n};",
+            ),
+            (
+                2,
+                "use crate::{orgs::Org, posts::{entity::Model, PostsService}};",
+                "use crate::{orgs::Org, posts::{entities::post::Model, PostsService}};",
+            ),
+            (
+                0,
+                "pub use self::{entity::Entity, service::PostsService};",
+                "pub use self::{entities::post::Entity, service::PostsService};",
+            ),
+            (
+                1,
+                "use sea_orm::{ActiveValue, Set};\nuse super::entity::Model;",
+                "use sea_orm::{ActiveValue, Set};\nuse super::entities::post::Model;",
+            ),
+        ] {
+            assert_eq!(
+                promotion().rewrite(source, depth).unwrap().as_deref(),
+                Some(written),
+                "{source}"
+            );
+        }
     }
 
     #[test]
@@ -418,11 +553,30 @@ mod tests {
 
     #[test]
     fn what_names_no_module_of_the_feature_is_left_alone() {
-        let source = "use sea_orm::entity::prelude::*;\n\
-                      let entity = load();\n\
-                      // every entity is checked\n\
-                      let entity_id = entity.id;\n";
-        assert_eq!(promotion().rewrite(source, 1).unwrap(), None);
+        for (depth, source) in [
+            (
+                1,
+                "use sea_orm::entity::prelude::*;\n\
+                 let entity = load();\n\
+                 // every entity is checked\n\
+                 let entity_id = entity.id;\n",
+            ),
+            (0, "use sea_orm::{entity::prelude::*, ActiveValue};"),
+            (1, "use sea_orm::{entity::prelude::*, ActiveValue};"),
+            (2, "use sea_orm::{entity::prelude::*, ActiveValue};"),
+            (0, "pub use http::{entity::Model};"),
+            (
+                1,
+                "use super::{\n    // every entity is checked\n    author::Author,\n};",
+            ),
+            (
+                1,
+                "use super::{ // every entity is checked\n    author::Author,\n};",
+            ),
+            (1, "use super::{/* no entity */ author::Author};"),
+        ] {
+            assert_eq!(promotion().rewrite(source, depth), Ok(None), "{source}");
+        }
     }
 
     #[test]
@@ -437,6 +591,26 @@ mod tests {
             ("fn f() -> entity::Model {}\n", 1, Uncertain::BarePath),
             ("use super::entity::Model;\n", 2, Uncertain::UnreachedPath),
             ("use crate::posts::entity;\n", 2, Uncertain::ModuleImported),
+            (
+                "use super::{\n    service::PostsService,\n    entity,\n};",
+                1,
+                Uncertain::ModuleImported,
+            ),
+            (
+                "use super::super::{entity::Model, PostsService};",
+                2,
+                Uncertain::GroupedPath,
+            ),
+            (
+                "use super::{\n    super::entity::Model,\n    module::PostsHttpModule,\n};",
+                2,
+                Uncertain::GroupedPath,
+            ),
+            (
+                "use super::{super::entity::Model, service::PostsService};",
+                1,
+                Uncertain::UnreachedPath,
+            ),
         ] {
             let refused = promotion().rewrite(source, depth).unwrap_err();
             let line = source.lines().position(|l| l.contains("entity")).unwrap() + 1;
@@ -450,10 +624,34 @@ mod tests {
 
     #[test]
     fn an_inline_module_is_found_and_a_declaration_is_not() {
-        assert_eq!(
-            inline_module("mod entity;\n#[cfg(test)]\nmod tests {\n}\n"),
-            Some(3)
-        );
-        assert_eq!(inline_module("pub mod http;\nmod service;\n"), None);
+        for (source, line) in [
+            ("mod entity;\n#[cfg(test)]\nmod tests {\n}\n", Some(3)),
+            ("pub(crate) mod scopes {\n}\n", Some(1)),
+            ("pub mod http;\nmod service;\n", None),
+        ] {
+            let tokens = source.parse().expect("the source lexes");
+            assert_eq!(inline_module(tokens), line, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_climb_through_a_group_is_found_by_its_line() {
+        for (source, line) in [
+            (
+                "use super::{\n    super::orgs::Entity as Orgs,\n    service::PostsService,\n};\n",
+                Some(2),
+            ),
+            (
+                "use super::{\n    // a row } kept\n    super::orgs::Entity as Orgs,\n};\n",
+                Some(3),
+            ),
+            (
+                "use super::{service::PostsService, author::Entity};\n\
+                 use super::super::orgs::Entity;\nfn f() {\n    super::load()\n}\n",
+                None,
+            ),
+        ] {
+            assert_eq!(grouped_climb(source), line, "{source}");
+        }
     }
 }

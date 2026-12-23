@@ -133,14 +133,14 @@ pub enum CliError {
     #[error(
         "feature `{feature}` keeps its entity in `entity.rs`, and a second one moves it to \
          `entities/{stem}.rs` — but `{at}` holds {what}, which the move cannot rewrite with \
-         certainty. Point it at `entities::{stem}` yourself (in the moved file, a \
-         `super::` path is written `crate::{feature}::`), then re-run"
+         certainty. {remedy}, then re-run"
     )]
     EntityMoveUncertain {
         feature: String,
         stem: String,
         at: String,
         what: &'static str,
+        remedy: String,
     },
 
     /// `g entity` on a port whose `#[subject]` holds the entity's name, where

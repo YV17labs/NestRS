@@ -554,8 +554,9 @@ fn generate_entity_spells_a_module_named_for_a_keyword_raw() {
     );
 }
 
-/// A reference the move cannot rewrite with certainty — the module imported
-/// by name — refuses the run, naming its file and line, and writes nothing.
+/// What the move cannot rewrite with certainty, in the feature's files or in the one it
+/// moves, refuses the run, naming its file and line and what to write there, and writes
+/// nothing.
 #[test]
 fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     let dir = tempfile::tempdir().unwrap();
@@ -563,23 +564,58 @@ fn generate_entity_refuses_a_move_it_cannot_rewrite_with_certainty() {
     let path = dir.path().to_str().unwrap();
     run_ok(dir.path(), &["g", "feature", "posts", "-p", path]);
     run_ok(dir.path(), &["g", "entity", "posts/articles", "-p", path]);
-    let service = dir.path().join("crates/features/src/posts/service.rs");
-    let imported = format!(
-        "use super::entity;\n{}",
-        fs::read_to_string(&service).unwrap()
-    );
-    fs::write(&service, imported).unwrap();
-    let before = files_under(dir.path());
+    let feature = dir.path().join("crates/features/src/posts");
+    let pointed = "Point it at `entities::article` yourself (in the moved file, a `super::` \
+                   path is written `crate::posts::`), then re-run";
+    let inline = "an inline module, whose `super::` paths count from it";
+    for (file, opening, line, reason, advice) in [
+        (
+            "service.rs",
+            "use super::entity;\n",
+            1,
+            "an import of the `entity` module itself",
+            pointed,
+        ),
+        (
+            "entity.rs",
+            "use super::{\n    super::orgs::Entity as Orgs,\n    service::PostsService,\n};\n",
+            2,
+            "a path climbing more than one level through a `{…}` group",
+            "Give it a `use` of its own, then re-run",
+        ),
+        (
+            "entity.rs",
+            "mod tests {\n    use super::*;\n}\n",
+            1,
+            inline,
+            pointed,
+        ),
+        (
+            "entity.rs",
+            "const MAX: usize = 80;\npub(crate) mod title {\n    use super::MAX;\n}\n",
+            2,
+            inline,
+            pointed,
+        ),
+    ] {
+        let edited = feature.join(file);
+        let standing = fs::read_to_string(&edited).unwrap();
+        fs::write(&edited, format!("{opening}{standing}")).unwrap();
+        let before = files_under(dir.path());
 
-    let refused = run_err(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
+        let refused = run_err(dir.path(), &["g", "entity", "posts/comments", "-p", path]);
 
-    assert!(
-        refused.contains("crates/features/src/posts/service.rs:1")
-            && refused.contains("an import of the `entity` module itself")
-            && refused.contains("entities/article.rs"),
-        "the refusal names the reference and where the entity was going: {refused}"
-    );
-    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        for said in [
+            &format!("crates/features/src/posts/{file}:{line}"),
+            reason,
+            advice,
+            "entities/article.rs",
+        ] {
+            assert!(refused.contains(said), "{opening}: {said}: {refused}");
+        }
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+        fs::write(&edited, standing).unwrap();
+    }
 }
 
 /// `g graphql|mcp` over a port with no entity wrote its `#[subject]` under the

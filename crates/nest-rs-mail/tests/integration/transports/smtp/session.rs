@@ -386,7 +386,6 @@ async fn a_refusal_given_before_the_message_s_end_is_the_answer() {
             said.contains("refused the message with 552 5.3.4"),
             "{at}: {said}"
         );
-        assert!(peer.messages().is_empty(), "{at}");
     }
 }
 

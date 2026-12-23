@@ -1373,6 +1373,15 @@ A developer runs it on their own machine, like every other provider
   included. An `@` in a path or a query is no credential and boots as before.
   **Breaking** for a deployment setting such a URL: name the host alone, and rotate the
   credential, since what was handed out holds it (upgrading, step 28).
+- **`migrate` empties no deployed database unasked.** The generated binary ran `fresh`,
+  `refresh` and `reset` on whatever database it was given; it is now one call of
+  `nest_rs::seaorm::migrate::<Migrator>()`, which refuses the three outside a declared
+  development or test unless the command names the environment
+  (`migrate fresh --in production`), a `down` past what is applied before undoing
+  anything, and an unknown word before connecting.
+  ([Migrate and seed the database](https://nestrs.dev/main/database/migrations/))
+  **Breaking** for a script running one of the three in a deployment, once the app's own
+  binary, which no upgrade rewrites, is replaced by that call (upgrading, step 33).
 
 ### Fixed
 

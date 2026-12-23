@@ -172,34 +172,46 @@ the [CLI](/cli/) installed.
    `nestrs run db status` now lists your migration as applied. `fresh` reads no
    `down`: it drops every table, then applies every `up`.
 
-   The binary, `crates/migrations/src/bin/migrate.rs`, connects through
-   **`nest_rs::seaorm::connect_from_env()`**, the one connector for a tool outside
-   the DI container, which resolves `<PREFIX>_SEAORM__*` through the `.env` cascade
-   the apps use. A tool of your own starts the same way:
+   The binary is one call, which a deployment runs as `migrate up`:
 
-   ```rust title="crates/migrations/src/bin/migrate.rs (from the demo, abridged)"
-   use nest_rs::core::logging::{LogSettings, install_console};
-   use nest_rs::seaorm::RepoError;
+   ```rust title="crates/migrations/src/bin/migrate.rs"
+   #[nest_rs::main]
+   async fn main() -> Result<()> {
+       nest_rs::seaorm::migrate::<Migrator>().await
+   }
+   ```
 
+   `up`, `down` and `status` run everywhere. `fresh`, `refresh` and `reset`, which
+   destroy data, run where `<PREFIX>_ENV` declares development or test, as every
+   `db` recipe does, and elsewhere only where the command names the environment:
+
+   ```text
+   $ migrate fresh
+   Error: fresh drops every table, and this process is in production: to go on, migrate fresh --in production
+   ```
+
+   A `down` past what is applied undoes nothing, and an exit code of `0` says
+   everything asked was done
+   ([each command](https://docs.rs/nest-rs-seaorm/latest/nest_rs_seaorm/fn.migrate.html)).
+
+   A tool of your own connects through **`nest_rs::seaorm::connect_from_env()`**,
+   which resolves `<PREFIX>_SEAORM__*` through the `.env` cascade the apps use:
+
+   ```rust title="crates/seed/src/bin/seed.rs (from the demo)"
    #[nest_rs::main]
    async fn main() -> Result<()> {
        install_console(&LogSettings::from_env()?);
 
        let conn = nest_rs::seaorm::connect_from_env().await?;
-       let migrated = match std::env::args().nth(1).as_deref() {
-           Some("up") => Migrator::up(&conn, None).await,
-           // …
-       };
-       migrated.map_err(RepoError::from)?;
+       let inserted = seed::run(&conn).await?;
+       tracing::info!(inserted, "seed complete");
        Ok(())
    }
    ```
 
-   `install_console` gives a binary running no `App` the console an app has: the
-   same filter, format and source location, from `RUST_LOG`,
-   `<PREFIX>_LOG_FORMAT` and `<PREFIX>_LOG_SOURCE_LOCATION`. A refusal is said as
-   a `RepoError`, by its SQLSTATE and the names the server gave, never by the
-   value its message quotes, which a data migration's holds.
+   `install_console`, from `nest_rs::core::logging`, gives a binary running no `App`
+   the console an app has: the same filter, format and source location, from
+   `RUST_LOG`, `<PREFIX>_LOG_FORMAT` and `<PREFIX>_LOG_SOURCE_LOCATION`.
 
 6. **Write a factory.** `crates/seed/src/main.rs` starts connected and empty, and
    grows a `factories/` folder and a `runner.rs` once more than one table needs

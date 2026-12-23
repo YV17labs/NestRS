@@ -10,7 +10,7 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 and 32, part of step 3, one entry
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 33, part of step 3, one entry
 each of steps 14 and 17 and two each of steps 19, 26 and 29 change behaviour alone, so no
 compiler sends you there.
 
@@ -1615,6 +1615,29 @@ The lint prints each one's file, line and `crate::` path.
 
 **What to search for:** `super::super`
 
+## 33. Make your `migrate` binary one call
+
+### Replacing the binary
+
+The binary is a file of yours, which still builds and still empties a production database
+on a bare `migrate fresh`. Paste the whole file over it:
+
+```rust title="crates/migrations/src/bin/migrate.rs"
+use anyhow::Result;
+use migrations::Migrator;
+
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    nest_rs::seaorm::migrate::<Migrator>().await
+}
+```
+
+A deployment's script then names its environment to run `fresh`, `refresh` or `reset`
+(`migrate fresh --in production`), and a `down` past what is applied exits `1`
+([each verb](/database/migrations/)).
+
+**What to search for:** `Migrator::fresh`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1652,6 +1675,7 @@ The lint prints each one's file, line and `crate::` path.
 | `nestrs lint` refuses names it let through | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | A generated client lost its methods | [Step 31](#31-move-each-type-to-the-file-its-name-gives) |
 | `nestrs lint` says a path climbs 2 levels | [Step 32](#32-write-a-path-from-the-crates-root) |
+| `migrate fresh` asks for `--in production` | [Step 33](#33-make-your-migrate-binary-one-call) |
 
 ## Going further
 

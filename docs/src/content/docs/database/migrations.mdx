@@ -171,6 +171,18 @@ nestrs run db status   # show applied vs. pending
 nestrs run db fresh    # drop every table, then re-apply from scratch
 ```
 
+These recipes declare the development profile. Run by itself, `migrate` empties no
+deployed database unasked: `fresh`, `refresh` and `reset` are refused in staging and
+in production, which a process declaring no `<PREFIX>_ENV` is in, unless the command
+names the environment.
+
+```console
+$ migrate fresh
+Error: fresh empties the database, and this process is in production: to go on, migrate fresh --in production
+```
+
+A `down` past what is applied undoes nothing, and says how many are.
+
 Each verb shells out to the crate's `migrate` binary at
 `crates/migrations/src/bin/migrate.rs`. It connects through
 **`nest_rs::seaorm::connect_from_env()`** — the single connector for tools
@@ -187,22 +199,53 @@ and the names the server gave, never by the value its message quotes, which a
 data migration's refusal holds. A tool of your own does the same:
 
 ```rust title="crates/migrations/src/bin/migrate.rs (from the demo, abridged)"
+use nest_rs::config::Environment;
 use nest_rs::core::logging::{LogSettings, install_console};
 use nest_rs::seaorm::RepoError;
+// …
 
 #[nest_rs::main]
 async fn main() -> Result<()> {
     install_console(&LogSettings::from_env()?);
 
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let environment = Environment::from_env();
+    if let [verb @ ("fresh" | "refresh" | "reset"), named @ ..] = &words[..]
+        && *named != ["--in", environment.as_str()]
+        && (environment.is_deployed() || !named.is_empty())
+    {
+        bail!(
+            "{verb} empties the database, and this process is in {0}: to go on, migrate {verb} --in {0}",
+            environment.as_str()
+        );
+    }
+
     let conn = nest_rs::seaorm::connect_from_env().await?;
-    let migrated = match std::env::args().nth(1).as_deref() {
+    let migrated = match words.first().copied() {
         Some("up") => Migrator::up(&conn, None).await,
+        Some("down") => {
+            // …
+            let applied = Migrator::get_applied_migrations(&conn)
+                .await
+                .map_err(RepoError::from)?
+                .len();
+            if steps as usize > applied {
+                bail!("nothing was undone: down {steps} asked, {applied} applied");
+            }
+            Migrator::down(&conn, Some(steps)).await
+        }
         // …
     };
     migrated.map_err(RepoError::from)?;
     Ok(())
 }
 ```
+
+`nestrs new` writes this file once and no upgrade rewrites it. If yours was written
+without them, paste both checks: the `if let`, with the three lines above it, before
+`connect_from_env()`, and the `applied` count before `Migrator::down`; `Environment` is
+the one import they add.
 
 ## Going further
 

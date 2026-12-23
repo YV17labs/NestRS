@@ -146,3 +146,22 @@ The refusal of "a new error type on `Repo::update`" is reversed on the owner's w
 2026-11-11, which agreed the break: `?` into `ServiceError` compiles unchanged, and what
 breaks is a signature naming `DbErr` or a `match` on its variants, each mapped in the
 upgrading guide's step 11.
+
+## 2026-12-23 — an update leaves its row in its grant
+
+`Repo::update` judged the row as it was, never the row written: under `.when(org = mine)` an
+update handed its row to another org. Its `RETURNING` now answers whether the row as stored
+meets the `Update` rules, asked whatever columns are set, so what a trigger or a generated
+column writes is judged with nothing known of the table. The refusal is the
+`RepoError::Forbidden` of a withheld column, so no signature moves on this line. A state an
+update leaves takes a second grant naming the state arrived at: `main` says it in a rule of
+its own, a feature a published line does not take.
+
+**A refusal undoes its unit**, by performance: a savepoint per update is two round trips paid
+by every update that is not refused, and `atomic` already undoes one alone. On the pool, where
+a statement commits as it answers, the update takes a transaction of its own. A `belongs_to`
+is asked of the row by its own key, `EXISTS`, where the `IN` a query keeps reads every parent
+the rule admits; its second arm keeps `IN`'s answer on a `NULL` key.
+
+**Refused:** judging the active model before the statement, blind to what the table writes and
+to a relational rule; and judging a soft delete's stamp, which a `.when` on live rows reads.

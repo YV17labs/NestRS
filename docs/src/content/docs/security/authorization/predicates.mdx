@@ -83,7 +83,8 @@ relation's custom `on_condition` is folded into the subquery, in parentheses
 of its own, so the scope is never widened past the join, nor past what the
 `on_condition` says.
 
-Three checks close the gaps a rule's text could open. A rule failing one files
+Three checks close the gaps a rule's text could open. A rule failing one, wherever it
+holds the relation, inside a `not` or another `related` included, files
 one `error` on `nest_rs::authz` and fails `AbilityBuilder::build`, so the guard
 answers `500` rather than install a silently-wrong filter:
 
@@ -106,6 +107,45 @@ lowered condition (see
 grants nothing on a relation, and `Repo::can` decides it in SQL. A pushed
 value went through no SQL read, so a relational grant admits none of it
 ([Each row is judged on its whole row](/security/authorization/response-masking/#each-row-is-judged-on-its-whole-row)).
+
+## What an update leaves
+
+`.when` holds the row before an update and after it: an update may not take its row
+out of what the caller may update. Moved to another org, the row answers `403`,
+`FORBIDDEN`, and nothing is written, even where a trigger or a generated column moved
+it. One `warn` on `nest_rs::orm` names the columns, never a value, and the answer names
+those the caller set.
+
+A state an update is meant to leave therefore takes a second grant, naming the state
+it arrives at:
+
+```rust title="crates/features/src/authz/ability.rs"
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+    .when(|p| p.eq(post::Column::Status, Status::Draft));
+ab.can(Action::Update, post::Entity)
+    .when(|p| p.eq(post::Column::OrgId, actor.org_id))
+    .when(|p| p.eq(post::Column::Status, Status::Published))
+    .fields([post::Column::Status]);
+```
+
+A draft is edited, then published by an update setting its status alone.
+
+The two grants also hold together, across updates. This caller sets a published post
+back to draft, then edits all of it under the first grant; and beside
+`.when(assignee = me)`, a hand-over grant `.when(org = mine).fields([Assignee])` lets
+anyone take any row of the org. Where that is too much, keep the column out of the
+entity's `input(update)`, and set it only in the service method that first checks the
+state or the owner it leaves.
+
+A denial bars the row written as well as the row found: under
+`cannot(Action::Update, …)` on archived posts, no update archives one.
+
+A refusal undoes the transaction it ran in, even where its caller ignores the error,
+and so does an update dropped before it answers. To go on after one, wrap the update in
+[an atomic block](/database/transactions/#atomic-blocks), which is then undone alone. A
+soft delete is held the same way to the `Delete` rules, on the columns its caller sets
+beside the stamp.
 
 ## Going further
 

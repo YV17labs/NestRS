@@ -1544,6 +1544,46 @@ in these too, and in the configs you pin in code:
 
 Rotate each credential you drop: every URL and every token already handed out holds it.
 
+**An update taking its row out of its grant.** A rule's `.when` held the row an update
+found, and not the one it wrote, so a caller could hand a row to another org. It now holds
+both, and such an update answers `403` and undoes its transaction. An app whose rule names
+a state its updates leave, a draft that is published, writes a second grant naming the
+state arrived at, and publishes by an update setting that column alone:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
+ ab.can(Action::Update, post::Entity).when(|p| {
+     p.all([p.eq(post::Column::OrgId, actor.org_id), p.eq(post::Column::Status, Status::Draft)])
+ });
++ab.can(Action::Update, post::Entity)
++    .when(|p| {
++        p.all([p.eq(post::Column::OrgId, actor.org_id), p.eq(post::Column::Status, Status::Published)])
++    })
++    .fields([post::Column::Status]);
+```
+
+The second grant reaches further than that one update: read
+[what the two allow together](/security/authorization/predicates/#what-an-update-leaves)
+before writing it.
+
+A `cannot(Action::Update, …)` on archived posts now also refuses the update archiving one:
+write it as the grants of the states that may be edited, and one for the archived, its
+`.fields` naming the status alone, which lets one be un-archived. Look for each `.when` on `Update` or `Manage` comparing
+a column your updates set; the line to watch for is `access denied — the row as written is
+outside the caller's scope`.
+
+**A rule saying `.when` or `.fields` twice.** The last one replaced the others in silence.
+Both now hold, so a grant covers fewer rows or columns than it did, and a denial bars
+fewer rows, those both name. For rows either names, write two rules, or one `p.any([…])`.
+
+**A relation a rule may not use, inside `not`, `all`, `any` or `related`.** Under `not` it
+matched every row, and a denial holding one inside `all` barred none. It now fails the
+ability's build as it did at the rule's root, so the guard answers `500`, and an `error`
+line on `nest_rs::authz` names the entity and why
+([Relational scoping](/security/authorization/predicates/#relational-scoping)).
+
+**A `migrate` binary that empties a deployed database.** No upgrade rewrites yours: paste
+the two checks of [Run them](/database/migrations/#run-them).
+
 ## What fails if you get it wrong
 
 - **A GraphQL client leaving a required variable out**, `$id: ID!` with no default,

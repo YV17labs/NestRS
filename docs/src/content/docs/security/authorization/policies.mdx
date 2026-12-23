@@ -160,15 +160,15 @@ ab.can(Action::Read, user::Entity)
 |--------|--------------|
 | `.can(action, subject)` | Begin a grant |
 | `.cannot(action, subject)` | Begin a denial — a matching denial overrides a matching grant |
-| `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate |
+| `.when(\|p\| ...)` | Constrain the rule to rows matching the predicate, before an update and after it ([What an update leaves](/security/authorization/predicates/#what-an-update-leaves)) |
 | `.fields([col, ...])` | Restrict a grant to these columns: what a reply shows, and what a write sets |
 | `.requires_scope(scope)` | Withhold a grant from a token without the scope ([Scopes](/security/authorization/scopes/)) |
 
 Skip `.when` and the rule is unconditional. Skip `.fields` and every
-field is permitted. A denial takes `.when` alone: it hides rows, never
-columns, and holds whatever the token carries, so
-`cannot(..).fields(..)` and `cannot(..).requires_scope(..)` do not
-compile.
+field is permitted. Said twice on one rule, each narrows it further. A
+denial takes `.when` alone: it hides rows, never columns, and holds
+whatever the token carries, so `cannot(..).fields(..)` and
+`cannot(..).requires_scope(..)` do not compile.
 
 The closure handed to `when` receives a `PredicateBuilder<E>` typed
 to the rule's entity, so column references are type-checked at compile

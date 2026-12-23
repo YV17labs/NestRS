@@ -376,11 +376,17 @@ impl Place {
         !NAMELESS.contains(&self.stem.as_str()) && self.plural.as_deref() != Some("entities")
     }
 
-    /// The module the file is, from its crate's root: empty for the root's own file.
+    /// The module its folder makes of the file, from its crate's root: empty for the
+    /// root's own file.
     pub(super) fn module_path(&self) -> Vec<String> {
         let mut module: Vec<String> = self.below.split('/').map(str::to_owned).collect();
         module.pop();
-        let is_root = module.is_empty() && matches!(self.stem.as_str(), "lib" | "main");
+        let mut is_root = module.is_empty() && matches!(self.stem.as_str(), "lib" | "main");
+        // Cargo makes a crate of `src/bin/seed.rs`, and of `src/bin/seed/main.rs`.
+        if module.first().is_some_and(|folder| folder == "bin") {
+            is_root = module.len() == 1 || module.len() == 2 && self.stem == "main";
+            module.drain(..module.len().min(2));
+        }
         if self.stem != "mod" && !is_root {
             module.push(self.stem.clone());
         }
@@ -1116,9 +1122,9 @@ fn fact(name: &str, role: Role, place: &Place, mark: Option<&str>, home: &Home) 
     }
 }
 
-/// Judge every type of one file, in source order, then the file itself where
-/// none was refused.
-pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
+/// Judge every type of one file, the source of `module`, in source order, then the file
+/// itself where none was refused.
+pub(super) fn judge(place: &Place, source: &Source, module: &[String]) -> Vec<Breach> {
     let slot = place.slot();
     let in_host = place.plural.is_none() && matches!(slot, Some(Role::Host(_)));
     let ends_in = |name: &str, role: Role| {
@@ -1156,7 +1162,7 @@ pub(super) fn judge(place: &Place, source: &Source) -> Vec<Breach> {
     let mut taken: Vec<String> = declared.iter().map(|name| (*name).to_owned()).collect();
     let imported = |home: &Home| {
         let path = source.imported.get(&home.name)?;
-        (home.path == place.below).then(|| Holder::Import(in_full(path, &place.module_path())))
+        (home.path == place.below).then(|| Holder::Import(in_full(path, module)))
     };
 
     // A name is given once a file: every first remedy before any second.

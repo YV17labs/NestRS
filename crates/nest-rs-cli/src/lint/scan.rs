@@ -48,11 +48,17 @@ pub fn scan(root: &Path) -> CliResult<Scan> {
         unreadable,
         ..Scan::default()
     };
-    let test_only = modules.test_only();
-    for (path, read) in files {
-        if test_only.contains(canonical(&path).as_path()) {
+    let built = modules.built();
+    for (path, place, read) in files {
+        let by_folder = place.module_path();
+        let Some(module) = built.module(&canonical(&path), by_folder.clone()) else {
             continue;
-        }
+        };
+        let read = if read.is_ok() && module != by_folder {
+            parse(&path).map(|file| judged(&place, &path, &file, module))
+        } else {
+            read
+        };
         let relative = path.trim_prefix(root);
         match read {
             Ok(Judged { named, breaches }) => {
@@ -74,10 +80,12 @@ pub fn scan(root: &Path) -> CliResult<Scan> {
     Ok(out)
 }
 
-/// What a walk read, before it is known which files are a test's.
+/// What a walk read, before it is known which files are a test's and which module each is.
 #[derive(Default)]
 struct Walked {
-    files: Vec<(PathBuf, Result<Judged, Unjudged>)>,
+    /// Each judged as it was read, as the module its folder makes of it: a tree kept until
+    /// its `mod`s are known would hold every source at once.
+    files: Vec<(PathBuf, Place, Result<Judged, Unjudged>)>,
     modules: Modules,
     unreadable: Vec<(PathBuf, std::io::Error)>,
 }
@@ -137,26 +145,30 @@ fn inspect(path: PathBuf, package: &Package, out: &mut Walked) {
     let Some(place) = Place::of(&path, package) else {
         return;
     };
-    // Rust's own parser, not a scan: this crate ships a `pub struct` inside a
-    // template string.
-    let read = std::fs::read_to_string(&path)
-        .map_err(Unjudged::Unreadable)
-        .and_then(|source| syn::parse_file(&source).map_err(Unjudged::Unparsable));
-    out.modules.add(&path, read.as_ref().ok());
+    let read = parse(&path);
+    out.modules
+        .add(&path, place.module_path(), read.as_ref().ok());
     if !place.is_unread() {
-        let judged = read.map(|file| judged(&place, &path, &file));
-        out.files.push((path, judged));
+        let judged = read.map(|file| judged(&place, &path, &file, place.module_path()));
+        out.files.push((path, place, judged));
     }
 }
 
-fn judged(place: &Place, path: &Path, file: &syn::File) -> Judged {
+/// Rust's own parser, not a scan: this crate ships a `pub struct` inside a template string.
+fn parse(path: &Path) -> Result<syn::File, Unjudged> {
+    let source = std::fs::read_to_string(path).map_err(Unjudged::Unreadable)?;
+    syn::parse_file(&source).map_err(Unjudged::Unparsable)
+}
+
+/// `module` is the one the file is, from its crate's root.
+fn judged(place: &Place, path: &Path, file: &syn::File, module: Vec<String>) -> Judged {
     let mut named = false;
     let mut breaches = Vec::new();
     if place.names_a_type() {
         let source = Source::read(file);
         if !source.types.is_empty() {
             named = true;
-            breaches = judge(place, &source);
+            breaches = judge(place, &source, &module);
             if breaches.is_empty() && is_a_slot(path, &place.stem, &source) {
                 breaches.push(Breach::Slot {
                     declared: source.vocabulary,
@@ -164,7 +176,7 @@ fn judged(place: &Place, path: &Path, file: &syn::File) -> Judged {
             }
         }
     }
-    breaches.extend(climbs(file, place.module_path()));
+    breaches.extend(climbs(file, module));
     Judged { named, breaches }
 }
 
@@ -311,6 +323,149 @@ mod tests {
                 .collect();
             assert_eq!(paths, Vec::from_iter(rooted), "{file}");
             assert_eq!(scan.checked, 0, "{file}");
+        }
+    }
+
+    /// A path counts from the module its file is, which the `mod`s leading to it say: a
+    /// `#[path]` sets it apart from the folder it stands in.
+    #[test]
+    fn a_path_counts_from_the_module_a_mod_makes_of_its_file() {
+        const WRITER: &str = "use super::super::orgs::Org;";
+        for (tree, rooted) in [
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "#[path = \"legacy/writer.rs\"]\nmod writer;",
+                    ),
+                    ("posts/legacy/writer.rs", WRITER),
+                ][..],
+                Some("crate::orgs::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/http/mod.rs",
+                        "#[path = \"../../writer.rs\"]\nmod writer;",
+                    ),
+                    ("writer.rs", WRITER),
+                ],
+                Some("crate::posts::orgs::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "#[path = \"legacy/writer.rs\"]\nmod r#match;",
+                    ),
+                    ("posts/legacy/writer.rs", "mod row;"),
+                    (
+                        "posts/legacy/row.rs",
+                        "mod inner {\n    use super::super::Org;\n}",
+                    ),
+                ],
+                Some("crate::posts::r#match::Org"),
+            ),
+            (
+                &[
+                    (
+                        "posts/mod.rs",
+                        "mod inner {\n    #[path = \"writer.rs\"]\n    mod r#match;\n}",
+                    ),
+                    (
+                        "posts/inner/writer.rs",
+                        "mod a { mod b { use super::super::Org; } }",
+                    ),
+                ],
+                Some("crate::posts::inner::r#match::Org"),
+            ),
+            // Above its crate's root.
+            (
+                &[
+                    ("lib.rs", "#[path = \"posts/http/writer.rs\"]\nmod writer;"),
+                    ("posts/http/writer.rs", WRITER),
+                ],
+                None,
+            ),
+            // The module its folder makes of it, where a `mod` says that one too.
+            (
+                &[
+                    (
+                        "lib.rs",
+                        "mod posts;\n#[path = \"posts/writer.rs\"]\nmod legacy;",
+                    ),
+                    ("posts/mod.rs", "mod writer;"),
+                    ("posts/writer.rs", WRITER),
+                ],
+                Some("crate::orgs::Org"),
+            ),
+            // The build's own, where a test names the file too.
+            (
+                &[
+                    ("lib.rs", "#[path = \"posts/http/writer.rs\"]\nmod writer;"),
+                    ("posts/mod.rs", "#[cfg(test)]\nmod http;"),
+                    ("posts/http/mod.rs", "mod writer;"),
+                    ("posts/http/writer.rs", "mod row { use super::super::Org; }"),
+                ],
+                Some("crate::Org"),
+            ),
+            // One root leads to it by its folder, as `mod x;` beside a crate's root does.
+            (
+                &[
+                    ("tool.rs", "mod writer;"),
+                    ("writer.rs", "mod row { use super::super::Org; }"),
+                ],
+                Some("crate::Org"),
+            ),
+            // What a binary of `src/bin/` declares, a crate of its own.
+            (
+                &[
+                    ("bin/seed.rs", "#[path = \"../writer.rs\"]\nmod writer;"),
+                    ("writer.rs", WRITER),
+                ],
+                None,
+            ),
+            (
+                &[
+                    ("bin/seed/main.rs", "mod args;"),
+                    (
+                        "bin/seed/args.rs",
+                        "#[path = \"../../writer.rs\"]\nmod writer;",
+                    ),
+                    ("writer.rs", WRITER),
+                ],
+                Some("crate::orgs::Org"),
+            ),
+            // Two files each leading to the other.
+            (
+                &[
+                    ("posts/mod.rs", "mod a;"),
+                    ("posts/a.rs", "#[path = \"b.rs\"]\nmod b;"),
+                    (
+                        "posts/b.rs",
+                        "#[path = \"a.rs\"]\nmod a;\nuse super::super::orgs::Org;",
+                    ),
+                ],
+                Some("crate::posts::orgs::Org"),
+            ),
+        ] {
+            let files = tree
+                .iter()
+                .map(|(path, source)| {
+                    let path = format!("crates/features/src/{path}");
+                    (path, vec![(*source).to_owned()])
+                })
+                .collect();
+            let scan = scan_tree(&files);
+            let paths: Vec<&str> = scan
+                .findings
+                .iter()
+                .map(|finding| match &finding.breach {
+                    Breach::Climb { rooted, .. } => rooted.as_str(),
+                    other => panic!("{tree:?}: {other:?}"),
+                })
+                .collect();
+            assert_eq!(paths, Vec::from_iter(rooted), "{tree:?}");
         }
     }
 
@@ -1081,6 +1236,32 @@ mod tests {
                 "{import}"
             );
         }
+
+        // Its file is the module a `#[path]` makes of it.
+        let scan = scan_tree(&BTreeMap::from([
+            (
+                "crates/features/src/feeds/mod.rs".to_owned(),
+                vec!["#[path = \"../posts/http/controller.rs\"]\nmod controller;".to_owned()],
+            ),
+            (
+                "crates/features/src/posts/http/controller.rs".to_owned(),
+                vec![
+                    "use nest_rs::http::controller;".to_owned(),
+                    "use super::super::orders::PostsController;".to_owned(),
+                    "#[controller]\npub struct AdminController;".to_owned(),
+                ],
+            ),
+        ]));
+        let holders: Vec<&Holder> = scan
+            .findings
+            .iter()
+            .filter_map(|finding| match &finding.breach {
+                Breach::Name { home, .. } => home.holder.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let written = Holder::Import("crate::orders::PostsController".to_owned());
+        assert_eq!(holders, [&written]);
     }
 
     /// The name a `use` chunk binds and the path it stands for, a glob's aside.

@@ -298,8 +298,9 @@ A mailbox may fold the two by it, and none has to.
 
 ### Reading a failure
 
-A server that refuses an address for good leaves one line, and its job is a dead
-letter at the first attempt:
+A server that refuses an address for good makes the job a dead letter at its first
+attempt. One line says why, ahead of
+[the attempt's own](/queue/#following-one-job):
 
 ```text frame="terminal"
 ERROR nest_rs::queue: job dead-lettered: non-retryable failure error=the mail was refused, and sending it again would be refused too: the mail server refused RCPT with 550 5.1.1
@@ -311,8 +312,8 @@ recipient nor how many. Where each reader must be told apart, push one mail each
 
 | What happened | The queue | Who received it |
 |---|---|---|
-| the server refused the sender, a recipient or the message, with any `5yz` code | a dead letter at once | nobody |
-| the server answered `4yz`, refused the sign-in or asked for one (`535`, `530`), presented a certificate that does not verify, or was unreachable | twenty retries over about an hour, then a dead letter | nobody |
+| the server refused the sender, a recipient or the message with a `5yz` code, but for the four of the next row | a dead letter at once | nobody |
+| the server answered `4yz`, asked for other credentials or for encryption (`530`, `534`, `535`, `538`), refused the connection, its `EHLO` or the sign-in with any code, presented a certificate that does not verify, or was unreachable | twenty retries over about an hour, then a dead letter | nobody |
 | the connection was lost, or the wait ended, while the server answered the message | the same retries, under the same Message-ID | perhaps everyone |
 
 A server refusing a mail while it is still being handed over, one too big for it
@@ -329,8 +330,11 @@ send the refused mail again until the retries run out.
 `Mailer::send` waits 15 seconds, since somebody waits on it:
 
 ```bash title=".env"
-NESTRS_MAIL__SEND_TIMEOUT_SECS=8
+NESTRS_MAIL__SEND_TIMEOUT_SECS=12
 ```
+
+Keep it above `CONNECT_TIMEOUT_SECS` and `COMMAND_TIMEOUT_SECS`, 5 and 10 unless
+set: the boot refuses either one at or past it.
 
 A queued mail waits up to ten minutes, whatever this says. A server may take that
 long to answer a whole message ([RFC 5321 §4.5.3.2.6](https://www.rfc-editor.org/rfc/rfc5321#section-4.5.3.2.6)),

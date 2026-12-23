@@ -36,7 +36,8 @@ pub struct MailConfig {
     /// development or test profile alone. Blank is unset.
     pub url: String,
     /// Who a mail is from when it names no sender of its own, `ada@acme.test` or
-    /// `Acme <no-reply@acme.test>`: its domain is a mail's Message-ID's too.
+    /// `Acme <no-reply@acme.test>`. Its domain is also the name each connection
+    /// gives the mail server in EHLO, whatever sender a mail names.
     pub from: Option<Mailbox>,
     /// The user the server is signed in to as, by AUTH PLAIN or LOGIN; blank
     /// signs in to none. Set with [`password`](Self::password), never alone.

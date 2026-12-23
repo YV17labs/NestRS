@@ -17,6 +17,7 @@ use super::finding::Breach;
 pub(super) fn climbs(file: &syn::File, module: Vec<String>) -> Vec<Breach> {
     let mut reader = Reader {
         module,
+        climbed: 0,
         found: Vec::new(),
     };
     reader.read(file.to_token_stream(), false);
@@ -26,6 +27,9 @@ pub(super) fn climbs(file: &syn::File, module: Vec<String>) -> Vec<Breach> {
 struct Reader {
     /// The module the tokens stand in, from the crate's root.
     module: Vec<String>,
+    /// How many levels the `super::{` holding the tokens climbs before its brace; none
+    /// outside one.
+    climbed: usize,
     found: Vec<Breach>,
 }
 
@@ -98,9 +102,11 @@ impl Reader {
         rest
     }
 
-    /// Reads the path `first` opens, and hands back what follows it.
+    /// Reads the path `first` opens, and hands back what follows it. One opening an
+    /// element of a `super::{…}` group climbs on from what opens the group.
     fn path<'a>(&mut self, first: &Ident, after: &'a [TokenTree]) -> &'a [TokenTree] {
-        let (mut levels, mut named, mut left) = (1, String::new(), after);
+        let (mut levels, mut named, mut left) = (self.climbed + 1, String::new(), after);
+        let mut opened = None;
         while let [
             TokenTree::Punct(one),
             TokenTree::Punct(two),
@@ -116,9 +122,10 @@ impl Reader {
                     named.push_str("::");
                     named.push_str(&word.to_string());
                 }
-                // Shown here, and left to be read.
-                TokenTree::Group(_) => {
+                TokenTree::Group(group) => {
                     named.push_str("::{…}");
+                    opened = Some(group);
+                    left = rest;
                     break;
                 }
                 TokenTree::Punct(star) if star.as_char() == '*' => {
@@ -141,7 +148,13 @@ impl Reader {
                 levels,
                 written: format!("{}{named}", vec!["super"; levels].join("::")),
                 rooted: format!("crate{above}{named}"),
+                grouped: self.climbed > 0,
             });
+        }
+        if let Some(group) = opened {
+            let above = std::mem::replace(&mut self.climbed, levels);
+            self.read(group.stream(), false);
+            self.climbed = above;
         }
         left
     }
@@ -160,13 +173,18 @@ fn past_item(tokens: &[TokenTree]) -> &[TokenTree] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lint::Finding;
 
-    /// Each path refused in `source`, the file of `posts::entities::post`: its line, as
-    /// written, and as it is to be written.
-    fn refused(source: &str) -> Vec<(usize, String, String)> {
+    /// What is refused of `source`, the file of `posts::entities::post`.
+    fn breaches(source: &str) -> Vec<Breach> {
         let file = syn::parse_file(source).unwrap_or_else(|e| panic!("{e}: {source}"));
         let module = ["posts", "entities", "post"].map(str::to_owned).to_vec();
         climbs(&file, module)
+    }
+
+    /// Each path refused in `source`: its line, as written, and as it is to be written.
+    fn refused(source: &str) -> Vec<(usize, String, String)> {
+        breaches(source)
             .into_iter()
             .map(|breach| match breach {
                 Breach::Climb {
@@ -279,8 +297,87 @@ mod tests {
             "impl A {\n    #[cfg(test)]\n    fn f() -> super::super::Model {\n        super::super::load()\n    }\n}",
             "#![cfg(test)]\nuse super::super::Model;",
             "use super::super::super::super::Above;",
+            "use super::{self, author::Entity};",
+            "use super::{super::super::super::Above};",
+            "use super::{author, comment};\nuse super::service::PostsService;",
         ] {
             assert_eq!(refused(source), [], "{source}");
         }
+    }
+
+    #[test]
+    fn a_path_in_a_group_counts_from_what_opens_it() {
+        let service = "super::super::service::PostsService";
+        let rooted_service = "crate::posts::service::PostsService";
+        let orgs = "super::super::super::orgs::Entity";
+        for (source, expected) in [
+            (
+                "use super::{super::service::PostsService, author};",
+                &[(1, service, rooted_service)][..],
+            ),
+            (
+                "use super::{\n    author,\n    super::service::{PostsService, Cached},\n};",
+                &[(
+                    3,
+                    "super::super::service::{…}",
+                    "crate::posts::service::{…}",
+                )],
+            ),
+            (
+                "use super::{super::super::orgs::Entity, author};",
+                &[(1, orgs, "crate::orgs::Entity")],
+            ),
+            (
+                "use super::{super::{super::orgs::Entity, service}, author};",
+                &[
+                    (1, "super::super::{…}", "crate::posts::{…}"),
+                    (1, orgs, "crate::orgs::Entity"),
+                ],
+            ),
+            (
+                "use super::super::{super::orgs::Entity, service};",
+                &[
+                    (1, "super::super::{…}", "crate::posts::{…}"),
+                    (1, orgs, "crate::orgs::Entity"),
+                ],
+            ),
+            (
+                "use super::{{super::service::PostsService, author}, comment};",
+                &[(1, service, rooted_service)],
+            ),
+            (
+                "use super::{author, comment};\nuse super::super::Model;",
+                &[(2, "super::super::Model", "crate::posts::Model")],
+            ),
+            (
+                "fn f() { if on == super::ON { super::super::load() } }",
+                &[(1, "super::super::load", "crate::posts::load")],
+            ),
+        ] {
+            let expected: Vec<(usize, String, String)> = expected
+                .iter()
+                .map(|(line, written, rooted)| (*line, (*written).to_owned(), (*rooted).to_owned()))
+                .collect();
+            assert_eq!(refused(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_path_in_a_group_is_told_to_leave_it() {
+        let printed: Vec<String> = breaches("use super::{super::service::PostsService, author};")
+            .into_iter()
+            .map(|breach| {
+                let path = "post.rs".into();
+                Finding { path, breach }.to_string()
+            })
+            .collect();
+        assert_eq!(
+            printed,
+            [
+                "post.rs:1\n    `super::super::service::PostsService` climbs 2 levels\n    \
+              write `crate::posts::service::PostsService` in a `use` of its own — a path climbs \
+              one level at most"
+            ]
+        );
     }
 }

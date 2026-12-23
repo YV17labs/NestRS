@@ -46,12 +46,15 @@ pub enum Breach {
     Climb {
         /// The line it opens on, counted from one.
         line: usize,
-        /// How many `super` it opens with.
+        /// How many levels it climbs, those opening the group it stands in included.
         levels: usize,
-        /// The path as written, a group shown as `{…}`.
+        /// The path whole: what opens the group it stands in before it, a group it ends
+        /// on shown as `{…}`.
         written: String,
         /// The same path from the crate's root.
         rooted: String,
+        /// Whether it stands in a `super::{…}` group, where no `crate::` path does.
+        grouped: bool,
     },
 }
 
@@ -231,12 +234,20 @@ impl fmt::Display for Finding {
                 levels,
                 written,
                 rooted,
+                grouped,
                 ..
-            } => write!(
-                f,
-                "`{written}` climbs {levels} levels\n    \
-                 write `{rooted}` — a path climbs one level at most",
-            ),
+            } => {
+                let apart = if *grouped {
+                    " in a `use` of its own"
+                } else {
+                    ""
+                };
+                write!(
+                    f,
+                    "`{written}` climbs {levels} levels\n    \
+                     write `{rooted}`{apart} — a path climbs one level at most",
+                )
+            }
         }
     }
 }

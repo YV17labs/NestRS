@@ -649,6 +649,78 @@ fn generate_entity_refuses_a_capability_edited_beyond_the_template() {
     assert!(entity.contains("name = \"Comment\""), "{entity}");
 }
 
+/// The capability itself, or a line of `mod.rs` naming it, edited beyond what the
+/// generator wrote is refused as a handler is, naming the file.
+#[test]
+fn generate_entity_refuses_a_capability_or_its_two_lines_edited() {
+    for (file, written, edited) in [
+        (
+            "capability.rs",
+            "pub struct Post;\n",
+            "pub struct Post;\n\npub const SCOPE: &str = \"posts\";\n",
+        ),
+        (
+            "capability.rs",
+            "/// What an operation over this port is gated on until the port serves rows: a\n",
+            "/// Reading the posts of the house: a\n",
+        ),
+        ("mod.rs", "mod capability;\n", "pub mod capability;\n"),
+        (
+            "mod.rs",
+            "pub use capability::Post;\n",
+            "pub use capability::*;\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_fake_workspace(dir.path());
+        run_ok(dir.path(), &["g", "feature", "posts"]);
+        run_ok(dir.path(), &["g", "mcp", "posts"]);
+        let path = dir.path().join("crates/features/src/posts").join(file);
+        let source = fs::read_to_string(&path).unwrap();
+        assert_eq!(source.matches(written).count(), 1, "`{written}`: {source}");
+        fs::write(&path, source.replace(written, edited)).unwrap();
+        let before = files_under(dir.path());
+
+        let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+        assert!(
+            refused.contains(&format!("crates/features/src/posts/{file}"))
+                && refused.contains("`Post`"),
+            "`{edited}` in {file}: {refused}"
+        );
+        assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+    }
+}
+
+/// The capability a build reads from another file is the developer's, whatever the file
+/// the generator wrote still holds.
+#[test]
+fn generate_entity_refuses_a_capability_its_port_reads_from_another_file() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    run_ok(dir.path(), &["g", "mcp", "posts"]);
+    let feature = dir.path().join("crates/features/src/posts");
+    fs::copy(feature.join("capability.rs"), feature.join("granted.rs")).unwrap();
+    let index = feature.join("mod.rs");
+    let written = fs::read_to_string(&index).unwrap();
+    let moved = written.replace(
+        "mod capability;\n",
+        "#[path = \"granted.rs\"]\nmod capability;\n",
+    );
+    assert_ne!(moved, written);
+    fs::write(&index, moved).unwrap();
+    let before = files_under(dir.path());
+
+    let refused = run_err(dir.path(), &["g", "entity", "posts"]);
+
+    assert!(
+        refused.contains("crates/features/src/posts/granted.rs") && refused.contains("`Post`"),
+        "{refused}"
+    );
+    assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+}
+
 /// A type the port names itself would shadow the entity's behind the glob its `mod.rs`
 /// gains, in silence: the run is refused, naming the file, and writes nothing.
 #[test]

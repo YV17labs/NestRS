@@ -13,7 +13,7 @@
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
-use sea_orm::sea_query::{Condition, DynIden, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, Query};
 use sea_orm::{
     ColumnTrait, EntityTrait, Identity, ModelTrait, RelationDef, RelationTrait, RelationType, Value,
 };
@@ -109,29 +109,37 @@ impl RelatedPredicate {
         let from_tbl = def.from_tbl.sea_orm_table().clone();
         let to_tbl = def.to_tbl.sea_orm_table().clone();
 
-        let where_cond = self.sub_condition.clone().add_option(self.on.clone());
+        let where_cond = Condition::all()
+            .add(self.sub_condition.clone())
+            .add_option(self.on.clone());
 
-        match def.rel_type {
-            RelationType::HasOne => {
-                let subquery = Query::select()
-                    .expr(Expr::col((to_tbl, to_col)))
-                    .from(def.to_tbl.clone())
-                    .cond_where(where_cond)
-                    .take();
-                Condition::all().add(Expr::col((from_tbl, from_col)).in_subquery(subquery))
-            }
-            RelationType::HasMany => {
-                let correlated = Condition::all()
-                    .add(Expr::col((to_tbl, to_col)).equals((from_tbl, from_col)))
-                    .add(where_cond);
-                let subquery = Query::select()
-                    .expr(Expr::val(1))
-                    .from(def.to_tbl.clone())
-                    .cond_where(correlated)
-                    .take();
-                Condition::all().add(Expr::exists(subquery))
-            }
+        let key = Expr::col((from_tbl.clone(), from_col));
+        let id = Expr::col((to_tbl.clone(), to_col));
+        let related = Query::select()
+            .from(def.to_tbl.clone())
+            .cond_where(where_cond)
+            .take();
+        let ids = related.clone().expr(id.clone()).take();
+        if def.rel_type == RelationType::HasOne {
+            return Condition::all().add(key.in_subquery(ids));
         }
+        let found = if from_tbl == to_tbl {
+            // Within the subquery the table's name would hide the row's: its key is read first.
+            let (own, name) = (Alias::new("own"), Alias::new("key"));
+            let row = Query::select().expr_as(key.clone(), name.clone()).take();
+            Query::select()
+                .expr(Expr::val(1))
+                .from_subquery(row, own.clone())
+                .and_where(Expr::col((own, name)).in_subquery(ids.clone()))
+                .take()
+        } else {
+            related
+                .clone()
+                .expr(Expr::val(1))
+                .and_where(id.eq(key.clone()))
+                .take()
+        };
+        Condition::any().add(Expr::exists(found))
     }
 }
 
@@ -1158,12 +1166,7 @@ mod tests {
         let mut def = child::Relation::Parent.def().rev();
         def.rel_type = sea_orm::RelationType::HasMany;
         let sub = PredicateBuilder::<child::Entity>::new().eq(child::Column::Id, 5);
-        let rp = RelatedPredicate {
-            relation: def,
-            sub_condition: sub.to_condition(),
-            on: None,
-            uncontained: None,
-        };
+        let rp = related_by(def, sub.to_condition(), None);
         let s = parent::Entity::find()
             .filter(rp.to_condition())
             .build(DatabaseBackend::Postgres)
@@ -1176,6 +1179,59 @@ mod tests {
             s.contains("children") && s.contains("parents"),
             "EXISTS must correlate the child table back to the parent: {s}"
         );
+    }
+
+    /// Correlated by name, the subquery would compare a child to itself.
+    #[test]
+    fn a_has_many_of_its_own_table_is_asked_of_the_row() {
+        use sea_orm::RelationTrait;
+        let mut def = child::Relation::Parent.def().rev();
+        def.rel_type = RelationType::HasMany;
+        def.from_tbl = def.to_tbl.clone();
+        let filter = PredicateBuilder::<child::Entity>::new().eq(child::Column::Id, 5);
+        let rp = related_by(def, filter.to_condition(), None);
+        assert_eq!(
+            asked(rp.to_condition()),
+            r#"EXISTS(SELECT 1 FROM (SELECT "children"."id" AS "key") AS "own" WHERE "own"."key" IN (SELECT "children"."parent_id" FROM "children" WHERE "children"."id" = 5))"#,
+        );
+    }
+
+    /// Added to a filter holding an `or`, it would be one more way into it.
+    #[test]
+    fn a_relations_on_condition_narrows_a_filter_holding_an_or() {
+        use sea_orm::RelationTrait;
+        let org = PredicateBuilder::<parent::Entity>::new();
+        let filter = org.any([7, 8].map(|id| org.eq(parent::Column::OrgId, id)));
+        let on = Expr::val(true);
+        let rp = related_by(
+            child::Relation::Parent.def(),
+            filter.to_condition(),
+            Some(on),
+        );
+        assert_eq!(
+            asked(rp.to_condition()),
+            r#""children"."parent_id" IN (SELECT "parents"."id" FROM "parents" WHERE ("parents"."org_id" = 7 OR "parents"."org_id" = 8) AND TRUE)"#,
+        );
+    }
+
+    fn related_by(
+        relation: RelationDef,
+        sub_condition: Condition,
+        on: Option<Expr>,
+    ) -> RelatedPredicate {
+        RelatedPredicate {
+            relation,
+            sub_condition,
+            on,
+            uncontained: None,
+        }
+    }
+
+    fn asked(condition: Condition) -> String {
+        let query = Query::select().cond_where(condition).take();
+        query
+            .to_string(sea_orm::sea_query::PostgresQueryBuilder)
+            .replacen("SELECT  WHERE ", "", 1)
     }
 
     #[test]

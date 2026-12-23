@@ -1234,6 +1234,12 @@ A developer runs it on their own machine, like every other provider
   or DEL panicked inside the upload and the others reached the store;
   `memory:///` stored each.
 
+- **A rule on a relation holds what its relation says.** Where the filter handed to
+  `related` is an `any`, the relation's own `on_condition` was one more way into it, so
+  the rule reached rows neither names; it now narrows the filter whole. A `has_many` to
+  its own table compared each child to itself, so a denial on it barred nothing and a
+  grant admitted nothing; it is now asked of the row.
+
 - **`Repo::update` refuses the soft-delete stamp.** An update setting a
   `soft_delete` entity's `deleted_at` to a value is refused, naming its table
   and column, before the caller's grants are read and before anything is sent:

@@ -105,6 +105,8 @@ mod expression;
 #[cfg(feature = "postgres")]
 mod field;
 #[cfg(feature = "postgres")]
+mod finite;
+#[cfg(feature = "postgres")]
 mod json;
 #[cfg(feature = "postgres")]
 mod json_path;

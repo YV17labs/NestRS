@@ -1,7 +1,10 @@
 //! What a place in a document is asked, as the statement writes it.
 
+use std::collections::BTreeMap;
+
 use nest_rs_database::__private::{Condition, Json, Select, Value};
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{condition, entity};
+use serde::{Deserialize, Serialize};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
@@ -67,5 +70,68 @@ fn a_path_is_bound_and_never_written() {
         let statement = Select::unscoped().filter(condition).statement();
         let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &*values));
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+enum Measure {
+    None,
+    One(f64),
+    Two(f32, f32),
+    Between { low: f64, high: Option<f64> },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Sensor {
+    last: BTreeMap<String, Vec<Measure>>,
+    pair: (Option<i64>, f64),
+}
+
+#[test]
+fn a_nan_and_an_infinity_have_no_json_form_wherever_they_stand() {
+    let sensor = |measure, second| {
+        let last = BTreeMap::from([("null".into(), vec![Measure::None, measure])]);
+        let pair = (None, second);
+        Json(Sensor { last, pair })
+    };
+    let within = |held: Json<Sensor>| condition!("{User::preferences} @> {held}");
+    let path = || User::preferences.path("ratio");
+    let conditions: [(Condition<User>, bool); 11] = [
+        (path().eq(f64::NAN), false),
+        (path().contains(f64::NEG_INFINITY), false),
+        (path().lt(f64::INFINITY), false),
+        (path().eq("null"), true),
+        (within(sensor(Measure::One(1.0), 1.0)), true),
+        (within(sensor(Measure::Two(1.0, 2.0), 1.0)), true),
+        (within(sensor(Measure::One(1.0), f64::NAN)), false),
+        (within(sensor(Measure::One(f64::INFINITY), 1.0)), false),
+        (within(sensor(Measure::Two(1.0, f32::NAN), 1.0)), false),
+        (
+            within(sensor(
+                Measure::Between {
+                    low: 0.0,
+                    high: None,
+                },
+                1.0,
+            )),
+            true,
+        ),
+        (
+            within(sensor(
+                Measure::Between {
+                    low: 0.0,
+                    high: Some(f64::NAN),
+                },
+                1.0,
+            )),
+            false,
+        ),
+    ];
+    for (place, (condition, has_one)) in conditions.into_iter().enumerate() {
+        let statement = Select::unscoped().filter(condition).statement();
+        let Some(Value::Json(written)) = statement.values().last() else {
+            panic!("condition {place} binds no document");
+        };
+        assert_eq!(written.is_ok(), has_one, "condition {place}: {written:?}");
     }
 }

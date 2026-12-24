@@ -8,7 +8,7 @@ use crate::column::Column;
 use crate::comparison::Given;
 use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
-use crate::json::{Document, NO_JSON};
+use crate::json::{Document, written};
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -55,12 +55,6 @@ macro_rules! in_document {
 
 in_document!(bool, i32, i64, f64, &str, String, &String);
 
-/// serde_json writes `null` for a NaN or an infinity, which no document holds.
-fn json(value: &impl InDocument) -> Result<String, &'static str> {
-    let text = serde_json::to_string(value).ok();
-    text.filter(|text| text != "null").ok_or(NO_JSON)
-}
-
 /// The place `path` names in a document of `E`. A document where nothing stands there, or a
 /// value of another type, answers no comparison.
 pub struct JsonPath<E> {
@@ -73,12 +67,12 @@ pub struct JsonPath<E> {
 impl<E> JsonPath<E> {
     /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there.
     pub fn eq(self, value: impl InDocument) -> Condition<E> {
-        self.holds(json(&value))
+        self.holds(written(&value))
     }
 
     /// It is an array, and `value` one of its items.
     pub fn contains(self, value: impl InDocument) -> Condition<E> {
-        self.holds(json(&value).map(|value| format!("[{value}]")))
+        self.holds(written(&value).map(|value| format!("[{value}]")))
     }
 
     /// It is past `value`.
@@ -125,7 +119,7 @@ impl<E> JsonPath<E> {
     /// Strict, or an array standing there would answer by any of its items.
     fn ordered(self, op: &str, value: &impl InDocument) -> Condition<E> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
-        let vars = json(value).map(|value| format!(r#"{{"v":{value}}}"#));
+        let vars = written(value).map(|value| format!(r#"{{"v":{value}}}"#));
         Condition::written(
             &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![

@@ -157,7 +157,8 @@ async fn an_app_starts_on_a_database_that_holds_what_its_entities_say() {
 
 /// What a role that may create in a schema of the app's path leaves there: a function of the
 /// server's own name, and nearer matches than its own for what a text on the catalog gives
-/// them (CVE-2018-1058).
+/// them (CVE-2018-1058). Then a schema behind the app's own on that path, whose table and type
+/// of the same names are not the ones it reads.
 const TRAPS: &str = "
     CREATE FUNCTION sprung() RETURNS text LANGUAGE plpgsql AS 'BEGIN RAISE ''sprung''; END';
     CREATE FUNCTION current_schemas(boolean) RETURNS name[] LANGUAGE sql AS 'SELECT ARRAY[sprung()]';
@@ -165,7 +166,10 @@ const TRAPS: &str = "
     CREATE FUNCTION unnest(text[]) RETURNS SETOF text LANGUAGE sql AS 'SELECT sprung()';
     CREATE FUNCTION joined(name, text) RETURNS text LANGUAGE sql AS 'SELECT sprung()';
     CREATE OPERATOR || (LEFTARG = name, RIGHTARG = text, FUNCTION = joined);
-    DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, pg_catalog',
+    CREATE SCHEMA behind;
+    CREATE TABLE behind.post (id int);
+    CREATE TYPE behind.post_status AS ENUM ('other');
+    DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, behind, pg_catalog',
         current_database()); END $$;
 ";
 

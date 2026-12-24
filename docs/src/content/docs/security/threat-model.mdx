@@ -162,6 +162,31 @@ deployment, and they are not part of the framework's surface.
 
   A writer of the store is not held off: it can file a job in clear, or a copy of an
   earlier one. Encrypt the disks under Postgres and Valkey, and hold who reaches them.
+- **Who may create in the database.** Postgres looks for a function or an operator in every
+  schema of the connection's `search_path`. A role that may create in one of them can leave a
+  nearer match there for an app's query to run, as the app's role
+  ([CVE-2018-1058](https://www.postgresql.org/support/security/CVE-2018-1058/)). The
+  statements the framework writes itself call the server's alone. A query of yours may not:
+  `email = $1` on a `varchar` column is enough.
+
+  A database made on Postgres 15 or later is safe by default. One upgraded from before still
+  lets every role create in `public`. Take that right back:
+
+  ```sql title="Postgres revoke — public"
+  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  ```
+
+  Then ask, as the app's role, who still holds it. The database's owner and
+  `pg_database_owner` are expected:
+
+  ```sql title="Postgres query — who may create"
+  SELECT s.nspname, r.rolname FROM pg_namespace s, pg_roles r
+  WHERE s.nspname = ANY (current_schemas(false)) AND NOT r.rolsuper
+    AND has_schema_privilege(r.oid, s.oid, 'CREATE');
+  ```
+
+  What a role had already left there stays: list it with `\df public.*` and `\do public.*`, and
+  drop what is not yours.
 - **Network-level DDoS.** The throttler is a per-handler guard, not a network
   defense. A real deployment fronts the app with a CDN, WAF, or rate-limiter that
   sheds load before the request reaches the process.

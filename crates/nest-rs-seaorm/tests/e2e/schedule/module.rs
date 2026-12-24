@@ -25,7 +25,7 @@ use nest_rs_testing::{
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
 use super::{PostgresDouble, Relay, WITHIN, claims_database, pool_pinged_never};
-use crate::harness::NoMigrations;
+use crate::harness::{ConfinedRole, NoMigrations, ROLE_PASSWORD, documented_sql};
 
 /// The sentence a replica files for an occurrence whose claim shutdown cut.
 const SKIPPED_AT_SHUTDOWN: &str =
@@ -851,136 +851,17 @@ async fn a_claim_whose_answer_is_lost_costs_that_occurrence_alone() {
 
 // --- the grants its page prescribes ---------------------------------------------
 
-/// The line of `seaorm-schedule/index.mdx`'s one `` ```sql title="{title}" `` block.
-fn documented_block(title: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/src/content/docs/seaorm-schedule/index.mdx");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
-    let fence = format!("```sql title=\"{title}\"");
-    let mut blocks = text
-        .lines()
-        .zip(text.lines().skip(1))
-        .filter(|(line, _)| line.trim() == fence)
-        .map(|(_, grant)| grant.trim().to_owned());
-    let grant = blocks
-        .next()
-        .unwrap_or_else(|| panic!("seaorm-schedule/index.mdx holds a block titled `{title}`"));
-    assert!(
-        blocks.next().is_none(),
-        "seaorm-schedule/index.mdx holds one block titled `{title}`"
-    );
-    grant
-}
+/// The page an operator grants the lock's role from.
+const PAGE: &str = "seaorm-schedule/index.mdx";
 
 /// The grant `seaorm-schedule/index.mdx` prescribes on the lock's table.
 fn documented_grants() -> String {
-    documented_block("Postgres grants — schedule")
+    documented_sql(PAGE, "Postgres grants — schedule")
 }
 
 /// The grant `seaorm-schedule/index.mdx` prescribes on a schema closed to the role.
 fn documented_schema_grant() -> String {
-    documented_block("Postgres schema grant — schedule")
-}
-
-/// The password every role a test creates is given — a fixture, never a
-/// secret.
-const ROLE_PASSWORD: &str = "nestrs-e2e-role";
-
-/// A login role of the test's own on its database, holding only what a test
-/// grants it; dropped with what it was granted when the test ends.
-struct ConfinedRole {
-    name: String,
-    database_url: String,
-    /// The search path its connections open with, as a startup option sets
-    /// it: verbatim, where `SET` would quote or lowercase it.
-    search_path: Option<&'static str>,
-}
-
-impl ConfinedRole {
-    async fn create(database: &EphemeralDatabase) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.subsec_nanos());
-        let name = format!("nestrs_e2e_schedule_{}_{nanos}", std::process::id());
-        database
-            .connection()
-            .execute_unprepared(&format!(
-                "CREATE ROLE \"{name}\" LOGIN PASSWORD '{ROLE_PASSWORD}'"
-            ))
-            .await
-            .expect("create the role");
-        Self {
-            name,
-            database_url: database.url().to_owned(),
-            search_path: None,
-        }
-    }
-
-    /// This role, its connections opening with `path` as their search path.
-    fn searching(mut self, path: &'static str) -> Self {
-        self.search_path = Some(path);
-        self
-    }
-
-    /// Run `statement` on `db`, its `<role>` naming this role.
-    async fn granted(&self, db: &DatabaseConnection, statement: &str) {
-        db.execute_unprepared(&statement.replace("<role>", &format!("\"{}\"", self.name)))
-            .await
-            .expect("grant the role");
-    }
-
-    /// The test's database, as this role.
-    fn url(&self) -> String {
-        let url = nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD);
-        let Some(path) = self.search_path else {
-            return url;
-        };
-        let separator = if url.contains('?') { '&' } else { '?' };
-        format!("{url}{separator}options=-c%20search_path%3D{path}")
-    }
-
-    /// The pool's configuration, connecting as this role.
-    fn config(&self) -> SeaOrmConfig {
-        SeaOrmConfig {
-            url: self.url().into(),
-            ..SeaOrmConfig::default()
-        }
-    }
-}
-
-impl Drop for ConfinedRole {
-    fn drop(&mut self) {
-        // A runtime on its own thread, as `EphemeralDatabase`'s drop, so
-        // teardown works whatever the test runtime's flavour.
-        let (name, url) = (
-            std::mem::take(&mut self.name),
-            std::mem::take(&mut self.database_url),
-        );
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "teardown is best-effort: a role left behind holds nothing once its database is dropped"
-        )]
-        let _ = std::thread::spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            runtime.block_on(async move {
-                if let Ok(admin) = sea_orm::Database::connect(crate::harness::options(url)).await {
-                    let _ = admin
-                        .execute_unprepared(&format!("DROP OWNED BY \"{name}\""))
-                        .await;
-                    let _ = admin
-                        .execute_unprepared(&format!("DROP ROLE IF EXISTS \"{name}\""))
-                        .await;
-                }
-            });
-        })
-        .join();
-    }
+    documented_sql(PAGE, "Postgres schema grant — schedule")
 }
 
 #[injectable]

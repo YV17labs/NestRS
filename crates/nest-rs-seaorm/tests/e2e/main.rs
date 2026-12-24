@@ -37,6 +37,7 @@ mod repo;
 mod resilience;
 mod schedule;
 mod scope;
+mod search_path;
 mod select;
 mod service;
 mod soft_delete;

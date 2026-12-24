@@ -3,8 +3,11 @@
 
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use nest_rs_seaorm::SeaOrmConfig;
+use nest_rs_testing::EphemeralDatabase;
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbErr};
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager};
 
@@ -16,9 +19,9 @@ pub(crate) fn url() -> String {
 }
 
 pub(crate) fn options(url: String) -> sea_orm::ConnectOptions {
-    nest_rs_seaorm::SeaOrmConfig {
+    SeaOrmConfig {
         url: url.into(),
-        ..nest_rs_seaorm::SeaOrmConfig::default()
+        ..SeaOrmConfig::default()
     }
     .connect_options()
     .expect("the suite's Postgres URL verifies TLS")
@@ -86,6 +89,123 @@ pub(crate) async fn setup_shared_table(conn: &DatabaseConnection, table: &str, s
     ))
     .await
     .unwrap_or_else(|err| panic!("set up the shared probe table `{table}`: {err}"));
+}
+
+/// The text of the one `` ```sql title="{title}" `` block of `page`, a path under
+/// the docs' pages: a procedure an operator runs, as printed.
+pub(crate) fn documented_sql(page: &str, title: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/src/content/docs")
+        .join(page);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
+    let fence = format!("```sql title=\"{title}\"\n");
+    let mut blocks = text.split(&fence).skip(1);
+    let (Some(block), None) = (blocks.next(), blocks.next()) else {
+        panic!("{page} holds one block titled `{title}`");
+    };
+    let (sql, _) = block.split_once("```").expect("the block closes");
+    sql.trim().to_owned()
+}
+
+/// The password every role a test creates is given — a fixture, never a
+/// secret.
+pub(crate) const ROLE_PASSWORD: &str = "nestrs-e2e-role";
+
+/// A login role of the test's own on its database, holding only what a test
+/// grants it; dropped with what it was granted when the test ends.
+pub(crate) struct ConfinedRole {
+    pub(crate) name: String,
+    database_url: String,
+    /// The search path its connections open with, as a startup option sets
+    /// it: verbatim, where `SET` would quote or lowercase it.
+    pub(crate) search_path: Option<&'static str>,
+}
+
+impl ConfinedRole {
+    pub(crate) async fn create(database: &EphemeralDatabase) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos());
+        let name = format!("nestrs_e2e_role_{}_{nanos}", std::process::id());
+        database
+            .connection()
+            .execute_unprepared(&format!(
+                "CREATE ROLE \"{name}\" LOGIN PASSWORD '{ROLE_PASSWORD}'"
+            ))
+            .await
+            .expect("create the role");
+        Self {
+            name,
+            database_url: database.url().to_owned(),
+            search_path: None,
+        }
+    }
+
+    /// This role, its connections opening with `path` as their search path.
+    pub(crate) fn searching(mut self, path: &'static str) -> Self {
+        self.search_path = Some(path);
+        self
+    }
+
+    /// Run `statement` on `db`, its `<role>` naming this role.
+    pub(crate) async fn granted(&self, db: &DatabaseConnection, statement: &str) {
+        db.execute_unprepared(&statement.replace("<role>", &format!("\"{}\"", self.name)))
+            .await
+            .expect("grant the role");
+    }
+
+    /// The test's database, as this role.
+    pub(crate) fn url(&self) -> String {
+        let url = nest_rs_testing::url_as(&self.database_url, &self.name, ROLE_PASSWORD);
+        let Some(path) = self.search_path else {
+            return url;
+        };
+        let separator = if url.contains('?') { '&' } else { '?' };
+        format!("{url}{separator}options=-c%20search_path%3D{path}")
+    }
+
+    /// The pool's configuration, connecting as this role.
+    pub(crate) fn config(&self) -> SeaOrmConfig {
+        SeaOrmConfig {
+            url: self.url().into(),
+            ..SeaOrmConfig::default()
+        }
+    }
+}
+
+impl Drop for ConfinedRole {
+    fn drop(&mut self) {
+        // A runtime on its own thread, as `EphemeralDatabase`'s drop, so
+        // teardown works whatever the test runtime's flavour.
+        let (name, url) = (
+            std::mem::take(&mut self.name),
+            std::mem::take(&mut self.database_url),
+        );
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "teardown is best-effort: a role left behind holds nothing once its database is dropped"
+        )]
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                if let Ok(admin) = sea_orm::Database::connect(options(url)).await {
+                    let _ = admin
+                        .execute_unprepared(&format!("DROP OWNED BY \"{name}\""))
+                        .await;
+                    let _ = admin
+                        .execute_unprepared(&format!("DROP ROLE IF EXISTS \"{name}\""))
+                        .await;
+                }
+            });
+        })
+        .join();
+    }
 }
 
 /// The two tables a commit-time failure is provoked with: a child whose foreign
@@ -304,7 +424,7 @@ impl ProbeController {
 /// The probe route over the suite's Postgres, through the binding.
 #[nest_rs_core::module(
     imports = [
-        nest_rs_seaorm::SeaOrmModule::for_root(nest_rs_seaorm::SeaOrmConfig {
+        nest_rs_seaorm::SeaOrmModule::for_root(SeaOrmConfig {
             url: url().into(),
             ..Default::default()
         }),

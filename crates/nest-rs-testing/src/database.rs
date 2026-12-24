@@ -173,10 +173,12 @@ const STALE_AFTER_NANOS: u128 = 5 * 60 * 1_000_000_000;
 /// drops a concurrent sibling's live database.
 const PREFIX: &str = "nest_rs_e2e";
 
+/// `LIKE` takes a `text`: a `name LIKE name` another role left in the admin's
+/// database would be nearer, and a `true` from it drops every database.
 async fn reap_stale(admin: &DatabaseConnection) {
     let stmt = Statement::from_string(
         DbBackend::Postgres,
-        format!("SELECT datname FROM pg_database WHERE datname LIKE '{PREFIX}\\_%'"),
+        format!("SELECT datname FROM pg_database WHERE datname::text LIKE '{PREFIX}\\_%'"),
     );
     let Ok(rows) = admin.query_all_raw(stmt).await else {
         return;

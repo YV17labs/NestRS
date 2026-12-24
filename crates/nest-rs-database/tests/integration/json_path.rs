@@ -63,7 +63,7 @@ fn a_path_is_bound_and_never_written() {
         ),
         (
             User::preferences.has_key("theme"),
-            r#"(t1."preferences" ? ($1::text))"#,
+            r#"(t1."preferences" ? ($1::text) AND jsonb_typeof(t1."preferences") = 'object')"#,
             vec![text("theme")],
         ),
         (
@@ -78,7 +78,7 @@ fn a_path_is_bound_and_never_written() {
         ),
         (
             User::settings.has_key("theme"),
-            r#"((t1."settings" ? ($1::text)) AND t1."settings" IS NOT NULL)"#,
+            r#"((t1."settings" ? ($1::text) AND jsonb_typeof(t1."settings") = 'object') AND t1."settings" IS NOT NULL)"#,
             vec![text("theme")],
         ),
     ];

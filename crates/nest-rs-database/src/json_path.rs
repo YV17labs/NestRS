@@ -154,7 +154,10 @@ macro_rules! documents {
             pub fn has_key(self, key: impl Given<String>) -> Condition<E> {
                 let key = Expr::Value(Scalar::into_value(key.given()));
                 let document: Expr = self.into();
-                let has = Condition::written(&["", " ? ", ""], vec![document.clone(), key]);
+                // `?` is true too of an array holding the text, and of a document that is it.
+                let texts = &["", " ? ", " AND jsonb_typeof(", ") = 'object'"];
+                let slots = vec![document.clone(), key, document.clone()];
+                let has = Condition::written(texts, slots);
                 has.false_of_a_null(document, T::NULLABLE)
             }
         }

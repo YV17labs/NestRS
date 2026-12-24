@@ -390,7 +390,10 @@ pub async fn an_envelope_enqueued_again_while_its_job_is_held_is_filed_once<B: K
     let queue = queue_name::<ResendQueue>();
     let pushing = kit.producer().await;
     let recording = Arc::new(Recording::new(Arc::clone(producer_of(&pushing.jobs))));
-    let recorded = Jobs::new(Arc::clone(&recording) as Arc<dyn JobProducer>);
+    let recorded = Jobs::new(
+        Arc::clone(&recording) as Arc<dyn JobProducer>,
+        Default::default(),
+    );
     let capabilities = recorded.backend().capabilities();
     kit.push_on(&recorded, ResendQueue, 0, Act::Hold { ms: 300 }, None)
         .await;

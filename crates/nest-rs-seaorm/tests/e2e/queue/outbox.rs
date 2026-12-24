@@ -13,6 +13,7 @@ use nest_rs_database::{
     AtomicError, ExecutorScope, OutboxStore, TransactionPolicy, UnitOfWork, UnitSpec, atomic,
     run_unit,
 };
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_http::{Response, StatusCode};
 use nest_rs_queue::{
@@ -51,6 +52,9 @@ struct Note {
 #[nest_rs_queue::queue(name = "outbox_e2e", job = Note)]
 struct NoteQueue;
 
+#[nest_rs_queue::queue(name = "outbox_e2e_encrypted", job = String, encrypted)]
+struct EncryptedQueue;
+
 /// A backend filing delayed, keyed and cancellable jobs.
 static FILING: QueueBackend = QueueBackend::new(
     "filing",
@@ -66,6 +70,8 @@ static FILING: QueueBackend = QueueBackend::new(
 struct Filing {
     /// Every id each call handed over.
     calls: Mutex<Vec<Vec<JobId>>>,
+    /// Every envelope handed over, as a backend stores it.
+    records: Mutex<Vec<serde_json::Value>>,
     /// Every job it holds: id and unique key.
     held: Mutex<Vec<(JobId, Option<String>)>>,
     refusing: AtomicBool,
@@ -112,6 +118,10 @@ impl JobProducer for Filing {
                 .map(|envelope| envelope.id().clone())
                 .collect(),
         );
+        self.records
+            .lock()
+            .expect("lock")
+            .extend(envelopes.iter().cloned().map(Envelope::into_json));
         {
             let mut held = self.held.lock().expect("lock");
             for envelope in &envelopes {
@@ -260,7 +270,10 @@ struct OutboxAppModule;
 
 /// The port's handle over `filing`, which the test keeps to read what it filed.
 fn jobs_on(filing: &Arc<Filing>) -> Jobs {
-    Jobs::new(Arc::clone(filing) as Arc<dyn JobProducer>)
+    Jobs::new(
+        Arc::clone(filing) as Arc<dyn JobProducer>,
+        Default::default(),
+    )
 }
 
 /// An app pushing onto `filing`, its route running `pushing`.
@@ -531,6 +544,49 @@ async fn a_push_inside_an_atomic_block_that_rolls_back_is_dropped_while_its_unit
         [kept_id.lock().expect("lock").clone().expect("an id")],
         "the block's record went with its savepoint"
     );
+    app.close().await;
+}
+
+#[tokio::test]
+async fn a_job_of_an_encrypted_queue_rests_in_the_table_encrypted_and_is_filed_as_it_is() {
+    let filing = Arc::new(Filing::default());
+    let app = app_over(
+        &filing,
+        Pushing::then_answer(&filing, &Arc::default(), 1, StatusCode::OK),
+    )
+    .await;
+    let encrypter = Encrypter::new(&EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    });
+    let jobs = Jobs::new(Arc::clone(&filing) as Arc<dyn JobProducer>, encrypter);
+    in_a_unit(&app, async move {
+        jobs.push(EncryptedQueue, "marked".to_owned())
+            .await
+            .map(drop)
+            .map_err(drop)
+    })
+    .await
+    .expect("committed");
+
+    let rows = connection(&app)
+        .query_all_raw(Statement::from_string(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT sealed FROM nestrs_outbox",
+        ))
+        .await
+        .expect("the store is read");
+    let [row] = rows.as_slice() else {
+        panic!("one record: {rows:?}");
+    };
+    let sealed: String = row.try_get("", "sealed").expect("a text");
+    assert!(!sealed.contains("marked"), "{sealed}");
+    let sealed: serde_json::Value = serde_json::from_str(&sealed).expect("JSON");
+
+    let relay = Relay::of(&app).await;
+    wait_for(PATIENCE, || async { kept(&app).await.is_empty() }).await;
+    relay.shutdown().await;
+    assert_eq!(*filing.records.lock().expect("lock"), [sealed]);
     app.close().await;
 }
 

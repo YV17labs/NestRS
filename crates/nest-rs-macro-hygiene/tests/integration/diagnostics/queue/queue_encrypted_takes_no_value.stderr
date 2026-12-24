@@ -1,0 +1,11 @@
+error: #[queue] `encrypted` takes no value — it is a flag, and what it declares is its presence: every payload of the queue is encrypted before it is stored
+ --> tests/integration/diagnostics/queue/queue_encrypted_takes_no_value.rs:6:41
+  |
+6 | #[queue(name = "exports", job = String, encrypted = true)]
+  |                                         ^^^^^^^^^
+
+error: #[queue] `encrypted` takes no value — it is a flag, and what it declares is its presence: every payload of the queue is encrypted before it is stored
+ --> tests/integration/diagnostics/queue/queue_encrypted_takes_no_value.rs:9:9
+  |
+9 | #[queue(encrypted("aes"), name = "reports", job = String)]
+  |         ^^^^^^^^^

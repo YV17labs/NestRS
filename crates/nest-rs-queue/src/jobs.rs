@@ -3,6 +3,9 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
+use nest_rs_encryption::Encrypter;
+
+use crate::job_cipher::written;
 use crate::producer::{cancel, cancel_unique, push_value, push_values};
 use crate::push_recorder::PushRecorder;
 use crate::{Destination, JobProducer, PushOptions, PushReceipt, QueueBackend, QueueError};
@@ -46,16 +49,21 @@ use crate::{Destination, JobProducer, PushOptions, PushReceipt, QueueBackend, Qu
 #[derive(Clone)]
 pub struct Jobs {
     producer: Arc<dyn JobProducer>,
+    /// What encrypts a job pushed on a queue declared `encrypted`.
+    encrypter: Encrypter,
     /// What a test reads the pushes back through; empty in a binary.
     recorder: Arc<OnceLock<PushRecorder>>,
 }
 
 impl Jobs {
-    /// The handle over `producer`, a backend's: what its binding registers, and
-    /// what a test seeds over a backend of its own.
-    pub fn new(producer: Arc<dyn JobProducer>) -> Self {
+    /// The handle over `producer`, a backend's, and the keys of the deployment:
+    /// what its binding registers, and what a test seeds over a backend of its
+    /// own. `Encrypter::default()` holds none, and fails a push on a queue
+    /// declared `encrypted`.
+    pub fn new(producer: Arc<dyn JobProducer>, encrypter: Encrypter) -> Self {
         Self {
             producer,
+            encrypter,
             recorder: Arc::default(),
         }
     }
@@ -70,7 +78,9 @@ impl Jobs {
     ///
     /// Fails with [`QueueError::InvalidQueueName`] for a name no backend could
     /// file, [`QueueError::Serialize`] for a payload that does not serialize,
-    /// and with whatever the backend returns otherwise.
+    /// [`QueueError::ClearSecret`] for one holding a `Secret` on a queue that is not
+    /// declared `encrypted`, [`QueueError::Encryption`] on one that is while no key
+    /// is set, and with whatever the backend returns otherwise.
     pub async fn push<D: Destination>(
         &self,
         destination: D,
@@ -93,12 +103,13 @@ impl Jobs {
         options: PushOptions,
     ) -> Result<PushReceipt, QueueError> {
         let queue = destination.queue_name()?;
-        let payload = serde_json::to_value(&job)?;
+        let encrypted = destination.encrypted();
         push_value(
             self.producer.as_ref(),
             &queue,
-            payload,
+            written(&queue, encrypted, &job)?,
             &options,
+            encrypted.then_some(&self.encrypter),
             self.recorder.get(),
         )
         .await
@@ -148,15 +159,17 @@ impl Jobs {
             });
         }
         let queue = destination.queue_name()?;
+        let encrypted = destination.encrypted();
         let payloads = jobs
             .into_iter()
-            .map(|job| serde_json::to_value(&job))
+            .map(|job| written(&queue, encrypted, &job))
             .collect::<Result<Vec<_>, _>>()?;
         push_values(
             self.producer.as_ref(),
             &queue,
             payloads,
             &options,
+            encrypted.then_some(&self.encrypter),
             self.recorder.get(),
         )
         .await

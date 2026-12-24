@@ -15,4 +15,7 @@ pub trait Destination {
 
     /// The wire name the push enqueues the job under.
     fn queue_name(&self) -> Result<QueueName, QueueError>;
+
+    /// Whether what is pushed here is encrypted before it is stored.
+    fn encrypted(&self) -> bool;
 }

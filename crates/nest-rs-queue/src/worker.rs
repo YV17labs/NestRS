@@ -143,7 +143,7 @@ impl Transport for QueueWorker {
         };
         let backend = consumer.backend();
         let encrypter = consume::encrypter(container);
-        let methods = consume::check(reachable, backend)?;
+        let methods = consume::check(reachable, backend, &encrypter)?;
         if let Some(jobs) = container.get::<Jobs>()
             && jobs.backend().name() != backend.name()
         {

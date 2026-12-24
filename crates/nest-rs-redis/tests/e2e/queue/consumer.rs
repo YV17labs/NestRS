@@ -11,7 +11,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nest_rs_core::{injectable, module};
-use nest_rs_queue::{Checkpoint, QueueName, processor, queue};
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey, EncryptionModule};
+use nest_rs_queue::{Checkpoint, PushOptions, QueueName, processor, queue};
 use nest_rs_redis::{RedisConnection, RedisModule, RedisQueueConfig, RedisQueueModule};
 use nest_rs_resilience::{
     BreakerState, ResilienceConfig, ResilienceError, ResilienceModule, ResiliencePolicy, resilient,
@@ -1234,6 +1235,140 @@ async fn a_dead_letter_filed_back_as_the_page_prints_runs_once_more() {
     );
     assert_eq!(crate::filed(queue).await, 0);
     crate::forget(queue).await;
+}
+
+// --- an encrypted queue --------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PayslipCommand {
+    run: u64,
+    name: String,
+}
+
+static ISSUED: Runs = Runs::new();
+
+/// Holds each attempt past its save until the test read what is at rest.
+static ISSUE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
+/// Whether the job's cause is fixed: its attempts fail until then.
+static PAYABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[queue(name = "nestrs-e2e-encrypted", job = PayslipCommand, encrypted)]
+struct PayslipsQueue;
+
+#[injectable]
+#[derive(Default)]
+struct PayslipsProcessor;
+
+#[processor]
+impl PayslipsProcessor {
+    #[process(queue = PayslipsQueue, retries = 0, transactional = false)]
+    async fn issue(
+        &self,
+        job: PayslipCommand,
+        mut progress: Checkpoint<String>,
+    ) -> anyhow::Result<()> {
+        ISSUED.start(job.run);
+        progress.save(job.name).await?;
+        ISSUE_GATE.acquire().await?.forget();
+        anyhow::ensure!(
+            PAYABLE.load(std::sync::atomic::Ordering::SeqCst),
+            "the bank is closed"
+        );
+        ISSUED.finish(job.run);
+        Ok(())
+    }
+}
+
+fn ring(current: u8, previous: &[u8]) -> EncryptionConfig {
+    let key = |byte| EncryptionKey::new([byte; 32]);
+    EncryptionConfig {
+        key: Some(key(current)),
+        previous_keys: previous.iter().copied().map(key).collect(),
+    }
+}
+
+#[module(
+    imports = [
+        RedisModule::for_root(crate::redis_config()), RedisQueueModule, nest_rs_queue::QueueModule,
+        EncryptionModule::for_root(ring(1, &[])),
+    ],
+    providers = [PayslipsProcessor],
+)]
+struct PayslipsModule;
+
+/// The same app once its key rotated.
+#[module(
+    imports = [
+        RedisModule::for_root(crate::redis_config()), RedisQueueModule, nest_rs_queue::QueueModule,
+        EncryptionModule::for_root(ring(2, &[1])),
+    ],
+    providers = [PayslipsProcessor],
+)]
+struct RotatedPayslipsModule;
+
+/// Wherever a job of an encrypted queue rests, its payload is in clear in none of
+/// its keys: running with a checkpoint saved, dead-lettered, waiting, delayed. And
+/// each runs once the key it names is a previous one, the dead letter filed back
+/// with the page's command included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_encrypted_queue_holds_no_payload_in_clear_and_runs_its_jobs_after_a_rotation() {
+    let queue = <PayslipsQueue as nest_rs_queue::Queue>::NAME;
+    crate::forget(queue).await;
+    let _forgetting = crate::forgetting(queue);
+    let run = crate::this_run();
+    let payslip = |n: u64| PayslipCommand {
+        run: run + n,
+        name: "marked".to_owned(),
+    };
+    let replica = crate::patient_replica::<PayslipsModule>().await;
+    let doomed = replica
+        .producer
+        .push(PayslipsQueue, payslip(0))
+        .await
+        .expect("enqueue");
+    let job = doomed.id().to_string();
+    let saved = async || crate::field_of(queue, "checkpoints", &job).await.is_some();
+    crate::wait_for(Duration::from_secs(10), &saved).await;
+    let running = crate::held_by(queue).await;
+    ISSUE_GATE.add_permits(1);
+    let dead = async || !crate::entries_of(queue, "dead").await.is_empty();
+    crate::wait_for(Duration::from_secs(10), dead).await;
+    let letters = crate::entries_of(queue, "dead").await;
+    replica.worker.shutdown().await.expect("clean shutdown");
+
+    replica
+        .producer
+        .push(PayslipsQueue, payslip(1))
+        .await
+        .expect("enqueue");
+    let later = PushOptions::default().with_delay(Duration::from_secs(1));
+    replica
+        .producer
+        .push_with(PayslipsQueue, payslip(2), later)
+        .await
+        .expect("enqueue");
+    let waiting = crate::held_by(queue).await;
+    for held in [&running, &waiting] {
+        assert!(
+            held.contains(ring(1, &[]).key.expect("a key").id()),
+            "{held}"
+        );
+        assert!(!held.contains("marked"), "{held}");
+    }
+
+    PAYABLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    ISSUE_GATE.add_permits(3);
+    let rotated = crate::patient_replica::<RotatedPayslipsModule>().await;
+    let refiled = refile(&mut crate::connect().await, queue, &letters[0].0)
+        .await
+        .expect("the page's command runs");
+    assert!(refiled.is_some(), "it filed the dead letter back");
+    crate::wait_until(Duration::from_secs(20), || {
+        (0..3).all(|n| ISSUED.finished(run + n) == 1)
+    })
+    .await;
+    rotated.worker.shutdown().await.expect("clean shutdown");
 }
 
 /// The ACL user the refile test creates from the page, and removes.

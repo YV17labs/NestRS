@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::backend::bounded;
-use crate::job_cipher::{CHECKPOINT, JobCipher};
+use crate::job_cipher::{CHECKPOINT, JobCipher, written};
 use crate::{JobError, QueueError, QueueName};
 
 /// Where a backend keeps one job's checkpoint — keyed by the job's
@@ -158,12 +158,14 @@ where
     /// Save `state` for this job, at once and outside any transaction. A later
     /// [`get`](Self::get) returns it, and so does the job's next attempt.
     ///
-    /// Fails with [`QueueError::Unanswered`] when the store does not answer
-    /// within [`BACKEND_TIMEOUT`](crate::BACKEND_TIMEOUT), and with
+    /// Fails with [`QueueError::ClearSecret`] for a state holding a `Secret` in a
+    /// job that is not encrypted, with [`QueueError::Unanswered`] when the store
+    /// does not answer within [`BACKEND_TIMEOUT`](crate::BACKEND_TIMEOUT), and with
     /// [`QueueError::Panicked`] when it panicked answering; returned with `?`,
-    /// either fails the attempt, retryably, like any error the method returns.
+    /// each fails the attempt, retryably, like any error the method returns.
     pub async fn save(&mut self, state: S) -> Result<(), QueueError> {
-        let value = serde_json::to_value(&state)?;
+        let encrypted = self.cell.cipher.get().is_some();
+        let value = written(&self.cell.queue, encrypted, &state)?;
         self.cell.save(value).await?;
         self.state = Some(state);
         Ok(())

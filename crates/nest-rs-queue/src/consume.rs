@@ -88,7 +88,7 @@ pub fn discover(
     container: &Container,
     backend: &QueueBackend,
 ) -> anyhow::Result<Vec<&'static ProcessMethod>> {
-    let checked = check(reachable(container)?, backend)?;
+    let checked = check(reachable(container)?, backend, &encrypter(container))?;
     Ok(checked.into_iter().map(|(method, _)| method).collect())
 }
 
@@ -129,10 +129,12 @@ pub(crate) fn reachable(
 /// `methods`, once each is one `backend` can serve, with the queue each drains:
 /// the boot fails, naming every offender at once, on a queue name outside the
 /// rule, a throttle window under a millisecond, a declaration `backend` cannot
-/// honour, or two methods on one queue. Each method kept is announced.
+/// honour, a queue declared `encrypted` with no key to encrypt under, or two
+/// methods on one queue. Each method kept is announced.
 pub(crate) fn check(
     methods: Vec<&'static ProcessMethod>,
     backend: &QueueBackend,
+    encrypter: &Encrypter,
 ) -> anyhow::Result<Vec<(&'static ProcessMethod, QueueName)>> {
     let mut refusals = Vec::new();
     let mut checked = Vec::with_capacity(methods.len());
@@ -160,6 +162,15 @@ pub(crate) fn check(
             ));
         }
         refusals.extend(unsupported_by(method, backend));
+        if method.options().encrypted()
+            && let Err(refused) = encrypter.require_key()
+        {
+            refusals.push(format!(
+                "`{}` drains queue `{}`, whose payloads are encrypted, and {refused}",
+                method.name(),
+                method.queue(),
+            ));
+        }
     }
     if !refusals.is_empty() {
         anyhow::bail!("{}", refusals.join("\n"));
@@ -179,6 +190,7 @@ pub(crate) fn check(
             throttle_limit = throttle.map(|throttle| throttle.limit().get()),
             throttle_window_ms = throttle.map(|throttle| millis(throttle.window())),
             checkpoint = options.checkpoint().then_some(true),
+            encrypted = options.encrypted().then_some(true),
             "mounted",
         );
     }
@@ -499,6 +511,7 @@ pub(crate) async fn attempt_in(
             ),
         },
     };
+    let in_clear = method.options().encrypted() && matches!(readable, Ok(None)) && payload.is_ok();
     let input = match (readable, payload) {
         (Err(unread), _) => Input::Unread {
             unread,
@@ -576,6 +589,16 @@ pub(crate) async fn attempt_in(
                     job_id = %identity.job_id,
                     hint = "producer predates the wire envelope; drain the queue to clear legacy jobs",
                     "processed an unversioned job payload",
+                );
+            }
+            if in_clear {
+                tracing::warn!(
+                    target: TARGET,
+                    queue = %identity.queue,
+                    job_id = %identity.job_id,
+                    hint = "a producer from before the queue was declared `encrypted` pushed it: \
+                            finish rolling the producers forward",
+                    "job stored in clear on an encrypted queue",
                 );
             }
             if unusable.any() {

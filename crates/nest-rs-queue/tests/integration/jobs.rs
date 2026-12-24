@@ -8,12 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
-use nest_rs_core::async_trait;
+use nest_rs_core::__private::TenantId;
+use nest_rs_core::{Secret, async_trait, with_ambient};
 use nest_rs_database::{Executor as DatabaseExecutor, OutboxError, OutboxRecord};
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_http::HttpConfig;
+use nest_rs_queue::__private::PAYLOAD;
 use nest_rs_queue::{
-    BACKEND_TIMEOUT, Capabilities, Capability, ENQUEUE_BATCH, Envelope, JobId, JobProducer, Jobs,
-    PushOptions, PushReceipt, QueueBackend, QueueError, QueueName, WIRE_FORMAT_VERSION,
+    BACKEND_TIMEOUT, Capabilities, Capability, ENCRYPTED_WIRE_FORMAT_VERSION, ENQUEUE_BATCH,
+    Envelope, JobId, JobProducer, Jobs, PushOptions, PushReceipt, QueueBackend, QueueError,
+    QueueName, WIRE_FORMAT_VERSION, queue,
 };
 use serde_json::{Value, json};
 
@@ -141,7 +145,11 @@ fn song() -> TranscodeCommand {
 /// The port's handle over `producer`, which the test keeps to read what it
 /// was handed.
 fn jobs_on<P: JobProducer>(producer: &Arc<P>) -> Jobs {
-    Jobs::new(Arc::clone(producer) as Arc<dyn JobProducer>)
+    jobs_with(producer, Encrypter::default())
+}
+
+fn jobs_with<P: JobProducer>(producer: &Arc<P>, encrypter: Encrypter) -> Jobs {
+    Jobs::new(Arc::clone(producer) as Arc<dyn JobProducer>, encrypter)
 }
 
 #[tokio::test]
@@ -261,6 +269,10 @@ impl nest_rs_queue::Destination for Billing {
 
     fn queue_name(&self) -> Result<QueueName, QueueError> {
         QueueName::new(self.0)
+    }
+
+    fn encrypted(&self) -> bool {
+        false
     }
 }
 
@@ -1382,4 +1394,173 @@ async fn a_cancel_inside_a_unit_removes_a_record_not_yet_filed_then_asks_the_bac
         keeping.removed.lock().expect("lock").as_slice(),
         [format!("transcode:{HELD_KEY}")],
     );
+}
+
+/// A queue whose jobs name a person.
+#[queue(name = "exports-of-people", job = TranscodeCommand, encrypted)]
+struct PeopleQueue;
+
+fn encrypter() -> Encrypter {
+    Encrypter::new(&EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..Default::default()
+    })
+}
+
+fn marked(n: usize) -> TranscodeCommand {
+    TranscodeCommand {
+        file: format!("marked-{n}"),
+    }
+}
+
+/// What `record` carries, read as the worker reads it.
+fn read(record: &Value) -> Value {
+    let id = record["id"].as_str().expect("an id");
+    let tenant = record["tenant_id"].as_str().unwrap_or_default();
+    let stored = record["payload"].as_str().expect("a text");
+    encrypter()
+        .decrypt(PAYLOAD, &[&"exports-of-people", &id, &tenant], stored)
+        .expect("encrypted for its own place")
+}
+
+#[tokio::test]
+async fn every_push_on_an_encrypted_queue_hands_the_backend_no_payload_in_clear() {
+    let producer = RecordingProducer::on(&FULL);
+    let jobs = jobs_with(&producer, encrypter());
+    let later = PushOptions::default().with_delay(Duration::from_secs(60));
+    let once = PushOptions::default().with_unique("export-1");
+    jobs.push(PeopleQueue, marked(0)).await.expect("one");
+    jobs.push_with(PeopleQueue, marked(1), later)
+        .await
+        .expect("delayed");
+    jobs.push_with(PeopleQueue, marked(2), once)
+        .await
+        .expect("unique");
+    jobs.push_many(PeopleQueue, [marked(3), marked(4)])
+        .await
+        .expect("many");
+    let acme = Arc::new(TenantId::new("acme").expect("a tenant"));
+    with_ambient(acme, jobs.push(PeopleQueue, marked(5)))
+        .await
+        .expect("a tenant's");
+
+    let records: Vec<Value> = producer
+        .filed()
+        .into_iter()
+        .flat_map(|(_, records, _)| records)
+        .collect();
+    assert_eq!(records.len(), 6);
+    for (n, record) in records.iter().enumerate() {
+        assert_eq!(record["v"], json!(ENCRYPTED_WIRE_FORMAT_VERSION));
+        assert_eq!(record["attempt"], json!(1));
+        assert!(record["traceparent"].is_string(), "{record}");
+        assert!(!record.to_string().contains("marked"), "{record}");
+        assert_eq!(read(record), json!({ "file": format!("marked-{n}") }));
+    }
+    assert_eq!(records[2]["unique_key"], json!("export-1"));
+    assert_eq!(records[5]["tenant_id"], json!("acme"));
+}
+
+#[tokio::test]
+async fn a_push_on_an_encrypted_queue_is_written_to_the_outbox_encrypted() {
+    let producer = RecordingProducer::on(&FULL);
+    let keeping = Arc::new(Keeping::default());
+    let jobs = jobs_with(&producer, encrypter());
+    inside(keeping.clone(), async {
+        jobs.push(PeopleQueue, marked(0)).await?;
+        jobs.push_many(PeopleQueue, [marked(1)]).await
+    })
+    .await
+    .expect("written to the outbox");
+
+    assert!(producer.filed().is_empty(), "the relay files it");
+    let written = keeping.written().concat();
+    assert_eq!(written.len(), 2);
+    for (n, record) in written.iter().enumerate() {
+        assert!(!record.sealed.contains("marked"), "{}", record.sealed);
+        let sealed: Value = serde_json::from_str(&record.sealed).expect("JSON");
+        assert_eq!(sealed["v"], json!(ENCRYPTED_WIRE_FORMAT_VERSION));
+        assert_eq!(read(&sealed), json!({ "file": format!("marked-{n}") }));
+    }
+}
+
+#[tokio::test]
+async fn a_push_on_an_encrypted_queue_with_no_key_fails_and_stores_nothing() {
+    let producer = RecordingProducer::on(&FULL);
+    let keeping = Arc::new(Keeping::default());
+    let jobs = jobs_on(&producer);
+    for kept in [false, true] {
+        for jobs_pushed in [0, 1, 2] {
+            let pushed = async {
+                match jobs_pushed {
+                    1 => jobs.push(PeopleQueue, marked(0)).await.map(drop),
+                    n => jobs
+                        .push_many(PeopleQueue, (0..n).map(marked))
+                        .await
+                        .map(drop),
+                }
+            };
+            let refused = match kept {
+                true => inside(keeping.clone(), pushed).await,
+                false => pushed.await,
+            }
+            .expect_err("no key");
+            assert!(
+                matches!(&refused, QueueError::Encryption { queue, .. } if queue.as_str() == "exports-of-people"),
+                "{refused:?}"
+            );
+            let said = nest_rs_core::error_message(&refused);
+            assert!(said.contains("NESTRS_ENCRYPTION__KEY"), "{said}");
+            assert!(!said.contains("marked"), "{said}");
+        }
+    }
+    assert!(producer.filed().is_empty());
+    assert!(keeping.written().is_empty());
+}
+
+/// A job carrying a secret the handler reads.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct RotateCommand {
+    account: u32,
+    token: Secret<String>,
+}
+
+#[queue(name = "rotations", job = RotateCommand, encrypted)]
+struct RotationsQueue;
+
+#[queue(name = "rotations-in-clear", job = RotateCommand)]
+struct ClearRotationsQueue;
+
+#[tokio::test]
+async fn a_secret_is_pushed_whole_on_an_encrypted_queue_and_refused_on_a_clear_one() {
+    let producer = RecordingProducer::on(&FULL);
+    let jobs = jobs_with(&producer, encrypter());
+    let job = || RotateCommand {
+        account: 7,
+        token: Secret::new("marked".to_owned()),
+    };
+    for refused in [
+        jobs.push(ClearRotationsQueue, job()).await.map(drop),
+        jobs.push_many(ClearRotationsQueue, [job()]).await.map(drop),
+    ] {
+        let refused = refused.expect_err("a secret in clear");
+        assert!(
+            matches!(&refused, QueueError::ClearSecret { queue } if queue.as_str() == "rotations-in-clear"),
+            "{refused:?}"
+        );
+        assert!(!refused.to_string().contains("marked"), "{refused}");
+    }
+    assert!(producer.filed().is_empty(), "nothing is filed");
+
+    jobs.push(RotationsQueue, job()).await.expect("encrypted");
+    let filed = producer.filed();
+    let record = &filed[0].1[0];
+    assert!(!record.to_string().contains("marked"), "{record}");
+    let id = record["id"].as_str().expect("an id");
+    let stored = record["payload"].as_str().expect("a text");
+    let read: RotateCommand = encrypter()
+        .decrypt(PAYLOAD, &[&"rotations", &id, &""], stored)
+        .expect("decrypts");
+    assert_eq!(read.token.expose_secret(), "marked");
+    assert_eq!(read.account, 7);
 }

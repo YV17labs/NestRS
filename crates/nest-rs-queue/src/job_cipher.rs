@@ -1,6 +1,8 @@
 //! [`JobCipher`] — what encrypts and reads back what a queue stores of one job.
 
+use nest_rs_core::__private::reveal_secrets;
 use nest_rs_encryption::{Encrypter, EncryptionError, Purpose, purpose};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{JobId, QueueError, QueueName};
@@ -9,6 +11,22 @@ use crate::{JobId, QueueError, QueueName};
 pub const PAYLOAD: Purpose = purpose!("nestrs:queue:payload");
 /// A job's checkpoint, in the backend's store.
 pub const CHECKPOINT: Purpose = purpose!("nestrs:queue:checkpoint");
+
+/// `value` as the JSON `queue` is handed, a `Secret` in it as what it holds —
+/// refused unless it is `encrypted` before it is stored.
+pub(crate) fn written<T: Serialize>(
+    queue: &QueueName,
+    encrypted: bool,
+    value: &T,
+) -> Result<Value, QueueError> {
+    let (written, secret) = reveal_secrets(|| serde_json::to_value(value));
+    if secret && !encrypted {
+        return Err(QueueError::ClearSecret {
+            queue: queue.clone(),
+        });
+    }
+    Ok(written?)
+}
 
 /// An [`Encrypter`] bound to one job: what it wrote is read back under the same
 /// queue, job id and tenant alone, so none of the three is rewritten beside it.

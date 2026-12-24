@@ -3133,6 +3133,7 @@ dependencies = [
  "futures-util",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-health",
  "nest-rs-queue",
  "nest-rs-schedule",

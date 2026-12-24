@@ -67,7 +67,7 @@ impl KitBackend for MemoryKit {
         let memory = self.memory(lease);
         HeadlessApp::builder()
             .provide(BoundConsumer::new(memory.consumer()))
-            .provide(Jobs::new(Arc::new(memory.clone())))
+            .provide(Jobs::new(Arc::new(memory.clone()), Default::default()))
     }
 
     fn lease(&self, lease: KitLease) -> Duration {
@@ -160,7 +160,7 @@ async fn a_method_with_no_backend_bound_fails_the_boot_naming_the_remedy() {
 
 #[tokio::test]
 async fn a_producer_and_a_consumer_of_two_backends_fail_the_boot_naming_both() {
-    let producer = Jobs::new(Arc::new(Memory::new(&PLAIN, LEASE)));
+    let producer = Jobs::new(Arc::new(Memory::new(&PLAIN, LEASE)), Default::default());
     let consumer = Memory::new(&DELAYING, LEASE).consumer();
     let app = HeadlessApp::builder()
         .module::<BootModule>()
@@ -269,7 +269,7 @@ async fn boot_worker_of<M: nest_rs_core::Module>(
     CancellationToken,
     tokio::task::JoinHandle<anyhow::Result<()>>,
 ) {
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = HeadlessApp::builder()
         .module::<M>()
         .provide(BoundConsumer::new(memory.consumer()))
@@ -388,7 +388,7 @@ const SETTLE_LEASE: Duration = Duration::from_secs(2);
 /// times, and return the store once the job's record is gone or `within` passed.
 async fn settle_failing(failures: u32, within: Duration) -> Memory {
     let memory = Memory::new(&DELAYING, SETTLE_LEASE);
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = HeadlessApp::builder()
         .module::<BootModule>()
         .provide(BoundConsumer::new(Flaky {
@@ -548,7 +548,7 @@ async fn a_delivery_whose_task_panics_lets_its_lease_lapse() {
     let logs = nest_rs_testing::LogCapture::install_global();
     let lease = Duration::from_millis(500);
     let memory = Memory::new(&DELAYING, lease);
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = HeadlessApp::builder()
         .module::<CheckpointedModule>()
         .provide(BoundConsumer::new(PanicsOnce {
@@ -679,7 +679,7 @@ impl nest_rs_queue::JobConsumer for Misbehaving {
 async fn a_settle_that_panics_is_retried_and_said_once() {
     let logs = nest_rs_testing::LogCapture::install_global();
     let memory = Memory::new(&DELAYING, SETTLE_LEASE);
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = HeadlessApp::builder()
         .module::<BootModule>()
         .provide(BoundConsumer::new(Misbehaving {
@@ -802,7 +802,7 @@ struct LongModule;
 async fn a_renewal_left_unanswered_cuts_its_attempt_when_its_lease_lapses() {
     let logs = nest_rs_testing::LogCapture::install_global();
     let memory = Memory::new(&DELAYING, LEASE);
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = HeadlessApp::builder()
         .module::<LongModule>()
         .provide(BoundConsumer::new(Silent {
@@ -928,7 +928,7 @@ async fn a_backend_answering_at_or_past_the_net_fails_the_boot_naming_it() {
 async fn a_receive_that_panics_is_retried_and_said_once() {
     let logs = nest_rs_testing::LogCapture::install_global();
     let memory = Memory::new(&DELAYING, LEASE);
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let consumer = Misbehaving::over(&memory);
     consumer
         .unwind_receive

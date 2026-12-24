@@ -1,17 +1,20 @@
 //! Covers `src/job_cipher.rs` — an encrypted job through an attempt: read with
 //! the key it names, refused anywhere but its place, handed back under a key this
-//! process does not hold, its checkpoint kept as its payload is.
+//! process does not hold, its checkpoint kept as its payload is — and what a
+//! method draining a queue declared `encrypted` is refused and says.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nest_rs_core::{Container, async_trait};
+use std::any::TypeId;
+
+use nest_rs_core::{Container, Secret, async_trait};
 use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 use nest_rs_queue::__private::{CHECKPOINT, PAYLOAD};
 use nest_rs_queue::{
     Checkpoint, CheckpointStore, ENCRYPTED_WIRE_FORMAT_VERSION, NEWER_RELEASE_PATIENCE,
-    NEWER_RELEASE_WAIT, QueueError, QueueName, TARGET, processor, queue,
+    NEWER_RELEASE_WAIT, QueueError, QueueName, TARGET, WIRE_FORMAT_VERSION, processor, queue,
 };
 use nest_rs_testing::LogCapture;
 use serde_json::{Value, json};
@@ -314,4 +317,131 @@ async fn a_checkpoint_that_does_not_decrypt_dead_letters_at_once() {
         assert!(!said.contains("marked"), "{said}");
     }
     assert!(RESUMED_AT.lock().expect("lock").is_empty(), "nothing ran");
+}
+
+#[queue(name = "payslips", job = TranscodeCommand, encrypted)]
+struct PayslipsQueue;
+
+#[queue(name = "statements", job = TranscodeCommand, encrypted)]
+struct StatementsQueue;
+
+struct PayrollProcessor;
+
+impl nest_rs_core::ProviderResidency for PayrollProcessor {
+    const SINGLETON: bool = true;
+}
+
+#[processor]
+impl PayrollProcessor {
+    #[process(queue = PayslipsQueue, retries = 1)]
+    async fn issue(&self, job: TranscodeCommand) -> anyhow::Result<()> {
+        EXPORTED.lock().expect("lock").push(job.file.clone());
+        anyhow::ensure!(job.file != "flaky", "the export stopped halfway");
+        Ok(())
+    }
+
+    /// Resumes from a cursor its provider asks to keep secret.
+    #[process(queue = StatementsQueue, retries = 1, transactional = false)]
+    async fn state(
+        &self,
+        _job: TranscodeCommand,
+        mut checkpoint: Checkpoint<Secret<String>>,
+    ) -> anyhow::Result<()> {
+        if let Some(cursor) = checkpoint.get() {
+            EXPORTED
+                .lock()
+                .expect("lock")
+                .push(cursor.expose_secret().clone());
+            return Ok(());
+        }
+        checkpoint.save(Secret::new("marked".to_owned())).await?;
+        anyhow::bail!("the statement stopped halfway")
+    }
+}
+
+fn payroll(ring: EncryptionConfig) -> Container {
+    Container::builder()
+        .provide(PayrollProcessor)
+        .provide(ring)
+        .provide(nest_rs_core::__private::reachable_providers([
+            TypeId::of::<PayrollProcessor>(),
+        ]))
+        .build()
+        .expect("the container builds")
+}
+
+#[test]
+fn every_method_draining_an_encrypted_queue_with_no_key_is_named_at_boot() {
+    for ring in [EncryptionConfig::default(), ring(None, &[1])] {
+        let refused = consume::discover(&payroll(ring), &crate::BARE)
+            .expect_err("no key to encrypt under")
+            .to_string();
+        for part in [
+            "`PayrollProcessor::issue` drains queue `payslips`, whose payloads are encrypted",
+            "`PayrollProcessor::state` drains queue `statements`, whose payloads are encrypted",
+            "NESTRS_ENCRYPTION__KEY",
+            "checkpoints",
+        ] {
+            assert!(refused.contains(part), "{part}: {refused}");
+        }
+    }
+    let logs = LogCapture::install();
+    consume::discover(&payroll(ring(Some(1), &[])), &FULL).expect("a key is held");
+    let mounted = logs.find(TARGET, "mounted");
+    assert_eq!(mounted.len(), 2);
+    for line in mounted {
+        assert_eq!(line.field("encrypted").as_deref(), Some("true"));
+    }
+}
+
+fn in_clear(file: &str) -> Value {
+    json!({
+        "v": WIRE_FORMAT_VERSION,
+        "id": JOB_ID,
+        "attempt": 1,
+        "payload": { "file": file },
+        "traceparent": TRACEPARENT,
+    })
+}
+
+#[tokio::test]
+async fn a_job_stored_in_clear_on_an_encrypted_queue_runs_and_says_so_once() {
+    let logs = LogCapture::install();
+    let issue = method("PayrollProcessor::issue");
+    let mut delivery = delivery("payslips", in_clear("flaky"));
+    for _ in 1..=2 {
+        consume::attempt(issue, &mut delivery, payroll(ring(Some(1), &[])), None).await;
+    }
+    assert_eq!(exported(), ["flaky"; 2], "it runs, and its retry does");
+    let said = logs.expect_one(TARGET, "job stored in clear on an encrypted queue");
+    assert_eq!(said.level, "warn");
+    assert_eq!(said.field("queue").as_deref(), Some("payslips"));
+    assert_eq!(said.field("job_id").as_deref(), Some(JOB_ID));
+}
+
+#[tokio::test]
+async fn a_secret_in_a_checkpoint_is_kept_whole_encrypted_and_refused_in_clear() {
+    let state = method("PayrollProcessor::state");
+    let encrypted = record(encrypted(1, "statements", JOB_ID, "", "a.csv"));
+    let store = Arc::new(MemoryStore::default());
+    let mut kept = delivery("statements", encrypted).with_checkpoint(store.clone());
+    for _ in 1..=2 {
+        consume::attempt(state, &mut kept, payroll(ring(Some(1), &[])), None).await;
+    }
+    let saved = store.0.lock().expect("lock").clone().expect("saved");
+    assert!(!saved.to_string().contains("marked"), "{saved}");
+    assert_eq!(exported(), ["marked"], "the retry reads what was saved");
+
+    let logs = LogCapture::install();
+    let store = Arc::new(MemoryStore::default());
+    let mut clear = delivery("statements", in_clear("a.csv")).with_checkpoint(store.clone());
+    let outcome = consume::attempt(state, &mut clear, payroll(ring(Some(1), &[])), None).await;
+    assert!(
+        matches!(outcome, AttemptOutcome::Retry { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(*store.0.lock().expect("lock"), None, "nothing is saved");
+    let failed = logs.expect_one(TARGET, "job failed; will retry within the budget");
+    let error = failed.field("error").unwrap_or_default();
+    assert!(error.contains("the value holds a `Secret`"), "{error}");
 }

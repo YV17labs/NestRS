@@ -41,7 +41,9 @@
 //!    round trips well inside that net, so an outage reaches the caller as your
 //!    failure, with its cause. A call that panics is dropped the same way, as
 //!    [`QueueError::Panicked`], its panic filed once by the port.
-//!    Bind it as the port's [`Jobs`], built over it with [`Jobs::new`], through
+//!    Bind it as the port's [`Jobs`], built with [`Jobs::new`] over it and the
+//!    deployment's keys ([`Encrypter::of`](nest_rs_encryption::Encrypter::of), its
+//!    module queueing `EncryptionConfig`), through
 //!    `ContainerBuilder::provide_declared_factory_after`, carrying
 //!    [`BACKEND_REMEDY`]: **two backends imported is a boot error naming both**.
 //! 3. **Run jobs**: implement [`JobConsumer`] — hand over leased

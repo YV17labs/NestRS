@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use nest_rs_core::__private::{Pending, TenantId, install_pending};
 use nest_rs_core::{AmbientValue, Continuation, Correlation, TraceParent, TraceState};
+use nest_rs_encryption::Encrypter;
 use serde_json::{Map, Value, json};
 
 use crate::baggage::{Baggage, BaggageRefusal};
 use crate::job_cipher::{self, JobCipher};
 use crate::push_options::check_unique_key;
-use crate::{JobError, JobId};
+use crate::{JobError, JobId, QueueError, QueueName};
 
 /// Wire-format version a job whose payload is in clear is sealed with. Bumping
 /// it makes a worker of the previous release refuse the new envelope — failing
@@ -164,6 +165,19 @@ impl Envelope {
     /// The envelope as the JSON a backend stores, by value.
     pub fn into_json(self) -> Value {
         self.json
+    }
+
+    /// The envelope of a job `queue` stores encrypted: its payload under
+    /// `encrypter`'s key, every other key as it was.
+    pub(crate) fn encrypted(
+        mut self,
+        queue: &QueueName,
+        encrypter: &Encrypter,
+    ) -> Result<Self, QueueError> {
+        let cipher = JobCipher::new(encrypter.clone(), queue, &self.id, tenant_id(&self.json));
+        self.json[PAYLOAD] = cipher.encrypt(job_cipher::PAYLOAD, &self.json[PAYLOAD])?;
+        self.json[VERSION] = json!(ENCRYPTED_WIRE_FORMAT_VERSION);
+        Ok(self)
     }
 
     /// The envelope as the text an outbox keeps until its unit commits.

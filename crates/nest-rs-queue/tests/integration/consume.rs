@@ -2220,7 +2220,10 @@ async fn relay(stored: serde_json::Value) -> (AttemptOutcome, Vec<serde_json::Va
     let producer = crate::memory::Memory::new(&crate::memory::PLAIN, Duration::from_secs(30));
     let container = Container::builder()
         .provide(RelayProcessor {
-            jobs: nest_rs_queue::Jobs::new(std::sync::Arc::new(producer.clone())),
+            jobs: nest_rs_queue::Jobs::new(
+                std::sync::Arc::new(producer.clone()),
+                Default::default(),
+            ),
         })
         .build()
         .expect("the container builds");

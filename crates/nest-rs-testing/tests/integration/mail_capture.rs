@@ -84,7 +84,7 @@ impl JobProducer for Filing {
 }
 
 fn filing() -> Jobs {
-    Jobs::new(Arc::new(Filing))
+    Jobs::new(Arc::new(Filing), Default::default())
 }
 
 /// The data driver of an app whose pushes its units keep.

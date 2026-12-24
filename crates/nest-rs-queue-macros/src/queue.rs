@@ -1,20 +1,21 @@
-//! `#[queue(name = "…", job = Payload)]` — the attribute that gives a unit
-//! struct a queue's compile-time identity: its wire name and its payload type.
+//! `#[queue(name = "…", job = Payload, encrypted)]` — the attribute that gives a
+//! unit struct a queue's compile-time identity: its wire name, its payload type
+//! and whether what it stores is encrypted.
 //! Emits absolute `::nest_rs_queue::*` paths so the macros crate never depends
 //! on its surface crate.
 
 use nest_rs_codegen::__private::{
-    invalid_queue_name, is_valid_queue_name, item_shape, missing_argument, takes_value,
+    invalid_queue_name, is_valid_queue_name, item_shape, missing_argument, site, takes_value,
 };
 use nest_rs_codegen::Grammar;
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Item, LitStr, Type, parse_macro_input};
+use syn::{Item, LitStr, Token, Type, parse_macro_input};
 
 /// Every key `#[queue]` takes, in the order its unknown-key refusal lists them.
-const QUEUE: Grammar = Grammar::new("queue", &["name", "job"]);
+const QUEUE: Grammar = Grammar::new("queue", &["name", "job", "encrypted"]);
 
 pub(crate) fn queue(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as QueueArgs);
@@ -50,13 +51,18 @@ pub(crate) fn queue(args: TokenStream, input: TokenStream) -> TokenStream {
     }
 
     let ident = &item.ident;
-    let QueueArgs { name, job } = args;
+    let QueueArgs {
+        name,
+        job,
+        encrypted,
+    } = args;
 
     quote! {
         #item
 
         impl ::nest_rs_queue::Queue for #ident {
             const NAME: &'static str = #name;
+            const ENCRYPTED: bool = #encrypted;
             type Job = #job;
         }
 
@@ -67,6 +73,10 @@ pub(crate) fn queue(args: TokenStream, input: TokenStream) -> TokenStream {
                 &self,
             ) -> ::std::result::Result<::nest_rs_queue::QueueName, ::nest_rs_queue::QueueError> {
                 ::nest_rs_queue::QueueName::new(<Self as ::nest_rs_queue::Queue>::NAME)
+            }
+
+            fn encrypted(&self) -> bool {
+                <Self as ::nest_rs_queue::Queue>::ENCRYPTED
             }
         }
     }
@@ -86,12 +96,14 @@ fn not_a_unit_struct(shape: &str) -> String {
 struct QueueArgs {
     name: LitStr,
     job: Type,
+    encrypted: bool,
 }
 
 impl Parse for QueueArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut name: Option<LitStr> = None;
         let mut job: Option<Type> = None;
+        let mut encrypted = false;
 
         QUEUE.parse(input, |arg| {
             if arg.key() == "job" {
@@ -105,6 +117,19 @@ impl Parse for QueueArgs {
                         ),
                     )
                 })?);
+            } else if arg.key() == "encrypted" {
+                let rest = arg.input();
+                if rest.peek(Token![=]) || rest.peek(syn::token::Paren) {
+                    return Err(syn::Error::new(
+                        arg.ident().span(),
+                        format!(
+                            "{} takes no value — it is a flag, and what it declares is its \
+                             presence: every payload of the queue is encrypted before it is stored",
+                            site("queue", Some("encrypted")),
+                        ),
+                    ));
+                }
+                encrypted = true;
             } else {
                 let literal = arg.str_lit("emails")?;
                 // The rule `QueueName` states, refused at the literal.
@@ -135,6 +160,10 @@ impl Parse for QueueArgs {
             )
         })?;
 
-        Ok(Self { name, job })
+        Ok(Self {
+            name,
+            job,
+            encrypted,
+        })
     }
 }

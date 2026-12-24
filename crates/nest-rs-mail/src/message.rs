@@ -339,6 +339,10 @@ impl<I: Instance> Destination for NamedMailQueue<I> {
     fn queue_name(&self) -> Result<QueueName, QueueError> {
         QueueName::new(queue_of::<I>())
     }
+
+    fn encrypted(&self) -> bool {
+        false
+    }
 }
 
 /// The name of the queue `I`'s mailer drains.

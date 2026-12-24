@@ -1339,6 +1339,34 @@ async fn keys_of(queue: &str) -> Vec<String> {
     keys
 }
 
+/// Everything the queue named `queue` holds, each key as its type is read.
+async fn held_by(queue: &str) -> String {
+    let conn = &mut connect().await;
+    let mut held = String::new();
+    for key in keys_of(queue).await {
+        let kind: String = redis::cmd("TYPE")
+            .arg(&key)
+            .query_async(conn)
+            .await
+            .expect("TYPE");
+        let mut read = match kind.as_str() {
+            "stream" => redis::cmd("XRANGE"),
+            "hash" => redis::cmd("HGETALL"),
+            "zset" => redis::cmd("ZRANGE"),
+            other => panic!("`{key}` is a {other}"),
+        };
+        read.arg(&key);
+        match kind.as_str() {
+            "stream" => read.arg("-").arg("+"),
+            "zset" => read.arg(0).arg(-1),
+            _ => &mut read,
+        };
+        let value: redis::Value = read.query_async(conn).await.expect("read");
+        held.push_str(&format!("{key}: {value:?}\n"));
+    }
+    held
+}
+
 /// Remove every key of the queue named `queue` — what a test that files jobs
 /// no worker drains leaves behind.
 async fn forget(queue: &str) {
@@ -1471,6 +1499,10 @@ impl Destination for Named {
 
     fn queue_name(&self) -> Result<QueueName, QueueError> {
         QueueName::new(self.0.clone())
+    }
+
+    fn encrypted(&self) -> bool {
+        false
     }
 }
 

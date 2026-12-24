@@ -149,15 +149,22 @@ impl MailAttachment {
     pub(crate) fn check(&self) -> Result<(), MailError> {
         const PART: &str = "attachment";
         refuse_control(PART, &self.name)?;
-        if !(1..=NAME_MAX).contains(&self.name.len()) || self.name.contains(['/', '\\']) {
+        if self.name.len() > NAME_MAX
+            || self.name.contains(['/', '\\'])
+            || matches!(self.name.trim(), "" | "." | "..")
+        {
             return Err(MailError::invalid(
                 PART,
-                "is not named by 1 to 255 bytes without a `/` or a `\\`",
+                "is not named as a file is: 1 to 255 bytes without a `/` or a `\\`, and neither \
+                 blank, `.` nor `..`",
             ));
         }
-        // They show `gpj.exe` as `exe.jpg` (UAX #9, 2.1 to 2.5), and some readers decode a
-        // file's name, though none should (RFC 2047, 5).
-        let turns = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        // Unicode's `Bidi_Control`: they show `gpj.exe` as `exe.jpg` (UAX #9, 2). And some
+        // readers decode a file's name, though none should (RFC 2047, 5).
+        let turns = |c| {
+            matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        };
         if self.name.contains(turns) || looks_encoded(&self.name) {
             return Err(MailError::invalid(
                 PART,
@@ -176,7 +183,12 @@ impl MailAttachment {
         // 5.1 and 5.2.1).
         let composite = kind.starts_with("multipart/") || kind.starts_with("message/");
         let writable = kind.len() <= WORD_MAX && kind.is_ascii() && !kind.contains('*');
-        if composite || !writable || ContentType::parse(&kind).is_err() {
+        // Some readers save the file under it, and nothing checked it.
+        let renames = kind.split(';').skip(1).any(|parameter| {
+            let name = parameter.split('=').next().unwrap_or_default();
+            matches!(name.trim(), "name" | "filename")
+        });
+        if composite || renames || !writable || ContentType::parse(&kind).is_err() {
             return Err(MailError::invalid(
                 PART,
                 "has no type a file is: write one as `application/pdf`",
@@ -327,8 +339,8 @@ mod tests {
 
     #[test]
     fn what_no_file_is_named_or_typed_is_refused_without_being_quoted() {
-        const NAME: &str =
-            "the mail's attachment is not named by 1 to 255 bytes without a `/` or a `\\`";
+        const NAME: &str = "the mail's attachment is not named as a file is: 1 to 255 bytes \
+                            without a `/` or a `\\`, and neither blank, `.` nor `..`";
         const TYPE: &str =
             "the mail's attachment has no type a file is: write one as `application/pdf`";
         const CONTROL: &str = "the mail's attachment holds a control character";
@@ -338,12 +350,18 @@ mod tests {
         for (name, said) in [
             ("", NAME),
             (long.as_str(), NAME),
+            (" \u{a0}", NAME),
+            (".", NAME),
+            ("..", NAME),
             ("../marked.pdf", NAME),
             ("C:\\marked.pdf", NAME),
             ("marked.pdf\r\nBcc: eve@evil.test", CONTROL),
             ("marked\0.pdf", CONTROL),
             ("marked\u{202e}fdp.exe", SHOWN),
             ("marked\u{2067}fdp.exe", SHOWN),
+            ("\u{200f}gpj\u{200f}.marked", SHOWN),
+            ("marked\u{200e}.exe", SHOWN),
+            ("marked\u{61c}.exe", SHOWN),
             ("=?utf-8?q?marked=2Eexe?=", SHOWN),
         ] {
             let refused = MailAttachment::new(name, "").check().expect_err(name);
@@ -361,6 +379,12 @@ mod tests {
             "text/plain; name=\"\u{e9}marked\"",
             "multipart/mixed; boundary=marked",
             "Message/RFC822",
+            "application/pdf; name=\"=?utf-8?q?marked=E2=80=AE.exe?=\"",
+            "application/pdf; charset=utf-8; NAME=marked.exe",
+            "application/pdf; name =marked.exe",
+            "application/pdf;name*=utf-8''marked.exe",
+            "application/pdf; name*0=marked; name*1=.exe",
+            "application/pdf; filename=marked.exe",
         ] {
             let file = MailAttachment::new("a.pdf", "").with_content_type(kind);
             let refused = file.check().expect_err(kind);
@@ -370,6 +394,10 @@ mod tests {
         MailAttachment::new("a".repeat(255), "")
             .check()
             .expect("as long as a file system takes");
+        MailAttachment::new(".env", "")
+            .with_content_type("text/plain; charset=utf-8; filenames=2")
+            .check()
+            .expect("neither a folder nor a second name");
     }
 
     #[test]

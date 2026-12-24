@@ -275,7 +275,10 @@ mod standalone {
             ..crate::through(proxy.url())
         })
         .await;
-        let producer = Jobs::new(Arc::new(RedisQueueProducer::new(conn.clone())));
+        let producer = Jobs::new(
+            Arc::new(RedisQueueProducer::new(conn.clone())),
+            Default::default(),
+        );
 
         proxy.go_dark();
         // The first command to fail is where the client starts reopening the

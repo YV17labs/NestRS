@@ -15,7 +15,7 @@
 //! | `…:delayed` | hash | job → its record, while it waits to be due | a delayed filing | it is due |
 //! | `…:unique` | hash | unique key → the job holding it | its push | the job ends |
 //! | `…:claims` | hash | job → the unique key it holds | its push | the job ends |
-//! | `…:deferred` | hash | job → when a newer release's job was first handed back unread | that hand-back | a delivery that reads it |
+//! | `…:deferred` | hash | job → when it was first handed back unread, by a consumer that cannot read it | that hand-back | a delivery that reads it |
 //! | `…:checkpoints` | hash | job → its saved progress | a save | the job ends |
 //! | `…:throttle` | string | the starts counted in the current window | the window's first start | the window ends |
 //! | `…:dead` | stream | one entry per dead letter: `job`, `record`, `reason`, and `unique` when it held a key | the job dead-letters | 7 days or 10,000 entries |
@@ -47,7 +47,7 @@ const UNIQUE: &str = "nestrs:queue:{}:unique";
 /// The unique key each job holds.
 const CLAIMS: &str = "nestrs:queue:{}:claims";
 
-/// When a job a newer release sealed was first handed back unread.
+/// When a job was first handed back unread, by a consumer that cannot read it.
 const DEFERRED: &str = "nestrs:queue:{}:deferred";
 
 /// The progress each job saved.

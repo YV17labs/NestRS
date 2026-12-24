@@ -245,6 +245,13 @@ pub mod mail {
     pub use nest_rs_mail::*;
 }
 
+/// Encryption of what an app stores, under keys that rotate, and keyed hashes to look a value up.
+#[cfg(feature = "encryption")]
+pub mod encryption {
+    #[doc(no_inline)]
+    pub use nest_rs_encryption::*;
+}
+
 // What codegen appends after an expansion reaching a feature an attribute
 // pulls in (`#[authorize]`, `#[crud]`): one chain per expansion, each link
 // adding its feature when this build lacks it, the last saying one sentence

@@ -11,6 +11,7 @@ use nest_rs_core::{
     TransportContribution, WiringContribution, instance, module,
 };
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey, EncryptionModule};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule};
 use nest_rs_health::{HealthConfig, HealthModule};
 use nest_rs_http::{
@@ -237,6 +238,13 @@ fn pinned_mail() -> MailConfig {
     }
 }
 
+fn pinned_encryption() -> EncryptionConfig {
+    EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    }
+}
+
 imported_twice!(
     http,
     seeds = unseeded,
@@ -326,6 +334,13 @@ imported_twice!(
     seeds = |app| app.provide(Instanced::<Cache, MailConfig>::from(pinned_mail())),
     bare = [MailModule<Cache>],
     pinned = [MailModule::for_root((Cache, pinned_mail()))],
+);
+
+imported_twice!(
+    encryption,
+    seeds = |app| app.provide(pinned_encryption()),
+    bare = [EncryptionModule],
+    pinned = [EncryptionModule::for_root(pinned_encryption())],
 );
 
 imported_twice!(

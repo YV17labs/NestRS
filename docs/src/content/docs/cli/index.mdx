@@ -99,6 +99,8 @@ empty because nextest refuses the `binary(e2e)` filter of `nestrs run test` on a
 workspace with no such binary. `clippy.toml` makes `nestrs run lint` name raw SQL
 (`Expr::cust`) where it is written ([Writing raw SQL in a filter](/seaorm/#writing-raw-sql-in-a-filter)),
 and `crates/migrations` holds an empty one, so a migration writes raw DDL.
+`.env.development` and `.env.test` name `compose.yml`'s services and each hold
+[an encryption key](/encryption/#making-a-key) drawn for this project.
 
 ### Adding an app to the workspace
 

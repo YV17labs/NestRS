@@ -9,7 +9,7 @@ use tokio::task::JoinSet;
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
 use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
-use crate::{WELCOME, delivered, method};
+use crate::{WELCOME, delivered, method, ring};
 
 fn mail() -> MailMessage {
     WELCOME.to("ada@home.test").expect("a mail")
@@ -34,6 +34,7 @@ async fn reached(peer: &SmtpPeer, verb: &str, expected: usize) {
 /// An app sending at once and draining the mail queue, under `config`.
 async fn draining(config: MailConfig) -> (HeadlessApp, Arc<Mailer>) {
     let app = HeadlessApp::builder()
+        .provide(ring())
         .provide(config)
         .module::<MailQueueModule>()
         .build_headless()

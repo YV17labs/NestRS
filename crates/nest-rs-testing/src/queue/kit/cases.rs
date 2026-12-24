@@ -12,10 +12,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use nest_rs_core::{
     Correlation, Transport, async_trait, current_trace_id, operation_log, with_request_scope,
 };
-use nest_rs_queue::__private::producer_of;
+use nest_rs_queue::__private::{envelope_of, producer_of};
 use nest_rs_queue::{
-    Capability, Destination, Envelope, JobProducer, Jobs, PushOptions, PushReceipt, Queue,
-    QueueBackend, QueueConfig, QueueError, QueueName, QueueWorker, TARGET, unit,
+    Capability, Destination, ENCRYPTED_WIRE_FORMAT_VERSION, Envelope, JobProducer, Jobs,
+    PushOptions, PushReceipt, Queue, QueueBackend, QueueConfig, QueueError, QueueName, QueueWorker,
+    TARGET, UNREAD_PATIENCE, unit,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -24,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use super::command::{
     Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand,
     NamesakeQueue, OnceQueue, OtherNamesakeQueue, RenewalQueue, ResendQueue, RetryQueue,
-    StallQueue, TakenQueue, TraceQueue,
+    StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::module::CaseModule;
 use super::probe::{self, Attempt};
@@ -362,6 +363,55 @@ pub async fn a_delayed_push_runs_once_its_delay_has_passed<B: KitBackend>(
     kit.end().await;
 }
 
+/// A job no worker of the case can read — pushed in 2023, encrypted with a key
+/// none holds — is handed back unread for a day from its first hand-back, then
+/// dead-lettered once, on a backend declaring delayed delivery. On any other the
+/// day counts from the push, so its first delivery dead-letters it.
+pub async fn a_job_left_unread_is_given_a_day_from_its_first_hand_back<B: KitBackend>(
+    backend: B,
+    logs: LogCapture,
+) {
+    let kit = Kit::begin(backend, logs, UnreadQueue, KitLease::Lasting).await;
+    let queue = queue_name::<UnreadQueue>();
+    let said = |message: &str| kit.logs.find(TARGET, message).len();
+    let handed_back =
+        || said("job encrypted with a key this process does not hold handed back unread");
+    let dead_lettered =
+        || said("job dead-lettered: it is encrypted with a key none of its consumers held in time");
+    let pushing = kit.producer().await;
+    producer_of(&pushing.jobs)
+        .enqueue(&queue, vec![unreadable()], &PushOptions::default())
+        .await
+        .expect("the record is filed");
+    // Half a day passes after each hand-back, so the third delivery meets a day.
+    for met in 1..=3 {
+        let worker = kit.worker(WINDOW).await;
+        kit.until(|| handed_back() + dead_lettered() >= met).await;
+        // Stopped first, so the hand-back is written before time passes.
+        worker.stop().await;
+        if dead_lettered() > 0 {
+            break;
+        }
+        kit.backend
+            .age(&queue, UNREAD_PATIENCE / 2)
+            .await
+            .expect("the backend ages what it holds back");
+    }
+    let delays = pushing
+        .jobs
+        .backend()
+        .capabilities()
+        .contains(Capability::DelayedPush);
+    assert_eq!(
+        (handed_back(), dead_lettered()),
+        (if delays { 2 } else { 0 }, 1),
+        "the times it was handed back and dead-lettered: a backend declaring delayed delivery \
+         says of each delivery how long ago it first filed the job back unread, `None` for a job \
+         it never did (`Delivery::with_deferred_for`)"
+    );
+    kit.end().await;
+}
+
 /// A job runs in the trace its push was made in.
 pub async fn a_job_runs_in_the_trace_that_pushed_it<B: KitBackend>(backend: B, logs: LogCapture) {
     let kit = Kit::begin(backend, logs, TraceQueue, KitLease::Lasting).await;
@@ -391,7 +441,10 @@ pub async fn an_envelope_enqueued_again_while_its_job_is_held_is_filed_once<B: K
     let queue = queue_name::<ResendQueue>();
     let pushing = kit.producer().await;
     let recording = Arc::new(Recording::new(Arc::clone(producer_of(&pushing.jobs))));
-    let recorded = Jobs::new(Arc::clone(&recording) as Arc<dyn JobProducer>);
+    let recorded = Jobs::new(
+        Arc::clone(&recording) as Arc<dyn JobProducer>,
+        Default::default(),
+    );
     let capabilities = recorded.backend().capabilities();
     kit.push_on(&recorded, ResendQueue, 0, Act::Hold { ms: 300 }, None)
         .await;
@@ -659,6 +712,18 @@ async fn enqueue_again(
         )
         .await
         .unwrap_or_else(|error| panic!("an envelope whose job is {state} is answered Ok: {error}"));
+}
+
+/// A job pushed in 2023, encrypted with a key no worker of the kit holds: an
+/// envelope no push of a case makes.
+fn unreadable() -> Envelope {
+    envelope_of(serde_json::json!({
+        "v": ENCRYPTED_WIRE_FORMAT_VERSION,
+        "id": "01890a5d-ac96-774b-bcce-b302099a8057",
+        "attempt": 1,
+        "payload": "v1.0123456789abcdef.AAAA",
+    }))
+    .expect("an envelope naming its job")
 }
 
 impl<B: KitBackend, C: Queue + CaseModule> Kit<B, C> {

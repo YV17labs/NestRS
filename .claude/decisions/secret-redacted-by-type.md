@@ -125,3 +125,14 @@ wraps it in, where the attribute already works on any shape.
 A password whose `/` is not percent-encoded ends the authority early, and
 `endpoint_shown` printed its rest as a path; what a setting may hand on is
 `handed-url-carries-no-credential.md`.
+
+## 2026-12-24 — an encrypted value stores what a secret holds
+
+`Encrypter::encrypt` and an encrypted queue serialize a `Secret` as what it holds, and it comes
+back a `Secret` (`one-ring-encrypts-what-is-stored.md`). Everywhere else it still writes the
+placeholder, after a write that panicked included. So `Secret<T>` serializes only where `T` does.
+
+**A payload or a checkpoint holding one is refused on a queue stored in clear**
+(`QueueError::ClearSecret`). It was stored as `<redacted>`, and its handler took that word for the
+secret: a swallowed error, on the hard "no". The published 7.x keeps it, documented there: the
+refusal is a new error variant, which no patch takes.

@@ -46,7 +46,7 @@ impl Module for ElsewhereQueueModule {
 
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         builder.provide_declared_factory::<Jobs, _, _>(nest_rs_queue::BACKEND_REMEDY, |_| async {
-            Ok(Jobs::new(Arc::new(ElsewhereProducer)))
+            Ok(Jobs::new(Arc::new(ElsewhereProducer), Default::default()))
         })
     }
 }

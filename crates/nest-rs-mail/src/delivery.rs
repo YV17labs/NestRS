@@ -2,18 +2,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::signer::MailSigner;
-use crate::{MailMessage, MailSecretMessage, Mailbox, MessageId};
+use crate::{MailMessage, Mailbox, MessageId};
 
 /// One attempt at a mail, as [`Mailer`](crate::Mailer) hands it to the
 /// transport: the mail, who sends it and the Message-ID it goes under.
 ///
-/// `Debug` prints the Message-ID alone.
+/// `Debug` prints the Message-ID and the mail's type alone.
 pub struct MailDelivery {
     pub(crate) message_id: MessageId,
     pub(crate) from: Mailbox,
-    pub(crate) message: MailSecretMessage,
+    pub(crate) message: MailMessage,
     /// The mail in the place of `message`, where every mail goes to one address.
-    pub(crate) redirected: Option<MailSecretMessage>,
+    pub(crate) redirected: Option<MailMessage>,
     pub(crate) return_path: Option<Mailbox>,
     pub(crate) signer: Option<Arc<MailSigner>>,
     pub(crate) queued: bool,
@@ -41,15 +41,12 @@ impl MailDelivery {
     /// mails, that one address. What it holds may be a secret: nothing of it is
     /// logged.
     pub fn message(&self) -> &MailMessage {
-        self.redirected
-            .as_ref()
-            .unwrap_or(&self.message)
-            .expose_secret()
+        self.redirected.as_ref().unwrap_or(&self.message)
     }
 
     /// The mail as the app wrote it, whoever it goes to.
     pub(crate) const fn as_written(&self) -> &MailMessage {
-        self.message.expose_secret()
+        &self.message
     }
 
     /// What signs it where it leaves by SMTP: the mailer's own keys, whichever server
@@ -74,7 +71,7 @@ mod tests {
     use crate::message::addressed;
 
     #[test]
-    fn debug_prints_the_message_id_alone() {
+    fn debug_prints_the_message_id_and_the_mails_type_alone() {
         let from: Mailbox = "Acme <no-reply@acme.test>".parse().expect("an address");
         let message = addressed(
             "WelcomeMail",
@@ -86,7 +83,7 @@ mod tests {
         let delivery = MailDelivery {
             message_id: MessageId::of("0190", &from),
             from,
-            message: message.into(),
+            message,
             redirected: None,
             return_path: None,
             signer: None,
@@ -94,6 +91,7 @@ mod tests {
         };
         let printed = format!("{delivery:?}");
         assert!(printed.contains("<0190@acme.test>"), "{printed}");
+        assert!(printed.contains("WelcomeMail"), "{printed}");
         for marked in ["marked", "ada", "no-reply", "home"] {
             assert!(!printed.contains(marked), "{printed}");
         }

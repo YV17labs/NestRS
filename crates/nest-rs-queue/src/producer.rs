@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use nest_rs_database::{Holds, OutboxKept, OutboxRecord};
+use nest_rs_encryption::Encrypter;
 use serde_json::Value;
 
 use crate::backend::bounded;
@@ -172,9 +173,11 @@ pub(crate) async fn push_values(
     queue: &QueueName,
     payloads: Vec<Value>,
     options: &PushOptions,
+    encrypter: Option<&Encrypter>,
     recorder: Option<&PushRecorder>,
 ) -> Result<Vec<PushReceipt>, QueueError> {
     refuse_what_no_push_may_carry(producer.backend(), options)?;
+    require_key(queue, encrypter)?;
 
     // Refused above, never short-circuited before: an empty batch owes the same
     // refusals as a full one.
@@ -185,8 +188,8 @@ pub(crate) async fn push_values(
     let recording = Recording::of(recorder, &payloads);
     let envelopes: Vec<Envelope> = payloads
         .into_iter()
-        .map(|payload| envelope::seal(payload, JobId::mint(), options.unique_key()))
-        .collect();
+        .map(|payload| sealed(queue, payload, options, encrypter))
+        .collect::<Result<_, _>>()?;
     let mut receipts: Vec<PushReceipt> = envelopes
         .iter()
         .map(|envelope| PushReceipt::new(queue.clone(), envelope.id().clone()))
@@ -229,11 +232,13 @@ pub(crate) async fn push_value(
     queue: &QueueName,
     payload: Value,
     options: &PushOptions,
+    encrypter: Option<&Encrypter>,
     recorder: Option<&PushRecorder>,
 ) -> Result<PushReceipt, QueueError> {
     refuse_what_no_push_may_carry(producer.backend(), options)?;
+    require_key(queue, encrypter)?;
     let recording = Recording::of(recorder, std::slice::from_ref(&payload));
-    let envelope = envelope::seal(payload, JobId::mint(), options.unique_key());
+    let envelope = sealed(queue, payload, options, encrypter)?;
     let receipt = PushReceipt::new(queue.clone(), envelope.id().clone());
     let envelopes = vec![envelope];
     match keep(queue, &envelopes, options).await {
@@ -251,6 +256,21 @@ pub(crate) async fn push_value(
         }
     }
     Ok(receipt)
+}
+
+/// `payload` sealed as a job of its own, encrypted by `encrypter` where the queue
+/// is declared so.
+fn sealed(
+    queue: &QueueName,
+    payload: Value,
+    options: &PushOptions,
+    encrypter: Option<&Encrypter>,
+) -> Result<Envelope, QueueError> {
+    let envelope = envelope::seal(payload, JobId::mint(), options.unique_key());
+    match encrypter {
+        Some(encrypter) => envelope.encrypted(queue, encrypter),
+        None => Ok(envelope),
+    }
 }
 
 /// Write `envelopes` into the outbox of the transaction the push runs in, so
@@ -336,6 +356,16 @@ pub(crate) fn refuse_what_no_push_may_carry(
 ) -> Result<(), QueueError> {
     options.check()?;
     backend.check(options.required_capabilities())
+}
+
+/// Refuse a push on a queue declared `encrypted` that no key would encrypt.
+fn require_key(queue: &QueueName, encrypter: Option<&Encrypter>) -> Result<(), QueueError> {
+    encrypter
+        .map_or(Ok(()), Encrypter::require_key)
+        .map_err(|source| QueueError::Encryption {
+            queue: queue.clone(),
+            source,
+        })
 }
 
 /// What a backend's default removal body answers: `Unsupported` without

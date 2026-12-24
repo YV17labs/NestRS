@@ -1,0 +1,396 @@
+---
+title: Encryption
+description: "What an app stores, encrypted under a key it holds: a queue's jobs with one word, a value of your own with one call, and a key that rotates."
+sidebar:
+  order: 1
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+A job rests in clear in the database it was pushed from and on the server it waits
+on, for whoever reads either. One word on the queue has it stored encrypted, under a
+key only your app holds:
+
+```rust title="crates/features/src/users/commands/export.rs"
+use nest_rs::queue::queue;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExportCommand {
+    pub user_id: Uuid,
+    pub email: String,
+}
+
+#[queue(name = "exports", job = ExportCommand, encrypted)]
+pub struct ExportsQueue;
+```
+
+The push encrypts the payload before anything stores it, so neither the outbox, the
+queue, a delayed job, a [checkpoint](/queue/#resuming-from-a-checkpoint) nor a dead
+letter holds it in clear. The handler takes an `ExportCommand` as before, and
+[every mail waiting to be sent](/mail/#mailing-a-secret) is stored this way with
+nothing to write.
+
+## Install
+
+```bash
+cargo add nest-rs --features encryption
+```
+
+The `queue` feature implies it, so an app declaring its queues `encrypted` adds
+nothing.
+
+## Wire it in
+
+### Making a key
+
+A key is 32 random bytes in base64:
+
+```bash
+openssl rand -base64 32 > encryption.key
+```
+
+Make one per environment and hand it to every process that writes or reads what it
+encrypts, as `<PREFIX>_ENCRYPTION__KEY` or as a file named by
+`<PREFIX>_ENCRYPTION__KEY_FILE` ([giving a value as a file](/configuration/#giving-a-value-as-a-file)).
+`nestrs new` wrote one for development and one for tests, in `.env.development` and
+`.env.test`.
+
+<Aside type="caution">
+Losing the key loses what it protects: no job, mail or value encrypted under it is
+read again, and nothing recovers it. Keep a copy, apart from the data's backups.
+</Aside>
+
+### Importing the module
+
+An encrypted queue and a mail import nothing. An app encrypting values of its own
+imports the module that provides the
+[`Encrypter`](https://docs.rs/nest-rs-encryption/latest/nest_rs_encryption/struct.Encrypter.html):
+
+```rust title="crates/features/src/users/module.rs"
+use nest_rs::core::module;
+use nest_rs::encryption::EncryptionModule;
+
+use super::UsersService;
+
+#[module(imports = [EncryptionModule], providers = [UsersService])]
+pub struct UsersModule;
+```
+
+## Run it
+
+```bash
+nestrs run dev worker
+```
+
+```text frame="terminal"
+ INFO nest_rs::queue: mounted host="UsersProcessor" method="export" queue="exports" retries=0 concurrency=1 encrypted=true
+```
+
+A job pushed on that queue is stored as text no reader of the server opens:
+
+```console
+$ valkey-cli --raw XRANGE 'nestrs:queue:{exports}:jobs' - + | grep payload
+{"attempt":1,"id":"01a2a86d-846e-72bb-944a-c4b6a45eda94","payload":"v1.4487526ebbf4576f.Xzg13ckg…","traceparent":"00-01a2a86d846e782a9fabb53c2e3ea88c-9e0900ff7f4fda15-03","v":2}
+```
+
+`4487526ebbf4576f` names the key it was encrypted under, and the rest of the record
+[stays readable](/queue/#encrypting-a-queue).
+
+## Encrypting your own values
+
+### Storing a value you read back
+
+Name what the value is with
+[`purpose!`](https://docs.rs/nest-rs-encryption/latest/nest_rs_encryption/macro.purpose.html),
+and pass what it belongs to at each call:
+
+```rust title="crates/features/src/users/service.rs"
+use std::sync::Arc;
+
+use nest_rs::core::{Secret, injectable};
+use nest_rs::encryption::{Encrypter, EncryptionError, Purpose, purpose};
+use uuid::Uuid;
+
+const PHONE: Purpose = purpose!("users:phone");
+
+#[injectable]
+pub struct UsersService {
+    #[inject]
+    encrypter: Arc<Encrypter>,
+}
+
+impl UsersService {
+    fn encrypt_phone(&self, user: Uuid, phone: &Secret<String>) -> Result<String, EncryptionError> {
+        self.encrypter.encrypt(PHONE, &[&user], phone)
+    }
+
+    fn decrypt_phone(&self, user: Uuid, stored: &str) -> Result<Secret<String>, EncryptionError> {
+        self.encrypter.decrypt(PHONE, &[&user], stored)
+    }
+}
+```
+
+`encrypt` answers a text for a `text` column, and takes any value `serde` writes, a
+[`Secret`](/configuration/#holding-a-credential) as what it holds. Copied onto another
+user's row, or read for another purpose, that text does not decrypt. An
+`EncryptionError` reaching an edge answers an opaque `500` and quotes no value.
+
+### Looking a value up
+
+Two calls on one phone number answer two texts, so a query cannot compare them. Store
+a keyed hash beside the text, and compare with one hash per key you hold:
+
+```rust title="crates/features/src/users/service.rs"
+fn hash_phone(&self, phone: &Secret<String>) -> Result<String, EncryptionError> {
+    self.encrypter.keyed_hash(PHONE, &[], phone.expose_secret())
+}
+
+pub async fn find_by_phone(&self, phone: &Secret<String>) -> anyhow::Result<Option<Model>> {
+    let hashes = self.encrypter.keyed_hashes(PHONE, &[], phone.expose_secret())?;
+    Ok(Repo::<Entity>::scoped(Action::Read)
+        .filter(Column::PhoneHash.is_in(hashes))
+        .one()
+        .await?)
+}
+```
+
+The context is empty here, since the row is what the lookup is after. Both calls need
+the current key and fail without it, so a lookup never answers "no such user" for a
+key that is missing.
+
+### Naming a purpose
+
+A purpose is `<owner>:<what>`, its owner the feature storing the value, and it is
+declared once, as a `const` every use names:
+
+```rust title="crates/features/src/users/constants.rs"
+pub const RECOVERY_CODE: Purpose = purpose!("users:recovery_code");
+```
+
+A purpose is permanent: rename one, and nothing stored under it is read again. The
+context is as lasting, bound by what each part's `Display` writes, so pass an id and
+never a name somebody edits.
+
+### Encrypting from a package
+
+A module of a [package](/extending/#shipping-a-module) reads the app's keys without
+importing `EncryptionModule`, and asks for one where it cannot run without:
+
+```rust title="crates/bucket/src/module.rs"
+impl Module for BucketModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        ConfigModule::provide_feature::<Unnamed, EncryptionConfig>(builder)
+            .provide_factory_after::<Bucket, (EncryptionConfig,), _, _>(|container| async move {
+                let encrypter = Encrypter::of(&container)?;
+                encrypter.require_key()?;
+                Ok(Bucket::new(encrypter))
+            })
+    }
+    // …
+}
+```
+
+Its purposes start with its crate's name, `purpose!("nestrs_bucket:secret")`, so two
+packages never read each other's values.
+
+## Rotating a key
+
+### Replacing the key
+
+The new key encrypts, and the one it replaces is still read:
+
+```diff lang="bash"
+-NESTRS_ENCRYPTION__KEY=<old key>
++NESTRS_ENCRYPTION__KEY=<new key>
++NESTRS_ENCRYPTION__PREVIOUS_KEYS=<old key>
+```
+
+Every job already stored still runs, whether it waits, was delayed or is filed back
+from the dead letters. While that deployment rolls, a worker still on the old key
+[hands a newer job back](/queue/#rolling-deploys) for a minute; none waits where the
+new key first joined `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` everywhere.
+
+### Rotating under a lookup
+
+**A rotation changes every `keyed_hash`.** A counter kept under one starts again, and
+an app that looks rows up by one rotates in two deployments:
+
+<Steps>
+
+1. Every process reads the new key, and none writes with it:
+
+   ```bash
+   NESTRS_ENCRYPTION__KEY=<old key>
+   NESTRS_ENCRYPTION__PREVIOUS_KEYS=<new key>
+   ```
+
+2. Once the first is everywhere, the two change places:
+
+   ```bash
+   NESTRS_ENCRYPTION__KEY=<new key>
+   NESTRS_ENCRYPTION__PREVIOUS_KEYS=<old key>
+   ```
+
+</Steps>
+
+In a single deployment, a process still on the old key finds no row another has
+hashed under the new one. Nothing reports it, since a hash names no key, and a check
+that a phone number is unused passes.
+
+### Encrypting stored rows again
+
+Nothing rewrites your rows: read each with the key it names, and store what the
+current one answers.
+
+```rust title="crates/features/src/users/service.rs"
+fn renew_phone(&self, user: Uuid, stored: &str) -> Result<(String, String), EncryptionError> {
+    let phone = self.decrypt_phone(user, stored)?;
+    Ok((self.encrypt_phone(user, &phone)?, self.hash_phone(&phone)?))
+}
+```
+
+Until a row is written again, the old key stays in
+`<PREFIX>_ENCRYPTION__PREVIOUS_KEYS`: without it the text is not read and the hash is
+not found.
+
+### Retiring the old key
+
+A stored text names its key by the first 16 digits of the key's SHA-256:
+
+```console
+$ base64 -d < encryption.key | sha256sum | cut -c1-16
+4487526ebbf4576f
+$ valkey-cli --raw XRANGE 'nestrs:queue:{exports}:jobs' - + | grep -c 'v1.4487526ebbf4576f.'
+$ valkey-cli --raw HVALS 'nestrs:queue:{exports}:delayed' | grep -c 'v1.4487526ebbf4576f.'
+$ psql -c "SELECT count(*) FROM nestrs_outbox WHERE sealed LIKE '%v1.4487526ebbf4576f.%'"
+```
+
+The key can go once your rows, each encrypted queue and the outbox count none. On a
+queue that is past the longest delay you push with, the day a job is handed back for,
+and the week a dead letter is kept.
+
+### Bringing back a key dropped too soon
+
+A worker meeting a key it does not hold hands the job back each minute, and says
+which key it lacks:
+
+```text frame="terminal"
+ WARN nest_rs::queue: job encrypted with a key this process does not hold handed back unread queue=exports job_id=01a2a86d-adc6-7447-8ea8-5dd413f5a2bd key_id="4487526ebbf4576f" held_key_ids="4524faae2a5f920c" retry_after_ms=60000 waited_ms=0 patience_ms=86400000 …
+```
+
+Put that key back in `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` within a day and the job
+runs. Past the day it is dead-lettered and kept: put the key back, then
+[file the job back](/redis-queue/#filing-a-dead-letter-back).
+
+## How a value is encrypted
+
+What an audit asks for, and the text it reads:
+
+```text
+v1 . 4487526ebbf4576f . base64url( 12 random bytes | 12-byte nonce | ciphertext | 16-byte tag )
+```
+
+| What | How | Read in |
+|---|---|---|
+| cipher | AES-256-GCM, a 128-bit tag, a random 96-bit nonce | [SP 800-38D](https://doi.org/10.6028/NIST.SP.800-38D) §8.2.2 |
+| key | one per value: HKDF-SHA-256, extracting with 32 zero bytes, so no key nears the 2³² uses §8.3 allows | [RFC 5869](https://datatracker.ietf.org/doc/html/rfc5869) §2 |
+| `info`, for a value | `A256GCM`, the purpose, each context part, the 12 random bytes | RFC 5869 §3.2 |
+| `info`, for a hash | `HS256`, the purpose, each context part | RFC 5869 §3.2 |
+| each part | its length on 32 bits, big-endian, then its bytes | [RFC 7518](https://datatracker.ietf.org/doc/html/rfc7518) §4.6.2 |
+| keyed hash | HMAC-SHA-256, in hexadecimal, under a key that never encrypts | [SP 800-57](https://doi.org/10.6028/NIST.SP.800-57pt1r5) §5.2 |
+| `v1` | the whole construction: no algorithm is read off the text | [RFC 8725](https://datatracker.ietf.org/doc/html/rfc8725) §3.1 |
+
+The derived key is what holds a value to its place, and the associated data is empty.
+A job's payload is bound to its queue, its id and its tenant; its attempt, its trace
+and its actor are not.
+
+## Testing
+
+### Proving where a value is read
+
+An `Encrypter` is made from a config, so a unit test needs no app and no variable:
+
+```rust title="crates/features/src/users/service.rs"
+#[test]
+fn a_phone_copied_to_another_user_is_not_read() -> anyhow::Result<()> {
+    let config = EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..Default::default()
+    };
+    let svc = UsersService { encrypter: Arc::new(Encrypter::new(&config)) };
+    let (ada, grace) = (Uuid::now_v7(), Uuid::now_v7());
+
+    let stored = svc.encrypt_phone(ada, &Secret::from("+33600000000"))?;
+
+    assert_eq!(svc.decrypt_phone(ada, &stored)?.expose_secret(), "+33600000000");
+    assert!(svc.decrypt_phone(grace, &stored).is_err());
+    Ok(())
+}
+```
+
+An app booted by a test reads the key `.env.test` holds, or the config the test
+[seeds](/testing/#seeding-a-config). [A mail it captures](/mail/#testing) reads in clear.
+
+## Configuration
+
+A bare import reads these; `EncryptionModule::for_root(cfg)` pins a base the
+process's variables overlay, never a `.env` file's
+([the dual-path rule](/configuration/#the-dual-path-rule)). It is the way in for a
+key a vault hands you, and the
+[environment reference](/configuration/env-reference/#encryption--prefix_encryption__)
+says who refuses to boot without one:
+
+```rust title="apps/api/src/module.rs"
+EncryptionModule::for_root(EncryptionConfig {
+    key: Some(key_from_the_vault),
+    ..Default::default()
+})
+```
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `<PREFIX>_ENCRYPTION__KEY` | required to encrypt | the key everything new is encrypted under |
+| `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` | none | the keys still read, separated by commas |
+
+## Limits
+
+- **One leak opens everything the keys protect** in that environment, copies already
+  taken included, and any process holding them reads every purpose. Give an app that
+  shares nothing encrypted a key of its own, and never store a key beside the data.
+- **A writer of the store is not held off.** It can file a job in clear on an
+  encrypted queue, or a copy of an earlier one.
+- **A keyed hash is guessed by whoever holds the key.** Phone numbers are few enough
+  to try them all, and two equal values have equal hashes.
+- **A value takes more room.** A text is a third longer than what it holds, plus about
+  75 bytes, and raw bytes three to four times theirs, written as JSON. Leave a file to
+  [the bucket's own encryption](/storage/).
+- **A value never expires.** Encrypt its deadline with it, and compare on the read.
+
+## What fails if you get it wrong
+
+A worker draining an encrypted queue with no key fails its boot, naming each:
+
+```text frame="terminal"
+Error: the `configure` of transport `queue`
+
+Caused by:
+    `UsersProcessor::export` drains queue `exports`, whose payloads are encrypted, and no encryption key is set: set NESTRS_ENCRYPTION__KEY (or NESTRS_ENCRYPTION__KEY_FILE) to 32 random bytes in base64, as `openssl rand -base64 32` prints, the same in every process that writes or reads what it encrypts
+```
+
+| What is wrong | What answers |
+|---|---|
+| no current key, previous ones set or not | the boot of a worker draining an encrypted queue and of an app importing `EncryptionModule`; elsewhere the push, `encrypt`, `keyed_hash` or `keyed_hashes` fails with `no encryption key is set` |
+| a key that is not 32 bytes in base64 | the boot, naming the variable and the entry's place in the list |
+| `encrypted = true` | the build: the flag takes no value |
+| a purpose off its form | the build, quoting the form |
+| one purpose declared at two places | the boot, naming both |
+| a `Secret` pushed on a queue in clear | the push, with `QueueError::ClearSecret` |
+| a value read for another purpose, or beside another row | `the value does not decrypt` |
+
+## Going further
+
+- [Encrypting a queue](/queue/#encrypting-a-queue) — what a job's record still shows.
+- [Mailing a secret](/mail/#mailing-a-secret) — a reset link, pushed like any mail.
+- [Threat model](/security/threat-model/) — what each layer leaves to you.

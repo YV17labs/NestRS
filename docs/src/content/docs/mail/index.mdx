@@ -72,6 +72,10 @@ An app that only pushes imports nothing of mail's and holds no SMTP credential.
 One that sends at once, without the queue, imports `MailModule`; `MailQueueModule`
 brings it along.
 
+A mail waits on its queue encrypted, so the worker and every app that pushes one hold
+[the app's key](/encryption/#making-a-key), `<PREFIX>_ENCRYPTION__KEY`. A project
+`nestrs new` wrote has one for development and one for tests.
+
 ### Naming the mail server
 
 The URL names the server and how the connection is encrypted; the sender is
@@ -155,7 +159,7 @@ nestrs run dev worker
 ```
 
 ```text frame="terminal"
- INFO nest_rs::queue: mounted host="MailProcessor" method="deliver" queue="nestrs_mail" retries=20 concurrency=4
+ INFO nest_rs::queue: mounted host="MailProcessor" method="deliver" queue="nestrs_mail" retries=20 concurrency=4 encrypted=true
 DEBUG nest_rs::mail: mail sent mail="PostPublishedMail" backend=smtp recipients=1 message_id=<01a2a273-e8c5-7577-aa38-94aba4496b47@publish.example> trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
  INFO nest_rs::operation: queue.job outcome="ok" duration_ms=43.885 queue=nestrs_mail host="MailProcessor" method="deliver" job_id=01a2a273-e8c5-7577-aa38-94aba4496b47 backend_id="1798021834949-0" attempt=1 trace_id=01a2a273e8c57ce5aaf771e1724d9583 span_id=d10c22a890b791e9
 ```
@@ -265,10 +269,9 @@ never quotes it.
 
 ### Declaring the secret
 
-A pushed mail is a payload at rest: readable in the outbox, on the queue and, once
-dead, for up to seven days in a dead letter. So a link that opens an account is
-held in a [`Secret`](/configuration/#holding-a-credential) and named by
-`secrets(…)`:
+A link that opens an account is held in a
+[`Secret`](/configuration/#holding-a-credential), and the mail names it in `secrets(…)`,
+the one line saying what leaves in clear in the mail's text:
 
 ```rust title="crates/features/src/identity/mails/password_reset.rs"
 use nest_rs::core::Secret;
@@ -285,45 +288,31 @@ pub struct PasswordResetMail<'a> {
 }
 ```
 
-Its `to` answers a
-[`MailSecretMessage`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailSecretMessage.html),
-which takes copies, a sender and a reply address like any mail. `Mailer::send`
-takes it and no queue does: pushing it does not compile.
+A `Secret` the text writes without naming it there does not compile, and no `Debug` of
+the mail prints what it holds. Its `to` answers a mail like any other, sent at once or
+pushed.
 
-<Aside type="caution">
-**The compiler knows only the secrets you declare.** A `String` holding a link
-can still be pushed: hold it in a `Secret` from the line that mints it.
-</Aside>
+### Pushing it with its token
 
-### Sending it from a unit all the same
-
-Push a command of your own in the unit, one holding an id and no secret, and
-send the mail from its processor:
-
-```rust title="crates/features/src/identity/queue/processor.rs"
-#[processor]
-impl IdentityProcessor {
-    #[process(queue = IdentityQueue, retries = 5, transactional = false)]
-    async fn reset_password(&self, job: ResetPasswordCommand) -> Result<(), JobError> {
-        self.svc.send_reset(job.user_id).await
-    }
-}
-```
-
-The service mints the token, stores its hash, then calls `Mailer::send`:
+Mint the token, store its hash and push the mail in one unit:
 
 ```rust title="crates/features/src/identity/service.rs"
-pub async fn send_reset(&self, user_id: Uuid) -> Result<(), JobError> {
-    let user = self.account(user_id).await.map_err(JobError::retry)?;
-    let link = self.new_reset_link(user_id).await.map_err(JobError::retry)?;
+pub async fn request_reset(&self, user: &User) -> Result<(), IdentityError> {
+    let link = self.new_reset_link(user.id).await?;
     let mail = PasswordResetMail { name: &user.name, link }.to(&user.email)?;
-    self.mailer.send(mail).await?;
+    self.jobs.push(MailQueue, mail).await?;
     Ok(())
 }
 ```
 
-`transactional = false` commits the hash before the mail leaves, so a link never
-arrives ahead of it. A retry mints a new token, and the queue never holds one.
+The hash and the mail commit together, so a link never arrives ahead of its hash and a
+rollback sends none. The link waits in the outbox, on the queue and in a dead letter
+[as text the app's key alone reads](/queue/#encrypting-a-queue).
+
+<Aside type="caution">
+**A queue of your own that carries a mail is yours to encrypt.** Declare it
+`encrypted`, or the mail's addresses and its link wait there in clear.
+</Aside>
 
 ## Delivery and failure
 
@@ -573,9 +562,6 @@ variables overlay, never a `.env` file's
 ## Limits
 
 - **A mail is plain text.** It carries no HTML part and no attachment.
-- **A pushed mail is readable where it waits**, like every job's payload. Its
-  addresses, subject and text are in the outbox, on the queue and in a dead
-  letter.
 - **No health check covers the mail server.** A readiness probe failing with it
   would stop an app whose other requests need no mail:
   [check it](#checking-the-server) from a task.
@@ -601,8 +587,9 @@ variables overlay, never a `.env` file's
   NUL among a `text`'s, does not compile.
 - A `Secret` a mail writes without naming it in `secrets(…)` does not compile, and
   neither does one named by the `subject`.
-- Pushing a mail that reveals a secret does not compile:
-  `` expected `MailMessage`, found `MailSecretMessage` ``.
+- Pushing a mail with no `<PREFIX>_ENCRYPTION__KEY` fails with
+  [`no encryption key is set`](/encryption/#what-fails-if-you-get-it-wrong), nothing
+  stored, and a worker with none fails its boot.
 - An app importing `MailModule` with no `<PREFIX>_MAIL__URL` or no
   `<PREFIX>_MAIL__FROM` fails its boot, which names the variable.
 - A staging deployment with no `<PREFIX>_MAIL__REDIRECT_TO` fails the boot, which asks

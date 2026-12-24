@@ -274,7 +274,7 @@ impl<I: Instance> RedisQueueConsumer<I> {
             job: job.unwrap_or_default(),
         };
         let backend_id = lease.entry.clone();
-        // How long the job has waited for a release that reads it: from its
+        // How long the job has waited for a consumer that reads it: from its
         // first hand-back to its filing on the stream, both on Redis's clock.
         let waited = deferred
             .zip(entry_millis(&lease.entry))
@@ -283,13 +283,10 @@ impl<I: Instance> RedisQueueConsumer<I> {
             Some(record) => Delivery::new(record, lease, self.lease),
             None => Delivery::refused(lease, self.lease, "the stream entry carries no record"),
         };
-        let delivery = delivery
+        delivery
             .with_delivery_count(count)
-            .with_backend_id(backend_id);
-        match waited {
-            Some(waited) => delivery.with_deferred_for(waited),
-            None => delivery,
-        }
+            .with_backend_id(backend_id)
+            .with_deferred_for(waited)
     }
 }
 

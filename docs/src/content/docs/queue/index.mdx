@@ -187,6 +187,28 @@ pub struct DigestsQueue;
 The push is then as typed as any other. Keep the payload in a crate both
 binaries link, so the producer writes the type its consumer reads.
 
+### Encrypting a queue
+
+`encrypted` stores every payload, and every checkpoint, as text only
+[the app's key](/encryption/#making-a-key) reads. The processor and the push do not
+change:
+
+```diff lang="rust" title="crates/features/src/audio/commands/transcode.rs"
+-#[queue(name = "audio", job = TranscodeCommand)]
++#[queue(name = "audio", job = TranscodeCommand, encrypted)]
+```
+
+Set the key everywhere before the flag: a push with none fails with
+`QueueError::Encryption`, nothing stored, and a worker with none fails its boot. A job
+already waiting in clear still runs, said at `warn` as `job stored in clear on an
+encrypted queue`.
+
+Whoever reads the store still reads the queue's name, the job's id and its time, its
+attempt, its trace, actor and tenant, a unique key, the payload's size, and a dead
+letter's reason. A [`Secret`](/configuration/#holding-a-credential) in a payload or a
+checkpoint is stored on an encrypted queue alone: any other refuses it with
+`QueueError::ClearSecret`.
+
 ## Processing jobs
 
 `#[process]` names the queue by its type, and the macro asserts the job
@@ -463,7 +485,10 @@ often reads off its payload. The key is free once that job completes,
 dead-letters or is cancelled, and is scoped to its queue.
 
 A key is 1 to 256 bytes with no control character, and `push_many_with` refuses
-one. It is at most once over pushes, never a lock: a job redelivered after its
+one. It is stored in clear on [an encrypted queue](#encrypting-a-queue) too, so it
+never holds a secret.
+
+It is at most once over pushes, never a lock: a job redelivered after its
 replica died runs again under the key it holds.
 
 ### Cancelling a job
@@ -537,9 +562,10 @@ The failing call's own jobs may be queued too, and no receipt says which. A
 push failing at its first call returns that failure alone.
 
 A push is refused before anything is filed for an option the backend lacks, a
-key no backend could file (`InvalidUniqueKey`) or a delay past
-`Delay::LATEST_DUE`. Past those, an error is a failure to answer: the job may be
-queued, so a retried push without a unique key can queue it twice.
+key no backend could file (`InvalidUniqueKey`), a delay past `Delay::LATEST_DUE`, or, on
+[an encrypted queue](#encrypting-a-queue), the lack of a key. Past those, an error is a
+failure to answer: the job may be queued, so a retried push without a unique key can
+queue it twice.
 
 The port waits
 [`BACKEND_TIMEOUT`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/constant.BACKEND_TIMEOUT.html),
@@ -655,6 +681,10 @@ its value and a database error by its SQLSTATE, never the server's message. The
 stream keeps a week, about the last 10,000, and
 [filing one back](/redis-queue/#filing-a-dead-letter-back) is one command.
 
+An encrypted job's `record` shows its key's id where the payload was
+(`"payload":"v1.4487526ebbf4576f.…"`). The same command files it back, and only a
+worker holding that key reads it.
+
 ### Routing dead letters yourself
 
 The framework routes no dead letter. For alerting, replay or archival, catch the
@@ -687,6 +717,7 @@ unspent:
 | a payload that does not decode, or a pipe's rejection | `job dead-lettered: non-retryable failure`, naming where and what kind, never the value |
 | a `#[processor]` host the container does not hold | the same, naming the host: a configuration mistake |
 | a commit checked at `COMMIT`, or one whose outcome is unknown | the same: it may have landed, and a replay would write twice |
+| an encrypted payload filed under another queue, job or tenant | `job dead-lettered: undeliverable`, quoting nothing of it |
 
 ```text frame="terminal"
 ERROR nest_rs::queue: job dead-lettered: handler panicked panic=transcoder state corrupted panic_location=crates/features/src/audio/service.rs:88:9 trace_id=… span_id=…
@@ -907,21 +938,25 @@ A worker reads the envelope versions it knows. A job a newer release sealed goes
 back unread, as stored, due again in a minute, with no attempt spent:
 
 ```text
-WARN nest_rs::queue: job sealed by a newer release handed back unread queue=audio job_id=01a0… version=2 supported=1 retry_after_ms=60000 waited_ms=0 patience_ms=86400000 hint="a newer release sealed this job and only its consumers can run it: finish rolling them forward, or, rolling back, keep one running until the queue holds none of its jobs — a job still unread a day after it was first handed back is dead-lettered, naming both versions, and kept with the dead letters for a consumer of that release" trace_id=4bf9… span_id=…
+WARN nest_rs::queue: job sealed by a newer release handed back unread queue=audio job_id=01a0… version=3 supported=2 retry_after_ms=60000 waited_ms=0 patience_ms=86400000 hint="a newer release sealed this job and only its consumers can run it: finish rolling them forward, or, rolling back, keep one running until the queue holds none of its jobs — a job still unread a day after it was first handed back is dead-lettered, naming both versions, and kept with the dead letters for a consumer of that release" trace_id=4bf9… span_id=…
 ```
 
 During a rollout the new workers run those jobs as they come up. A job still
-unread a day after its first hand-back (`NEWER_RELEASE_PATIENCE`) is
+unread a day after its first hand-back (`UNREAD_PATIENCE`) is
 dead-lettered, once:
 
 ```text
-ERROR nest_rs::queue: job dead-lettered: a newer release sealed it, and none of its consumers ran it in time version=2 supported=1 waited_ms=86400412 patience_ms=86400000 hint="…"
+ERROR nest_rs::queue: job dead-lettered: a newer release sealed it, and none of its consumers ran it in time version=3 supported=2 waited_ms=86400412 patience_ms=86400000 hint="…"
 ```
 
 Rolling producers back recovers no job already sealed: keep one consumer of
 that release running, or let its jobs reach the dead letters. An older version
 dead-letters at once. An envelope from before `id` and `attempt` runs as
 attempt 1, and a bare legacy payload runs with a `warn`.
+
+A job encrypted under a key the worker does not hold is handed back the same way, for
+the same day, its `warn` naming the key
+([bringing it back](/encryption/#bringing-back-a-key-dropped-too-soon)).
 
 ## Logs and traces
 

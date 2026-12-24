@@ -717,8 +717,8 @@ credential a deployment renews in a mounted file is taken without a restart.
 A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
 checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
 worker importing `MailQueueModule` sends it, retried by the queue; `Mailer::send` sends one
-at once. One revealing a `Secret` is a `MailSecretMessage`, which no queue takes. A test
-reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
+at once. One revealing a `Secret` is pushed like any other, since every mailer's queue is
+encrypted. A test reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
 `MailTransport` of its own, and `nestrs lint` reads a mail's name, `PostPublishedMail` in
 `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
@@ -730,6 +730,22 @@ one that takes over when a server is down
 ([Several mailers](https://nestrs.dev/main/mail/several-mailers/)). The server is signed in to
 with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
 asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
+
+#### Encryption — what an app stores, under a key it holds
+
+`#[queue(name = "…", job = …, encrypted)]` stores every payload and every checkpoint
+encrypted, in the outbox, on the queue and in a dead letter, and hands the processor the job
+as before; every mailer's queue is one. The key is `<PREFIX>_ENCRYPTION__KEY`, 32 random bytes
+in base64, and `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` holds the ones a rotation replaced. A
+worker draining such a queue with no key fails its boot, and a push fails with nothing stored
+([Encrypting a queue](https://nestrs.dev/main/queue/#encrypting-a-queue)).
+
+`cargo add nest-rs --features encryption` brings `nest_rs::encryption`: `EncryptionModule`
+provides an `Encrypter` for an app's own values, each encrypted under a purpose declared once
+with `purpose!` and bound to the row it belongs to, and a keyed hash to look one up by.
+AES-256-GCM, under a key derived for each value with HKDF-SHA-256. `nestrs new` writes a key
+into `.env.development` and another into `.env.test`
+([Encryption](https://nestrs.dev/main/encryption/)).
 
 #### The benchmark contract reads a database
 
@@ -1211,6 +1227,35 @@ A developer runs it on their own machine, like every other provider
   `crate::posts::service::PostsService` and `pub(in crate::posts)`, where it lengthened
   each `super::` by a level.
   ([Adding an entity](https://nestrs.dev/main/cli/#adding-an-entity))
+- **A payload or a checkpoint holding a `Secret` is refused on a queue stored in clear**, with
+  `QueueError::ClearSecret`, where the word `<redacted>` was stored and its handler read it as
+  the secret. An encrypted queue stores what the `Secret` holds, encrypted, so `Secret<T>`
+  serializes only where `T` does.
+  ([Encrypting a queue](https://nestrs.dev/main/queue/#encrypting-a-queue))
+  **Breaking** for a job carrying one, and for a serialized `Secret` of a type that does not
+  serialize (upgrading, step 35).
+- **Every app with a queue reads the namespace `encryption`**, set or not.
+  **Breaking** for a `#[config]` of the app's own on it, and for an app setting
+  `<PREFIX>_ENCRYPTION__KEY` to anything but 32 bytes in base64 (upgrading, step 35).
+- **A queue says whether it is encrypted**: `Jobs::new` takes the `Encrypter` a push uses,
+  `Queue` gains `ENCRYPTED` and `Destination` `encrypted()`, neither with a default, so none
+  stores in clear for having forgotten.
+  ([The binding](https://nestrs.dev/main/queue/writing-a-driver/#the-binding))
+  **Breaking** for a call to `Jobs::new`, and for an implementation of `Queue` or
+  `Destination` written by hand (upgrading, step 35).
+- **A queue driver says of every delivery how long ago it first handed the job back**:
+  `Delivery::with_deferred_for` takes an `Option<Duration>`, `None` for a job never handed
+  back. A driver calling it only once it had an instant had a job delayed past a day
+  dead-lettered at its first delivery to a worker that could not read it. A backend not
+  declaring `DelayedPush` is counted from the push whatever it says, and `queue_kit!` holds
+  both with a case of its own and a required `KitBackend::age`.
+  ([Keeping a job's first hand-back](https://nestrs.dev/main/queue/writing-a-driver/#keeping-a-jobs-first-hand-back))
+  **Breaking** for a queue driver (upgrading, step 35).
+- **`NEWER_RELEASE_WAIT` and `NEWER_RELEASE_PATIENCE` are `UNREAD_WAIT` and
+  `UNREAD_PATIENCE`**, since a job encrypted under a key its worker does not hold waits as a
+  newer release's does.
+  ([Rolling deploys](https://nestrs.dev/main/queue/#rolling-deploys))
+  **Breaking** for a use of either (upgrading, step 35).
 
 ### Security
 

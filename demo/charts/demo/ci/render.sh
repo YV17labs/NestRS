@@ -43,6 +43,7 @@ secret_values=(
   REDIS__TRANSCODES__URL=rediss://cache:6379
   STORAGE__ACCESS_KEY=stand-in
   STORAGE__SECRET_KEY=stand-in
+  ENCRYPTION__KEY=stand-in
   "AUTHN__PRIVATE_KEY=@$work/signing.pem"
   "AUTHN__PUBLIC_KEY=@$work/verifying.pem"
   "OAUTH__SERVER__CLIENTS=@$work/clients.json"
@@ -197,7 +198,7 @@ needs() {
 }
 
 store=(STORAGE__ACCESS_KEY STORAGE__SECRET_KEY)
-redis=(REDIS__URL REDIS__TRANSCODES__URL)
+jobs=(REDIS__URL REDIS__TRANSCODES__URL ENCRYPTION__KEY)
 
 # --- the install line lints, and each app holds only what it reads ------------------
 current="helm lint on the install line"
@@ -209,11 +210,11 @@ fi
 
 if renders "the install line renders" "${install[@]}"; then
   secrets_are demo-api demo-assistant demo-auth demo-live demo-worker
-  holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
-  holds demo-assistant SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+  holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+  holds demo-assistant SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   holds demo-auth SEAORM__URL AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS
   holds demo-live SEAORM__URL AUTHN__PUBLIC_KEY
-  holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}"
+  holds demo-worker SEAORM__URL "${jobs[@]}" "${store[@]}"
   for app in api assistant auth live worker; do reads "Deployment/demo-$app" "demo-$app"; done
   reads Job/demo-migrate publish-migrate
   [ "$(configmap AUTHN__ISSUER)" = https://auth.example.com ] || fail "the issuer is not auth's origin"
@@ -303,6 +304,7 @@ for entry in \
   "REDIS__TRANSCODES__URL:api assistant worker" \
   "STORAGE__ACCESS_KEY:api assistant worker" \
   "STORAGE__SECRET_KEY:api assistant worker" \
+  "ENCRYPTION__KEY:api assistant worker" \
   "AUTHN__PRIVATE_KEY:auth" \
   "AUTHN__PUBLIC_KEY:api assistant auth live" \
   "OAUTH__SERVER__CLIENTS:auth"; do
@@ -338,13 +340,13 @@ refuses "no mail server refuses the worker" "$(needs MAIL__URL worker)" "${insta
 refuses "no sender refuses the worker" "$(needs MAIL__FROM worker)" "${install[@]}" --set config.MAIL__FROM=
 if renders "the mail server's credentials reach the worker alone" "${install[@]}" \
   --set secrets.MAIL__USERNAME=publish --set secrets.MAIL__PASSWORD=stand-in; then
-  holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}" MAIL__USERNAME MAIL__PASSWORD
-  holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+  holds demo-worker SEAORM__URL "${jobs[@]}" "${store[@]}" MAIL__USERNAME MAIL__PASSWORD
+  holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
 fi
 if renders "the key mails are signed with reaches the worker alone" "${install[@]}" \
   --set config.MAIL__DKIM_SELECTOR=s2026 --set-file secrets.MAIL__DKIM_KEY="$work/signing.pem"; then
-  holds demo-worker SEAORM__URL "${redis[@]}" "${store[@]}" MAIL__DKIM_KEY
-  holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+  holds demo-worker SEAORM__URL "${jobs[@]}" "${store[@]}" MAIL__DKIM_KEY
+  holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
 fi
 
 # --- who a release's mails go to ----------------------------------------------------
@@ -403,7 +405,7 @@ if renders "a provider named whole is on" "${install[@]}" \
   --set secrets.SOCIAL__GITHUB__CLIENT_ID=id --set secrets.SOCIAL__GITHUB__CLIENT_SECRET=stand-in; then
   holds demo-auth SEAORM__URL AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS \
     SOCIAL__GITHUB__CLIENT_ID SOCIAL__GITHUB__CLIENT_SECRET
-  holds demo-api SEAORM__URL "${redis[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
+  holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   [ "$(configmap SOCIAL__GITHUB__REDIRECT_URL)" = https://auth.example.com/social/github/callback ] \
     || fail "no redirect derived for github"
   [ -z "$(configmap SOCIAL__GOOGLE__REDIRECT_URL)" ] || fail "a redirect derived for google, which nobody named"

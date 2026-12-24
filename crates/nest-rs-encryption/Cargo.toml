@@ -1,0 +1,30 @@
+[package]
+name = "nest-rs-encryption"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Encryption for what a NestRS app stores: AES-256-GCM under keys that rotate, and keyed hashes to look a value up."
+keywords = ["framework", "nestrs", "encryption", "aes-gcm", "key-rotation"]
+categories = ["cryptography"]
+
+[dependencies]
+nest-rs-core.workspace = true
+nest-rs-config.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+nest-rs-testing = { path = "../nest-rs-testing" }
+tokio.workspace = true
+tempfile.workspace = true
+figment = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

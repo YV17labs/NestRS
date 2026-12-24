@@ -148,6 +148,10 @@ mod tests {
         fn queue_name(&self) -> Result<QueueName, QueueError> {
             QueueName::new(QUEUE)
         }
+
+        fn encrypted(&self) -> bool {
+            false
+        }
     }
     const METHOD: &str = "AudioProcessor::transcode";
 
@@ -201,7 +205,7 @@ mod tests {
     /// it, against [`NOTHING`]. Exhaustive, so a capability added to the port
     /// does not compile until it names the declaration that needs it.
     async fn refusal(capability: Capability) -> String {
-        let jobs = Jobs::new(std::sync::Arc::new(Producer));
+        let jobs = Jobs::new(std::sync::Arc::new(Producer), Default::default());
         let push = |options| jobs.push_with(AudioQueue, (), options);
         match capability {
             Capability::DelayedPush => {

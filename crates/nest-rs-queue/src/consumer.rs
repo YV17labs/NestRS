@@ -30,7 +30,10 @@ use crate::{
 ///   the method's queue, each leased to this worker in the step that hands it
 ///   over, and waits at most `ask.wait` for the first. Each carries its
 ///   record's delivery count — 1 the first time the record is handed over, one
-///   more each time it is handed over again — and how long its lease lasts.
+///   more each time it is handed over again — and how long its lease lasts; on a
+///   backend declaring [`DelayedPush`](crate::Capability::DelayedPush), it says
+///   how long ago it was first filed back unread too
+///   ([`Delivery::with_deferred_for`]).
 /// - **[`renew`](Self::renew)** extends each lease the backend still holds for
 ///   this worker, never counting a delivery, and answers one [`LeaseHold`] per
 ///   lease, in order.

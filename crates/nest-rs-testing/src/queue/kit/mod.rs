@@ -73,6 +73,9 @@ where
 /// #     async fn take(&self, _: &QueueName) -> anyhow::Result<()> {
 /// #         Ok(())
 /// #     }
+/// #     async fn age(&self, _: &QueueName, _: Duration) -> anyhow::Result<()> {
+/// #         Ok(())
+/// #     }
 /// # }
 /// nest_rs_testing::queue_kit!(MyBackend::new());
 /// # fn main() {}
@@ -91,6 +94,7 @@ macro_rules! queue_kit {
             the_drain_finishes_what_fits_its_window_and_hands_back_the_rest,
             a_long_attempt_keeps_its_lease_and_runs_once,
             a_delayed_push_runs_once_its_delay_has_passed,
+            a_job_left_unread_is_given_a_day_from_its_first_hand_back,
             a_job_runs_in_the_trace_that_pushed_it,
             an_envelope_enqueued_again_while_its_job_is_held_is_filed_once,
             two_methods_of_one_name_each_drain_the_queue_they_declare,

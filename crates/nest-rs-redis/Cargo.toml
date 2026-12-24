@@ -22,6 +22,8 @@ nest-rs-core.workspace = true
 # `queue` feature only: the port the queue binding implements — `Job`, the
 # `JobProducer` and `JobConsumer` seams, the capabilities a backend declares.
 nest-rs-queue = { workspace = true, optional = true }
+# `queue` feature only: the keys a push on a queue declared `encrypted` needs.
+nest-rs-encryption = { workspace = true, optional = true }
 # `RedisModule` owns `RedisConfig` (namespace `redis`, `<PREFIX>_REDIS__*`) and
 # `RedisQueueModule` owns `RedisQueueConfig` (namespace `redis__queue`); `tls`
 # is `ClientTls`, what every `rediss://` connection trusts and presents.
@@ -74,7 +76,7 @@ rustls.workspace = true
 # without one is the connection.
 #
 # The job queue on Redis Streams.
-queue = ["dep:nest-rs-queue", "dep:futures-util", "dep:serde_json", "dep:uuid"]
+queue = ["dep:nest-rs-queue", "dep:nest-rs-encryption", "dep:futures-util", "dep:serde_json", "dep:uuid"]
 # The cross-process rate-limit store.
 throttler = ["dep:nest-rs-throttler"]
 # The occurrence lock for scheduled jobs that fire once across replicas.

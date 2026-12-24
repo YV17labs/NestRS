@@ -105,7 +105,9 @@ impl PushOptions {
     ///
     /// Deployment-wide, and scoped to the queue: the same key on two queues
     /// names two jobs. 1 to [`MAX_UNIQUE_KEY_LEN`](Self::MAX_UNIQUE_KEY_LEN)
-    /// bytes, no control character. Needs [`Capability::UniquePush`].
+    /// bytes, no control character, and never a secret: the backend keeps it in
+    /// clear, on a queue declared `encrypted` too. Needs
+    /// [`Capability::UniquePush`].
     pub fn with_unique(mut self, key: impl Into<String>) -> Self {
         self.unique = Some(key.into());
         self

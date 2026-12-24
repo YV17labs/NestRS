@@ -9,8 +9,8 @@ use nest_rs_queue::{Queue, processor};
 
 use super::command::{
     Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand,
-    NamesakeQueue, OnceQueue, RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue,
-    TraceQueue,
+    NamesakeQueue, OnceQueue, OtherNamesakeQueue, RenewalQueue, ResendQueue, RetryQueue,
+    StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::probe;
 
@@ -46,14 +46,14 @@ processors! {
     DelayProcessor: delay on DelayQueue;
     TraceProcessor: trace on TraceQueue;
     ResendProcessor: resend on ResendQueue, retries = 1;
+    UnreadProcessor: unread on UnreadQueue;
     NamesakeProcessor: namesake on NamesakeQueue;
 }
 
 /// The processor another module of an app names as this one does, its method
 /// too, on a queue of its own.
 pub(crate) mod other {
-    use super::super::command::OtherNamesakeQueue;
-    use super::{KitCommand, Queue, act, injectable, processor};
+    use super::{KitCommand, OtherNamesakeQueue, Queue, act, injectable, processor};
 
     processors! {
         NamesakeProcessor: namesake on OtherNamesakeQueue;

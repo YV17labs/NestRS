@@ -1,21 +1,28 @@
 //! The wire envelope every job travels in, sealed and opened by this crate
 //! alone; the format is specified on [`Envelope`].
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::sync::Arc;
 
 use nest_rs_core::__private::{Pending, TenantId, install_pending};
 use nest_rs_core::{AmbientValue, Continuation, Correlation, TraceParent, TraceState};
+use nest_rs_encryption::Encrypter;
 use serde_json::{Map, Value, json};
 
 use crate::baggage::{Baggage, BaggageRefusal};
+use crate::job_cipher::{self, JobCipher};
 use crate::push_options::check_unique_key;
-use crate::{JobError, JobId};
+use crate::{JobError, JobId, QueueError, QueueName};
 
-/// Wire-format version every job is sealed with. Bumping it makes a worker of
-/// the previous release refuse the new envelope — failing the job closed rather
-/// than misreading it — during a rolling deploy.
+/// Wire-format version a job whose payload is in clear is sealed with. Bumping
+/// it makes a worker of the previous release refuse the new envelope — failing
+/// the job closed rather than misreading it — during a rolling deploy.
 pub const WIRE_FORMAT_VERSION: u32 = 1;
+
+/// Wire-format version a job whose payload is encrypted is sealed with, and the
+/// newest this release reads.
+pub const ENCRYPTED_WIRE_FORMAT_VERSION: u32 = 2;
 
 /// The envelope's version key.
 const VERSION: &str = "v";
@@ -106,6 +113,11 @@ const KEYS: [&str; 11] = [
 /// with a `warn` that never quotes it, and the job runs without it. No push
 /// writes one of its own.
 ///
+/// A job of a queue declared `encrypted` is sealed with `"v": 2`
+/// ([`ENCRYPTED_WIRE_FORMAT_VERSION`]): its `payload` is the text it was
+/// [encrypted](nest_rs_encryption::Encrypter::encrypt) to, read back under the same
+/// queue, `id` and `tenant_id` alone, and every other key is as above.
+///
 /// # What a later version keeps
 ///
 /// A consumer meeting a version newer than its own reads three keys of it and
@@ -113,9 +125,10 @@ const KEYS: [&str; 11] = [
 /// they are spelled as this version spells them. It hands the job back unread
 /// under that id, files its lines in that trace, and counts the job's wait
 /// unread against that id — dead-lettering it a day after its first hand-back
-/// ([`NEWER_RELEASE_PATIENCE`](crate::NEWER_RELEASE_PATIENCE)), and at
+/// ([`UNREAD_PATIENCE`](crate::UNREAD_PATIENCE)), and at
 /// once when it names no id it can read. So a later version keeps those three
-/// keys and their spelling, whatever else it changes.
+/// keys and their spelling, whatever else it changes. A job encrypted with a key
+/// the consumer's process does not hold is handed back the same way.
 ///
 /// # A value that is no envelope is normal, not an error
 ///
@@ -152,6 +165,19 @@ impl Envelope {
     /// The envelope as the JSON a backend stores, by value.
     pub fn into_json(self) -> Value {
         self.json
+    }
+
+    /// The envelope of a job `queue` stores encrypted: its payload under
+    /// `encrypter`'s key, every other key as it was.
+    pub(crate) fn encrypted(
+        mut self,
+        queue: &QueueName,
+        encrypter: &Encrypter,
+    ) -> Result<Self, QueueError> {
+        let cipher = JobCipher::new(encrypter.clone(), queue, &self.id, tenant_id(&self.json));
+        self.json[PAYLOAD] = cipher.encrypt(job_cipher::PAYLOAD, &self.json[PAYLOAD])?;
+        self.json[VERSION] = json!(ENCRYPTED_WIRE_FORMAT_VERSION);
+        Ok(self)
     }
 
     /// The envelope as the text an outbox keeps until its unit commits.
@@ -239,19 +265,23 @@ pub(crate) fn identify(value: &Value) -> Identity {
     let Value::Object(map) = value else {
         return Identity::default();
     };
-    let current = u64::from(WIRE_FORMAT_VERSION);
     match envelope_version(map) {
-        Some(version) if version == current => Identity {
+        Some(version) if is_newer(version) => Identity {
+            id: map.get(ID).and_then(usable_id),
+            ..Identity::default()
+        },
+        Some(version) if version >= u64::from(WIRE_FORMAT_VERSION) => Identity {
             id: map.get(ID).and_then(usable_id),
             attempt: map.get(ATTEMPT).and_then(usable_attempt),
             unique_key: map.get(UNIQUE_KEY).and_then(usable_unique_key),
         },
-        Some(version) if version > current => Identity {
-            id: map.get(ID).and_then(usable_id),
-            ..Identity::default()
-        },
         _ => Identity::default(),
     }
+}
+
+/// Whether `version` is a newer release's, which this one cannot read.
+fn is_newer(version: u64) -> bool {
+    version > u64::from(ENCRYPTED_WIRE_FORMAT_VERSION)
 }
 
 /// The version of `value` when it is an envelope from a newer release than this
@@ -260,14 +290,30 @@ pub(crate) fn newer_version(value: &Value) -> Option<u64> {
     let Value::Object(map) = value else {
         return None;
     };
-    envelope_version(map).filter(|version| *version > u64::from(WIRE_FORMAT_VERSION))
+    envelope_version(map).filter(|version| is_newer(*version))
 }
 
-/// The trace a newer release's envelope carries, when it spells `traceparent`
-/// — and the `tracestate` beside it — as this release does. The actor, the
-/// tenant and the baggage are never read: no identity is one to guess.
-pub(crate) fn newer_trace(value: &Value) -> Option<Correlation> {
-    newer_version(value)?;
+/// The text an encrypted job's payload is: `None` for a clear job, and for a
+/// record that says it is encrypted and holds no text.
+pub(crate) fn encrypted(value: &Value) -> Option<&str> {
+    let map = value.as_object()?;
+    envelope_version(map).filter(|version| *version == u64::from(ENCRYPTED_WIRE_FORMAT_VERSION))?;
+    map.get(PAYLOAD)?.as_str()
+}
+
+/// The tenant an envelope names, as its encrypted payload is bound to it: empty
+/// for none.
+pub(crate) fn tenant_id(value: &Value) -> &str {
+    value
+        .get(TENANT_ID)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// The trace an envelope this consumer leaves unread carries, when it spells
+/// `traceparent` — and the `tracestate` beside it — as this release does. The
+/// actor, the tenant and the baggage are never read: no identity is one to guess.
+pub(crate) fn unread_trace(value: &Value) -> Option<Correlation> {
     let map = value.as_object()?;
     let parent = map
         .get(TRACEPARENT)
@@ -343,21 +389,21 @@ pub(crate) fn retry(
     minted: Option<&Correlation>,
     announced: bool,
 ) -> Envelope {
-    let current = u64::from(WIRE_FORMAT_VERSION);
-    let mut map = match message {
+    let clear = u64::from(WIRE_FORMAT_VERSION);
+    let (version, mut map) = match message {
         Value::Object(map) => match envelope_version(map) {
-            Some(version) if version == current => map.clone(),
-            Some(version) if version > current => {
+            Some(version) if is_newer(version) => {
                 return Envelope {
                     json: message.clone(),
                     id: id.clone(),
                 };
             }
-            _ => sealed_whole(message),
+            Some(version) if version >= clear => (version, map.clone()),
+            _ => (clear, sealed_whole(message)),
         },
-        other => sealed_whole(other),
+        other => (clear, sealed_whole(other)),
     };
-    map.insert(VERSION.to_owned(), json!(WIRE_FORMAT_VERSION));
+    map.insert(VERSION.to_owned(), json!(version));
     map.insert(ID.to_owned(), Value::String(id.to_string()));
     map.insert(ATTEMPT.to_owned(), json!(attempt));
     let continued = map
@@ -428,7 +474,7 @@ pub(crate) enum Opened<'a> {
     /// when the trace context beside it was missing or unusable; `None` when it
     /// carried neither.
     Sealed {
-        payload: &'a Value,
+        payload: Cow<'a, Value>,
         correlation: Option<Correlation>,
         /// The trace carried is the one a consumer minted at the job's first
         /// attempt, not the producer's.
@@ -561,27 +607,31 @@ impl Unusable {
     }
 }
 
-/// Open a stored value: a current envelope's payload and trace context, a value
-/// that is no envelope, or a non-retryable refusal for an envelope of another
-/// version — worded for the direction the release gap runs.
+/// Open a stored value: a current envelope's payload — read with `cipher` where
+/// it is encrypted — and trace context, a value that is no envelope, or a
+/// non-retryable refusal for an envelope of another version — worded for the
+/// direction the release gap runs.
 ///
 /// The producer's trace is trusted here, and only here: our own push wrote the
 /// envelope into infrastructure the deployment owns.
-pub(crate) fn open<'a>(value: &'a Value, queue: &str) -> Result<Opened<'a>, JobError> {
+pub(crate) fn open<'a>(
+    value: &'a Value,
+    queue: &str,
+    cipher: Option<&JobCipher>,
+) -> Result<Opened<'a>, JobError> {
     let Value::Object(map) = value else {
         return Ok(Opened::Unversioned(value));
     };
     let Some(version) = envelope_version(map) else {
         return Ok(Opened::Unversioned(value));
     };
-    let current = u64::from(WIRE_FORMAT_VERSION);
-    if version > current {
+    if is_newer(version) {
         return Err(JobError::abort(format!(
             "unsupported job wire-format version {version} on queue `{queue}`; the producer is \
              from a newer release, which this consumer cannot read",
         )));
     }
-    if version < current {
+    if version < u64::from(WIRE_FORMAT_VERSION) {
         // The first version this crate ever wrote is 1: anything below it was
         // never a release's, so no consumer can be pinned at it.
         let remedy = if version == 0 {
@@ -615,6 +665,21 @@ pub(crate) fn open<'a>(value: &'a Value, queue: &str) -> Result<Opened<'a>, JobE
              writes such a key, so the record was written around the producer or damaged",
         )));
     }
+    let payload = map.get(PAYLOAD).unwrap_or(&Value::Null);
+    let payload = match cipher {
+        Some(cipher) => cipher
+            .decrypt(job_cipher::PAYLOAD, payload)
+            .map(Cow::Owned)
+            .map_err(JobError::abort)?,
+        None if version == u64::from(ENCRYPTED_WIRE_FORMAT_VERSION) => {
+            return Err(JobError::abort(format!(
+                "the job envelope on queue `{queue}` says its payload is encrypted, and it holds \
+                 no encrypted value; the push never writes such a record, so it was written \
+                 around the producer or damaged",
+            )));
+        }
+        None => Cow::Borrowed(payload),
+    };
     let baggage = map.get(BAGGAGE).map(usable_baggage).transpose();
     let unusable = Unusable {
         id: map.get(ID).is_some_and(|id| usable_id(id).is_none()),
@@ -641,7 +706,7 @@ pub(crate) fn open<'a>(value: &'a Value, queue: &str) -> Result<Opened<'a>, JobE
         None => actor_id.map(|actor| Correlation::minted(Some(actor))),
     };
     Ok(Opened::Sealed {
-        payload: map.get(PAYLOAD).unwrap_or(&Value::Null),
+        payload,
         correlation,
         minted,
         unusable,
@@ -657,7 +722,7 @@ pub(crate) fn open<'a>(value: &'a Value, queue: &str) -> Result<Opened<'a>, JobE
 /// and nothing may sit beside them but the envelope's own keys — unless `v` is
 /// newer than this release's, whose envelope may add keys of its own.
 ///
-/// The identity keys must hold the types the push writes: `{"v": 2, "payload": …,
+/// The identity keys must hold the types the push writes: `{"v": 3, "payload": …,
 /// "id": 42}` is a developer's own record, not a newer release's envelope.
 fn envelope_version(map: &Map<String, Value>) -> Option<u64> {
     /// 2^64, the first whole number a `u64` cannot hold — exactly representable
@@ -691,7 +756,21 @@ fn envelope_version(map: &Map<String, Value>) -> Option<u64> {
             .map(|float| float as u64)
     })?;
     let only_ours = map.keys().all(|key| KEYS.contains(&key.as_str()));
-    (only_ours || version > u64::from(crate::WIRE_FORMAT_VERSION)).then_some(version)
+    (only_ours || is_newer(version)).then_some(version)
+}
+
+/// Re-exported through the crate's `__private`.
+pub(crate) mod __private {
+    use serde_json::Value;
+
+    use super::{Envelope, identify};
+
+    /// The envelope `stored` is, for the driver kit, which files a job no push of
+    /// its run could make; `None` when it names no job.
+    pub fn envelope_of(stored: Value) -> Option<Envelope> {
+        let id = identify(&stored).id?;
+        Some(Envelope { json: stored, id })
+    }
 }
 
 #[cfg(test)]
@@ -699,7 +778,7 @@ mod tests {
     use super::*;
 
     fn opened(value: &Value) -> Opened<'_> {
-        open(value, "audio").expect("opens")
+        open(value, "audio", None).expect("opens")
     }
 
     fn under<F: std::future::Future>(
@@ -740,10 +819,12 @@ mod tests {
     #[test]
     fn a_record_opens_to_its_payload_in_place() {
         let stored = seal(json!({ "file": "song.wav" }), JobId::mint(), None).into_json();
-        let Ok(Opened::Sealed { payload, .. }) = open(&stored, "audio") else {
+        let Opened::Sealed { payload, .. } = opened(&stored) else {
             panic!("a record opens to its payload");
         };
-        assert!(std::ptr::eq(payload, &stored[PAYLOAD]));
+        assert!(
+            matches!(payload, Cow::Borrowed(payload) if std::ptr::eq(payload, &stored[PAYLOAD]))
+        );
     }
 
     #[tokio::test]
@@ -887,8 +968,9 @@ mod tests {
     #[test]
     fn another_version_is_refused_naming_the_direction_of_the_release_gap() {
         let newer = open(
-            &json!({ "v": u64::from(WIRE_FORMAT_VERSION) + 99, "payload": {} }),
+            &json!({ "v": u64::from(ENCRYPTED_WIRE_FORMAT_VERSION) + 1, "payload": {} }),
             "audio",
+            None,
         )
         .expect_err("a newer version is refused");
         assert!(!newer.retryable, "a version never changes on retry");
@@ -899,7 +981,7 @@ mod tests {
         );
         assert!(newer.contains("`audio`"), "{newer}");
 
-        let foreign = open(&json!({ "v": 0, "payload": {} }), "audio")
+        let foreign = open(&json!({ "v": 0, "payload": {} }), "audio", None)
             .expect_err("a version below the first is refused")
             .to_string();
         assert!(
@@ -991,29 +1073,34 @@ mod tests {
         let legacy = identify(&json!({ "v": 1, "payload": {} }));
         assert!(legacy.id.is_none() && legacy.attempt.is_none());
 
-        let newer =
-            identify(&json!({ "v": 2, "id": id, "attempt": 3, "unique_key": "k", "payload": {} }));
-        assert_eq!(newer.id.map(|id| id.to_string()), Some(id));
+        let named = |version: u32| {
+            let named =
+                json!({ "v": version, "id": id, "attempt": 3, "unique_key": "k", "payload": {} });
+            (identify(&named), newer_version(&named))
+        };
+        for read in [WIRE_FORMAT_VERSION, ENCRYPTED_WIRE_FORMAT_VERSION] {
+            let (current, newer) = named(read);
+            assert_eq!(current.attempt, Some(3), "version {read}");
+            assert_eq!(current.unique_key.as_deref(), Some("k"), "version {read}");
+            assert_eq!(newer, None, "version {read}");
+        }
+        let (newer, version) = named(ENCRYPTED_WIRE_FORMAT_VERSION + 1);
+        assert_eq!(newer.id.map(|id| id.to_string()), Some(id.clone()));
         assert!(newer.attempt.is_none() && newer.unique_key.is_none());
-        assert_eq!(
-            newer_version(&json!({ "v": 2, "payload": {} })),
-            Some(2),
-            "and it is known as newer"
-        );
-        assert_eq!(newer_version(&json!({ "v": 1, "payload": {} })), None);
+        assert_eq!(version, Some(3), "and it is known as newer");
     }
 
     #[test]
-    fn a_newer_envelope_lends_its_trace_and_nothing_else() {
+    fn an_envelope_left_unread_lends_its_trace_and_nothing_else() {
         let parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         let newer = json!({
-            "v": 2,
+            "v": 3,
             "traceparent": parent,
             "tracestate": "rojo=00f067aa0ba902b7",
             "actor_id": "user-7",
             "payload": {},
         });
-        let trace = newer_trace(&newer).expect("the newer envelope's trace");
+        let trace = unread_trace(&newer).expect("the unread envelope's trace");
         assert_eq!(
             trace.trace_id().to_string(),
             "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -1031,11 +1118,10 @@ mod tests {
         );
 
         for none in [
-            json!({ "v": 1, "traceparent": parent, "payload": {} }),
-            json!({ "v": 2, "traceparent": "not a traceparent", "payload": {} }),
-            json!({ "v": 2, "payload": {} }),
+            json!({ "v": 3, "traceparent": "not a traceparent", "payload": {} }),
+            json!({ "v": 3, "payload": {} }),
         ] {
-            assert!(newer_trace(&none).is_none(), "{none}");
+            assert!(unread_trace(&none).is_none(), "{none}");
         }
     }
 
@@ -1194,6 +1280,7 @@ mod tests {
             let refused = open(
                 &json!({ "v": 1, "payload": {}, "tenant_id": tenant }),
                 "audio",
+                None,
             )
             .expect_err("a job runs for the tenant it was pushed for or not at all");
             assert!(!refused.retryable, "a record never changes on retry");

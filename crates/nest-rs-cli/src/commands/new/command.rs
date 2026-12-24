@@ -9,6 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use anyhow::Context as _;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
 use super::workspace;
 use crate::context::{DEFAULT_ENV_PREFIX, NestrsWorkspace};
 use crate::error::{CliError, CliResult};
@@ -94,7 +98,7 @@ pub(crate) fn prefix_vars(env_prefix: &str) -> Vec<(&'static str, String)> {
 ///
 /// Every key in those files is written through `{{env_prefix}}`, so a project
 /// created with `--env-prefix` gets a cascade its app actually reads.
-pub(crate) fn queue_env_files(s: &mut Scaffold, base: &Path, r: &Renderer) {
+pub(crate) fn queue_env_files(s: &mut Scaffold, base: &Path, r: &Renderer) -> CliResult<()> {
     s.create_if_missing(base.join(".env"), r.render(shared::ENV));
     for (file, profile, own) in [
         (
@@ -104,10 +108,23 @@ pub(crate) fn queue_env_files(s: &mut Scaffold, base: &Path, r: &Renderer) {
         ),
         (".env.test", shared::ENV_TEST, shared::TEST_SERVICES),
     ] {
-        let body = format!("{profile}\n{}{own}", shared::DEV_SERVICES);
+        let body = format!(
+            "{profile}\n{}{own}{}",
+            shared::DEV_SERVICES,
+            shared::ENCRYPTION_KEY
+        );
+        let r = r.clone().with("encryption_key", encryption_key()?);
         s.create_if_missing(base.join(file), r.render(&body));
     }
     s.create_if_missing(base.join(".env.example"), r.render(shared::ENV_EXAMPLE));
+    Ok(())
+}
+
+/// 32 bytes from the OS's CSPRNG in base64, as `openssl rand -base64 32` prints.
+fn encryption_key() -> CliResult<String> {
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).context("the OS refused random bytes for the encryption key")?;
+    Ok(STANDARD.encode(key))
 }
 
 /// Queue the two files that carry the project's conventions: `AGENTS.md`, the
@@ -146,6 +163,8 @@ pub(crate) fn run_cargo_check(project_dir: &Path) -> CliResult<()> {
 mod tests {
     use std::path::Path;
 
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
     use nest_rs_config::{ConfigService, Environment, load_cascade};
 
     use super::{queue_env_files, with_env_prefix};
@@ -158,7 +177,7 @@ mod tests {
     fn write_profiles(dir: &Path, prefix: &str) -> Renderer {
         let rendering = with_env_prefix(Renderer::new(&Names::parse("shop")), prefix);
         let mut scaffold = Scaffold::new();
-        queue_env_files(&mut scaffold, dir, &rendering);
+        queue_env_files(&mut scaffold, dir, &rendering).expect("the profiles are queued");
         scaffold.apply(false).expect("the profiles are written");
         rendering
     }
@@ -223,6 +242,37 @@ mod tests {
 
             assert_eq!(development, "s3://shop");
             assert_eq!(test, "s3://shop-test");
+            Ok(())
+        });
+    }
+
+    /// Each profile holds a key of its own, as the framework reads one, and no
+    /// project another's: what one encrypts, no other can read.
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "figment::Jail's closure signature is fixed"
+    )]
+    fn each_generated_profile_holds_an_encryption_key_no_other_profile_or_project_holds() {
+        let prefix = nest_rs_core::EnvPrefix::current();
+        figment::Jail::expect_with(|jail| {
+            let mut keys = std::collections::BTreeSet::new();
+            for project in ["one", "two"] {
+                let dir = jail.create_dir(project)?;
+                write_profiles(&dir, prefix);
+                for profile in [Environment::Development, Environment::Test] {
+                    jail.clear_env();
+                    load_cascade(&dir, profile);
+                    let key = ConfigService::for_namespace("encryption")
+                        .get("KEY")
+                        .expect("the setting reads")
+                        .expect("the profile names a key");
+                    let bytes = STANDARD.decode(&key).expect("in base64");
+                    assert_eq!(bytes.len(), 32, "{profile:?}");
+                    keys.insert(key);
+                }
+            }
+            assert_eq!(keys.len(), 4, "one per profile and per project");
             Ok(())
         });
     }

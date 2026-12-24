@@ -185,7 +185,7 @@ where
     let keeping = Arc::new(Keeping::default());
     let answer = nest_rs_database::__private::with_job_executor(
         keeping.clone(),
-        push(Jobs::new(Arc::new(Filing::default()))),
+        push(Jobs::new(Arc::new(Filing::default()), Default::default())),
     )
     .await;
     let records = std::mem::take(&mut *keeping.0.lock().expect("lock"));
@@ -220,7 +220,10 @@ fn settings() -> QueueOutboxConfig {
 fn container(store: &MemoryOutbox, producer: &Arc<Filing>, config: QueueOutboxConfig) -> Container {
     Container::builder()
         .provide_dyn::<dyn OutboxStore>(Arc::new(store.clone()))
-        .provide(Jobs::new(Arc::clone(producer) as Arc<dyn JobProducer>))
+        .provide(Jobs::new(
+            Arc::clone(producer) as Arc<dyn JobProducer>,
+            Default::default(),
+        ))
         .provide(config)
         .build()
         .expect("the container builds")
@@ -643,7 +646,10 @@ async fn a_relay_without_a_store_or_a_backend_idles_until_the_stop() {
             .build()
             .expect("the container builds"),
         Container::builder()
-            .provide(Jobs::new(Arc::clone(&producer) as Arc<dyn JobProducer>))
+            .provide(Jobs::new(
+                Arc::clone(&producer) as Arc<dyn JobProducer>,
+                Default::default(),
+            ))
             .build()
             .expect("the container builds"),
     ] {

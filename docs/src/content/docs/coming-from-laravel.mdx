@@ -95,6 +95,9 @@ before the body: a post the caller may not update answers `403`.
 | the `failover` transport | [`<PREFIX>_MAIL__FALLBACK`](/mail/several-mailers/#naming-a-fallback) |
 | `Mail::alwaysTo()` | [`<PREFIX>_MAIL__REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), which a staging deployment must answer |
 | `MessageSent` | [`MailSentEvent`](/mail/#hearing-what-became-of-a-mail), and `MailFailedEvent` beside it |
+| `ShouldBeEncrypted` on a job | [`encrypted`](/queue/#encrypting-a-queue) on its queue, which every mailer's is |
+| `Crypt::encryptString()` | [`Encrypter::encrypt`](/encryption/#storing-a-value-you-read-back), under a purpose and the row it belongs to |
+| `APP_KEY`, `APP_PREVIOUS_KEYS` | [`<PREFIX>_ENCRYPTION__KEY`, `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS`](/encryption/#rotating-a-key) |
 | the `throttle` middleware | [`ThrottlerGuard`](/throttler/) |
 | `Http::get()` | your `reqwest` client under [`ReqwestMiddleware`](/reqwest/) |
 | Socialite | [`SocialModule`](/social/) |
@@ -105,7 +108,8 @@ before the body: a post the caller may not update answers `403`.
 | an exception's `render()` | [`ToProblem`](/http/#errors) |
 
 The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has the first
-three, a mailable, a queued send and a fake (both read on 2026-12-23).
+three, a mailable, a queued send and a fake (both read on 2026-12-23). The encryption
+rows name Laravel 13.x's, read on 2026-12-24.
 
 ## Serving a request
 

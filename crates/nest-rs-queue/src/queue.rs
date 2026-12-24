@@ -26,6 +26,8 @@ use crate::Job;
 pub trait Queue: 'static {
     /// The queue's wire name.
     const NAME: &'static str;
+    /// Whether the queue's payloads are encrypted, from the push to the worker.
+    const ENCRYPTED: bool;
     /// The payload pushed onto and drained off this queue.
     type Job: Job;
 }

@@ -119,7 +119,7 @@ async fn a_process_host_whose_methods_are_compiled_out_brings_no_worker() {
 async fn a_listed_process_host_is_served_over_the_bound_backend() {
     let logs = LogCapture::install();
     let memory = Memory::new(&PLAIN, Duration::from_secs(30));
-    let producer = Jobs::new(Arc::new(memory.clone()));
+    let producer = Jobs::new(Arc::new(memory.clone()), Default::default());
     let app = App::builder()
         .provide(BoundConsumer::new(memory.consumer()))
         .provide(producer)
@@ -147,7 +147,7 @@ async fn a_process_method_the_worker_serves_is_mounted_naming_its_host_and_metho
     let memory = Memory::new(&PLAIN, Duration::from_secs(30));
     let app = App::builder()
         .provide(BoundConsumer::new(memory.consumer()))
-        .provide(Jobs::new(Arc::new(memory.clone())))
+        .provide(Jobs::new(Arc::new(memory.clone()), Default::default()))
         .module::<ReindexQueueModule>()
         .build()
         .await
@@ -167,6 +167,7 @@ async fn a_process_method_the_worker_serves_is_mounted_naming_its_host_and_metho
         mounted.field("queue").as_deref(),
         Some("nestrs-module-reindex")
     );
+    assert_eq!(mounted.field("encrypted"), None, "its queue is clear");
 
     // Every other `#[processor]` this suite links is one this app does not reach.
     let skipped: Vec<_> = logs
@@ -214,7 +215,7 @@ async fn a_process_host_seeded_beside_the_worker_is_served() {
     let app = App::builder()
         .provide(ReindexProcessor)
         .provide(BoundConsumer::new(memory.consumer()))
-        .provide(Jobs::new(Arc::new(memory.clone())))
+        .provide(Jobs::new(Arc::new(memory.clone()), Default::default()))
         .module::<WorkerAlone>()
         .build()
         .await
@@ -256,7 +257,7 @@ async fn a_process_host_registered_by_hand_beside_the_worker_is_told_to_list_it(
     let memory = Memory::new(&PLAIN, Duration::from_secs(30));
     let app = App::builder()
         .provide(BoundConsumer::new(memory.consumer()))
-        .provide(Jobs::new(Arc::new(memory.clone())))
+        .provide(Jobs::new(Arc::new(memory.clone()), Default::default()))
         .module::<HandRegistersTheProcessorBesideTheWorker>()
         .build()
         .await

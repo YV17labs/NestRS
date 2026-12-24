@@ -105,8 +105,8 @@ pub(crate) struct RedisQueueConsumer<I> {
     /// This worker's consumer name in every queue's group: a UUID v7, which
     /// also says when it started.
     name: String,
-    /// Each queue drained, by the name of the method draining it — set once by
-    /// `prepare`.
+    /// Each queue drained, by its name, which one method alone drains where two
+    /// may share theirs — set once by `prepare`.
     drained: OnceLock<HashMap<&'static str, Arc<Drained<I>>>>,
 }
 
@@ -123,7 +123,7 @@ impl<I: Instance> RedisQueueConsumer<I> {
     fn drained(&self, method: &'static ProcessMethod) -> Result<&Arc<Drained<I>>, QueueError> {
         self.drained
             .get()
-            .and_then(|drained| drained.get(method.name()))
+            .and_then(|drained| drained.get(method.queue()))
             .ok_or_else(|| {
                 QueueError::backend(UnexpectedReply {
                     call: "a queue the worker did not prepare",
@@ -308,7 +308,7 @@ impl<I: Instance> JobConsumer for RedisQueueConsumer<I> {
             let keys = QueueKeys::new(&queue);
             create_group(&mut conn, &keys).await?;
             drained.insert(
-                method.name(),
+                method.queue(),
                 Arc::new(Drained {
                     keys,
                     reading: AsyncMutex::new(None),

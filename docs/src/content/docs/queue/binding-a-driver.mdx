@@ -237,7 +237,7 @@ behaviour right, the count wrong. Those cases lapse a lease only through the
 hooks: `purge` empties a queue, `lapse` makes every lease on it lapse with its
 holder and count unchanged, and `take` hands every delivery to another holder
 that lapses at once — what a frozen worker meets — each whatever the lease's
-kind. Checkpoint: twelve tests pass, among them a worker dying mid-attempt, a
+kind. Checkpoint: thirteen tests pass, among them a worker dying mid-attempt, a
 lease taken under a running attempt, the stall limit, the drain and an
 envelope enqueued twice.
 

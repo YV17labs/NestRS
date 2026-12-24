@@ -75,20 +75,41 @@ impl SmtpMail {
 /// `mail` under the headers `headed` opens: its text alone, or followed by its files.
 fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
     let text = SinglePart::plain(mail.text().to_owned());
-    if mail.attachments().is_empty() {
+    let files = mail.attachments();
+    if files.is_empty() {
         return headed.singlepart(text).ok();
     }
-    let mut whole = MultiPart::mixed().singlepart(text);
-    for attachment in mail.attachments() {
-        whole = whole.singlepart(file(attachment)?);
+    let asking = files.iter().position(|file| file.calendar().is_some());
+    let mut whole = match asking {
+        Some(at) => {
+            let either = MultiPart::alternative().singlepart(text);
+            MultiPart::mixed().multipart(either.singlepart(calendar(&files[at])?))
+        }
+        None => MultiPart::mixed().singlepart(text),
+    };
+    for (at, attachment) in files.iter().enumerate() {
+        // Said to be a calendar again, it would ask twice.
+        let kind = match asking {
+            Some(shown) if shown == at => "application/ics",
+            _ => attachment.content_type(),
+        };
+        whole = whole.singlepart(file(attachment, kind)?);
     }
     headed.multipart(whole).ok()
 }
 
-/// `attachment` as a part of its own, in base64 whatever it holds: the one encoding no relay
-/// rewrites on the way (RFC 2049, 3).
-fn file(attachment: &MailAttachment) -> Option<SinglePart> {
-    let kind = ContentType::parse(attachment.content_type()).ok()?;
+/// The calendar `invitation` holds, which a reader able to answer it shows in the place of
+/// the text (RFC 6047, 2.4; RFC 2046, 5.1.4).
+fn calendar(invitation: &MailAttachment) -> Option<SinglePart> {
+    let kind = ContentType::parse(invitation.content_type()).ok()?;
+    let calendar = invitation.calendar()?.to_owned();
+    Some(SinglePart::builder().header(kind).body(calendar))
+}
+
+/// `attachment` as a part of its own, said to be of `kind`, in base64 whatever it holds: the
+/// one encoding no relay rewrites on the way (RFC 2049, 3).
+fn file(attachment: &MailAttachment, kind: &str) -> Option<SinglePart> {
+    let kind = ContentType::parse(kind).ok()?;
     let content = attachment.content()?.to_vec();
     let content = Body::new_with_encoding(content, ContentTransferEncoding::Base64).ok()?;
     Some(Attachment::new(attachment.name().to_owned()).body(content, kind))

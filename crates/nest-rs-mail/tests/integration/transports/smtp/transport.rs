@@ -334,6 +334,90 @@ async fn a_mail_s_files_arrive_byte_for_byte_after_its_text() {
     }
 }
 
+#[tokio::test]
+async fn an_invitation_stands_beside_the_text_and_a_calendar_somebody_wrote_among_the_files() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let calendar = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nSUMMARY:D\u{e9}jeuner\r\n\
+                    END:VCALENDAR\r\n";
+    let invite = || MailAttachment::invitation(calendar);
+    let send = async |files| {
+        let mail = FilesMail {
+            text: "Lunch",
+            files,
+        };
+        let mail = mail.to("ada@home.test").expect("a mail");
+        mailer.send(mail).await.expect("accepted");
+        peer.messages().pop().expect("a mail").data
+    };
+
+    let data = send(vec![invite()]).await;
+    let [either, attached] = &parts(&data)[..] else {
+        panic!("two parts: {data}");
+    };
+    assert!(
+        either.0.starts_with("Content-Type: multipart/alternative;"),
+        "{data}"
+    );
+    let shown = parts(&format!("{}\r\n\r\n{}", either.0, either.1));
+    let [text, asked] = &shown[..] else {
+        panic!("the text and the calendar: {data}");
+    };
+    assert_eq!(text.1, "Lunch");
+    assert!(
+        asked
+            .0
+            .contains("Content-Type: text/calendar; method=REQUEST; charset=utf-8"),
+        "{data}"
+    );
+    assert!(
+        asked
+            .0
+            .contains("Content-Transfer-Encoding: quoted-printable")
+    );
+    assert_eq!(
+        asked.1,
+        calendar.replace('\u{e9}', "=C3=A9"),
+        "its lines are whole"
+    );
+    assert!(
+        attached.0.contains("Content-Type: application/ics"),
+        "{data}"
+    );
+    assert!(attached.0.contains("filename=\"invite.ics\""), "{data}");
+    let read = BASE64
+        .decode(attached.1.replace("\r\n", ""))
+        .expect("base64");
+    assert_eq!(read, calendar.as_bytes());
+
+    let kinds = |data: &str| -> Vec<String> {
+        let kind = |head: &str| {
+            let kind = head
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Type: "))?;
+            Some(kind.split("; boundary").next()?.to_owned())
+        };
+        let parts = parts(data);
+        parts.iter().filter_map(|(head, _)| kind(head)).collect()
+    };
+    assert_eq!(
+        kinds(&send(vec![invite(), invite()]).await),
+        [
+            "multipart/alternative",
+            "application/ics",
+            "text/calendar; method=REQUEST; charset=utf-8",
+        ],
+        "each asks once"
+    );
+    let uploaded = MailAttachment::new("notes.ics", calendar);
+    assert_eq!(
+        kinds(&send(vec![uploaded]).await),
+        ["text/plain; charset=utf-8", "text/calendar; charset=utf-8"],
+        "what somebody wrote speaks for nobody"
+    );
+}
+
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]
 struct DottedMail;
 

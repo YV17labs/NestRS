@@ -53,6 +53,7 @@ enum Held {
     #[serde(with = "base64")]
     Content(Arc<Vec<u8>>),
     Key(String),
+    Calendar(String),
 }
 
 impl MailAttachment {
@@ -70,6 +71,22 @@ impl MailAttachment {
     /// from a caller is first checked to be theirs.
     pub fn stored(name: impl Into<String>, key: impl Into<String>) -> Self {
         Self::held(name.into(), Held::Key(key.into()))
+    }
+
+    /// The invitation `calendar` writes, which a reader able to answer it shows in the place
+    /// of the mail's text, and which every other finds among its files as `invite.ics`.
+    ///
+    /// Its `METHOD` says what it asks, `REQUEST` or `CANCEL`, and a calendar without one is
+    /// refused (RFC 5546, 1.4). One somebody else wrote is attached by [`new`](Self::new):
+    /// shown, it would speak for the app.
+    pub fn invitation(calendar: impl Into<String>) -> Self {
+        let calendar = calendar.into();
+        let method = method(&calendar).unwrap_or_default();
+        Self {
+            name: "invite.ics".to_owned(),
+            content_type: format!("text/calendar; method={method}; charset=utf-8"),
+            held: Held::Calendar(calendar),
+        }
     }
 
     fn held(name: String, held: Held) -> Self {
@@ -102,6 +119,7 @@ impl MailAttachment {
     pub fn content(&self) -> Option<&[u8]> {
         match &self.held {
             Held::Content(content) => Some(content),
+            Held::Calendar(calendar) => Some(calendar.as_bytes()),
             Held::Key(_) => None,
         }
     }
@@ -109,8 +127,16 @@ impl MailAttachment {
     /// Where it is stored, until it is read.
     pub fn key(&self) -> Option<&str> {
         match &self.held {
-            Held::Content(_) => None,
+            Held::Content(_) | Held::Calendar(_) => None,
             Held::Key(key) => Some(key),
+        }
+    }
+
+    /// The calendar it holds, where it is an invitation.
+    pub(crate) fn calendar(&self) -> Option<&str> {
+        match &self.held {
+            Held::Calendar(calendar) => Some(calendar),
+            Held::Content(_) | Held::Key(_) => None,
         }
     }
 
@@ -139,6 +165,12 @@ impl MailAttachment {
                  character turning text around",
             ));
         }
+        if self.calendar().is_some_and(|it| method(it).is_none()) {
+            return Err(MailError::invalid(
+                PART,
+                "is an invitation whose calendar says no `METHOD`",
+            ));
+        }
         let kind = self.content_type.to_ascii_lowercase();
         // A part of a mail, or a whole one, is no file: neither takes base64 (RFC 2046,
         // 5.1 and 5.2.1).
@@ -152,6 +184,18 @@ impl MailAttachment {
         }
         Ok(())
     }
+}
+
+/// What `calendar` asks of its reader, `REQUEST` or `CANCEL` (RFC 5545, 3.7.2).
+fn method(calendar: &str) -> Option<&str> {
+    calendar.lines().find_map(|line| {
+        let (property, method) = line.split_once(':')?;
+        let is_a_token = !method.is_empty()
+            && method
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        (property.eq_ignore_ascii_case("METHOD") && is_a_token).then_some(method)
+    })
 }
 
 impl fmt::Debug for MailAttachment {
@@ -246,6 +290,42 @@ mod tests {
     }
 
     #[test]
+    fn an_invitation_s_type_says_what_its_calendar_asks_and_a_file_never_is_one() {
+        for (calendar, kind) in [
+            (
+                "BEGIN:VCALENDAR\r\nmethod:REQUEST\r\nBEGIN:VEVENT\r\n",
+                "text/calendar; method=REQUEST; charset=utf-8",
+            ),
+            (
+                "BEGIN:VCALENDAR\nMETHOD:CANCEL\n",
+                "text/calendar; method=CANCEL; charset=utf-8",
+            ),
+        ] {
+            let invitation = MailAttachment::invitation(calendar);
+            invitation.check().expect("an invitation");
+            assert_eq!(invitation.name(), "invite.ics");
+            assert_eq!(invitation.content_type(), kind);
+            assert_eq!(invitation.content(), Some(calendar.as_bytes()));
+        }
+        for calendar in [
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n",
+            "METHOD:\r\n",
+            "METHOD:marked; x=\u{e9}\r\n",
+        ] {
+            let refused = MailAttachment::invitation(calendar).check();
+            assert_eq!(
+                refused.expect_err(calendar).to_string(),
+                "the mail's attachment is an invitation whose calendar says no `METHOD`"
+            );
+        }
+        let file = MailAttachment::new("invite.ics", "METHOD:REQUEST");
+        assert_eq!(file.content_type(), "text/calendar; charset=utf-8");
+        assert_eq!(file.calendar(), None);
+        let said = file.with_content_type("text/calendar; method=REQUEST");
+        assert_eq!(said.calendar(), None, "an upload says its own type");
+    }
+
+    #[test]
     fn what_no_file_is_named_or_typed_is_refused_without_being_quoted() {
         const NAME: &str =
             "the mail's attachment is not named by 1 to 255 bytes without a `/` or a `\\`";
@@ -315,6 +395,12 @@ mod tests {
             (read.key(), read.content()),
             (Some("invoices/42.pdf"), None)
         );
+
+        let invitation = MailAttachment::invitation("METHOD:REQUEST");
+        let stored = serde_json::to_value(&invitation).expect("written");
+        assert_eq!(stored["calendar"], "METHOD:REQUEST");
+        let read: MailAttachment = serde_json::from_value(stored).expect("read back");
+        assert_eq!(read.calendar(), Some("METHOD:REQUEST"));
 
         let broken = json!({ "name": "a.bin", "type": "text/plain", "content": "marked!" });
         let refused = serde_json::from_value::<MailAttachment>(broken).expect_err("no base64");

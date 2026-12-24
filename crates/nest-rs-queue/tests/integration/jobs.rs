@@ -1564,3 +1564,37 @@ async fn a_secret_is_pushed_whole_on_an_encrypted_queue_and_refused_on_a_clear_o
     assert_eq!(read.token.expose_secret(), "marked");
     assert_eq!(read.account, 7);
 }
+
+#[queue(name = "documents", job = String)]
+struct DocumentsQueue;
+
+#[tokio::test]
+async fn a_job_is_stored_up_to_the_bound_and_refused_past_it_naming_its_queue() {
+    let producer = RecordingProducer::on(&FULL);
+    let jobs = jobs_on(&producer);
+    // JSON puts a text between two quotes.
+    let whole = "x".repeat(Jobs::MAX_JOB_LEN - 2);
+    let long = format!("{whole}x");
+    for refused in [
+        jobs.push(DocumentsQueue, long.clone()).await.map(drop),
+        jobs.push_many(DocumentsQueue, ["short".to_owned(), long])
+            .await
+            .map(drop),
+    ] {
+        let refused = refused.expect_err("past the bound");
+        assert!(
+            matches!(&refused, QueueError::TooLarge { queue, bytes: 2_097_153 } if queue.as_str() == "documents"),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.to_string(),
+            "the value takes 2097153 bytes of JSON, and queue `documents` stores 2097152 of one \
+             job at most: keep what is large in the storage or a table, and push what its \
+             handler reads it with"
+        );
+    }
+    assert!(producer.filed().is_empty(), "nothing is filed");
+
+    jobs.push(DocumentsQueue, whole).await.expect("within it");
+    assert_eq!(producer.filed().len(), 1);
+}

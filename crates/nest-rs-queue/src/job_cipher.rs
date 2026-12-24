@@ -1,11 +1,13 @@
 //! [`JobCipher`] — what encrypts and reads back what a queue stores of one job.
 
+use std::io;
+
 use nest_rs_core::__private::reveal_secrets;
 use nest_rs_encryption::{Encrypter, EncryptionError, Purpose, purpose};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{JobId, QueueError, QueueName};
+use crate::{JobId, Jobs, QueueError, QueueName};
 
 /// A job's payload, in its envelope.
 pub const PAYLOAD: Purpose = purpose!("nestrs:queue:payload");
@@ -13,7 +15,8 @@ pub const PAYLOAD: Purpose = purpose!("nestrs:queue:payload");
 pub const CHECKPOINT: Purpose = purpose!("nestrs:queue:checkpoint");
 
 /// `value` as the JSON `queue` is handed, a `Secret` in it as what it holds —
-/// refused unless it is `encrypted` before it is stored.
+/// refused unless it is `encrypted` before it is stored, and past
+/// [`Jobs::MAX_JOB_LEN`].
 pub(crate) fn written<T: Serialize>(
     queue: &QueueName,
     encrypted: bool,
@@ -25,7 +28,30 @@ pub(crate) fn written<T: Serialize>(
             queue: queue.clone(),
         });
     }
-    Ok(written?)
+    let written = written?;
+    let mut length = Length(0);
+    serde_json::to_writer(&mut length, &written)?;
+    if length.0 > Jobs::MAX_JOB_LEN {
+        return Err(QueueError::TooLarge {
+            queue: queue.clone(),
+            bytes: length.0,
+        });
+    }
+    Ok(written)
+}
+
+/// How many bytes were written to it.
+struct Length(usize);
+
+impl io::Write for Length {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// An [`Encrypter`] bound to one job: what it wrote is read back under the same

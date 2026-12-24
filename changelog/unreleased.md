@@ -1248,7 +1248,7 @@ A developer runs it on their own machine, like every other provider
   back. A driver calling it only once it had an instant had a job delayed past a day
   dead-lettered at its first delivery to a worker that could not read it. A backend not
   declaring `DelayedPush` is counted from the push whatever it says, and `queue_kit!` holds
-  both with a thirteenth case and a required `KitBackend::age`.
+  both with a case of its own and a required `KitBackend::age`.
   ([Keeping a job's first hand-back](https://nestrs.dev/main/queue/writing-a-driver/#keeping-a-jobs-first-hand-back))
   **Breaking** for a queue driver (upgrading, step 35).
 - **`NEWER_RELEASE_WAIT` and `NEWER_RELEASE_PATIENCE` are `UNREAD_WAIT` and
@@ -1477,6 +1477,10 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- Two `#[process]` methods of one name, in two modules of one worker or in two mailers
+  (`MailQueueModule` beside `MailQueueModule<Newsletter>`), each drain the queue they
+  declare over Redis: one queue was never drained, and jobs of the other ran on the wrong
+  method. `queue_kit!` gains the case, which a driver keyed by the method's name fails.
 - A token endpoint refusing the OAuth client's request is said by its code,
   `invalid_client` for instance, and no longer with the description the server wrote, which
   may repeat a credential.

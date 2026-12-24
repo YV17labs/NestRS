@@ -1807,7 +1807,7 @@ compile error: [`queue_kit!`](/queue/writing-a-driver/#testing) tells it.
 
 ### Ageing a queue in your driver's kit
 
-`KitBackend` gains `age`, which makes what a queue holds back older, for a thirteenth case:
+`KitBackend` gains `age`, which makes what a queue holds back older, for a case of its own:
 
 ```diff lang="rust" title="crates/nestrs-<storage>/tests/e2e/consumer.rs"
  impl KitBackend for StorageKit {

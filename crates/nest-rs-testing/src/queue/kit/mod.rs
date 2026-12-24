@@ -97,6 +97,7 @@ macro_rules! queue_kit {
             a_job_left_unread_is_given_a_day_from_its_first_hand_back,
             a_job_runs_in_the_trace_that_pushed_it,
             an_envelope_enqueued_again_while_its_job_is_held_is_filed_once,
+            two_methods_of_one_name_each_drain_the_queue_they_declare,
         );
     };
     (@cases $backend:expr; $($case:ident),+ $(,)?) => {

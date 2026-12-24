@@ -8,8 +8,9 @@ use nest_rs_core::injectable;
 use nest_rs_queue::{Queue, processor};
 
 use super::command::{
-    Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand, OnceQueue,
-    RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue, UnreadQueue,
+    Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand,
+    NamesakeQueue, OnceQueue, OtherNamesakeQueue, RenewalQueue, ResendQueue, RetryQueue,
+    StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::probe;
 
@@ -46,6 +47,17 @@ processors! {
     TraceProcessor: trace on TraceQueue;
     ResendProcessor: resend on ResendQueue, retries = 1;
     UnreadProcessor: unread on UnreadQueue;
+    NamesakeProcessor: namesake on NamesakeQueue;
+}
+
+/// The processor another module of an app names as this one does, its method
+/// too, on a queue of its own.
+pub(crate) mod other {
+    use super::{KitCommand, OtherNamesakeQueue, Queue, act, injectable, processor};
+
+    processors! {
+        NamesakeProcessor: namesake on OtherNamesakeQueue;
+    }
 }
 
 /// Run one attempt at `job` on `queue` as its [`Act`] says, reporting it.

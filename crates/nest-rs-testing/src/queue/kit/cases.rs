@@ -23,8 +23,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::command::{
-    Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand, OnceQueue,
-    RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue, UnreadQueue,
+    Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand,
+    NamesakeQueue, OnceQueue, OtherNamesakeQueue, RenewalQueue, ResendQueue, RetryQueue,
+    StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::module::CaseModule;
 use super::probe::{self, Attempt};
@@ -582,6 +583,48 @@ pub async fn an_envelope_enqueued_again_while_its_job_is_held_is_filed_once<B: K
         2,
         "sent again once its job ended, run again"
     );
+    kit.end().await;
+}
+
+/// Two modules of one app may give their processor, and its method, one name:
+/// each method runs the jobs of the queue it declares, all of them and no other.
+pub async fn two_methods_of_one_name_each_drain_the_queue_they_declare<B: KitBackend>(
+    backend: B,
+    logs: LogCapture,
+) {
+    let kit = Kit::begin(backend, logs, NamesakeQueue, KitLease::Lasting).await;
+    let other = queue_name::<OtherNamesakeQueue>();
+    kit.backend
+        .purge(&other)
+        .await
+        .expect("the backend purges the other queue");
+    let worker = kit.worker(WINDOW).await;
+    for seq in 0..4 {
+        kit.push(&worker, NamesakeQueue, seq, Act::Complete, None)
+            .await;
+        kit.push(&worker, OtherNamesakeQueue, seq + 4, Act::Complete, None)
+            .await;
+    }
+    let ran = |queue, seqs: std::ops::Range<u32>| -> Vec<usize> {
+        seqs.map(|seq| kit.attempts(queue, seq).len()).collect()
+    };
+    kit.until(|| {
+        (0..8).all(|seq| {
+            kit.completed(NamesakeQueue::NAME, seq) + kit.completed(OtherNamesakeQueue::NAME, seq)
+                == 1
+        })
+    })
+    .await;
+    worker.stop().await;
+    assert_eq!(ran(NamesakeQueue::NAME, 0..8), [1, 1, 1, 1, 0, 0, 0, 0]);
+    assert_eq!(
+        ran(OtherNamesakeQueue::NAME, 0..8),
+        [0, 0, 0, 0, 1, 1, 1, 1]
+    );
+    kit.backend
+        .purge(&other)
+        .await
+        .expect("the backend purges the other queue");
     kit.end().await;
 }
 

@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use nest_rs_core::{App, AppBuilder, Container, Module};
 
 use crate::headless::HeadlessApp;
@@ -41,15 +41,20 @@ type DatabaseFixture = Box<
 type Held = Box<dyn Any + Send + Sync>;
 
 /// `builder`, booting on the database `make` makes: seeded with what reaches it, and keeping
-/// what drops it until the app is gone.
+/// what drops it until the app is gone. A builder given two is refused at the boot.
 pub fn on_database<F, Fut, D>(mut builder: TestAppBuilder, make: F) -> TestAppBuilder
 where
     F: FnOnce(AppBuilder) -> Fut + Send + 'static,
     Fut: Future<Output = Result<(AppBuilder, D)>> + Send + 'static,
     D: Any + Send + Sync,
 {
-    builder.database = Some(Box::new(|app| {
-        Box::pin(async {
+    let given = builder.database.is_some();
+    builder.database = Some(Box::new(move |app| {
+        Box::pin(async move {
+            ensure!(
+                !given,
+                "a test app boots on one database: its builder was given two"
+            );
             let (app, database) = make(app).await?;
             Ok((app, Box::new(database) as Held))
         })

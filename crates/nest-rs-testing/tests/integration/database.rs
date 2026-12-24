@@ -259,3 +259,12 @@ async fn an_app_is_built_on_the_database_made_for_it_which_outlives_it() {
         assert_eq!(*gone, ["its connection", "the database"]);
     }
 }
+
+#[tokio::test]
+async fn a_builder_given_two_databases_is_refused_and_neither_is_made() {
+    let builder = on_database(HeadlessApp::builder(), |app| async { Ok((app, ())) });
+    let builder = builder.ephemeral_database::<NoMigrations>();
+    let refused = builder.build_headless().await;
+    let refused = refused.err().expect("two databases").to_string();
+    assert!(refused.contains("one database"), "{refused}");
+}

@@ -1,13 +1,17 @@
 //! Covers `src/lease.rs` and `src/connection.rs`: each statement says one line and
 //! records one operation, never by a value; a wait that runs out closes its
-//! connection; and nothing that may have been done is sent twice.
+//! connection; nothing that may have been done is sent twice; and what holds too much to be
+//! sent keeps no transaction, where a text no column holds leaves it as it was.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, ErrorClass, Lease, Statement};
+use nest_rs_database::__private::{
+    Condition, DatabaseConfig, DatabasePool, ErrorClass, Lease, Select, Statement,
+};
+use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
 
 use crate::postgres_peer::{Login, MARKED, PostgresPeer, Refusal, Reply, pool_on};
@@ -148,6 +152,72 @@ async fn a_write_and_whatever_follows_a_first_statement_are_sent_once() {
     }
 }
 
+#[expect(
+    dead_code,
+    reason = "its statement is refused, so no row of it is read"
+)]
+#[entity]
+struct Post {
+    id: i64,
+    title: String,
+}
+
+/// A read binding one value more than a statement carries.
+fn crowded() -> Select<Post> {
+    let ids = (0..65_536).map(|id| Post::id.eq(id));
+    Select::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
+}
+
+#[tokio::test]
+async fn a_statement_holding_too_much_is_never_sent_and_its_transaction_never_kept() {
+    let peer = PostgresPeer::start().await;
+    let mut lease = idle(&peer.pool()).await;
+    let refused = crowded().all(&mut lease).await.map(drop);
+    let refused = refused.expect_err("it holds too much").class();
+    assert_eq!(refused, ErrorClass::TooLarge);
+    assert!(!refused.may_clear());
+    assert_eq!(peer.accepted(), 1, "no second connection is dialled");
+
+    let mut lease = peer.pool().lease().await.expect("a connection");
+    lease.run(&Statement::begin()).await.expect("it opens");
+    let refused = crowded().all(&mut lease).await.map(drop);
+    refused.expect_err("it holds too much");
+    let lost = lease.run(&Statement::commit()).await;
+    let lost = lost.expect_err("nothing is kept");
+    assert_eq!(lost.class(), ErrorClass::ConnectionLost);
+    assert_eq!(sent(&peer, "COMMIT"), 0);
+    let mut tags = peer.heard().into_iter().flat_map(|heard| heard.tags);
+    assert!(!tags.any(|tag| tag == 'P'), "nothing was prepared");
+}
+
+#[tokio::test]
+async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
+    let logs = LogCapture::install();
+    let peer = PostgresPeer::start().await;
+    let mut lease = idle(&peer.pool()).await;
+    lease.run(&Statement::begin()).await.expect("it opens");
+    let marked = format!("{MARKED}\0");
+    for asked in [
+        Post::title.eq(&marked),
+        Post::title.contains(&marked),
+        Post::title.is_in(["a", &marked]),
+        condition!("lower({Post::title}) = {marked}"),
+    ] {
+        let refused = Select::<Post>::unscoped().filter(asked).one(&mut lease);
+        let refused = refused.await.map(drop).expect_err("no text holds it");
+        assert_eq!(refused.class(), ErrorClass::Unwritable);
+        assert!(!refused.class().may_clear());
+        assert!(refused.to_string().contains("NUL"), "{refused}");
+    }
+    lease.run(&READ).await.expect("its transaction goes on");
+    let kept = lease.run(&Statement::commit()).await;
+    kept.expect("it is as the server holds it");
+    assert_eq!((peer.accepted(), sent(&peer, "COMMIT")), (1, 1));
+    let mut tags = peer.heard().into_iter().flat_map(|heard| heard.tags);
+    assert!(!tags.any(|tag| tag == 'P'), "nothing was prepared");
+    assert!(!logs.quotes(MARKED), "{:#?}", logs.events());
+}
+
 /// The dial it was being sent again on ends with the pool.
 #[tokio::test]
 async fn once_the_pool_closes_nothing_is_dialled_or_sent_again() {
@@ -158,7 +228,8 @@ async fn once_the_pool_closes_nothing_is_dialled_or_sent_again() {
         script.login = Login::Refused(Refusal::fatal("57P03", "starting up"));
         script.replies = vec![(TEXT, Reply::Lost)];
     });
-    let (closed, ()) = tokio::join!(lease.run(&READ), async {
+    let read = READ;
+    let (closed, ()) = tokio::join!(lease.run(&read), async {
         nest_rs_testing::wait_until(Duration::from_secs(10), || peer.accepted() > 1).await;
         pool.close().await;
     });

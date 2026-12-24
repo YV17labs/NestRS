@@ -540,3 +540,10 @@ the names of the schema, its words only where a connection was opening and they 
 nothing. A command that needs a session to itself opens it with `DirectDialer`, never from
 the pool and never through a pooler
 (`.claude/decisions/migrations-go-up-and-down.md`).
+
+Its entities, conditions and reads (`.claude/decisions/the-orm-types-its-entities.md`)
+keep these: a table is written with the filter of its live rows, in `table.rs` alone; a text
+reaches a statement as a `&'static str`, and a value through `Sql::bind`, which writes its
+type; a type the database compares otherwise than Rust does is read by no field; an operator
+that orders asks its value to be `Ordered`, which a `Secret` never is. `Select::unscoped` is
+for the crate and its tests, until `Repo` filters.

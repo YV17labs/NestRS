@@ -17,12 +17,16 @@ categories = ["database"]
 all-features = true
 
 [features]
-# The connection of the framework's own ORM: the pool, its module and its config,
-# with Postgres as their engine. No umbrella feature names it until that ORM is
-# handed to apps, so everything it compiles is reached through `__private` alone.
+# The framework's own ORM as far as it is built: its pool, its module and its config,
+# with Postgres as their engine, its entities, conditions and reads. No umbrella
+# feature names it until that ORM is handed to apps, so everything it compiles is
+# reached through `__private` alone.
 postgres = [
     "dep:anyhow",
+    "dep:jiff1",
     "dep:nest-rs-config",
+    "dep:schemars",
+    "dep:serde",
     "dep:sqlx",
     "dep:thiserror",
     "dep:tokio-util",
@@ -56,6 +60,11 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio"], optional = 
 tokio-util = { workspace = true, optional = true }
 # Behind `postgres`: the database's URL, read before a driver reads it.
 url = { workspace = true, optional = true }
+# Behind `postgres`: the instant a row holds, its text in a body and that text's schema;
+# jiff is in no signature.
+jiff1 = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Self dev-dependency: the suites hold the pool whatever features a caller builds
@@ -84,6 +93,11 @@ sea-orm-migration.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 # The authority's certificate, in a file the URL names.
 tempfile.workspace = true
+# The macros its suites and its examples declare entities with. Path-only: the crate
+# is unpublished until the ORM is handed to apps.
+nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
+# An instant's text in a body.
+serde_json.workspace = true
 
 [lints]
 workspace = true

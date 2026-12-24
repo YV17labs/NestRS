@@ -69,6 +69,12 @@
 
 mod atomic;
 #[cfg(feature = "postgres")]
+mod column;
+#[cfg(feature = "postgres")]
+mod comparison;
+#[cfg(feature = "postgres")]
+mod condition;
+#[cfg(feature = "postgres")]
 mod config;
 #[cfg(feature = "postgres")]
 mod connection;
@@ -82,22 +88,44 @@ mod engine;
 mod engine_error;
 #[cfg(feature = "postgres")]
 mod engines;
+#[cfg(feature = "postgres")]
+mod entity;
 mod error;
 mod executor;
 #[cfg(feature = "postgres")]
+mod expression;
+#[cfg(feature = "postgres")]
 mod lease;
+#[cfg(feature = "postgres")]
+mod literal;
 #[cfg(feature = "postgres")]
 mod module;
 mod notice;
+#[cfg(feature = "postgres")]
+mod order;
 mod outbox;
 #[cfg(feature = "postgres")]
 mod pool;
 #[cfg(feature = "postgres")]
+mod relation;
+#[cfg(feature = "postgres")]
+mod row_reader;
+#[cfg(feature = "postgres")]
+mod select;
+#[cfg(feature = "postgres")]
+mod sql;
+#[cfg(feature = "postgres")]
 mod statement;
+#[cfg(feature = "postgres")]
+mod table;
 mod target;
+#[cfg(feature = "postgres")]
+mod timestamp;
 mod unit;
 #[cfg(feature = "postgres")]
 mod url;
+#[cfg(feature = "postgres")]
+mod value;
 
 pub use atomic::{AtomicBlock, atomic};
 pub use error::{AtomicError, OutboxError, UnhonouredError};
@@ -124,14 +152,29 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
+        column::{Column, column},
+        comparison::{Bounds, Compared, Given},
+        condition::Condition,
         config::{DatabaseConfig, Pooler},
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
+        entity::{ColumnInfo, Entity, EntityInfo, Held, IndexInfo, KeyValue, Stamp, held, stamp},
+        expression::{Expression, generated},
         lease::Lease,
+        literal::{Literal, Slot},
         module::{DatabaseModule, DatabaseSetup},
+        order::{NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
+        relation::{
+            BelongsTo, Emptied, FoundBy, OnDelete, Pointing, RelationInfo, set_null, target,
+        },
+        row_reader::RowReader,
+        select::Select,
         statement::Statement,
+        table::Table,
+        timestamp::{Timestamp, TimestampError},
         url::DatabaseUrl,
+        value::{ColumnType, Ordered, Scalar, SqlType, Value},
     };
 
     /// The span targets this crate owns.

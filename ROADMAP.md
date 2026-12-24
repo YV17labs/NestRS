@@ -150,7 +150,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | A benchmark of its own | `bench/`: a Laravel Rust provider serves every tier of the contract (`bench/contract/CONTRACT.md`); no figure is published |
 
 What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
-(18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MySQL and MariaDB
+(18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MariaDB
 (12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox and row-level filtering.
 
 ## 4. Not planned, and why
@@ -172,6 +172,10 @@ What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), 
 - **MongoDB's own server**: it has been under the SSPL since 2018, which the OSI does not accept as open source, and
   Percona's distribution keeps that license, so it stands with the proprietary ones above. Its open equivalents are
   welcome: a candidate of § 5.
+- **MySQL**: open source too (GPLv2), and set aside by "fewer drivers, each complete" (the owner, 2026-12-24). It gives no
+  row back from a write, bounds a `SELECT` alone and makes no UUID v7, so each guarantee would take a detour of its own to
+  write, test and keep, beside MariaDB, which needs fewer. Whoever has it plugs it in through item 22's contract, or moves
+  to MariaDB or Postgres.
 - **SQLite**: an embedded engine with one writer at a time, which replicas on several hosts cannot share. The outbox they
   relay and every claim between them need a server every replica reaches.
 
@@ -208,7 +212,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 9 | Language models | `nest-rs-ai` | 50–80 h | — | Proposed |
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
-| 12 | A second engine: MySQL and MariaDB | `nest-rs-database` | 80–130 h | item 11 | Accepted |
+| 12 | A second engine: MariaDB | `nest-rs-database` | — | item 11 | Accepted |
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
@@ -226,7 +230,7 @@ The items are numbered as they were written down, and built in this order:
 
 1. **Mail** (4), which keeps no row, and beside it **less to write** (21), but for the part the ORM settles.
 2. **The ORM** (11), designed and approved, then **speed, tier by tier** (20), then
-   **MySQL and MariaDB** (12), then **a database of the developer's own** (22). The owner moved the ORM up on
+   **MariaDB** (12), then **a database of the developer's own** (22). The owner moved the ORM up on
    2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
@@ -459,8 +463,8 @@ Ours are held to semver from their first release: each design is settled before 
   `nest-rs-storage` does (`architecture.md`). `nest-rs-orm` holds entities, queries, relations, `Repo` and migrations,
   and `nest-rs-orm-macros` its decorators. `nest-rs-database`, the port, gains the connection and the engines, so its
   variable is read off its stem, `<PREFIX>_DATABASE__URL`, in place of today's `<PREFIX>_SEAORM__URL`.
-- **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres; its `.claude/decisions/`
-  entry comes with the first change:
+- **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres. The pool, the entities,
+  the conditions and the reads are built, and no app reaches them yet (`the-orm-types-its-entities.md`):
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;
@@ -473,7 +477,9 @@ Ours are held to semver from their first release: each design is settled before 
     with it, and `migrate` runs in a container of its own, its exit code and its answer to a signal telling the truth;
   - an instant is a type of ours over jiff, spelled on the wire as today;
   - a job, a tick and a hook read across tenants through `unscoped` alone, never by naming nothing;
-  - a unit keeps its one transaction, committed on success and rolled back whole on a failure.
+  - a unit keeps its one transaction, committed on success and rolled back whole on a failure;
+  - no other ORM can be plugged in once ours replaces SeaORM (the owner, 2026-12-24): `nest-rs-database`'s extension
+    contract leaves the public API in that same change, with the page and the rules that describe it.
 - **Constraints**:
   - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
     entity and a migration, and the demo, `nestrs g` and the docs' `Data` pages moved in the same change;
@@ -487,29 +493,29 @@ Ours are held to semver from their first release: each design is settled before 
   2026-12-22, and on 2026-12-23 asked for migrations that go down and for the whole of it in one go. The build has
   run since that day, beside what remains of item 4.
 
-### 12. A second engine: MySQL and MariaDB — `nest-rs-database`
+### 12. A second engine: MariaDB — `nest-rs-database`
 
 - **Today**: Postgres alone. The build compiles `sqlx-postgres` only, and each guarantee reads Postgres: SQLSTATE `40001`,
   `40P01` and `57014` (`crates/nest-rs-seaorm/src/error.rs`), `statement_timeout`, `INSERT … ON CONFLICT … RETURNING` in
   `Repo`, the outbox's `FOR UPDATE SKIP LOCKED`, a unique key read from `pg_class`, and the predicate check run on
   Postgres's writer.
 - **Laravel Rust**: Postgres, MySQL, MariaDB and SQLite on sqlx, MariaDB a dialect of its own on MySQL's driver.
-- **What it serves**: the most used open-source SQL server after Postgres, and the apps already running on it.
-- **Builds on**: item 11's engine seam, in `nest-rs-database`; `mysql://` and `mariadb://` pick the engine.
+- **What it serves**: the apps whose data is on MariaDB, and those that can move there from MySQL.
+- **Builds on**: item 11's engine seam, in `nest-rs-database`; `mariadb://` picks the engine, on sqlx's MySQL driver.
 - **Constraints**:
-  - supported whole (`AGENTS.md`): MySQL standalone, replicated and in InnoDB Cluster, MariaDB standalone, replicated and
-    in Galera, each over verified TLS; one server of each in CI, and every other shape a dev container environment of its
-    own (`one-server-per-backend.md`);
-  - each guarantee gets its twin and its test: the error each server raises for a statement past its bound or a lock
-    wait, `SKIP LOCKED`, the unique key read from `information_schema`, and the predicate check on its quoting
-    (backticks, backslash escapes);
-  - no `RETURNING` on MySQL: a write reads its row back in its transaction;
-  - MariaDB's `max_statement_time` bounds every statement, MySQL's `max_execution_time` a `SELECT` alone: a write there
-    is bounded by the client, which stops it on the server (`KILL QUERY`), proved by a test;
+  - supported whole (`AGENTS.md`): standalone, replicated and in Galera, each over verified TLS; one server in CI, and
+    every other shape a dev container environment of its own (`one-server-per-backend.md`);
+  - MySQL's server is refused at boot, by a sentence naming it: what is proved on MariaDB says nothing of it;
+  - each guarantee gets its twin and its test: the error the server raises for a statement past its bound
+    (`max_statement_time`) or a lock wait, `SKIP LOCKED`, the unique key read from `information_schema`, and the
+    predicate check on its quoting (backticks, backslash escapes);
+  - a write gives its row back by `RETURNING` where the version taken has it, and by a read in its transaction where it
+    does not;
+  - a key is a UUID v7 minted by the ORM before the row is sent, as on Postgres;
   - DDL commits implicitly, so a migration that fails halfway stays half applied: the migration runner and the docs say
     so;
-  - the benchmark's two database tiers then read MySQL too, on every provider (`bench/contract/CONTRACT.md`).
-- **History**: the owner said yes on 2026-12-02.
+  - the benchmark's two database tiers then read MariaDB too, on every provider (`bench/contract/CONTRACT.md`).
+- **History**: the owner said yes on 2026-12-02 to MySQL and MariaDB, and kept MariaDB alone on 2026-12-24 (§ 4).
 
 ### 16. Notifications — `nest-rs-notifications`
 
@@ -628,8 +634,8 @@ Ours are held to semver from their first release: each design is settled before 
   filter, the transactions and the migrations stay as they are.
 - **Any other** is a module of its own, beside the ORM: relations, transactions and `condition!` are SQL, and one ORM over
   both worlds would offer only what they share.
-- **Builds on**: item 12. Three engines show what a contract holds in common, where Postgres alone would publish its own
-  shape.
+- **Builds on**: item 12. Two engines show what a contract holds in common, where Postgres alone would publish its own
+  shape. MySQL is the first a community is likely to write.
 - **Constraints**:
   - no obligation has a default, so the compiler lists what an engine leaves out;
   - a contract kit in `nest-rs-testing` runs the guarantees against it: the row filter, every wait bounded, TLS verified,

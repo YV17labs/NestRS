@@ -11,6 +11,7 @@ use crate::engine_error::EngineError;
 use crate::engines::PostgresEngine;
 use crate::statement::Statement;
 use crate::url::Address;
+use crate::value::Value;
 
 /// One kind of database server.
 pub(crate) trait Engine: Send + Sync {
@@ -38,11 +39,19 @@ pub(crate) trait Session: Send {
     /// Ask the server whether it still answers.
     fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>>;
 
-    /// Run `statement`, and answer how many rows it read or wrote.
-    fn run(&mut self, statement: Statement) -> BoxFuture<'_, Result<u64, EngineError>>;
+    /// Run `statement`, its answer read to its end.
+    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>>;
 
     /// Say goodbye to the server, then close.
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
+}
+
+/// What the server answered a statement.
+pub(crate) struct Answer {
+    /// How many rows it read or wrote.
+    pub(crate) rows: u64,
+    /// The values read, row by row, or the first no field reads.
+    pub(crate) values: Result<Vec<Value>, EngineError>,
 }
 
 /// The engine a URL's `scheme` names.

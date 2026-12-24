@@ -1,0 +1,163 @@
+error[E0277]: `{integer}` does not compare with a `std::string::String`
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:14:28
+   |
+14 |     let _ = Post::title.eq(3);
+   |                         -- ^ the column holds a `std::string::String`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Compared<Post, std::string::String>` is not implemented for `{integer}`
+   = note: a secret is compared with a `Secret::from(...)`
+   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+help: the trait `nest_rs::database::__private::Compared<E, std::string::String>` is implemented for `&str`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   | impl<E> Compared<E, String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// It is `value`.
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `std::option::Option<{integer}>` does not compare with a `i64`
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:15:28
+   |
+15 |     let _ = Post::votes.eq(Some(3));
+   |                         -- ^^^^^^^ the column holds a `i64`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Compared<Post, i64>` is not implemented for `std::option::Option<{integer}>`
+   = note: a secret is compared with a `Secret::from(...)`
+   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+help: the trait `nest_rs::database::__private::Compared<E, std::string::String>` is implemented for `&str`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   | impl<E> Compared<E, String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// It is `value`.
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the column holds a `i64`, and this is a `&str`
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:16:31
+   |
+16 |     let _ = Post::votes.is_in(["three"]);
+   |                         ----- ^^^^^^^^^ the trait `nest_rs::database::__private::Given<i64>` is not implemented for `&str`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+help: the following other types implement trait `nest_rs::database::__private::Given<T>`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   | impl Given<String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&str`
+...
+   | impl Given<String> for &&str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&&str`
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::is_in`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+...
+   |             pub fn is_in(
+   |                 self,
+   |                 values: impl IntoIterator<Item: Given<T::Scalar>>,
+   |                                                 ^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::is_in`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `is_null` found for struct `nest_rs::database::__private::Column<Post, i64>` in the current scope
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:17:22
+   |
+17 |     let _ = Post::id.is_null();
+   |                      ^^^^^^^ method not found in `nest_rs::database::__private::Column<Post, i64>`
+   |
+   = note: the method was found for `nest_rs::database::__private::Column<E, std::option::Option<T>>`
+
+error[E0599]: the method `contains` exists for struct `nest_rs::database::__private::Column<Post, std::option::Option<i64>>`, but its trait bounds were not satisfied
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:18:25
+   |
+18 |     let _ = Post::votes.contains("3");
+   |                         ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $RUST/core/src/option.rs
+   |
+   | pub enum Option<T> {
+   | ------------------ doesn't satisfy `<_ as ColumnType>::Scalar = String`
+   |
+   = note: the following trait bounds were not satisfied:
+           `<std::option::Option<i64> as nest_rs::database::__private::ColumnType>::Scalar = std::string::String`
+
+error[E0277]: `&std::option::Option<{integer}>` does not compare with a `i64`
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:19:28
+   |
+19 |     let _ = Post::votes.eq(&Some(3));
+   |                         -- ^^^^^^^^ the column holds a `i64`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Compared<Post, i64>` is not implemented for `&std::option::Option<{integer}>`
+   = note: a secret is compared with a `Secret::from(...)`
+   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+help: the trait `nest_rs::database::__private::Compared<E, std::string::String>` is implemented for `&str`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   | impl<E> Compared<E, String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// It is `value`.
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `&str` does not compare with a `Secret<std::string::String>`
+  --> tests/integration/diagnostics/database/compared_with_another_type.rs:20:28
+   |
+20 |     let _ = Post::token.eq("x");
+   |                         -- ^^^ the column holds a `Secret<std::string::String>`
+   |                         |
+   |                         required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Compared<Post, Secret<std::string::String>>` is not implemented for `&str`
+   = note: a secret is compared with a `Secret::from(...)`
+   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+help: the trait `nest_rs::database::__private::Compared<E, std::string::String>` is implemented for `&str`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   | impl<E> Compared<E, String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// It is `value`.
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)

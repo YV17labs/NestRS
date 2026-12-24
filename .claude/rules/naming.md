@@ -5,7 +5,8 @@ its type, and a reader who knows the convention guesses the next name without
 asking. You cannot check a name alone — a name judged alone always passes — only
 the set it joins. `architecture.md` applies this to an app's modules, files and
 types; these principles cover every name. Rust's own conventions (rustc lints,
-API guidelines) come first.
+API guidelines) come first, but for a column's constant, which takes its field's
+name and case: `Post::title`.
 
 ## Every name
 

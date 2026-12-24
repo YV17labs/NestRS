@@ -1,0 +1,220 @@
+//! [`Condition`] — what a row meets, always one operand of the statement it stands in.
+
+use std::marker::PhantomData;
+use std::ops::{BitAnd, BitOr, Not};
+
+use crate::expression::Expr;
+use crate::sql::Sql;
+
+/// What a row of `E` meets: comparisons of its columns, joined with `&`, `|` and `!`. Rust
+/// keeps `&&` and `||` for a `bool`, which this is not.
+///
+/// It is a tree, never a text, so what it writes is one operand whatever its values:
+/// nothing beside it, a row's filter among them, can be left out by it.
+///
+/// ```
+/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     title: String,
+///     votes: i64,
+/// }
+///
+/// let read = Post::title.starts_with("Rust") | Post::votes.gte(10);
+/// let posts = Select::<Post>::unscoped().filter(read).statement();
+/// assert!(posts.text().ends_with(r#" WHERE (t1."title" LIKE $1::text OR t1."votes" >= $2::bigint)"#));
+/// ```
+///
+/// What no comparison says is written in SQL by `condition!`, which refuses at compile
+/// time a text that would read a table or leave its parentheses:
+///
+/// ```
+/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm_macros::{condition, entity};
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     body: String,
+/// }
+///
+/// let words = "rust orm";
+/// let found = condition!(
+///     "to_tsvector('simple', {Post::body}) @@ plainto_tsquery('simple', {words})"
+/// );
+/// let posts = Select::<Post>::unscoped().filter(found).statement();
+/// assert!(posts.text().ends_with("@@ plainto_tsquery('simple', ($1::text)))"));
+/// ```
+pub struct Condition<E> {
+    pub(crate) node: Node,
+    of: PhantomData<fn() -> E>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Node {
+    Compare(Expr, Op, Expr),
+    /// Whether it is null, or is not.
+    Null(Expr, bool),
+    /// One that is true by itself.
+    Holds(Expr),
+    All(Vec<Node>),
+    Any(Vec<Node>),
+    Not(Box<Node>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Op {
+    Eq,
+    Ne,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+    DistinctFrom,
+    In,
+    NotIn,
+    Like,
+    ILike,
+}
+
+impl Op {
+    /// What stands between its two sides, and after them.
+    fn texts(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Eq => (" = ", ""),
+            Self::Ne => (" <> ", ""),
+            Self::Lt => (" < ", ""),
+            Self::Lte => (" <= ", ""),
+            Self::Gt => (" > ", ""),
+            Self::Gte => (" >= ", ""),
+            Self::DistinctFrom => (" IS DISTINCT FROM ", ""),
+            Self::In => (" = ANY(", ")"),
+            Self::NotIn => (" <> ALL(", ")"),
+            Self::Like => (" LIKE ", ""),
+            Self::ILike => (" ILIKE ", ""),
+        }
+    }
+}
+
+impl<E> Condition<E> {
+    pub(crate) fn new(node: Node) -> Self {
+        Self {
+            node,
+            of: PhantomData,
+        }
+    }
+
+    /// The one every row meets.
+    pub fn always() -> Self {
+        Self::new(Node::All(Vec::new()))
+    }
+
+    /// The one no row meets.
+    pub fn never() -> Self {
+        Self::new(Node::Any(Vec::new()))
+    }
+}
+
+impl<E> Clone for Condition<E> {
+    fn clone(&self) -> Self {
+        Self::new(self.node.clone())
+    }
+}
+
+impl<E> BitAnd for Condition<E> {
+    type Output = Self;
+
+    fn bitand(self, other: Self) -> Self {
+        let of = |node| match node {
+            Node::All(nodes) => nodes,
+            node => vec![node],
+        };
+        let mut nodes = of(self.node);
+        nodes.extend(of(other.node));
+        Self::new(Node::All(nodes))
+    }
+}
+
+impl<E> BitOr for Condition<E> {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        let of = |node| match node {
+            Node::Any(nodes) => nodes,
+            node => vec![node],
+        };
+        let mut nodes = of(self.node);
+        nodes.extend(of(other.node));
+        Self::new(Node::Any(nodes))
+    }
+}
+
+impl<E> Not for Condition<E> {
+    type Output = Self;
+
+    fn not(self) -> Self {
+        Self::new(Node::Not(Box::new(self.node)))
+    }
+}
+
+impl Node {
+    /// Both sides in lower case where either is.
+    pub(crate) fn compare(left: Expr, op: Op, right: Expr) -> Self {
+        if matches!(
+            (&left, &right),
+            (Expr::Caseless(_), _) | (_, Expr::Caseless(_))
+        ) {
+            return Self::Compare(left.caseless(), op, right.caseless());
+        }
+        Self::Compare(left, op, right)
+    }
+
+    /// One operand: a comparison, `TRUE`, `FALSE`, `NOT (…)` or a parenthesised group.
+    pub(crate) fn write(self, sql: &mut Sql) {
+        match self {
+            Self::Compare(left, op, right) => {
+                let (between, after) = op.texts();
+                left.write(sql);
+                sql.push(between);
+                right.write(sql);
+                sql.push(after);
+            }
+            Self::Null(held, null) => {
+                held.write(sql);
+                sql.push(if null { " IS NULL" } else { " IS NOT NULL" });
+            }
+            Self::Holds(held) => held.write(sql),
+            Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
+            Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
+            Self::Not(node) => {
+                sql.push("NOT (");
+                node.write(sql);
+                sql.push(")");
+            }
+        }
+    }
+}
+
+/// `nodes` joined by `joint` between parentheses, one alone standing bare; `empty`
+/// where there is none.
+fn group(nodes: Vec<Node>, joint: &'static str, empty: &'static str, sql: &mut Sql) {
+    let several = nodes.len() > 1;
+    if nodes.is_empty() {
+        sql.push(empty);
+    }
+    if several {
+        sql.push("(");
+    }
+    for (place, node) in nodes.into_iter().enumerate() {
+        if place > 0 {
+            sql.push(joint);
+        }
+        node.write(sql);
+    }
+    if several {
+        sql.push(")");
+    }
+}

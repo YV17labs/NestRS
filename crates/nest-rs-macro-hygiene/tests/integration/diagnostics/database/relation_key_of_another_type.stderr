@@ -1,0 +1,41 @@
+error[E0277]: this key holds a `i32`, and the row it points to is found by a `i64`
+  --> tests/integration/diagnostics/database/relation_key_of_another_type.rs:18:17
+   |
+18 |     pub author: BelongsTo<User>,
+   |                 ^^^^^^^^^^^^^^^ a key of another type
+   |
+   = help: the trait `nest_rs::database::__private::FoundBy<i32>` is not implemented for `i64`
+   = note: a relation's key has the type of the key it points to, or is an `Option` of it
+note: required by a bound in `nest_rs::database::__private::target`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn target<R: Pointing, K: ColumnType>() -> fn() -> &'static EntityInfo
+   | where
+   |     <R::To as Entity>::Key: FoundBy<K::Scalar>,
+   |                             ^^^^^^^^^^^^^^^^^^ required by this bound in `target`
+
+error[E0277]: `Account` is no entity
+  --> tests/integration/diagnostics/database/relation_key_of_another_type.rs:20:18
+   |
+14 | #[entity]
+   | --------- in this attribute macro expansion
+...
+20 |     pub account: BelongsTo<Account>,
+   |                  ^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `nest_rs::database::__private::Entity` is not implemented for `Account`
+  --> tests/integration/diagnostics/database/relation_key_of_another_type.rs:12:1
+   |
+12 | pub struct Account;
+   | ^^^^^^^^^^^^^^^^^^
+   = note: write `#[entity]` on the struct: each field is a column
+help: the following other types implement trait `nest_rs::database::__private::Entity`
+  --> tests/integration/diagnostics/database/relation_key_of_another_type.rs:7:1
+   |
+ 7 | #[entity]
+   | ^^^^^^^^^ `User`
+...
+14 | #[entity]
+   | ^^^^^^^^^ `Post`
+   = note: required for `nest_rs::database::__private::BelongsTo<Account>` to implement `nest_rs::database::__private::Pointing`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

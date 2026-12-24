@@ -1,0 +1,18 @@
+error[E0277]: a `i64` is never null, and `on_delete = set_null` empties it
+  --> tests/integration/diagnostics/database/on_delete_set_null_on_a_required_key.rs:14:20
+   |
+14 |     pub author_id: i64,
+   |                    ^^^ a key that is never null
+   |
+   = help: the trait `nest_rs::database::__private::Emptied` is not implemented for `i64`
+   = note: make the key an `Option`, or say `cascade` or `restrict`
+help: the trait `nest_rs::database::__private::Emptied` is implemented for `std::option::Option<T>`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | impl<T: Scalar> Emptied for Option<T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::database::__private::set_null`
+  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+   |
+   | pub const fn set_null<K: Emptied>() -> OnDelete {
+   |                          ^^^^^^^ required by this bound in `set_null`

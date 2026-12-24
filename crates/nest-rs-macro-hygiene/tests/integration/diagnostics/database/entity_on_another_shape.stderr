@@ -1,0 +1,38 @@
+error: #[entity] applies to a struct with named fields, and this is a tuple struct — each field is a column (e.g. `#[entity] pub struct Post { pub id: Uuid, pub title: String }`)
+ --> tests/integration/diagnostics/database/entity_on_another_shape.rs:7:1
+  |
+7 | pub struct Post(i64);
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error: #[entity] applies to a struct with named fields, and this is an enum — each field is a column (e.g. `#[entity] pub struct Post { pub id: Uuid, pub title: String }`)
+  --> tests/integration/diagnostics/database/entity_on_another_shape.rs:10:1
+   |
+10 | / pub enum PostStatus {
+11 | |     Draft,
+12 | |     Published,
+13 | | }
+   | |_^
+
+error: #[entity] applies to a struct with named fields, and this is a unit struct — each field is a column (e.g. `#[entity] pub struct Post { pub id: Uuid, pub title: String }`)
+  --> tests/integration/diagnostics/database/entity_on_another_shape.rs:16:1
+   |
+16 | pub struct Marker;
+   | ^^^^^^^^^^^^^^^^^^
+
+error: #[entity] takes no generic parameter: a column holds one type
+  --> tests/integration/diagnostics/database/entity_on_another_shape.rs:19:15
+   |
+19 | pub struct Row<T> {
+   |               ^^^
+
+error: #[entity] derives `Clone` and `Debug`: take it off
+  --> tests/integration/diagnostics/database/entity_on_another_shape.rs:25:21
+   |
+25 | #[derive(PartialEq, Clone, std::fmt::Debug)]
+   |                     ^^^^^
+
+error: #[entity] derives `Clone` and `Debug`: take it off
+  --> tests/integration/diagnostics/database/entity_on_another_shape.rs:25:38
+   |
+25 | #[derive(PartialEq, Clone, std::fmt::Debug)]
+   |                                      ^^^^^

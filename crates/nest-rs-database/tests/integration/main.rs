@@ -9,13 +9,19 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+mod condition;
 mod dialer;
 mod direct_dialer;
 mod engines;
+mod entity;
 mod lease;
+mod literal;
 mod module;
+mod order;
 mod outbox;
 mod pool;
 mod postgres_peer;
+mod relation;
+mod select;
 mod still_clock;
 mod unit;

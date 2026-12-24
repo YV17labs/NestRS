@@ -23,6 +23,8 @@ test is a defect. `TestDatabase`'s rustdoc holds how a test asks.
   first held then dropped like the rest, and no other name.
 - The database outlives the app, and goes with it, a boot refused past its build included.
   What is still connected to it is ended.
+- An app opens the clone whatever it pins or its test seeds. A builder given two databases
+  refuses its boot: the last would win in silence, and the app could run on the developer's.
 - A list that fails says the file, the line and the code to every test that asks, and leaves
   no database behind. The runner is not heard in the test's own log capture.
 - A test waits at most ten minutes for a template and thirty seconds for the drop. A drop
@@ -62,6 +64,14 @@ flushes new files.
 - A template in daily use is made again once a day: Postgres keeps no last use.
 - Whoever changes how the runner applies a list, and not the list, keeps today's template:
   drop it.
-- The pool settings an app pins in code are not read. The environment's are.
+- The pool settings an app pins or a test seeds are not read, a size of the pool included.
+  The environment's are.
+- An app that opens no database refuses `.database`, as it refuses any override nothing reads.
+- A test whose session is lost no longer holds its name: another test that ends may drop the
+  database under it, and its next statement fails.
+- A list that fails is tried by one test at a time, since no template is left to say so: many
+  tests on a slow one wait in turn.
+- No test of the suite reaches the two bounds. A waiter and a maker were held at one second by
+  hand.
 - Postgres alone. MariaDB has no template, and its engine will bring its own way under the
   same call.

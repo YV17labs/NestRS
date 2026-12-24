@@ -1,6 +1,7 @@
 //! [`Day`] — a day of the calendar as one zone lives it.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use jiff1::civil;
 use jiff1::tz::{AmbiguousOffset, TimeZone};
@@ -77,29 +78,35 @@ impl Day {
     /// From its first instant to the first of the next day, which is out.
     pub fn instants(&self) -> Range<Timestamp> {
         let day = self.date.0.civil().date();
-        let next = day.tomorrow();
-        let end = next.map_or(Timestamp::LAST, |next| first(&self.zone, next));
-        first(&self.zone, day)..end
+        let start = first(&self.zone, day);
+        let end = match day.tomorrow() {
+            Ok(next) => first(&self.zone, next),
+            // The last date there is, on which no clock changes.
+            Err(_) => start + Duration::from_secs(86_400),
+        };
+        start..end
     }
 }
 
 /// The first instant of `day` in `zone`, the one after the gap where a clock skips its
 /// midnight.
 fn first(zone: &TimeZone, day: civil::Date) -> Timestamp {
-    let midnight = zone.to_ambiguous_timestamp(day.to_datetime(civil::Time::midnight()));
-    let first = match midnight.offset() {
+    let there = day.to_datetime(civil::Time::midnight());
+    let midnight = zone.to_ambiguous_timestamp(there);
+    let micros = match midnight.offset() {
         // A clock skipping from 23:30 to 00:30 starts the day where it lands.
         AmbiguousOffset::Gap { .. } => {
             let before = midnight.earlier().ok();
             let change = before.and_then(|before| zone.following(before).next());
-            change.map(|change| change.timestamp())
+            change.map(|change| change.timestamp().as_microsecond())
         }
-        _ => midnight.compatible().ok(),
+        // By its offset: jiff's own instants end at 9999-12-30T22:00:00Z.
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            let shown = Timestamp::from_civil(there).as_microsecond();
+            Some(shown - i64::from(offset.seconds()) * 1_000_000)
+        }
     };
-    // jiff's instants end a day before ours.
-    first.map_or(Timestamp::LAST, |first| {
-        Timestamp::clamped(first.as_microsecond())
-    })
+    micros.map_or(Timestamp::LAST, Timestamp::clamped)
 }
 
 #[cfg(test)]
@@ -142,6 +149,43 @@ mod tests {
                 "2011-12-30",
                 "2011-12-30T10:00:00Z",
                 "2011-12-30T10:00:00Z",
+            ),
+            // The last days there are, and the first.
+            (
+                "UTC",
+                "9999-12-30",
+                "9999-12-30T00:00:00Z",
+                "9999-12-31T00:00:00Z",
+            ),
+            (
+                "UTC",
+                "9999-12-31",
+                "9999-12-31T00:00:00Z",
+                "9999-12-31T23:59:59.999999Z",
+            ),
+            (
+                "America/Los_Angeles",
+                "9999-12-30",
+                "9999-12-30T08:00:00Z",
+                "9999-12-31T08:00:00Z",
+            ),
+            (
+                "America/Los_Angeles",
+                "9999-12-31",
+                "9999-12-31T08:00:00Z",
+                "9999-12-31T23:59:59.999999Z",
+            ),
+            (
+                "Asia/Tokyo",
+                "9999-12-31",
+                "9999-12-30T15:00:00Z",
+                "9999-12-31T15:00:00Z",
+            ),
+            (
+                "Europe/Paris",
+                "0000-01-01",
+                "0000-01-01T00:00:00Z",
+                "0000-01-01T23:50:39Z",
             ),
         ] {
             let date: Date = date.parse().expect(date);

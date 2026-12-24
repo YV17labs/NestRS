@@ -339,7 +339,7 @@ Your crate reaches it as `nest_rs::testing::queue_kit!` and
 test's process, whose leases run on paused time.
 
 `purge` empties a queue, `lapse` makes every lease lapse, and `take` hands every
-delivery to a holder that lapses at once. Twelve tests pass, among them a worker
+delivery to a holder that lapses at once. Thirteen tests pass, among them a worker
 dying mid-attempt, the stall limit, the drain and an envelope enqueued twice.
 
 ## What fails if you get it wrong

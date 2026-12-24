@@ -3,6 +3,7 @@
 
 use std::any::Any;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -26,17 +27,40 @@ pub use http::TestApp;
 /// job run spawns `OutboxRelay` beside its worker.
 pub struct TestAppBuilder {
     inner: AppBuilder,
-    /// The database [`ephemeral_database`](Self::ephemeral_database) creates
-    /// at the boot.
-    #[cfg(feature = "orm")]
-    pub(crate) database: Option<crate::database::DatabaseFixture>,
+    /// What makes the app's database, at the boot.
+    database: Option<DatabaseFixture>,
+}
+
+/// Makes a database and hands back the builder seeded with what reaches it, and what drops it.
+type DatabaseFixture = Box<
+    dyn FnOnce(AppBuilder) -> Pin<Box<dyn Future<Output = Result<(AppBuilder, Held)>> + Send>>
+        + Send,
+>;
+
+/// A guard, held for its drop.
+type Held = Box<dyn Any + Send + Sync>;
+
+/// `builder`, booting on the database `make` makes: seeded with what reaches it, and keeping
+/// what drops it until the app is gone.
+pub fn on_database<F, Fut, D>(mut builder: TestAppBuilder, make: F) -> TestAppBuilder
+where
+    F: FnOnce(AppBuilder) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(AppBuilder, D)>> + Send + 'static,
+    D: Any + Send + Sync,
+{
+    builder.database = Some(Box::new(|app| {
+        Box::pin(async {
+            let (app, database) = make(app).await?;
+            Ok((app, Box::new(database) as Held))
+        })
+    }));
+    builder
 }
 
 /// What a booted test app keeps alive beside its container, dropped after it.
 pub(crate) struct Kept {
-    /// Held for its drop, which drops the database once the app is gone.
-    #[cfg(feature = "orm")]
-    pub(crate) database: Option<crate::EphemeralDatabase>,
+    /// Drops the database once the app is gone.
+    _database: Option<Held>,
     /// What signs the tokens the app verifies, with
     /// [`ephemeral_signing_key`](TestAppBuilder::ephemeral_signing_key).
     #[cfg(feature = "authn")]
@@ -53,7 +77,6 @@ impl TestAppBuilder {
         crate::package::publish_package_identity();
         Self {
             inner: App::builder(),
-            #[cfg(feature = "orm")]
             database: None,
         }
     }
@@ -63,35 +86,29 @@ impl TestAppBuilder {
     /// signer of its tokens proven. A boot failing past the build is closed
     /// before the error returns.
     pub(crate) async fn boot(self) -> Result<(App, Kept)> {
-        #[cfg(feature = "orm")]
-        let (inner, database) = crate::database::seeded(self.inner, self.database).await?;
-        #[cfg(not(feature = "orm"))]
-        let inner = self.inner;
+        let (inner, mut database) = match self.database {
+            Some(make) => {
+                let (inner, database) = make(self.inner).await?;
+                (inner, Some(database))
+            }
+            None => (self.inner, None),
+        };
         let app = inner.build().await?;
         let settled = async {
             #[cfg(feature = "queue")]
             nest_rs_queue::__private::arm_outbox(app.container()).await?;
             anyhow::Ok(Kept {
-                #[cfg(feature = "orm")]
-                database: None,
                 #[cfg(feature = "mail")]
                 mail: crate::MailCapture::seated(app.container())?,
                 #[cfg(feature = "authn")]
                 signer: crate::signer::Signer::proven(app.container()).await?,
+                // Taken last: a refused app closes before its database drops.
+                _database: database.take(),
             })
         }
         .await;
         match settled {
-            Ok(kept) => {
-                // Handed over last: a refused app closes before its database drops.
-                #[cfg(feature = "orm")]
-                let mut kept = kept;
-                #[cfg(feature = "orm")]
-                {
-                    kept.database = database;
-                }
-                Ok((app, kept))
-            }
+            Ok(kept) => Ok((app, kept)),
             Err(refused) => {
                 app.close().await;
                 Err(refused)

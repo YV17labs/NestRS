@@ -130,6 +130,8 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::app::on_database;
+
     /// What `queue_kit!` expands to: the cases and the runner each one goes through.
     #[cfg(feature = "queue")]
     pub mod queue {

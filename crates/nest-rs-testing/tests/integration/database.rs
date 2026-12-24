@@ -4,10 +4,11 @@
 //! included, is said by its SQLSTATE, never the value the server quoted.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use nest_rs_testing::{EphemeralDatabase, TestAuthority};
+use nest_rs_testing::__private::on_database;
+use nest_rs_testing::{EphemeralDatabase, HeadlessApp, TestAuthority};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -223,4 +224,38 @@ async fn a_refusal_the_fixture_meets_names_no_value_the_server_quoted() {
     let printed = nest_rs_testing::printed(&*refused);
     assert!(printed.contains("22P02"), "said by its SQLSTATE: {printed}");
     assert!(!printed.contains(MARKED), "{printed}");
+}
+
+/// Says its name once it is dropped.
+struct Told(&'static str, Arc<Mutex<Vec<&'static str>>>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        self.1.lock().expect("no one panicked").push(self.0);
+    }
+}
+
+#[tokio::test]
+async fn an_app_is_built_on_the_database_made_for_it_which_outlives_it() {
+    for refused in [false, true] {
+        let gone = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&gone);
+        let mut builder = on_database(HeadlessApp::builder(), |app| async {
+            let connection = Told("its connection", Arc::clone(&told));
+            Ok((app.provide(connection), Told("the database", told)))
+        });
+        if refused {
+            // Past the build: this app verifies no token.
+            builder = builder.ephemeral_signing_key();
+        }
+        let booted = builder.build_headless().await;
+        assert_eq!(booted.is_err(), refused);
+        if let Ok(app) = booted {
+            assert!(app.container().get::<Told>().is_some());
+            assert!(gone.lock().expect("no one panicked").is_empty());
+            app.close().await;
+        }
+        let gone = gone.lock().expect("no one panicked");
+        assert_eq!(*gone, ["its connection", "the database"]);
+    }
 }

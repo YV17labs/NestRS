@@ -203,8 +203,8 @@ fn is_a_slot(path: &Path, stem: &str, source: &Source) -> bool {
     if folder != "src" {
         subject.extend(folders.iter().flat_map(|folder| folder.split('_')));
     }
-    let paired = source.vocabulary.iter().any(|ty| {
-        words_of(ty)
+    let paired = source.types.iter().any(|ty| {
+        words_of(&ty.name)
             .iter()
             .any(|word| subject.iter().any(|stem_word| reach(stem_word, word)))
     });
@@ -711,6 +711,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let scan = scan_one(dir.path(), "connection.rs", "pub struct RedisConnection;");
         assert!(scan.findings.is_empty());
+    }
+
+    #[test]
+    fn a_stem_an_alias_reaches_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "pub type Outcome = Result<Settled, Failure>;\npub struct Settled(());";
+        let scan = scan_one(dir.path(), "outcome.rs", body);
+        assert!(scan.findings.is_empty(), "{:?}", scan.findings);
+    }
+
+    /// `pin_project!` takes the type it projects as an item, which is the file's like any
+    /// other: one its stem reaches, and one that leads to no other file.
+    #[test]
+    fn a_type_declared_in_a_macro_s_items_is_the_file_s() {
+        let body = "pin_project! {\n    pub struct GuardedBody<B> { #[pin] inner: B }\n    \
+                    impl<B> PinnedDrop for GuardedBody<B> { fn drop(this: Pin<&mut Self>) {} }\n\
+                    }\nstruct Signal;";
+        for (file, refused) in [("body.rs", 0), ("principal.rs", 1)] {
+            let dir = tempfile::tempdir().unwrap();
+            let scan = scan_one(dir.path(), file, body);
+            assert_eq!(scan.findings.len(), refused, "{file}: {:?}", scan.findings);
+        }
+    }
+
+    /// The crate of an edge declares what a host of it implements in the host's own file.
+    #[test]
+    fn a_host_s_file_holds_the_trait_a_host_implements() {
+        for (file, declared, refused) in [
+            ("controller.rs", "ControllerHost", 0),
+            ("resolver.rs", "ResolverHost", 0),
+            ("controller.rs", "ResolverHost", 1),
+            ("controller.rs", "UsersControllerHost", 1),
+            ("guard.rs", "GuardHost", 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let scan = scan_one(dir.path(), file, &format!("pub trait {declared} {{}}"));
+            assert_eq!(scan.findings.len(), refused, "{file} {declared}");
+        }
     }
 
     #[test]

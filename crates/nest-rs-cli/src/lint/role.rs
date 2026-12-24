@@ -1235,7 +1235,8 @@ pub(super) fn judge(place: &Place, source: &Source, module: &[String]) -> Vec<Br
 }
 
 /// The word the file's role gives, where it declares types and none ends in
-/// it. A custom provider's file may be a function's namespace.
+/// it. A host's file may hold the trait a host implements, `ControllerHost`, and a custom
+/// provider's be a function's namespace.
 fn vacancy(place: &Place, declared: &[&str], exports_fn: bool) -> Option<&'static str> {
     let role = Role::of_stem(&place.stem);
     let word = if place.stem == "error" {
@@ -1244,8 +1245,10 @@ fn vacancy(place: &Place, declared: &[&str], exports_fn: bool) -> Option<&'stati
         role?.word()
     };
     let a_namespace = exports_fn && role.is_some_and(|role| role.shape() == Shape::Provider);
-    (!declared.is_empty() && !a_namespace && !declared.iter().any(|name| name.ends_with(word)))
-        .then_some(word)
+    let is_a_host = matches!(role, Some(Role::Host(_)));
+    let of_its_role =
+        |name: &&str| name.ends_with(word) || is_a_host && name.strip_suffix("Host") == Some(word);
+    (!declared.is_empty() && !a_namespace && !declared.iter().any(of_its_role)).then_some(word)
 }
 
 #[cfg(test)]

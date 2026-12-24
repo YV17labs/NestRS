@@ -329,7 +329,7 @@ fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
 
 const NO_LIST: &str = "an array that is no list: it holds a null, or has other dimensions";
 
-/// The values of an array of one dimension counted from 1, as [`write`] writes it: counted
+/// The values of an array of one dimension counted from 1, as [`write()`] writes it: counted
 /// otherwise, the database would find it other than the same values here.
 fn list(item: &'static SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
     fn next(left: &mut &[u8]) -> Option<i32> {

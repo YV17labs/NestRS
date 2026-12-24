@@ -71,6 +71,8 @@ mod atomic;
 #[cfg(feature = "postgres")]
 mod column;
 #[cfg(feature = "postgres")]
+mod column_name;
+#[cfg(feature = "postgres")]
 mod comparison;
 #[cfg(feature = "postgres")]
 mod condition;
@@ -100,6 +102,8 @@ mod error;
 mod executor;
 #[cfg(feature = "postgres")]
 mod expression;
+#[cfg(feature = "postgres")]
+mod field;
 #[cfg(feature = "postgres")]
 mod json;
 #[cfg(feature = "postgres")]
@@ -170,7 +174,8 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
-        column::{Column, column},
+        column::Column,
+        column_name::ColumnName,
         comparison::{Bounds, Compared, Containing, Given},
         condition::Condition,
         config::{DatabaseConfig, Pooler},
@@ -179,8 +184,12 @@ pub mod __private {
         decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
-        entity::{ColumnInfo, Entity, EntityInfo, Held, IndexInfo, KeyValue, Stamp, held, stamp},
+        entity::{ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, stamp},
         expression::{Expression, generated},
+        field::{
+            Constant, Field, FieldInfo, GivenGroup, MemberInfo, Members, columns, holds, indexed,
+            member, place,
+        },
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath},
         lease::Lease,

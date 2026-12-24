@@ -1,0 +1,47 @@
+error[E0080]: evaluation panicked: an `Option` of a group whose every field is an `Option` cannot tell none from empty: drop the outer `Option`
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^ evaluation of `<Letter as nest_rs::database::__private::Entity>::info::INFO` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: two fields of this entity are one column, a group's being named after its field: name one otherwise with `#[column(name = ...)]`
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:23:1
+   |
+23 | #[entity]
+   | ^^^^^^^^^ evaluation of `<Parcel as nest_rs::database::__private::Entity>::info::INFO` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:23:1
+   |
+23 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: a column's name is 63 bytes at most, and a group's opens with its field's: shorten it with `#[column(name = ...)]`
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:30:1
+   |
+30 | #[entity]
+   | ^^^^^^^^^ evaluation of `<Crate as nest_rs::database::__private::Entity>::info::INFO` failed here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+  --> tests/integration/diagnostics/database/column_group_names_refused.rs:30:1
+   |
+30 | #[entity]
+   | ^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

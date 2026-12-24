@@ -3,9 +3,10 @@
 use nest_rs_codegen::__private::{item_shape, parse_each, repeating, site, written_attr};
 use nest_rs_codegen::{Grammar, Refusals, repeated_attribute, snake_case};
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser as _};
+use syn::spanned::Spanned as _;
 use syn::{Attribute, Field, Fields, Item, ItemStruct, Type, Visibility};
 
 use crate::index::{List, indexes};
@@ -68,7 +69,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         _ => quote!((#(#key_types),*)),
     };
     let idents = columns.iter().map(|column| &column.ident);
-    let types = columns.iter().map(|column| &column.ty);
+    let reads = columns.iter().map(Column::read_from);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -81,12 +82,15 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             type Key = #key_type;
 
             fn info() -> &'static ::nest_rs_database::__private::EntityInfo {
+                const FIELDS: &[::nest_rs_database::__private::FieldInfo] = &[#(#infos),*];
                 static INFO: ::nest_rs_database::__private::EntityInfo =
                     ::nest_rs_database::__private::EntityInfo {
                         name: #name,
                         table: ::nest_rs_database::__private::Table::new(#table),
-                        columns: &[#(#infos),*],
-                        key: &[#(#key),*],
+                        columns: &::nest_rs_database::__private::columns::<{
+                            ::nest_rs_database::__private::place(FIELDS, FIELDS.len())
+                        }>(FIELDS),
+                        key: &[#(::nest_rs_database::__private::place(FIELDS, #key)),*],
                         deleted_at: #deleted_at,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
@@ -98,7 +102,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
             ) -> ::core::result::Result<Self, ::nest_rs_database::__private::EngineError> {
                 ::core::result::Result::Ok(Self {
-                    #(#idents: row.read(&::nest_rs_database::__private::held::<#types>())?),*
+                    #(#idents: #reads),*
                 })
             }
         }
@@ -212,10 +216,9 @@ fn stamp(columns: &[Column], refusals: &mut Refusals) -> TokenStream {
         return quote!(::core::option::Option::None);
     };
     columns[place].written_by("a soft delete", refusals);
-    let ty = &columns[place].ty;
-    quote!(::core::option::Option::Some(
-        ::nest_rs_database::__private::stamp::<#ty>(#place)
-    ))
+    let (ty, at) = columns[place].ty();
+    let place = quote_spanned!(at=> ::nest_rs_database::__private::stamp::<#ty>(FIELDS, #place));
+    quote!(::core::option::Option::Some(#place))
 }
 
 /// Refuse `name`, which `key` of `decorator` gives, where it is no `what`: one after its
@@ -277,6 +280,14 @@ pub(crate) fn taken(
         refusals.push(syn::Error::new_spanned(again, repeated_attribute(name)));
     }
     taken
+}
+
+/// `ident` as a name the macro writes: no lint of the developer's crate reads its case, its
+/// use or its documentation.
+pub(crate) fn quiet(ident: &Ident) -> Ident {
+    let mut ident = ident.clone();
+    ident.set_span(Span::call_site().located_at(ident.span()));
+    ident
 }
 
 /// The place of the field `name` among `columns`.
@@ -385,39 +396,56 @@ impl Column {
         ));
     }
 
-    /// The constant naming it, whose span is the macro's: no lint of the developer's
-    /// crate reads its case, its use or its documentation.
+    /// Its type, and where what is asked of it is said.
+    pub(crate) fn ty(&self) -> (&Type, Span) {
+        (&self.ty, Span::call_site().located_at(self.ty.span()))
+    }
+
+    /// The constant naming it.
     fn constant(&self, entity: &Ident) -> TokenStream {
         let Self {
-            vis,
-            ty,
-            name,
-            ident,
-            ..
+            vis, name, ident, ..
         } = self;
+        let (ty, at) = self.ty();
         let doc = format!("The `{}` column.", ident.unraw());
-        let mut constant = ident.clone();
-        constant.set_span(Span::call_site().located_at(ident.span()));
-        let (kind, built) = if self.generated.is_some() {
-            (quote!(Expression), quote!(generated))
+        let constant = quiet(ident);
+        let database = quote_spanned!(at=> ::nest_rs_database::__private);
+        let (kind, named) = if self.generated.is_some() {
+            let kind = quote_spanned!(at=> #database::Expression<#entity, #ty>);
+            (kind, quote_spanned!(at=> #database::generated(#name)))
         } else {
-            (quote!(Column), quote!(column))
+            let kind = quote_spanned!(at=> #database::Constant<#entity, #ty>);
+            let named = quote_spanned!(at=> <#kind>::__nestrs_named(#name));
+            (kind, named)
         };
-        quote! {
-            #[doc = #doc]
-            #vis const #constant: ::nest_rs_database::__private::#kind<#entity, #ty> =
-                ::nest_rs_database::__private::#built(#name);
-        }
+        // Of one span but its name, so that a type that is no column's is refused once for
+        // the constant, where it is written.
+        let vis = vis.to_token_stream().into_iter().map(|mut token| {
+            token.set_span(at);
+            token
+        });
+        quote_spanned!(at=> #[doc = #doc] #(#vis)* const #constant: #kind = #named;)
     }
 
     fn info(&self) -> TokenStream {
-        let Self {
-            ident, ty, name, ..
-        } = self;
-        let field = ident.unraw().to_string();
-        let generated = self.generated.map(|_| quote!(.generated()));
-        let held = quote!(&::nest_rs_database::__private::held::<#ty>());
-        quote!(::nest_rs_database::__private::ColumnInfo::of(#field, #name, #held) #generated)
+        let (field, name) = (self.ident.unraw().to_string(), &self.name);
+        let (ty, at) = self.ty();
+        let generated = self.generated.is_some();
+        quote_spanned! {at=>
+            ::nest_rs_database::__private::FieldInfo {
+                field: #field,
+                column: #name,
+                members: <#ty as ::nest_rs_database::__private::Field>::MEMBERS,
+                nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
+                generated: #generated,
+            }
+        }
+    }
+
+    /// The next value of its type in `row`.
+    fn read_from(&self) -> TokenStream {
+        let (ty, at) = self.ty();
+        quote_spanned!(at=> <#ty as ::nest_rs_database::__private::Field>::read(row)?)
     }
 }
 

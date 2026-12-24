@@ -7,6 +7,7 @@ use std::path::Path;
 use proc_macro::TokenStream;
 
 mod column_enum;
+mod column_group;
 mod column_type;
 mod entity;
 mod index;
@@ -15,7 +16,8 @@ mod migrations;
 mod relation;
 
 /// Declares a table by the struct its rows are read into: each field is a column, and
-/// its type says what the column holds, an `Option` where it may be null.
+/// its type says what the column holds, an `Option` where it may be null. One whose type is a
+/// [`macro@column_group`] is several.
 ///
 /// A column is read strictly: a `String` holds a `text` or a `varchar`. No field reads a
 /// `citext` or a `char(n)`, whose values the database finds equal where Rust does not:
@@ -105,6 +107,27 @@ pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(column_enum::column_enum(args.into(), input.into())).into()
+}
+
+/// Keeps one value over several columns: `#[column_group] pub struct Address { pub street:
+/// String, pub city: String }`, a struct with named fields.
+///
+/// An entity holds it as a field, `shipping: Address`, whose columns are `shipping_street` and
+/// `shipping_city`: the field's name, or its `#[column(name = "…")]`, then the member's.
+/// `Customer::shipping.city` is a column like any other, and
+/// `Customer::shipping.eq(&address)` is true or false of every row, an absent member being
+/// asked for as null. There is no `ne`: `!` before it keeps every other row.
+///
+/// Under an `Option` every column may be null, and `None` is read where all are: a row
+/// holding some and missing a member that is no `Option` is refused by that member's name.
+///
+/// A group is no key, stands in no index, is not generated, and holds no group nor document.
+///
+/// It gets `Clone` and `Debug`, and `AddressColumns` beside it, what stands under the
+/// field's name on the entity.
+#[proc_macro_attribute]
+pub fn column_group(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_group::column_group(args.into(), input.into())).into()
 }
 
 /// Writes a condition in SQL, where no comparison of a column says it.

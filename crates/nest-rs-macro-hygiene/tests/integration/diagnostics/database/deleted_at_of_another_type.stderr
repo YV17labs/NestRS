@@ -14,7 +14,7 @@ help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::o
 note: required by a bound in `nest_rs::database::__private::stamp`
  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
   |
-  | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+  | pub const fn stamp<T: Stamp>(fields: &[FieldInfo], field: usize) -> usize {
   |                       ^^^^^ required by this bound in `stamp`
 
 error[E0277]: `deleted_at` is a `std::option::Option<i64>`, and it says since when a row is deleted, in an `Option<Timestamp>`
@@ -33,7 +33,7 @@ help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::o
 note: required by a bound in `nest_rs::database::__private::stamp`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
    |
-   | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+   | pub const fn stamp<T: Stamp>(fields: &[FieldInfo], field: usize) -> usize {
    |                       ^^^^^ required by this bound in `stamp`
 
 error[E0277]: `deleted_at` is a `i64`, and it says since when a row is deleted, in an `Option<Timestamp>`
@@ -52,5 +52,5 @@ help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::o
 note: required by a bound in `nest_rs::database::__private::stamp`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
    |
-   | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+   | pub const fn stamp<T: Stamp>(fields: &[FieldInfo], field: usize) -> usize {
    |                       ^^^^^ required by this bound in `stamp`

@@ -243,12 +243,10 @@ pub trait Ordered: Listed {}
 )]
 pub trait Ranked: Ordered {}
 
-/// What a field of an entity holds: a scalar, or an `Option` of one where its column
-/// may be null.
+/// What one column holds: a scalar, or an `Option` of one where it may be null.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is no column type",
-    label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either",
+    message = "`{Self}` is not the type of one column",
+    note = "a `#[column_group]` stands over several: name one of its members, `Customer::shipping.city`, and nest no group in a group",
     note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {

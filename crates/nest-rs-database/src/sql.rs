@@ -1,5 +1,6 @@
 //! [`Sql`] — a statement being written.
 
+use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::value::Value;
 
@@ -42,7 +43,7 @@ impl Sql {
     }
 
     /// Write the column `name` of the row read.
-    pub(crate) fn column(&mut self, name: &'static str) {
+    pub(crate) fn column(&mut self, name: ColumnName) {
         self.text.push_str(&format!("{ROW}.\"{name}\""));
     }
 

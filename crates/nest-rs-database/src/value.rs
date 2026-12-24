@@ -168,6 +168,23 @@ impl Value {
         }
     }
 
+    /// Why no column is to be given it, where none is.
+    pub(crate) fn unwritable(&self) -> Option<&'static str> {
+        match self {
+            Self::Refused(_, why) => Some(why),
+            Self::Text(held) if held.contains('\0') => {
+                Some("a text holds a NUL, which no column does: refuse it where it comes in")
+            }
+            Self::Json(held) if holds_a_nul(held) => {
+                Some("a document holds a NUL, which no column does: refuse it where it comes in")
+            }
+            Self::Real(held) if held.is_nan() => Some(NAN),
+            Self::Double(held) if held.is_nan() => Some(NAN),
+            Self::List(_, held) => held.iter().find_map(Self::unwritable),
+            _ => None,
+        }
+    }
+
     /// What a column holding it holds, as the end of a sentence: never the value.
     pub(crate) fn kind(&self) -> String {
         match self {
@@ -175,6 +192,23 @@ impl Value {
             held => held.sql().to_string(),
         }
     }
+}
+
+const NAN: &str = "a number is a NaN, which Postgres finds equal to itself and Rust does not: \
+                   refuse it where it comes in";
+
+/// Whether a text of the document `json` holds a NUL, which it writes as an escape.
+fn holds_a_nul(json: &str) -> bool {
+    let mut left = json;
+    while let Some((_, escaped)) = left.split_once('\\') {
+        if escaped.starts_with("u0000") {
+            return true;
+        }
+        let mut letters = escaped.chars();
+        letters.next();
+        left = letters.as_str();
+    }
+    false
 }
 
 impl fmt::Debug for Value {
@@ -400,5 +434,27 @@ impl<T: Scalar> ColumnType for Option<T> {
             Value::Null(_) => Ok(None),
             held => <T as Scalar>::from_value(held).map(Some),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_no_column_gives_back_is_unwritable_alone_or_in_a_list() {
+        let document = |text: &str| Value::Json(text.into());
+        for value in [
+            Value::Text("a\0".into()),
+            Value::Real(f32::NAN),
+            Value::Double(f64::NAN),
+            Value::List(&SqlType::Double, vec![Value::Double(f64::NAN)]),
+            Value::Refused(SqlType::Json, "no JSON form"),
+            document(r#"{"a":"\u0000"}"#),
+            document(r#"["\\\u0000"]"#),
+        ] {
+            assert!(value.unwritable().is_some(), "{value:?}");
+        }
+        assert_eq!(document(r#"["\\u0000"]"#).unwritable(), None);
     }
 }

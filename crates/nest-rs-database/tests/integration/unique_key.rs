@@ -14,6 +14,8 @@ struct Post {
     #[column(default)]
     org_id: i64,
     slug: String,
+    #[column(default)]
+    ratio: f64,
     deleted_at: Option<Timestamp>,
 }
 
@@ -75,15 +77,26 @@ fn a_row_is_met_by_what_no_two_hold_alike_and_the_insert_gives() {
 
 /// Refused on the day a row is met, it would pass every test that meets none.
 #[tokio::test]
-async fn what_an_update_reads_of_the_insert_is_refused_before_a_row_is_met() {
+async fn what_an_update_sets_is_refused_before_a_row_is_met() {
     let peer = PostgresPeer::start().await;
     let mut lease = peer.pool().lease().await.expect("a connection");
-    let met = post().or_update(Post::email);
-    let met = met.set(Post::org_id, Post::org_id.given()).run(&mut lease);
-    let refused = met.await.map(drop).expect_err("the database gives it");
-    let said = refused.to_string();
-    assert!(
-        said.starts_with("`Post.org_id` is not written: `.given()`"),
-        "{said}"
-    );
+    let met = || post().or_update(Post::email);
+    for (met, said) in [
+        (
+            met().set(Post::org_id, Post::org_id.given()),
+            "`Post.org_id` is not written: `.given()`",
+        ),
+        (
+            met().set(Post::slug, "a\0"),
+            "`Post.slug` is not written: a text holds a NUL",
+        ),
+        (
+            met().set(Post::ratio, f64::NAN),
+            "`Post.ratio` is not written: a number is a NaN",
+        ),
+    ] {
+        let refused = met.run(&mut lease).await.map(drop);
+        let refused = refused.expect_err(said).to_string();
+        assert!(refused.starts_with(said), "{refused}");
+    }
 }

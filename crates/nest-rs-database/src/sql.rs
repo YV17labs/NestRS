@@ -76,10 +76,12 @@ impl Sql {
     }
 
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a
-    /// prepared statement by its text alone (`.claude/upstream/sqlx.md`).
+    /// prepared statement by its text alone (`.claude/upstream/sqlx.md`). One no column is to
+    /// be given becomes its refusal here, which no statement holding it is sent past.
     pub(crate) fn bind(&mut self, value: Value) {
         let sql = value.sql();
-        self.bound.values.push(value);
+        let refused = value.unwritable().map(|why| Value::Refused(sql, why));
+        self.bound.values.push(refused.unwrap_or(value));
         let place = self.bound.values.len();
         self.text
             .push_str(&format!("${place}{}::{sql}", sql.cast()));

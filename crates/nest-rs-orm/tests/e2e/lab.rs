@@ -50,7 +50,7 @@ SELECT line FROM (
 
 impl Lab {
     pub(crate) async fn new() -> Self {
-        let database = TestDatabase::create(server(), &[]).await;
+        let database = TestDatabase::create_with(server(), &[]).await;
         let database = database.expect("a database of the test's own");
         let session = session(database.url()).await;
         Self { session, database }
@@ -172,30 +172,6 @@ pub(crate) async fn session(url: &str) -> PgConnection {
 /// Whether there is a database of this name, as [`Lab::is`] asks.
 pub(crate) fn exists(database: &str) -> String {
     format!("EXISTS (SELECT FROM pg_database WHERE datname = '{database}')")
-}
-
-/// A database beside the lab's, which the test or a run may create, dropped however the test
-/// ends.
-pub(crate) struct Neighbour {
-    pub(crate) name: String,
-    /// The lab's URL, through which it is dropped.
-    admin: String,
-}
-
-impl Neighbour {
-    pub(crate) fn of(lab: &Lab) -> Self {
-        Self {
-            name: format!("{}_new", database_of(lab.url())),
-            admin: lab.url().to_owned(),
-        }
-    }
-}
-
-impl Drop for Neighbour {
-    fn drop(&mut self) {
-        let drop = format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.name);
-        on_its_own(self.admin.clone(), drop);
-    }
 }
 
 /// A fixture, never a secret.

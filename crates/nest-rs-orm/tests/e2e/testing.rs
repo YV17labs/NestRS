@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::{BufRead as _, BufReader, Read as _};
 
+use nest_rs_config::var_name;
 use nest_rs_core::module;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool, Statement};
@@ -12,7 +13,7 @@ use nest_rs_testing::{HeadlessApp, LogCapture, url_on};
 use sqlx::Executor as _;
 
 use crate::child::{Folder, Running, compiled, given_list};
-use crate::lab::{Lab, Neighbour, database_of, exists, server, session};
+use crate::lab::{Lab, Role, database_of, exists, on_its_own, server, session};
 
 /// Pinned to a server that is not there: the test's own is opened in its place.
 #[module(imports = [DatabaseModule::for_root(DatabaseConfig {
@@ -51,6 +52,25 @@ async fn an_app() {
     app.close().await;
 }
 
+/// As [`an_app`], for one whose test gives it a config of its own, on the suite's own database.
+#[tokio::test]
+async fn an_app_given_a_config() {
+    let Some(list) = given_list() else {
+        return;
+    };
+    let builder = || HeadlessApp::builder().module::<AppModule>();
+    for builder in [
+        builder().provide(server()),
+        builder().override_value(server()),
+    ] {
+        let app = builder.database(list).build_headless().await;
+        let app = app.expect("it boots");
+        let config = app.container().get::<DatabaseConfig>().expect("seeded");
+        parts(&database_of(config.url.expose_secret()));
+        app.close().await;
+    }
+}
+
 /// The database `app` runs on, once it says so.
 fn database(app: &mut Running) -> String {
     let printed = BufReader::new(app.0.stdout.as_mut().expect("its output"));
@@ -66,7 +86,29 @@ fn end(mut app: Running) {
 
 /// The template `clone` was copied from, and its number.
 fn parts(clone: &str) -> (&str, &str) {
-    clone.rsplit_once('_').expect("a clone")
+    let ours = clone.starts_with("nestrs_test_");
+    let parts = clone.rsplit_once('_').filter(|_| ours);
+    parts.unwrap_or_else(|| panic!("{clone} is a clone"))
+}
+
+/// A database whose name is almost one of ours, dropped however the test ends.
+struct Neighbour<'a> {
+    name: String,
+    lab: &'a str,
+}
+
+impl Drop for Neighbour<'_> {
+    fn drop(&mut self) {
+        let gone = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name);
+        on_its_own(self.lab.to_owned(), gone);
+    }
+}
+
+#[test]
+fn an_app_runs_on_its_clone_whatever_config_its_test_gives_it() {
+    let empty = Folder::new(&[]);
+    let app = empty.on(server().url.expose_secret());
+    end(app.start_test("testing::an_app_given_a_config"));
 }
 
 #[tokio::test]
@@ -140,7 +182,11 @@ async fn a_template_whose_maker_was_killed_is_made_again_whole() {
     lab.until_true(&format!("EXISTS ({making} AND pid <> {})", killed[0].0))
         .await;
     // One of another list that ends meanwhile leaves the half-made one to its maker.
-    drop(TestDatabase::create(server(), &[]).await.expect("another"));
+    drop(
+        TestDatabase::create_with(server(), &[])
+            .await
+            .expect("another"),
+    );
     lab.execute("SELECT pg_advisory_unlock(1)").await;
 
     let clone = database(&mut next);
@@ -161,12 +207,20 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
         format!("nestrs_test_20200101_{number}_making"),
         format!("{template}_{}", number.chars().rev().collect::<String>()),
     ];
-    let other = Neighbour::of(&lab);
+    let url = lab.url().to_owned();
+    let other = Neighbour {
+        name: format!("{mine}_new"),
+        lab: &url,
+    };
     for database in left.iter().chain([&other.name]) {
         lab.execute(&format!("CREATE DATABASE {database}")).await;
     }
 
-    drop(TestDatabase::create(server(), &[]).await.expect("one more"));
+    drop(
+        TestDatabase::create_with(server(), &[])
+            .await
+            .expect("one more"),
+    );
 
     for database in &left {
         // Another test that ends may be the one dropping it.
@@ -191,7 +245,7 @@ async fn a_list_that_fails_says_where_to_every_test_that_asks() {
     let again = "ALTER TABLE post\n    ADD COLUMN n int;\n\n-- down\nSELECT 1;\n";
     let list = Folder::new(&[("1_post", &post), ("2_post_n", again)]);
     for _ in 0..2 {
-        let refused = TestDatabase::create(server(), compiled(list.path())).await;
+        let refused = TestDatabase::create_with(server(), compiled(list.path())).await;
         let refused = format!("{:#}", refused.err().expect("a column added twice"));
         assert!(refused.contains("sql/2_post_n.sql:1"), "{refused}");
         assert!(refused.contains("42701 duplicate_column"), "{refused}");
@@ -199,4 +253,38 @@ async fn a_list_that_fails_says_where_to_every_test_that_asks() {
     logs.expect_none(ORM, "migration applied");
     let half_made = format!("EXISTS (SELECT FROM pg_shdescription WHERE description = '{mine}')");
     assert!(!lab.is(&half_made).await, "it stays on the server");
+}
+
+#[tokio::test]
+async fn a_test_hears_its_own_lines_whoever_made_its_template() {
+    const SAYS: &str = "DO $$ BEGIN RAISE WARNING 'said'; END $$;";
+    let logs = LogCapture::install_global();
+    let mut lab = Lab::new().await;
+    // A list no other test has, so its template is made here.
+    let says = format!(
+        "{SAYS} -- {}\n\n-- down\nSELECT 1;\n",
+        database_of(lab.url())
+    );
+    let list = Folder::new(&[("1_says", &says)]);
+    let database = TestDatabase::create_with(server(), compiled(list.path())).await;
+    let clone = database_of(database.expect("a clone").url());
+    lab.execute(SAYS).await;
+    let (template, _) = parts(&clone);
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+    let heard = logs.find("sqlx::postgres::notice", "said");
+    assert_eq!(heard.len(), 1, "its own, and never the runner's: {heard:?}");
+}
+
+#[tokio::test]
+async fn a_role_that_may_create_no_database_is_told_so() {
+    let mut lab = Lab::new().await;
+    let role = Role::new(&mut lab, "").await;
+    let server = DatabaseConfig {
+        url: role.url().into(),
+        ..server()
+    };
+    let refused = TestDatabase::create_with(server, &[]).await;
+    let refused = format!("{:#}", refused.err().expect("a role without it"));
+    assert!(refused.contains("needs `CREATEDB`"), "{refused}");
+    assert!(refused.contains(&var_name("database", "URL")), "{refused}");
 }

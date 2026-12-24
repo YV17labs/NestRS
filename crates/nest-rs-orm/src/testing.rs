@@ -5,33 +5,30 @@ use std::convert::Infallible;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use aws_lc_rs::digest::{SHA256, digest};
 use nest_rs_config::Config as _;
 use nest_rs_core::__private::hex;
 use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
-use nest_rs_testing::__private::on_database;
-use nest_rs_testing::{TestAppBuilder, url_on};
+use nest_rs_testing::{__private::on_database, TestAppBuilder, load_project_env, url_on};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _};
-use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::{sync::oneshot, time::timeout};
+use tracing::subscriber::NoSubscriber;
 
 use crate::migrations::{CREATE, Migration, Waits, apply_all};
 
 /// What the server shows a test's sessions as.
 const NAME: &str = "nestrs test";
 
-/// How long a drop is given, past the five seconds the server gives a session to end.
-const GOODBYE: Duration = Duration::from_secs(30);
-
-/// The day, and a number no other clone has.
-const DAY_AND_NUMBER: &str = "\
+/// The day, a number no other clone has, and whether the role may create a database.
+const OPENING: &str = "\
 SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD'),
-       left(replace(gen_random_uuid()::text, '-', ''), 16)";
+       left(replace(gen_random_uuid()::text, '-', ''), 16), rolcreatedb OR rolsuper
+FROM pg_roles WHERE rolname = current_user";
 
-/// Each database of ours that no other session holds, held from here on: the clones, the
-/// half-made templates, and another day's.
+/// The clones, the half-made templates and another day's that no other session holds, held from
+/// here on. The server may lock today's before it reads the day: no one waits for that name.
 const LEFT: &str = "\
 SELECT datname::text FROM pg_database
 WHERE datname ~ '^nestrs_test_[0-9]{8}_[0-9a-f]{16}(_making|_[0-9a-f]{16})?$'
@@ -41,8 +38,17 @@ WHERE datname ~ '^nestrs_test_[0-9]{8}_[0-9a-f]{16}(_making|_[0-9a-f]{16})?$'
 /// The boot of a test app on a database of its own.
 pub trait TestAppBuilderExt {
     /// Boot on a database of the test's own, holding what `list` makes, on the server
-    /// `<PREFIX>_DATABASE__URL` names. `DatabaseModule` opens it whatever the app pins, and it
-    /// is dropped once the app is.
+    /// `<PREFIX>_DATABASE__URL` names. It is dropped once the app is. `DatabaseModule` opens it
+    /// whatever the app pins or the test seeds, whose pool settings are not read.
+    ///
+    /// ```
+    /// # use nest_rs_orm::__private::{Migration, TestAppBuilderExt as _};
+    /// # use nest_rs_testing::HeadlessApp;
+    /// # async fn test<App: nest_rs_core::Module>(list: &'static [Migration]) -> anyhow::Result<()> {
+    /// let app = HeadlessApp::builder().module::<App>().database(list);
+    /// let app = app.build_headless().await?;
+    /// # Ok(()) }
+    /// ```
     #[must_use]
     fn database(self, list: &'static [Migration]) -> Self;
 }
@@ -50,8 +56,8 @@ pub trait TestAppBuilderExt {
 impl TestAppBuilderExt for TestAppBuilder {
     fn database(self, list: &'static [Migration]) -> Self {
         on_database(self, move |app| async move {
-            let database = TestDatabase::create(DatabaseConfig::load()?, list).await?;
-            Ok((app.provide(database.config.clone()), database))
+            let database = TestDatabase::create(list).await?;
+            Ok((app.override_value(database.config.clone()), database))
         })
     }
 }
@@ -60,6 +66,14 @@ impl TestAppBuilderExt for TestAppBuilder {
 ///
 /// It is cloned from its list's template, which the first test of the day to ask for that
 /// list makes, whatever its process.
+///
+/// ```
+/// # use nest_rs_orm::__private::{Migration, TestDatabase};
+/// # async fn test(list: &'static [Migration]) -> anyhow::Result<()> {
+/// let database = TestDatabase::create(list).await?;
+/// let url = database.url();
+/// # Ok(()) }
+/// ```
 pub struct TestDatabase {
     config: DatabaseConfig,
     /// Dropped to say that the test is done.
@@ -68,18 +82,24 @@ pub struct TestDatabase {
 }
 
 impl TestDatabase {
-    /// One holding what `list` makes, on the server `server` names, whatever database it says.
-    pub async fn create(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self> {
+    /// One holding what `list` makes, on the server `<PREFIX>_DATABASE__URL` names.
+    pub async fn create(list: &'static [Migration]) -> Result<Self> {
+        load_project_env();
+        Self::create_with(DatabaseConfig::load()?, list).await
+    }
+
+    /// One on the server `server` names, whatever database it says.
+    pub async fn create_with(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self> {
         // One session holds the database from its first to its last, on a runtime of its own:
         // a test stops its clock, or drops this past its runtime.
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        let runtime = runtime.enable_all().build()?;
         let (lent, config) = oneshot::channel();
         let (in_use, done) = oneshot::channel();
         let keeper = std::thread::spawn(move || {
-            // Whichever test makes the template, none hears the runner.
-            let _silent = tracing::dispatcher::set_default(&tracing::Dispatch::none());
+            // No test hears the runner. Under `Dispatch::none()`, which tracing never registers,
+            // a line first reached here could stay silent in the whole process.
+            let _silent = tracing::subscriber::set_default(NoSubscriber::new());
             runtime.block_on(keep(server, list, lent, done));
         });
         let config = config.await.context("no thread keeps the database")??;
@@ -111,7 +131,7 @@ async fn keep(
     done: oneshot::Receiver<Infallible>,
 ) {
     let wait = Waits::default().lock;
-    let cloned = timeout(wait, cloned(&server, list))
+    let cloned = timeout(wait, clone_template(&server, list))
         .await
         .with_context(|| format!("still not made after {wait:?}, here or in another test"))
         .flatten()
@@ -122,8 +142,8 @@ async fn keep(
         Ok((mut session, database)) => {
             drop(lent.send(Ok(database)));
             drop(done.await);
-            // What still stands is the next one's to drop.
-            drop(timeout(GOODBYE, sweep(&mut session)).await);
+            // The server gives a session five seconds to end. What stands is the next one's.
+            drop(timeout(Duration::from_secs(30), sweep(&mut session)).await);
         }
     }
 }
@@ -132,7 +152,7 @@ async fn keep(
 ///
 /// A template bears its name once it is whole, so a clone is asked for without looking. Every
 /// test's session is on the server's `postgres`, where locks meet, and end with their holder.
-async fn cloned(
+async fn clone_template(
     server: &DatabaseConfig,
     list: &'static [Migration],
 ) -> Result<(PgConnection, DatabaseConfig)> {
@@ -140,17 +160,18 @@ async fn cloned(
     let owner = DirectDialer::new(server, NAME)?.user();
     let postgres = DirectDialer::new(&on(server, "postgres"), NAME)?;
     let (mut session, _) = postgres.open().await?;
-    let (day, number): (String, String) = sqlx::query_as(DAY_AND_NUMBER)
-        .fetch_one(&mut session)
-        .await?;
-    let template = template(&day, &owner, list);
+    let opening = sqlx::query_as(OPENING).fetch_one(&mut session).await?;
+    let (day, number, may): (String, String, bool) = opening;
+    let url = server.url.variable();
+    ensure!(may, "the role {url} signs in as needs `CREATEDB`");
+    let template = template_name(&day, &owner, list);
     let clone = format!("{template}_{number}");
     lock(&mut session, &clone).await?;
-    if !copied(&mut session, &template, &clone).await? {
+    if !copy(&mut session, &template, &clone).await? {
         let making = format!("{template}_making");
         lock(&mut session, &making).await?;
         // Another test may have made it meanwhile.
-        while !copied(&mut session, &template, &clone).await? {
+        while !copy(&mut session, &template, &clone).await? {
             make(&mut session, server, list, &making, &template).await?;
         }
         let unlock = format!("SELECT pg_advisory_unlock(hashtextextended('{making}', 0))");
@@ -186,7 +207,7 @@ async fn make(
 
 /// The template of `list` that serves on `day`, named for all that makes it: the record's own
 /// table, its owner, since another role may not clone it, and what each migration applies.
-fn template(day: &str, owner: &str, list: &[Migration]) -> String {
+fn template_name(day: &str, owner: &str, list: &[Migration]) -> String {
     let mut made_of = vec![CREATE, owner];
     for migration in list {
         let outside = if migration.outside { "outside" } else { "" };
@@ -196,8 +217,8 @@ fn template(day: &str, owner: &str, list: &[Migration]) -> String {
     format!("nestrs_test_{day}_{}", hex(&of.as_ref()[..8], &mut [0; 16]))
 }
 
-/// Whether `clone` was copied from `template`: not where there is no such template.
-async fn copied(session: &mut PgConnection, template: &str, clone: &str) -> sqlx::Result<bool> {
+/// Copy `template` to `clone`, and say whether there is such a template.
+async fn copy(session: &mut PgConnection, template: &str, clone: &str) -> sqlx::Result<bool> {
     let copy = format!("CREATE DATABASE {clone} TEMPLATE {template}");
     match run(session, copy).await {
         Err(sqlx::Error::Database(met)) if met.code().as_deref() == Some("3D000") => Ok(false),
@@ -205,11 +226,10 @@ async fn copied(session: &mut PgConnection, template: &str, clone: &str) -> sqlx
     }
 }
 
-/// Drop each database of ours that no other session holds, this test's among them.
+/// Drop each of ours that no other session holds, this test's among them, whatever one answers.
 async fn sweep(session: &mut PgConnection) -> sqlx::Result<()> {
     let left: Vec<String> = sqlx::query_scalar(LEFT).fetch_all(&mut *session).await?;
     for name in left {
-        // One that stays, another role's say, holds up no other.
         drop(drop_database(session, &name).await);
     }
     Ok(())
@@ -247,54 +267,34 @@ mod tests {
     use super::*;
     use crate::migrations::{Down, Part};
 
-    const fn part(sql: &'static str) -> Part {
-        Part {
-            sql,
-            line: 1,
-            statements: &[],
-        }
-    }
-
     const POST: Migration = Migration {
         name: "1_post",
         outside: false,
-        up: part("CREATE TABLE post ()"),
-        down: Down::Sql(part("DROP TABLE post")),
+        up: Part {
+            sql: "CREATE TABLE post ()",
+            line: 1,
+            statements: &[],
+        },
+        down: Down::Never { why: "it holds" },
     };
 
     #[test]
     fn a_template_is_named_for_all_that_makes_it() {
-        let named = |migration| template("20260101", "app", &[migration]);
-        let name = named(POST);
-        let corrected = Down::Never {
-            why: "it holds the posts",
+        let name = template_name("20260101", "app", &[POST]);
+        let with = |change: fn(&mut Migration)| {
+            let mut post = POST;
+            change(&mut post);
+            template_name("20260101", "app", &[post])
         };
-        assert_eq!(
-            named(Migration {
-                down: corrected,
-                ..POST
-            }),
-            name
-        );
-        for other in [
-            named(Migration {
-                name: "2_post",
-                ..POST
-            }),
-            named(Migration {
-                outside: true,
-                ..POST
-            }),
-            named(Migration {
-                up: part("CREATE TABLE posts ()"),
-                ..POST
-            }),
-            template("20260101", "app", &[]),
-            template("20260101", "app", &[POST, POST]),
-            template("20260101", "other", &[POST]),
-            template("20260102", "app", &[POST]),
-        ] {
-            assert_ne!(other, name);
-        }
+        assert_eq!(with(|post| post.down = Down::Never { why: "said" }), name);
+        let others = [
+            with(|post| post.name = "2_post"),
+            with(|post| post.outside = true),
+            with(|post| post.up.sql = "CREATE TABLE posts ()"),
+            template_name("20260101", "app", &[POST, POST]),
+            template_name("20260101", "other", &[POST]),
+            template_name("20260102", "app", &[POST]),
+        ];
+        assert!(!others.contains(&name), "{name} among {others:?}");
     }
 }

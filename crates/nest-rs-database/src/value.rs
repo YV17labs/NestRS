@@ -8,8 +8,11 @@ use nest_rs_core::__private::short_type_name;
 use nest_rs_core::Secret;
 use uuid::Uuid;
 
+use crate::date::Date;
 use crate::decimal::Decimal;
+use crate::local_date_time::LocalDateTime;
 use crate::order::{Said, Unsaid};
+use crate::time::Time;
 use crate::timestamp::Timestamp;
 
 /// A column's type in the database.
@@ -38,6 +41,12 @@ pub enum SqlType {
     Inet,
     /// `numeric`.
     Numeric,
+    /// `date`.
+    Date,
+    /// `time`.
+    Time,
+    /// `timestamp`, without a zone.
+    LocalDateTime,
 }
 
 /// The database's word for it.
@@ -55,6 +64,9 @@ impl fmt::Display for SqlType {
             Self::Double => "double precision",
             Self::Inet => "inet",
             Self::Numeric => "numeric",
+            Self::Date => "date",
+            Self::Time => "time",
+            Self::LocalDateTime => "timestamp",
         })
     }
 }
@@ -88,6 +100,12 @@ pub enum Value {
     Inet(IpAddr),
     /// A `numeric`.
     Numeric(Decimal),
+    /// A `date`.
+    Date(Date),
+    /// A `time`.
+    Time(Time),
+    /// A `timestamp`, without a zone.
+    LocalDateTime(LocalDateTime),
     /// One array of values of the type, none a null.
     List(SqlType, Vec<Value>),
 }
@@ -108,6 +126,9 @@ impl Value {
             Self::Double(_) => SqlType::Double,
             Self::Inet(_) => SqlType::Inet,
             Self::Numeric(_) => SqlType::Numeric,
+            Self::Date(_) => SqlType::Date,
+            Self::Time(_) => SqlType::Time,
+            Self::LocalDateTime(_) => SqlType::LocalDateTime,
         }
     }
 
@@ -157,7 +178,7 @@ pub trait Ordered: Scalar {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `IpAddr`, or an `Option` of one",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, or an `Option` of one",
     note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -209,6 +230,9 @@ scalars! {
     f64 => Double,
     IpAddr => Inet,
     Decimal => Numeric,
+    Date => Date,
+    Time => Time,
+    LocalDateTime => LocalDateTime,
 }
 
 /// That a column holds a value of its type which is no `T`: never the value.

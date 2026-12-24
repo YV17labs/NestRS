@@ -10,9 +10,12 @@ use sqlx::{
     Arguments as _, Column as _, Encode, Postgres, Row as _, Type, TypeInfo as _, ValueRef as _,
 };
 
+use crate::date::Date;
 use crate::decimal::Decimal;
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
+use crate::local_date_time::LocalDateTime;
+use crate::time::Time;
 use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
 
@@ -30,6 +33,9 @@ const fn oids(sql: SqlType) -> (u32, u32) {
         SqlType::Double => (701, 1022),
         SqlType::Inet => (869, 1041),
         SqlType::Numeric => (1700, 1231),
+        SqlType::Date => (1082, 1182),
+        SqlType::Time => (1083, 1183),
+        SqlType::LocalDateTime => (1114, 1115),
     }
 }
 
@@ -39,6 +45,9 @@ const VARCHAR: u32 = 1043;
 
 /// Microseconds from 1970 to 2000, which Postgres counts an instant from.
 const FROM_1970: i64 = 946_684_800_000_000;
+
+/// A day in microseconds, a `date` being counted in days.
+const DAY: i64 = 86_400_000_000;
 
 /// How many values one statement carries, which the protocol counts in two bytes.
 const MOST_VALUES: usize = 65_535;
@@ -191,7 +200,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         Value::Int(held) => put(&held.to_be_bytes(), out)?,
         Value::BigInt(held) => put(&held.to_be_bytes(), out)?,
         Value::Bool(held) => put(&[u8::from(*held)], out)?,
-        Value::Timestamp(held) => {
+        Value::Timestamp(held) | Value::LocalDateTime(LocalDateTime(held)) => {
             put(&(held.as_microsecond() - FROM_1970).to_be_bytes(), out)?;
         }
         Value::Real(held) if held.is_nan() => return Err(unwritable(NAN)),
@@ -208,6 +217,11 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
             put(&held.octets(), out)?;
         }
         Value::Numeric(held) => put_numeric(*held, out)?,
+        Value::Date(held) => {
+            let days = (held.0.as_microsecond() - FROM_1970).div_euclid(DAY);
+            put(&i32::try_from(days)?.to_be_bytes(), out)?;
+        }
+        Value::Time(held) => put(&held.0.as_microsecond().to_be_bytes(), out)?,
         Value::List(sql, held) => {
             // One dimension, no null said, the type, the count, and the first index.
             put(&1_i32.to_be_bytes(), out)?;
@@ -271,8 +285,20 @@ fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
         SqlType::Real | SqlType::Double => "a NaN",
         SqlType::Inet => "a network, not one address",
         SqlType::Numeric => "a number past 28 digits, or none at all",
+        SqlType::Date => "a date outside the years 0 to 9999",
+        SqlType::Time => "a time past the end of a day",
+        SqlType::LocalDateTime => "a date and time outside the years 0 to 9999",
         _ => UNWRITTEN,
     })
+}
+
+fn micros(bytes: &[u8]) -> Option<i64> {
+    Some(i64::from_be_bytes(bytes.try_into().ok()?))
+}
+
+/// The instant `micros` after 2000, where there is one: an infinity is none.
+fn from_2000(micros: i64) -> Option<Timestamp> {
+    Timestamp::from_microsecond(micros.checked_add(FROM_1970)?)
 }
 
 fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
@@ -283,10 +309,7 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
         SqlType::Int => Value::Int(i32::from_be_bytes(bytes.try_into().ok()?)),
         SqlType::BigInt => Value::BigInt(i64::from_be_bytes(bytes.try_into().ok()?)),
         SqlType::Bool => Value::Bool(bytes != [0]),
-        SqlType::Timestamp => {
-            let micros = i64::from_be_bytes(bytes.try_into().ok()?);
-            Value::Timestamp(Timestamp::from_microsecond(micros.checked_add(FROM_1970)?)?)
-        }
+        SqlType::Timestamp => Value::Timestamp(from_2000(micros(bytes)?)?),
         SqlType::Real => {
             let held = f32::from_be_bytes(bytes.try_into().ok()?);
             Value::Real(Some(held).filter(|held| !held.is_nan())?)
@@ -301,6 +324,15 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
             _ => return None,
         }),
         SqlType::Numeric => Value::Numeric(numeric(bytes)?),
+        SqlType::Date => {
+            let days = i32::from_be_bytes(bytes.try_into().ok()?);
+            Value::Date(Date(from_2000(i64::from(days).checked_mul(DAY)?)?))
+        }
+        SqlType::Time => {
+            let since = micros(bytes).filter(|since| (0..DAY).contains(since))?;
+            Value::Time(Time(Timestamp::from_microsecond(since)?))
+        }
+        SqlType::LocalDateTime => Value::LocalDateTime(LocalDateTime(from_2000(micros(bytes)?)?)),
     })
 }
 

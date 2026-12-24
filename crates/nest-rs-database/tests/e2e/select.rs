@@ -1,12 +1,14 @@
 //! Covers `src/select.rs` and `src/engines/postgres_value.rs`: the rows a real server
 //! answers, read into their entity or refused.
 
+use std::fmt::Debug;
 use std::net::IpAddr;
+use std::str::FromStr;
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Decimal, Entity, ErrorClass, Lease, Select, Timestamp,
+    Condition, Date, Decimal, Entity, ErrorClass, Lease, LocalDateTime, Select, Time, Timestamp,
 };
 use nest_rs_orm_macros::{condition, entity, expression};
 use nest_rs_testing::LogCapture;
@@ -32,6 +34,10 @@ struct Kinds {
     ip6: IpAddr,
     price: Decimal,
     finest: Decimal,
+    day: Date,
+    first: Date,
+    hour: Time,
+    local: LocalDateTime,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -42,12 +48,8 @@ struct Kinds {
     no_at: Option<Timestamp>,
 }
 
-fn ip(text: &str) -> IpAddr {
-    text.parse().expect("an address")
-}
-
-fn decimal(text: &str) -> Decimal {
-    text.parse().expect("a decimal")
+fn read<T: FromStr<Err: Debug>>(text: &str) -> T {
+    text.parse().expect(text)
 }
 
 #[tokio::test]
@@ -62,7 +64,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              paid boolean NOT NULL, at timestamptz NOT NULL, tiny smallint NOT NULL,
              real real NOT NULL, double double precision NOT NULL, ip inet NOT NULL,
              ip6 inet NOT NULL, price numeric NOT NULL, finest numeric NOT NULL,
-             no_id uuid, no_name text,
+             day date NOT NULL, first date NOT NULL, hour time NOT NULL,
+             local timestamp NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
@@ -70,7 +73,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              'a1b2c3d4-0000-4000-8000-000000000007', 'Zoé', 'k3y', -7, -70000,
              -7000000000, true, '1969-12-31T23:59:59.250001Z', -128, '-Infinity', -0.1,
              '192.0.2.1', '2001:db8::1', '-12345.6780',
-             '0.0000000000000000000000000001'
+             '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
+             '23:59:59.999999', '9999-12-31T23:59:59.999999'
          )",
     )
     .await;
@@ -85,14 +89,18 @@ async fn each_type_and_its_null_are_read_as_written() {
         medium: -70_000,
         large: -7_000_000_000,
         paid: true,
-        at: "1969-12-31T23:59:59.250001Z".parse().expect("an instant"),
+        at: read("1969-12-31T23:59:59.250001Z"),
         tiny: -128,
         real: f32::NEG_INFINITY,
         double: -0.1,
-        ip: ip("192.0.2.1"),
-        ip6: ip("2001:db8::1"),
-        price: decimal("-12345.6780"),
-        finest: decimal("0.0000000000000000000000000001"),
+        ip: read("192.0.2.1"),
+        ip6: read("2001:db8::1"),
+        price: read("-12345.6780"),
+        finest: read("0.0000000000000000000000000001"),
+        day: read("2000-02-29"),
+        first: read("0000-01-01"),
+        hour: read("23:59:59.999999"),
+        local: read("9999-12-31T23:59:59.999999"),
         no_id: None,
         no_name: None,
         no_token: None,
@@ -135,6 +143,8 @@ misread! {
     Weighed { weight: f64 }
     Routed { net: IpAddr }
     Billed { total: Decimal }
+    Opened { opens: Time }
+    Born { born: Date }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -156,11 +166,12 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
          CREATE TABLE reading (
              id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
              email citext, country char(3), grade smallint, weight double precision, net inet,
-             total numeric
+             total numeric, opens time, born date
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
-              'NaN', '10.71.0.0/16', 71077000000000000000000000000)",
+              'NaN', '10.71.0.0/16', 71077000000000000000000000000,
+              '24:00', 'infinity')",
     )
     .await;
     let logs = LogCapture::install();
@@ -179,6 +190,8 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Weighed>(lease).await,
             refused::<Routed>(lease).await,
             refused::<Billed>(lease).await,
+            refused::<Opened>(lease).await,
+            refused::<Born>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -191,11 +204,13 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Weighed.weight` reads double precision, and its column holds a NaN",
             "`Routed.net` reads inet, and its column holds a network, not one address",
             "`Billed.total` reads numeric, and its column holds a number past 28 digits, or none at all",
+            "`Opened.opens` reads time, and its column holds a time past the end of a day",
+            "`Born.born` reads date, and its column holds a date outside the years 0 to 9999",
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
-    assert_eq!(met.count(), 8, "all but the null and the `i8`: {lines:#?}");
+    assert_eq!(met.count(), 10, "all but the null and the `i8`: {lines:#?}");
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 
@@ -242,6 +257,9 @@ struct Item {
     weight: f64,
     ip: IpAddr,
     price: Decimal,
+    day: Date,
+    hour: Time,
+    local: LocalDateTime,
     #[column(generated)]
     total: i64,
 }
@@ -256,15 +274,19 @@ async fn items() -> nest_rs_testing::EphemeralDatabase {
              token text NOT NULL, small smallint NOT NULL, medium integer NOT NULL,
              paid boolean NOT NULL, at timestamptz NOT NULL,
              weight double precision NOT NULL, ip inet NOT NULL, price numeric NOT NULL,
+             day date NOT NULL, hour time NOT NULL, local timestamp NOT NULL,
              total bigint NOT NULL GENERATED ALWAYS AS (id * medium) STORED
          );
          INSERT INTO item VALUES
              (1, '00000000-0000-0000-0000-000000000001', '100%', 'Ann', 'a', 1, 10, true,
-              '2026-01-01T00:00:00Z', 0, '10.0.0.9', 1.50),
+              '2026-01-01T00:00:00Z', 0, '10.0.0.9', 1.50,
+              '2026-01-01', '09:00', '2026-01-01T09:00'),
              (2, '00000000-0000-0000-0000-000000000002', '100 euros', 'ann', 'b', 2, 20, false,
-              '2026-01-02T00:00:00.000001Z', -1.5, '10.0.0.10', 1.5),
+              '2026-01-02T00:00:00.000001Z', -1.5, '10.0.0.10', 1.5,
+              '2026-02-01', '10:00', '2026-02-01T10:00'),
              (3, '00000000-0000-0000-0000-000000000003', 'Straße', NULL, 'c', 3, 0, false,
-              '1969-12-31T23:59:59Z', 'Infinity', '::1', 10)",
+              '1969-12-31T23:59:59Z', 'Infinity', '::1', 10,
+              '2026-03-01', '11:00', '2026-03-01T11:00')",
     )
     .await;
     database
@@ -275,7 +297,7 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
     let database = items().await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let second: Timestamp = "2026-01-02T00:00:00.000001Z".parse().expect("an instant");
+    let second: Timestamp = read("2026-01-02T00:00:00.000001Z");
     let secret = || Secret::from("b");
     let of = Uuid::from_u128;
     let none: [i64; 0] = [];
@@ -299,9 +321,18 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::at.within(..second), &[1, 3]),
         (Item::weight.eq(-0.0), &[1]),
         (Item::weight.gt(1e300), &[3]),
-        (Item::ip.lt(ip("10.0.0.10")), &[1]),
-        (Item::price.eq(decimal("1.5")), &[1, 2]),
+        (Item::ip.lt(read::<IpAddr>("10.0.0.10")), &[1]),
+        (Item::price.eq(read::<Decimal>("1.5")), &[1, 2]),
         (Item::price.gt(Decimal::from(2)), &[3]),
+        (
+            Item::day.within(read::<Date>("2026-01-02")..read("2026-03-01")),
+            &[2],
+        ),
+        (Item::hour.lt(read::<Time>("10:00:00")), &[1]),
+        (
+            Item::local.eq(read::<LocalDateTime>("2026-03-01T11:00:00")),
+            &[3],
+        ),
         (Item::id.is_in(none), &[]),
         (Item::nick.not_in(Vec::<String>::new()), &[1, 2, 3]),
         (Item::id.not_in([1]), &[2, 3]),

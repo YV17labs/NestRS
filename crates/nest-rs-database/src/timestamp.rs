@@ -168,6 +168,33 @@ impl fmt::Display for Timestamp {
 
 in_text!(Timestamp, "an RFC 3339 instant");
 
+/// `$type`, kept as the instant whose text is its own between `$before` and `$after`: the
+/// grammar, the microsecond and the years are [`Timestamp`]'s. A text that is none is
+/// `$none`, and a body holding no text is told that `$expected` was.
+macro_rules! cut_from_an_instant {
+    ($type:ident, $before:literal, $after:literal, $none:ident, $expected:literal) => {
+        impl ::std::str::FromStr for $type {
+            type Err = $crate::text::TextError;
+
+            fn from_str(text: &str) -> ::std::result::Result<Self, Self::Err> {
+                let instant = format!(concat!($before, "{}", $after), text);
+                instant.parse().map(Self).map_err(|_| $none)
+            }
+        }
+
+        impl ::std::fmt::Display for $type {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                let instant = self.0.to_string();
+                f.write_str(&instant[$before.len()..instant.len() - $after.len()])
+            }
+        }
+
+        $crate::text::in_text!($type, $expected);
+    };
+}
+
+pub(crate) use cut_from_an_instant;
+
 // By hand, and in place: a derive would name the type and carry its rustdoc into every
 // document.
 impl JsonSchema for Timestamp {

@@ -79,6 +79,8 @@ mod config;
 #[cfg(feature = "postgres")]
 mod connection;
 #[cfg(feature = "postgres")]
+mod date;
+#[cfg(feature = "postgres")]
 mod decimal;
 #[cfg(feature = "postgres")]
 mod dialer;
@@ -100,6 +102,8 @@ mod expression;
 mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
+#[cfg(feature = "postgres")]
+mod local_date_time;
 #[cfg(feature = "postgres")]
 mod module;
 mod notice;
@@ -123,6 +127,8 @@ mod table;
 mod target;
 #[cfg(feature = "postgres")]
 mod text;
+#[cfg(feature = "postgres")]
+mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
 mod unit;
@@ -160,6 +166,7 @@ pub mod __private {
         comparison::{Bounds, Compared, Given},
         condition::Condition,
         config::{DatabaseConfig, Pooler},
+        date::Date,
         decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
@@ -167,6 +174,7 @@ pub mod __private {
         expression::{Expression, generated},
         lease::Lease,
         literal::{Literal, Slot},
+        local_date_time::LocalDateTime,
         module::{DatabaseModule, DatabaseSetup},
         order::{NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
@@ -178,6 +186,7 @@ pub mod __private {
         statement::Statement,
         table::Table,
         text::TextError,
+        time::Time,
         timestamp::Timestamp,
         url::DatabaseUrl,
         value::{ColumnType, Ordered, Scalar, SqlType, Value},

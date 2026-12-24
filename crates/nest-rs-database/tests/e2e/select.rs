@@ -10,11 +10,24 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     Condition, Date, Decimal, Entity, ErrorClass, Lease, LocalDateTime, Select, Time, Timestamp,
 };
-use nest_rs_orm_macros::{condition, entity, expression};
+use nest_rs_orm_macros::{column_type, condition, entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
 use crate::harness::{empty, execute, pool};
+
+#[column_type(String)]
+#[derive(PartialEq)]
+struct Email(String);
+
+impl TryFrom<String> for Email {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let held = text.contains('@').then(|| Self(text.clone()));
+        held.ok_or_else(|| format!("{text:?} has no @"))
+    }
+}
 
 #[entity(table = "billing.every_kind")]
 #[derive(PartialEq)]
@@ -42,6 +55,7 @@ struct Kinds {
     labels: Vec<String>,
     days: Vec<Date>,
     nobody: Vec<i64>,
+    email: Email,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -70,7 +84,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              ip6 inet NOT NULL, price numeric NOT NULL, finest numeric NOT NULL,
              day date NOT NULL, first date NOT NULL, hour time NOT NULL,
              local timestamp NOT NULL, digest bytea NOT NULL, labels text[] NOT NULL,
-             days date[] NOT NULL, nobody bigint[] NOT NULL, no_id uuid, no_name text,
+             days date[] NOT NULL, nobody bigint[] NOT NULL, email text NOT NULL,
+             no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
@@ -80,7 +95,7 @@ async fn each_type_and_its_null_are_read_as_written() {
              '192.0.2.1', '2001:db8::1', '-12345.6780',
              '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
              '23:59:59.999999', '9999-12-31T23:59:59.999999', '\x00ff',
-             '{"a,b",""}', '{2000-02-29}', '{}'
+             '{"a,b",""}', '{2000-02-29}', '{}', 'zoe@example.com'
          )"#,
     )
     .await;
@@ -111,6 +126,7 @@ async fn each_type_and_its_null_are_read_as_written() {
         labels: vec!["a,b".into(), String::new()],
         days: vec![read("2000-02-29")],
         nobody: vec![],
+        email: Email("zoe@example.com".into()),
         no_id: None,
         no_name: None,
         no_token: None,
@@ -158,6 +174,7 @@ misread! {
     Tagged { tags: Vec<String> }
     Scored { scores: Vec<i64> }
     Labelled { labels: Vec<String> }
+    Reached { address: Email }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -180,12 +197,13 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
              id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
              email citext, country char(3), grade smallint, weight double precision, net inet,
              total numeric, opens time, born date,
-             tags text[], scores bigint[], labels varchar(20)[]
+             tags text[], scores bigint[], labels varchar(20)[],
+             address text
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}')",
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077')",
     )
     .await;
     let logs = LogCapture::install();
@@ -209,6 +227,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Tagged>(lease).await,
             refused::<Scored>(lease).await,
             refused::<Labelled>(lease).await,
+            refused::<Reached>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -226,11 +245,16 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Tagged.tags` reads text[], and its column holds an array that is no list: it holds a null, or has other dimensions",
             "`Scored.scores` reads bigint[], and its column holds an array that is no list: it holds a null, or has other dimensions",
             "`Labelled.labels` reads text[], and its column holds varchar[]",
+            "`Reached.address` reads text, and its column holds one that is no `Email`",
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
-    assert_eq!(met.count(), 13, "all but the null and the `i8`: {lines:#?}");
+    assert_eq!(
+        met.count(),
+        13,
+        "all but what the row's reader refuses: {lines:#?}"
+    );
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 

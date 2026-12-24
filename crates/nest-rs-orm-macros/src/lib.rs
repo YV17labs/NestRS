@@ -6,6 +6,7 @@ use std::path::Path;
 
 use proc_macro::TokenStream;
 
+mod column_type;
 mod entity;
 mod index;
 mod literal;
@@ -59,6 +60,31 @@ mod relation;
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()
+}
+
+/// Stores a type of the app's in a column of another type: `#[column_type(String)] pub
+/// struct Email(String);`, a tuple struct of one field.
+///
+/// It then goes wherever that type does: a field of an entity, a value to compare, an item
+/// of a `Vec`, a key and the key of a relation, each operator of a text or an array
+/// included.
+///
+/// One place says what is valid, the app's `TryFrom<String>`, or a `From<String>` where
+/// every one is. It is asked each time a value is read, from a row or from a body, and
+/// without it the type does not compile. A value it refuses is said to be no `Email`, and
+/// its own error, which may quote the value, is never repeated.
+///
+/// `#[column_type(Uuid)]` needs none, so an id of its own type is one line:
+/// `#[column_type(Uuid)] pub struct PostId(Uuid);`. The macro writes its `From<Uuid>`, and
+/// a rule of the app's cannot stand beside it. The field may be another crate's type which
+/// a `Uuid` converts into and from, a ULID's. `Uuid` is read by its spelling: under an
+/// alias, the compiler asks for the `TryFrom`.
+///
+/// The type gets `Clone`, `Debug`, `Serialize` and `Deserialize`, the last two as the type
+/// it is stored as.
+#[proc_macro_attribute]
+pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_type::column_type(args.into(), input.into())).into()
 }
 
 /// Writes a condition in SQL, where no comparison of a column says it.

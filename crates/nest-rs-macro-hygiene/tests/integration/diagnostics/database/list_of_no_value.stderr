@@ -5,8 +5,8 @@ error[E0277]: `Vec<Vec<i64>>` is no column type
    |                ^^^^^^^^^^^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<Vec<i64>>`
-   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either
-   = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
 note: required by a bound in `nest_rs::database::__private::held`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
    |
@@ -20,8 +20,8 @@ error[E0277]: `Vec<std::option::Option<i64>>` is no column type
    |                ^^^^^^^^^^^^^^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<std::option::Option<i64>>`
-   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either
-   = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
 note: required by a bound in `nest_rs::database::__private::held`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
    |
@@ -108,7 +108,8 @@ error[E0599]: the method `contains_all` exists for struct `nest_rs::database::__
   ::: $RUST/alloc/src/string.rs
    |
    | pub struct String {
-   | ----------------- doesn't satisfy `_: Array`
+   | ----------------- doesn't satisfy `_: Array` or `_: StoredAs`
    |
    = note: the following trait bounds were not satisfied:
-           `std::string::String: nest_rs::database::__private::Array`
+           `std::string::String: nest_rs::database::__private::StoredAs`
+           which is required by `std::string::String: nest_rs::database::__private::Array`

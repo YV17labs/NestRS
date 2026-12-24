@@ -34,7 +34,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let mut refusals = Refusals::default();
     let args = EntityArgs::read(args, &item.ident, &mut refusals);
     unconditional(&item, &mut refusals);
-    underived(&item, &mut refusals);
+    underived("entity", &["Clone", "Debug"], &item.attrs, &mut refusals);
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
@@ -144,14 +144,23 @@ fn unconditional(item: &ItemStruct, refusals: &mut Refusals) {
     }
 }
 
-/// Refuse what `item` derives and the macro does already.
-fn underived(item: &ItemStruct, refusals: &mut Refusals) {
-    let attrs = item.attrs.iter();
-    let derives = attrs.filter(|attr| attr.path().is_ident("derive"));
+/// Refuse each of `derived`, which `decorator` derives, written again among `attrs`.
+pub(crate) fn underived(
+    decorator: &str,
+    derived: &[&str],
+    attrs: &[Attribute],
+    refusals: &mut Refusals,
+) {
+    let derives = attrs.iter().filter(|attr| attr.path().is_ident("derive"));
     let lists = derives.filter_map(|attr| attr.meta.require_list().ok());
     for word in lists.flat_map(|list| list.tokens.clone()) {
-        if ["Clone", "Debug"].contains(&&*word.to_string()) {
-            let why = "#[entity] derives `Clone` and `Debug`: take it off";
+        if derived.contains(&&*word.to_string()) {
+            let names = format!("`{}`", derived.join("`, `"));
+            let names = match names.rsplit_once(", ") {
+                Some((first, last)) => format!("{first} and {last}"),
+                None => names,
+            };
+            let why = format!("#[{decorator}] derives {names}: take it off");
             refusals.push(syn::Error::new_spanned(word, why));
         }
     }

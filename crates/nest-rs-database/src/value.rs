@@ -161,7 +161,7 @@ impl fmt::Debug for Value {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
 )]
 pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     /// Its type in the database.
@@ -191,6 +191,11 @@ pub trait Array: Scalar {
     type Item: Listed;
 }
 
+/// A text, which a part of is looked for.
+pub trait Textual: Scalar {}
+
+impl Textual for String {}
+
 /// A value an order may tell: every one but a `Secret`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is compared for equality alone",
@@ -204,8 +209,8 @@ pub trait Ordered: Listed {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either",
-    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either",
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// The value, where it is not null.

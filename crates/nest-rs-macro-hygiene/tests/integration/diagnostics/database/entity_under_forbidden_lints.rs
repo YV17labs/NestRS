@@ -4,7 +4,7 @@
 
 #![forbid(missing_docs, non_upper_case_globals, dead_code)]
 
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{column_type, entity};
 
 /// A post.
 #[entity]
@@ -13,6 +13,20 @@ pub struct Post {
     pub id: i64,
     /// What it is.
     pub r#type: String,
+    /// Who hears of it.
+    pub email: Email,
+}
+
+/// Where someone is written to.
+#[column_type(String)]
+pub struct Email(String);
+
+impl TryFrom<String> for Email {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.contains('@').then_some(Self(text)).ok_or("no @")
+    }
 }
 
 #[entity]

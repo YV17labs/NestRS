@@ -24,4 +24,5 @@ mod postgres_peer;
 mod relation;
 mod select;
 mod still_clock;
+mod stored_as;
 mod unit;

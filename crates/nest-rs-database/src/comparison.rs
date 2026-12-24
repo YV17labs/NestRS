@@ -8,7 +8,7 @@ use crate::date::Date;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
 use crate::timestamp::Timestamp;
-use crate::value::{Array, ColumnType, Listed, Ordered, Scalar, Value, Whole};
+use crate::value::{Array, ColumnType, Listed, Ordered, Scalar, Textual, Value, Whole};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -191,33 +191,26 @@ fn escaped(text: String) -> String {
     escaped
 }
 
-/// A value something may stand in: a part in a text, an item in an array.
+/// A value a `P` may stand in: a part in a text, an item in an array.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is neither a text nor an array, which `contains` looks in",
     note = "a secret is compared for equality alone: a search in it would tell it letter by letter"
 )]
-pub trait Containing: Scalar {
-    /// What may stand in it.
-    type Part;
-
+pub trait Containing<P>: Scalar {
     /// That `part` stands in `held`.
-    fn contains<E>(held: Expr, part: Self::Part) -> Condition<E>;
+    fn contains<E>(held: Expr, part: P) -> Condition<E>;
 }
 
-impl Containing for String {
-    type Part = Self;
-
-    fn contains<E>(held: Expr, part: Self) -> Condition<E> {
-        let pattern = Value::Text(format!("%{}%", escaped(part)));
+impl<P: Given<Self>> Containing<P> for String {
+    fn contains<E>(held: Expr, part: P) -> Condition<E> {
+        let pattern = Value::Text(format!("%{}%", escaped(part.given())));
         compare(held, Op::Like, Expr::Value(pattern))
     }
 }
 
-impl<T: Listed> Containing for Vec<T> {
-    type Part = T;
-
-    fn contains<E>(held: Expr, part: T) -> Condition<E> {
-        holds_all(held, Expr::Value(Scalar::into_value(vec![part])))
+impl<T: Listed, P: Given<T>> Containing<P> for Vec<T> {
+    fn contains<E>(held: Expr, part: P) -> Condition<E> {
+        holds_all(held, Expr::Value(Scalar::into_value(vec![part.given()])))
     }
 }
 
@@ -321,14 +314,11 @@ macro_rules! comparisons {
 
             /// `part` stands in it: a text in a text, `%` and `_` being letters like any
             /// other, or an item in an array.
-            pub fn contains(
-                self,
-                part: impl Given<<T::Scalar as Containing>::Part>,
-            ) -> Condition<E>
+            pub fn contains<P>(self, part: P) -> Condition<E>
             where
-                T::Scalar: Containing,
+                T::Scalar: Containing<P>,
             {
-                <T::Scalar as Containing>::contains(self.into(), part.given())
+                <T::Scalar as Containing<P>>::contains(self.into(), part)
             }
         }
 
@@ -381,7 +371,7 @@ macro_rules! comparisons {
             }
         }
 
-        impl<E, T: ColumnType<Scalar = String>> $of<E, T> {
+        impl<E, T: ColumnType<Scalar: Textual>> $of<E, T> {
             /// It starts with `text`, `%` and `_` being letters like any other.
             pub fn starts_with(self, text: impl Given<String>) -> Condition<E> {
                 self.like(format!("{}%", escaped(text.given())))

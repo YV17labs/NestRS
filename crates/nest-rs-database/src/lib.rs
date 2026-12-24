@@ -125,6 +125,8 @@ mod sql;
 #[cfg(feature = "postgres")]
 mod statement;
 #[cfg(feature = "postgres")]
+mod stored_as;
+#[cfg(feature = "postgres")]
 mod table;
 mod target;
 #[cfg(feature = "postgres")]
@@ -187,12 +189,13 @@ pub mod __private {
         row_reader::RowReader,
         select::Select,
         statement::Statement,
+        stored_as::{ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         table::Table,
         text::TextError,
         time::Time,
         timestamp::Timestamp,
         url::DatabaseUrl,
-        value::{Array, ColumnType, Listed, Ordered, Scalar, SqlType, Value, Whole},
+        value::{Array, ColumnType, Listed, Ordered, Scalar, SqlType, Textual, Value, Whole},
     };
 
     /// The span targets this crate owns.

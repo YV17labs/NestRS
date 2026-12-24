@@ -48,15 +48,18 @@ We chose Rust for what it gives, and these values order every trade-off:
 
 We stay lean, a startup outpacing heavy incumbents: we support the most-used
 backends and drivers in their latest versions, not every one, and drop the old
-fast — through semver: removing support is a major, and the previous major
-keeps it. **A backend we support, we support whole**: every deployment shape its
-latest version offers in production (Valkey: standalone, Sentinel, Cluster),
-TLS on each — fewer drivers, each complete, never a subset passed off as
-support. CI runs each backend on one server, the dev container's; every other
-shape keeps its e2e suite, run by hand in a dev container environment of its
-own when its driver changes (`.claude/decisions/one-server-per-backend.md`). Open source only: a backend's server is free software. We build what keeps an app correct; operating it (dashboards,
-pausing, retuning) is its backend's tooling. No feature for a hypothetical
-user. We aim for excellence, not for done.
+fast — through semver: removing support is a major, and the previous major keeps
+it. **A backend we support, we support whole**: every deployment shape its
+latest version offers in production (Valkey: standalone, Sentinel, Cluster), TLS
+on each — fewer drivers, each complete, never a subset passed off as support. CI
+runs each backend on one server, the dev container's; every other shape keeps
+its e2e suite, run by hand in a dev container environment of its own when its
+driver changes (`.claude/decisions/one-server-per-backend.md`). Open source
+only: a backend's server is free software, and a proprietary one is never ours
+to ship: whoever needs it plugs it into its port's contract. We build what keeps
+an app correct; operating it (dashboards, pausing, retuning) is its backend's
+tooling. No feature for a hypothetical user. We aim for excellence, not for
+done.
 
 **Arbitrate with this before asking.** Most questions answer themselves here:
 decide, and say which value decided. Ask the owner only for what *How we work*

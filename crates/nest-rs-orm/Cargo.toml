@@ -1,0 +1,40 @@
+[package]
+name = "nest-rs-orm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The framework's own ORM for NestRS."
+keywords = ["framework", "nestrs", "orm", "database", "migration"]
+categories = ["database"]
+# Unpublished until the ORM is handed to apps, when this line goes.
+publish = false
+
+[dependencies]
+nest-rs-orm-macros.workspace = true
+# `migrate` installs the console, hears the stop signal and prints beside it.
+nest-rs-core = { workspace = true, features = ["logging"] }
+nest-rs-config.workspace = true
+# The session `migrate` holds, opened as the pool's connections are.
+nest-rs-database = { workspace = true, features = ["postgres"] }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+# The checksum of what a migration applied.
+aws-lc-rs.workspace = true
+
+[dev-dependencies]
+# The reader the compiled list is held to.
+nest-rs-codegen = { path = "../nest-rs-codegen" }
+# The database of a test's own, and what a last line filed.
+nest-rs-testing = { path = "../nest-rs-testing", features = ["orm", "tls"] }
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

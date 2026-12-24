@@ -1,0 +1,246 @@
+//! Whose a database is, by the environment each migration was applied in, and what must be
+//! named to destroy it.
+
+use nest_rs_config::Environment;
+
+use super::ended::Ended;
+use super::record::Record;
+use super::run::Run;
+
+/// From the least to the most to lose. One it does not hold ranks above them all.
+const ORDER: [Environment; 4] = [
+    Environment::Development,
+    Environment::Test,
+    Environment::Staging,
+    Environment::Production,
+];
+
+fn rank(environment: Environment) -> usize {
+    let at = ORDER.iter().position(|one| *one == environment);
+    at.unwrap_or(ORDER.len())
+}
+
+pub(crate) fn higher(one: Environment, other: Environment) -> Environment {
+    if rank(one) > rank(other) { one } else { other }
+}
+
+impl Record {
+    /// Where it was applied. A word not known is production.
+    pub(crate) fn environment(&self) -> Environment {
+        let known = ORDER.iter().find(|one| one.as_str() == self.environment);
+        known.copied().unwrap_or(Environment::Production)
+    }
+}
+
+/// The last applied of `records` in the highest environment among them.
+pub(crate) fn highest<'a>(records: impl Iterator<Item = &'a Record>) -> Option<&'a Record> {
+    records.max_by_key(|record| rank(record.environment()))
+}
+
+/// What the database says of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoundEnvironment {
+    /// No row: nothing to lose.
+    Nothing,
+    /// Rows, and no record of who made all of them.
+    Undeclared,
+    /// The highest one a migration was applied in.
+    Applied(Environment),
+}
+
+impl FoundEnvironment {
+    /// What `process` applies here is recorded in.
+    pub(crate) fn recorded_as(self, process: Environment) -> Environment {
+        match self {
+            Self::Undeclared => Environment::Production,
+            Self::Nothing | Self::Applied(_) => process,
+        }
+    }
+
+    /// Whether what destroys may run, `named` being what `--in` says: otherwise the
+    /// environment to name, and what the database says of it.
+    fn opening(
+        self,
+        process: Environment,
+        named: Option<&str>,
+    ) -> Result<(), (Environment, Option<String>)> {
+        let (database, said) = match self {
+            Self::Nothing => (process, None),
+            Self::Undeclared => (
+                Environment::Production,
+                Some("no record says whose its tables are".to_owned()),
+            ),
+            Self::Applied(one) => (
+                one,
+                Some(format!("its migrations were applied in {}", one.as_str())),
+            ),
+        };
+        let highest = higher(process, database);
+        match named {
+            None if !highest.is_deployed() => Ok(()),
+            Some(named) if named == highest.as_str() => Ok(()),
+            _ => Err((highest, said.filter(|_| highest == database))),
+        }
+    }
+}
+
+/// Whether `process` may undo what was `applied` elsewhere: otherwise the environment to
+/// name. What it applied itself, it undoes.
+fn undoing(
+    process: Environment,
+    applied: Environment,
+    named: Option<&str>,
+) -> Result<(), Environment> {
+    let highest = higher(process, applied);
+    match named {
+        None if highest == process || !applied.is_deployed() => Ok(()),
+        Some(named) if named == highest.as_str() => Ok(()),
+        _ => Err(highest),
+    }
+}
+
+impl Run {
+    /// Whether `command`, which `does` what cannot be taken back, may run here.
+    pub(crate) fn may_destroy(
+        &self,
+        found: FoundEnvironment,
+        command: &str,
+        does: &str,
+        named: Option<&str>,
+    ) -> Result<(), Ended> {
+        found
+            .opening(self.process, named)
+            .map_err(|(highest, said)| {
+                let because = match said {
+                    Some(said) if highest == self.process => said,
+                    Some(said) => format!("{said}, and {}", self.here()),
+                    None => self.here(),
+                };
+                let why = format!("{command} {does}");
+                self.unnamed(why, because, command, highest)
+            })
+    }
+
+    /// Whether the last `steps` of `records` may be undone from here.
+    pub(crate) fn may_undo(
+        &self,
+        records: &[Record],
+        steps: usize,
+        named: Option<&str>,
+    ) -> Result<(), Ended> {
+        let Some(last) = highest(records.iter().rev().take(steps)) else {
+            return Ok(());
+        };
+        let applied = last.environment();
+        undoing(self.process, applied, named).map_err(|highest| {
+            let command = match steps {
+                1 => "down".to_owned(),
+                steps => format!("down {steps}"),
+            };
+            let mut because = format!("it was applied in {}", applied.as_str());
+            if applied != self.process {
+                because = format!("{because}, and {}", self.here());
+            }
+            let why = format!("{command} undoes {}", last.name);
+            self.unnamed(why, because, &command, highest)
+        })
+    }
+
+    fn here(&self) -> String {
+        format!("this process is in {}", self.process.as_str())
+    }
+
+    /// Refused until `command` names the `highest` environment there is to lose.
+    fn unnamed(&self, why: String, because: String, command: &str, highest: Environment) -> Ended {
+        let to_go_on = format!("migrate {command} --in {}", highest.as_str());
+        Ended::refused(why)
+            .with("database", self.session.dialer().database())
+            .with("because", because)
+            .with("to_go_on", to_go_on)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Environment::*;
+    use super::*;
+
+    #[test]
+    fn a_down_names_the_deployed_environment_above_its_own() {
+        for (process, applied, named, answer) in [
+            (Development, Development, None, Ok(())),
+            (Development, Test, None, Ok(())),
+            (Development, Staging, None, Err(Staging)),
+            (Staging, Production, None, Err(Production)),
+            (Production, Production, None, Ok(())),
+            (Production, Staging, None, Ok(())),
+            (Development, Production, Some("production"), Ok(())),
+            (
+                Development,
+                Production,
+                Some("development"),
+                Err(Production),
+            ),
+            (Production, Production, Some("staging"), Err(Production)),
+        ] {
+            assert_eq!(
+                undoing(process, applied, named),
+                answer,
+                "{process:?} {applied:?} {named:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_destroys_names_the_highest_environment_found() {
+        for (at, process) in ORDER.into_iter().enumerate() {
+            let applied = ORDER.into_iter().enumerate();
+            let applied = applied.map(|(rank, one)| (rank, FoundEnvironment::Applied(one)));
+            let undeclared = [
+                (0, FoundEnvironment::Nothing),
+                (3, FoundEnvironment::Undeclared),
+            ];
+            for (rank, found) in applied.chain(undeclared) {
+                let highest = ORDER[at.max(rank)];
+                let open = |named| found.opening(process, named).is_ok();
+                assert_eq!(open(None), !highest.is_deployed(), "{process:?} {found:?}");
+                for named in ORDER {
+                    assert_eq!(
+                        open(Some(named.as_str())),
+                        named == highest,
+                        "{process:?} {found:?} {named:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_applied_beside_tables_of_no_record_is_productions() {
+        for (found, recorded) in [
+            (FoundEnvironment::Nothing, Development),
+            (FoundEnvironment::Undeclared, Production),
+            (FoundEnvironment::Applied(Production), Development),
+        ] {
+            assert_eq!(found.recorded_as(Development), recorded, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_not_known_is_production() {
+        for (word, environment) in [
+            ("development", Development),
+            ("staging", Staging),
+            ("preview", Production),
+        ] {
+            let record = Record {
+                name: String::new(),
+                checksum: String::new(),
+                interrupted: false,
+                environment: word.to_owned(),
+                at: String::new(),
+            };
+            assert_eq!(record.environment(), environment, "{word}");
+        }
+    }
+}

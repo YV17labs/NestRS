@@ -3320,6 +3320,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "nest-rs-orm"
+version = "7.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "futures-util",
+ "nest-rs-codegen",
+ "nest-rs-config",
+ "nest-rs-core",
+ "nest-rs-database",
+ "nest-rs-orm-macros",
+ "nest-rs-testing",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "nest-rs-orm-macros"
+version = "7.0.0"
+dependencies = [
+ "nest-rs-codegen",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "tempfile",
+]
+
+[[package]]
 name = "nest-rs-pipes"
 version = "7.0.0"
 dependencies = [

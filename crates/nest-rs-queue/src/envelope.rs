@@ -759,6 +759,20 @@ fn envelope_version(map: &Map<String, Value>) -> Option<u64> {
     (only_ours || is_newer(version)).then_some(version)
 }
 
+/// Re-exported through the crate's `__private`.
+pub(crate) mod __private {
+    use serde_json::Value;
+
+    use super::{Envelope, identify};
+
+    /// The envelope `stored` is, for the driver kit, which files a job no push of
+    /// its run could make; `None` when it names no job.
+    pub fn envelope_of(stored: Value) -> Option<Envelope> {
+        let id = identify(&stored).id?;
+        Some(Envelope { json: stored, id })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

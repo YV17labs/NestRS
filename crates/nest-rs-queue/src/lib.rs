@@ -157,6 +157,7 @@ pub mod __private {
 
     pub use crate::answer::{ProcessAnswer, ProcessAnswerChain};
     pub use crate::checkpoint::{CheckpointCell, open_checkpoint};
+    pub use crate::envelope::__private::envelope_of;
     pub use crate::error::undecodable;
     pub use crate::inventory::{
         HandlerContext, JobHandler, attach_process_method, decode, process_method,

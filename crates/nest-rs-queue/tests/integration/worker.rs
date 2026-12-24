@@ -94,6 +94,11 @@ impl KitBackend for MemoryKit {
         }
         Ok(())
     }
+
+    async fn age(&self, _queue: &QueueName, by: Duration) -> anyhow::Result<()> {
+        tokio::time::advance(by).await;
+        Ok(())
+    }
 }
 
 /// The kit over a backend that files a record due later.

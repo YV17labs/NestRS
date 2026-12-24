@@ -748,7 +748,10 @@ impl<C: JobConsumer> MethodRun<C> {
         if let Some(backend_id) = backend_id {
             state = state.with_backend_id(backend_id);
         }
-        if let Some(waited) = deferred_for {
+        // Only a backend handed a `Defer` can know when the first one was.
+        if self.shared.delays
+            && let Some(waited) = deferred_for
+        {
             state = state.with_deferred_for(waited);
         }
         if self.method.options().checkpoint()

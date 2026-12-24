@@ -9,7 +9,7 @@ use nest_rs_queue::{Queue, processor};
 
 use super::command::{
     Act, BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, KitCommand, OnceQueue,
-    RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue,
+    RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::probe;
 
@@ -45,6 +45,7 @@ processors! {
     DelayProcessor: delay on DelayQueue;
     TraceProcessor: trace on TraceQueue;
     ResendProcessor: resend on ResendQueue, retries = 1;
+    UnreadProcessor: unread on UnreadQueue;
 }
 
 /// Run one attempt at `job` on `queue` as its [`Act`] says, reporting it.

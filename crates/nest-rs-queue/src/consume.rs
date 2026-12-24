@@ -345,14 +345,10 @@ impl Delivery {
         self
     }
 
-    /// How long the backend has handed this job back unread — since the first of
-    /// an unbroken run of [`AttemptOutcome::Defer`] answers, zero when there is
-    /// none — for a backend that can keep it per job; without it, the port counts
-    /// from the job's push, delay included.
-    ///
-    /// A backend keeps the instant of the first hand-back answering `Defer`,
-    /// clears it once a delivery reads the job or the job settles, and passes how
-    /// long ago that was.
+    /// How long ago the backend first handed this job back unread, zero for one
+    /// it never did, as its driver says it
+    /// ([`Delivery::with_deferred_for`](crate::Delivery::with_deferred_for));
+    /// without it, the port counts from the job's push, delay included.
     pub fn with_deferred_for(mut self, waited: Duration) -> Self {
         self.deferred_for = Some(waited);
         self

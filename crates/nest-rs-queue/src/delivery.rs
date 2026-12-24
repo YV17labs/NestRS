@@ -63,12 +63,22 @@ impl<L> Delivery<L> {
     }
 
     /// How long ago the backend first filed this job back unread
-    /// ([`Disposition::Defer`](crate::Disposition::Defer)), for a backend that keeps
-    /// that instant per job: the port's patience with a job it cannot read counts
-    /// from it, not from the push.
+    /// ([`Disposition::Defer`](crate::Disposition::Defer)), `None` for a job it
+    /// never did: the port gives a job it cannot read
+    /// [`NEWER_RELEASE_PATIENCE`](crate::NEWER_RELEASE_PATIENCE) from then.
+    ///
+    /// A backend declaring [`DelayedPush`](crate::Capability::DelayedPush) says
+    /// it of every delivery, and no other is ever handed a `Defer`. It keeps the
+    /// instant of the first one per job, through each later one and a
+    /// [`Requeue`](crate::Disposition::Requeue), until a
+    /// [`Retry`](crate::Disposition::Retry) or the job's end. Never said, or said
+    /// by a backend not declaring that capability, the wait counts from the job's
+    /// push, its delay included: a job pushed longer ago than that is
+    /// dead-lettered at its first delivery.
     #[must_use]
-    pub fn with_deferred_for(mut self, waited: Duration) -> Self {
-        self.deferred_for = Some(waited);
+    pub fn with_deferred_for(mut self, waited: Option<Duration>) -> Self {
+        // `None` is an answer, kept apart from nothing said.
+        self.deferred_for = Some(waited.unwrap_or_default());
         self
     }
 

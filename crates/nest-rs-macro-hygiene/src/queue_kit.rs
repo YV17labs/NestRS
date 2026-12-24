@@ -35,6 +35,10 @@ impl KitBackend for HygieneQueueKit {
     async fn take(&self, _queue: &QueueName) -> anyhow::Result<()> {
         Ok(())
     }
+
+    async fn age(&self, _queue: &QueueName, _by: Duration) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 // Outside a test build each case is dropped with its `#[test]`; inside one it

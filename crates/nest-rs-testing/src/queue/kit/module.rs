@@ -6,12 +6,12 @@ use nest_rs_core::{Module, module};
 
 use super::command::{
     BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, OnceQueue, RenewalQueue,
-    ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue,
+    ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue, UnreadQueue,
 };
 use super::processor::{
     BudgetProcessor, ConcurrencyProcessor, DeathProcessor, DelayProcessor, DrainProcessor,
     OnceProcessor, RenewalProcessor, ResendProcessor, RetryProcessor, StallProcessor,
-    TakenProcessor, TraceProcessor,
+    TakenProcessor, TraceProcessor, UnreadProcessor,
 };
 
 /// The module a case's worker imports beside the backend's.
@@ -47,4 +47,5 @@ modules! {
     DelayQueue => DelayModule(DelayProcessor);
     TraceQueue => TraceModule(TraceProcessor);
     ResendQueue => ResendModule(ResendProcessor);
+    UnreadQueue => UnreadModule(UnreadProcessor);
 }

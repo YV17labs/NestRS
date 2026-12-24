@@ -160,9 +160,15 @@ fn a_document_is_set_whole_or_by_its_places() {
 
 /// The other group missing, this one would lose one of its members, or all it has.
 #[test]
-fn a_member_of_an_optional_group_is_computed_from_itself_and_no_other_group() {
+fn a_member_of_an_optional_group_is_computed_from_its_own_group_and_no_other() {
+    let sibling = Update::<Post>::unscoped(7).set(Post::quota.used, Post::quota.limit - 1);
+    let sibling = sibling.statement();
+    let computed = r#""quota_used" = (t1."quota_limit" - ($1::bigint))"#;
+    assert_eq!(set(&sibling), (computed, &[Value::BigInt(1)][..]));
     let elsewhere = Update::<Post>::unscoped(7).set(Post::quota.used, Post::spent.used + 1);
     let elsewhere = elsewhere.statement();
     let (_, values) = set(&elsewhere);
-    assert!(matches!(values, [Value::Refused(_, why)] if why.contains("computed from itself")));
+    assert!(
+        matches!(values, [Value::Refused(_, why)] if why.contains("computed from its own group"))
+    );
 }

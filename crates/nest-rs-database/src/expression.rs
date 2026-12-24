@@ -33,12 +33,12 @@ impl Expr {
         }
     }
 
-    /// Whether it is computed from the column `name`.
-    pub(crate) fn reads(&self, name: ColumnName) -> bool {
+    /// Whether it is computed from the column `group`, or from a member of that group.
+    pub(crate) fn reads(&self, group: &str) -> bool {
         match self {
-            Self::Column(read) => *read == name,
-            Self::Caseless(held) => held.reads(name),
-            Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(name)),
+            Self::Column(read) => read.column == group,
+            Self::Caseless(held) => held.reads(group),
+            Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(group)),
             _ => false,
         }
     }

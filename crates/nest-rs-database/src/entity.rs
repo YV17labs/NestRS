@@ -68,6 +68,8 @@ pub(crate) fn keyed<E: Entity>(id: E::Key) -> Vec<Node> {
 pub struct EntityInfo {
     /// The struct's name.
     pub name: &'static str,
+    /// `module_path!()` where it is declared, which says the module it belongs to.
+    pub origin: &'static str,
     /// The table its rows stand in.
     pub table: Table,
     /// Its columns, in the order of its fields.

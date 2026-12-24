@@ -15,9 +15,9 @@ use sqlx::{
 };
 
 use crate::config::{DatabaseConfig, Pooler};
-use crate::engine::{Answer, Engine, Session};
+use crate::engine::{Answer, Catalog, Engine, Session};
 use crate::engine_error::{At, EngineError, ErrorClass};
-use crate::engines::postgres_value;
+use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::statement::Statement;
 use crate::url::Address;
@@ -195,6 +195,19 @@ impl Session for PostgresSession {
             Ok(answer)
         }
         .boxed()
+    }
+
+    fn catalog(
+        &mut self,
+        entities: &[&'static EntityInfo],
+    ) -> BoxFuture<'_, Result<Catalog, EngineError>> {
+        let (text, asked) = (postgres_catalog::text(entities), entities.len());
+        let answer = self
+            .connection
+            .fetch_all(sqlx::raw_sql(AssertSqlSafe(text)));
+        answer
+            .map(move |answer| postgres_catalog::read(answer, asked))
+            .boxed()
     }
 
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {

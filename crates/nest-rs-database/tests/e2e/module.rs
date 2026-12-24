@@ -16,8 +16,13 @@ use crate::harness::{asked, count, notes};
 const UNIT: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
 
-#[module(imports = [DatabaseModule, SeaOrmDatabaseModule])]
-struct BothModule;
+/// Away from this suite's entities: an app is held to those below its modules' folders.
+mod both {
+    use super::*;
+
+    #[module(imports = [DatabaseModule, SeaOrmDatabaseModule])]
+    pub(super) struct BothModule;
+}
 
 #[tokio::test]
 async fn an_app_runs_both_pools_on_one_database_and_closes_both() {
@@ -35,7 +40,7 @@ async fn an_app_runs_both_pools_on_one_database_and_closes_both() {
             url: database.url().into(),
             ..DatabaseConfig::default()
         })
-        .module::<BothModule>()
+        .module::<both::BothModule>()
         .build()
         .await
         .expect("both answer");

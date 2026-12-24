@@ -6,6 +6,8 @@ use nest_rs_config::{ConfigModule, ConfigSetup, Namespaced};
 use nest_rs_core::{Budget, Collecting, ContainerBuilder, Module, Registering, Unnamed};
 
 use crate::config::DatabaseConfig;
+use crate::entity_proof::prove_entities;
+use crate::inventory::imported_entities;
 use crate::pool::DatabasePool;
 
 /// The database: its one pool, opened and proved as the app boots, and closed
@@ -52,6 +54,7 @@ impl Module for DatabaseModule {
                     let pool =
                         DatabasePool::new(&*ConfigModule::resolved::<DatabaseConfig>(&container)?)?;
                     pool.prove().await?;
+                    prove_entities(&pool, &imported_entities(&container)?).await?;
                     Ok(pool)
                 },
             )

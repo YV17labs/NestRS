@@ -109,6 +109,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 static INFO: ::nest_rs_database::__private::EntityInfo =
                     ::nest_rs_database::__private::EntityInfo {
                         name: #name,
+                        origin: ::core::module_path!(),
                         table: ::nest_rs_database::__private::Table::new(#table),
                         columns: &::nest_rs_database::__private::columns::<{
                             ::nest_rs_database::__private::place(FIELDS, FIELDS.len())
@@ -138,6 +139,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         }
 
         #new
+
+        ::nest_rs_database::__private::inventory::submit! {
+            ::nest_rs_database::__private::LinkedEntity(
+                <#entity as ::nest_rs_database::__private::Entity>::info,
+            )
+        }
     })
 }
 

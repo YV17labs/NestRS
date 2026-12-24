@@ -1,0 +1,323 @@
+//! Covers `src/entity_proof.rs`, and `src/inventory.rs` with it: an app starts on a database
+//! that holds what its entities say, and on no other.
+
+use std::time::{Duration, Instant};
+
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{
+    DatabaseConfig, DatabasePool, DirectDialer, MIGRATION_LOCK, Statement,
+};
+use nest_rs_testing::{EphemeralDatabase, LogCapture, wait_for};
+use sqlx::postgres::PgConnection;
+use sqlx::{AssertSqlSafe, Executor as _};
+
+use crate::harness::{LONG, REFUSED, asked, boot, empty, execute, holding, refused};
+
+const COMPARED: &str = "entities compared with their tables";
+const DIFFERS: &str = "an entity and its table differ";
+const WAITING: &str = "waiting for the running migration";
+
+/// The app of this suite.
+#[expect(dead_code, reason = "what its entities declare is read, never a row")]
+mod blog {
+    use nest_rs_core::module;
+    use nest_rs_database::__private::{BelongsTo, DatabaseModule, Timestamp};
+    use nest_rs_orm_macros::{column_enum, entity};
+    use uuid::Uuid;
+
+    #[module(imports = [DatabaseModule])]
+    pub(super) struct BlogModule;
+
+    #[column_enum(type = "post_status")]
+    pub(super) enum Status {
+        Draft,
+        Published,
+    }
+
+    #[column_enum(type = "billing.currency")]
+    pub(super) enum Currency {
+        Eur,
+    }
+
+    #[entity]
+    pub(super) struct User {
+        id: Uuid,
+        #[column(unique)]
+        email: String,
+        deleted_at: Option<Timestamp>,
+    }
+
+    #[entity(unique(org_id, slug), index(org_id, created_at))]
+    pub(super) struct Post {
+        id: Uuid,
+        org_id: Uuid,
+        title: String,
+        slug: String,
+        status: Status,
+        votes: i32,
+        currency: Currency,
+        author_id: Uuid,
+        #[relation(on_delete = cascade)]
+        author: BelongsTo<User>,
+        created_at: Timestamp,
+        deleted_at: Option<Timestamp>,
+    }
+
+    #[entity(table = "billing.invoice")]
+    pub(super) struct Invoice {
+        #[column(key, generated)]
+        number: i64,
+        #[column(name = "ref")]
+        reference: String,
+        #[column(generated)]
+        letters: i32,
+    }
+}
+
+/// What the migrations of [`blog`] make.
+const TABLES: &str = "
+    CREATE SCHEMA billing;
+    CREATE TYPE post_status AS ENUM ('draft', 'published');
+    CREATE TYPE billing.currency AS ENUM ('eur');
+    CREATE TABLE \"user\" (id uuid PRIMARY KEY, email varchar(200) NOT NULL, deleted_at timestamptz);
+    CREATE UNIQUE INDEX ON \"user\" (email) WHERE deleted_at IS NULL;
+    CREATE TABLE post (
+        id uuid PRIMARY KEY, org_id uuid NOT NULL, title text NOT NULL, slug text NOT NULL,
+        status post_status NOT NULL, votes int NOT NULL, currency billing.currency NOT NULL,
+        author_id uuid NOT NULL REFERENCES \"user\" (id) ON DELETE CASCADE,
+        created_at timestamptz NOT NULL, deleted_at timestamptz
+    );
+    CREATE UNIQUE INDEX ON post (slug, org_id) INCLUDE (title) WHERE deleted_at IS NULL;
+    CREATE INDEX ON post (org_id, created_at DESC, slug);
+    CREATE INDEX ON post (author_id);
+    CREATE TABLE billing.invoice (
+        number bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ref text NOT NULL,
+        letters int NOT NULL GENERATED ALWAYS AS (length(ref)) STORED
+    );
+    CREATE TABLE billing.post (id int);
+";
+
+/// Make every new session of the database one of a role that owns nothing in it: the
+/// server's own, so that none is created.
+const AS_ANOTHER_ROLE: &str = "DO $$ BEGIN EXECUTE format(
+    'ALTER DATABASE %I SET role = pg_checkpoint', current_database()); END $$";
+
+/// One row, where nothing bounds the wait of a statement for a lock.
+const UNBOUNDED: Statement = Statement::read(
+    "SELECT",
+    None,
+    "SELECT 1 WHERE current_setting('lock_timeout') = '0'",
+);
+
+/// A session on `database` that ran `statement`, and holds what it took.
+async fn holds(database: &EphemeralDatabase, statement: &str) -> PgConnection {
+    let config = DatabaseConfig {
+        url: database.url().into(),
+        ..DatabaseConfig::default()
+    };
+    let dialer = DirectDialer::new(&config, "nestrs test").expect("a URL it takes");
+    let (mut session, _id) = dialer.open().await.expect("it opens");
+    let held = session.execute(sqlx::raw_sql(AssertSqlSafe(statement.to_owned())));
+    held.await.expect("a lock");
+    session
+}
+
+/// One that holds the lock of a run of migrations.
+async fn migrating(database: &EphemeralDatabase) -> PgConnection {
+    holds(
+        database,
+        &format!("SELECT pg_advisory_lock({MIGRATION_LOCK})"),
+    )
+    .await
+}
+
+/// One no other session reads the catalog past.
+async fn reading_nothing(database: &EphemeralDatabase) -> PgConnection {
+    let lock = "BEGIN; LOCK TABLE pg_catalog.pg_locks IN ACCESS EXCLUSIVE MODE";
+    holds(database, lock).await
+}
+
+/// Each difference the logs say of an app that started.
+fn differences(logs: &LogCapture) -> Vec<String> {
+    let events = logs.find(ORM, DIFFERS);
+    let said = events.iter().filter_map(|event| event.field("difference"));
+    said.collect()
+}
+
+#[tokio::test]
+async fn an_app_starts_on_a_database_that_holds_what_its_entities_say() {
+    let database = holding(TABLES).await;
+    let logs = LogCapture::install();
+    let app = boot::<blog::BlogModule>(&database, LONG).await;
+    app.expect("it boots").close().await;
+    let compared = logs.expect_one(ORM, COMPARED);
+    assert_eq!(compared.field("entities").as_deref(), Some("3"));
+    assert_eq!(differences(&logs), [""; 0]);
+    let of_none = logs.expect_one(ORM, "entities in no module's folder are not compared");
+    let of_none = of_none.field("origins").expect("each of them");
+    assert!(of_none.contains("e2e::select::Post, "), "{of_none}");
+    assert!(!of_none.contains("entity_proof"), "{of_none}");
+}
+
+#[tokio::test]
+async fn an_empty_database_says_the_command_that_fills_it_once() {
+    let (empty, other) = tokio::join!(empty(), empty());
+    let _running_elsewhere = migrating(&other).await;
+    let line = "The database at blog holds none of this app's tables in schema public; run \
+                `migrate up`";
+    assert_eq!(refused::<blog::BlogModule>(&empty).await, line);
+
+    let closed = format!("REVOKE ALL ON SCHEMA public FROM PUBLIC; {AS_ANOTHER_ROLE}");
+    execute(&empty, &closed).await;
+    let line = "The database at blog holds none of this app's tables in any schema this role may \
+                use; run `migrate up`";
+    assert_eq!(refused::<blog::BlogModule>(&empty).await, line);
+}
+
+#[tokio::test]
+async fn a_boot_is_refused_with_each_difference_on_a_line_of_its_own() {
+    let changes = "
+        DROP TABLE billing.invoice;
+        ALTER TYPE post_status RENAME VALUE 'published' TO 'live';
+        ALTER TABLE post ALTER title DROP NOT NULL, ALTER votes TYPE bigint, DROP created_at,
+            DROP CONSTRAINT post_author_id_fkey, ADD legacy text NOT NULL;
+        DROP INDEX user_email_idx;
+        CREATE UNIQUE INDEX ON \"user\" (email);
+    ";
+    let database = holding(&format!("{TABLES}{changes}")).await;
+    let logs = LogCapture::install();
+    let lines = [
+        REFUSED,
+        r#"Invoice: no table "billing"."invoice""#,
+        "Post.title: the column may be null, and the field is no Option",
+        r#"Post.status: "post_status" has no label "published""#,
+        "Post.votes: the column is bigint, and the field reads integer",
+        r#"Post.created_at: no column "created_at""#,
+        r#"Post.author_id: no foreign key to "user" (id) on delete cascade"#,
+        "User.email: no unique index on (email) where deleted_at is null",
+    ];
+    assert_eq!(
+        refused::<blog::BlogModule>(&database).await,
+        lines.join("\n  ")
+    );
+    assert_eq!(differences(&logs), [""; 0], "the refusal alone is said");
+}
+
+#[tokio::test]
+async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
+    let changes = "
+        ALTER TYPE post_status ADD VALUE 'archived';
+        ALTER TABLE post ADD note text, ADD seq int GENERATED ALWAYS AS IDENTITY,
+            ADD legacy text NOT NULL;
+        ALTER TABLE billing.invoice ADD deleted_at timestamptz;
+        DROP INDEX post_author_id_idx;
+    ";
+    let database = holding(&format!("{TABLES}{changes}")).await;
+    let logs = LogCapture::install();
+    let app = boot::<blog::BlogModule>(&database, LONG).await;
+    app.expect("it boots").close().await;
+    let lines = [
+        r#"Invoice: no field is "deleted_at": it reads the deleted rows too"#,
+        r#"Post.status: "post_status" has a label no variant reads, "archived""#,
+        r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
+        "Post.author_id: no index on (author_id)",
+    ];
+    assert_eq!(differences(&logs), lines);
+}
+
+#[tokio::test]
+async fn a_role_is_refused_what_it_may_not_read_and_told_what_it_may_not_write() {
+    let database = holding(&format!("{TABLES}{AS_ANOTHER_ROLE}")).await;
+    let grants = "GRANT SELECT ON post, billing.invoice TO pg_checkpoint";
+    execute(&database, grants).await;
+    let lines = [
+        REFUSED,
+        r#"Invoice: this role may not read "billing"."invoice": grant it SELECT, and USAGE on its schema"#,
+        r#"Post.currency: this role may not read "currency": grant it SELECT, and USAGE on the schema of its type"#,
+        r#"User: this role may not read "user": grant it SELECT, and USAGE on its schema"#,
+    ];
+    assert_eq!(
+        refused::<blog::BlogModule>(&database).await,
+        lines.join("\n  ")
+    );
+
+    let grants = "
+        GRANT USAGE ON SCHEMA billing TO pg_checkpoint;
+        GRANT INSERT (title), DELETE ON post TO pg_checkpoint;
+        GRANT ALL ON \"user\" TO pg_checkpoint;
+    ";
+    execute(&database, grants).await;
+    let logs = LogCapture::install();
+    let app = boot::<blog::BlogModule>(&database, LONG).await;
+    app.expect("it boots").close().await;
+    let lines = [
+        r#"Invoice: this role may not INSERT, UPDATE, DELETE in "billing"."invoice""#,
+        r#"Post: this role may not UPDATE in "post""#,
+    ];
+    assert_eq!(differences(&logs), lines);
+}
+
+#[tokio::test]
+async fn an_app_does_not_start_on_tables_it_has_not_read() {
+    let unread = "The tables of the database at blog were not read: ";
+    let database = empty().await;
+    let _held = reading_nothing(&database).await;
+    let unanswered = boot::<blog::BlogModule>(&database, Duration::from_secs(1)).await;
+    let line = format!("{unread}the database did not answer in time");
+    assert_eq!(unanswered.err(), Some(line));
+
+    let closed = format!("REVOKE ALL ON pg_locks FROM PUBLIC; {AS_ANOTHER_ROLE}");
+    let (database, began) = (holding(&closed).await, Instant::now());
+    let line = format!("{unread}database error 42501");
+    assert_eq!(refused::<blog::BlogModule>(&database).await, line);
+    assert!(began.elapsed() < LONG, "every other reading would meet it");
+}
+
+#[tokio::test]
+async fn a_connection_lost_as_it_reads_the_tables_leaves_them_to_another() {
+    let database = holding(TABLES).await;
+    let mut held = reading_nothing(&database).await;
+    let lost = async {
+        let ended = "(SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        wait_for(LONG, || async { asked(&database, ended).await > 0 }).await;
+        held.execute("COMMIT").await.expect("the lock let go of");
+    };
+    let logs = LogCapture::install();
+    let (app, ()) = tokio::join!(boot::<blog::BlogModule>(&database, LONG), lost);
+    app.expect("it boots").close().await;
+    let again = logs.expect_one(ORM, "reading the tables again");
+    let error = again.field("error").expect("what ended the first");
+    let line = "were not read: database error 57P01";
+    assert!(error.ends_with(line), "{error}");
+}
+
+#[tokio::test]
+async fn an_app_waits_for_the_migration_running_and_starts_on_what_it_makes() {
+    let database = empty().await;
+    let mut run = migrating(&database).await;
+    let refused = boot::<blog::BlogModule>(&database, Duration::from_secs(1)).await;
+    let line = "A migration still runs on the database at blog, which is not yet what this \
+                app's entities say: start the app once it ends";
+    assert_eq!(refused.err().as_deref(), Some(line));
+
+    // Every table stands, and it holds one, which nobody reads past. In one message, the
+    // tables would be of the transaction that holds it, and seen by none.
+    run.execute(TABLES).await.expect("the tables");
+    let held = run.execute("BEGIN; ALTER TABLE post ADD note text").await;
+    held.expect("one of them");
+    let logs = LogCapture::install();
+    let migrated = async {
+        wait_for(LONG, || async { !logs.find(ORM, WAITING).is_empty() }).await;
+        run.execute("COMMIT").await.expect("the migration");
+    };
+    let (app, ()) = tokio::join!(boot::<blog::BlogModule>(&database, LONG), migrated);
+    let app = app.expect("it boots");
+    logs.expect_one(ORM, COMPARED);
+    let pool = app.container().get::<DatabasePool>().expect("its pool");
+    let mut read = pool.lease().await.expect("the connection that read them");
+    let unbounded = read.run(&UNBOUNDED).await.expect("an answer");
+    assert_eq!(unbounded, 1, "what no longer reads them waits as it did");
+    drop(read);
+    app.close().await;
+}

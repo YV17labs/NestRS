@@ -9,7 +9,9 @@ use nest_rs_config::ConfigError;
 use crate::config::DatabaseConfig;
 use crate::engine_error::EngineError;
 use crate::engines::PostgresEngine;
+use crate::entity::EntityInfo;
 use crate::statement::Statement;
+use crate::table_shape::TableShape;
 use crate::url::Address;
 use crate::value::Value;
 
@@ -42,6 +44,13 @@ pub(crate) trait Session: Send {
     /// Run `statement`, its answer read to its end.
     fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>>;
 
+    /// What the database holds under the table of each of `entities`, whatever the role may
+    /// read of it.
+    fn catalog(
+        &mut self,
+        entities: &[&'static EntityInfo],
+    ) -> BoxFuture<'_, Result<Catalog, EngineError>>;
+
     /// Say goodbye to the server, then close.
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
 }
@@ -52,6 +61,17 @@ pub(crate) struct Answer {
     pub(crate) rows: u64,
     /// The values read, row by row, or the first no field reads.
     pub(crate) values: Result<Vec<Value>, EngineError>,
+}
+
+/// What a database holds of the tables asked for.
+pub(crate) struct Catalog {
+    /// Whether a migration was running as they were read.
+    pub(crate) migrating: bool,
+    /// The schemas a table named with none is looked for in, as a list reads.
+    pub(crate) schemas: String,
+    /// What stands under each name, in the order asked, where something does: nothing under
+    /// any, where the migration holds one of them.
+    pub(crate) tables: Vec<Option<TableShape>>,
 }
 
 /// The engine a URL's `scheme` names.

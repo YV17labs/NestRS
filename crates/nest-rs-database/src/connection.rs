@@ -6,8 +6,9 @@ use futures_util::future::BoxFuture;
 use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, Unanswered, contained_panic, within};
 use tokio::time::Instant;
 
-use crate::engine::{Answer, Session};
+use crate::engine::{Answer, Catalog, Session};
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::entity::EntityInfo;
 use crate::statement::Statement;
 use crate::target::DATABASE;
 
@@ -65,6 +66,16 @@ impl Connection {
         wait: Duration,
     ) -> Result<Answer, EngineError> {
         self.exchange(wait, |session| session.run(statement)).await
+    }
+
+    /// What the database holds under the table of each of `entities`, read for `wait` at most.
+    pub(crate) async fn catalog(
+        &mut self,
+        entities: &[&'static EntityInfo],
+        wait: Duration,
+    ) -> Result<Catalog, EngineError> {
+        self.exchange(wait, |session| session.catalog(entities))
+            .await
     }
 
     /// Say goodbye to the server and close, within the wait a shutdown leaves it.

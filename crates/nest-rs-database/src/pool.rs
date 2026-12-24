@@ -166,6 +166,11 @@ impl DatabasePool {
         Ok(Self(shared))
     }
 
+    /// Its database, after its endpoint: `localhost:5432/blog`.
+    pub(crate) fn name(&self) -> &str {
+        &self.0.name
+    }
+
     /// How long [`lease`](Self::lease) holds its caller at most.
     pub(crate) fn lease_wait(&self) -> Duration {
         self.0.dialer.config.connect_timeout

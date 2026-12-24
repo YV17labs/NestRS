@@ -13,9 +13,9 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::connection::Connection;
 use crate::dialer::{Dialer, retried};
-use crate::engine::Answer;
+use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::entity::Entity;
+use crate::entity::{Entity, EntityInfo};
 use crate::pool::Shared;
 use crate::row_reader;
 use crate::statement::{Kind, Statement};
@@ -182,6 +182,15 @@ impl Lease {
             return self.in_transaction(run).await;
         }
         run(self).await
+    }
+
+    /// What the database holds under the table of each of `entities`.
+    pub(crate) async fn catalog(
+        &mut self,
+        entities: &[&'static EntityInfo],
+    ) -> Result<Catalog, EngineError> {
+        let wait = self.pool.dialer.config.statement_wait();
+        self.connection.catalog(entities, wait).await
     }
 
     /// What the server answers `statement`, a `COMMIT` its transaction may not have being a

@@ -106,7 +106,7 @@ async fn a_mail_the_first_server_cannot_have_taken_leaves_by_the_second() {
         let sent = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
         assert_eq!(sent.field("fallback").as_deref(), Some("backup"));
         assert_eq!(sent.field("instance"), None);
-        for marked in ["ada@", "no-reply", "backup@", "marked"] {
+        for marked in ["home.test", "no-reply", "backup@", "marked"] {
             assert!(!logs.quotes(marked), "{why}: a line quotes {marked}");
         }
     }

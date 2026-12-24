@@ -33,7 +33,7 @@ async fn worker(transport: Arc<dyn MailTransport>) -> HeadlessApp {
 }
 
 fn welcome() -> Value {
-    let mail: MailMessage = WELCOME.to("ada@acme.test").expect("a mail");
+    let mail: MailMessage = WELCOME.to("ada@home.test").expect("a mail");
     serde_json::to_value(mail).expect("it serializes")
 }
 
@@ -203,7 +203,7 @@ impl WritingListener {
     #[on_event]
     async fn on_sent(&self, _: MailSentEvent) {
         let kept: MailMessage = serde_json::from_value(json!({
-            "v": 1, "mail": "WelcomeMail", "to": { "address": "ada@acme.test" },
+            "v": 1, "mail": "WelcomeMail", "to": { "address": "ada@home.test" },
             "subject": "Hello", "text": "Hello",
         }))
         .expect("a mail");

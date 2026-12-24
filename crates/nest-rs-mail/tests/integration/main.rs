@@ -144,7 +144,7 @@ async fn heard(app: HeadlessApp) -> Vec<String> {
     stopped(app).await;
     let heard = listener.heard.lock().expect("lock").clone();
     for event in &heard {
-        for marked in ["ada", "no-reply", "marked"] {
+        for marked in ["home.test", "no-reply", "marked"] {
             assert!(!event.contains(marked), "{event}");
         }
     }

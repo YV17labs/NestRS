@@ -10,8 +10,8 @@ use jiff1::SignedDuration;
 use jiff1::civil::DateTime;
 use jiff1::fmt::temporal::Pieces;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::de::{Deserializer, Error, Visitor};
-use serde::{Deserialize, Serialize, Serializer};
+
+use crate::text::{TextError, in_text};
 
 /// What an instant is counted from.
 const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
@@ -33,18 +33,15 @@ const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 /// assert_eq!(instant.to_string(), "2026-12-22T21:15:00.250Z");
 /// let later = instant + Duration::from_secs(60);
 /// assert_eq!(later.to_string(), "2026-12-22T21:16:00.250Z");
-/// # Ok::<(), nest_rs_database::__private::TimestampError>(())
+/// # Ok::<(), nest_rs_database::__private::TextError>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(i64);
 
-/// What is read is no instant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "this is no instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, and falls \
-     in the years 0 to 9999 in UTC"
-)]
-pub struct TimestampError(());
+const NO_INSTANT: TextError = TextError(
+    "instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, and falls in the years \
+     0 to 9999 in UTC",
+);
 
 impl Timestamp {
     /// `0000-01-01T00:00:00Z`, in microseconds from 1970.
@@ -100,7 +97,7 @@ fn in_rfc_3339(text: &str) -> Option<String> {
 }
 
 impl FromStr for Timestamp {
-    type Err = TimestampError;
+    type Err = TextError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         // By its parts: jiff's own instants end at 9999-12-30T22:00:00Z.
@@ -111,16 +108,16 @@ impl FromStr for Timestamp {
             let offset = said.to_numeric_offset()?.seconds();
             Self::after(there.checked_sub(SignedDuration::from_secs(offset.into()))?)
         };
-        read().ok_or(TimestampError(()))
+        read().ok_or(NO_INSTANT)
     }
 }
 
 impl TryFrom<SystemTime> for Timestamp {
-    type Error = TimestampError;
+    type Error = TextError;
 
     fn try_from(time: SystemTime) -> Result<Self, Self::Error> {
         let since = SignedDuration::system_until(UNIX_EPOCH, time).ok();
-        since.and_then(Self::after).ok_or(TimestampError(()))
+        since.and_then(Self::after).ok_or(NO_INSTANT)
     }
 }
 
@@ -169,37 +166,7 @@ impl fmt::Display for Timestamp {
     }
 }
 
-impl fmt::Debug for Timestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
-    }
-}
-
-impl Serialize for Timestamp {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Timestamp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Text;
-
-        impl Visitor<'_> for Text {
-            type Value = Timestamp;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an RFC 3339 instant")
-            }
-
-            fn visit_str<E: Error>(self, text: &str) -> Result<Timestamp, E> {
-                text.parse().map_err(E::custom)
-            }
-        }
-
-        deserializer.deserialize_str(Text)
-    }
-}
+in_text!(Timestamp, "an RFC 3339 instant");
 
 // By hand, and in place: a derive would name the type and carry its rustdoc into every
 // document.
@@ -255,7 +222,7 @@ mod tests {
             UNIX_EPOCH + Duration::from_secs(253_402_300_800),
             UNIX_EPOCH - Duration::from_micros(62_167_219_200_000_001),
         ] {
-            assert_eq!(Timestamp::try_from(outside), Err(TimestampError(())));
+            assert_eq!(Timestamp::try_from(outside), Err(NO_INSTANT));
         }
     }
 

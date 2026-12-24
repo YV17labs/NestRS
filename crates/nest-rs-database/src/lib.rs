@@ -79,6 +79,8 @@ mod config;
 #[cfg(feature = "postgres")]
 mod connection;
 #[cfg(feature = "postgres")]
+mod decimal;
+#[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
 mod direct_dialer;
@@ -120,6 +122,8 @@ mod statement;
 mod table;
 mod target;
 #[cfg(feature = "postgres")]
+mod text;
+#[cfg(feature = "postgres")]
 mod timestamp;
 mod unit;
 #[cfg(feature = "postgres")]
@@ -156,6 +160,7 @@ pub mod __private {
         comparison::{Bounds, Compared, Given},
         condition::Condition,
         config::{DatabaseConfig, Pooler},
+        decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
         entity::{ColumnInfo, Entity, EntityInfo, Held, IndexInfo, KeyValue, Stamp, held, stamp},
@@ -172,7 +177,8 @@ pub mod __private {
         select::Select,
         statement::Statement,
         table::Table,
-        timestamp::{Timestamp, TimestampError},
+        text::TextError,
+        timestamp::Timestamp,
         url::DatabaseUrl,
         value::{ColumnType, Ordered, Scalar, SqlType, Value},
     };

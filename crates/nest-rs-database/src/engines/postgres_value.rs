@@ -10,6 +10,7 @@ use sqlx::{
     Arguments as _, Column as _, Encode, Postgres, Row as _, Type, TypeInfo as _, ValueRef as _,
 };
 
+use crate::decimal::Decimal;
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::timestamp::Timestamp;
@@ -28,6 +29,7 @@ const fn oids(sql: SqlType) -> (u32, u32) {
         SqlType::Real => (700, 1021),
         SqlType::Double => (701, 1022),
         SqlType::Inet => (869, 1041),
+        SqlType::Numeric => (1700, 1231),
     }
 }
 
@@ -113,6 +115,66 @@ fn unwritable(why: &'static str) -> BoxDynError {
 const NAN: &str = "a number is a NaN, which Postgres finds equal to itself and Rust does not: \
                    refuse it where it comes in";
 
+/// The sign of a `numeric` below zero; zero is the other, and what is no number has one of
+/// its own.
+const NEGATIVE: u16 = 0x4000;
+
+/// Write a `numeric`: how many groups of four digits it has, how many past the first stand
+/// before the point, its sign, how many digits stand after the point, then the groups.
+fn put_numeric(held: Decimal, out: &mut Vec<u8>) -> Result<(), BoxDynError> {
+    let (mantissa, scale) = (held.mantissa(), held.scale());
+    let pad = (4 - scale % 4) % 4;
+    let mut left = mantissa.unsigned_abs() * 10_u128.pow(pad);
+    let mut groups = Vec::new();
+    while left > 0 {
+        groups.push(u16::try_from(left % 10_000)?);
+        left /= 10_000;
+    }
+    let count = i16::try_from(groups.len())?;
+    let weight = count - i16::try_from((scale + pad) / 4)? - 1;
+    let sign = if mantissa < 0 { NEGATIVE } else { 0 };
+    put(&count.to_be_bytes(), out)?;
+    put(&weight.to_be_bytes(), out)?;
+    put(&sign.to_be_bytes(), out)?;
+    put(&u16::try_from(scale)?.to_be_bytes(), out)?;
+    for group in groups.iter().rev() {
+        put(&group.to_be_bytes(), out)?;
+    }
+    Ok(())
+}
+
+/// The `numeric` [`put_numeric`] writes, where it is one of 28 digits at most.
+fn numeric(bytes: &[u8]) -> Option<Decimal> {
+    let (parts, []) = bytes.as_chunks::<2>() else {
+        return None;
+    };
+    let [count, weight, sign, scale, groups @ ..] = parts else {
+        return None;
+    };
+    if usize::from(u16::from_be_bytes(*count)) != groups.len() {
+        return None;
+    }
+    let mut mantissa = 0_i128;
+    for group in groups {
+        let group = u16::from_be_bytes(*group);
+        mantissa = mantissa.checked_mul(10_000)?.checked_add(group.into())?;
+    }
+    let scale = u16::from_be_bytes(*scale);
+    let past = i32::from(i16::from_be_bytes(*weight)) + 1 - i32::try_from(groups.len()).ok()?;
+    let shift = 4 * past + i32::from(scale);
+    let by = 10_i128.checked_pow(shift.unsigned_abs())?;
+    let mantissa = match shift {
+        0.. => mantissa.checked_mul(by)?,
+        _ if mantissa % by == 0 => mantissa / by,
+        _ => return None,
+    };
+    match u16::from_be_bytes(*sign) {
+        0 => Decimal::new(mantissa, scale.into()),
+        NEGATIVE => Decimal::new(-mantissa, scale.into()),
+        _ => None,
+    }
+}
+
 fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     match value {
         Value::Null(_) => return Ok(IsNull::Yes),
@@ -145,6 +207,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
             put(&[3, 128, 0, 16], out)?;
             put(&held.octets(), out)?;
         }
+        Value::Numeric(held) => put_numeric(*held, out)?,
         Value::List(sql, held) => {
             // One dimension, no null said, the type, the count, and the first index.
             put(&1_i32.to_be_bytes(), out)?;
@@ -207,6 +270,7 @@ fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
         SqlType::Timestamp => "an instant outside the years 0 to 9999 in UTC",
         SqlType::Real | SqlType::Double => "a NaN",
         SqlType::Inet => "a network, not one address",
+        SqlType::Numeric => "a number past 28 digits, or none at all",
         _ => UNWRITTEN,
     })
 }
@@ -236,6 +300,7 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
             [3, 128, _, 16, octets @ ..] => <[u8; 16]>::try_from(octets).ok()?.into(),
             _ => return None,
         }),
+        SqlType::Numeric => Value::Numeric(numeric(bytes)?),
     })
 }
 
@@ -251,6 +316,50 @@ mod tests {
         assert_eq!(refused.class(), ErrorClass::TooLarge);
         let said = refused.to_string();
         assert!(said.contains("65536") && said.contains("65535"), "{said}");
+    }
+
+    #[test]
+    fn a_numeric_is_written_and_read_digit_for_digit() {
+        let bytes = |parts: &[i16]| -> Vec<u8> {
+            parts.iter().flat_map(|part| part.to_be_bytes()).collect()
+        };
+        let written = |text: &str| -> Vec<u8> {
+            let mut out = Vec::new();
+            put_numeric(text.parse().expect(text), &mut out).expect(text);
+            out
+        };
+        for (text, held) in [
+            ("12345.678", bytes(&[3, 1, 0, 3, 1, 2345, 6780])),
+            ("-0.0001", bytes(&[1, -1, 0x4000, 4, 1])),
+        ] {
+            assert_eq!(written(text), held, "{text}");
+        }
+        for text in [
+            "12345.678",
+            "0",
+            "0.00",
+            "0.0001",
+            "10000",
+            "-100000000.10",
+            "0.0000000000000000000000000001",
+            "9999999999999999999999999999",
+            "-999.9999999999999999999999999",
+        ] {
+            let read = value(SqlType::Numeric, &written(text)).expect(text);
+            assert!(
+                matches!(read, Value::Numeric(held) if held.to_string() == text),
+                "{text}"
+            );
+        }
+        for (what, held) in [
+            ("a digit past its scale", bytes(&[1, -1, 0, 3, 6789])),
+            ("29 digits", bytes(&[8, 7, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])),
+            ("a NaN", vec![0, 0, 0, 0, 0xC0, 0, 0, 0]),
+            ("an infinity", vec![0, 0, 0, 0, 0xD0, 0, 0, 0]),
+            ("a group short", bytes(&[2, 0, 0, 0, 1])),
+        ] {
+            assert!(value(SqlType::Numeric, &held).is_err(), "{what}");
+        }
     }
 
     #[test]

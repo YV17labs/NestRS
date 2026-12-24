@@ -25,6 +25,7 @@ postgres = [
     "dep:anyhow",
     "dep:jiff1",
     "dep:nest-rs-config",
+    "dep:rust_decimal",
     "dep:schemars",
     "dep:serde",
     "dep:sqlx",
@@ -64,6 +65,8 @@ url = { workspace = true, optional = true }
 # jiff is in no signature.
 jiff1 = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
+# Behind `postgres`: the digits of a decimal, in no signature either.
+rust_decimal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -2918,6 +2918,7 @@ dependencies = [
  "nest-rs-orm-macros",
  "nest-rs-seaorm",
  "nest-rs-testing",
+ "rust_decimal",
  "schemars",
  "sea-orm",
  "sea-orm-migration",

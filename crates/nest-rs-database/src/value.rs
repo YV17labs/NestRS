@@ -8,6 +8,7 @@ use nest_rs_core::__private::short_type_name;
 use nest_rs_core::Secret;
 use uuid::Uuid;
 
+use crate::decimal::Decimal;
 use crate::order::{Said, Unsaid};
 use crate::timestamp::Timestamp;
 
@@ -35,6 +36,8 @@ pub enum SqlType {
     Double,
     /// `inet`.
     Inet,
+    /// `numeric`.
+    Numeric,
 }
 
 /// The database's word for it.
@@ -51,6 +54,7 @@ impl fmt::Display for SqlType {
             Self::Real => "real",
             Self::Double => "double precision",
             Self::Inet => "inet",
+            Self::Numeric => "numeric",
         })
     }
 }
@@ -82,6 +86,8 @@ pub enum Value {
     Double(f64),
     /// An `inet` of one address.
     Inet(IpAddr),
+    /// A `numeric`.
+    Numeric(Decimal),
     /// One array of values of the type, none a null.
     List(SqlType, Vec<Value>),
 }
@@ -101,6 +107,7 @@ impl Value {
             Self::Real(_) => SqlType::Real,
             Self::Double(_) => SqlType::Double,
             Self::Inet(_) => SqlType::Inet,
+            Self::Numeric(_) => SqlType::Numeric,
         }
     }
 
@@ -150,7 +157,7 @@ pub trait Ordered: Scalar {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Timestamp`, `IpAddr`, or an `Option` of one",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `IpAddr`, or an `Option` of one",
     note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -201,6 +208,7 @@ scalars! {
     f32 => Real,
     f64 => Double,
     IpAddr => Inet,
+    Decimal => Numeric,
 }
 
 /// That a column holds a value of its type which is no `T`: never the value.

@@ -139,16 +139,16 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
         ],
         [
             "`Titled.title` reads text, and its column holds null",
-            "`Voted.votes` reads bigint, and its column holds integer",
-            "`Seen.seen_at` reads timestamptz: column \"seen_at\" holds an instant outside the years 0 to 9999 in UTC",
-            "`Priced.price` reads bigint: column \"amt\" is a numeric, which no field of an entity reads",
-            "`Mailed.email` reads text: column \"email\" is a citext, which no field of an entity reads",
-            "`Located.country` reads text: column \"country\" is a char, which no field of an entity reads",
+            "`Voted.votes` reads bigint, and its column holds int4",
+            "`Seen.seen_at` reads timestamptz, and its column holds an instant outside the years 0 to 9999 in UTC",
+            "`Priced.price` reads bigint, and its column holds numeric",
+            "`Mailed.email` reads text, and its column holds citext",
+            "`Located.country` reads text, and its column holds char",
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
-    assert_eq!(met.count(), 4, "what no field at all reads: {lines:#?}");
+    assert_eq!(met.count(), 5, "all but the null: {lines:#?}");
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 

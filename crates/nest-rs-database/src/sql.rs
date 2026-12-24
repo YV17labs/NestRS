@@ -49,10 +49,10 @@ impl Sql {
         } else {
             ""
         };
-        let word = value.sql().word();
+        let sql = value.sql();
         self.values.push(value);
         self.text
-            .push_str(&format!("${}::{word}{list}", self.values.len()));
+            .push_str(&format!("${}::{sql}{list}", self.values.len()));
     }
 
     /// The entity, its table, the text and the values bound to it.

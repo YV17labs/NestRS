@@ -146,45 +146,43 @@ pub(super) fn read(
     entity: &EntityInfo,
     values: &mut Vec<Value>,
 ) -> Result<(), EngineError> {
-    for (place, column) in row.columns().iter().enumerate() {
-        let unreadable = |why: String| {
-            let said = format!("{}: column {:?} {why}", entity.reads(place), column.name());
-            EngineError::met(ErrorClass::Unreadable, said)
-        };
-        let Some(sql) = sql_type(column.type_info()) else {
-            let name = column.type_info().name().to_lowercase();
-            return Err(unreadable(format!(
-                "is a {name}, which no field of an entity reads"
-            )));
-        };
+    let columns = row.columns().iter().zip(entity.columns).enumerate();
+    for (place, (holds, column)) in columns {
+        let info = holds.type_info();
+        if !is(info, column.sql) {
+            return Err(entity.unreadable(place, info.name().to_lowercase()));
+        }
         let held = row.try_get_raw(place);
         if held.as_ref().is_ok_and(|held| held.is_null()) {
-            values.push(Value::Null(sql));
+            values.push(Value::Null(column.sql));
             continue;
         }
         let bytes = held.ok().and_then(|held| held.as_bytes().ok());
-        let value = bytes.and_then(|bytes| value(sql, bytes)).ok_or_else(|| {
-            unreadable(match sql {
-                SqlType::Timestamp => "holds an instant outside the years 0 to 9999 in UTC".into(),
-                _ => format!("holds a {} out of range", sql.word()),
-            })
-        });
-        values.push(value?);
+        let bytes = bytes.ok_or(UNWRITTEN);
+        let read = bytes.and_then(|bytes| value(column.sql, bytes));
+        values.push(read.map_err(|holds| entity.unreadable(place, holds))?);
     }
     Ok(())
 }
 
-fn sql_type(info: &PgTypeInfo) -> Option<SqlType> {
-    use SqlType::{BigInt, Bool, Int, SmallInt, Text, Timestamp, Uuid};
-    let oid = info.oid()?.0;
-    if oid == VARCHAR {
-        return Some(Text);
-    }
-    let mut types = [Uuid, Text, SmallInt, Int, BigInt, Bool, Timestamp].into_iter();
-    types.find(|sql| oids(*sql).0 == oid)
+/// Whether a column of type `info` is one a field reading `sql` reads.
+fn is(info: &PgTypeInfo, sql: SqlType) -> bool {
+    let oid = info.oid().map(|oid| oid.0);
+    oid == Some(oids(sql).0) || sql == SqlType::Text && oid == Some(VARCHAR)
 }
 
-fn value(sql: SqlType, bytes: &[u8]) -> Option<Value> {
+/// What a column holds whose bytes are none its type writes.
+const UNWRITTEN: &str = "what its type does not write";
+
+/// The value `bytes` write, or what they hold that no field reads.
+fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
+    one(sql, bytes).ok_or(match sql {
+        SqlType::Timestamp => "an instant outside the years 0 to 9999 in UTC",
+        _ => UNWRITTEN,
+    })
+}
+
+fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
     Some(match sql {
         SqlType::Uuid => Value::Uuid(uuid::Uuid::from_slice(bytes).ok()?),
         SqlType::Text => Value::Text(std::str::from_utf8(bytes).ok()?.to_owned()),

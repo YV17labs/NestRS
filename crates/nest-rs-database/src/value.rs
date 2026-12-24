@@ -29,10 +29,10 @@ pub enum SqlType {
     Timestamp,
 }
 
-impl SqlType {
-    /// The database's word for it.
-    pub(crate) const fn word(self) -> &'static str {
-        match self {
+/// The database's word for it.
+impl fmt::Display for SqlType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Self::Uuid => "uuid",
             Self::Text => "text",
             Self::SmallInt => "smallint",
@@ -40,7 +40,7 @@ impl SqlType {
             Self::BigInt => "bigint",
             Self::Bool => "boolean",
             Self::Timestamp => "timestamptz",
-        }
+        })
     }
 }
 
@@ -83,11 +83,19 @@ impl Value {
             Self::Timestamp(_) => SqlType::Timestamp,
         }
     }
+
+    /// What a column holding it holds, as the end of a sentence: never the value.
+    pub(crate) fn kind(&self) -> String {
+        match self {
+            Self::Null(_) => "null".into(),
+            held => held.sql().to_string(),
+        }
+    }
 }
 
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.sql().word())
+        write!(f, "{}", self.sql())
     }
 }
 
@@ -105,8 +113,9 @@ pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     /// The value a statement binds.
     fn into_value(self) -> Value;
 
-    /// The value read, given back where it is of another type.
-    fn from_value(value: Value) -> Result<Self, Value>;
+    /// The value read, or what its column holds in its place, as the end of a sentence:
+    /// never the value.
+    fn from_value(value: Value) -> Result<Self, String>;
 }
 
 /// A value an order may tell: every one but a `Secret`.
@@ -136,8 +145,9 @@ pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// The value a statement binds.
     fn into_value(self) -> Value;
 
-    /// The value read, given back where the field does not hold it.
-    fn from_value(value: Value) -> Result<Self, Value>;
+    /// The value read, or what its column holds in its place, as the end of a sentence:
+    /// never the value.
+    fn from_value(value: Value) -> Result<Self, String>;
 }
 
 macro_rules! scalars {
@@ -149,10 +159,10 @@ macro_rules! scalars {
                 Value::$sql(self)
             }
 
-            fn from_value(value: Value) -> Result<Self, Value> {
+            fn from_value(value: Value) -> Result<Self, String> {
                 match value {
                     Value::$sql(held) => Ok(held),
-                    other => Err(other),
+                    other => Err(other.kind()),
                 }
             }
         }
@@ -178,7 +188,7 @@ impl Scalar for Secret<String> {
         Value::Text(self.expose_secret().clone())
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         <String as Scalar>::from_value(value).map(Self::new)
     }
 }
@@ -193,7 +203,7 @@ impl<T: Scalar> ColumnType for T {
         Scalar::into_value(self)
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         Scalar::from_value(value)
     }
 }
@@ -208,9 +218,9 @@ impl<T: Scalar> ColumnType for Option<T> {
         self.map_or(Value::Null(T::SQL), Scalar::into_value)
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         match value {
-            Value::Null(sql) if sql == T::SQL => Ok(None),
+            Value::Null(_) => Ok(None),
             held => <T as Scalar>::from_value(held).map(Some),
         }
     }

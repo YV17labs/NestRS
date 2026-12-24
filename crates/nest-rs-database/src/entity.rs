@@ -1,6 +1,8 @@
 //! [`Entity`] — a struct whose fields are a table's columns, and all it says of them.
 
-use crate::engine_error::EngineError;
+use std::fmt;
+
+use crate::engine_error::{EngineError, ErrorClass};
 use crate::relation::RelationInfo;
 use crate::row_reader::RowReader;
 use crate::table::Table;
@@ -63,14 +65,12 @@ pub struct EntityInfo {
 }
 
 impl EntityInfo {
-    /// The field of the column at `place`, and what it reads.
-    pub(crate) fn reads(&self, place: usize) -> String {
-        let column = &self.columns[place];
-        format!(
-            "`{}.{}` reads {}",
-            self.name,
-            column.field,
-            column.sql.word()
+    /// That the column at `place` holds what its field does not read: never the value.
+    pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
+        let (entity, ColumnInfo { field, sql, .. }) = (self.name, &self.columns[place]);
+        EngineError::met(
+            ErrorClass::Unreadable,
+            format!("`{entity}.{field}` reads {sql}, and its column holds {holds}"),
         )
     }
 }
@@ -124,7 +124,7 @@ impl ColumnInfo {
 pub struct Held<T> {
     sql: SqlType,
     nullable: bool,
-    pub(crate) read: fn(Value) -> Result<T, Value>,
+    pub(crate) read: fn(Value) -> Result<T, String>,
 }
 
 /// What a field of type `T` holds, once `T` is known to be a column's type. It is asked here

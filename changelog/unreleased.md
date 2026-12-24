@@ -1256,9 +1256,21 @@ A developer runs it on their own machine, like every other provider
   newer release's does.
   ([Rolling deploys](https://nestrs.dev/main/queue/#rolling-deploys))
   **Breaking** for a use of either (upgrading, step 35).
+- **A `#[config]` states `ProviderResidency`**, as every decorator building what the
+  container holds does, so it hosts `#[hooks]` with no line of its author's.
+  **Breaking** for an `impl ProviderResidency` written beside one (upgrading, step 36).
 
 ### Security
 
+- **A field holding what the container provides is refused without `#[inject]`.** Held by
+  value, bare or in an `Option`, a provider, a `#[config]` or a type a framework module
+  provides was filled with its `Default` in silence: a config blind to its environment, a
+  guard with an empty list, a service that was `None` for good. It is a compile error at the
+  field, on every struct a decorator builds, giving the two lines to write, in the words an
+  `Arc` without `#[inject]` is refused in. A provider the app registers by hand is refused
+  too once it states `ProviderResidency`.
+  ([Injecting one into another](https://nestrs.dev/main/fundamentals/providers/#injecting-one-into-another))
+  **Breaking** for such a field (upgrading, step 36).
 - **A WebSocket gateway's sockets sit in a registry of its own, which no other
   gateway's push reaches.** On 7.x every gateway without a namespace shares one
   registry. Before that line's patch, a gateway open to visitors sat there

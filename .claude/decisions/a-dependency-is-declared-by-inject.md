@@ -25,6 +25,7 @@ Refused with it:
 - **A bare `Arc<T>` read as a dependency**: an `Arc` may also be the host's own state, and an
   opening left to a guess is not declared.
 
-The change found a gap that stands whatever the spelling: a field holding a provider or a
-`#[config]` by value, with neither `#[inject]` nor `Arc`, is filled with that type's
-`Default`, and nothing says so. `ROADMAP.md` item 21 carries it.
+A field holding what the container provides without `#[inject]` is refused at compile time,
+never filled with its `Default` in silence: an `Arc` by its spelling, any other type by the
+`ProviderResidency` it states, bare or in an `Option`. The refusal gives the two lines to
+write, and any other field is its host's own state.

@@ -1833,6 +1833,48 @@ Their values are the same, a day and a minute.
 
 **What to search for:** `NEWER_RELEASE_`
 
+## 36. Inject what the container provides
+
+A field with no `#[inject]` held its type's `Default`, whatever its type. One the container
+provides is now refused, on every struct a decorator builds.
+
+### Injecting a field held by value
+
+A provider, a `#[config]` or a type a framework module provides takes both lines:
+
+```diff lang="rust" title="crates/features/src/payments/service.rs"
+ #[injectable]
+ pub struct PaymentsService {
+-    config: PaymentsConfig,
++    #[inject]
++    config: Arc<PaymentsConfig>,
+-    audit: Option<AuditService>,
++    #[inject]
++    audit: Option<Arc<AuditService>>,
+ }
+```
+
+The old `config` never read its environment and the old `audit` was `None` for good, so
+expect the service to behave as configured from this release on. The compiler names each
+field. One your `impl Default` filled on purpose goes in a type of your own, or is provided:
+a test seeds it with `TestApp::builder().provide(…)`.
+
+**What to search for:** `would silently hold a`, in what the build prints
+
+### Dropping a config's hand-written residency
+
+`#[config]` states its residency itself, so a config hosts `#[hooks]` with no line of yours:
+
+```diff lang="rust" title="crates/features/src/payments/config.rs"
+-impl ProviderResidency for PaymentsConfig {
+-    const SINGLETON: bool = true;
+-}
+```
+
+Left in place, it is `E0119`, two implementations of one trait.
+
+**What to search for:** `impl ProviderResidency for`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1875,6 +1917,7 @@ Their values are the same, a day and a minute.
 | The boot refuses the namespace `encryption`, declared twice, or `<PREFIX>_ENCRYPTION__KEY` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
 | A push or a checkpoint's save says the value holds a `Secret` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
 | `queue_kit!` fails `a_job_left_unread_is_given_a_day_from_its_first_hand_back` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
+| The build says a field `would silently hold a Default` | [Step 36](#36-inject-what-the-container-provides) |
 
 ## Going further
 

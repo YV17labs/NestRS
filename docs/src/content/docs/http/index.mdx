@@ -143,8 +143,8 @@ guard nor `#[public]` fails the boot, which names every such route
 ([Security](/security/)).
 
 A controller is built as an `#[injectable]` provider is: its `#[inject]` fields
-resolve from the container, and a struct whose fields are all plain falls back to
-its own `Default`. The edge trims a trailing slash before routing, so
+resolve from the container, and a struct whose fields are all its own state is built
+by its `Default`. The edge trims a trailing slash before routing, so
 `/audio/results/` runs what `/audio/results` runs; `/audio//results` is another
 path.
 

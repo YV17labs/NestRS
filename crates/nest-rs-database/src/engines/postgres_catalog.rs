@@ -21,19 +21,22 @@ pub const MIGRATION_LOCK: i64 = 0x6e65_7374_7273;
 /// every name says its schema, nothing but the server's own is called (CVE-2018-1058). The
 /// schemas of that path are kept for `tables` and `types`, what a name with none finds there.
 ///
+/// `pg_get_expr` waits for a table another session holds. The reading gives way at once, for
+/// its transaction alone: waiting there would hold a snapshot, and say nothing.
+///
 /// Every role reads all of it: `information_schema` hides what the role has no right on, and
 /// `to_regclass` refuses to answer.
 const CATALOG: &str = r#"
 SELECT pg_catalog.array_to_string(pg_catalog.current_schemas(false), ', '), pg_catalog.set_config(
     'nestrs.schemas', pg_catalog.current_schemas(false)::pg_catalog.text, true);
 SET LOCAL search_path = pg_catalog;
-SELECT migrating, CASE WHEN migrating THEN set_config('lock_timeout', '1', true) END
-FROM (SELECT EXISTS (
+SET LOCAL lock_timeout = 1;
+SELECT EXISTS (
     SELECT FROM pg_locks
     WHERE locktype = 'advisory' AND objsubid = 1
         AND (classid::bigint << 32 | objid::bigint) = {lock}
         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-)) run (migrating);
+);
 WITH path (schema, place) AS (
     SELECT n.oid, p.place
     FROM unnest(current_setting('nestrs.schemas')::name[]) WITH ORDINALITY p (name, place)
@@ -149,26 +152,32 @@ pub(super) fn text(entities: &[&'static EntityInfo]) -> String {
         .replace("{asked}", &asked.join(", "))
 }
 
-/// `lock_not_available`: the migration running holds a table.
-const HELD: &str = "55P03";
-
-/// What `answer`, to the [`text`] asking for as many tables as `asked`, says.
+/// What `rows` say, and how their answer `ended`, to the [`text`] asking for as many tables as
+/// `asked`.
 pub(super) fn read(
-    answer: Result<Vec<PgRow>, sqlx::Error>,
+    rows: &[PgRow],
+    ended: Result<(), EngineError>,
     asked: usize,
 ) -> Result<Catalog, EngineError> {
-    let rows = match answer.map_err(|met| refused(&met)) {
-        Err(met) if met.code() == Some(HELD) => {
+    let migrating = rows.get(1).map(|row| row.try_get(0));
+    let migrating = migrating.transpose().map_err(|met| refused(&met))?;
+    match ended {
+        Err(met) if met.class() != ErrorClass::Contended => return Err(met),
+        // The run holds one of them.
+        Err(_) if migrating == Some(true) => {
             return Ok(Catalog {
                 migrating: true,
                 schemas: String::new(),
                 tables: vec![None; asked],
             });
         }
-        rows => rows?,
-    };
-    let unread = || EngineError::met(ErrorClass::Refused, "the catalog's answer does not read");
-    let [schemas, run, tables @ ..] = &*rows else {
+        Err(_) => return Err(contended("another session holds one of its tables")),
+        Ok(()) => {}
+    }
+    // Null where a column was dropped since the statement began: the server's functions read
+    // the catalog as it is by then.
+    let unread = || contended("the catalog's answer does not read");
+    let [schemas, _, tables @ ..] = rows else {
         return Err(unread());
     };
     let tables = tables.iter().map(|row| {
@@ -177,8 +186,12 @@ pub(super) fn read(
         table.transpose()
     });
     Ok(Catalog {
-        migrating: run.try_get(0).map_err(|met| refused(&met))?,
+        migrating: migrating.unwrap_or_default(),
         schemas: schemas.try_get(0).map_err(|met| refused(&met))?,
         tables: tables.collect::<Result<_, _>>()?,
     })
+}
+
+fn contended(said: &'static str) -> EngineError {
+    EngineError::met(ErrorClass::Contended, said)
 }

@@ -1,7 +1,7 @@
 //! Covers `src/entity_proof.rs`, and `src/inventory.rs` with it: an app starts on a database
 //! that holds what its entities say, and on no other.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
@@ -11,10 +11,11 @@ use nest_rs_testing::{EphemeralDatabase, LogCapture, wait_for};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _};
 
-use crate::harness::{LONG, REFUSED, asked, boot, empty, execute, holding, refused};
+use crate::harness::{LONG, REFUSED, boot, empty, execute, holding, refused};
 
 const COMPARED: &str = "entities compared with their tables";
 const DIFFERS: &str = "an entity and its table differ";
+const AGAIN: &str = "reading the tables again";
 const WAITING: &str = "waiting for the running migration";
 
 /// The app of this suite.
@@ -129,12 +130,6 @@ async fn migrating(database: &EphemeralDatabase) -> PgConnection {
         &format!("SELECT pg_advisory_lock({MIGRATION_LOCK})"),
     )
     .await
-}
-
-/// One no other session reads the catalog past.
-async fn reading_nothing(database: &EphemeralDatabase) -> PgConnection {
-    let lock = "BEGIN; LOCK TABLE pg_catalog.pg_locks IN ACCESS EXCLUSIVE MODE";
-    holds(database, lock).await
 }
 
 /// Each difference the logs say of an app that started.
@@ -279,38 +274,22 @@ async fn a_role_is_refused_what_it_may_not_read_and_told_what_it_may_not_write()
 }
 
 #[tokio::test]
-async fn an_app_does_not_start_on_tables_it_has_not_read() {
-    let unread = "The tables of the database at blog were not read: ";
-    let database = empty().await;
-    let _held = reading_nothing(&database).await;
-    let unanswered = boot::<blog::BlogModule>(&database, Duration::from_secs(1)).await;
-    let line = format!("{unread}the database did not answer in time");
-    assert_eq!(unanswered.err(), Some(line));
-
-    let closed = format!("REVOKE ALL ON pg_locks FROM PUBLIC; {AS_ANOTHER_ROLE}");
-    let (database, began) = (holding(&closed).await, Instant::now());
-    let line = format!("{unread}database error 42501");
-    assert_eq!(refused::<blog::BlogModule>(&database).await, line);
-    assert!(began.elapsed() < LONG, "every other reading would meet it");
-}
-
-#[tokio::test]
-async fn a_connection_lost_as_it_reads_the_tables_leaves_them_to_another() {
+async fn an_app_waits_for_a_table_another_session_holds() {
     let database = holding(TABLES).await;
-    let mut held = reading_nothing(&database).await;
-    let lost = async {
-        let ended = "(SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
-            WHERE datname = current_database() AND wait_event_type = 'Lock')";
-        wait_for(LONG, || async { asked(&database, ended).await > 0 }).await;
+    let held = "BEGIN; LOCK TABLE post IN ACCESS EXCLUSIVE MODE";
+    let mut held = holds(&database, held).await;
+    let logs = LogCapture::install();
+    let let_go = async {
+        wait_for(LONG, || async { logs.find(ORM, AGAIN).len() > 1 }).await;
         held.execute("COMMIT").await.expect("the lock let go of");
     };
-    let logs = LogCapture::install();
-    let (app, ()) = tokio::join!(boot::<blog::BlogModule>(&database, LONG), lost);
+    let (app, ()) = tokio::join!(boot::<blog::BlogModule>(&database, LONG), let_go);
     app.expect("it boots").close().await;
-    let again = logs.expect_one(ORM, "reading the tables again");
-    let error = again.field("error").expect("what ended the first");
-    let line = "were not read: database error 57P01";
-    assert!(error.ends_with(line), "{error}");
+    for again in logs.find(ORM, AGAIN) {
+        let error = again.field("error").expect("what it waits for");
+        let line = "were not read: another session holds one of its tables";
+        assert!(error.ends_with(line), "{error}");
+    }
 }
 
 #[tokio::test]

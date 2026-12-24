@@ -1,5 +1,7 @@
 //! [`prove_entities`] — the boot's proof that a database holds what an app's entities say.
 
+use std::time::Duration;
+
 use nest_rs_core::{Attempt, Backoff, Unproved, process_seed, prove};
 
 use crate::difference::{Difference, differences};
@@ -9,21 +11,22 @@ use crate::entity::EntityInfo;
 use crate::pool::DatabasePool;
 use crate::target::ORM;
 
-/// Prove that the database of `pool` holds what `entities` say, or refuse in one text, each
-/// difference on a line. One the app runs with is said at `warn`.
+/// Prove within `wait` that the database of `pool` holds what `entities` say, or refuse in one
+/// text, each difference on a line. One the app runs with is said at `warn`.
 ///
 /// While a migration runs, what refuses may be a state half done: the tables are read again,
-/// within the connect timeout, as where the connection reading them was lost. For no entity,
-/// nothing is asked.
+/// as where another session holds one of them, or where the connection reading them was lost.
+/// For no entity, nothing is asked.
 pub(crate) async fn prove_entities(
     pool: &DatabasePool,
     entities: &[&'static EntityInfo],
+    wait: Duration,
 ) -> anyhow::Result<()> {
     if entities.is_empty() {
         return Ok(());
     }
     let proved = prove(
-        pool.lease_wait(),
+        wait,
         Backoff::RECONNECT,
         process_seed(),
         |_| {},

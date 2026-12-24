@@ -202,12 +202,17 @@ impl Session for PostgresSession {
         entities: &[&'static EntityInfo],
     ) -> BoxFuture<'_, Result<Catalog, EngineError>> {
         let (text, asked) = (postgres_catalog::text(entities), entities.len());
-        let answer = self
-            .connection
-            .fetch_all(sqlx::raw_sql(AssertSqlSafe(text)));
-        answer
-            .map(move |answer| postgres_catalog::read(answer, asked))
-            .boxed()
+        let answers = self.connection.fetch(sqlx::raw_sql(AssertSqlSafe(text)));
+        async move {
+            let mut rows = Vec::new();
+            let ended = answers.try_for_each(|row| {
+                rows.push(row);
+                ready(Ok(()))
+            });
+            let ended = ended.await.map_err(|met| refused(&met));
+            postgres_catalog::read(&rows, ended, asked)
+        }
+        .boxed()
     }
 
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
@@ -267,6 +272,7 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let class = match (server.severity(), server.code()) {
         (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
+        (_, "55P03") => ErrorClass::Contended,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
         _ => ErrorClass::Refused,
     };

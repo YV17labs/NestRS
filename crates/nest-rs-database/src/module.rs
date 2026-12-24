@@ -4,6 +4,7 @@
 
 use nest_rs_config::{ConfigModule, ConfigSetup, Namespaced};
 use nest_rs_core::{Budget, Collecting, ContainerBuilder, Module, Registering, Unnamed};
+use tokio::time::Instant;
 
 use crate::config::DatabaseConfig;
 use crate::entity_proof::prove_entities;
@@ -51,10 +52,12 @@ impl Module for DatabaseModule {
             ))
             .provide_factory_after::<DatabasePool, (DatabaseConfig,), _, _>(
                 |container| async move {
+                    let began = Instant::now();
                     let pool =
                         DatabasePool::new(&*ConfigModule::resolved::<DatabaseConfig>(&container)?)?;
                     pool.prove().await?;
-                    prove_entities(&pool, &imported_entities(&container)?).await?;
+                    let left = pool.lease_wait().saturating_sub(began.elapsed());
+                    prove_entities(&pool, &imported_entities(&container)?, left).await?;
                     Ok(pool)
                 },
             )

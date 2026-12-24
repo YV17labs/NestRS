@@ -31,13 +31,37 @@ pub struct Lease {
     place: Option<OwnedSemaphorePermit>,
 }
 
-/// Where the lease's transaction stands, as the server holds it.
+/// Where the lease's transaction stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transaction {
     Closed,
-    Open,
+    Open {
+        writes: bool,
+        /// Whether a statement of it was never sent.
+        missing: bool,
+    },
     /// A refusal undid it, and the server takes nothing more of it but its end.
     Aborted,
+}
+
+impl Transaction {
+    /// Why a `COMMIT` of it is a `ROLLBACK`: it would keep nothing, or what it wrote without
+    /// the rest.
+    fn undone(self) -> Option<&'static str> {
+        match self {
+            Self::Aborted => {
+                Some("the transaction was aborted by an earlier refusal, and rolled back")
+            }
+            Self::Open {
+                writes: true,
+                missing: true,
+            } => Some(
+                "the transaction writes, and misses a statement refused before it was sent, so \
+                 it was rolled back",
+            ),
+            _ => None,
+        }
+    }
 }
 
 impl Lease {
@@ -100,12 +124,23 @@ impl Lease {
         Ok(read)
     }
 
-    /// What the server answers `statement`, said in its one line and recorded once.
+    /// What the server answers `statement`, a `COMMIT` its transaction may not have being a
+    /// `ROLLBACK`.
     async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+        let commit = statement.kind == Kind::Commit;
+        let Some(why) = self.transaction.undone().filter(|_| commit) else {
+            return self.said(statement).await;
+        };
+        self.said(&Statement::rollback()).await?;
+        Err(EngineError::met(ErrorClass::TransactionAborted, why))
+    }
+
+    /// What the server answers `statement`, said in its one line and recorded once.
+    async fn said(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
         let answer = self.sent(statement).await;
-        let answer = self.settled(statement.kind, answer);
+        self.settle(statement.kind, answer.as_ref().err());
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),
             Err(met) => Some(met),
@@ -140,27 +175,31 @@ impl Lease {
         }
     }
 
-    /// `answer`, once the transaction stands where it leaves it.
-    fn settled<T>(&mut self, kind: Kind, answer: Result<T, EngineError>) -> Result<T, EngineError> {
-        let was = self.transaction;
-        self.transaction = match (kind, &answer) {
-            (Kind::Begin, Ok(_)) => Transaction::Open,
+    /// Leave the transaction where a statement of `kind` does, refused with `met` or not.
+    fn settle(&mut self, kind: Kind, met: Option<&EngineError>) {
+        self.transaction = match (kind, met.map(EngineError::class), self.transaction) {
+            (Kind::Begin, None, Transaction::Closed) => Transaction::Open {
+                writes: false,
+                missing: false,
+            },
             // A `COMMIT` the server refuses ends its transaction all the same.
-            (Kind::Commit, _) | (Kind::Rollback, Ok(_)) => Transaction::Closed,
+            (Kind::Commit, ..) | (Kind::Rollback, None, _) => Transaction::Closed,
             // Never sent, so the server's transaction stands.
-            (_, Err(met)) if met.class() == ErrorClass::Unwritable => was,
-            (_, Err(_)) if was == Transaction::Open => Transaction::Aborted,
-            _ => was,
+            (
+                _,
+                Some(ErrorClass::Unwritable | ErrorClass::TooLarge),
+                Transaction::Open { writes, .. },
+            ) => Transaction::Open {
+                writes: writes || kind == Kind::Write,
+                missing: true,
+            },
+            (_, Some(_), Transaction::Open { .. }) => Transaction::Aborted,
+            (Kind::Write, None, Transaction::Open { missing, .. }) => Transaction::Open {
+                writes: true,
+                missing,
+            },
+            (_, _, stands) => stands,
         };
-        if kind == Kind::Commit && was == Transaction::Aborted && answer.is_ok() {
-            // The server answers that `COMMIT` with a `ROLLBACK` tag and no error, and
-            // sqlx drops the tag.
-            return Err(EngineError::met(
-                ErrorClass::TransactionAborted,
-                "the transaction was aborted by an earlier refusal, and rolled back",
-            ));
-        }
-        answer
     }
 }
 

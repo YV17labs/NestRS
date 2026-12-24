@@ -17,8 +17,9 @@ use crate::container::{Container, ContainerBuilder};
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a provider a module or an app-wide pool can register",
     label = "no decorator made this type a provider",
-    note = "add `#[injectable]` to the struct, or implement `Discoverable` when what it registers \
-            is more than a decorator can say"
+    note = "a `#[config]` is injected by a provider and never listed; any other struct takes \
+            `#[injectable]`, or implements `Discoverable` when what it registers is more than a \
+            decorator can say"
 )]
 pub trait Discoverable {
     /// Provider types that must already be registered before

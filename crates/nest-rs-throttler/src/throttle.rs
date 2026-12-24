@@ -19,6 +19,10 @@ pub struct Throttle {
 /// outside `ThrottlerModule` cannot run it silently.
 pub const DEFAULT_THROTTLE: Throttle = Throttle::per_minute(60);
 
+impl nest_rs_core::ProviderResidency for Throttle {
+    const SINGLETON: bool = true;
+}
+
 impl Throttle {
     /// The shortest window a throttle counts over: the resolution of the
     /// coarsest store the framework ships, Redis's `PEXPIRE`.

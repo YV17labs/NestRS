@@ -389,6 +389,10 @@ fn accepted(key: &JwtKey, algorithms: &[Algorithm]) -> Result<Vec<Algorithm>, Au
     Ok(accepted)
 }
 
+impl nest_rs_core::ProviderResidency for JwtService {
+    const SINGLETON: bool = true;
+}
+
 impl JwtService {
     /// Build the service from [`JwtOptions`], deriving keys and pinning the
     /// validation policy: `exp`/`nbf` always checked, and the `iss` and `aud`

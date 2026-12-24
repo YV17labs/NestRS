@@ -3,16 +3,18 @@
 //! override or seed of the environment stands in for it; the default
 //! instance's config resolves through its `Config::resolve`; a generic config
 //! loads where a module queues it; a config that fails to read fails the boot
-//! with its own refusal, however it is loaded.
+//! with its own refusal, however it is loaded; one no decorated host holds is
+//! plain data; and a config hosts a hook with no statement of its own.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs_config::{
     Config, ConfigError, ConfigModule, ConfigService, Environment, Result, config, var_name,
 };
 use nest_rs_core::{
     App, AppBuilder, Collecting, ContainerBuilder, FactoryFailedError, MissingDependencyError,
-    Module, Registering, Unnamed, injectable, module,
+    Module, Registering, Unnamed, hooks, injectable, module,
 };
 use nest_rs_testing::LogCapture;
 
@@ -247,6 +249,72 @@ async fn a_generic_config_loads_where_a_module_queues_it_and_never_from_an_injec
         .downcast_ref::<MissingDependencyError>()
         .unwrap_or_else(|| panic!("not the unmet dependency: {refused:#}"));
     assert!(unmet.dependency.contains("KilnBatchConfig"), "{unmet:?}");
+}
+
+#[config(namespace = "kiln_bell")]
+#[derive(Clone, Debug, Default)]
+struct KilnBellConfig {
+    muted: bool,
+}
+
+/// A config nested in a config: vocabulary there, whose reader fills it.
+#[config(namespace = "kiln_tower", from_env = "manual")]
+#[derive(Clone, Debug, Default)]
+struct KilnTowerConfig {
+    bell: KilnBellConfig,
+    spare: Option<KilnBellConfig>,
+}
+
+impl Config for KilnTowerConfig {
+    fn from_env(env: &ConfigService, base: Self) -> Result<Self> {
+        Ok(Self {
+            bell: KilnBellConfig::from_env(env, base.bell)?,
+            spare: base.spare,
+        })
+    }
+}
+
+/// No decorator builds it, so what it holds is its author's.
+#[derive(Default)]
+struct KilnPlan {
+    tower: KilnTowerConfig,
+}
+
+#[test]
+fn a_config_no_decorated_host_holds_is_plain_data() {
+    let plan = KilnPlan::default();
+    assert!(!plan.tower.bell.muted && plan.tower.spare.is_none());
+}
+
+static RUNG: AtomicUsize = AtomicUsize::new(0);
+
+#[hooks]
+impl KilnBellConfig {
+    #[on_module_init]
+    async fn ring(&self) {
+        RUNG.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// What reads the bell's config, and so loads it.
+#[injectable]
+struct KilnBell {
+    #[inject]
+    _config: Arc<KilnBellConfig>,
+}
+
+#[module(providers = [KilnBell])]
+struct KilnBellRead;
+
+#[tokio::test]
+async fn a_config_hosts_a_hook_with_no_statement_of_its_own() {
+    let app = App::builder()
+        .module::<KilnBellRead>()
+        .build()
+        .await
+        .expect("the bell boots");
+    app.init().await.expect("the hook runs");
+    assert_eq!(RUNG.load(Ordering::SeqCst), 1);
 }
 
 /// The refusal `M`'s boot fails with while the door's width does not parse.

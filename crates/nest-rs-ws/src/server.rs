@@ -171,6 +171,10 @@ impl<G: 'static> nest_rs_core::CarriesRemedy for WsServer<G> {
     }
 }
 
+impl<G: 'static> nest_rs_core::ProviderResidency for WsServer<G> {
+    const SINGLETON: bool = true;
+}
+
 impl<G: 'static> WsServer<G> {
     fn issue(&self) -> ConnId {
         ConnId {

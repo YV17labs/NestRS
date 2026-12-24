@@ -120,6 +120,10 @@ impl Bound<'_> {
     }
 }
 
+impl nest_rs_core::ProviderResidency for Encrypter {
+    const SINGLETON: bool = true;
+}
+
 impl Encrypter {
     /// An encrypter under `config`'s keys, as a test makes one.
     pub fn new(config: &EncryptionConfig) -> Self {

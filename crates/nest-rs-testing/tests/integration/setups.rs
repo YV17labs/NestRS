@@ -1,38 +1,48 @@
 //! Every first-party module owning a config imported twice — bare, pinned
 //! through its `for_root`, the two together in both orders — boots wired as if
 //! imported once, or refuses naming both pins: a feature declaring its
-//! dependency bare beside the app's own pin never wires the app twice.
+//! dependency bare beside the app's own pin never wires the app twice. A last
+//! table boots what a framework module provides under its own type, each held
+//! there and stating it.
 
 use std::time::Duration;
 
-use nest_rs_authn::{AuthnConfig, AuthnModule};
+use nest_rs_authn::{AuthnConfig, AuthnModule, JwtService};
+use nest_rs_config::Environment;
 use nest_rs_core::{
-    App, CloseContribution, Container, ContestedDeclarationError, Discovery, Instanced, Module,
-    TransportContribution, WiringContribution, instance, module,
+    App, AppLifecycle, CloseContribution, Container, ContestedDeclarationError, Discovery,
+    Instanced, Module, ProviderResidency, TransportContribution, WiringContribution, instance,
+    module,
 };
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool};
-use nest_rs_encryption::{EncryptionConfig, EncryptionKey, EncryptionModule};
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey, EncryptionModule};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule};
 use nest_rs_health::{HealthConfig, HealthModule};
 use nest_rs_http::{
     HttpConfig, HttpControllerMeta, HttpEndpointMeta, HttpFallbackMeta, HttpModule,
 };
-use nest_rs_mail::{MailConfig, MailModule};
-use nest_rs_mcp::{McpConfig, McpModule};
-use nest_rs_oauth_client::{OAuthClientConfig, OAuthClientModule};
-use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule};
+use nest_rs_mail::{MailConfig, MailModule, Mailer};
+use nest_rs_mcp::{McpConfig, McpIdentity, McpModule};
+use nest_rs_oauth_client::{OAuthClient, OAuthClientConfig, OAuthClientModule};
+use nest_rs_oauth_resource::{OAuthResourceConfig, OAuthResourceModule, ProtectedResourceMetadata};
 use nest_rs_oauth_server::{OAuthServerConfig, OAuthServerModule, RegisteredClient};
 use nest_rs_openapi::{OpenApiConfig, OpenApiModule};
-use nest_rs_queue::{QueueConfig, QueueModule, QueueOutboxConfig, QueueOutboxModule};
-use nest_rs_redis::{RedisConfig, RedisModule, RedisQueueConfig, RedisQueueModule};
-use nest_rs_resilience::{ResilienceConfig, ResilienceModule};
+use nest_rs_opentelemetry::{Metrics, OpenTelemetryModule};
+use nest_rs_queue::{
+    BoundConsumer, Jobs, QueueConfig, QueueModule, QueueOutboxConfig, QueueOutboxModule,
+};
+use nest_rs_redis::{
+    RedisConfig, RedisConnection, RedisModule, RedisQueueConfig, RedisQueueModule,
+    RedisQueueProducer,
+};
+use nest_rs_resilience::{ResilienceConfig, ResilienceModule, ResiliencePolicy};
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule};
 use nest_rs_server_timing::{ServerTimingConfig, ServerTimingModule};
-use nest_rs_static_files::{StaticFilesConfig, StaticFilesModule};
-use nest_rs_storage::{StorageConfig, StorageModule};
+use nest_rs_static_files::{Embedded, StaticFilesConfig, StaticFilesModule};
+use nest_rs_storage::{Storage, StorageConfig, StorageModule};
 use nest_rs_testing::{HeadlessApp, TestAppBuilder};
-use nest_rs_throttler::{ThrottlerConfig, ThrottlerModule};
-use nest_rs_ws::{WsConfig, WsModule};
+use nest_rs_throttler::{Throttle, ThrottlerConfig, ThrottlerModule};
+use nest_rs_ws::{WsConfig, WsModule, WsServer};
 
 /// What a row seeds into every app it boots, so its resource opens in process,
 /// and the root a module requires beside it.
@@ -75,14 +85,29 @@ impl Wiring {
     }
 }
 
-/// How `M`'s app is wired once booted over `seeds`.
-async fn wiring<M: Module>(seeds: Seeds) -> Wiring {
-    let app = seeds(HeadlessApp::builder())
+/// `M`'s app, booted over `seeds`.
+async fn booted<M: Module>(seeds: Seeds) -> HeadlessApp {
+    seeds(HeadlessApp::builder())
         .module::<M>()
         .build_headless()
         .await
-        .unwrap_or_else(|refused| panic!("{} boots: {refused:#}", std::any::type_name::<M>()));
-    Wiring::of(app.container())
+        .unwrap_or_else(|refused| panic!("{} boots: {refused:#}", std::any::type_name::<M>()))
+}
+
+/// How `M`'s app is wired once booted over `seeds`.
+async fn wiring<M: Module>(seeds: Seeds) -> Wiring {
+    Wiring::of(booted::<M>(seeds).await.container())
+}
+
+/// `T`, which a framework module provides under its own type, is held there and
+/// says so.
+fn held<T: ProviderResidency + Send + Sync + 'static>(container: &Container) {
+    const { assert!(T::SINGLETON) };
+    assert!(
+        container.get::<T>().is_some(),
+        "{} is held under its own type",
+        std::any::type_name::<T>(),
+    );
 }
 
 /// `refused` is a contest naming `root`'s imports at `first` and `second`.
@@ -518,6 +543,115 @@ mod mounts_on_http {
         import = [OAuthResourceModule],
     );
 }
+
+/// A row of the third table: `$import` alone holds each of `$held` under its own
+/// type.
+macro_rules! holds {
+    ($row:ident, seeds = $seeds:expr, import = [$($i:tt)*], types = [$($held:ty),+ $(,)?] $(,)?) => {
+        #[tokio::test]
+        async fn $row() {
+            #[module(imports = [$($i)*])]
+            struct Alone;
+
+            let seeds: Seeds = $seeds;
+            let app = booted::<Alone>(seeds).await;
+            $(held::<$held>(app.container());)+
+        }
+    };
+}
+
+mod holds {
+    use super::*;
+
+    holds!(
+        core_and_config,
+        seeds = unseeded,
+        import = [HttpModule],
+        types = [AppLifecycle, Environment],
+    );
+
+    holds!(
+        opentelemetry,
+        seeds = unseeded,
+        import = [OpenTelemetryModule],
+        types = [Metrics],
+    );
+
+    holds!(
+        storage,
+        seeds = |app| app.provide(pinned_storage()),
+        import = [StorageModule],
+        types = [Storage],
+    );
+
+    holds!(
+        encryption,
+        seeds = |app| app.provide(pinned_encryption()),
+        import = [EncryptionModule],
+        types = [Encrypter],
+    );
+
+    holds!(
+        mail,
+        seeds = |app| app.provide(pinned_mail()),
+        import = [MailModule],
+        types = [Mailer],
+    );
+
+    holds!(
+        resilience,
+        seeds = unseeded,
+        import = [ResilienceModule, ResilienceModule<Cache>],
+        types = [
+            ResiliencePolicy,
+            ResiliencePolicy<Cache>,
+            Instanced<Cache, ResilienceConfig>,
+        ],
+    );
+
+    holds!(
+        throttler,
+        seeds = unseeded,
+        import = [ThrottlerModule],
+        types = [Throttle]
+    );
+
+    holds!(
+        authn,
+        seeds = |app| app.provide(pinned_authn()),
+        import = [AuthnModule],
+        types = [JwtService],
+    );
+
+    holds!(
+        oauth_client,
+        seeds = |app| app.provide(pinned_oauth_client()),
+        import = [OAuthClientModule],
+        types = [OAuthClient],
+    );
+
+    holds!(
+        oauth_resource,
+        seeds = |app| {
+            app.provide(pinned_oauth_resource())
+                .provide(pinned_authn())
+                .module::<ProtectedVerifier>()
+        },
+        import = [OAuthResourceModule],
+        types = [ProtectedResourceMetadata],
+    );
+}
+
+/// What a module provides over a server, or for a host this suite boots none of.
+const _: () = {
+    assert!(<RedisConnection as ProviderResidency>::SINGLETON);
+    assert!(<RedisQueueProducer as ProviderResidency>::SINGLETON);
+    assert!(<Jobs as ProviderResidency>::SINGLETON);
+    assert!(<BoundConsumer as ProviderResidency>::SINGLETON);
+    assert!(<McpIdentity as ProviderResidency>::SINGLETON);
+    assert!(<Embedded as ProviderResidency>::SINGLETON);
+    assert!(<WsServer<Cache> as ProviderResidency>::SINGLETON);
+};
 
 /// The boot of `M`, refused by its declarations before any factory opens a
 /// Redis connection.

@@ -285,9 +285,10 @@ impl InertHost {
             )),
             Self::NotListed => Cow::Borrowed(
                 "no `#[module]` lists it and nothing registers it under its own type: if nothing \
-                 registers it at all, list it in a `#[module]`'s `providers` or delete the \
-                 methods; if a hand-written module or a `for_root` binds it under a trait, move \
-                 the methods to a provider registered under its own type",
+                 registers it at all, list it in a `#[module]`'s `providers` — a `#[config]` is \
+                 injected by a provider listed there instead — or delete the methods; if a \
+                 hand-written module or a `for_root` binds it under a trait, move the methods to a \
+                 provider registered under its own type",
             ),
             Self::RegisteredOutsideModules => Cow::Borrowed(
                 "this app registers it by hand or through a `for_root`, and discovery reads only \
@@ -610,6 +611,9 @@ mod tests {
             assert!(own.is_the_apps());
             assert!(
                 own.hint().contains("if nothing registers it at all")
+                    && own
+                        .hint()
+                        .contains("a `#[config]` is injected by a provider")
                     && own.hint().contains("binds it under a trait"),
                 "{}",
                 own.hint()

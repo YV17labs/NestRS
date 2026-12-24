@@ -64,6 +64,10 @@ pub struct Instanced<I, T> {
     instance: PhantomData<fn() -> I>,
 }
 
+impl<I, T> crate::ProviderResidency for Instanced<I, T> {
+    const SINGLETON: bool = true;
+}
+
 impl<I, T> Instanced<I, T> {
     /// The value, out of its instance.
     pub fn into_inner(self) -> T {

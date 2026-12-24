@@ -62,6 +62,10 @@ pub struct ProtectedResourceMetadata {
     challenge: String,
 }
 
+impl nest_rs_core::ProviderResidency for ProtectedResourceMetadata {
+    const SINGLETON: bool = true;
+}
+
 impl ProtectedResourceMetadata {
     /// Freeze a configuration validated by
     /// [`OAuthResourceConfig::into_metadata`](super::OAuthResourceConfig::into_metadata).

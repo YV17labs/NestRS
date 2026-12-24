@@ -153,6 +153,10 @@ pub struct AppLifecycle {
     stop: CancellationToken,
 }
 
+impl crate::ProviderResidency for AppLifecycle {
+    const SINGLETON: bool = true;
+}
+
 impl AppLifecycle {
     pub(crate) fn new() -> Self {
         Self {

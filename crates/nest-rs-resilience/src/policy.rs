@@ -152,6 +152,10 @@ pub struct ResiliencePolicy<I = Unnamed> {
     _instance: PhantomData<fn() -> I>,
 }
 
+impl<I: Instance> nest_rs_core::ProviderResidency for ResiliencePolicy<I> {
+    const SINGLETON: bool = true;
+}
+
 impl<I: Instance> ResiliencePolicy<I> {
     /// The policy `config` describes, refusing a combination of its settings
     /// that cannot work, named as the instance's variables

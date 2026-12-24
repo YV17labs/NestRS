@@ -55,6 +55,10 @@ pub struct Jobs {
     recorder: Arc<OnceLock<PushRecorder>>,
 }
 
+impl nest_rs_core::ProviderResidency for Jobs {
+    const SINGLETON: bool = true;
+}
+
 impl Jobs {
     /// The handle over `producer`, a backend's, and the keys of the deployment:
     /// what its binding registers, and what a test seeds over a backend of its

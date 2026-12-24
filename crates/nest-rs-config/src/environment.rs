@@ -27,6 +27,10 @@ pub enum Environment {
     Production,
 }
 
+impl nest_rs_core::ProviderResidency for Environment {
+    const SINGLETON: bool = true;
+}
+
 impl Environment {
     /// Read the active environment from `<PREFIX>_ENV` (real process env only).
     ///

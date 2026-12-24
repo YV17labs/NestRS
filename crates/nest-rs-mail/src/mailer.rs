@@ -168,6 +168,10 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     Ok(())
 }
 
+impl<I: nest_rs_core::Instance> nest_rs_core::ProviderResidency for Mailer<I> {
+    const SINGLETON: bool = true;
+}
+
 impl<I> Mailer<I> {
     pub(crate) fn new(
         own: MailCarrier,

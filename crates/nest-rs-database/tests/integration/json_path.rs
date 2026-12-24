@@ -12,7 +12,7 @@ struct User {
 
 #[test]
 fn a_path_is_bound_and_never_written() {
-    let json = |text: &str| Value::Json(Some(text.into()));
+    let json = |text: &str| Value::Json(Ok(text.into()));
     let text = |text: &str| Value::Text(text.into());
     let holds = r#"(t1."preferences" @> ($1::jsonb))"#;
     let past = r#"(jsonb_path_exists(t1."preferences", ($1::text)::jsonpath, ($2::jsonb)))"#;

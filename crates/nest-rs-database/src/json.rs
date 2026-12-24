@@ -2,12 +2,21 @@
 
 use std::ops::Deref;
 
+use nest_rs_core::__private::reveal_secrets;
 use nest_rs_core::DecodeError;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::stored_as::StoredAs;
 use crate::value::{Scalar, SqlType, Value, Whole, is_no};
+
+/// Why a value is no document.
+pub(crate) const NO_JSON: &str =
+    "a value has no JSON form: a NaN, an infinity, or a document its type refuses to write";
+
+/// Why a document is not sent: a path of it asks for an order as it asks for the rest.
+const SECRET: &str = "a document holds a `Secret`, which one of its paths would tell letter by \
+                      letter: keep it in a column of its own";
 
 /// A `T` in a `jsonb`, read and written by its serde.
 ///
@@ -57,12 +66,17 @@ where
     const SQL: SqlType = SqlType::Json;
 
     fn into_value(self) -> Value {
-        Value::Json(serde_json::to_string(&self.0).ok())
+        let (written, secret) = reveal_secrets(|| serde_json::to_string(&self.0));
+        Value::Json(if secret {
+            Err(SECRET)
+        } else {
+            written.ok().ok_or(NO_JSON)
+        })
     }
 
     fn from_value(value: Value) -> Result<Self, String> {
         let text = match value {
-            Value::Json(Some(text)) => text,
+            Value::Json(Ok(text)) => text,
             other => return Err(other.kind()),
         };
         serde_json::from_str(&text).map(Self).map_err(|error| {
@@ -86,7 +100,36 @@ impl<S: StoredAs<As: Document>> Document for S {}
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_core::Secret;
+
     use super::*;
+
+    #[test]
+    fn a_secret_in_a_document_is_read_and_never_written() {
+        #[derive(Clone, Serialize, Deserialize)]
+        struct Webhook {
+            url: String,
+            key: Option<Secret<String>>,
+        }
+
+        let document = r#"{"url":"https://a.b","key":"k3y"}"#;
+        let read = Json::<Webhook>::from_value(Value::Json(Ok(document.into())));
+        let Json(held) = read.expect("a webhook");
+        let key = held.key.as_ref().expect("its key");
+        assert_eq!(key.expose_secret(), "k3y");
+
+        let none = Webhook {
+            key: None,
+            ..held.clone()
+        };
+        let written = |held| match Scalar::into_value(Json(held)) {
+            Value::Json(written) => written,
+            other => panic!("{other:?} is no document"),
+        };
+        assert_eq!(written(held), Err(SECRET));
+        let whole = r#"{"url":"https://a.b","key":null}"#;
+        assert_eq!(written(none), Ok(whole.into()));
+    }
 
     #[test]
     fn a_float_reads_back_as_itself() {

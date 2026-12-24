@@ -133,8 +133,8 @@ pub enum Value {
     LocalDateTime(LocalDateTime),
     /// A `bytea`.
     Bytes(Vec<u8>),
-    /// A `jsonb`, or `None` for a value that has no JSON form.
-    Json(Option<String>),
+    /// A `jsonb`, or why the value has no form a column may hold.
+    Json(Result<String, &'static str>),
     /// One of the labels of a column of the type.
     Label(SqlType, &'static str),
     /// One array of values of the type, none a null.

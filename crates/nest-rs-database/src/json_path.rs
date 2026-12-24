@@ -8,7 +8,7 @@ use crate::column::Column;
 use crate::comparison::Given;
 use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
-use crate::json::Document;
+use crate::json::{Document, NO_JSON};
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -56,9 +56,9 @@ macro_rules! in_document {
 in_document!(bool, i32, i64, f64, &str, String, &String);
 
 /// serde_json writes `null` for a NaN or an infinity, which no document holds.
-fn json(value: &impl InDocument) -> Option<String> {
+fn json(value: &impl InDocument) -> Result<String, &'static str> {
     let text = serde_json::to_string(value).ok();
-    text.filter(|text| text != "null")
+    text.filter(|text| text != "null").ok_or(NO_JSON)
 }
 
 /// The place `path` names in a document of `E`. A document where nothing stands there, or a
@@ -115,7 +115,7 @@ impl<E> JsonPath<E> {
     }
 
     /// That the document holds `value` there.
-    fn holds(self, value: Option<String>) -> Condition<E> {
+    fn holds(self, value: Result<String, &'static str>) -> Condition<E> {
         let keys = self.keys.iter().rev();
         let held = value.map(|value| keys.fold(value, |held, key| format!("{{{key}:{held}}}")));
         let slots = vec![self.document, Expr::Value(Value::Json(held))];

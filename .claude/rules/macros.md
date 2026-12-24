@@ -16,7 +16,8 @@ A `proc-macro` crate can export only macros, so each decorator lives in a
 companion `*-macros` crate that its surface crate re-exports. Its `lib.rs` holds
 the `#[proc_macro_attribute]` items — the one licensed exception to "`lib.rs`
 carries no logic", since Rust forces them to the crate root — as thin
-delegations into the crate's own modules. What several macro crates share lives
+delegations into the crate's own modules, each file named for the decorator it
+expands. What several macro crates share lives
 in `nest-rs-codegen`: its root items are the kit a third-party macro crate
 builds on, which semver covers (`manifests-ci.md`, *Semver*), and the rest is
 its `__private` (`decisions/codegen-kit.md`). A `*-macros` crate never depends

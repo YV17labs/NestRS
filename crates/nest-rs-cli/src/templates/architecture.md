@@ -266,13 +266,16 @@ reads them.
 **`nestrs lint` holds what a path and a source can show**: a host, a layer, a
 module, a config or a service whose last word is not its role, or whose file,
 edge or first word is another's; a file repeating its plural folder's word; a
-role file declaring no type of its role; and a vocabulary file whose stem
+role file declaring no type of its role, nor the trait a host implements
+(`ControllerHost`); and a vocabulary file whose stem
 reaches nothing it declares, where a word shared through the folder or its
 singular, an inflection (`scope.rs` holds `Scoped`), a function's namespace
 (`consume::attempt`) and `inventory.rs` pass. It also refuses a path climbing two
 levels or more, in every source, an entity's and a crate's root included, and in an
-attribute's string. It reads no test and nothing under `src/bin/`. A queue marker, a
-sibling's word and a vocabulary file's exact pairing are review's.
+attribute's string. It reads no test, nothing under `src/bin/` and no workspace inside
+another. A `proc-macro` crate, whose file is its decorator, and a library's fixture,
+unpublished beside a crate its workspace publishes, answer for their paths alone. A queue
+marker, a sibling's word and a vocabulary file's exact pairing are review's.
 
 ## Precedence — when a type carries a primitive role *and* logic
 

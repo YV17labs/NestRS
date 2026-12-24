@@ -5,10 +5,12 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use toml_edit::Item;
+
 use super::climb::in_full;
 use super::evidence::Source;
 use super::finding::{Breach, Fact, Holder, Home, Second};
-use crate::context::NestrsWorkspace;
+use crate::context::{NestrsWorkspace, opens_a_workspace, read_manifest};
 use crate::error::{CliError, CliResult, FileAction};
 use crate::naming::{Names, Transport, to_kebab, validate_feature_name};
 
@@ -240,12 +242,14 @@ pub(super) struct Package {
     src: PathBuf,
     name: String,
     tree: Tree,
+    /// Whether its files are named for the types they declare.
+    names_types: bool,
 }
 
 impl Package {
     /// The crate whose sources stand in `src`: an app or the features crate where the
     /// folder holding `apps/` or `crates/` is a nestrs workspace's root, whatever the
-    /// folders are called. A root manifest that does not read fails the scan, naming it.
+    /// folders are called. A manifest that does not read fails the scan, naming it.
     pub(super) fn of(src: &Path) -> CliResult<Self> {
         let whole = std::fs::canonicalize(src).map_err(CliError::file(FileAction::Resolve, src))?;
         let mut above = whole.ancestors().skip(1);
@@ -256,23 +260,64 @@ impl Package {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let name = named(above.next());
-        let container = named(above.next());
+        let own = above.next();
+        let beside = above.next();
+        let root = above.next();
+        let (name, container) = (named(own), named(beside));
         let tree = match (container.as_str(), name.as_str()) {
             ("apps", _) => Tree::App,
             ("crates", "features") => Tree::Features,
             _ => Tree::Other,
         };
-        let of_a_workspace = match above.next() {
-            Some(root) if tree != Tree::Other => NestrsWorkspace::at(root)?.is_some(),
+        let of_a_workspace = match root {
+            Some(root) => NestrsWorkspace::at(root)?.is_some(),
+            None => false,
+        };
+        let expands_or_witnesses = match (own, beside, root) {
+            (Some(own), Some(beside), Some(root)) => {
+                is_proc_macro(own)? || !of_a_workspace && is_fixture(own, beside, root)?
+            }
             _ => false,
         };
         Ok(Self {
             src: src.to_path_buf(),
             name,
             tree: if of_a_workspace { tree } else { Tree::Other },
+            names_types: !expands_or_witnesses,
         })
     }
+}
+
+/// Whether the crate at `own` exports macros alone: each of its files is named for the
+/// decorator it expands.
+fn is_proc_macro(own: &Path) -> CliResult<bool> {
+    let manifest = read_manifest(own)?;
+    let declared = manifest
+        .as_ref()
+        .and_then(|doc| doc.get("lib")?.get("proc-macro")?.as_bool());
+    Ok(declared == Some(true))
+}
+
+/// Whether the crate at `own` only witnesses the others, each of its files named for what it
+/// witnesses: the workspace at `root` keeps it from publishing, and publishes one standing
+/// `beside` it.
+fn is_fixture(own: &Path, beside: &Path, root: &Path) -> CliResult<bool> {
+    let publishes = |dir: &Path| -> CliResult<Option<bool>> {
+        let manifest = read_manifest(dir)?;
+        let package = manifest.as_ref().and_then(|doc| doc.get("package"));
+        Ok(package.map(|package| package.get("publish").and_then(Item::as_bool) != Some(false)))
+    };
+    if publishes(own)? != Some(false) || !opens_a_workspace(root)? {
+        return Ok(false);
+    }
+    let unlisted = |refused| CliError::file(FileAction::List, beside)(refused);
+    for entry in std::fs::read_dir(beside).map_err(unlisted)? {
+        let sibling = entry.map_err(unlisted)?.path();
+        if publishes(&sibling)? == Some(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Where a file stands, read off its path.
@@ -286,6 +331,7 @@ pub(super) struct Place {
     pub(super) stem: String,
     tree: Tree,
     package: String,
+    names_types: bool,
     below: String,
 }
 
@@ -327,6 +373,7 @@ impl Place {
             stem: file.strip_suffix(".rs")?.to_owned(),
             tree,
             package: package.name.clone(),
+            names_types: package.names_types,
             below,
         })
     }
@@ -375,10 +422,12 @@ impl Place {
     }
 
     /// Whether the file's name answers for what it declares: Rust's own does not, nor
-    /// what holds no role by its table.
+    /// what holds no role by its table, nor any of a crate that expands or witnesses.
     pub(super) fn names_a_type(&self) -> bool {
         const NAMELESS: [&str; 6] = ["lib", "main", "build", "inventory", "constants", "entity"];
-        !NAMELESS.contains(&self.stem.as_str()) && self.plural.as_deref() != Some("entities")
+        self.names_types
+            && !NAMELESS.contains(&self.stem.as_str())
+            && self.plural.as_deref() != Some("entities")
     }
 
     /// The module its folder makes of the file, from its crate's root: empty for the

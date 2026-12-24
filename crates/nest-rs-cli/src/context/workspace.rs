@@ -218,6 +218,11 @@ fn is_workspace_root(doc: &DocumentMut) -> bool {
     doc.as_table().contains_key("workspace")
 }
 
+/// Whether the manifest in `dir`, where there is one, is a workspace root.
+pub(crate) fn opens_a_workspace(dir: &Path) -> CliResult<bool> {
+    Ok(read_manifest(dir)?.as_ref().is_some_and(is_workspace_root))
+}
+
 /// The directory a manifest's `package.workspace` names as its workspace root,
 /// resolved from `dir`, the manifest's own. `None` when it names none.
 fn workspace_pointer(doc: &DocumentMut, dir: &Path) -> CliResult<Option<PathBuf>> {
@@ -398,7 +403,7 @@ fn dependency(doc: &DocumentMut, path: &[&str], name: &str) -> Option<Item> {
 }
 
 /// A directory's `Cargo.toml`, parsed. `None` when there is none.
-fn read_manifest(dir: &Path) -> CliResult<Option<DocumentMut>> {
+pub(crate) fn read_manifest(dir: &Path) -> CliResult<Option<DocumentMut>> {
     let manifest = dir.join("Cargo.toml");
     if !manifest.is_file() {
         return Ok(None);

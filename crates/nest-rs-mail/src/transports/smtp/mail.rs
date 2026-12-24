@@ -115,8 +115,9 @@ fn file(attachment: &MailAttachment, kind: &str) -> Option<SinglePart> {
     Some(Attachment::new(attachment.name().to_owned()).body(content, kind))
 }
 
-/// The header `name`, its value as lettre writes it but where a reader would not read what
-/// was written: a text that looks encoded, or one past the length of a line, is encoded whole.
+/// The header `name`: its value as written where it is ASCII, holds no `=?` and fits its
+/// lines, and encoded whole otherwise. Lettre encodes word by word, and a reader drops the
+/// spaces between two encoded words (RFC 2047, 6.2).
 fn header(name: &str, value: &str) -> Option<HeaderValue> {
     let named = HeaderName::new_from_ascii(name.to_owned()).ok()?;
     let written = HeaderValue::new(named.clone(), value.to_owned());
@@ -124,7 +125,7 @@ fn header(name: &str, value: &str) -> Option<HeaderValue> {
     alone.insert_raw(written.clone());
     let fits = alone.to_string().lines().all(|line| line.len() <= LINE_MAX);
     // Encoded, an identifier or a URL is none (RFC 2047, 5).
-    if headers::is_keyed(name) || (fits && !headers::looks_encoded(value)) {
+    if headers::is_keyed(name) || (fits && value.is_ascii() && !value.contains("=?")) {
         return Some(written);
     }
     let mut encoded = String::new();

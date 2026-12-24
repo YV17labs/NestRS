@@ -5,7 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
-use nest_rs_mail::{MailAttachment, MailConfig, mail};
+use nest_rs_mail::{MailAttachment, MailConfig, Mailbox, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
@@ -154,9 +154,10 @@ async fn a_mail_leaves_with_its_own_headers_and_its_deployment_s_where_it_writes
         who: 42,
         thread: "<1=?a?=@acme.test> <2@home.test>",
     };
+    let eli = Mailbox::new("Eli  \u{c9}lan Zo\u{e9}", "eli@home.test").expect("a mailbox");
     let first = answer
         .to("ada@home.test")
-        .and_then(|mail| mail.with_to("Eli <eli@home.test>"))
+        .and_then(|mail| mail.with_to(eli))
         .and_then(|mail| mail.with_reply_to("desk@acme.test"))
         .and_then(|mail| mail.with_reply_to("Desk <two@acme.test>"));
     mailer.send(first.expect("a mail")).await.expect("accepted");
@@ -170,14 +171,14 @@ async fn a_mail_leaves_with_its_own_headers_and_its_deployment_s_where_it_writes
     assert_eq!(
         added(&first.data),
         [
-            "To: ada@home.test, Eli <eli@home.test>",
+            "To: ada@home.test, =?utf-8?b?RWxpICDDiWxhbiBab8Op?= <eli@home.test>",
             "Reply-To: desk@acme.test, Desk <two@acme.test>",
-            "Subject: Re: =?utf-8?b?Wm/DqQ==?=",
+            "Subject:  =?utf-8?b?UmU6IFpvw6k=?=",
             "In-Reply-To: <2@home.test>",
             "List-Unsubscribe: <https://acme.test/leave?by=42>",
             "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
             "References: <1=?a?=@acme.test> <2@home.test>",
-            "X-Note: Re: =?utf-8?b?Wm/DqQ==?=",
+            "X-Note:  =?utf-8?b?UmU6IFpvw6k=?=",
             "X-Order: 42",
             "X-Stream: receipts",
         ],
@@ -204,6 +205,8 @@ async fn a_subject_a_reader_would_misread_is_encoded_whole() {
     let subjects = [
         "=?utf-8?q?Eve?=",
         "Paid =?utf-8?b?RXZl?= today",
+        "Zo\u{e9}  \u{c9}lan",
+        "=?utf-8?b? \u{e9}lan",
         &"\u{e9}t".repeat(700),
         &format!("a{}b", " ".repeat(1200)),
         &"word".repeat(300),

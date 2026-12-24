@@ -39,8 +39,8 @@ const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 pub struct Timestamp(i64);
 
 const NO_INSTANT: TextError = TextError(
-    "instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, and falls in the years \
-     0 to 9999 in UTC",
+    "instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, with no leap second, \
+     and falls in the years 0 to 9999 in UTC",
 );
 
 impl Timestamp {
@@ -106,6 +106,8 @@ fn in_rfc_3339(text: &str) -> Option<String> {
     let whole = fraction.is_empty().then_some("0");
     let digits = fraction.strip_prefix('.').or(whole)?;
     let held = like(seconds, "0000-00-00T00:00:00")
+        // jiff reads it as the second before, as Temporal does.
+        && !seconds.ends_with(":60")
         && !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && (like(offset, "Z") || like(&offset[1..], "00:00") && offset[1..3] < *"24");
@@ -293,6 +295,17 @@ mod tests {
             "2026-12-22T21:15:00Z ",
         ] {
             assert!(text.parse::<Timestamp>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_sixtieth_second_is_refused_and_a_leap_second_too() {
+        for text in [
+            "2026-12-22T21:15:60Z",
+            "2016-12-31T23:59:60Z",
+            "2016-12-31T23:59:60.5Z",
+        ] {
+            assert_eq!(text.parse::<Timestamp>(), Err(NO_INSTANT), "{text}");
         }
     }
 

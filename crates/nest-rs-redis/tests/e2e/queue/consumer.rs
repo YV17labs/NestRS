@@ -1371,6 +1371,115 @@ async fn an_encrypted_queue_holds_no_payload_in_clear_and_runs_its_jobs_after_a_
     rotated.worker.shutdown().await.expect("clean shutdown");
 }
 
+// --- a job under a key not held ------------------------------------------------------
+
+#[queue(name = "nestrs-e2e-key-not-held", job = PayslipCommand, encrypted)]
+struct StrandedQueue;
+
+#[injectable]
+#[derive(Default)]
+struct StrandedProcessor;
+
+#[processor]
+impl StrandedProcessor {
+    #[process(queue = StrandedQueue)]
+    async fn stranded(&self, _job: PayslipCommand) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [
+        RedisModule::for_root(crate::redis_config()), RedisQueueModule, nest_rs_queue::QueueModule,
+        EncryptionModule::for_root(ring(1, &[])),
+    ],
+    providers = [StrandedProcessor],
+)]
+struct StrandedModule;
+
+/// A job pushed long ago, its dead letter filed back, that names a key its worker
+/// does not hold: its day is counted from its first hand-back, never from its
+/// push, so it is handed back, and dead-lettered once that hand-back is a day old.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_under_a_key_not_held_waits_its_day_from_its_first_hand_back() {
+    let queue = <StrandedQueue as nest_rs_queue::Queue>::NAME;
+    crate::forget(queue).await;
+    let _forgetting = crate::forgetting(queue);
+    // Its id says it was pushed in 2023.
+    let job = "01890a5d-ac96-774b-bcce-b302099a8057";
+    let named = EncryptionKey::new([2; 32]);
+    let record = serde_json::json!({
+        "v": 2, "id": job, "attempt": 1, "payload": format!("v1.{}.AAAA", named.id()),
+    })
+    .to_string();
+    let conn = &mut crate::connect().await;
+    let letter: String = redis::cmd("XADD")
+        .arg(crate::key_of(queue, "dead"))
+        .arg("*")
+        .arg(&[
+            "job",
+            job,
+            "record",
+            &record,
+            "reason",
+            "the bank is closed",
+        ])
+        .query_async(conn)
+        .await
+        .expect("XADD");
+    let refiled = refile(conn, queue, &letter)
+        .await
+        .expect("the page's command runs");
+    assert!(refiled.is_some(), "it filed the dead letter back");
+
+    let replica = crate::patient_replica::<StrandedModule>().await;
+    let ended = async || {
+        crate::field_of(queue, "delayed", job).await.is_some()
+            || !crate::entries_of(queue, "dead").await.is_empty()
+    };
+    crate::wait_for(Duration::from_secs(10), &ended).await;
+    assert!(
+        crate::entries_of(queue, "dead").await.is_empty(),
+        "its first delivery hands it back"
+    );
+    assert_eq!(
+        crate::field_of(queue, "delayed", job).await.as_ref(),
+        Some(&record),
+        "as stored"
+    );
+    let first: u64 = crate::field_of(queue, "deferred", job)
+        .await
+        .and_then(|at| at.parse().ok())
+        .expect("its first hand-back is kept");
+
+    // A day passes: the hand-back is a day older, and the job is due.
+    let day = nest_rs_queue::NEWER_RELEASE_PATIENCE.as_millis();
+    let _: i64 = redis::cmd("HSET")
+        .arg(crate::key_of(queue, "deferred"))
+        .arg(job)
+        .arg(u128::from(first) - day)
+        .query_async(conn)
+        .await
+        .expect("HSET");
+    let _: i64 = redis::cmd("ZADD")
+        .arg(crate::key_of(queue, "due"))
+        .arg(0)
+        .arg(job)
+        .query_async(conn)
+        .await
+        .expect("ZADD");
+    let dead = async || !crate::entries_of(queue, "dead").await.is_empty();
+    crate::wait_for(Duration::from_secs(10), dead).await;
+    replica.worker.shutdown().await.expect("clean shutdown");
+
+    let letters = crate::entries_of(queue, "dead").await;
+    assert_eq!(letters.len(), 1, "dead-lettered once");
+    assert!(
+        letters[0].1.contains(&("record".to_owned(), record)),
+        "its record is kept: {letters:?}"
+    );
+}
+
 /// The ACL user the refile test creates from the page, and removes.
 const OPERATOR_USER: &str = "nestrs-e2e-queue-operator";
 

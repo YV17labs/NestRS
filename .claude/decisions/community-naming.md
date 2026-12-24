@@ -51,3 +51,11 @@ the app's composition, and the unit check reads the declaring crate's name.
   refuses the pair (`SharedNamespace`). A new first-party namespace is a new
   crate, which the owner decides, and that decision checks crates.io for
   `nestrs-<word>` first.
+
+## 2026-12-24 — a purpose is a seventh surface
+
+What a package encrypts is named `nestrs_<subject>:<what>` by `purpose!`, as its datastore keys
+are, and the framework's `nestrs:<concern>:<what>`. One purpose declared at two places fails the
+boot, so two packages never read each other's values
+(`one-ring-encrypts-what-is-stored.md`). Its author writes it: read off the crate, it would lose
+what is stored the day the crate is renamed.

@@ -138,10 +138,12 @@ kubectl create secret generic publish-migrate \
 
 ### Installing the chart
 
-Put your own values in this command, and the bucket's credentials in the two shell
-variables it reads:
+Make [the key](/encryption/#making-a-key) queued mails are encrypted under, once, and
+keep a copy of it. Then put your own values in the second command, and the bucket's
+credentials in the two shell variables it reads:
 
 ```bash
+openssl rand -base64 32 > encryption.key
 helm upgrade --install demo demo/charts/demo \
   --set image.repository=registry.example.com/publish \
   --set image.tag=1.0.0 \
@@ -163,6 +165,7 @@ helm upgrade --install demo demo/charts/demo \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
   --set secrets.STORAGE__ACCESS_KEY="$STORAGE_ACCESS_KEY" \
   --set secrets.STORAGE__SECRET_KEY="$STORAGE_SECRET_KEY" \
+  --set-file secrets.ENCRYPTION__KEY=encryption.key \
   --set-file secrets.AUTHN__PRIVATE_KEY=signing.pem \
   --set-file secrets.AUTHN__PUBLIC_KEY=verifying.pem \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json
@@ -177,6 +180,7 @@ helm upgrade --install demo demo/charts/demo \
 | `config.STORAGE__ENDPOINT` | your S3 server; on AWS, leave it out and set `config.STORAGE__REGION` |
 | `config.MAIL__URL` | your mail server, which the worker sends through ([its URL](/mail/#naming-the-mail-server)) |
 | `config.MAIL__FROM` | who the mails are from |
+| `secrets.ENCRYPTION__KEY` | the key queued mails are stored under, the same at every upgrade; losing it loses the mails still waiting |
 | `secrets.REDIS__URL` | the Valkey holding the jobs, which must never evict (`noeviction`) |
 | `secrets.REDIS__TRANSCODES__URL` | another one, free to evict: it holds records that expire |
 

@@ -65,8 +65,10 @@ backend fails the worker's boot, naming the capability and the backend.
 ### Filing jobs
 
 Implement [`JobProducer`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/trait.JobProducer.html).
-The port has refused every option you do not declare, minted each job's id and
-sealed each envelope; store the bytes, keyed by `envelope.id()`:
+The port has refused every option you do not declare, minted each job's id, encrypted
+its payload where the queue's
+[`Destination::encrypted`](https://docs.rs/nest-rs-queue/latest/nest_rs_queue/trait.Destination.html)
+asks for it, and sealed each envelope; store the bytes, keyed by `envelope.id()`:
 
 ```rust title="from nest-rs-queue's test backend, abridged"
 #[async_trait]
@@ -109,7 +111,7 @@ whose calls the worker makes:
 | Call | What it owes |
 |---|---|
 | `prepare` | ready the storage once at boot, and say how long a call answers at most, under `BACKEND_TIMEOUT` |
-| `receive` | at most `ask.max` deliveries within `ask.wait`, each **leased in the step that hands it over**, with its delivery count |
+| `receive` | at most `ask.max` deliveries within `ask.wait`, each **leased in the step that hands it over**, with its delivery count, and, on a backend declaring `DelayedPush`, [how long ago it was first filed back unread](#keeping-a-jobs-first-hand-back) |
 | `renew` | extend each lease still yours **without counting a delivery**, one `LeaseHold` per lease, in order |
 | `settle` | end a delivery as its `Disposition` says, **in the step that checks the lease is still yours**, else `Lost` |
 | `maintain`, `close`, `checkpoint` | optional: upkeep, letting go at the drain's end, and a store for `Checkpoint` |
@@ -133,7 +135,18 @@ async fn settle(
         Disposition::Complete => {
             // …
         }
-        Disposition::Retry { after, record, .. } | Disposition::Defer { after, record, .. } => {
+        Disposition::Retry { after, record, .. } => {
+            // …
+            refile(&mut state, record, after);
+        }
+        Disposition::Defer { after, record, .. } => {
+            if let Some(job) = &job {
+                let queue = state.queue(&lease.queue);
+                queue
+                    .deferred
+                    .entry(job.clone())
+                    .or_insert_with(Instant::now);
+            }
             refile(&mut state, record, after);
         }
         Disposition::Requeue { record, .. } => refile(&mut state, record, Duration::ZERO),
@@ -153,6 +166,29 @@ the record due once `after` passed, its delivery count starting over. A backend
 without `DelayedPush` is never handed a wait, and a variant added later reaches
 only a backend declaring its capability.
 
+### Keeping a job's first hand-back
+
+A worker answers `Defer` for a job it cannot read, from a newer release or under a key
+it does not hold, and gives it a day from the first time. A backend declaring
+`DelayedPush` says it of every delivery, `None` for a job never handed back:
+
+```rust title="from nest-rs-queue's test backend, abridged"
+let first = entry
+    .job
+    .as_ref()
+    .and_then(|job| queue_state.deferred.get(job));
+let waited = first.map(|first| now.duration_since(*first));
+let delivery = Delivery::new(
+    // …
+)
+// …
+.with_deferred_for(waited);
+```
+
+Keep that instant per job through each later `Defer` and a `Requeue`, and let it go at
+a `Retry` or the job's end. Say nothing and the port counts from the push, so a job
+delayed two days is dead-lettered at its first delivery.
+
 ## The binding
 
 `<Vendor>QueueModule` binds the producer as the port's `Jobs` and the consumer
@@ -162,11 +198,11 @@ as `BoundConsumer`, each a declaration carrying `BACKEND_REMEDY`:
 fn bind(builder: ContainerBuilder) -> ContainerBuilder {
     RedisConnection::<I>::netted(builder, "the queue port", BACKEND_TIMEOUT)
         // …
-        .provide_declared_factory_after::<Jobs, (RedisQueueProducer<I>,), _, _>(
+        .provide_declared_factory_after::<Jobs, (RedisQueueProducer<I>, EncryptionConfig), _, _>(
             BACKEND_REMEDY,
             |container| async move {
                 // …
-                Ok(Jobs::new(producer))
+                Ok(Jobs::new(producer, Encrypter::of(&container)?))
             },
         )
         .provide_declared_factory_after::<
@@ -182,6 +218,10 @@ fn bind(builder: ContainerBuilder) -> ContainerBuilder {
         })
 }
 ```
+
+`Encrypter::of` reads the app's [keys](/encryption/#encrypting-from-a-package), which your
+module's `collect` queues with `ConfigModule::provide_feature::<Unnamed, EncryptionConfig>`.
+No key set is no refusal here: the port fails the push that needs one.
 
 A second backend beside yours fails the boot naming both. Refuse a lease no
 renewal fits in with `nest_rs::queue::lease_fits_renewal`, as `renewable` does,
@@ -295,7 +335,7 @@ It runs on readiness and startup, never liveness.
 ## Testing
 
 Implement `KitBackend`, an app reaching your storage on each lease a case asks
-for and three hooks on the storage, and `queue_kit!` writes one test per case:
+for and four hooks on the storage, and `queue_kit!` writes one test per case:
 
 ```rust title="from nest-rs-queue's suite, abridged"
 impl KitBackend for MemoryKit {
@@ -305,7 +345,7 @@ impl KitBackend for MemoryKit {
         let memory = self.memory(lease);
         HeadlessApp::builder()
             .provide(BoundConsumer::new(memory.consumer()))
-            .provide(Jobs::new(Arc::new(memory.clone())))
+            .provide(Jobs::new(Arc::new(memory.clone()), Default::default()))
     }
 
     fn lease(&self, lease: KitLease) -> Duration {
@@ -323,6 +363,11 @@ impl KitBackend for MemoryKit {
     async fn take(&self, queue: &QueueName) -> anyhow::Result<()> {
         // …
     }
+
+    async fn age(&self, _queue: &QueueName, by: Duration) -> anyhow::Result<()> {
+        tokio::time::advance(by).await;
+        Ok(())
+    }
 }
 
 /// The kit over a backend that files a record due later.
@@ -338,9 +383,10 @@ Your crate reaches it as `nest_rs::testing::queue_kit!` and
 `nest_rs::testing::HeadlessApp::builder()`. `IN_PROCESS` is for a backend in the
 test's process, whose leases run on paused time.
 
-`purge` empties a queue, `lapse` makes every lease lapse, and `take` hands every
-delivery to a holder that lapses at once. Twelve tests pass, among them a worker
-dying mid-attempt, the stall limit, the drain and an envelope enqueued twice.
+`purge` empties a queue, `lapse` makes every lease lapse, `take` hands every
+delivery to a holder that lapses at once, and `age` makes what a queue holds back
+older, as time passing would. Thirteen tests pass, among them a worker dying
+mid-attempt, the stall limit, the drain and a job left unread for a day.
 
 ## What fails if you get it wrong
 
@@ -350,6 +396,9 @@ dying mid-attempt, the stall limit, the drain and an envelope enqueued twice.
   answered every time, and dead-letters it without running.
 - **An enqueue filing an envelope whose job it still holds** runs that job
   twice: the kit's case for an envelope enqueued again fails.
+- **A hand-back whose wait is never said** dead-letters a job pushed over a day ago at
+  its first delivery, and `None` said every time hands it back for ever: the kit's case
+  for a job left unread fails on both.
 - **A receive handing over more than it was asked** keeps no permit for the
   extra: the worker hands them back and says `queue backend handed over more
   deliveries than asked; …` at `error`.

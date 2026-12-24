@@ -224,7 +224,9 @@ impl PostsConfig {
 
 It prints and serializes as `<redacted>`, so the config derives `Debug` and a
 `{:?}` in a log line leaks nothing. The framework's own configs hold their
-credentials the same way.
+credentials the same way. Only what the framework encrypts
+([a queue declared `encrypted`](/queue/#encrypting-a-queue), a value given to the
+`Encrypter`) stores what a `Secret` holds.
 
 ### Validating after the load
 

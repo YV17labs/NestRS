@@ -105,3 +105,17 @@ staging redirect (`mail-redirect-answered-by-staging.md`). Three lines above mov
 **`Mailer::check` signs in and sends nothing**, for a task or a route of the app's.
 **Refused:** a default `check` on `MailTransport`, which would call healthy a vendor nobody
 asked. A proof at boot stays refused.
+
+## 2026-12-24 — a mail holding a secret is pushed like any other
+
+Every mailer's queue is encrypted (`one-ring-encrypts-what-is-stored.md`). Three lines above are
+reversed: "A mail revealing a secret is refused by type on a push", "A pushed mail rests in
+clear" and, among the refused, "Storing one, sealed or not". `MailSecretMessage` is gone, and
+`secrets(…)` stays as the visible line. The hard "no" on a secret in a stored record stands: what
+is stored is ciphertext, and the key never rests beside it.
+
+The workaround cost an app a command, a processor and a non-transactional method for each such
+mail, and one written wrong stored the link in clear.
+
+**Limit:** an app's own clear queue carrying a `MailMessage` is no longer refused by type; the
+page says to declare it `encrypted`.

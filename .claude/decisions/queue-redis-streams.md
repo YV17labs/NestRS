@@ -317,3 +317,21 @@ is outside every rule the pages prescribe — so the policy is the deployment's.
 The shortfalls the 2026-10-05 entry sketched were never built. `QueueBackend::new(name, capabilities)` takes what a backend honours, one `Capability` at a time (`DelayedPush`, `UniquePush`, `Cancellation`, `Throttle`, `Checkpoint`), and the port refuses what it lacks at the earliest site that sees both. A variant added later still reaches only a backend declaring the capability that names it.
 
 **2026-11-05 — `JobSettlement` is gone.** A unit's writes settle through its driver's `OpenUnit::settle`, then its delivery through `JobConsumer::settle`: one word, as above.
+
+## 2026-12-24 — a driver says when it first handed a job back
+
+`Delivery::with_deferred_for` takes an `Option<Duration>`, `None` for a job never handed back, and
+a backend declaring `DelayedPush` says it of every delivery. In its first form a driver called it
+once it had an instant, so the first delivery counted from the push: a job delayed past a day was
+dead-lettered by the first worker that could not read it, and Redis's own driver met it. The
+`match` that skipped the call no longer compiles, `queue_kit!` holds both ends of the day, and
+`KitBackend::age` makes the time pass.
+
+**Refused:**
+
+- **A sentence on the method**: the `match` it corrects still compiles.
+- **Nothing said read as zero**: a driver keeping no instant would hand a job back for ever.
+- **A required argument of `Delivery::new`**: a backend declaring no delayed delivery has no
+  answer, is never handed a `Defer`, and is counted from the push.
+- **A capability of its own**: nothing a developer declares needs it.
+- **A kit case for the first delivery alone**: `None` said for ever would pass it.

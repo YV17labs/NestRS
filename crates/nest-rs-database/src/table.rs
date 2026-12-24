@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use crate::condition::Node;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::sql::{ROW, Sql, quoted};
 
 /// An entity's table, which no statement names but the one reading its rows.
@@ -48,14 +48,30 @@ pub(crate) fn rows(entity: &'static EntityInfo, conditions: Vec<Node>) -> Sql {
 /// The table and the condition of its live rows are written together, so that nothing
 /// can name the first and leave out the second.
 fn head(entity: &EntityInfo) -> String {
-    let columns: Vec<String> = entity
-        .columns
-        .iter()
-        .map(|column| format!("{ROW}.\"{}\"{}", column.name, column.sql.cast()))
-        .collect();
+    let columns: Vec<String> = entity.columns.iter().map(selected).collect();
     let table = quoted(entity.table.name);
     let live = entity.deleted_at.map_or_else(String::new, |place| {
         format!(" WHERE {} IS NULL", columns[place])
     });
     format!("SELECT {} FROM {table} AS {ROW}{live}", columns.join(", "))
+}
+
+/// What a select reads `column` by. A native enum's is matched with its type as the
+/// statement is parsed, which its cast alone would hide: Postgres drops the null.
+fn selected(column: &ColumnInfo) -> String {
+    let ColumnInfo { name, sql, .. } = column;
+    match sql.cast() {
+        "" => format!("{ROW}.\"{name}\""),
+        cast => format!("COALESCE({ROW}.\"{name}\", NULL::{sql}){cast}"),
+    }
+}
+
+/// The place of the column a refusal of the select reading `entity` points at, `at`
+/// characters into its text, the first being 1: none past the columns.
+pub(crate) fn column_at(entity: &EntityInfo, at: usize) -> Option<usize> {
+    let mut end = "SELECT ".len();
+    entity.columns.iter().position(|column| {
+        end += selected(column).chars().count() + ", ".len();
+        at <= end
+    })
 }

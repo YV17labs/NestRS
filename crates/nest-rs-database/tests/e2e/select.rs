@@ -38,6 +38,18 @@ enum State {
     Paid,
 }
 
+/// The database holds no such type.
+#[column_enum(type = "billing.absent")]
+enum Absent {
+    Draft,
+}
+
+/// The database holds no such schema.
+#[column_enum(type = "nowhere.state")]
+enum Nowhere {
+    Draft,
+}
+
 #[column_enum]
 enum Kind {
     Invoice,
@@ -209,6 +221,11 @@ misread! {
     Reached { address: Email }
     Moderated { state: Kind }
     Preferring { preferences: Json<Preferences> }
+    Staged { stage: State }
+    Phased { phase: State }
+    Listed { stages: Vec<State> }
+    Unmade { #[column(name = "phase")] state: Absent }
+    Strayed { #[column(name = "phase")] state: Nowhere }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -227,17 +244,22 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
     execute(
         &database,
         "CREATE EXTENSION citext;
+         CREATE SCHEMA billing;
+         CREATE TYPE billing.state AS ENUM ('draft', 'Sent; paid');
+         CREATE TYPE other_state AS ENUM ('draft', 'Sent; paid');
          CREATE TABLE reading (
              id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
              email citext, country char(3), grade smallint, weight double precision, net inet,
              total numeric, opens time, born date,
              tags text[], scores bigint[], labels varchar(20)[],
-             address text, state text, preferences jsonb
+             address text, state text, preferences jsonb,
+             stage text, phase other_state, stages text[]
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077', '{\"theme\":71077}')",
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077', '{\"theme\":71077}',
+              '71077', 'draft', '{71077}')",
     )
     .await;
     let logs = LogCapture::install();
@@ -264,6 +286,11 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Reached>(lease).await,
             refused::<Moderated>(lease).await,
             refused::<Preferring>(lease).await,
+            refused::<Staged>(lease).await,
+            refused::<Phased>(lease).await,
+            refused::<Listed>(lease).await,
+            refused::<Unmade>(lease).await,
+            refused::<Strayed>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -284,16 +311,30 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Reached.address` reads text, and its column holds one that is no `Email`",
             "`Moderated.state` reads text, and its column holds one that is no `Kind`",
             "`Preferring.preferences` reads jsonb, and its column holds one that is no `Preferences`: `theme`: invalid type: an integer, expected a string",
+            r#"`Staged.stage` reads "billing"."state", and its column holds another type"#,
+            r#"`Phased.phase` reads "billing"."state", and its column holds another type"#,
+            r#"`Listed.stages` reads "billing"."state"[], and its column holds another type"#,
+            r#"`Unmade.state` reads "billing"."absent", and its column holds another type"#,
+            r#"`Strayed.state` reads "nowhere"."state", and its column holds another type"#,
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
     assert_eq!(
         met.count(),
-        13,
+        18,
         "all but what the row's reader refuses: {lines:#?}"
     );
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
+
+    // Neither a row nor the comparison is needed to refuse it.
+    let none = Select::unscoped().filter(Staged::stage.eq(State::Draft));
+    let none = none.limit(0).all(lease).await;
+    let none = none.map(drop).expect_err("a text is no `State`");
+    assert_eq!(
+        (none.class(), none.code()),
+        (ErrorClass::Unreadable, Some("42804"))
+    );
 }
 
 #[entity]

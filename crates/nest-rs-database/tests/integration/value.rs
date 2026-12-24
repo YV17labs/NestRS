@@ -60,7 +60,7 @@ fn an_enum_is_its_labels_and_crosses_as_a_text() {
         let (head, written) = statement.text().split_once(" WHERE ").expect("a filter");
         assert_eq!(
             head,
-            r#"SELECT t1."id", t1."status"::text, t1."kind", t1."past"::text[] FROM "ticket" AS t1"#
+            r#"SELECT t1."id", COALESCE(t1."status", NULL::"desk"."status")::text, t1."kind", COALESCE(t1."past", NULL::"desk"."status"[])::text[] FROM "ticket" AS t1"#
         );
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }

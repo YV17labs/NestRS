@@ -253,6 +253,23 @@ async fn a_job_under_a_key_none_held_in_time_is_dead_lettered_naming_it() {
 }
 
 #[tokio::test]
+async fn a_job_under_a_key_not_held_naming_no_id_is_dead_lettered_saying_it_waited_nothing() {
+    let logs = LogCapture::install();
+    let mut stored = record(encrypted(1, "exports", JOB_ID, "", "a.wav"));
+    stored["id"] = json!("not-a-job-id");
+    let mut unnamed = delivery("exports", stored).with_deferred_for(Duration::ZERO);
+    let said = dead_letter(export(&mut unnamed, ring(Some(2), &[])).await);
+    assert!(said.contains(key(1).id()), "{said}");
+    assert!(said.contains("names no id"), "{said}");
+    assert!(!said.contains("waited unread"), "{said}");
+    assert!(!said.contains("not-a-job-id"), "{said}");
+
+    let line = "job dead-lettered: it is encrypted with a key none of its consumers held in time";
+    let event = logs.expect_one(TARGET, line);
+    assert_eq!(event.field("waited_ms"), None, "no wait was counted");
+}
+
+#[tokio::test]
 async fn a_retry_files_the_same_text_again_with_the_next_attempts_number() {
     let mut stored = record(encrypted(1, "exports", JOB_ID, "", "flaky"));
     let mut retried = delivery("exports", stored.clone());

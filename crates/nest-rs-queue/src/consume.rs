@@ -676,6 +676,9 @@ fn waited_unread(delivery: &Delivery) -> Option<Duration> {
     Some(delivery.deferred_for.unwrap_or_else(|| id.age()))
 }
 
+/// Why a job no wait is counted for is dead-lettered at once.
+const UNCOUNTED_WAIT: &str = "names no id this release reads, so no wait for it can be counted";
+
 /// The remedy every line about a job a newer release sealed names.
 const NEWER_RELEASE_REMEDY: &str = "a newer release sealed this job and only its consumers can \
      run it: finish rolling them forward, or, rolling back, keep one running until the queue \
@@ -938,10 +941,13 @@ async fn run(
                 hint = %unknown_key_remedy(),
                 "job dead-lettered: it is encrypted with a key none of its consumers held in time",
             );
+            let why = match waited {
+                Some(_) => "waited unread past the day it is given",
+                None => UNCOUNTED_WAIT,
+            };
             let dead_letter = JobError::abort(format!(
-                "job encrypted with key {key_id}, which this consumer does not hold, waited \
-                 unread past the day it is given; its record is kept with the dead letters for a \
-                 consumer holding that key"
+                "job encrypted with key {key_id}, which this consumer does not hold, {why}; its \
+                 record is kept with the dead letters for a consumer holding that key"
             ));
             nest_rs_core::operation_log::record_cause(
                 &line.span,
@@ -969,7 +975,7 @@ async fn run(
             );
             let why = match waited {
                 Some(_) => "waited unread past the day this release gives a newer one's job",
-                None => "names no id this release reads, so no wait for it can be counted",
+                None => UNCOUNTED_WAIT,
             };
             let dead_letter = JobError::abort(format!(
                 "job sealed by wire-format version {version}, which this consumer (version \

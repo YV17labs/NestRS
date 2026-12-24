@@ -9,7 +9,7 @@ text may say.
 **What it guarantees** (`nest-rs-database/src/`, `nest-rs-orm-macros/src/`):
 
 - A table is written with the filter of its live rows, in `table.rs` alone, so no select
-  reads a deleted row. An entity with a stamp that does not say `soft_delete` does not
+  reads a deleted row. A field `deleted_at` says it alone, and one of another type does not
   compile.
 - A statement is made of texts of the source, and every value is bound. Its type is written
   beside it: sqlx keeps a prepared statement by its text (`.claude/upstream/sqlx.md`), so
@@ -60,7 +60,7 @@ text may say.
   table. Review holds it.
 - No field reads a `citext` or a `char(n)`: make the column a `text`, and compare with
   `.ignore_case()`. A column type of its own would close the first.
-- A select that answers no row checks no column's type, and a collation that folds case
+- A select that answers no row checks no column's type but a native enum's, and a collation that folds case
   does not show in a type. Comparing the entities with the schema at boot closes both.
 - An instant out of range, `infinity` among them, refuses the whole answer.
 - A type changed while a process runs fails the first read of an open transaction
@@ -70,3 +70,83 @@ text may say.
 - `&&` between two conditions, and a limit that is no `u64`, are rustc's own errors.
 - The bound of 1,023 MiB comes from Postgres's source (`PQ_LARGE_MESSAGE_LIMIT`, 1 GiB less
   a byte), and was not run against a server.
+
+## 2026-12-24 — a column holds every type
+
+Every type a table is made of has its field: numbers, dates, addresses, bytes, arrays, a
+type of the app's, an enum, a group of columns, a document. Correctness decided what
+follows, then security. The rustdoc of each type and of each macro says how it is written.
+
+**What it guarantees:**
+
+- A column's type is held before its bytes are read, and a value its field does not read is
+  refused, never rounded nor cut: a `varchar[]`, a masked `inet`, a `24:00`, an array
+  holding a null or counted from elsewhere than 1.
+- Where the database and Rust compare otherwise, one answer: a NaN is neither sent nor
+  read; the two zeros are equal and kept; a `numeric`'s trailing zeros stay in its text and
+  count for nothing; an enum has no order but the one `in_order_of` says; a document is
+  never compared whole, and its numbers compare as numbers through a path.
+- What is never sent is one value, `Value::Refused`, which says why and quotes nothing: a
+  zone out of the grammar, a document holding a `Secret` or a NaN, or nested past what is
+  read back.
+- An app's type is parsed at every way in, a row's included, and is printed and said as what
+  it is stored as, so one stored as a `Secret` never shows.
+- A native enum's column is matched with its type by the server as it parses the select, and
+  refused by its field's name. It crosses as a text, so no connection asks the catalog.
+- A condition on a document is true or false of every row: a place holding nothing, a
+  document of another shape and a null one are alike to it, so `!` keeps them all. An order
+  on a path takes a number alone: a decimal and an instant are texts there.
+- A day in a zone runs from its first instant to its last, both in, and no instant is in two
+  days of one zone. It is exact because an instant is a whole microsecond, here as in the
+  database: an engine keeping a finer one would break it.
+- A zone is named by its area and its place, or is `UTC`, on both sides. Postgres reads
+  `CET` as an abbreviation with no summer, and `UTC+2` as two hours the other way.
+- A group's columns are named and told apart by the compiler.
+- Every type a body says has its JSON Schema, in the formats a SeaORM column of the same type
+  says. None holds a sixtieth second (`.claude/upstream/jiff.md`).
+
+**Refused:**
+
+- **A type of the app's with no `TryFrom`, or whose store may fail**, a `u64` in a `bigint`:
+  every value has its stored form, and one place says which stored one is a value.
+- **Repeating the app's own error.** It may quote the value.
+- **A `Decimal` read from a JSON number.** It went through a float; and the crate's
+  arithmetic is not handed out, since it rounds in silence.
+- **Storing the secret a document holds.** A path would order it
+  (`secret-redacted-by-type.md`).
+- **Letting the driver ask the catalog what a native enum is.** One query per type and
+  connection, and a name that depends on the search path.
+- **A `COALESCE` or an `IS TRUE` around a condition on a document.** It hides `@>` and `?`
+  from a GIN index.
+- **`ne` on a group and on a path.** Whether it keeps a null has two readings; `!x.eq(…)` has
+  one.
+- **Const generics on an entity for its groups.** Every signature naming the entity would
+  carry them.
+- **The host's zones.** Two machines would answer two days.
+- **A day whose end is out.** The last day there is has no instant after it to leave out, so
+  `9999-12-31T23:59:59.999999Z`, a row's usual "no end", was on no day. Left open on that day
+  alone, it would take an `infinity`, which no field reads.
+
+**Known limits:**
+
+- A number of a document past an `i64`, a `u64` or an `f64` is rounded, as by every reader
+  through serde_json.
+- A `Secret` in a document is refused when it is sent, not when it compiles: serde says
+  nothing of it in a type.
+- A native enum whose column has another type is refused without naming it, the server saying
+  it only in its own language, and that refusal aborts an open transaction. Reading one needs
+  `USAGE` on its type's schema.
+- A domain over a native enum compares as a bare `42883`, and a label renamed in the database
+  answers `22P02`, neither naming the field. Comparing the entities with the schema at boot
+  closes both.
+- `date_in` counts by the server's copy of the IANA database: it may be of another version
+  than the binary's, or lack a legacy name, `US/Pacific`, which it then refuses (`22023`).
+- A `Date` holds the years 0 to 9999, so the last hours of the calendar are on no day east of
+  UTC, and the first on none west of it. RFC 3339 writes no wider one.
+- A day is one stretch. Where a clock went back over a midnight it had passed, the minutes
+  lived again are the next day's by `instants()` and the day before's by `date_in`: in the
+  IANA data scanned from 1970 to 2037, four zones, none since 2010.
+- `!` before `contains`, `overlaps` or `ne` on a nullable array or text leaves out its nulls,
+  as SQL does.
+- An `Option<Option<T>>` says two errors for one, and an entity with a `#[deprecated]` field
+  does not compile under `deny(deprecated)`: what the macro writes names the field.

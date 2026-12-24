@@ -4,7 +4,7 @@
 use nest_rs_codegen::__private::{site, takes_value};
 use nest_rs_codegen::Refusals;
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
@@ -121,8 +121,14 @@ pub(crate) fn indexes(
             (Some(of), _) => format!("as the key of `{}` — take `{kind}` off", of.unraw()),
             (None, Some((_, first))) => format!("by `{first}` — keep one of the two"),
             (None, None) => {
+                let columns = places.iter().map(|place| {
+                    let (ty, at) = columns[*place].ty();
+                    quote_spanned! {at=>
+                        ::nest_rs_database::__private::indexed::<#ty>(FIELDS, #place)
+                    }
+                });
                 infos.push(quote!(::nest_rs_database::__private::IndexInfo {
-                    columns: &[#(#places),*],
+                    columns: &[#(#columns),*],
                     unique: #unique,
                 }));
                 said.push((places, written));

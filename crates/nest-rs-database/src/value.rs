@@ -2,11 +2,18 @@
 //! the [`Value`] a statement binds or reads.
 
 use std::fmt;
+use std::net::IpAddr;
 
+use nest_rs_core::__private::short_type_name;
 use nest_rs_core::Secret;
 use uuid::Uuid;
 
-use crate::order::{Said, Unsaid};
+use crate::date::Date;
+use crate::decimal::Decimal;
+use crate::local_date_time::LocalDateTime;
+use crate::order::{Nulls, Said, Unsaid};
+use crate::sql::quoted;
+use crate::time::Time;
 use crate::timestamp::Timestamp;
 
 /// A column's type in the database.
@@ -27,12 +34,46 @@ pub enum SqlType {
     Bool,
     /// `timestamptz`.
     Timestamp,
+    /// `real`.
+    Real,
+    /// `double precision`.
+    Double,
+    /// `inet`.
+    Inet,
+    /// `numeric`.
+    Numeric,
+    /// `date`.
+    Date,
+    /// `time`.
+    Time,
+    /// `timestamp`, without a zone.
+    LocalDateTime,
+    /// `bytea`.
+    Bytes,
+    /// `jsonb`.
+    Json,
+    /// The app's own type of labels, by its name after its schema's.
+    Enum(&'static str),
+    /// An array of the type.
+    Array(&'static SqlType),
 }
 
 impl SqlType {
-    /// The database's word for it.
-    pub(crate) const fn word(self) -> &'static str {
+    /// What a value of it, or a column, is cast to on its way: the driver would ask the
+    /// catalog for a type that has no OID of its own.
+    pub(crate) const fn cast(self) -> &'static str {
         match self {
+            Self::Enum(_) => "::text",
+            Self::Array(Self::Enum(_)) => "::text[]",
+            _ => "",
+        }
+    }
+}
+
+/// The database's word for it.
+impl fmt::Display for SqlType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Self::Uuid => "uuid",
             Self::Text => "text",
             Self::SmallInt => "smallint",
@@ -40,7 +81,18 @@ impl SqlType {
             Self::BigInt => "bigint",
             Self::Bool => "boolean",
             Self::Timestamp => "timestamptz",
-        }
+            Self::Real => "real",
+            Self::Double => "double precision",
+            Self::Inet => "inet",
+            Self::Numeric => "numeric",
+            Self::Date => "date",
+            Self::Time => "time",
+            Self::LocalDateTime => "timestamp",
+            Self::Bytes => "bytea",
+            Self::Json => "jsonb",
+            Self::Enum(name) => return f.write_str(&quoted(name)),
+            Self::Array(item) => return write!(f, "{item}[]"),
+        })
     }
 }
 
@@ -65,15 +117,37 @@ pub enum Value {
     Bool(bool),
     /// A `timestamptz`.
     Timestamp(Timestamp),
+    /// A `real`.
+    Real(f32),
+    /// A `double precision`.
+    Double(f64),
+    /// An `inet` of one address.
+    Inet(IpAddr),
+    /// A `numeric`.
+    Numeric(Decimal),
+    /// A `date`.
+    Date(Date),
+    /// A `time`.
+    Time(Time),
+    /// A `timestamp`, without a zone.
+    LocalDateTime(LocalDateTime),
+    /// A `bytea`.
+    Bytes(Vec<u8>),
+    /// A `jsonb`.
+    Json(String),
+    /// One of the labels of a column of the type.
+    Label(SqlType, &'static str),
     /// One array of values of the type, none a null.
-    List(SqlType, Vec<Value>),
+    List(&'static SqlType, Vec<Value>),
+    /// One no column of the type is to be given, and why: its statement is never sent.
+    Refused(SqlType, &'static str),
 }
 
 impl Value {
-    /// Its type, a list's being its values'.
+    /// Its type.
     pub(crate) fn sql(&self) -> SqlType {
         match self {
-            Self::Null(sql) | Self::List(sql, _) => *sql,
+            Self::Null(sql) | Self::Label(sql, _) | Self::Refused(sql, _) => *sql,
             Self::Uuid(_) => SqlType::Uuid,
             Self::Text(_) => SqlType::Text,
             Self::SmallInt(_) => SqlType::SmallInt,
@@ -81,13 +155,31 @@ impl Value {
             Self::BigInt(_) => SqlType::BigInt,
             Self::Bool(_) => SqlType::Bool,
             Self::Timestamp(_) => SqlType::Timestamp,
+            Self::Real(_) => SqlType::Real,
+            Self::Double(_) => SqlType::Double,
+            Self::Inet(_) => SqlType::Inet,
+            Self::Numeric(_) => SqlType::Numeric,
+            Self::Date(_) => SqlType::Date,
+            Self::Time(_) => SqlType::Time,
+            Self::LocalDateTime(_) => SqlType::LocalDateTime,
+            Self::Bytes(_) => SqlType::Bytes,
+            Self::Json(_) => SqlType::Json,
+            Self::List(item, _) => SqlType::Array(item),
+        }
+    }
+
+    /// What a column holding it holds, as the end of a sentence: never the value.
+    pub(crate) fn kind(&self) -> String {
+        match self {
+            Self::Null(_) => "null".into(),
+            held => held.sql().to_string(),
         }
     }
 }
 
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.sql().word())
+        write!(f, "{}", self.sql())
     }
 }
 
@@ -95,8 +187,7 @@ impl fmt::Debug for Value {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
-    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative"
 )]
 pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     /// Its type in the database.
@@ -105,25 +196,60 @@ pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     /// The value a statement binds.
     fn into_value(self) -> Value;
 
-    /// The value read, given back where it is of another type.
-    fn from_value(value: Value) -> Result<Self, Value>;
+    /// The value read, or what its column holds in its place, as the end of a sentence:
+    /// never the value.
+    fn from_value(value: Value) -> Result<Self, String>;
 }
 
-/// A value an order may tell: every one but a `Secret`.
+/// What is given as itself, and not item by item as a list is.
+pub trait Whole: ColumnType {}
+
+/// A value the database finds equal to another where Rust does: every one but a document.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is not compared whole",
+    note = "two documents the database finds equal may be two values here: ask one of its paths, `.path(\"theme\").eq(...)`"
+)]
+pub trait Equal: Scalar {}
+
+/// What an array holds, and a list of values to compare with.
+#[diagnostic::on_unimplemented(
+    message = "a list holds no `{Self}`",
+    note = "it holds values of one column each: no `Option`, no other list, no document"
+)]
+pub trait Listed: Equal {}
+
+/// An array of values.
+pub trait Array: Scalar {
+    /// What each of them is.
+    type Item: Listed;
+}
+
+/// A text, which a part of is looked for.
+pub trait Textual: Scalar {}
+
+impl Textual for String {}
+
+/// A value told by its place in a list or in a key: every one but a `Secret`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is compared for equality alone",
     label = "an order of it would tell it letter by letter",
     note = "ask `.eq(...)`, `.is_in(...)` or `.is_null()`"
 )]
-pub trait Ordered: Scalar {}
+pub trait Ordered: Listed {}
 
-/// What a field of an entity holds: a scalar, or an `Option` of one where its column
-/// may be null.
+/// A value past another or before it, here as in the database.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is no column type",
-    label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
-    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+    message = "a `{Self}` has no order to compare by",
+    note = "an enum says its order where it is asked, `.in_order_of([Status::Open, Status::Closed])`",
+    note = "a secret has none, since an order would tell it letter by letter: ask `.eq(...)` or `.is_in(...)`"
+)]
+pub trait Ranked: Ordered {}
+
+/// What one column holds: a scalar, or an `Option` of one where it may be null.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not the type of one column",
+    note = "a `#[column_group]` stands over several: name one of its members, `Customer::shipping.city`, and nest no group in a group",
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// The value, where it is not null.
@@ -131,13 +257,14 @@ pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// Whether the column may be null.
     const NULLABLE: bool;
     /// Whether an order of it needs to say where its nulls go.
-    type Nulls;
+    type Nulls: Nulls;
 
     /// The value a statement binds.
     fn into_value(self) -> Value;
 
-    /// The value read, given back where the field does not hold it.
-    fn from_value(value: Value) -> Result<Self, Value>;
+    /// The value read, or what its column holds in its place, as the end of a sentence:
+    /// never the value.
+    fn from_value(value: Value) -> Result<Self, String>;
 }
 
 macro_rules! scalars {
@@ -146,29 +273,47 @@ macro_rules! scalars {
             const SQL: SqlType = SqlType::$sql;
 
             fn into_value(self) -> Value {
-                Value::$sql(self)
+                Value::$sql(self.into())
             }
 
-            fn from_value(value: Value) -> Result<Self, Value> {
+            fn from_value(value: Value) -> Result<Self, String> {
                 match value {
-                    Value::$sql(held) => Ok(held),
-                    other => Err(other),
+                    Value::$sql(held) => Self::try_from(held).ok().ok_or_else(is_no::<Self>),
+                    other => Err(other.kind()),
                 }
             }
         }
 
+        impl Whole for $rust {}
+        impl Equal for $rust {}
+        impl Listed for $rust {}
         impl Ordered for $rust {}
+        impl Ranked for $rust {}
     )*};
 }
 
 scalars! {
     Uuid => Uuid,
     String => Text,
+    i8 => SmallInt,
     i16 => SmallInt,
     i32 => Int,
     i64 => BigInt,
     bool => Bool,
     Timestamp => Timestamp,
+    f32 => Real,
+    f64 => Double,
+    IpAddr => Inet,
+    Vec<u8> => Bytes,
+    Decimal => Numeric,
+    Date => Date,
+    Time => Time,
+    LocalDateTime => LocalDateTime,
+}
+
+/// That a column holds a value of its type which is no `T`: never the value.
+pub fn is_no<T>() -> String {
+    format!("one that is no `{}`", short_type_name::<T>())
 }
 
 impl Scalar for Secret<String> {
@@ -178,10 +323,39 @@ impl Scalar for Secret<String> {
         Value::Text(self.expose_secret().clone())
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         <String as Scalar>::from_value(value).map(Self::new)
     }
 }
+
+impl Whole for Secret<String> {}
+impl Equal for Secret<String> {}
+impl Listed for Secret<String> {}
+
+impl<T: Listed> Scalar for Vec<T> {
+    const SQL: SqlType = SqlType::Array(&T::SQL);
+
+    fn into_value(self) -> Value {
+        let items = self.into_iter().map(Scalar::into_value);
+        Value::List(&T::SQL, items.collect())
+    }
+
+    fn from_value(value: Value) -> Result<Self, String> {
+        match value {
+            Value::List(_, items) => items.into_iter().map(Scalar::from_value).collect(),
+            other => Err(other.kind()),
+        }
+    }
+}
+
+impl<T: Listed> Equal for Vec<T> {}
+
+impl<T: Listed> Array for Vec<T> {
+    type Item = T;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar> Whole for Option<T> {}
 
 #[diagnostic::do_not_recommend]
 impl<T: Scalar> ColumnType for T {
@@ -193,7 +367,7 @@ impl<T: Scalar> ColumnType for T {
         Scalar::into_value(self)
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         Scalar::from_value(value)
     }
 }
@@ -208,9 +382,9 @@ impl<T: Scalar> ColumnType for Option<T> {
         self.map_or(Value::Null(T::SQL), Scalar::into_value)
     }
 
-    fn from_value(value: Value) -> Result<Self, Value> {
+    fn from_value(value: Value) -> Result<Self, String> {
         match value {
-            Value::Null(sql) if sql == T::SQL => Ok(None),
+            Value::Null(_) => Ok(None),
             held => <T as Scalar>::from_value(held).map(Some),
         }
     }

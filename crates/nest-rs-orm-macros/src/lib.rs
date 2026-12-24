@@ -6,6 +6,9 @@ use std::path::Path;
 
 use proc_macro::TokenStream;
 
+mod column_enum;
+mod column_group;
+mod column_type;
 mod entity;
 mod index;
 mod literal;
@@ -13,7 +16,8 @@ mod migrations;
 mod relation;
 
 /// Declares a table by the struct its rows are read into: each field is a column, and
-/// its type says what the column holds, an `Option` where it may be null.
+/// its type says what the column holds, an `Option` where it may be null. One whose type is a
+/// [`macro@column_group`] is several.
 ///
 /// A column is read strictly: a `String` holds a `text` or a `varchar`. No field reads a
 /// `citext` or a `char(n)`, whose values the database finds equal where Rust does not:
@@ -23,11 +27,13 @@ mod relation;
 ///
 /// - `table = "billing.invoice"` — the table, after its schema and a dot where it has
 ///   one; the struct's name in snake case when unsaid.
-/// - `soft_delete` — a deleted row stays, its field `deleted_at: Option<Timestamp>`
-///   saying since when, and no select reads it.
 /// - `unique(org_id, slug)`, `index(org_id, votes)` — two columns or more, in this order,
 ///   that no two live rows hold alike, or that rows are found fast by. Each may be
 ///   written again; a column alone says it itself.
+///
+/// A field `deleted_at: Option<Timestamp>` says that a deleted row stays and since when, and
+/// no select reads it. The name is reserved: a column that says something else takes
+/// another field name, and `#[column(name = "deleted_at")]`.
 ///
 /// On a field, `#[column(…)]` takes:
 ///
@@ -36,8 +42,7 @@ mod relation;
 ///   struct's order. When no field says it, the key is the field `id`. None is an `Option`
 ///   nor a `Secret`: a row is found by its key, which closes every order.
 /// - `generated` — the database computes the column: it is read, never written, so it is
-///   none a delete writes (`deleted_at` under `soft_delete`, the key of a relation saying
-///   `set_null`).
+///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
 ///
 /// No field carries a `#[cfg]`: a table has the same columns in every build.
@@ -58,6 +63,76 @@ mod relation;
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()
+}
+
+/// Stores a type of the app's in a column of another type: `#[column_type(String)] pub
+/// struct Email(String);`, a tuple struct of one field.
+///
+/// The field is what the column holds, or a type that converts into it by `From`. It then
+/// goes wherever that type does: a field of an entity, a value to compare, an item
+/// of a `Vec`, a key and the key of a relation, each operator of a text or an array
+/// included.
+///
+/// One place says what is valid, the app's `TryFrom<String>`, or a `From<String>` where
+/// every one is. It is asked each time a value is read, from a row or from a body, and
+/// without it the type does not compile. A value it refuses is said to be no `Email`, and
+/// its own error, which may quote the value, is never repeated.
+///
+/// `#[column_type(Uuid)]` needs none, so an id of its own type is one line:
+/// `#[column_type(Uuid)] pub struct PostId(Uuid);`. The macro writes its `From<Uuid>`, and
+/// a rule of the app's cannot stand beside it. The field may be another crate's type which
+/// a `Uuid` converts into and from, a ULID's. `Uuid` is read by its spelling: under an
+/// alias, the compiler asks for the `TryFrom`.
+///
+/// The type gets `Clone`, and `Debug`, `Serialize` and `Deserialize` as the type it is stored
+/// as: one stored as a `Secret<String>` is printed and said as `<redacted>`. It has the
+/// `JsonSchema` of that type too, which a `Secret` has none of: a field of a body holding one
+/// takes `#[schemars(with = "String")]`.
+#[proc_macro_attribute]
+pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_type::column_type(args.into(), input.into())).into()
+}
+
+/// Stores an enum of unit variants by its labels, in a `text`; `#[column_enum(type =
+/// "billing.post_status")]` stores it in a type of the database's own, after its schema and a
+/// dot where it has one.
+///
+/// A variant's label is its name in snake case, `InReview` being `in_review`, or the one
+/// `#[column(name = "in-review")]` gives. A row holding another is refused when it is read,
+/// and a column of another type than `type` names as the select is parsed, by its field's
+/// name.
+///
+/// No `<` compares it and no `asc()` orders it: the database orders its own type as that
+/// type lists it and a text by its letters, neither being the order the enum is written in.
+/// The order is said where it is asked, `Post::status.in_order_of([Status::Open,
+/// Status::Closed])`.
+///
+/// The enum gets `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`. One said in a body too takes
+/// `#[wire_enum]`, above this one or under it.
+#[proc_macro_attribute]
+pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_enum::column_enum(args.into(), input.into())).into()
+}
+
+/// Keeps one value over several columns: `#[column_group] pub struct Address { pub street:
+/// String, pub city: String }`, a struct with named fields.
+///
+/// An entity holds it as a field, `shipping: Address`, whose columns are `shipping_street` and
+/// `shipping_city`: the field's name, or its `#[column(name = "…")]`, then the member's.
+/// `Customer::shipping.city` is a column like any other, and
+/// `Customer::shipping.eq(&address)` is true or false of every row, an absent member being
+/// asked for as null. There is no `ne`: `!` before it keeps every other row.
+///
+/// Under an `Option` every column may be null, and `None` is read where all are: a row
+/// holding some and missing a member that is no `Option` is refused by that member's name.
+///
+/// A group is no key, stands in no index, is not generated, and holds no group nor document.
+///
+/// It gets `Clone` and `Debug`, and `AddressColumns` beside it, what stands under the
+/// field's name on the entity.
+#[proc_macro_attribute]
+pub fn column_group(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_group::column_group(args.into(), input.into())).into()
 }
 
 /// Writes a condition in SQL, where no comparison of a column says it.

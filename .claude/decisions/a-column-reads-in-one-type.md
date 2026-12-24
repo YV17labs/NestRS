@@ -129,4 +129,6 @@ its column holds, where the entry above said "its column's type".
 The refusal of a public instant type stands for SeaORM's entities, whose columns hold
 chrono's. The entities of the framework's own ORM hold a `Timestamp` of ours: it cuts to the
 microsecond a row keeps, so a row read equals the one written, it has one spelling on every
-edge, and it names no library in a signature (`the-orm-types-its-entities.md`).
+edge, and it names no library in a signature (`the-orm-types-its-entities.md`). Its
+`Date`, `Time` and `LocalDateTime` are written as RFC 3339 writes them and say the formats a
+SeaORM column says; its `Decimal` is a JSON string, which says a pattern.

@@ -6,7 +6,7 @@ use crate::column::Column;
 use crate::comparison::{Given, list};
 use crate::expression::{Expr, Expression};
 use crate::sql::Sql;
-use crate::value::{ColumnType, Ordered};
+use crate::value::{ColumnType, Ordered, Ranked};
 
 /// The rows of `E` in the order of a column or of an expression. `N` is [`Said`] once it
 /// says where its nulls go, which an order of a column that is never null need not.
@@ -21,6 +21,20 @@ pub struct Said;
 /// The nulls have no place yet: Postgres puts them last when ascending and first when
 /// descending, which no one asked for.
 pub struct Unsaid;
+
+/// Whether a column's nulls have their place, and so what an expression made of it answers.
+pub trait Nulls {
+    /// A `T`, or an `Option` of what it holds where the column may be null.
+    type Of<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
+}
+
+impl Nulls for Said {
+    type Of<T: ColumnType> = T;
+}
+
+impl Nulls for Unsaid {
+    type Of<T: ColumnType> = Option<T::Scalar>;
+}
 
 /// What an order says before a select takes it.
 #[diagnostic::on_unimplemented(
@@ -82,7 +96,7 @@ macro_rules! orders {
             /// The least first.
             pub fn asc(self) -> OrderBy<E, T::Nulls>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 OrderBy::new(self.into(), false, "")
             }
@@ -90,7 +104,7 @@ macro_rules! orders {
             /// The greatest first.
             pub fn desc(self) -> OrderBy<E, T::Nulls>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 OrderBy::new(self.into(), true, "")
             }

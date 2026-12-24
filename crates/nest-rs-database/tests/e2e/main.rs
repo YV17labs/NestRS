@@ -11,7 +11,9 @@
 mod dialer;
 mod direct_dialer;
 mod engines;
+mod field;
 mod harness;
+mod json_path;
 mod lease;
 mod module;
 mod select;

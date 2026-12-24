@@ -2,9 +2,9 @@
 
 use std::vec;
 
-use crate::engine_error::{EngineError, ErrorClass};
-use crate::entity::{EntityInfo, Held};
-use crate::value::Value;
+use crate::engine_error::EngineError;
+use crate::entity::EntityInfo;
+use crate::value::{ColumnType, Value};
 
 /// The columns of one row left to read, in the order of the entity's fields.
 pub struct RowReader<'r> {
@@ -24,20 +24,24 @@ impl<'r> RowReader<'r> {
         }
     }
 
-    /// The next column, where it holds what `held` says a field of type `T` reads.
-    pub fn read<T>(&mut self, held: &Held<T>) -> Result<T, EngineError> {
+    /// The next column, where it holds what a field of type `T` reads.
+    pub fn read<T: ColumnType>(&mut self) -> Result<T, EngineError> {
         let place = self.place;
         self.place += 1;
-        let reads = self.entity.columns[place].sql;
-        let holds = match self.values.next().map(held.read) {
-            Some(Ok(value)) => return Ok(value),
-            Some(Err(Value::Null(sql))) if sql == reads => "null",
-            Some(Err(other)) => other.sql().word(),
-            None => "nothing",
-        };
-        Err(EngineError::met(
-            ErrorClass::Unreadable,
-            format!("{}, and its column holds {holds}", self.entity.reads(place)),
-        ))
+        let value = self.values.next().ok_or_else(|| "nothing".to_owned());
+        let read = value.and_then(T::from_value);
+        read.map_err(|holds| self.entity.unreadable(place, holds))
+    }
+
+    /// Whether the next `count` columns are all null, read past where they are.
+    pub(crate) fn passes_nulls(&mut self, count: usize) -> bool {
+        let null = |value: &Value| matches!(value, Value::Null(_));
+        let next = self.values.as_slice().get(..count);
+        let nulls = next.is_some_and(|next| next.iter().all(null));
+        if nulls {
+            self.place += count;
+            self.values.by_ref().take(count).for_each(drop);
+        }
+        nulls
     }
 }

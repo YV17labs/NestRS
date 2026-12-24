@@ -1,0 +1,215 @@
+error[E0277]: `Vec<nest_rs::database::__private::Json<JsonValue>>` is no column type
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:17:18
+   |
+14 | #[entity]
+   | --------- in this attribute macro expansion
+...
+17 |     pub entries: Vec<Json<Value>>,
+   |                  ^^^ nothing says how it is stored
+   |
+   = help: the trait `nest_rs::database::__private::Members` is not implemented for `Vec<nest_rs::database::__private::Json<JsonValue>>`
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Vec<nest_rs::database::__private::Json<JsonValue>>` is no column type
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:17:18
+   |
+17 |     pub entries: Vec<Json<Value>>,
+   |                  ^^^^^^^^^^^^^^^^ nothing says how it is stored
+   |
+   = help: the trait `nest_rs::database::__private::Field` is not implemented for `Vec<nest_rs::database::__private::Json<JsonValue>>`
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json<T>` whose `T` is `Clone`, `Debug`, `Serialize` and `Deserialize`, or an `Option` of either, and a `#[column_group]` is several
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
+
+error[E0277]: a `nest_rs::database::__private::Json<JsonValue>` is not compared whole
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:23:31
+   |
+23 |     let _ = User::preferences.eq(Json(Value::Null));
+   |                               ^^ the trait `nest_rs::database::__private::Equal` is not implemented for `nest_rs::database::__private::Json<JsonValue>`
+   |
+   = note: two documents the database finds equal may be two values here: ask one of its paths, `.path("theme").eq(...)`
+   = help: the following other types implement trait `nest_rs::database::__private::Equal`:
+             IpAddr
+             Secret<std::string::String>
+             Vec<T>
+             Vec<u8>
+             bool
+             f32
+             f64
+             i16
+           and $N others
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// It is `value`.
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+   |             where
+   |                 T::Scalar: Equal,
+   |                            ^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a list holds no `nest_rs::database::__private::Json<JsonValue>`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:24:31
+   |
+24 |     let _ = User::preferences.is_in([Json(Value::Null)]);
+   |                               ^^^^^ the trait `nest_rs::database::__private::Listed` is not implemented for `nest_rs::database::__private::Json<JsonValue>`
+   |
+   = note: it holds values of one column each: no `Option`, no other list, no document
+   = help: the following other types implement trait `nest_rs::database::__private::Listed`:
+             IpAddr
+             Secret<std::string::String>
+             Vec<u8>
+             bool
+             f32
+             f64
+             i16
+             i32
+           and $N others
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::is_in`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+...
+   |             pub fn is_in(
+...
+   |                 T::Scalar: Listed,
+   |                            ^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::is_in`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `nest_rs::database::__private::Json<JsonValue>` has no order to compare by
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:25:31
+   |
+25 |     let _ = User::preferences.asc();
+   |                               ^^^ the trait `nest_rs::database::__private::Ranked` is not implemented for `nest_rs::database::__private::Json<JsonValue>`
+   |
+   = note: an enum says its order where it is asked, `.in_order_of([Status::Open, Status::Closed])`
+   = note: a secret has none, since an order would tell it letter by letter: ask `.eq(...)` or `.is_in(...)`
+   = help: the following other types implement trait `nest_rs::database::__private::Ranked`:
+             IpAddr
+             Vec<u8>
+             bool
+             f32
+             f64
+             i16
+             i32
+             i64
+           and $N others
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::order::<impl nest_rs::database::__private::Column<E, T>>::asc`
+  --> $WORKSPACE/crates/nest-rs-database/src/order.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// The least first.
+   |             pub fn asc(self) -> OrderBy<E, T::Nulls>
+   |             where
+   |                 T::Scalar: Ranked,
+   |                            ^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::order::<impl Column<E, T>>::asc`
+...
+   | orders!(Column, Expression);
+   | --------------------------- in this macro invocation
+   = note: this error originates in the macro `orders` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a path is not compared with a `Theme`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:26:48
+   |
+26 |     let _ = User::preferences.path("theme").eq(Theme);
+   |                                             -- ^^^^^ unsatisfied trait bound
+   |                                             |
+   |                                             required by a bound introduced by this call
+   |
+help: the trait `nest_rs::database::__private::InDocument` is not implemented for `Theme`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:20:1
+   |
+20 | pub struct Theme;
+   | ^^^^^^^^^^^^^^^^
+   = note: it is compared with a text, a `bool`, or a number of the type the document holds
+   = help: the following other types implement trait `nest_rs::database::__private::InDocument`:
+             &&str
+             &std::string::String
+             &str
+             bool
+             f32
+             f64
+             i16
+             i32
+           and $N others
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::eq`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E> JsonPath<E> {
+...
+   |     pub fn eq(self, value: impl InDocument) -> Condition<E> {
+   |                                 ^^^^^^^^^^ required by this bound in `JsonPath::<E>::eq`
+
+error[E0277]: a path is past or before a number, and this is a `&str`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:27:49
+   |
+27 |     let _ = User::preferences.path("amount").gt("9.99");
+   |                                              -- ^^^^^^ the trait `nest_rs::database::__private::NumberInDocument` is not implemented for `&str`
+   |                                              |
+   |                                              required by a bound introduced by this call
+   |
+   = note: a decimal and a date are texts in a document, which tell their order letter by letter: write `expression!("({User::settings} ->> 'price')::numeric" as Option<Decimal>)`, and compare it
+   = help: the following other types implement trait `nest_rs::database::__private::NumberInDocument`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::gt`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E> JsonPath<E> {
+...
+   |     pub fn gt(self, value: impl NumberInDocument) -> Condition<E> {
+   |                                 ^^^^^^^^^^^^^^^^ required by this bound in `JsonPath::<E>::gt`
+
+error[E0277]: a group and a path of a document have no `ne`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:28:45
+   |
+28 |     let _ = User::preferences.path("theme").ne("dark");
+   |                                             ^^ write `!x.eq(...)`, which keeps every row holding anything else, or nothing
+   |
+   = help: the trait `nest_rs::database::__private::Unequal<User>` is not implemented for `nest_rs::database::__private::JsonPath<User>`
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::ne`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E> JsonPath<E> {
+...
+   |     pub fn ne<V>(self, _: V) -> Condition<E>
+   |     where
+   |         Self: Unequal<E>,
+   |               ^^^^^^^^^^ required by this bound in `JsonPath::<E>::ne`
+
+error[E0277]: `std::string::String` is no path
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:29:36
+   |
+29 |     let _ = User::preferences.path(String::from("theme"));
+   |                               ---- ^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::JsonKeys` is not implemented for `std::string::String`
+   |                               |
+   |                               required by a bound introduced by this call
+   |
+   = note: a path is written in the source: `path("notifications.email")`, or `path(["a.b", "c"])` where a key holds a dot
+help: the trait `nest_rs::database::__private::JsonKeys` is implemented for `&str`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl JsonKeys for &'static str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::json_path::<impl nest_rs::database::__private::Column<E, T>>::path`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   |         impl<E, T: ColumnType<Scalar: Document>> $of<E, T> {
+...
+   |             pub fn path(self, keys: impl JsonKeys) -> JsonPath<E> {
+   |                                          ^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::json_path::<impl Column<E, T>>::path`
+...
+   | documents!(Column, Expression);
+   | ------------------------------ in this macro invocation
+   = note: this error originates in the macro `documents` (in Nightly builds, run with -Z macro-backtrace for more info)

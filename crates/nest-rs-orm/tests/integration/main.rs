@@ -13,6 +13,10 @@ mod child;
 mod migrations;
 mod testing;
 
+/// A database's URL where no server listens: never the port of a dropped listener,
+/// which another test may be given.
+const CLOSED: &str = "postgres://app:s3cr3t@127.0.0.1:1/app?sslmode=disable";
+
 /// A database's URL whose server is `listener`.
 fn url(listener: &std::net::TcpListener) -> String {
     let port = listener.local_addr().expect("its address").port();

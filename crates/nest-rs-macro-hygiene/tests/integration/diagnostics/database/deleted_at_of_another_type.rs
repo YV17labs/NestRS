@@ -3,16 +3,22 @@
 use nest_rs::database::__private::Timestamp;
 use nest_rs_orm_macros::entity;
 
-#[entity(soft_delete)]
+#[entity]
 pub struct Post {
     pub id: i64,
     pub deleted_at: Timestamp,
 }
 
-#[entity(soft_delete)]
+#[entity]
 pub struct Comment {
     pub id: i64,
     pub deleted_at: Option<i64>,
+}
+
+#[entity]
+pub struct Tally {
+    pub id: i64,
+    pub deleted_at: i64,
 }
 
 fn main() {}

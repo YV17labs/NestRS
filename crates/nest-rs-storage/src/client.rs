@@ -896,12 +896,9 @@ mod tests {
         )
     }
 
-    /// An address nothing listens on.
-    fn closed_address() -> std::net::SocketAddr {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("a port nothing listens on once its listener is dropped")
-    }
+    /// Where nothing listens: never the port of a dropped listener, which another
+    /// test may be given.
+    const CLOSED: &str = "127.0.0.1:1";
 
     /// A multipart upload that talks to nothing but records whether it was
     /// aborted.
@@ -1636,10 +1633,9 @@ mod tests {
     /// and never what it names.
     #[tokio::test]
     async fn a_refused_connection_names_its_cause_however_the_call_ends() {
-        let closed = closed_address();
         let storage = Storage::unproved(StorageConfig {
             operation_timeout: Duration::from_secs(1),
-            ..s3_at(&format!("http://{closed}"), Surface::Open)
+            ..s3_at(&format!("http://{CLOSED}"), Surface::Open)
         });
         let refused = storage.head("k").await.expect_err("nothing listens");
         let chain = nest_rs_core::error_message(&refused);
@@ -1684,11 +1680,10 @@ mod tests {
     /// URI, the key among it.
     #[tokio::test]
     async fn no_call_a_store_never_answered_prints_the_key_or_the_uri() {
-        let closed = closed_address();
         let logs = nest_rs_testing::LogCapture::install();
         let storage = Storage::unproved(StorageConfig {
             operation_timeout: Duration::from_millis(200),
-            ..s3_at(&format!("http://{closed}"), Surface::Open)
+            ..s3_at(&format!("http://{CLOSED}"), Surface::Open)
         });
         for failed in every_call_failing(&storage).await {
             let printed = nest_rs_testing::printed(&failed);
@@ -1754,8 +1749,7 @@ mod tests {
     async fn no_refused_config_prints_what_it_holds() {
         use nest_rs_config::{ClientTls, Material, TlsIdentity};
 
-        let closed = closed_address();
-        let open_at = || s3_at(&format!("https://{closed}"), Surface::Closed);
+        let open_at = || s3_at(&format!("https://{CLOSED}"), Surface::Closed);
         let garbled = format!("-----BEGIN PRIVATE KEY-----\n{MARK}\n-----END PRIVATE KEY-----\n");
         let configs = [
             StorageConfig {
@@ -1771,12 +1765,12 @@ mod tests {
                 ..open_at()
             },
             StorageConfig {
-                endpoint: Some(format!("https://app:{MARK}@{closed}")),
+                endpoint: Some(format!("https://app:{MARK}@{CLOSED}")),
                 operation_timeout: Duration::from_millis(200),
                 ..open_at()
             },
             StorageConfig {
-                endpoint: Some(format!("http://app:{MARK}@{closed}")),
+                endpoint: Some(format!("http://app:{MARK}@{CLOSED}")),
                 ..open_at()
             },
             StorageConfig {

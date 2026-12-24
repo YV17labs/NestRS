@@ -1,0 +1,72 @@
+error: #[column_type] takes the type its column holds, e.g. `#[column_type(String)]`
+ --> tests/integration/diagnostics/database/column_type_refused.rs:5:1
+  |
+5 | #[column_type]
+  | ^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `column_type` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: #[column_type] applies to a tuple struct of one field, and this is a struct with named fields (e.g. `#[column_type(String)] pub struct Email(String);`)
+  --> tests/integration/diagnostics/database/column_type_refused.rs:9:1
+   |
+ 9 | / pub struct Named {
+10 | |     pub text: String,
+11 | | }
+   | |_^
+
+error: #[column_type] applies to a tuple struct of one field, and this is a tuple struct of none or several (e.g. `#[column_type(String)] pub struct Email(String);`)
+  --> tests/integration/diagnostics/database/column_type_refused.rs:14:1
+   |
+14 | pub struct Pair(String, String);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column_type] applies to a tuple struct of one field, and this is a generic struct (e.g. `#[column_type(String)] pub struct Email(String);`)
+  --> tests/integration/diagnostics/database/column_type_refused.rs:17:1
+   |
+17 | pub struct Held<T>(T);
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column_type] derives `Clone`, `Debug`, `Serialize`, `Deserialize` and `JsonSchema`: take it off
+  --> tests/integration/diagnostics/database/column_type_refused.rs:20:10
+   |
+20 | #[derive(Clone)]
+   |          ^^^^^
+
+error[E0277]: `u64` is no column type
+  --> tests/integration/diagnostics/database/column_type_refused.rs:23:15
+   |
+23 | #[column_type(u64)]
+   |               ^^^ nothing says how it is stored
+   |
+   = help: the trait `nest_rs::database::__private::Scalar` is not implemented for `u64`
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
+   = help: the following other types implement trait `nest_rs::database::__private::Scalar`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+note: required by a bound in `nest_rs::database::__private::StoredAs::As`
+  --> $WORKSPACE/crates/nest-rs-database/src/stored_as.rs
+   |
+   | pub trait StoredAs: Sized + Clone + Send + Sync + 'static {
+   |     /// What its column holds.
+   |     type As: Scalar;
+   |              ^^^^^^ required by this bound in `StoredAs::As`
+
+error[E0277]: nothing says which `u64` is a `Votes`
+  --> tests/integration/diagnostics/database/column_type_refused.rs:24:12
+   |
+23 | #[column_type(u64)]
+   | ------------------- in this attribute macro expansion
+24 | pub struct Votes(u64);
+   |            ^^^^^ unsatisfied trait bound
+   |
+help: the trait `nest_rs::database::__private::ParsedFrom<u64>` is not implemented for `Votes`
+  --> tests/integration/diagnostics/database/column_type_refused.rs:24:1
+   |
+24 | pub struct Votes(u64);
+   | ^^^^^^^^^^^^^^^^
+   = note: write `impl TryFrom<u64> for Votes`, the one place that says it, or `impl From<u64>` where every one is
+   = note: this error originates in the attribute macro `column_type` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -29,13 +29,13 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
     let title = Value::Text("Rust".into());
     let ids = vec![1_i64, 2];
     let bound = Value::List(
-        SqlType::BigInt,
+        &SqlType::BigInt,
         ids.iter().copied().map(Value::BigInt).collect(),
     );
     let (all, few, held) = (&ids, &ids[..], &typed.title);
     let words = vec!["Rust", "orm"];
     let listed = Value::List(
-        SqlType::Text,
+        &SqlType::Text,
         words
             .iter()
             .map(|word| Value::Text((*word).into()))

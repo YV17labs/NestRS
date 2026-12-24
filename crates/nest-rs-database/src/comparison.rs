@@ -4,8 +4,15 @@ use std::ops::{Bound, Range, RangeBounds, RangeFrom, RangeInclusive, RangeTo, Ra
 
 use crate::column::Column;
 use crate::condition::{Condition, Node, Op};
+use crate::date::Date;
+use crate::day;
 use crate::expression::{Expr, Expression};
-use crate::value::{ColumnType, Ordered, Scalar, Value};
+use crate::order::Nulls;
+use crate::text::TextError;
+use crate::timestamp::Timestamp;
+use crate::value::{
+    Array, ColumnType, Equal, Listed, Ranked, Scalar, SqlType, Textual, Value, Whole,
+};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -16,14 +23,14 @@ pub trait Given<T>: Compared<(), T> {
 }
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar> Given<T> for T {
+impl<T: Scalar + Whole> Given<T> for T {
     fn given(self) -> T {
         self
     }
 }
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar> Given<T> for &T {
+impl<T: Scalar + Whole> Given<T> for &T {
     fn given(self) -> T {
         self.clone()
     }
@@ -48,8 +55,7 @@ impl Given<String> for &&str {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not compare with a `{T}`",
     label = "the column holds a `{T}`",
-    note = "a secret is compared with a `Secret::from(...)`",
-    note = "a null is asked with `.is_null()` or `.is_not_null()`, never compared"
+    note = "a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`"
 )]
 pub trait Compared<E, T> {
     /// The other side of the comparison.
@@ -57,14 +63,14 @@ pub trait Compared<E, T> {
 }
 
 #[diagnostic::do_not_recommend]
-impl<E, T: ColumnType> Compared<E, T> for T {
+impl<E, T: Whole> Compared<E, T> for T {
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self))
     }
 }
 
 #[diagnostic::do_not_recommend]
-impl<E, T: ColumnType> Compared<E, T> for &T {
+impl<E, T: Whole> Compared<E, T> for &T {
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self.clone()))
     }
@@ -81,6 +87,51 @@ impl<E> Compared<E, String> for &str {
 impl<E> Compared<E, String> for &&str {
     fn compared(self) -> Expr {
         Expr::Value(Value::Text((*self).to_owned()))
+    }
+}
+
+/// So that a list of arrays is refused once, for what it lists.
+#[diagnostic::do_not_recommend]
+impl<T: Listed + Whole> Given<Vec<T>> for Vec<T> {
+    fn given(self) -> Vec<T> {
+        self
+    }
+}
+
+impl Given<Vec<u8>> for &[u8] {
+    fn given(self) -> Vec<u8> {
+        self.to_vec()
+    }
+}
+
+impl<E> Compared<E, Vec<u8>> for &[u8] {
+    fn compared(self) -> Expr {
+        Expr::Value(Value::Bytes(self.to_vec()))
+    }
+}
+
+/// One array, whatever its length: `{Post::id} = ANY({ids})`.
+impl<E, T: Listed, I: Given<T>> Compared<E, Vec<T>> for Vec<I> {
+    fn compared(self) -> Expr {
+        list::<T>(self)
+    }
+}
+
+impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l Vec<I>
+where
+    &'l I: Given<T>,
+{
+    fn compared(self) -> Expr {
+        list::<T>(self)
+    }
+}
+
+impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l [I]
+where
+    &'l I: Given<T>,
+{
+    fn compared(self) -> Expr {
+        list::<T>(self)
     }
 }
 
@@ -126,15 +177,15 @@ fn value<T: Scalar>(given: impl Given<T>) -> Expr {
 }
 
 /// Several values, bound as one.
-pub(crate) fn list<T: Scalar>(given: impl IntoIterator<Item: Given<T>>) -> Expr {
+pub(crate) fn list<T: Listed>(given: impl IntoIterator<Item: Given<T>>) -> Expr {
     let values = given.into_iter().map(|one| Scalar::into_value(one.given()));
-    Expr::Value(Value::List(T::SQL, values.collect()))
+    Expr::Value(Value::List(&T::SQL, values.collect()))
 }
 
 /// `text` with every character a pattern reads as another escaped.
-fn escaped(text: impl Given<String>) -> String {
+fn escaped(text: String) -> String {
     let mut escaped = String::new();
-    for letter in text.given().chars() {
+    for letter in text.chars() {
         if matches!(letter, '\\' | '%' | '_') {
             escaped.push('\\');
         }
@@ -143,23 +194,57 @@ fn escaped(text: impl Given<String>) -> String {
     escaped
 }
 
+/// A value a `P` may stand in: a part in a text, an item in an array.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is neither a text nor an array, which `contains` looks in",
+    note = "a secret is compared for equality alone: a search in it would tell it letter by letter"
+)]
+pub trait Containing<P>: Scalar {
+    /// That `part` stands in `held`.
+    fn contains<E>(held: Expr, part: P) -> Condition<E>;
+}
+
+impl<P: Given<Self>> Containing<P> for String {
+    fn contains<E>(held: Expr, part: P) -> Condition<E> {
+        let pattern = Value::Text(format!("%{}%", escaped(part.given())));
+        compare(held, Op::Like, Expr::Value(pattern))
+    }
+}
+
+impl<T: Listed, P: Given<T>> Containing<P> for Vec<T> {
+    fn contains<E>(held: Expr, part: P) -> Condition<E> {
+        holds_all(held, Expr::Value(Scalar::into_value(vec![part.given()])))
+    }
+}
+
+/// That the array `held` holds every item of `items`.
+fn holds_all<E>(held: Expr, items: Expr) -> Condition<E> {
+    Condition::written(&["", " @> ", ""], vec![held, items])
+}
+
 macro_rules! comparisons {
     ($($of:ident),+) => {$(
         impl<E, T: ColumnType> $of<E, T> {
             /// It is `value`.
-            pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::Eq, value.compared())
             }
 
             /// It is another than `value`, and not null.
-            pub fn ne(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn ne(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::Ne, value.compared())
             }
 
             /// It is past `value`.
             pub fn gt(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Gt, value.compared())
             }
@@ -167,7 +252,7 @@ macro_rules! comparisons {
             /// It is `value` or past it.
             pub fn gte(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Gte, value.compared())
             }
@@ -175,7 +260,7 @@ macro_rules! comparisons {
             /// It is before `value`.
             pub fn lt(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Lt, value.compared())
             }
@@ -183,13 +268,16 @@ macro_rules! comparisons {
             /// It is `value` or before it.
             pub fn lte(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Lte, value.compared())
             }
 
             /// It is another than `value`, a null being one too.
-            pub fn is_distinct_from(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn is_distinct_from(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::DistinctFrom, value.compared())
             }
 
@@ -197,7 +285,10 @@ macro_rules! comparisons {
             pub fn is_in(
                 self,
                 values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E> {
+            ) -> Condition<E>
+            where
+                T::Scalar: Listed,
+            {
                 compare(self, Op::In, list(values))
             }
 
@@ -205,14 +296,17 @@ macro_rules! comparisons {
             pub fn not_in(
                 self,
                 values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E> {
+            ) -> Condition<E>
+            where
+                T::Scalar: Listed,
+            {
                 compare(self, Op::NotIn, list(values))
             }
 
             /// It is inside `range`, whose end is out (`1..10`) or in (`1..=10`).
             pub fn within(self, range: impl Bounds<T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 let held: Expr = self.into();
                 let bounds = [
@@ -229,6 +323,38 @@ macro_rules! comparisons {
                 });
                 Condition::new(Node::All(bounds.collect()))
             }
+
+            /// `part` stands in it: a text in a text, `%` and `_` being letters like any
+            /// other, or an item in an array.
+            pub fn contains<P>(self, part: P) -> Condition<E>
+            where
+                T::Scalar: Containing<P>,
+            {
+                <T::Scalar as Containing<P>>::contains(self.into(), part)
+            }
+        }
+
+        impl<E, T: ColumnType<Scalar: Array>> $of<E, T> {
+            /// Every one of `values` stands in it, whatever their order.
+            pub fn contains_all(
+                self,
+                values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
+            ) -> Condition<E> {
+                holds_all(self.into(), list(values))
+            }
+
+            /// One of `values` at least stands in it.
+            pub fn overlaps(
+                self,
+                values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
+            ) -> Condition<E> {
+                Condition::written(&["", " && ", ""], vec![self.into(), list(values)])
+            }
+
+            /// How many items it holds; null where it is null.
+            pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
+                Expression::new(Expr::Written(&["cardinality(", ")"], vec![self.into()]))
+            }
         }
 
         impl<E, T: Scalar> $of<E, Option<T>> {
@@ -243,20 +369,35 @@ macro_rules! comparisons {
             }
         }
 
-        impl<E, T: ColumnType<Scalar = String>> $of<E, T> {
-            /// `text` stands in it, `%` and `_` being letters like any other.
-            pub fn contains(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("%{}%", escaped(text)))
+        impl<E, T: ColumnType<Scalar = Timestamp>> $of<E, T> {
+            /// The day it falls on in `zone`, named as [`Date::in_zone`] takes one; null where
+            /// it is null. The server counts it, by its own copy of the IANA database.
+            pub fn date_in(
+                self,
+                zone: impl Given<String>,
+            ) -> Expression<E, <T::Nulls as Nulls>::Of<Date>> {
+                let zone = zone.given();
+                // Postgres reads one it does not know as an offset, its sign inverted.
+                let zone = match day::zone(&zone) {
+                    Ok(_) => Value::Text(zone),
+                    Err(TextError(why)) => Value::Refused(SqlType::Text, why),
+                };
+                Expression::new(Expr::Written(
+                    &["(", " AT TIME ZONE ", ")::date"],
+                    vec![self.into(), Expr::Value(zone)],
+                ))
             }
+        }
 
+        impl<E, T: ColumnType<Scalar: Textual>> $of<E, T> {
             /// It starts with `text`, `%` and `_` being letters like any other.
             pub fn starts_with(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("{}%", escaped(text)))
+                self.like(format!("{}%", escaped(text.given())))
             }
 
             /// It ends with `text`, `%` and `_` being letters like any other.
             pub fn ends_with(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("%{}", escaped(text)))
+                self.like(format!("%{}", escaped(text.given())))
             }
 
             /// It follows `pattern`, taken as written.

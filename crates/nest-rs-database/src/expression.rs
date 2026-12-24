@@ -4,8 +4,9 @@
 use std::marker::PhantomData;
 
 use crate::column::Column;
+use crate::column_name::ColumnName;
 use crate::sql::Sql;
-use crate::value::Value;
+use crate::value::{ColumnType, Value};
 
 /// A value of one row, as a statement writes it.
 #[derive(Clone)]
@@ -13,7 +14,7 @@ pub enum Expr {
     /// One a caller holds, bound.
     Value(Value),
     /// A column of the row read.
-    Column(&'static str),
+    Column(ColumnName),
     /// A text, or a list of them, in lower case.
     Caseless(Box<Expr>),
     /// The place in a list of what a row holds, null where it is not there.
@@ -113,9 +114,9 @@ impl<E, T> Expression<E, T> {
 
 /// The column `name` the database computes, which `#[entity]` alone writes, having
 /// checked it.
-pub const fn generated<E, T>(name: &'static str) -> Expression<E, T> {
+pub const fn generated<E, T: ColumnType>(name: &'static str) -> Expression<E, T> {
     Expression {
-        expr: Expr::Column(name),
+        expr: Expr::Column(ColumnName::new(name)),
         of: PhantomData,
     }
 }

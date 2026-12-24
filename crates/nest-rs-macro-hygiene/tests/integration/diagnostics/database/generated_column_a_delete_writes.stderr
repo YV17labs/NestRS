@@ -1,4 +1,4 @@
-error: #[column] `generated`: #[entity] `soft_delete` writes `deleted_at`, and a generated column is read, never written — take one of the two off
+error: #[column] `generated`: a soft delete writes `deleted_at`, and a generated column is read, never written — take one of the two off
  --> tests/integration/diagnostics/database/generated_column_a_delete_writes.rs:8:14
   |
 8 |     #[column(generated)]

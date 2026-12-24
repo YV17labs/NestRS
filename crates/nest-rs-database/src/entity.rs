@@ -1,11 +1,15 @@
 //! [`Entity`] — a struct whose fields are a table's columns, and all it says of them.
 
-use crate::engine_error::EngineError;
+use std::fmt;
+
+use crate::column_name::ColumnName;
+use crate::engine_error::{EngineError, ErrorClass};
+use crate::field::{FieldInfo, place};
 use crate::relation::RelationInfo;
 use crate::row_reader::RowReader;
 use crate::table::Table;
 use crate::timestamp::Timestamp;
-use crate::value::{ColumnType, Ordered, Scalar, SqlType, Value};
+use crate::value::{Ordered, Scalar, SqlType, Value};
 
 /// A row of a table, declared by `#[entity]`.
 ///
@@ -23,7 +27,7 @@ use crate::value::{ColumnType, Ordered, Scalar, SqlType, Value};
 ///
 /// let invoice = Invoice::info();
 /// assert_eq!(invoice.table.to_string(), "billing.invoice");
-/// assert_eq!(invoice.columns[1].name, "ref");
+/// assert_eq!(invoice.columns[1].name.to_string(), "ref");
 /// assert!(invoice.columns[2].nullable);
 /// assert_eq!(invoice.key, [0]);
 /// ```
@@ -63,14 +67,15 @@ pub struct EntityInfo {
 }
 
 impl EntityInfo {
-    /// The field of the column at `place`, and what it reads.
-    pub(crate) fn reads(&self, place: usize) -> String {
-        let column = &self.columns[place];
-        format!(
-            "`{}.{}` reads {}",
-            self.name,
-            column.field,
-            column.sql.word()
+    /// That the column at `place` holds what its field does not read: never the value.
+    pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
+        let (entity, column) = (self.name, &self.columns[place]);
+        let ColumnInfo { field, sql, .. } = column;
+        let member = column.name.member.map(|member| format!(".{member}"));
+        let member = member.unwrap_or_default();
+        EngineError::met(
+            ErrorClass::Unreadable,
+            format!("`{entity}.{field}{member}` reads {sql}, and its column holds {holds}"),
         )
     }
 }
@@ -87,10 +92,10 @@ pub struct IndexInfo {
 /// What an entity says of one column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColumnInfo {
-    /// The field it is read into.
+    /// The field it is read into, alone or with the rest of its group.
     pub field: &'static str,
     /// Its name in the table.
-    pub name: &'static str,
+    pub name: ColumnName,
     /// Its type.
     pub sql: SqlType,
     /// Whether it may be null.
@@ -99,53 +104,17 @@ pub struct ColumnInfo {
     pub generated: bool,
 }
 
-impl ColumnInfo {
-    /// The column `name`, read into `field`, which holds what `held` says.
-    pub const fn of<T>(field: &'static str, name: &'static str, held: &Held<T>) -> Self {
-        Self {
-            field,
-            name,
-            sql: held.sql,
-            nullable: held.nullable,
-            generated: false,
-        }
-    }
-
-    /// The same column, computed by the database.
-    pub const fn generated(self) -> Self {
-        Self {
-            generated: true,
-            ..self
-        }
-    }
+/// The place of the column of the field at `field`, once it is known to hold when its row
+/// was deleted.
+pub const fn stamp<T: Stamp>(fields: &[FieldInfo], field: usize) -> usize {
+    place(fields, field)
 }
 
-/// What a field of type `T` holds.
-pub struct Held<T> {
-    sql: SqlType,
-    nullable: bool,
-    pub(crate) read: fn(Value) -> Result<T, Value>,
-}
-
-/// What a field of type `T` holds, once `T` is known to be a column's type. It is asked here
-/// alone, so that a field of another type is told so once.
-pub const fn held<T: ColumnType>() -> Held<T> {
-    Held {
-        sql: <T::Scalar as Scalar>::SQL,
-        nullable: T::NULLABLE,
-        read: T::from_value,
-    }
-}
-
-/// `place`, once the column there is known to hold when its row was deleted.
-pub const fn stamp<T: Stamp>(place: usize) -> usize {
-    place
-}
-
-/// What `soft_delete` reads `deleted_at` as.
+/// What `deleted_at` holds.
 #[diagnostic::on_unimplemented(
-    message = "`deleted_at` is a `{Self}`, and `soft_delete` reads an `Option<Timestamp>`",
-    label = "no instant that may be null"
+    message = "`deleted_at` is a `{Self}`, and it says since when a row is deleted, in an `Option<Timestamp>`",
+    label = "no instant that may be null",
+    note = "a column that says something else keeps its name under another field: `#[column(name = \"deleted_at\")]`"
 )]
 pub trait Stamp {}
 

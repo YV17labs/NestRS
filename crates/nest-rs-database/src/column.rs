@@ -3,17 +3,26 @@
 use std::fmt;
 use std::marker::PhantomData;
 
+use crate::column_name::ColumnName;
+
 /// The column of `E` its field of type `T` is read from.
 pub struct Column<E, T> {
-    pub(crate) name: &'static str,
+    pub(crate) name: ColumnName,
     of: PhantomData<fn() -> (E, T)>,
 }
 
-/// The column `name`, which `#[entity]` alone writes, having checked it.
-pub const fn column<E, T>(name: &'static str) -> Column<E, T> {
-    Column {
-        name,
-        of: PhantomData,
+impl<E, T> Column<E, T> {
+    pub(crate) const fn of(name: ColumnName) -> Self {
+        Self {
+            name,
+            of: PhantomData,
+        }
+    }
+
+    /// The column `name`, which `#[entity]` alone writes, having checked it.
+    #[doc(hidden)]
+    pub const fn __nestrs_named(name: &'static str) -> Self {
+        Self::of(ColumnName::new(name))
     }
 }
 

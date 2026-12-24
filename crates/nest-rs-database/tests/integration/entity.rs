@@ -1,7 +1,9 @@
 //! What `#[entity]` reads off a struct: its table, its columns and its key.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Column, ColumnInfo, Entity, Expression, SqlType, Timestamp};
+use nest_rs_database::__private::{
+    Column, ColumnInfo, ColumnName, Entity, Expression, SqlType, Timestamp,
+};
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
@@ -40,7 +42,7 @@ struct PostTag {
 fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
     ColumnInfo {
         field,
-        name,
+        name: ColumnName::new(name),
         sql,
         nullable,
         generated: false,

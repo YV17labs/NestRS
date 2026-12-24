@@ -294,7 +294,8 @@ while let Some(entry) = stale.next().await {
 
 `list` matches whole path segments, so `posts/cover` lists `posts/cover/a.png`,
 never `posts/cover-2.png`. An absent key deletes, so a retention sweep runs
-again safely.
+again safely. An empty key names no object: any call but `list` refuses it with
+`StorageError::InvalidArgument`.
 
 ## Errors and waits
 

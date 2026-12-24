@@ -287,9 +287,9 @@ impl Store {
         }
     }
 
-    /// `key` as the bucket's root addresses it: under the URL's prefix.
-    pub(crate) fn rooted(&self, key: &str) -> Path {
-        self.prefix.parts().chain(Path::from(key).parts()).collect()
+    /// `object` as the bucket's root addresses it: under the URL's prefix.
+    pub(crate) fn rooted(&self, object: &Path) -> Path {
+        self.prefix.parts().chain(object.parts()).collect()
     }
 }
 
@@ -2021,7 +2021,8 @@ mod tests {
         })
         .await
         .expect("memory opens in a test profile");
-        assert_eq!(store.rooted("a.png"), Path::from("tenants/acme/a.png"));
+        let object = Path::from("a.png");
+        assert_eq!(store.rooted(&object), Path::from("tenants/acme/a.png"));
         assert!(store.signer().is_err());
     }
 

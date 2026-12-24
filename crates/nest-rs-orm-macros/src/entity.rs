@@ -21,7 +21,7 @@ const ENTITY: Grammar = repeating(
 const COLUMN: Grammar = Grammar::new("column", &["key", "name", "generated", "unique", "index"]);
 
 /// Postgres cuts a longer name instead of refusing it.
-const LONGEST_NAME: usize = 63;
+pub(crate) const LONGEST_NAME: usize = 63;
 
 const MOST_KEYS: usize = 4;
 
@@ -33,7 +33,9 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let mut item = declared(syn::parse2(input)?)?;
     let mut refusals = Refusals::default();
     let args = EntityArgs::read(args, &item.ident, &mut refusals);
-    unconditional(&item, &mut refusals);
+    for field in &item.fields {
+        unconditional("entity", "a field", &field.attrs, &mut refusals);
+    }
     underived("entity", &["Clone", "Debug"], &item.attrs, &mut refusals);
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
@@ -128,17 +130,24 @@ fn declared(item: Item) -> syn::Result<ItemStruct> {
     ))
 }
 
-/// Refuse a field, or what is read on it, that only some builds have: a column is told by
-/// its place, counted here, before any condition is evaluated.
-fn unconditional(item: &ItemStruct, refusals: &mut Refusals) {
-    for attr in item.fields.iter().flat_map(|field| &field.attrs) {
+/// Refuse `carrier`, or what `decorator` reads among its `attrs`, that only some builds
+/// have: what is stored is read here, before any condition is evaluated.
+pub(crate) fn unconditional(
+    decorator: &str,
+    carrier: &str,
+    attrs: &[Attribute],
+    refusals: &mut Refusals,
+) {
+    for attr in attrs {
         let says = |name| written_attr(std::slice::from_ref(attr), name).is_some();
         let hidden = attr.path().is_ident("cfg_attr") && (says("column") || says("relation"));
         if says("cfg") || hidden {
             refusals.push(syn::Error::new_spanned(
                 attr,
-                "#[entity] takes no condition on a field: a table has the same columns in every \
-                 build — take it off, or put it on a second entity of the same `table`",
+                format!(
+                    "#[{decorator}] takes no condition on {carrier}: what is stored is the same \
+                     in every build — take it off"
+                ),
             ));
         }
     }
@@ -192,16 +201,7 @@ impl EntityArgs {
         };
         refusals.handle(read.parse2(args));
         let (table, at) = table;
-        if table.split('.').count() > 2 || !table.split('.').all(is_a_name) {
-            refusals.push(syn::Error::new(
-                at,
-                format!(
-                    "{}: `{table}` is not a table's name — letters, digits and `_`, after its \
-                     schema and a dot where it has one, {LONGEST_NAME} bytes at most each",
-                    site("entity", Some("table"))
-                ),
-            ));
-        }
+        refusals.handle(qualified(&table, at, ("entity", "table"), "a table's name"));
         Self { table, lists }
     }
 }
@@ -218,7 +218,28 @@ fn stamp(columns: &[Column], refusals: &mut Refusals) -> TokenStream {
     ))
 }
 
-/// Whether `part`, quoted alone, names one table, schema or column.
+/// Refuse `name`, which `key` of `decorator` gives, where it is no `what`: one after its
+/// schema's where it has one.
+pub(crate) fn qualified(
+    name: &str,
+    at: Span,
+    (decorator, key): (&str, &str),
+    what: &str,
+) -> syn::Result<()> {
+    if name.split('.').count() <= 2 && name.split('.').all(is_a_name) {
+        return Ok(());
+    }
+    Err(syn::Error::new(
+        at,
+        format!(
+            "{}: `{name}` is not {what} — letters, digits and `_`, after its schema and a dot \
+             where it has one, {LONGEST_NAME} bytes at most each",
+            site(decorator, Some(key))
+        ),
+    ))
+}
+
+/// Whether `part`, quoted alone, names one table, type, schema or column.
 fn is_a_name(part: &str) -> bool {
     !part.is_empty()
         && part.len() <= LONGEST_NAME

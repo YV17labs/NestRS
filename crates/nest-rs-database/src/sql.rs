@@ -7,6 +7,11 @@ use crate::value::Value;
 /// column may bear.
 pub(crate) const ROW: &str = "t1";
 
+/// `name` as a statement writes it, after its schema where it has one.
+pub(crate) fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('.', "\".\""))
+}
+
 /// A text made of texts of the source and of `$n::type`, each value bound beside it:
 /// nothing here takes a text a caller built.
 pub(crate) struct Sql {
@@ -46,8 +51,9 @@ impl Sql {
     pub(crate) fn bind(&mut self, value: Value) {
         let sql = value.sql();
         self.values.push(value);
+        let place = self.values.len();
         self.text
-            .push_str(&format!("${}::{sql}", self.values.len()));
+            .push_str(&format!("${place}{}::{sql}", sql.cast()));
     }
 
     /// The entity, its table, the text and the values bound to it.

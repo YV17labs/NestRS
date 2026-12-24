@@ -10,7 +10,7 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     Condition, Date, Decimal, Entity, ErrorClass, Lease, LocalDateTime, Select, Time, Timestamp,
 };
-use nest_rs_orm_macros::{column_type, condition, entity, expression};
+use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
@@ -27,6 +27,18 @@ impl TryFrom<String> for Email {
         let held = text.contains('@').then(|| Self(text.clone()));
         held.ok_or_else(|| format!("{text:?} has no @"))
     }
+}
+
+#[column_enum(type = "billing.state")]
+enum State {
+    Draft,
+    #[column(name = "Sent; paid")]
+    Paid,
+}
+
+#[column_enum]
+enum Kind {
+    Invoice,
 }
 
 #[entity(table = "billing.every_kind")]
@@ -56,6 +68,9 @@ struct Kinds {
     days: Vec<Date>,
     nobody: Vec<i64>,
     email: Email,
+    state: State,
+    states: Vec<State>,
+    kind: Kind,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -76,6 +91,7 @@ async fn each_type_and_its_null_are_read_as_written() {
     execute(
         &database,
         r#"CREATE SCHEMA billing;
+         CREATE TYPE billing.state AS ENUM ('draft', 'Sent; paid');
          CREATE TABLE billing.every_kind (
              id uuid PRIMARY KEY, name varchar(20) NOT NULL, token text NOT NULL,
              small smallint NOT NULL, medium integer NOT NULL, large bigint NOT NULL,
@@ -85,7 +101,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              day date NOT NULL, first date NOT NULL, hour time NOT NULL,
              local timestamp NOT NULL, digest bytea NOT NULL, labels text[] NOT NULL,
              days date[] NOT NULL, nobody bigint[] NOT NULL, email text NOT NULL,
-             no_id uuid, no_name text,
+             state billing.state NOT NULL, states billing.state[] NOT NULL,
+             kind text NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
@@ -95,7 +112,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              '192.0.2.1', '2001:db8::1', '-12345.6780',
              '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
              '23:59:59.999999', '9999-12-31T23:59:59.999999', '\x00ff',
-             '{"a,b",""}', '{2000-02-29}', '{}', 'zoe@example.com'
+             '{"a,b",""}', '{2000-02-29}', '{}', 'zoe@example.com',
+             'Sent; paid', '{"Sent; paid",draft}', 'invoice'
          )"#,
     )
     .await;
@@ -127,6 +145,9 @@ async fn each_type_and_its_null_are_read_as_written() {
         days: vec![read("2000-02-29")],
         nobody: vec![],
         email: Email("zoe@example.com".into()),
+        state: State::Paid,
+        states: vec![State::Paid, State::Draft],
+        kind: Kind::Invoice,
         no_id: None,
         no_name: None,
         no_token: None,
@@ -175,6 +196,7 @@ misread! {
     Scored { scores: Vec<i64> }
     Labelled { labels: Vec<String> }
     Reached { address: Email }
+    Moderated { state: Kind }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -198,12 +220,12 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
              email citext, country char(3), grade smallint, weight double precision, net inet,
              total numeric, opens time, born date,
              tags text[], scores bigint[], labels varchar(20)[],
-             address text
+             address text, state text
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077')",
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077')",
     )
     .await;
     let logs = LogCapture::install();
@@ -228,6 +250,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Scored>(lease).await,
             refused::<Labelled>(lease).await,
             refused::<Reached>(lease).await,
+            refused::<Moderated>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -246,6 +269,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Scored.scores` reads bigint[], and its column holds an array that is no list: it holds a null, or has other dimensions",
             "`Labelled.labels` reads text[], and its column holds varchar[]",
             "`Reached.address` reads text, and its column holds one that is no `Email`",
+            "`Moderated.state` reads text, and its column holds one that is no `Kind`",
         ]
     );
     let lines = logs.find(ORM, "statement");
@@ -286,6 +310,14 @@ async fn a_deleted_row_is_never_read() {
     assert!(post.expect("it reads").is_none());
 }
 
+/// The database lists `packed` last.
+#[column_enum(type = "item_state")]
+enum ItemState {
+    New,
+    Packed,
+    Sent,
+}
+
 #[expect(dead_code, reason = "its rows are told apart by their id")]
 #[entity]
 struct Item {
@@ -305,6 +337,7 @@ struct Item {
     hour: Time,
     local: LocalDateTime,
     labels: Vec<String>,
+    state: ItemState,
     #[column(generated)]
     total: i64,
 }
@@ -314,25 +347,26 @@ async fn items() -> nest_rs_testing::EphemeralDatabase {
     let database = empty().await;
     execute(
         &database,
-        "CREATE TABLE item (
+        "CREATE TYPE item_state AS ENUM ('sent', 'new', 'packed');
+         CREATE TABLE item (
              id bigint PRIMARY KEY, code uuid NOT NULL, name text NOT NULL, nick text,
              token text NOT NULL, small smallint NOT NULL, medium integer NOT NULL,
              paid boolean NOT NULL, at timestamptz NOT NULL,
              weight double precision NOT NULL, ip inet NOT NULL, price numeric NOT NULL,
              day date NOT NULL, hour time NOT NULL, local timestamp NOT NULL,
-             labels text[] NOT NULL,
+             labels text[] NOT NULL, state item_state NOT NULL,
              total bigint NOT NULL GENERATED ALWAYS AS (id * medium) STORED
          );
          INSERT INTO item VALUES
              (1, '00000000-0000-0000-0000-000000000001', '100%', 'Ann', 'a', 1, 10, true,
               '2026-01-01T00:00:00Z', 0, '10.0.0.9', 1.50,
-              '2026-01-01', '09:00', '2026-01-01T09:00', '{rust,sql}'),
+              '2026-01-01', '09:00', '2026-01-01T09:00', '{rust,sql}', 'packed'),
              (2, '00000000-0000-0000-0000-000000000002', '100 euros', 'ann', 'b', 2, 20, false,
               '2026-01-02T00:00:00.000001Z', -1.5, '10.0.0.10', 1.5,
-              '2026-02-01', '10:00', '2026-02-01T10:00', '{sql}'),
+              '2026-02-01', '10:00', '2026-02-01T10:00', '{sql}', 'sent'),
              (3, '00000000-0000-0000-0000-000000000003', 'Straße', NULL, 'c', 3, 0, false,
               '1969-12-31T23:59:59Z', 'Infinity', '::1', 10,
-              '2026-03-01', '11:00', '2026-03-01T11:00', '{}')",
+              '2026-03-01', '11:00', '2026-03-01T11:00', '{}', 'new')",
     )
     .await;
     database
@@ -393,6 +427,10 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::labels.overlaps(["sql", "go"]), &[1, 2]),
         (Item::labels.len().eq(0), &[3]),
         (Item::labels.eq(Vec::<String>::new()), &[3]),
+        (
+            Item::state.is_in([ItemState::New, ItemState::Sent]),
+            &[2, 3],
+        ),
         (Item::id.is_in(none), &[]),
         (Item::nick.not_in(Vec::<String>::new()), &[1, 2, 3]),
         (Item::id.not_in([1]), &[2, 3]),
@@ -492,6 +530,14 @@ async fn an_order_answers_its_nulls_where_it_says_and_its_ties_by_the_key() {
         (items().order_by(Item::paid.asc()), [2, 3, 1]),
         (items().order_by(Item::paid.desc()), [1, 3, 2]),
         (items().order_by(Item::small.in_order_of([3, 2])), [3, 2, 1]),
+        (
+            items().order_by(Item::state.in_order_of([
+                ItemState::New,
+                ItemState::Packed,
+                ItemState::Sent,
+            ])),
+            [3, 1, 2],
+        ),
         (items().order_by(nick().in_order_of(["ANN"])), [1, 2, 3]),
         (items().order_by(Item::nick.in_order_of(["ann"])), [2, 1, 3]),
     ];

@@ -8,7 +8,7 @@ use crate::date::Date;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
 use crate::timestamp::Timestamp;
-use crate::value::{Array, ColumnType, Listed, Ordered, Scalar, Textual, Value, Whole};
+use crate::value::{Array, ColumnType, Listed, Ranked, Scalar, Textual, Value, Whole};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -235,7 +235,7 @@ macro_rules! comparisons {
             /// It is past `value`.
             pub fn gt(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Gt, value.compared())
             }
@@ -243,7 +243,7 @@ macro_rules! comparisons {
             /// It is `value` or past it.
             pub fn gte(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Gte, value.compared())
             }
@@ -251,7 +251,7 @@ macro_rules! comparisons {
             /// It is before `value`.
             pub fn lt(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Lt, value.compared())
             }
@@ -259,7 +259,7 @@ macro_rules! comparisons {
             /// It is `value` or before it.
             pub fn lte(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 compare(self, Op::Lte, value.compared())
             }
@@ -294,7 +294,7 @@ macro_rules! comparisons {
             /// It is inside `range`, whose end is out (`1..10`) or in (`1..=10`).
             pub fn within(self, range: impl Bounds<T::Scalar>) -> Condition<E>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 let held: Expr = self.into();
                 let bounds = [

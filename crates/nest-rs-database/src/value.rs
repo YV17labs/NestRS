@@ -12,6 +12,7 @@ use crate::date::Date;
 use crate::decimal::Decimal;
 use crate::local_date_time::LocalDateTime;
 use crate::order::{Nulls, Said, Unsaid};
+use crate::sql::quoted;
 use crate::time::Time;
 use crate::timestamp::Timestamp;
 
@@ -49,8 +50,22 @@ pub enum SqlType {
     LocalDateTime,
     /// `bytea`.
     Bytes,
+    /// The app's own type of labels, by its name after its schema's.
+    Enum(&'static str),
     /// An array of the type.
     Array(&'static SqlType),
+}
+
+impl SqlType {
+    /// What a value of it, or a column, is cast to on its way: the driver would ask the
+    /// catalog for a type that has no OID of its own.
+    pub(crate) const fn cast(self) -> &'static str {
+        match self {
+            Self::Enum(_) => "::text",
+            Self::Array(Self::Enum(_)) => "::text[]",
+            _ => "",
+        }
+    }
 }
 
 /// The database's word for it.
@@ -72,6 +87,7 @@ impl fmt::Display for SqlType {
             Self::Time => "time",
             Self::LocalDateTime => "timestamp",
             Self::Bytes => "bytea",
+            Self::Enum(name) => return f.write_str(&quoted(name)),
             Self::Array(item) => return write!(f, "{item}[]"),
         })
     }
@@ -114,6 +130,8 @@ pub enum Value {
     LocalDateTime(LocalDateTime),
     /// A `bytea`.
     Bytes(Vec<u8>),
+    /// One of the labels of a column of the type.
+    Label(SqlType, &'static str),
     /// One array of values of the type, none a null.
     List(&'static SqlType, Vec<Value>),
 }
@@ -122,7 +140,7 @@ impl Value {
     /// Its type.
     pub(crate) fn sql(&self) -> SqlType {
         match self {
-            Self::Null(sql) => *sql,
+            Self::Null(sql) | Self::Label(sql, _) => *sql,
             Self::Uuid(_) => SqlType::Uuid,
             Self::Text(_) => SqlType::Text,
             Self::SmallInt(_) => SqlType::SmallInt,
@@ -196,7 +214,7 @@ pub trait Textual: Scalar {}
 
 impl Textual for String {}
 
-/// A value an order may tell: every one but a `Secret`.
+/// A value told by its place in a list or in a key: every one but a `Secret`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is compared for equality alone",
     label = "an order of it would tell it letter by letter",
@@ -204,12 +222,20 @@ impl Textual for String {}
 )]
 pub trait Ordered: Listed {}
 
+/// A value past another or before it, here as in the database.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` has no order to compare by",
+    note = "an enum says its order where it is asked, `.in_order_of([Status::Open, Status::Closed])`",
+    note = "a secret has none, since an order would tell it letter by letter: ask `.eq(...)` or `.is_in(...)`"
+)]
+pub trait Ranked: Ordered {}
+
 /// What a field of an entity holds: a scalar, or an `Option` of one where its column
 /// may be null.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, or an `Option` of either",
     note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -248,6 +274,7 @@ macro_rules! scalars {
         impl Whole for $rust {}
         impl Listed for $rust {}
         impl Ordered for $rust {}
+        impl Ranked for $rust {}
     )*};
 }
 
@@ -270,7 +297,7 @@ scalars! {
 }
 
 /// That a column holds a value of its type which is no `T`: never the value.
-pub(crate) fn is_no<T>() -> String {
+pub fn is_no<T>() -> String {
     format!("one that is no `{}`", short_type_name::<T>())
 }
 
@@ -290,6 +317,7 @@ impl Scalar for i8 {
 impl Whole for i8 {}
 impl Listed for i8 {}
 impl Ordered for i8 {}
+impl Ranked for i8 {}
 
 impl Scalar for Secret<String> {
     const SQL: SqlType = SqlType::Text;

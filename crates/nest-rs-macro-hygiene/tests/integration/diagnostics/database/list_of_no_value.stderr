@@ -5,7 +5,7 @@ error[E0277]: `Vec<Vec<i64>>` is no column type
    |                ^^^^^^^^^^^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<Vec<i64>>`
-   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, or an `Option` of either
    = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
 note: required by a bound in `nest_rs::database::__private::held`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
@@ -20,7 +20,7 @@ error[E0277]: `Vec<std::option::Option<i64>>` is no column type
    |                ^^^^^^^^^^^^^^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<std::option::Option<i64>>`
-   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `Vec` of one, or an `Option` of either
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, or an `Option` of either
    = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
 note: required by a bound in `nest_rs::database::__private::held`
   --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
@@ -63,19 +63,19 @@ note: required by a bound in `nest_rs::queue::__private::nest_rs_database::compa
    | -------------------------------- in this macro invocation
    = note: this error originates in the macro `scalars` which comes from the expansion of the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a `Vec<std::string::String>` is compared for equality alone
+error[E0277]: a `Vec<std::string::String>` has no order to compare by
   --> tests/integration/diagnostics/database/list_of_no_value.rs:22:26
    |
 22 |     let _ = Post::labels.asc();
-   |                          ^^^ an order of it would tell it letter by letter
+   |                          ^^^ the trait `nest_rs::database::__private::Ranked` is not implemented for `Vec<std::string::String>`
    |
-   = help: the trait `nest_rs::database::__private::Ordered` is not implemented for `Vec<std::string::String>`
-   = note: ask `.eq(...)`, `.is_in(...)` or `.is_null()`
-help: the trait `nest_rs::database::__private::Ordered` is implemented for `Vec<u8>`
+   = note: an enum says its order where it is asked, `.in_order_of([Status::Open, Status::Closed])`
+   = note: a secret has none, since an order would tell it letter by letter: ask `.eq(...)` or `.is_in(...)`
+help: the trait `nest_rs::database::__private::Ranked` is implemented for `Vec<u8>`
   --> $WORKSPACE/crates/nest-rs-database/src/value.rs
    |
-   |           impl Ordered for $rust {}
-   |           ^^^^^^^^^^^^^^^^^^^^^^
+   |           impl Ranked for $rust {}
+   |           ^^^^^^^^^^^^^^^^^^^^^
 ...
    | / scalars! {
    | |     Uuid => Uuid,
@@ -92,8 +92,8 @@ note: required by a bound in `nest_rs::queue::__private::nest_rs_database::order
    |             /// The least first.
    |             pub fn asc(self) -> OrderBy<E, T::Nulls>
    |             where
-   |                 T::Scalar: Ordered,
-   |                            ^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::order::<impl Column<E, T>>::asc`
+   |                 T::Scalar: Ranked,
+   |                            ^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::order::<impl Column<E, T>>::asc`
 ...
    | orders!(Column, Expression);
    | --------------------------- in this macro invocation

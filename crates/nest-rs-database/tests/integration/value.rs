@@ -1,0 +1,76 @@
+//! A value whose column's type the database does not own: an enum, by its labels.
+
+use nest_rs_core::wire_enum;
+use nest_rs_database::__private::{Condition, Scalar as _, Select, SqlType, Value};
+use nest_rs_orm_macros::{column_enum, entity};
+
+#[column_enum(type = "desk.status")]
+enum Status {
+    Open,
+    #[column(name = "in-review")]
+    InReview,
+    Closed,
+}
+
+/// Said in a body too, by the decorator below.
+#[column_enum]
+#[wire_enum]
+enum Kind {
+    Question,
+    BugReport,
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Ticket {
+    id: i64,
+    status: Status,
+    kind: Kind,
+    past: Vec<Status>,
+}
+
+#[test]
+fn an_enum_is_its_labels_and_crosses_as_a_text() {
+    const STATUS: SqlType = SqlType::Enum("desk.status");
+    let label = |label| Value::Label(STATUS, label);
+    let conditions: [(Condition<Ticket>, &str, Value); 4] = [
+        (
+            Ticket::status.eq(Status::InReview),
+            r#"t1."status" = $1::text::"desk"."status""#,
+            label("in-review"),
+        ),
+        (
+            Ticket::status.is_in([Status::Open, Status::Closed]),
+            r#"t1."status" = ANY($1::text[]::"desk"."status"[])"#,
+            Value::List(&STATUS, vec![label("open"), label("closed")]),
+        ),
+        (
+            Ticket::kind.eq(Kind::BugReport),
+            r#"t1."kind" = $1::text"#,
+            Value::Label(SqlType::Text, "bug_report"),
+        ),
+        (
+            Ticket::past.contains(Status::Open),
+            r#"(t1."past" @> ($1::text[]::"desk"."status"[]))"#,
+            Value::List(&STATUS, vec![label("open")]),
+        ),
+    ];
+    for (condition, operand, value) in conditions {
+        let statement = Select::unscoped().filter(condition).statement();
+        let (head, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        assert_eq!(
+            head,
+            r#"SELECT t1."id", t1."status"::text, t1."kind", t1."past"::text[] FROM "ticket" AS t1"#
+        );
+        assert_eq!((written, statement.values()), (operand, &[value][..]));
+    }
+    let said = Ticket::status.in_order_of([Status::Closed, Status::Open]);
+    let statement = Select::unscoped().order_by(said).statement();
+    let (_, order) = statement.text().split_once(" ORDER BY ").expect("an order");
+    let place = r#"array_position($1::text[]::"desk"."status"[], t1."status")"#;
+    assert!(order.starts_with(place), "{order}");
+
+    let read = |label: &str| Status::from_value(Value::Text(label.into()));
+    assert_eq!(read("in-review"), Ok(Status::InReview));
+    assert_eq!(read("InReview"), Err("one that is no `Status`".into()));
+}

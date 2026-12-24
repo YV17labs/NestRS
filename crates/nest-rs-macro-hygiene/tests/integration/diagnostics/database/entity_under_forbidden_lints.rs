@@ -4,7 +4,7 @@
 
 #![forbid(missing_docs, non_upper_case_globals, dead_code)]
 
-use nest_rs_orm_macros::{column_type, entity};
+use nest_rs_orm_macros::{column_enum, column_type, entity};
 
 /// A post.
 #[entity]
@@ -15,6 +15,17 @@ pub struct Post {
     pub r#type: String,
     /// Who hears of it.
     pub email: Email,
+    /// Where it stands.
+    pub status: Status,
+}
+
+/// Where a post stands.
+#[column_enum]
+pub enum Status {
+    /// Read by its author alone.
+    Draft,
+    /// Read by all.
+    Published,
 }
 
 /// Where someone is written to.

@@ -195,7 +195,10 @@ pub mod __private {
         time::Time,
         timestamp::Timestamp,
         url::DatabaseUrl,
-        value::{Array, ColumnType, Listed, Ordered, Scalar, SqlType, Textual, Value, Whole},
+        value::{
+            Array, ColumnType, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole,
+            is_no,
+        },
     };
 
     /// The span targets this crate owns.

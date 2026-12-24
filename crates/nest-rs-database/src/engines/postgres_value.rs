@@ -23,7 +23,7 @@ use crate::value::{SqlType, Value};
 const fn oids(sql: SqlType) -> (u32, u32) {
     match sql {
         SqlType::Uuid => (2950, 2951),
-        SqlType::Text => (25, 1009),
+        SqlType::Text | SqlType::Enum(_) => (25, 1009),
         SqlType::SmallInt => (21, 1005),
         SqlType::Int => (23, 1007),
         SqlType::BigInt => (20, 1016),
@@ -193,6 +193,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
                 ));
             }
         }
+        Value::Label(_, held) => put(held.as_bytes(), out)?,
         Value::SmallInt(held) => put(&held.to_be_bytes(), out)?,
         Value::Int(held) => put(&held.to_be_bytes(), out)?,
         Value::BigInt(held) => put(&held.to_be_bytes(), out)?,
@@ -336,7 +337,9 @@ fn from_2000(micros: i64) -> Option<Timestamp> {
 fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
     Some(match sql {
         SqlType::Uuid => Value::Uuid(uuid::Uuid::from_slice(bytes).ok()?),
-        SqlType::Text => Value::Text(std::str::from_utf8(bytes).ok()?.to_owned()),
+        SqlType::Text | SqlType::Enum(_) => {
+            Value::Text(std::str::from_utf8(bytes).ok()?.to_owned())
+        }
         SqlType::SmallInt => Value::SmallInt(i16::from_be_bytes(bytes.try_into().ok()?)),
         SqlType::Int => Value::Int(i32::from_be_bytes(bytes.try_into().ok()?)),
         SqlType::BigInt => Value::BigInt(i64::from_be_bytes(bytes.try_into().ok()?)),

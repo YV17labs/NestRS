@@ -6,7 +6,7 @@ use crate::column::Column;
 use crate::comparison::{Given, list};
 use crate::expression::{Expr, Expression};
 use crate::sql::Sql;
-use crate::value::{ColumnType, Ordered};
+use crate::value::{ColumnType, Ordered, Ranked};
 
 /// The rows of `E` in the order of a column or of an expression. `N` is [`Said`] once it
 /// says where its nulls go, which an order of a column that is never null need not.
@@ -96,7 +96,7 @@ macro_rules! orders {
             /// The least first.
             pub fn asc(self) -> OrderBy<E, T::Nulls>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 OrderBy::new(self.into(), false, "")
             }
@@ -104,7 +104,7 @@ macro_rules! orders {
             /// The greatest first.
             pub fn desc(self) -> OrderBy<E, T::Nulls>
             where
-                T::Scalar: Ordered,
+                T::Scalar: Ranked,
             {
                 OrderBy::new(self.into(), true, "")
             }

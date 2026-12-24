@@ -6,6 +6,7 @@ use std::path::Path;
 
 use proc_macro::TokenStream;
 
+mod column_enum;
 mod column_type;
 mod entity;
 mod index;
@@ -85,6 +86,25 @@ pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(column_type::column_type(args.into(), input.into())).into()
+}
+
+/// Stores an enum of unit variants by its labels, in a `text`; `#[column_enum(type =
+/// "billing.post_status")]` stores it in a type of the database's own, after its schema and a
+/// dot where it has one.
+///
+/// A variant's label is its name in snake case, `InReview` being `in_review`, or the one
+/// `#[column(name = "in-review")]` gives. A row holding another is refused when it is read.
+///
+/// No `<` compares it and no `asc()` orders it: the database orders its own type as that
+/// type lists it and a text by its letters, neither being the order the enum is written in.
+/// The order is said where it is asked, `Post::status.in_order_of([Status::Open,
+/// Status::Closed])`.
+///
+/// The enum gets `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`. One said in a body too takes
+/// `#[wire_enum]`, which stands under this one.
+#[proc_macro_attribute]
+pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(column_enum::column_enum(args.into(), input.into())).into()
 }
 
 /// Writes a condition in SQL, where no comparison of a column says it.

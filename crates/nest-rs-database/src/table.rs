@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use crate::condition::Node;
 use crate::entity::EntityInfo;
-use crate::sql::{ROW, Sql};
+use crate::sql::{ROW, Sql, quoted};
 
 /// An entity's table, which no statement names but the one reading its rows.
 #[derive(Debug)]
@@ -51,14 +51,11 @@ fn head(entity: &EntityInfo) -> String {
     let columns: Vec<String> = entity
         .columns
         .iter()
-        .map(|column| format!("{ROW}.\"{}\"", column.name))
+        .map(|column| format!("{ROW}.\"{}\"{}", column.name, column.sql.cast()))
         .collect();
-    let table = entity.table.name.replace('.', "\".\"");
+    let table = quoted(entity.table.name);
     let live = entity.deleted_at.map_or_else(String::new, |place| {
         format!(" WHERE {} IS NULL", columns[place])
     });
-    format!(
-        "SELECT {} FROM \"{table}\" AS {ROW}{live}",
-        columns.join(", ")
-    )
+    format!("SELECT {} FROM {table} AS {ROW}{live}", columns.join(", "))
 }

@@ -1,0 +1,58 @@
+error: #[column_enum] applies to an enum of unit variants, and this is a struct (e.g. `#[column_enum] pub enum Status { Open, Closed }`)
+ --> tests/integration/diagnostics/database/column_enum_refused.rs:6:1
+  |
+6 | / pub struct Status {
+7 | |     pub open: bool,
+8 | | }
+  | |_^
+
+error: #[column_enum] applies to an enum of unit variants, and this is an enum whose variants hold data (e.g. `#[column_enum] pub enum Status { Open, Closed }`)
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:11:1
+   |
+11 | / pub enum Outcome {
+12 | |     Kept,
+13 | |     Refused(String),
+14 | | }
+   | |_^
+
+error: #[column_enum] applies to an enum of unit variants, and this is an enum of no variant (e.g. `#[column_enum] pub enum Status { Open, Closed }`)
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:17:1
+   |
+17 | pub enum Nothing {}
+   | ^^^^^^^^^^^^^^^^^^^
+
+error: #[column_enum] `type`: `x y` is not a type's name — letters, digits and `_`, after its schema and a dot where it has one, 63 bytes at most each
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:19:22
+   |
+19 | #[column_enum(type = "x y")]
+   |                      ^^^^^
+
+error: unknown #[column_enum] argument `name`; expected `type`
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:24:15
+   |
+24 | #[column_enum(name = "status")]
+   |               ^^^^
+
+error: #[column_enum] derives `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`: take it off
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:30:10
+   |
+30 | #[derive(Clone)]
+   |          ^^^^^
+
+error: #[column] `name`: a label is 1 to 63 bytes, none of them a NUL
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:32:21
+   |
+32 |     #[column(name = "")]
+   |                     ^^
+
+error: `Labelled`'s variants `InReview` and `Reviewed` are both the label `in_review`
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:35:21
+   |
+35 |     #[column(name = "in_review")]
+   |                     ^^^^^^^^^^^
+
+error: #[column_enum] takes no condition on a variant: what is stored is the same in every build — take it off
+  --> tests/integration/diagnostics/database/column_enum_refused.rs:37:5
+   |
+37 |     #[cfg(windows)]
+   |     ^^^^^^^^^^^^^^^

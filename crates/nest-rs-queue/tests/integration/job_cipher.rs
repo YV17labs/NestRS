@@ -13,8 +13,8 @@ use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 use nest_rs_queue::__private::{CHECKPOINT, PAYLOAD};
 use nest_rs_queue::{
-    Checkpoint, CheckpointStore, ENCRYPTED_WIRE_FORMAT_VERSION, NEWER_RELEASE_PATIENCE,
-    NEWER_RELEASE_WAIT, QueueError, QueueName, TARGET, WIRE_FORMAT_VERSION, processor, queue,
+    Checkpoint, CheckpointStore, ENCRYPTED_WIRE_FORMAT_VERSION, QueueError, QueueName, TARGET,
+    UNREAD_PATIENCE, UNREAD_WAIT, WIRE_FORMAT_VERSION, processor, queue,
 };
 use nest_rs_testing::LogCapture;
 use serde_json::{Value, json};
@@ -208,7 +208,7 @@ async fn a_job_under_a_key_not_held_is_handed_back_unread_as_stored() {
         let AttemptOutcome::Defer { after } = outcome else {
             panic!("handed back: {outcome:?}");
         };
-        assert_eq!(after, NEWER_RELEASE_WAIT);
+        assert_eq!(after, UNREAD_WAIT);
     }
     assert!(exported().is_empty(), "nothing ran");
     assert_eq!(waiting.attempt(), 1, "no attempt is spent");
@@ -239,7 +239,7 @@ async fn a_job_under_a_key_not_held_is_handed_back_unread_as_stored() {
 async fn a_job_under_a_key_none_held_in_time_is_dead_lettered_naming_it() {
     let logs = LogCapture::install();
     let stored = record(encrypted(1, "exports", JOB_ID, "", "a.wav"));
-    let mut waited = delivery("exports", stored).with_deferred_for(NEWER_RELEASE_PATIENCE);
+    let mut waited = delivery("exports", stored).with_deferred_for(UNREAD_PATIENCE);
     let said = dead_letter(export(&mut waited, EncryptionConfig::default()).await);
     assert!(said.contains(key(1).id()), "{said}");
     assert!(said.contains("kept with the dead letters"), "{said}");

@@ -65,7 +65,7 @@ impl<L> Delivery<L> {
     /// How long ago the backend first filed this job back unread
     /// ([`Disposition::Defer`](crate::Disposition::Defer)), `None` for a job it
     /// never did: the port gives a job it cannot read
-    /// [`NEWER_RELEASE_PATIENCE`](crate::NEWER_RELEASE_PATIENCE) from then.
+    /// [`UNREAD_PATIENCE`](crate::UNREAD_PATIENCE) from then.
     ///
     /// A backend declaring [`DelayedPush`](crate::Capability::DelayedPush) says
     /// it of every delivery, and no other is ever handed a `Defer`. It keeps the

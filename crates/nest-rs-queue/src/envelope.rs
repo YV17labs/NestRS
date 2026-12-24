@@ -125,7 +125,7 @@ const KEYS: [&str; 11] = [
 /// they are spelled as this version spells them. It hands the job back unread
 /// under that id, files its lines in that trace, and counts the job's wait
 /// unread against that id — dead-lettering it a day after its first hand-back
-/// ([`NEWER_RELEASE_PATIENCE`](crate::NEWER_RELEASE_PATIENCE)), and at
+/// ([`UNREAD_PATIENCE`](crate::UNREAD_PATIENCE)), and at
 /// once when it names no id it can read. So a later version keeps those three
 /// keys and their spelling, whatever else it changes. A job encrypted with a key
 /// the consumer's process does not hold is handed back the same way.

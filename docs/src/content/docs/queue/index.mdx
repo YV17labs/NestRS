@@ -911,7 +911,7 @@ WARN nest_rs::queue: job sealed by a newer release handed back unread queue=audi
 ```
 
 During a rollout the new workers run those jobs as they come up. A job still
-unread a day after its first hand-back (`NEWER_RELEASE_PATIENCE`) is
+unread a day after its first hand-back (`UNREAD_PATIENCE`) is
 dead-lettered, once:
 
 ```text

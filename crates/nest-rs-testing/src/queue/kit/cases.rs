@@ -15,8 +15,8 @@ use nest_rs_core::{
 use nest_rs_queue::__private::{envelope_of, producer_of};
 use nest_rs_queue::{
     Capability, Destination, ENCRYPTED_WIRE_FORMAT_VERSION, Envelope, JobProducer, Jobs,
-    NEWER_RELEASE_PATIENCE, PushOptions, PushReceipt, Queue, QueueBackend, QueueConfig, QueueError,
-    QueueName, QueueWorker, TARGET, unit,
+    PushOptions, PushReceipt, Queue, QueueBackend, QueueConfig, QueueError, QueueName, QueueWorker,
+    TARGET, UNREAD_PATIENCE, unit,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -392,7 +392,7 @@ pub async fn a_job_left_unread_is_given_a_day_from_its_first_hand_back<B: KitBac
             break;
         }
         kit.backend
-            .age(&queue, NEWER_RELEASE_PATIENCE / 2)
+            .age(&queue, UNREAD_PATIENCE / 2)
             .await
             .expect("the backend ages what it holds back");
     }

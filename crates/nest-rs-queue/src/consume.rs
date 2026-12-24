@@ -44,14 +44,14 @@ pub(crate) const PROCESS: &str = "process";
 /// How long a job this consumer cannot read — a newer release's, or one encrypted
 /// with a key its process does not hold — waits before it is delivered again, when
 /// it is handed back: [`Disposition::Defer`](crate::Disposition::Defer).
-pub const NEWER_RELEASE_WAIT: Duration = Duration::from_secs(60);
+pub const UNREAD_WAIT: Duration = Duration::from_secs(60);
 
 /// How long a job this consumer cannot read — a newer release's, or one encrypted
 /// with a key its process does not hold — may go unread before it is
 /// dead-lettered: a day, counted from the first time it was handed back unread
 /// ([`Delivery::with_deferred_for`](crate::Delivery::with_deferred_for)) — or
 /// from its push, on a backend that keeps no such record.
-pub const NEWER_RELEASE_PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+pub const UNREAD_PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How many deliveries of one record may end without an answer before the
 /// port dead-letters the job without running it.
@@ -271,7 +271,7 @@ pub enum AttemptOutcome {
     /// it takes the start back, as for any delivery handed back without an
     /// answer, and one that keeps how long a job has waited unread records the
     /// first such hand-back ([`Delivery::with_deferred_for`]). `after` is
-    /// [`NEWER_RELEASE_WAIT`], for [`NEWER_RELEASE_PATIENCE`] at the most.
+    /// [`UNREAD_WAIT`], for [`UNREAD_PATIENCE`] at the most.
     Defer {
         /// How long the job waits before it is delivered again.
         after: Duration,
@@ -388,8 +388,8 @@ impl Delivery {
     /// announced: the stored envelope, stamped with the job's id and the next
     /// attempt's number, carrying the trace every attempt at the job shares.
     ///
-    /// For a job a newer release sealed — [`AttemptOutcome::Defer`] — it is the
-    /// stored record unchanged, which this consumer cannot re-seal.
+    /// For a job this consumer cannot read — [`AttemptOutcome::Defer`] — it is the
+    /// stored record unchanged, which it cannot re-seal.
     pub fn retry_envelope(&self) -> Envelope {
         envelope::retry(
             &self.message,
@@ -412,7 +412,7 @@ impl Delivery {
 /// A job this consumer cannot read — a newer release sealed it, or it is encrypted
 /// with a key its process does not hold — runs nothing and answers
 /// [`AttemptOutcome::Defer`], until it has waited unread past
-/// [`NEWER_RELEASE_PATIENCE`] — or at once when it names no id this release
+/// [`UNREAD_PATIENCE`] — or at once when it names no id this release
 /// reads — when it is dead-lettered.
 ///
 /// An attempt its driver drops still files its `queue.job` line, with
@@ -464,7 +464,7 @@ pub(crate) async fn attempt_in(
     let readable = readable(delivery, encrypter);
     if let Err(unread) = &readable
         && let Some(waited) = waited_unread(delivery)
-        && waited < NEWER_RELEASE_PATIENCE
+        && waited < UNREAD_PATIENCE
     {
         return hand_back(delivery, unread, waited).await;
     }
@@ -719,9 +719,9 @@ async fn hand_back(delivery: &mut Delivery, unread: &Unread, waited: Duration) -
                     job_id = %job_id,
                     version,
                     supported = crate::ENCRYPTED_WIRE_FORMAT_VERSION,
-                    retry_after_ms = millis(NEWER_RELEASE_WAIT),
+                    retry_after_ms = millis(UNREAD_WAIT),
                     waited_ms = millis(waited),
-                    patience_ms = millis(NEWER_RELEASE_PATIENCE),
+                    patience_ms = millis(UNREAD_PATIENCE),
                     hint = NEWER_RELEASE_REMEDY,
                     "job sealed by a newer release handed back unread",
                 ),
@@ -731,9 +731,9 @@ async fn hand_back(delivery: &mut Delivery, unread: &Unread, waited: Duration) -
                     job_id = %job_id,
                     key_id,
                     held_key_ids = listed(held),
-                    retry_after_ms = millis(NEWER_RELEASE_WAIT),
+                    retry_after_ms = millis(UNREAD_WAIT),
                     waited_ms = millis(waited),
-                    patience_ms = millis(NEWER_RELEASE_PATIENCE),
+                    patience_ms = millis(UNREAD_PATIENCE),
                     hint = %unknown_key_remedy(),
                     "job encrypted with a key this process does not hold handed back unread",
                 ),
@@ -741,9 +741,7 @@ async fn hand_back(delivery: &mut Delivery, unread: &Unread, waited: Duration) -
         })
         .await;
     }
-    AttemptOutcome::Defer {
-        after: NEWER_RELEASE_WAIT,
-    }
+    AttemptOutcome::Defer { after: UNREAD_WAIT }
 }
 
 pub(crate) fn millis(duration: Duration) -> u64 {
@@ -810,7 +808,7 @@ enum Input<'a> {
         deliveries: u32,
     },
     /// Nothing: this consumer cannot read the job, and it has waited unread past
-    /// [`NEWER_RELEASE_PATIENCE`] — or names no id, so no wait can be counted.
+    /// [`UNREAD_PATIENCE`] — or names no id, so no wait can be counted.
     Unread {
         unread: Unread,
         /// How long it waited unread, when that can be counted.
@@ -938,7 +936,7 @@ async fn run(
                 key_id,
                 held_key_ids = listed(&held),
                 waited_ms = waited.map(millis),
-                patience_ms = millis(NEWER_RELEASE_PATIENCE),
+                patience_ms = millis(UNREAD_PATIENCE),
                 hint = %unknown_key_remedy(),
                 "job dead-lettered: it is encrypted with a key none of its consumers held in time",
             );
@@ -969,7 +967,7 @@ async fn run(
                 version,
                 supported,
                 waited_ms = waited.map(millis),
-                patience_ms = millis(NEWER_RELEASE_PATIENCE),
+                patience_ms = millis(UNREAD_PATIENCE),
                 hint = NEWER_RELEASE_REMEDY,
                 "job dead-lettered: a newer release sealed it, and none of its consumers ran it \
                  in time",
@@ -1560,14 +1558,14 @@ mod tests {
                 unread: Unread::NewerRelease {
                     version: u64::from(crate::ENCRYPTED_WIRE_FORMAT_VERSION) + 1,
                 },
-                waited: Some(NEWER_RELEASE_PATIENCE),
+                waited: Some(UNREAD_PATIENCE),
             },
             Input::Unread {
                 unread: Unread::UnknownKey {
                     key_id: "4bb06f8e4e3a7715".to_owned(),
                     held: Vec::new(),
                 },
-                waited: Some(NEWER_RELEASE_PATIENCE),
+                waited: Some(UNREAD_PATIENCE),
             },
         ] {
             let logs = LogCapture::install();

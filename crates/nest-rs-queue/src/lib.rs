@@ -122,7 +122,7 @@ pub use backend::{BACKEND_REMEDY, BACKEND_TIMEOUT, QueueBackend};
 pub use capability::{Capabilities, Capability};
 pub use checkpoint::{Checkpoint, CheckpointStore};
 pub use config::QueueConfig;
-pub use consume::{NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT, STALL_LIMIT};
+pub use consume::{STALL_LIMIT, UNREAD_PATIENCE, UNREAD_WAIT};
 pub use consumer::{Ask, BoundConsumer, JobConsumer, LeaseHold, Prepared, Received};
 pub use delivery::Delivery;
 pub use destination::Destination;

@@ -287,9 +287,7 @@ pub mod __private {
     };
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
     pub use crate::exception_filter::{ExceptionFilterSpec, exception_filter};
-    pub use crate::field_probe::{
-        FieldAnswer, FieldProbe, FieldProbeFallback, OwnField, Provided, ProvidedField, is_provided,
-    };
+    pub use crate::field_probe::{FieldProbe, OwnField, Provided};
     pub use crate::handler::{
         HandlerDeclaration, MetaLevels, MetaValue, declare_handler, host_type_name, meta_value,
     };

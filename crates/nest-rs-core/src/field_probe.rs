@@ -3,7 +3,6 @@
 //! a spelling.
 
 use std::marker::PhantomData;
-use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::ProviderResidency;
@@ -11,93 +10,15 @@ use crate::ProviderResidency;
 /// What the container provides, bare or in what a `Default` would hide it in.
 pub trait Provided {}
 
-impl<T: ProviderResidency> Provided for T {}
+impl<T: ProviderResidency + ?Sized> Provided for T {}
 
 impl<T: Provided> Provided for Option<T> {}
 
-impl<T: Provided> Provided for Arc<T> {}
+impl<T: Provided + ?Sized> Provided for Arc<T> {}
 
-/// The type of a field its host leaves to a `Default`. `__nestrs_field` answers
-/// [`ProvidedField`] where it is [`Provided`], and by autoderef [`OwnField`]
-/// where it is not.
-pub struct FieldProbe<T>(FieldProbeFallback<T>);
-
-impl<T> FieldProbe<T> {
-    /// The probe for the type `T`.
-    pub const fn new() -> Self {
-        Self(FieldProbeFallback(PhantomData))
-    }
-}
-
-impl<T> Default for FieldProbe<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T: Provided> FieldProbe<T> {
-    /// A type the container provides.
-    pub fn __nestrs_field(&self) -> ProvidedField {
-        ProvidedField
-    }
-}
-
-impl<T> Deref for FieldProbe<T> {
-    type Target = FieldProbeFallback<T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-/// What [`FieldProbe`] answers where its own method does not hold.
-pub struct FieldProbeFallback<T>(PhantomData<fn() -> T>);
-
-impl<T> FieldProbeFallback<T> {
-    /// A type of the host's own.
-    pub fn __nestrs_field(&self) -> OwnField {
-        OwnField
-    }
-}
-
-/// What a [`FieldProbe`] answers.
-pub trait FieldAnswer {
-    /// Whether the container provides the field's type.
-    const PROVIDED: bool;
-}
-
-/// A field whose type the container provides, refused beside every use of this.
-pub struct ProvidedField;
-
-impl FieldAnswer for ProvidedField {
-    const PROVIDED: bool = true;
-}
-
-impl ProvidedField {
-    /// A value of any type for a constructor no build holds: it asks for no
-    /// `Default`, so rustc adds nothing to the refusal.
-    pub fn __nestrs_filled<S>(self, _seat: ()) -> S {
-        unreachable!("the field is refused at compile time")
-    }
-}
-
-/// A field of the host's own state.
-pub struct OwnField;
-
-impl FieldAnswer for OwnField {
-    const PROVIDED: bool = false;
-}
-
-impl OwnField {
-    /// The `Default` the expansion wrote.
-    #[inline]
-    pub fn __nestrs_filled<S>(self, seat: S) -> S {
-        seat
-    }
-}
-
-/// Whether the container provides `T`, read off what `_ask` answers and never by
-/// calling it.
+/// The type of a field its host leaves to a `Default`. Its own items answer where
+/// the type is [`Provided`], and [`OwnField`]'s where they do not hold: an
+/// inherent item wins over a trait's.
 ///
 /// A field naming a parameter of its host is refused where the host is built with
 /// a type for each:
@@ -124,15 +45,38 @@ impl OwnField {
 ///
 /// let _ = nest_rs_core::App::builder().module::<AppModule>();
 /// ```
-pub const fn is_provided<T, A: FieldAnswer>(_ask: fn(FieldProbe<T>) -> A) -> bool {
-    A::PROVIDED
+pub struct FieldProbe<T: ?Sized>(pub PhantomData<fn() -> T>);
+
+impl<T: Provided + ?Sized> FieldProbe<T> {
+    /// The container provides the type, so the field is refused.
+    pub const __NESTRS_PROVIDED: bool = true;
+
+    /// A value of any type for a constructor no build holds: it asks for no
+    /// `Default`, so rustc adds nothing to the refusal.
+    pub fn __nestrs_filled<S>(self, _seat: ()) -> S {
+        unreachable!("the field is refused at compile time")
+    }
 }
+
+/// What a [`FieldProbe`] answers of a type that is its host's own.
+pub trait OwnField: Sized {
+    /// The container provides no such type.
+    const __NESTRS_PROVIDED: bool = false;
+
+    /// The `Default` the expansion wrote.
+    #[inline]
+    fn __nestrs_filled<S>(self, seat: S) -> S {
+        seat
+    }
+}
+
+impl<T: ?Sized> OwnField for FieldProbe<T> {}
 
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::is_provided;
+    use super::{FieldProbe, OwnField as _};
     use crate::ProviderResidency;
 
     struct AllowList;
@@ -151,22 +95,17 @@ mod tests {
 
     #[test]
     fn a_type_the_container_provides_is_known_in_every_shape_a_default_hides_it_in() {
-        assert!(is_provided::<AllowList, _>(|probe| probe.__nestrs_field()));
-        assert!(is_provided::<PerRequest, _>(|probe| probe.__nestrs_field()));
-        assert!(is_provided::<Option<AllowList>, _>(
-            |probe| probe.__nestrs_field()
-        ));
-        assert!(is_provided::<Shared, _>(|probe| probe.__nestrs_field()));
+        assert!(<FieldProbe<AllowList>>::__NESTRS_PROVIDED);
+        assert!(<FieldProbe<PerRequest>>::__NESTRS_PROVIDED);
+        assert!(<FieldProbe<Option<AllowList>>>::__NESTRS_PROVIDED);
+        assert!(<FieldProbe<Shared>>::__NESTRS_PROVIDED);
     }
 
     #[test]
     fn any_other_type_is_its_hosts_own() {
-        assert!(!is_provided::<u64, _>(|probe| probe.__nestrs_field()));
-        assert!(!is_provided::<Arc<Mutex<u64>>, _>(
-            |probe| probe.__nestrs_field()
-        ));
-        assert!(!is_provided::<Vec<AllowList>, _>(
-            |probe| probe.__nestrs_field()
-        ));
+        assert!(!<FieldProbe<u64>>::__NESTRS_PROVIDED);
+        assert!(!<FieldProbe<dyn std::fmt::Debug>>::__NESTRS_PROVIDED);
+        assert!(!<FieldProbe<Arc<Mutex<u64>>>>::__NESTRS_PROVIDED);
+        assert!(!<FieldProbe<Vec<AllowList>>>::__NESTRS_PROVIDED);
     }
 }

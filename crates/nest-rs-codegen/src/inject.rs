@@ -173,7 +173,12 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
                     })
             };
             let refusals = own_fields.iter().map(|own| &own.refusal);
-            let ctor = quote!({ #(#refusals)* #built });
+            let ctor = quote!({
+                #[allow(unused_imports, reason = "read where a field's type is its host's own")]
+                use ::nest_rs_core::__private::OwnField as _;
+                #(#refusals)*
+                #built
+            });
             Ok(InjectableBody {
                 ctor,
                 dep_keys,
@@ -195,8 +200,9 @@ struct OwnField {
     /// Where a sentence about the field points: its type.
     at: Span,
     cfgs: Vec<TokenStream2>,
-    /// What `FieldProbe` answers of its type.
-    answer: TokenStream2,
+    /// The `FieldProbe` of its type; `None` for an `Arc<…>`, refused by its
+    /// spelling.
+    probe: Option<TokenStream2>,
     /// The statement refusing the field where the container provides its type.
     refusal: TokenStream2,
 }
@@ -214,15 +220,13 @@ impl OwnField {
                 at,
                 refusal: quote!(#(#cfgs)* #refused;),
                 cfgs,
-                answer: quote!(::nest_rs_core::__private::ProvidedField),
+                probe: None,
             };
         }
         let sentence = held_by_default(name, held);
-        let probe = mixed_site_ident("probe");
+        let probe = quote_spanned!(at=> ::nest_rs_core::__private::FieldProbe::<#ty>);
         let refused = quote_spanned! {at=>
-            if ::nest_rs_core::__private::is_provided::<#ty, _>(|#probe| #probe.__nestrs_field()) {
-                ::core::panic!("{}", #sentence)
-            }
+            ::core::assert!(!<#probe>::__NESTRS_PROVIDED, "{}", #sentence)
         };
         // An item names no parameter of its host: such a field is asked once the
         // host is built with a type for each.
@@ -234,9 +238,7 @@ impl OwnField {
         Self {
             at,
             cfgs,
-            answer: quote_spanned! {at=>
-                ::nest_rs_core::__private::FieldProbe::<#ty>::new().__nestrs_field()
-            },
+            probe: Some(probe),
             refusal,
         }
     }
@@ -244,8 +246,13 @@ impl OwnField {
     /// `seat`, evaluated as the value wanted where the field is its host's own and
     /// as `()` where it is refused, which has a `Default` whatever is wanted.
     fn filled(&self, seat: &TokenStream2) -> TokenStream2 {
-        let (at, answer) = (self.at, &self.answer);
-        quote_spanned!(at=> #answer.__nestrs_filled(#seat))
+        let at = self.at;
+        match &self.probe {
+            Some(probe) => quote_spanned! {at=>
+                #probe(::core::marker::PhantomData).__nestrs_filled(#seat)
+            },
+            None => quote_spanned!(at=> ::core::unreachable!()),
+        }
     }
 }
 

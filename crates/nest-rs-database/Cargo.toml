@@ -18,9 +18,9 @@ all-features = true
 
 [features]
 # The framework's own ORM as far as it is built: its pool, its module and its config,
-# with Postgres as their engine, its entities, conditions and reads. No umbrella
-# feature names it until that ORM is handed to apps, so everything it compiles is
-# reached through `__private` alone.
+# with Postgres as their engine, its entities, conditions, reads and writes of one
+# row. No umbrella feature names it until that ORM is handed to apps, so everything it
+# compiles is reached through `__private` alone.
 postgres = [
     "dep:anyhow",
     "dep:jiff-tzdb",

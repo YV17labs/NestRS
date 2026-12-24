@@ -13,6 +13,27 @@ use crate::table;
 
 /// The live row of `E` a key finds, and what it becomes. It runs once something is said of it:
 /// `S` is then [`Set`].
+///
+/// ```
+/// use nest_rs_database::__private::Update;
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     title: String,
+///     views: i64,
+/// }
+///
+/// let seen = Update::<Post>::unscoped(7).set(Post::views, Post::views + 1);
+/// assert_eq!(
+///     seen.statement().text(),
+///     concat!(
+///         r#"UPDATE "post" AS t1 SET "views" = (t1."views" + ($1::bigint)) "#,
+///         r#"WHERE t1."id" = $2::bigint RETURNING t1."id", t1."title", t1."views""#,
+///     )
+/// );
+/// ```
 #[must_use = "nothing is written until something is set, and it runs"]
 pub struct Update<E, S = Unset> {
     found: Vec<Node>,

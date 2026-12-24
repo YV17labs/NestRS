@@ -70,8 +70,27 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 /// type, is false, and a null document holds nothing.
 ///
 /// An update sets it to whatever serde writes, the rest of the document kept, and makes the
-/// objects leading to it that are missing. The path is not checked against the document's
+/// objects leading to it where a null or nothing stands. The path is not checked against the document's
 /// type, but the row the update leaves is: one that no longer reads is not kept.
+///
+/// ```
+/// use nest_rs_database::__private::{Json, Update};
+/// use nest_rs_orm_macros::entity;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Clone, Debug, Serialize, Deserialize)]
+/// struct Preferences {
+///     theme: String,
+/// }
+///
+/// #[entity]
+/// struct Reader {
+///     id: i64,
+///     preferences: Json<Preferences>,
+/// }
+///
+/// let dark = Update::<Reader>::unscoped(7).set(Reader::preferences.path("theme"), "dark");
+/// ```
 pub struct JsonPath<E, D> {
     document: D,
     /// Whether it may be null.

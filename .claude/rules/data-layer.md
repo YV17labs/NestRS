@@ -541,11 +541,14 @@ nothing. A command that needs a session to itself opens it with `DirectDialer`, 
 the pool and never through a pooler
 (`.claude/decisions/migrations-go-up-and-down.md`).
 
-Its entities, conditions and reads (`.claude/decisions/the-orm-types-its-entities.md`)
-keep these: a table is written with the filter of its live rows, in `table.rs` alone; a text
-reaches a statement as a `&'static str`, and a value through `Sql::bind`, which writes its
-type; a type the database compares otherwise than Rust does is read by no field; a column's
-type is one implementation of `Scalar` and of the capabilities it has, never a branch
-elsewhere, and an operator asks for one, so a `Secret` is never ordered and a document never
-compared whole; one holding a `Secret` is never sent. `Select::unscoped` is for the crate and
-its tests, until `Repo` filters.
+Its entities, conditions, reads and writes
+(`.claude/decisions/the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`) keep
+these: a table is written with the filter of its live rows, and a write with the reading of
+the row it leaves, in `table.rs` alone; a text reaches a statement as a `&'static str`, and a
+value through `Sql::bind`, which writes its type; what a write sets a column to is an
+implementation of `Settable`, for an insert and an update alike, kept in one `Changeset`; a
+type the database compares otherwise than Rust does is read by no field; a column's type is
+one implementation of `Scalar` and of the capabilities it has, never a branch elsewhere, and
+an operator asks for one, so a `Secret` is never ordered and a document never compared whole;
+one holding a `Secret` is never sent. `Select::unscoped`, `Insert::unscoped` and
+`Update::unscoped` are for the crate and its tests, until `Repo` filters.

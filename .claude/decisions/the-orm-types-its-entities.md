@@ -150,3 +150,9 @@ follows, then security. The rustdoc of each type and of each macro says how it i
   as SQL does.
 - An `Option<Option<T>>` says two errors for one, and an entity with a `#[deprecated]` field
   does not compile under `deny(deprecated)`: what the macro writes names the field.
+
+## 2026-12-24 — a row is written
+
+`the-orm-types-its-writes.md` holds what a write keeps, and moves two lines above. A
+statement holding more than the server takes no longer closes its connection: it is refused
+as a NUL is. A transaction goes on past either, and one that writes does not commit.

@@ -19,6 +19,27 @@ use crate::value::ColumnType;
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
 /// ones it met it by, or what `.set` says alone once it says something. The key, the dates, what
 /// is granted and what only fills a new row are left as they stand, but `updated_at`.
+///
+/// ```
+/// use nest_rs_database::__private::Insert;
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Tag {
+///     id: i64,
+///     #[column(unique)]
+///     name: String,
+///     uses: i64,
+/// }
+///
+/// let tag = NewTag {
+///     name: "rust".into(),
+///     uses: 1,
+/// };
+/// let counted = Insert::unscoped(tag)
+///     .or_update(Tag::name)
+///     .set(Tag::uses, Tag::uses + Tag::uses.given());
+/// ```
 #[must_use = "nothing is written until it runs"]
 pub struct InsertOrUpdate<E> {
     insert: Insert<E>,

@@ -34,6 +34,30 @@ pub trait Insertable {
 
 /// One row of `E` to insert: what its caller gives, its key, its dates and its defaults beside
 /// it. It answers the row as the database keeps it.
+///
+/// ```
+/// use nest_rs_database::__private::{Insert, Timestamp};
+/// use nest_rs_orm_macros::entity;
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     title: String,
+///     #[column(default = 1)]
+///     version: i32,
+///     created_at: Timestamp,
+/// }
+///
+/// let post = Insert::unscoped(NewPost { title: "Rust".into() });
+/// assert_eq!(
+///     post.statement().text(),
+///     concat!(
+///         r#"INSERT INTO "post" AS t1 ("id", "title", "version", "created_at") "#,
+///         "VALUES (DEFAULT, $1::text, $2::integer, $3::timestamptz) ",
+///         r#"RETURNING t1."id", t1."title", t1."version", t1."created_at""#,
+///     )
+/// );
+/// ```
 #[must_use = "nothing is written until it runs"]
 pub struct Insert<E> {
     /// What its caller gives.

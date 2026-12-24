@@ -86,6 +86,9 @@ struct Kinds {
     labels: Vec<String>,
     days: Vec<Date>,
     nobody: Vec<i64>,
+    tokens: Vec<Secret<String>>,
+    digests: Vec<Vec<u8>>,
+    emails: Vec<Email>,
     email: Email,
     state: State,
     states: Vec<State>,
@@ -120,7 +123,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              ip6 inet NOT NULL, price numeric NOT NULL, finest numeric NOT NULL,
              day date NOT NULL, first date NOT NULL, hour time NOT NULL,
              local timestamp NOT NULL, digest bytea NOT NULL, labels text[] NOT NULL,
-             days date[] NOT NULL, nobody bigint[] NOT NULL, email text NOT NULL,
+             days date[] NOT NULL, nobody bigint[] NOT NULL, tokens text[] NOT NULL,
+             digests bytea[] NOT NULL, emails text[] NOT NULL, email text NOT NULL,
              state billing.state NOT NULL, states billing.state[] NOT NULL,
              kind text NOT NULL, preferences jsonb NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
@@ -132,14 +136,18 @@ async fn each_type_and_its_null_are_read_as_written() {
              '192.0.2.1', '2001:db8::1', '-12345.6780',
              '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
              '23:59:59.999999', '9999-12-31T23:59:59.999999', '\x00ff',
-             '{"a,b",""}', '{2000-02-29}', '{}', 'zoe@example.com',
+             '{"a,b",""}', '{2000-02-29}', '{}', '{k3y,""}',
+             ARRAY['\x00ff', '']::bytea[], '{zoe@example.com}', 'zoe@example.com',
              'Sent; paid', '{"Sent; paid",draft}', 'invoice', '{"theme":"dark","old":1}'
          )"#,
     )
     .await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let rows = Select::<Kinds>::unscoped().all(&mut lease).await;
+    let held = Kinds::tokens.contains(Secret::from("k3y"))
+        & Kinds::digests.contains(vec![0, 255])
+        & Kinds::emails.contains(Email("zoe@example.com".into()));
+    let rows = Select::unscoped().filter(held).all(&mut lease).await;
     let written = Kinds {
         id: Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_000000000007),
         name: "Zoé".into(),
@@ -164,6 +172,9 @@ async fn each_type_and_its_null_are_read_as_written() {
         labels: vec!["a,b".into(), String::new()],
         days: vec![read("2000-02-29")],
         nobody: vec![],
+        tokens: vec!["k3y".into(), "".into()],
+        digests: vec![vec![0, 255], vec![]],
+        emails: vec![Email("zoe@example.com".into())],
         email: Email("zoe@example.com".into()),
         state: State::Paid,
         states: vec![State::Paid, State::Draft],
@@ -219,6 +230,7 @@ misread! {
     Scored { scores: Vec<i64> }
     Labelled { labels: Vec<String> }
     Reached { address: Email }
+    Copied { emails: Vec<Email> }
     Moderated { state: Kind }
     Preferring { preferences: Json<Preferences> }
     Staged { stage: State }
@@ -252,13 +264,14 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
              email citext, country char(3), grade smallint, weight double precision, net inet,
              total numeric, opens time, born date,
              tags text[], scores bigint[], labels varchar(20)[],
-             address text, state text, preferences jsonb,
+             address text, emails text[], state text, preferences jsonb,
              stage text, phase other_state, stages text[]
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077', '{\"theme\":71077}',
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077',
+              '{zoe@example.com,71077}', '71077', '{\"theme\":71077}',
               '71077', 'draft', '{71077}')",
     )
     .await;
@@ -284,6 +297,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Scored>(lease).await,
             refused::<Labelled>(lease).await,
             refused::<Reached>(lease).await,
+            refused::<Copied>(lease).await,
             refused::<Moderated>(lease).await,
             refused::<Preferring>(lease).await,
             refused::<Staged>(lease).await,
@@ -309,6 +323,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Scored.scores` reads bigint[], and its column holds an array that is no list: it holds a null, or has other dimensions",
             "`Labelled.labels` reads text[], and its column holds varchar[]",
             "`Reached.address` reads text, and its column holds one that is no `Email`",
+            "`Copied.emails` reads text[], and its column holds one that is no `Email`",
             "`Moderated.state` reads text, and its column holds one that is no `Kind`",
             "`Preferring.preferences` reads jsonb, and its column holds one that is no `Preferences`: `theme`: invalid type: an integer, expected a string",
             r#"`Staged.stage` reads "billing"."state", and its column holds another type"#,

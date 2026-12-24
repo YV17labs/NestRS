@@ -1432,6 +1432,10 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- Two `#[process]` methods of one name, in two modules of one worker or in two mailers
+  (`MailQueueModule` beside `MailQueueModule<Newsletter>`), each drain the queue they
+  declare over Redis: one queue was never drained, and jobs of the other ran on the wrong
+  method. `queue_kit!` gains the case, which a driver keyed by the method's name fails.
 - A token endpoint refusing the OAuth client's request is said by its code,
   `invalid_client` for instance, and no longer with the description the server wrote, which
   may repeat a credential.

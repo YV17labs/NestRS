@@ -5,13 +5,13 @@
 use nest_rs_core::{Module, module};
 
 use super::command::{
-    BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, OnceQueue, RenewalQueue,
-    ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue,
+    BudgetQueue, ConcurrencyQueue, DeathQueue, DelayQueue, DrainQueue, NamesakeQueue, OnceQueue,
+    RenewalQueue, ResendQueue, RetryQueue, StallQueue, TakenQueue, TraceQueue,
 };
 use super::processor::{
     BudgetProcessor, ConcurrencyProcessor, DeathProcessor, DelayProcessor, DrainProcessor,
-    OnceProcessor, RenewalProcessor, ResendProcessor, RetryProcessor, StallProcessor,
-    TakenProcessor, TraceProcessor,
+    NamesakeProcessor, OnceProcessor, RenewalProcessor, ResendProcessor, RetryProcessor,
+    StallProcessor, TakenProcessor, TraceProcessor, other,
 };
 
 /// The module a case's worker imports beside the backend's.
@@ -21,10 +21,10 @@ pub(crate) trait CaseModule {
 }
 
 macro_rules! modules {
-    ($($queue:ident => $module:ident($processor:ident);)+) => {
+    ($($queue:ident => $module:ident($($processor:path),+);)+) => {
         $(
             #[doc = concat!("The case on `", stringify!($queue), "`, reachable.")]
-            #[module(providers = [$processor])]
+            #[module(providers = [$($processor),+])]
             pub(crate) struct $module;
 
             impl CaseModule for $queue {
@@ -47,4 +47,5 @@ modules! {
     DelayQueue => DelayModule(DelayProcessor);
     TraceQueue => TraceModule(TraceProcessor);
     ResendQueue => ResendModule(ResendProcessor);
+    NamesakeQueue => NamesakeModule(NamesakeProcessor, other::NamesakeProcessor);
 }

@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use nest_rs_core::{Transport, anyhow, module};
+use nest_rs_core::{Secret, Transport, anyhow, module};
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_mail::{MailConfig, MailMessage, MailQueue, MailQueueModule, mail};
 use nest_rs_queue::{
     Jobs, OutboxRelay, PushReceipt, QueueConfig, QueueError, QueueOutboxConfig, QueueWorker,
@@ -33,6 +34,15 @@ const DB_ROLLED_BACK: u8 = 18;
 
 #[mail(subject = "Your order has shipped", text = "It left today.")]
 struct OrderShippedMail;
+
+#[mail(
+    subject = "Reset your password",
+    text = "Open https://acme.test/reset/{token}",
+    secrets(token)
+)]
+struct PasswordResetMail {
+    token: Secret<String>,
+}
 
 /// The app a unit pushes from, whose worker sends too.
 #[module(imports = [SeaOrmDatabaseModule, RedisQueueModule, MailQueueModule])]
@@ -72,6 +82,10 @@ fn app(peer: &SmtpPeer, authority: &TestAuthority, database: u8) -> TestAppBuild
             from: "no-reply@acme.test".parse().ok(),
             tls: authority.client_tls(),
             ..MailConfig::default()
+        })
+        .provide(EncryptionConfig {
+            key: Some(EncryptionKey::new([7; 32])),
+            ..EncryptionConfig::default()
         })
         .provide(valkey(database))
         .provide(RedisQueueConfig { lease: LEASE })
@@ -122,19 +136,22 @@ async fn serving<T: Transport>(
     tokio::spawn(Box::new(transport).serve(CancellationToken::new()))
 }
 
-/// The job of each record `app`'s outbox keeps, oldest first.
-async fn kept(app: &HeadlessApp) -> Vec<String> {
+/// The job of each record `app`'s outbox keeps and its text, oldest first.
+async fn kept(app: &HeadlessApp) -> Vec<(String, String)> {
     app.container()
         .get::<DatabaseConnection>()
         .expect("the app's pool is its own database")
         .query_all_raw(Statement::from_string(
             sea_orm::DatabaseBackend::Postgres,
-            "SELECT job_id::text AS id FROM nestrs_outbox ORDER BY seq",
+            "SELECT job_id::text AS id, sealed FROM nestrs_outbox ORDER BY seq",
         ))
         .await
         .expect("the store is read")
         .iter()
-        .map(|row| row.try_get::<String>("", "id").expect("an id"))
+        .map(|row| {
+            let read = |column| row.try_get::<String>("", column).expect("a text");
+            (read("id"), read("sealed"))
+        })
         .collect()
 }
 
@@ -209,16 +226,23 @@ async fn a_worker_killed_after_the_commit_leaves_its_mail_to_the_next_which_send
 }
 
 #[tokio::test]
-async fn a_unit_rolled_back_sends_nothing_and_one_committed_sends_its_mail() {
+async fn a_unit_rolled_back_sends_nothing_and_one_committed_sends_its_reset_link_once() {
     let authority = TestAuthority::new();
     let peer = peer(&authority).await;
     let to = recipient();
 
     let orders = orders(&peer, &authority, DB_ROLLED_BACK).await;
     let jobs = orders.container().get::<Jobs>().expect("provided");
+    let reset = || {
+        PasswordResetMail {
+            token: "marked".into(),
+        }
+        .to(to.as_str())
+        .expect("a mail")
+    };
     let rolled_back: Result<(), QueueError> = orders
         .system_unit(|| async {
-            jobs.push(MailQueue, shipped(&to)).await?;
+            jobs.push(MailQueue, reset()).await?;
             Err(QueueError::backend(std::io::Error::other(
                 "changed its mind",
             )))
@@ -226,10 +250,15 @@ async fn a_unit_rolled_back_sends_nothing_and_one_committed_sends_its_mail() {
         .await;
     rolled_back.expect_err("the unit rolls back");
     let receipt = orders
-        .system_unit(|| async { jobs.push(MailQueue, shipped(&to)).await })
+        .system_unit(|| async { jobs.push(MailQueue, reset()).await })
         .await
         .expect("the unit commits");
-    assert_eq!(kept(&orders).await, [receipt.id().to_string()]);
+    let kept_now = kept(&orders).await;
+    let [(job, sealed)] = kept_now.as_slice() else {
+        panic!("one record: {kept_now:?}");
+    };
+    assert_eq!(*job, receipt.id().to_string());
+    assert!(!sealed.contains("marked"), "{sealed}");
 
     orders
         .spawn_transport(OutboxRelay::new())
@@ -242,6 +271,10 @@ async fn a_unit_rolled_back_sends_nothing_and_one_committed_sends_its_mail() {
     wait_until(PATIENCE, || !received(&peer, &to).is_empty()).await;
     tokio::time::sleep(LEASE).await;
     assert_eq!(received(&peer, &to), [message_id(&receipt)]);
+    let mails = peer.messages();
+    let mail = mails.iter().find(|mail| mail.to.contains(&to));
+    let text = &mail.expect("accepted").data;
+    assert!(text.contains("https://acme.test/reset/marked"), "{text}");
     assert!(kept(&orders).await.is_empty(), "every record was filed");
 
     orders.close().await;

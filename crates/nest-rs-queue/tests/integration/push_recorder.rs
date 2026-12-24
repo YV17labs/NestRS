@@ -9,14 +9,18 @@ use nest_rs_database::{
     AtomicBlock, Deferred, Executor, HeldTransaction, Holds, Outbox, OutboxError, OutboxKept,
     OutboxRecord,
 };
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_queue::__private::set_push_recorder;
 use nest_rs_queue::{
     ENQUEUE_BATCH, Envelope, JobId, JobProducer, Jobs, PushOptions, QueueBackend, QueueError,
-    QueueName,
+    QueueName, queue,
 };
 use serde_json::{Value, json};
 
 use crate::{BARE, TranscodeCommand, TranscodeQueue};
+
+#[queue(name = "recorded-in-clear", job = TranscodeCommand, encrypted)]
+struct EncryptedQueue;
 
 /// A backend accepting its first `batches` calls and refusing the rest.
 struct Accepting {
@@ -48,9 +52,14 @@ type Told = Arc<Mutex<Vec<(String, JobId, Value)>>>;
 
 /// A handle over a backend accepting `batches` calls, and what it tells.
 fn recorded(batches: usize) -> (Jobs, Told) {
-    let jobs = Jobs::new(Arc::new(Accepting {
+    let encrypter = Encrypter::new(&EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..Default::default()
+    });
+    let producer = Arc::new(Accepting {
         batches: Mutex::new(batches),
-    }));
+    });
+    let jobs = Jobs::new(producer, encrypter);
     let told = Told::default();
     let seat = Arc::clone(&told);
     assert!(set_push_recorder(
@@ -260,4 +269,16 @@ async fn a_second_recorder_is_refused_and_every_clone_shares_the_first() {
         .await
         .expect("filed");
     assert_eq!(files(&told), ["one.wav"]);
+}
+
+#[tokio::test]
+async fn a_job_of_an_encrypted_queue_is_told_with_its_payload_in_clear() {
+    let (jobs, told) = recorded(2);
+    jobs.push(EncryptedQueue, job("one.wav"))
+        .await
+        .expect("filed");
+    jobs.push_many(EncryptedQueue, [job("two.wav")])
+        .await
+        .expect("filed");
+    assert_eq!(files(&told), ["one.wav", "two.wav"]);
 }

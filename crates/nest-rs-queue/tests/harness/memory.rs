@@ -56,6 +56,9 @@ struct Queue {
     pending: HashMap<u64, Pending>,
     dead: Vec<Dead>,
     checkpoints: HashMap<JobId, Value>,
+    /// When each job was first handed back unread, until a delivery reads it or
+    /// it ends.
+    deferred: HashMap<JobId, Instant>,
 }
 
 struct Entry {
@@ -284,6 +287,11 @@ impl MemoryConsumer {
         let mut deliveries = Vec::with_capacity(taken.len());
         for mut entry in taken {
             entry.count += 1;
+            let first = entry
+                .job
+                .as_ref()
+                .and_then(|job| queue_state.deferred.get(job));
+            let waited = first.map(|first| now.duration_since(*first));
             let delivery = Delivery::new(
                 entry.record.clone(),
                 MemoryLease {
@@ -295,7 +303,8 @@ impl MemoryConsumer {
                 lease,
             )
             .with_delivery_count(entry.count)
-            .with_backend_id(entry.id.to_string());
+            .with_backend_id(entry.id.to_string())
+            .with_deferred_for(waited);
             queue_state.pending.insert(
                 entry.id,
                 Pending {
@@ -394,10 +403,25 @@ impl JobConsumer for MemoryConsumer {
         match disposition {
             Disposition::Complete => {
                 if let Some(job) = job {
-                    state.queue(&lease.queue).checkpoints.remove(&job);
+                    let queue = state.queue(&lease.queue);
+                    queue.checkpoints.remove(&job);
+                    queue.deferred.remove(&job);
                 }
             }
-            Disposition::Retry { after, record, .. } | Disposition::Defer { after, record, .. } => {
+            Disposition::Retry { after, record, .. } => {
+                if let Some(job) = &job {
+                    state.queue(&lease.queue).deferred.remove(job);
+                }
+                refile(&mut state, record, after);
+            }
+            Disposition::Defer { after, record, .. } => {
+                if let Some(job) = &job {
+                    let queue = state.queue(&lease.queue);
+                    queue
+                        .deferred
+                        .entry(job.clone())
+                        .or_insert_with(Instant::now);
+                }
                 refile(&mut state, record, after);
             }
             Disposition::Requeue { record, .. } => refile(&mut state, record, Duration::ZERO),
@@ -409,6 +433,7 @@ impl JobConsumer for MemoryConsumer {
                 });
                 if let Some(job) = job {
                     queue.checkpoints.remove(&job);
+                    queue.deferred.remove(&job);
                 }
             }
             other => panic!("a disposition the in-memory backend was not written for: {other:?}"),

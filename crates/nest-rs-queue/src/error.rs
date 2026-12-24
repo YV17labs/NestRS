@@ -2,6 +2,7 @@
 //! gets back — a push, a cancel, a checkpoint save — and [`JobError`], what a
 //! job attempt reports to its backend.
 
+use nest_rs_encryption::EncryptionError;
 use thiserror::Error;
 
 use crate::capability::unsupported;
@@ -138,6 +139,26 @@ pub enum QueueError {
     /// cannot commit.
     #[error("the unit's outbox refused the job's record")]
     Outbox(#[source] nest_rs_database::OutboxError),
+    /// A payload or a checkpoint holding a `Secret`, for a queue that stores what
+    /// it is handed in clear.
+    #[error(
+        "the value holds a `Secret`, and queue `{queue}` stores what it is handed in clear: \
+         declare the queue `encrypted`, or push what its handler reads the secret with"
+    )]
+    ClearSecret {
+        /// The queue the value was for.
+        queue: QueueName,
+    },
+    /// What an encrypted queue stores of a job was not encrypted, or not read
+    /// back: no key is set, or what is stored is not what was encrypted there.
+    #[error("failed to encrypt or decrypt what queue `{queue}` stores")]
+    Encryption {
+        /// The job's queue.
+        queue: QueueName,
+        /// Why.
+        #[source]
+        source: EncryptionError,
+    },
 }
 
 /// A serde failure as the port reports one, without the value it quoted: a

@@ -298,3 +298,10 @@ the changelog under `### Security`, crediting its reporter, and `SECURITY.md`
 promises no more. **Refused:** a GitHub Security Advisory with a CVE, cross-filed
 to RustSec, for each fix: time a small team spends on paperwork rather than on
 the fix.
+
+## 2026-12-24 — an encrypted text is a storage format
+
+`ENCRYPTED_WIRE_FORMAT_VERSION`, the text `Encrypter::encrypt` writes and the digits
+`keyed_hash` answers join *Wire and storage*: an app keeps both in its own tables, so a later
+release reads the one and answers the other alike. A new text raises the envelope's version with
+it (`one-ring-encrypts-what-is-stored.md`).

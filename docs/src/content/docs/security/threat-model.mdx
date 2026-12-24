@@ -154,16 +154,20 @@ deployment, and they are not part of the framework's surface.
   and does not assume an edge it cannot see, so pick one and pin it in your
   deployment checklist.
 - **A payload at rest.** A job's payload lies readable where it waits: in the outbox,
-  on the queue and in a dead letter, for up to a week. A
-  [pushed mail](/mail/#declaring-the-secret) is one, its addresses and its text included.
-  Encrypt the disks under Postgres and Valkey, hold who reads them, and push an id in
-  place of a secret.
+  on the queue and in a dead letter, for up to a week. Declare its queue
+  [`encrypted`](/queue/#encrypting-a-queue), as every mailer's is, and only the app's
+  key reads it; the queue's name, the job's id, its actor and its tenant stay in clear.
+
+  A writer of the store is not held off: it can file a job in clear, or a copy of an
+  earlier one. Encrypt the disks under Postgres and Valkey, and hold who reaches them.
 - **Network-level DDoS.** The throttler is a per-handler guard, not a network
   defense. A real deployment fronts the app with a CDN, WAF, or rate-limiter that
   sheds load before the request reaches the process.
 - **Cryptographic primitives.** The framework wraps
   [`jsonwebtoken`](https://docs.rs/jsonwebtoken),
-  [`argon2`](https://docs.rs/argon2), and [`oauth2`](https://docs.rs/oauth2). The
+  [`argon2`](https://docs.rs/argon2), and [`oauth2`](https://docs.rs/oauth2), and
+  encrypts with [`aws-lc-rs`](https://docs.rs/aws-lc-rs)
+  ([how](/encryption/#how-a-value-is-encrypted)). The
   cryptographic correctness comes from those crates. The framework's job is to wire
   them correctly — call `hash_password` instead of storing plaintext,
   `verify_password` instead of comparing strings, `JwtService::verify` instead of
@@ -183,8 +187,8 @@ For a production app:
    wire row's judgement is the second line for columns you *do* expose but
    restrict, covering them only when the field rule is `.fields([...])`.
 5. **CDN / WAF** in front for DDoS and bot defense.
-6. **Real secret store** for `<PREFIX>_AUTHN__PRIVATE_KEY`, OAuth secrets, DB
-   credentials.
+6. **Real secret store** for `<PREFIX>_AUTHN__PRIVATE_KEY`,
+   `<PREFIX>_ENCRYPTION__KEY`, OAuth secrets, DB credentials.
 7. **TLS terminated** at the edge or at the app (`HttpConfig`).
 8. **Logging at the right level.** `nest_rs::authn` and `nest_rs::orm`
    emit `warn`+ on denials and security events — pipe them to your

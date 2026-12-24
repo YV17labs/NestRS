@@ -282,7 +282,11 @@ fn emit_method(
     let timeout = job_timeout(timeout);
     options = quote!(#options.with_timeout(#timeout));
     let transaction = job_transaction(transactional, &quote!(::nest_rs_queue::__private));
-    options = quote!(#options.with_transaction(#transaction));
+    options = quote! {
+        #options
+            .with_transaction(#transaction)
+            .with_encrypted(<#queue_ty as ::nest_rs_queue::Queue>::ENCRYPTED)
+    };
 
     let checkpoint_open = checkpoint.as_ref().map(|checkpoint| {
         let state = &checkpoint.state;

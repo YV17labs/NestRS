@@ -2679,6 +2679,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-events",
  "nest-rs-graphql",
  "nest-rs-guards",
@@ -2790,6 +2791,7 @@ name = "nest-rs-cli"
 version = "7.0.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "figment",
@@ -2933,6 +2935,24 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "nest-rs-encryption"
+version = "7.0.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "figment",
+ "nest-rs-config",
+ "nest-rs-core",
+ "nest-rs-testing",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -3130,6 +3150,7 @@ dependencies = [
  "nest-rs-codegen",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-events",
  "nest-rs-http",
  "nest-rs-mail",
@@ -3382,6 +3403,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-http",
  "nest-rs-pipes",
  "nest-rs-queue-macros",
@@ -3415,6 +3437,7 @@ dependencies = [
  "futures-util",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-guards",
  "nest-rs-health",
  "nest-rs-http",
@@ -3559,6 +3582,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-events",
  "nest-rs-graphql",
  "nest-rs-guards",
@@ -3703,6 +3727,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-graphql",
  "nest-rs-guards",
  "nest-rs-health",

@@ -15,9 +15,7 @@ mod placeholder;
 ///
 /// - `subject = "Order {number} has shipped"` — required.
 /// - `text = "Hello {name}…"` — required: the body, as plain text.
-/// - `secrets(token)` — the fields holding a `Secret` the text reveals. The mail
-///   is then sent at once and never pushed on a queue, whose store would keep
-///   what it reveals.
+/// - `secrets(token)` — the fields holding a `Secret` the text reveals.
 ///
 /// `subject` and `text` are format strings over the struct's fields, written by
 /// name (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing
@@ -27,8 +25,7 @@ mod placeholder;
 /// 128 letters, digits and `_`.
 ///
 /// The struct is re-emitted unchanged, implements `Mail`, and gains
-/// `to(&self, address)`: `Result<MailMessage, MailError>`, or
-/// `Result<MailSecretMessage, MailError>` where `secrets(…)` is written.
+/// `to(&self, address)`: `Result<MailMessage, MailError>`.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

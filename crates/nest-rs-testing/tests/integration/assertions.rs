@@ -66,7 +66,7 @@ async fn an_assertion_on_a_mail_fails_at_the_line_naming_no_address() {
             from: "no-reply@acme.test".parse().ok(),
             ..MailConfig::default()
         })
-        .provide(Jobs::new(Arc::new(Filing)))
+        .provide(Jobs::new(Arc::new(Filing), Default::default()))
         .mail_capture()
         .module::<SendingModule>()
         .build_headless()

@@ -41,7 +41,9 @@
 //!    round trips well inside that net, so an outage reaches the caller as your
 //!    failure, with its cause. A call that panics is dropped the same way, as
 //!    [`QueueError::Panicked`], its panic filed once by the port.
-//!    Bind it as the port's [`Jobs`], built over it with [`Jobs::new`], through
+//!    Bind it as the port's [`Jobs`], built with [`Jobs::new`] over it and the
+//!    deployment's keys ([`Encrypter::of`](nest_rs_encryption::Encrypter::of), its
+//!    module queueing `EncryptionConfig`), through
 //!    `ContainerBuilder::provide_declared_factory_after`, carrying
 //!    [`BACKEND_REMEDY`]: **two backends imported is a boot error naming both**.
 //! 3. **Run jobs**: implement [`JobConsumer`] — hand over leased
@@ -97,6 +99,7 @@ mod envelope;
 mod error;
 mod inventory;
 mod job;
+mod job_cipher;
 mod job_id;
 mod jobs;
 mod module;
@@ -119,12 +122,12 @@ pub use backend::{BACKEND_REMEDY, BACKEND_TIMEOUT, QueueBackend};
 pub use capability::{Capabilities, Capability};
 pub use checkpoint::{Checkpoint, CheckpointStore};
 pub use config::QueueConfig;
-pub use consume::{NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT, STALL_LIMIT};
+pub use consume::{STALL_LIMIT, UNREAD_PATIENCE, UNREAD_WAIT};
 pub use consumer::{Ask, BoundConsumer, JobConsumer, LeaseHold, Prepared, Received};
 pub use delivery::Delivery;
 pub use destination::Destination;
 pub use disposition::Disposition;
-pub use envelope::{Envelope, WIRE_FORMAT_VERSION};
+pub use envelope::{ENCRYPTED_WIRE_FORMAT_VERSION, Envelope, WIRE_FORMAT_VERSION};
 pub use error::{JobError, QueueError};
 pub use inventory::ProcessMethod;
 pub use job::Job;
@@ -154,11 +157,13 @@ pub mod __private {
 
     pub use crate::answer::{ProcessAnswer, ProcessAnswerChain};
     pub use crate::checkpoint::{CheckpointCell, open_checkpoint};
+    pub use crate::envelope::__private::envelope_of;
     pub use crate::error::undecodable;
     pub use crate::inventory::{
         HandlerContext, JobHandler, attach_process_method, decode, process_method,
         required_capabilities,
     };
+    pub use crate::job_cipher::{CHECKPOINT, PAYLOAD};
     pub use crate::jobs::__private::producer_of;
     pub use crate::module::RUNTIME;
     pub use crate::outbox::arm_outbox;

@@ -1,7 +1,7 @@
 use std::fmt::{self, Display};
 
 use nest_rs_core::Secret;
-use nest_rs_mail::{Mail, MailError, MailSecretMessage, Mailbox, mail};
+use nest_rs_mail::{Mail, MailError, Mailbox, mail};
 
 #[mail(
     subject = "Your post \"{title}\" is published",
@@ -164,8 +164,8 @@ struct PasswordResetMail {
 }
 
 #[test]
-fn a_mail_revealing_a_secret_takes_copies_a_sender_and_a_reply_address_and_stays_one() {
-    let sent: Result<MailSecretMessage, MailError> = PasswordResetMail {
+fn a_mail_revealing_a_secret_is_written_whole_and_prints_nothing_it_holds() {
+    let sent = PasswordResetMail {
         name: "Ada".into(),
         token: "t0k3n".into(),
     }
@@ -179,8 +179,7 @@ fn a_mail_revealing_a_secret_takes_copies_a_sender_and_a_reply_address_and_stays
         assert!(!printed.contains(marked), "{printed}");
     }
 
-    let sent = sent.expect("a mail");
-    let mail = sent.expose_secret();
+    let mail = sent.expect("a mail");
     let addresses = |list: &[Mailbox]| {
         list.iter()
             .map(|mailbox| mailbox.address().to_owned())

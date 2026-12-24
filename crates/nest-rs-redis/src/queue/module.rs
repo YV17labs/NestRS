@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use nest_rs_config::{ConfigModule, ConfigSetup, ForInstance, Namespaced, instance_namespace};
 use nest_rs_core::{Collecting, ContainerBuilder, Instance, Module, Registering, Unnamed};
+use nest_rs_encryption::{Encrypter, EncryptionConfig};
 use nest_rs_queue::{BACKEND_REMEDY, BACKEND_TIMEOUT, BoundConsumer, Jobs};
 
 use super::consumer::RedisQueueConsumer;
@@ -57,13 +58,13 @@ impl<I: Instance> RedisQueueModule<I> {
                     Ok(producer)
                 },
             )
-            .provide_declared_factory_after::<Jobs, (RedisQueueProducer<I>,), _, _>(
+            .provide_declared_factory_after::<Jobs, (RedisQueueProducer<I>, EncryptionConfig), _, _>(
                 BACKEND_REMEDY,
                 |container| async move {
                     let producer = container.get::<RedisQueueProducer<I>>().ok_or_else(|| {
                         anyhow::anyhow!("RedisQueueModule: RedisQueueProducer was not resolved")
                     })?;
-                    Ok(Jobs::new(producer))
+                    Ok(Jobs::new(producer, Encrypter::of(&container)?))
                 },
             )
             .provide_declared_factory_after::<
@@ -85,7 +86,8 @@ impl<I: Instance> Module for RedisQueueModule<I> {
     // A bare import still reads `<PREFIX>_REDIS__QUEUE__*`; a
     // `for_root(cfg)`'s declared value supersedes this env-only one.
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
-        Self::bind(ConfigModule::provide_feature::<I, RedisQueueConfig>(
+        let builder = ConfigModule::provide_feature::<I, RedisQueueConfig>(builder);
+        Self::bind(ConfigModule::provide_feature::<Unnamed, EncryptionConfig>(
             builder,
         ))
         .import::<RedisModule<I>>()

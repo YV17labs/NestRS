@@ -268,8 +268,8 @@ arbitrates between variables or tiers.
   effect (`Surface::opened_in_deployment`); and a profile read in the overlay would
   rewrite a pin, so a written value is never touched. **An address or a
   credential is never a default**, in any profile: the deployment names it, or
-  the profile's `.env` file — the scaffold's for its `compose.yml`, the demo's
-  for the dev container. The kernel's console, built before any config, reads
+  the profile's `.env` file — the scaffold's for its `compose.yml` and its
+  encryption key, the demo's for the dev container. The kernel's console, built before any config, reads
   the same profile through the config crate it links (`ProfileSource`), and
   `LogFormat` takes the same shape. Held by the field's type and each member's
   unit test.

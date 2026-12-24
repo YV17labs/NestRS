@@ -3,12 +3,14 @@
 //! inventory, and [`attempt`], from the envelope to the `nest_rs::operation`
 //! line.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use nest_rs_config::Namespaced as _;
 use nest_rs_core::__private::{
     Tail, UnitChains, caught_problem, dispatch, new_unit_context, settled,
 };
@@ -20,6 +22,7 @@ use nest_rs_core::{
 };
 use nest_rs_database::__private::run_unit_bounded;
 use nest_rs_database::{ExecutorScope, UnitOfWork, UnitSpec};
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionError};
 use serde_json::Value;
 use tracing::Instrument;
 
@@ -28,6 +31,7 @@ use crate::capability::unsupported;
 use crate::checkpoint::CheckpointCell;
 use crate::envelope::{self, Carried, Opened, Unusable};
 use crate::inventory::{AttachedMethod, HandlerContext, JobHandler};
+use crate::job_cipher::JobCipher;
 use crate::{
     Attempt, CheckpointStore, Envelope, JobError, JobId, ProcessMethod, QueueBackend, QueueName,
     QueueView, TARGET, Throttle, backoff, unit,
@@ -37,17 +41,17 @@ use crate::{
 /// OpenTelemetry's messaging conventions.
 pub(crate) const PROCESS: &str = "process";
 
-/// How long a job sealed by a newer release waits before it is delivered again,
-/// when a consumer of this release hands it back —
-/// [`Disposition::Defer`](crate::Disposition::Defer).
-pub const NEWER_RELEASE_WAIT: Duration = Duration::from_secs(60);
+/// How long a job this consumer cannot read — a newer release's, or one encrypted
+/// with a key its process does not hold — waits before it is delivered again, when
+/// it is handed back: [`Disposition::Defer`](crate::Disposition::Defer).
+pub const UNREAD_WAIT: Duration = Duration::from_secs(60);
 
-/// How long a job sealed by a newer release may go unread before a consumer of
-/// this release dead-letters it: a day, counted from the first time it was
-/// handed back unread
+/// How long a job this consumer cannot read — a newer release's, or one encrypted
+/// with a key its process does not hold — may go unread before it is
+/// dead-lettered: a day, counted from the first time it was handed back unread
 /// ([`Delivery::with_deferred_for`](crate::Delivery::with_deferred_for)) — or
 /// from its push, on a backend that keeps no such record.
-pub const NEWER_RELEASE_PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
+pub const UNREAD_PATIENCE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How many deliveries of one record may end without an answer before the
 /// port dead-letters the job without running it.
@@ -84,7 +88,7 @@ pub fn discover(
     container: &Container,
     backend: &QueueBackend,
 ) -> anyhow::Result<Vec<&'static ProcessMethod>> {
-    let checked = check(reachable(container)?, backend)?;
+    let checked = check(reachable(container)?, backend, &encrypter(container)?)?;
     Ok(checked.into_iter().map(|(method, _)| method).collect())
 }
 
@@ -125,10 +129,12 @@ pub(crate) fn reachable(
 /// `methods`, once each is one `backend` can serve, with the queue each drains:
 /// the boot fails, naming every offender at once, on a queue name outside the
 /// rule, a throttle window under a millisecond, a declaration `backend` cannot
-/// honour, or two methods on one queue. Each method kept is announced.
+/// honour, a queue declared `encrypted` with no key to encrypt under, or two
+/// methods on one queue. Each method kept is announced.
 pub(crate) fn check(
     methods: Vec<&'static ProcessMethod>,
     backend: &QueueBackend,
+    encrypter: &Encrypter,
 ) -> anyhow::Result<Vec<(&'static ProcessMethod, QueueName)>> {
     let mut refusals = Vec::new();
     let mut checked = Vec::with_capacity(methods.len());
@@ -156,6 +162,15 @@ pub(crate) fn check(
             ));
         }
         refusals.extend(unsupported_by(method, backend));
+        if method.options().encrypted()
+            && let Err(refused) = encrypter.require_key()
+        {
+            refusals.push(format!(
+                "`{}` drains queue `{}`, whose payloads are encrypted, and {refused}",
+                method.name(),
+                method.queue(),
+            ));
+        }
     }
     if !refusals.is_empty() {
         anyhow::bail!("{}", refusals.join("\n"));
@@ -175,6 +190,7 @@ pub(crate) fn check(
             throttle_limit = throttle.map(|throttle| throttle.limit().get()),
             throttle_window_ms = throttle.map(|throttle| millis(throttle.window())),
             checkpoint = options.checkpoint().then_some(true),
+            encrypted = options.encrypted().then_some(true),
             "mounted",
         );
     }
@@ -246,15 +262,16 @@ pub enum AttemptOutcome {
     /// error's own `Display` (it may spell a decode failure in serde's words) or
     /// its `source` alone (it drops what a `.context(…)` wrapped).
     DeadLetter(JobError),
-    /// The job was sealed by a newer release than this consumer's, which cannot
-    /// read it: nothing ran and no attempt is spent. Hand the stored record
+    /// This consumer cannot read the job — a newer release sealed it, or it is
+    /// encrypted with a key its process does not hold: nothing ran and no attempt
+    /// is spent. Hand the stored record
     /// back **as it was stored** — [`Delivery::retry_envelope`] answers it
     /// unchanged — to be delivered again once `after` has passed, and
     /// acknowledge this delivery; a backend that counted an attempt start for
     /// it takes the start back, as for any delivery handed back without an
     /// answer, and one that keeps how long a job has waited unread records the
     /// first such hand-back ([`Delivery::with_deferred_for`]). `after` is
-    /// [`NEWER_RELEASE_WAIT`], for [`NEWER_RELEASE_PATIENCE`] at the most.
+    /// [`UNREAD_WAIT`], for [`UNREAD_PATIENCE`] at the most.
     Defer {
         /// How long the job waits before it is delivered again.
         after: Duration,
@@ -328,14 +345,10 @@ impl Delivery {
         self
     }
 
-    /// How long the backend has handed this job back unread for a newer release
-    /// — since the first of an unbroken run of [`AttemptOutcome::Defer`]
-    /// answers, zero when there is none — for a backend that can keep it per
-    /// job; without it, the port counts from the job's push, delay included.
-    ///
-    /// A backend keeps the instant of the first hand-back answering `Defer`,
-    /// clears it once a delivery reads the job or the job settles, and passes how
-    /// long ago that was.
+    /// How long ago the backend first handed this job back unread, zero for one
+    /// it never did, as its driver says it
+    /// ([`Delivery::with_deferred_for`](crate::Delivery::with_deferred_for));
+    /// without it, the port counts from the job's push, delay included.
     pub fn with_deferred_for(mut self, waited: Duration) -> Self {
         self.deferred_for = Some(waited);
         self
@@ -375,8 +388,8 @@ impl Delivery {
     /// announced: the stored envelope, stamped with the job's id and the next
     /// attempt's number, carrying the trace every attempt at the job shares.
     ///
-    /// For a job a newer release sealed — [`AttemptOutcome::Defer`] — it is the
-    /// stored record unchanged, which this consumer cannot re-seal.
+    /// For a job this consumer cannot read — [`AttemptOutcome::Defer`] — it is the
+    /// stored record unchanged, which it cannot re-seal.
     pub fn retry_envelope(&self) -> Envelope {
         envelope::retry(
             &self.message,
@@ -396,9 +409,10 @@ impl Delivery {
 /// [`AttemptOutcome::DeadLetter`] on the last, so an adapter never counts. A
 /// delivery past [`STALL_LIMIT`] is dead-lettered without running.
 ///
-/// A job sealed by a newer release runs nothing and answers
+/// A job this consumer cannot read — a newer release sealed it, or it is encrypted
+/// with a key its process does not hold — runs nothing and answers
 /// [`AttemptOutcome::Defer`], until it has waited unread past
-/// [`NEWER_RELEASE_PATIENCE`] — or at once when it names no id this release
+/// [`UNREAD_PATIENCE`] — or at once when it names no id this release
 /// reads — when it is dead-lettered.
 ///
 /// An attempt its driver drops still files its `queue.job` line, with
@@ -414,13 +428,28 @@ pub async fn attempt(
     container: Container,
     unit_of_work: Option<Arc<dyn UnitOfWork>>,
 ) -> AttemptOutcome {
+    let encrypter = match encrypter(&container) {
+        Ok(encrypter) => encrypter,
+        Err(refused) => return AttemptOutcome::DeadLetter(JobError::abort(refused)),
+    };
     attempt_in(
         method,
         delivery,
         Arc::new(RequestScope::new(container)),
         unit_of_work,
+        &encrypter,
     )
     .await
+}
+
+/// What reads and writes the encrypted jobs of an app: over no key where it
+/// resolved none, as a suite attaching a bare worker does. A purpose declared at
+/// two places is refused here too: a driver of the app's own may check none.
+pub(crate) fn encrypter(container: &Container) -> anyhow::Result<Encrypter> {
+    if container.get::<EncryptionConfig>().is_none() {
+        return Ok(Encrypter::default());
+    }
+    Encrypter::of(container)
 }
 
 /// [`attempt`] under `scope`, the one a worker shares between its attempts
@@ -430,30 +459,34 @@ pub(crate) async fn attempt_in(
     delivery: &mut Delivery,
     scope: Arc<RequestScope>,
     unit_of_work: Option<Arc<dyn UnitOfWork>>,
+    encrypter: &Encrypter,
 ) -> AttemptOutcome {
-    let newer = envelope::newer_version(&delivery.message);
-    if let Some(version) = newer
+    let readable = readable(delivery, encrypter);
+    if let Err(unread) = &readable
         && let Some(waited) = waited_unread(delivery)
-        && waited < NEWER_RELEASE_PATIENCE
+        && waited < UNREAD_PATIENCE
     {
-        return defer_newer(delivery, version, waited).await;
+        return hand_back(delivery, unread, waited).await;
+    }
+    if let (Ok(Some(cipher)), Some(checkpoints)) = (&readable, &delivery.checkpoints) {
+        checkpoints.encrypt_with(cipher.clone());
     }
     let attempt = delivery.attempt;
     let retries = method.options().retries();
     let last = attempt > retries;
     let message = &delivery.message;
-    let (payload, inherited, minted_trace, unversioned, unusable, carried) = match newer {
+    let (payload, inherited, minted_trace, unversioned, unusable, carried) = match &readable {
         // Past its patience: nothing is opened, and the job's own trace is
         // what its dead letter is filed in.
-        Some(_) => (
-            Ok(&Value::Null),
-            envelope::newer_trace(message),
+        Err(_) => (
+            Ok(Cow::Borrowed(&Value::Null)),
+            envelope::unread_trace(message),
             false,
             false,
             Unusable::default(),
             Carried::default(),
         ),
-        None => match envelope::open(message, delivery.queue.as_str()) {
+        Ok(cipher) => match envelope::open(message, delivery.queue.as_str(), cipher.as_ref()) {
             Ok(Opened::Sealed {
                 payload,
                 correlation,
@@ -462,7 +495,7 @@ pub(crate) async fn attempt_in(
                 carried,
             }) => (Ok(payload), correlation, minted, false, unusable, carried),
             Ok(Opened::Unversioned(value)) => (
-                Ok(value),
+                Ok(Cow::Borrowed(value)),
                 None,
                 false,
                 true,
@@ -479,9 +512,10 @@ pub(crate) async fn attempt_in(
             ),
         },
     };
-    let input = match (newer, payload) {
-        (Some(version), _) => Input::Unread {
-            version,
+    let in_clear = method.options().encrypted() && matches!(readable, Ok(None)) && payload.is_ok();
+    let input = match (readable, payload) {
+        (Err(unread), _) => Input::Unread {
+            unread,
             waited: waited_unread(delivery),
         },
         _ if delivery.stalls >= STALL_LIMIT => Input::Stalled {
@@ -489,11 +523,11 @@ pub(crate) async fn attempt_in(
         },
         // A site the worker composed at boot is read back; only an attempt
         // driven without a worker composes it here.
-        (None, Ok(payload)) => match method.site().chains(scope.root()) {
+        (Ok(_), Ok(payload)) => match method.site().chains(scope.root()) {
             Ok(chains) => Input::Payload(payload, chains),
             Err(refused) => Input::Refused(JobError::abort(refused)),
         },
-        (None, Err(refused)) => Input::Refused(refused),
+        (Ok(_), Err(refused)) => Input::Refused(refused),
     };
     // One trace per job: the producer's, continued, or one minted at the first
     // attempt — which a re-filed record carries marked as minted, never as the producer's.
@@ -558,6 +592,16 @@ pub(crate) async fn attempt_in(
                     "processed an unversioned job payload",
                 );
             }
+            if in_clear {
+                tracing::warn!(
+                    target: TARGET,
+                    queue = %identity.queue,
+                    job_id = %identity.job_id,
+                    hint = "a producer from before the queue was declared `encrypted` pushed it: \
+                            finish rolling the producers forward",
+                    "job stored in clear on an encrypted queue",
+                );
+            }
             if unusable.any() {
                 // The keys are listed in a field of their own: a field called
                 // `actor_id` would read as the actor the line names.
@@ -590,7 +634,41 @@ pub(crate) async fn attempt_in(
     outcome
 }
 
-/// How long a job a newer release sealed has waited unread: the backend's
+/// Why a consumer cannot read a job another one may.
+#[derive(Debug)]
+enum Unread {
+    /// A newer release sealed it, under wire-format `version`.
+    NewerRelease { version: u64 },
+    /// It is encrypted with a key this process does not hold.
+    UnknownKey { key_id: String, held: Vec<String> },
+}
+
+/// What reads the payload `delivery`'s record holds — nothing for a clear one —
+/// or why this consumer cannot.
+fn readable(delivery: &Delivery, encrypter: &Encrypter) -> Result<Option<JobCipher>, Unread> {
+    let record = &delivery.message;
+    if let Some(version) = envelope::newer_version(record) {
+        return Err(Unread::NewerRelease { version });
+    }
+    let Some(stored) = envelope::encrypted(record) else {
+        return Ok(None);
+    };
+    match encrypter.with_key_of(stored) {
+        Ok(encrypter) => Ok(Some(JobCipher::new(
+            encrypter,
+            &delivery.queue,
+            &delivery.id,
+            envelope::tenant_id(record),
+        ))),
+        Err(EncryptionError::UnknownKey { key_id, held }) => {
+            Err(Unread::UnknownKey { key_id, held })
+        }
+        // No text an `Encrypter` writes: the envelope refuses it.
+        Err(_) => Ok(None),
+    }
+}
+
+/// How long a job this consumer cannot read has waited unread: the backend's
 /// record when it keeps one, its push's age otherwise — and `None` when it
 /// names no id this release reads, since nothing then follows it from one
 /// delivery to the next and no wait can be counted.
@@ -599,6 +677,9 @@ fn waited_unread(delivery: &Delivery) -> Option<Duration> {
     Some(delivery.deferred_for.unwrap_or_else(|| id.age()))
 }
 
+/// Why a job no wait is counted for is dead-lettered at once.
+const UNCOUNTED_WAIT: &str = "names no id this release reads, so no wait for it can be counted";
+
 /// The remedy every line about a job a newer release sealed names.
 const NEWER_RELEASE_REMEDY: &str = "a newer release sealed this job and only its consumers can \
      run it: finish rolling them forward, or, rolling back, keep one running until the queue \
@@ -606,32 +687,61 @@ const NEWER_RELEASE_REMEDY: &str = "a newer release sealed this job and only its
      dead-lettered, naming both versions, and kept with the dead letters for a consumer of that \
      release";
 
-/// Hand back a job a newer release sealed, saying so once per delivery at `warn`.
-async fn defer_newer(delivery: &mut Delivery, version: u64, waited: Duration) -> AttemptOutcome {
+/// The remedy every line about a job encrypted with a key not held names.
+fn unknown_key_remedy() -> String {
+    format!(
+        "the process that pushed this job holds a key this one does not: set the same keys on \
+         every process, the one a rotation replaced in {} — a job still unread a day after it was \
+         first handed back is dead-lettered, and kept with the dead letters for a consumer \
+         holding its key",
+        EncryptionConfig::PREVIOUS_KEYS.spellings(EncryptionConfig::NAMESPACE),
+    )
+}
+
+/// The ids a line names, absent for none.
+fn listed(ids: &[String]) -> Option<String> {
+    (!ids.is_empty()).then(|| ids.join(", "))
+}
+
+/// Hand back a job this consumer cannot read, saying so once per delivery at
+/// `warn`.
+async fn hand_back(delivery: &mut Delivery, unread: &Unread, waited: Duration) -> AttemptOutcome {
     if !delivery.announced {
         delivery.announced = true;
         let correlation =
-            envelope::newer_trace(&delivery.message).unwrap_or_else(|| Correlation::minted(None));
+            envelope::unread_trace(&delivery.message).unwrap_or_else(|| Correlation::minted(None));
         let (queue, job_id) = (&delivery.queue, &delivery.id);
         with_request_scope(None, correlation, async {
-            tracing::warn!(
-                target: TARGET,
-                queue = %queue,
-                job_id = %job_id,
-                version,
-                supported = crate::WIRE_FORMAT_VERSION,
-                retry_after_ms = millis(NEWER_RELEASE_WAIT),
-                waited_ms = millis(waited),
-                patience_ms = millis(NEWER_RELEASE_PATIENCE),
-                hint = NEWER_RELEASE_REMEDY,
-                "job sealed by a newer release handed back unread",
-            );
+            match unread {
+                Unread::NewerRelease { version } => tracing::warn!(
+                    target: TARGET,
+                    queue = %queue,
+                    job_id = %job_id,
+                    version,
+                    supported = crate::ENCRYPTED_WIRE_FORMAT_VERSION,
+                    retry_after_ms = millis(UNREAD_WAIT),
+                    waited_ms = millis(waited),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = NEWER_RELEASE_REMEDY,
+                    "job sealed by a newer release handed back unread",
+                ),
+                Unread::UnknownKey { key_id, held } => tracing::warn!(
+                    target: TARGET,
+                    queue = %queue,
+                    job_id = %job_id,
+                    key_id,
+                    held_key_ids = listed(held),
+                    retry_after_ms = millis(UNREAD_WAIT),
+                    waited_ms = millis(waited),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = %unknown_key_remedy(),
+                    "job encrypted with a key this process does not hold handed back unread",
+                ),
+            }
         })
         .await;
     }
-    AttemptOutcome::Defer {
-        after: NEWER_RELEASE_WAIT,
-    }
+    AttemptOutcome::Defer { after: UNREAD_WAIT }
 }
 
 pub(crate) fn millis(duration: Duration) -> u64 {
@@ -688,7 +798,7 @@ pub async fn refuse(
 enum Input<'a> {
     /// The payload the envelope carried, for the handler, and the pipeline its
     /// method's site composed.
-    Payload(&'a Value, Arc<UnitChains>),
+    Payload(Cow<'a, Value>, Arc<UnitChains>),
     /// Nothing: the envelope was refused, and this is why.
     Refused(JobError),
     /// Nothing: the record was handed over `deliveries` times, and every
@@ -697,11 +807,10 @@ enum Input<'a> {
         /// How many times the record was handed over, this delivery included.
         deliveries: u32,
     },
-    /// Nothing: a newer release sealed the job, and it has waited unread past
-    /// [`NEWER_RELEASE_PATIENCE`] — or names no id, so no wait can be counted.
+    /// Nothing: this consumer cannot read the job, and it has waited unread past
+    /// [`UNREAD_PATIENCE`] — or names no id, so no wait can be counted.
     Unread {
-        /// The wire-format version that sealed it.
-        version: u64,
+        unread: Unread,
         /// How long it waited unread, when that can be counted.
         waited: Option<Duration>,
     },
@@ -711,11 +820,83 @@ enum Input<'a> {
 enum Unrun {
     /// The record's deliveries past [`STALL_LIMIT`] ended without an answer.
     Stalled { deliveries: u32 },
-    /// A newer release sealed the job and it was not read in time.
+    /// This consumer cannot read the job, and none that can did in time.
     Unread {
-        version: u64,
+        unread: Unread,
         waited: Option<Duration>,
     },
+}
+
+impl Unrun {
+    /// Say at `error` why nothing ran, and answer what the job is dead-lettered
+    /// with.
+    fn dead_letter(self) -> JobError {
+        match self {
+            Self::Unread {
+                unread: Unread::UnknownKey { key_id, held },
+                waited,
+            } => {
+                tracing::error!(
+                    target: TARGET,
+                    key_id,
+                    held_key_ids = listed(&held),
+                    waited_ms = waited.map(millis),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = %unknown_key_remedy(),
+                    "job dead-lettered: it is encrypted with a key none of its consumers held in \
+                     time",
+                );
+                let why = match waited {
+                    Some(_) => "waited unread past the day it is given",
+                    None => UNCOUNTED_WAIT,
+                };
+                JobError::abort(format!(
+                    "job encrypted with key {key_id}, which this consumer does not hold, {why}; \
+                     its record is kept with the dead letters for a consumer holding that key"
+                ))
+            }
+            Self::Unread {
+                unread: Unread::NewerRelease { version },
+                waited,
+            } => {
+                let supported = crate::ENCRYPTED_WIRE_FORMAT_VERSION;
+                tracing::error!(
+                    target: TARGET,
+                    version,
+                    supported,
+                    waited_ms = waited.map(millis),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = NEWER_RELEASE_REMEDY,
+                    "job dead-lettered: a newer release sealed it, and none of its consumers ran \
+                     it in time",
+                );
+                let why = match waited {
+                    Some(_) => "waited unread past the day this release gives a newer one's job",
+                    None => UNCOUNTED_WAIT,
+                };
+                JobError::abort(format!(
+                    "job sealed by wire-format version {version}, which this consumer (version \
+                     {supported}) cannot read, {why}; its record is kept with the dead letters for \
+                     a consumer of that release"
+                ))
+            }
+            Self::Stalled { deliveries } => {
+                let unanswered = deliveries.saturating_sub(1);
+                tracing::error!(
+                    target: TARGET,
+                    deliveries,
+                    stall_limit = STALL_LIMIT,
+                    "job dead-lettered: its deliveries ended without an answer past the stall \
+                     limit",
+                );
+                JobError::abort(format!(
+                    "{unanswered} deliveries of the job ended without an answer — the process \
+                     running each was stopped, froze or lost the queue backend past its lease — so \
+                     it is dead-lettered without running"
+                ))
+            }
+        }
+    }
 }
 
 /// What one job attempt is, for the line that reports it ran: `tracing` cannot
@@ -785,6 +966,7 @@ impl Line for JobLine {
 /// | **panic** | `job dead-lettered: handler panicked` (`error`) | `DeadLetter` |
 /// | deliveries past [`STALL_LIMIT`] ended without an answer | `job dead-lettered: its deliveries ended without an answer past the stall limit` (`error`) | `DeadLetter` |
 /// | a newer release's, unread past the patience | `job dead-lettered: a newer release sealed it, and none of its consumers ran it in time` (`error`) | `DeadLetter` |
+/// | encrypted with a key not held, unread past the patience | `job dead-lettered: it is encrypted with a key none of its consumers held in time` (`error`) | `DeadLetter` |
 ///
 /// The panic is caught **here**: a backend's panic layer would unwind past the
 /// per-job span and every event below.
@@ -805,7 +987,7 @@ async fn run(
             Ok(nest_rs_core::panic::contain(ran(
                 method,
                 &chains,
-                payload,
+                &payload,
                 context,
                 backend_id,
                 unit_of_work,
@@ -814,52 +996,11 @@ async fn run(
         }
         Input::Refused(refused) => Ok(Ok(Ran::Failed(refused))),
         Input::Stalled { deliveries } => Err(Unrun::Stalled { deliveries }),
-        Input::Unread { version, waited } => Err(Unrun::Unread { version, waited }),
+        Input::Unread { unread, waited } => Err(Unrun::Unread { unread, waited }),
     };
     let (settled, result) = match outcome {
-        Err(Unrun::Unread { version, waited }) => {
-            let supported = crate::WIRE_FORMAT_VERSION;
-            tracing::error!(
-                target: TARGET,
-                version,
-                supported,
-                waited_ms = waited.map(millis),
-                patience_ms = millis(NEWER_RELEASE_PATIENCE),
-                hint = NEWER_RELEASE_REMEDY,
-                "job dead-lettered: a newer release sealed it, and none of its consumers ran it \
-                 in time",
-            );
-            let why = match waited {
-                Some(_) => "waited unread past the day this release gives a newer one's job",
-                None => "names no id this release reads, so no wait for it can be counted",
-            };
-            let dead_letter = JobError::abort(format!(
-                "job sealed by wire-format version {version}, which this consumer (version \
-                 {supported}) cannot read, {why}; its record is kept with the dead letters for a \
-                 consumer of that release"
-            ));
-            nest_rs_core::operation_log::record_cause(
-                &line.span,
-                &nest_rs_core::error_message(&dead_letter),
-            );
-            (
-                nest_rs_core::operation_log::ERROR,
-                AttemptOutcome::DeadLetter(dead_letter),
-            )
-        }
-        Err(Unrun::Stalled { deliveries }) => {
-            let unanswered = deliveries.saturating_sub(1);
-            tracing::error!(
-                target: TARGET,
-                deliveries,
-                stall_limit = STALL_LIMIT,
-                "job dead-lettered: its deliveries ended without an answer past the stall limit",
-            );
-            let dead_letter = JobError::abort(format!(
-                "{unanswered} deliveries of the job ended without an answer — the process running \
-                 each was stopped, froze or lost the queue backend past its lease — so it is \
-                 dead-lettered without running"
-            ));
+        Err(unrun) => {
+            let dead_letter = unrun.dead_letter();
             nest_rs_core::operation_log::record_cause(
                 &line.span,
                 &nest_rs_core::error_message(&dead_letter),
@@ -1131,7 +1272,7 @@ mod tests {
         let chains = SITE.chains(&context.container).expect("the site composes");
         run(
             method_of(handler),
-            Input::Payload(&serde_json::json!({}), chains),
+            Input::Payload(Cow::Owned(serde_json::json!({})), chains),
             context,
             identity(attempt),
             None,
@@ -1399,7 +1540,8 @@ mod tests {
 
     /// A job dead-lettered without running fails its attempt: the span records
     /// the error its line files, and says why in the sentence its dead letter
-    /// keeps — past the stall limit, and sealed by a newer release.
+    /// keeps — past the stall limit, sealed by a newer release, and encrypted
+    /// with a key not held.
     #[tokio::test]
     async fn a_job_dead_lettered_unrun_says_why_on_its_span() {
         fn unreachable_handler(_job: &Value, _context: HandlerContext) -> Handler<'_> {
@@ -1411,8 +1553,17 @@ mod tests {
                 deliveries: STALL_LIMIT + 1,
             },
             Input::Unread {
-                version: u64::from(crate::WIRE_FORMAT_VERSION) + 1,
-                waited: Some(NEWER_RELEASE_PATIENCE),
+                unread: Unread::NewerRelease {
+                    version: u64::from(crate::ENCRYPTED_WIRE_FORMAT_VERSION) + 1,
+                },
+                waited: Some(UNREAD_PATIENCE),
+            },
+            Input::Unread {
+                unread: Unread::UnknownKey {
+                    key_id: "4bb06f8e4e3a7715".to_owned(),
+                    held: Vec::new(),
+                },
+                waited: Some(UNREAD_PATIENCE),
             },
         ] {
             let logs = LogCapture::install();

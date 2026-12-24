@@ -34,6 +34,9 @@ pub struct HygieneSteadyQueue;
 #[queue(name = "hygiene-names", job = String)]
 pub struct HygieneNamesQueue;
 
+#[queue(name = "hygiene-encrypted", job = HygieneCommand, encrypted)]
+pub struct HygieneEncryptedQueue;
+
 #[injectable]
 pub struct HygieneProcessor;
 
@@ -95,6 +98,12 @@ impl HygieneProcessor {
 
     #[process(queue = HygieneSyncQueue)]
     fn audit(&self, job: HygieneCommand) -> nest_rs::core::anyhow::Result<()> {
+        let _ = job.file;
+        Ok(())
+    }
+
+    #[process(queue = HygieneEncryptedQueue)]
+    async fn encrypted(&self, job: HygieneCommand) -> nest_rs::core::anyhow::Result<()> {
         let _ = job.file;
         Ok(())
     }

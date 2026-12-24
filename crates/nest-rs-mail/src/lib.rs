@@ -7,8 +7,7 @@
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,
-//! declared by a module of its own with [`BACKEND_REMEDY`]. A mail
-//! revealing a secret is a [`MailSecretMessage`], which is only ever sent so.
+//! declared by a module of its own with [`BACKEND_REMEDY`].
 //!
 //! An app opens as many mailers as it names, `MailModule<Newsletter>` each, and
 //! one takes over from another by [`MailConfig::fallback`]. Mails are signed with
@@ -18,9 +17,9 @@
 //!
 //! With the feature `queue`, a mail pushed on `MailQueue`, or on the queue of a
 //! mailer the app names, inside a unit of work commits with it, and
-//! `MailQueueModule` sends it, each attempt under the same
-//! Message-ID. With the feature `events`, `MailSentEvent` and `MailFailedEvent`
-//! tell the app's bus how each mail ended.
+//! `MailQueueModule` sends it, each attempt under the same Message-ID. It waits
+//! there encrypted, a secret it reveals included. With the feature `events`,
+//! `MailSentEvent` and `MailFailedEvent` tell the app's bus how each mail ended.
 
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
@@ -47,7 +46,6 @@ mod oauth;
 #[cfg(feature = "queue")]
 mod queue;
 mod redirect;
-mod secret_message;
 #[cfg(feature = "events")]
 mod sent_event;
 mod signer;
@@ -76,7 +74,6 @@ pub use oauth::MailOAuth;
 #[cfg(feature = "queue")]
 pub use queue::MailQueueModule;
 pub use redirect::MailRedirect;
-pub use secret_message::MailSecretMessage;
 #[cfg(feature = "events")]
 pub use sent_event::MailSentEvent;
 pub use token::MailToken;
@@ -110,14 +107,15 @@ pub mod __private {
 /// assert_eq!(mail.subject(), "Order 42 has shipped");
 /// assert_eq!(mail.text(), "Hello Ada,\n\nIt left today.\n");
 ///
-/// // A mail revealing a secret is one: it is sent at once, and prints nothing.
+/// // The text reveals a secret only where the mail names it.
 /// #[mail(subject = "Reset your password", text = "Your code is {code}", secrets(code))]
 /// pub struct PasswordResetMail {
 ///     pub code: Secret<String>,
 /// }
 ///
 /// let mail = PasswordResetMail { code: "s3cr3t".into() }.to("ada@acme.test")?;
-/// assert_eq!(format!("{mail:?}"), "MailSecretMessage(<redacted>)");
+/// assert_eq!(mail.text(), "Your code is s3cr3t");
+/// assert!(!format!("{mail:?}").contains("s3cr3t"));
 /// # Ok::<(), nest_rs_mail::MailError>(())
 /// ```
 pub use nest_rs_mail_macros::mail;

@@ -527,19 +527,22 @@ fn declaration(item: &Item) -> Option<(&Visibility, &Ident)> {
     }
 }
 
-const QUEUE_KEYS: &str = "`#[queue]` takes `name = \"…\"` and `job = <Payload>`, and nothing else";
+const QUEUE_KEYS: &str =
+    "`#[queue]` takes `name = \"…\"`, `job = <Payload>` and `encrypted`, and nothing else";
 
-/// `#[queue]`'s `name` and `job`, as its macro reads them.
+/// `#[queue]`'s `name` and `job`, as its macro reads them; its flag tells a
+/// generator nothing.
 fn queue_arguments(input: ParseStream<'_>) -> syn::Result<(String, Type)> {
     let (mut name, mut job) = (None, None);
     while !input.is_empty() {
         let key: Ident = input.parse()?;
-        input.parse::<Token![=]>()?;
         if key == "name" {
+            input.parse::<Token![=]>()?;
             name = Some(input.parse::<LitStr>()?.value());
         } else if key == "job" {
+            input.parse::<Token![=]>()?;
             job = Some(input.parse::<Type>()?);
-        } else {
+        } else if key != "encrypted" {
             return Err(syn::Error::new(key.span(), QUEUE_KEYS));
         }
         if !input.is_empty() {
@@ -1201,6 +1204,26 @@ mod tests {
                 ),
                 Some(("IndexQueue", None, "crate::posts", "command.rs")),
             ),
+            (
+                command(
+                    "mod command;\npub use command::*;\n",
+                    "pub struct PublishCommand;\n\
+                     #[queue(encrypted, name = \"posts\", job = PublishCommand)]\npub struct PostsQueue;\n",
+                ),
+                Some((
+                    "PostsQueue",
+                    Some("PublishCommand"),
+                    "crate::posts",
+                    "command.rs",
+                )),
+            ),
+            (
+                command(
+                    "mod command;\npub use command::*;\n",
+                    "#[queue(name = \"posts\", job = u8, encrypted)]\npub struct IndexQueue;\n",
+                ),
+                Some(("IndexQueue", None, "crate::posts", "command.rs")),
+            ),
             // The ident wins over the wire name.
             (
                 command(
@@ -1293,6 +1316,7 @@ mod tests {
             "name = \"posts\"",
             "name = \"posts\", payload = String",
             "job = String",
+            "name = \"posts\", job = String, encrypted = true",
         ] {
             let source = format!("\n\n#[queue({arguments})]\npub struct PostsQueue;\n");
             let (dir, refused) = refused(&[("mod.rs", "mod command;\n"), ("command.rs", &source)]);

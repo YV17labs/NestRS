@@ -357,7 +357,7 @@ The groups, and what each gathers:
 | Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
 | Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, and the GraphQL, WebSocket and MCP edges |
 | Data | SeaORM, the database, the Valkey connection, file storage |
-| Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login |
+| Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login, encryption |
 | Background work | the queue, the queue on Valkey, mail, the schedule, the schedule on Valkey, the schedule on Postgres, events |
 | Operations | logging, OpenTelemetry, Server-Timing, health, rate limiting and its Valkey store, calls to another service and their resilience |
 | Reference | the CLI, the decorators, the glossary, extending |

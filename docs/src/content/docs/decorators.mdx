@@ -271,7 +271,7 @@ impl AudioProcessor {
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[queue]` | unit struct | Names a queue and the type of its jobs | [Declaring a queue](/queue/#declaring-a-queue) |
+| `#[queue]` | unit struct | Names a queue, the type of its jobs, and whether they are encrypted | [Declaring a queue](/queue/#declaring-a-queue) |
 | `#[processor]` | impl block | Holds a provider's `#[process]` methods | [Processing jobs](/queue/#processing-jobs) |
 | `#[process]` | method | Runs a queue's jobs, with its retries, concurrency and timeout | [Processing jobs](/queue/#processing-jobs) |
 

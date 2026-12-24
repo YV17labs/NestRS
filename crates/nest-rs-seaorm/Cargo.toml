@@ -177,6 +177,8 @@ nest-rs-mcp = { path = "../nest-rs-mcp" }
 # The `worker` e2e runs a `#[processor]` attempt over the binding, where the
 # job's timeout meets its commit.
 nest-rs-queue = { path = "../nest-rs-queue" }
+# The key of the queue whose job the `outbox` e2e reads back encrypted.
+nest-rs-encryption = { path = "../nest-rs-encryption" }
 # The `resilience` e2e runs a policy's attempts over the binding, each in a
 # savepoint of its unit's transaction.
 nest-rs-resilience = { path = "../nest-rs-resilience" }

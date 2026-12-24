@@ -27,7 +27,8 @@ cut_from_an_instant!(
     "1970-01-01T",
     "Z",
     NO_TIME,
-    "an RFC 3339 time with no offset"
+    "an RFC 3339 time with no offset",
+    "partial-time"
 );
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 //! [`Timestamp`] — an instant, as a row holds it and a body says it.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::ops::{Add, Sub};
 use std::str::FromStr;
@@ -9,7 +8,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff1::SignedDuration;
 use jiff1::civil::DateTime;
 use jiff1::fmt::temporal::Pieces;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use crate::text::{TextError, in_text};
 
@@ -182,13 +180,14 @@ impl fmt::Display for Timestamp {
     }
 }
 
-in_text!(Timestamp, "an RFC 3339 instant");
+in_text!(Timestamp, "an RFC 3339 instant", "format": "date-time");
 
 /// `$type`, kept as the instant whose text is its own between `$before` and `$after`: the
 /// grammar, the microsecond and the years are [`Timestamp`]'s. A text that is none is
-/// `$none`, and a body holding no text is told that `$expected` was.
+/// `$none`, a body holding no text is told that `$expected` was, and its schema's format is
+/// `$format`.
 macro_rules! cut_from_an_instant {
-    ($type:ident, $before:literal, $after:literal, $none:ident, $expected:literal) => {
+    ($type:ident, $before:literal, $after:literal, $none:ident, $expected:literal, $format:literal) => {
         impl ::std::str::FromStr for $type {
             type Err = $crate::text::TextError;
 
@@ -205,27 +204,11 @@ macro_rules! cut_from_an_instant {
             }
         }
 
-        $crate::text::in_text!($type, $expected);
+        $crate::text::in_text!($type, $expected, "format": $format);
     };
 }
 
 pub(crate) use cut_from_an_instant;
-
-// By hand, and in place: a derive would name the type and carry its rustdoc into every
-// document.
-impl JsonSchema for Timestamp {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "DateTime".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "string", "format": "date-time"})
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -369,16 +352,5 @@ mod tests {
         assert_eq!(last.to_string(), "9999-12-31T23:59:59.999999Z");
         let first = Timestamp::now() - Duration::MAX;
         assert_eq!(first.to_string(), "0000-01-01T00:00:00Z");
-    }
-
-    #[test]
-    fn its_schema_is_a_date_time_in_place() {
-        assert!(<Timestamp as schemars::JsonSchema>::inline_schema());
-        assert_eq!(
-            schemars::SchemaGenerator::default()
-                .subschema_for::<Timestamp>()
-                .to_value(),
-            serde_json::json!({"type": "string", "format": "date-time"}),
-        );
     }
 }

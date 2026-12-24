@@ -21,7 +21,7 @@ pub struct Date(pub(crate) Timestamp);
 
 const NO_DATE: TextError = TextError("date: one is written `2026-12-24`, in the years 0 to 9999");
 
-cut_from_an_instant!(Date, "", "T00:00:00Z", NO_DATE, "an RFC 3339 date");
+cut_from_an_instant!(Date, "", "T00:00:00Z", NO_DATE, "an RFC 3339 date", "date");
 
 #[cfg(test)]
 mod tests {

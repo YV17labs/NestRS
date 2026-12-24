@@ -34,7 +34,8 @@ cut_from_an_instant!(
     "",
     "Z",
     NO_LOCAL_DATE_TIME,
-    "an RFC 3339 date and time with no offset"
+    "an RFC 3339 date and time with no offset",
+    "partial-date-time"
 );
 
 #[cfg(test)]

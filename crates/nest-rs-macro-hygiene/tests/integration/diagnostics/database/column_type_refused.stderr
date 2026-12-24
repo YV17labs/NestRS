@@ -26,7 +26,7 @@ error: #[column_type] applies to a tuple struct of one field, and this is a gene
 17 | pub struct Held<T>(T);
    | ^^^^^^^^^^^^^^^^^^^^^^
 
-error: #[column_type] derives `Clone`, `Debug`, `Serialize` and `Deserialize`: take it off
+error: #[column_type] derives `Clone`, `Debug`, `Serialize`, `Deserialize` and `JsonSchema`: take it off
   --> tests/integration/diagnostics/database/column_type_refused.rs:20:10
    |
 20 | #[derive(Clone)]

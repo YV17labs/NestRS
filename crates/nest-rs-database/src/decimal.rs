@@ -83,7 +83,11 @@ impl fmt::Display for Decimal {
     }
 }
 
-in_text!(Decimal, "a decimal in a text, such as \"12.50\"");
+in_text!(
+    Decimal,
+    "a decimal in a text, such as \"12.50\"",
+    "pattern": r"^-?\d+(\.\d+)?$"
+);
 
 #[cfg(test)]
 mod tests {

@@ -6,9 +6,10 @@
 pub struct TextError(pub(crate) &'static str);
 
 /// `$type`, printed and said in a body as the text its `Display` writes and its `FromStr`
-/// reads; a body holding anything else is told that `$expected` was.
+/// reads; a body holding anything else is told that `$expected` was, and its schema is a
+/// text whose `$key` is `$said`.
 macro_rules! in_text {
-    ($type:ident, $expected:literal) => {
+    ($type:ident, $expected:literal, $key:literal: $said:literal) => {
         impl ::std::fmt::Debug for $type {
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 ::std::fmt::Display::fmt(self, f)
@@ -46,6 +47,22 @@ macro_rules! in_text {
                 }
 
                 deserializer.deserialize_str(Text)
+            }
+        }
+
+        // By hand, and in place: a derive would name the type and carry its rustdoc into
+        // every document.
+        impl ::schemars::JsonSchema for $type {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                ::std::stringify!($type).into()
+            }
+
+            fn json_schema(_: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
+                ::schemars::json_schema!({"type": "string", $key: $said})
             }
         }
     };

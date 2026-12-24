@@ -20,7 +20,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         syn::Error::new(refused.span(), takes_value("column_type", None, takes))
     })?;
     let mut refusals = Refusals::default();
-    let derived = ["Clone", "Debug", "Serialize", "Deserialize"];
+    let derived = ["Clone", "Debug", "Serialize", "Deserialize", "JsonSchema"];
     underived("column_type", &derived, &item.attrs, &mut refusals);
     refusals.finish()?;
 
@@ -46,6 +46,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     });
+    let schemars = quote!(::nest_rs_core::__private::schemars);
+    // Asked of a borrow, whose lifetime lets the bound fail where it is used: a `Secret`
+    // has no schema.
+    let said = quote!(<&#stored as #schemars::JsonSchema>);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -78,6 +82,27 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 deserializer: D,
             ) -> ::core::result::Result<Self, D::Error> {
                 ::nest_rs_database::__private::deserialize_stored(deserializer)
+            }
+        }
+
+        impl #schemars::JsonSchema for #ident
+        where
+            for<'__said> &'__said #stored: #schemars::JsonSchema,
+        {
+            fn inline_schema() -> bool {
+                #said::inline_schema()
+            }
+
+            fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                #said::schema_name()
+            }
+
+            fn schema_id() -> ::std::borrow::Cow<'static, str> {
+                #said::schema_id()
+            }
+
+            fn json_schema(generator: &mut #schemars::SchemaGenerator) -> #schemars::Schema {
+                #said::json_schema(generator)
             }
         }
     })

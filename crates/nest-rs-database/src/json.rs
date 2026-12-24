@@ -1,9 +1,11 @@
 //! [`Json`] — a value kept as a document.
 
+use std::borrow::Cow;
 use std::ops::Deref;
 
 use nest_rs_core::__private::reveal_secrets;
 use nest_rs_core::DecodeError;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +67,25 @@ impl<T> Deref for Json<T> {
 
     fn deref(&self) -> &T {
         &self.0
+    }
+}
+
+// By hand: a derive would carry this rustdoc into every document.
+impl<T: JsonSchema> JsonSchema for Json<T> {
+    fn inline_schema() -> bool {
+        T::inline_schema()
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        T::schema_id()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        T::json_schema(generator)
     }
 }
 

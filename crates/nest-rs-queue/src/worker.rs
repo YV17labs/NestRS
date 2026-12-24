@@ -129,6 +129,7 @@ impl Transport for QueueWorker {
         if let Some(config) = container.get::<QueueConfig>() {
             self.config = (*config).clone();
         }
+        let encrypter = consume::encrypter(container)?;
         let reachable = consume::reachable(container)?;
         let Some(consumer) = container.get::<BoundConsumer>() else {
             if let Some(method) = reachable.first() {
@@ -142,7 +143,6 @@ impl Transport for QueueWorker {
             return Ok(());
         };
         let backend = consumer.backend();
-        let encrypter = consume::encrypter(container);
         let methods = consume::check(reachable, backend, &encrypter)?;
         if let Some(jobs) = container.get::<Jobs>()
             && jobs.backend().name() != backend.name()

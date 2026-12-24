@@ -88,7 +88,7 @@ pub fn discover(
     container: &Container,
     backend: &QueueBackend,
 ) -> anyhow::Result<Vec<&'static ProcessMethod>> {
-    let checked = check(reachable(container)?, backend, &encrypter(container))?;
+    let checked = check(reachable(container)?, backend, &encrypter(container)?)?;
     Ok(checked.into_iter().map(|(method, _)| method).collect())
 }
 
@@ -432,7 +432,10 @@ pub async fn attempt(
     container: Container,
     unit_of_work: Option<Arc<dyn UnitOfWork>>,
 ) -> AttemptOutcome {
-    let encrypter = encrypter(&container);
+    let encrypter = match encrypter(&container) {
+        Ok(encrypter) => encrypter,
+        Err(refused) => return AttemptOutcome::DeadLetter(JobError::abort(refused)),
+    };
     attempt_in(
         method,
         delivery,
@@ -444,11 +447,13 @@ pub async fn attempt(
 }
 
 /// What reads and writes the encrypted jobs of an app: over no key where it
-/// resolved none, as a suite attaching a bare worker does.
-pub(crate) fn encrypter(container: &Container) -> Encrypter {
-    container
-        .get::<EncryptionConfig>()
-        .map_or_else(Encrypter::default, |ring| Encrypter::new(&ring))
+/// resolved none, as a suite attaching a bare worker does. A purpose declared at
+/// two places is refused here too: a driver of the app's own may check none.
+pub(crate) fn encrypter(container: &Container) -> anyhow::Result<Encrypter> {
+    if container.get::<EncryptionConfig>().is_none() {
+        return Ok(Encrypter::default());
+    }
+    Encrypter::of(container)
 }
 
 /// [`attempt`] under `scope`, the one a worker shares between its attempts

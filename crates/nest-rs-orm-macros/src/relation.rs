@@ -154,7 +154,7 @@ impl Relation {
             _ => quote!(OnDelete::Restrict),
         };
         let info = quote!(::nest_rs_database::__private::RelationInfo {
-            key: #key,
+            key: ::nest_rs_database::__private::place(FIELDS, #key),
             target: #target,
             on_delete: ::nest_rs_database::__private::#on_delete,
         });

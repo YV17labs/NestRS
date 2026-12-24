@@ -1,6 +1,5 @@
 //! [`Timestamp`] — an instant, as a row holds it and a body says it.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::ops::{Add, Sub};
 use std::str::FromStr;
@@ -9,9 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff1::SignedDuration;
 use jiff1::civil::DateTime;
 use jiff1::fmt::temporal::Pieces;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::de::{Deserializer, Error, Visitor};
-use serde::{Deserialize, Serialize, Serializer};
+
+use crate::text::{TextError, in_text};
 
 /// What an instant is counted from.
 const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
@@ -21,7 +19,7 @@ const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 ///
 /// It is written one way everywhere: RFC 3339 in UTC, with the fewest of 0, 3 or 6
 /// digits of a second that hold it. A text read is held to RFC 3339 too, whatever its
-/// offset.
+/// offset, but for a leap second, which no column holds.
 /// Another date library is reached through [`SystemTime`].
 ///
 /// ```
@@ -33,29 +31,42 @@ const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 /// assert_eq!(instant.to_string(), "2026-12-22T21:15:00.250Z");
 /// let later = instant + Duration::from_secs(60);
 /// assert_eq!(later.to_string(), "2026-12-22T21:16:00.250Z");
-/// # Ok::<(), nest_rs_database::__private::TimestampError>(())
+/// # Ok::<(), nest_rs_database::__private::TextError>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(i64);
 
-/// What is read is no instant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "this is no instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, and falls \
-     in the years 0 to 9999 in UTC"
-)]
-pub struct TimestampError(());
+const NO_INSTANT: TextError = TextError(
+    "instant: one is written in RFC 3339, such as `2026-12-22T21:15:00Z`, with no leap second, \
+     and falls in the years 0 to 9999 in UTC",
+);
 
 impl Timestamp {
     /// `0000-01-01T00:00:00Z`, in microseconds from 1970.
-    const FIRST: Self = Self(-62_167_219_200_000_000);
+    pub(crate) const FIRST: Self = Self(-62_167_219_200_000_000);
     /// `9999-12-31T23:59:59.999999Z`.
-    const LAST: Self = Self(253_402_300_799_999_999);
+    pub(crate) const LAST: Self = Self(253_402_300_799_999_999);
 
     /// The instant it is.
     pub fn now() -> Self {
-        let now = jiff1::Timestamp::now().as_microsecond();
-        Self(now).clamp(Self::FIRST, Self::LAST)
+        Self::clamped(jiff1::Timestamp::now().as_microsecond())
+    }
+
+    /// The instant `micros` after 1970, or the nearest there is.
+    pub(crate) fn clamped(micros: i64) -> Self {
+        Self(micros).clamp(Self::FIRST, Self::LAST)
+    }
+
+    /// The instant a clock in UTC shows `there` at, or the nearest there is.
+    pub(crate) fn from_civil(there: DateTime) -> Self {
+        let since = there.duration_since(EPOCH);
+        Self::clamped(since.as_secs() * 1_000_000 + i64::from(since.subsec_micros()))
+    }
+
+    /// What a clock in UTC shows at it, to the second: jiff adds a fraction in 128 bits.
+    pub(crate) fn civil(self) -> DateTime {
+        let seconds = SignedDuration::from_secs(self.0.div_euclid(1_000_000));
+        EPOCH.saturating_add(seconds)
     }
 
     /// The instant `micros` after 1970, where there is one.
@@ -93,6 +104,8 @@ fn in_rfc_3339(text: &str) -> Option<String> {
     let whole = fraction.is_empty().then_some("0");
     let digits = fraction.strip_prefix('.').or(whole)?;
     let held = like(seconds, "0000-00-00T00:00:00")
+        // jiff reads it as the second before, as Temporal does.
+        && !seconds.ends_with(":60")
         && !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_digit())
         && (like(offset, "Z") || like(&offset[1..], "00:00") && offset[1..3] < *"24");
@@ -100,7 +113,7 @@ fn in_rfc_3339(text: &str) -> Option<String> {
 }
 
 impl FromStr for Timestamp {
-    type Err = TimestampError;
+    type Err = TextError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         // By its parts: jiff's own instants end at 9999-12-30T22:00:00Z.
@@ -111,16 +124,16 @@ impl FromStr for Timestamp {
             let offset = said.to_numeric_offset()?.seconds();
             Self::after(there.checked_sub(SignedDuration::from_secs(offset.into()))?)
         };
-        read().ok_or(TimestampError(()))
+        read().ok_or(NO_INSTANT)
     }
 }
 
 impl TryFrom<SystemTime> for Timestamp {
-    type Error = TimestampError;
+    type Error = TextError;
 
     fn try_from(time: SystemTime) -> Result<Self, Self::Error> {
         let since = SignedDuration::system_until(UNIX_EPOCH, time).ok();
-        since.and_then(Self::after).ok_or(TimestampError(()))
+        since.and_then(Self::after).ok_or(NO_INSTANT)
     }
 }
 
@@ -158,9 +171,7 @@ impl Sub<Duration> for Timestamp {
 
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Whole seconds alone: jiff adds a fraction in 128 bits.
-        let seconds = SignedDuration::from_secs(self.0.div_euclid(1_000_000));
-        let there = EPOCH.saturating_add(seconds);
+        let there = self.civil();
         match self.0.rem_euclid(1_000_000) {
             0 => write!(f, "{there}Z"),
             micros if micros % 1_000 == 0 => write!(f, "{there}.{:03}Z", micros / 1_000),
@@ -169,53 +180,35 @@ impl fmt::Display for Timestamp {
     }
 }
 
-impl fmt::Debug for Timestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
-    }
-}
+in_text!(Timestamp, "an RFC 3339 instant", "format": "date-time");
 
-impl Serialize for Timestamp {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
+/// `$type`, kept as the instant whose text is its own between `$before` and `$after`: the
+/// grammar, the microsecond and the years are [`Timestamp`]'s. A text that is none is
+/// `$none`, a body holding no text is told that `$expected` was, and its schema's format is
+/// `$format`.
+macro_rules! cut_from_an_instant {
+    ($type:ident, $before:literal, $after:literal, $none:ident, $expected:literal, $format:literal) => {
+        impl ::std::str::FromStr for $type {
+            type Err = $crate::text::TextError;
 
-impl<'de> Deserialize<'de> for Timestamp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Text;
-
-        impl Visitor<'_> for Text {
-            type Value = Timestamp;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an RFC 3339 instant")
-            }
-
-            fn visit_str<E: Error>(self, text: &str) -> Result<Timestamp, E> {
-                text.parse().map_err(E::custom)
+            fn from_str(text: &str) -> ::std::result::Result<Self, Self::Err> {
+                let instant = format!(concat!($before, "{}", $after), text);
+                instant.parse().map(Self).map_err(|_| $none)
             }
         }
 
-        deserializer.deserialize_str(Text)
-    }
+        impl ::std::fmt::Display for $type {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                let instant = self.0.to_string();
+                f.write_str(&instant[$before.len()..instant.len() - $after.len()])
+            }
+        }
+
+        $crate::text::in_text!($type, $expected, "format": $format);
+    };
 }
 
-// By hand, and in place: a derive would name the type and carry its rustdoc into every
-// document.
-impl JsonSchema for Timestamp {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "DateTime".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "string", "format": "date-time"})
-    }
-}
+pub(crate) use cut_from_an_instant;
 
 #[cfg(test)]
 mod tests {
@@ -255,7 +248,7 @@ mod tests {
             UNIX_EPOCH + Duration::from_secs(253_402_300_800),
             UNIX_EPOCH - Duration::from_micros(62_167_219_200_000_001),
         ] {
-            assert_eq!(Timestamp::try_from(outside), Err(TimestampError(())));
+            assert_eq!(Timestamp::try_from(outside), Err(NO_INSTANT));
         }
     }
 
@@ -285,6 +278,17 @@ mod tests {
             "2026-12-22T21:15:00Z ",
         ] {
             assert!(text.parse::<Timestamp>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_sixtieth_second_is_refused_and_a_leap_second_too() {
+        for text in [
+            "2026-12-22T21:15:60Z",
+            "2016-12-31T23:59:60Z",
+            "2016-12-31T23:59:60.5Z",
+        ] {
+            assert_eq!(text.parse::<Timestamp>(), Err(NO_INSTANT), "{text}");
         }
     }
 
@@ -348,16 +352,5 @@ mod tests {
         assert_eq!(last.to_string(), "9999-12-31T23:59:59.999999Z");
         let first = Timestamp::now() - Duration::MAX;
         assert_eq!(first.to_string(), "0000-01-01T00:00:00Z");
-    }
-
-    #[test]
-    fn its_schema_is_a_date_time_in_place() {
-        assert!(<Timestamp as schemars::JsonSchema>::inline_schema());
-        assert_eq!(
-            schemars::SchemaGenerator::default()
-                .subschema_for::<Timestamp>()
-                .to_value(),
-            serde_json::json!({"type": "string", "format": "date-time"}),
-        );
     }
 }

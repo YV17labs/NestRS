@@ -35,7 +35,7 @@ fn an_order_says_where_its_nulls_go_and_is_closed_by_the_key() {
     let posts = Select::<Post>::unscoped;
     let tags = Select::<PostTag>::unscoped;
     let words = vec![String::from("a")];
-    let listed = Value::List(SqlType::Text, vec![Value::Text("a".into())]);
+    let listed = Value::List(&SqlType::Text, vec![Value::Text("a".into())]);
     for ((text, values), expected, bound) in [
         (written(posts().limit(None)), "", vec![]),
         (

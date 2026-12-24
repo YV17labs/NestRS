@@ -331,3 +331,11 @@ every rmcp JSON-RPC error does, but without the `INVALID_ARGUMENT` class.
 croner evaluates a pattern over jiff 0.2, so the scheduler stays there, and storage with it.
 The ORM's instants are read and written by jiff 1.1, and no signature names it. 0.2 leaves
 the tree when croner does.
+
+## 2026-12-24 — the numbers and the zones of the ORM's columns, all private
+
+- **`rust_decimal`** holds a `numeric`: the market's, 1.43 of 2026-09-02, MIT, 128 bits and
+  `Copy`, in the tree through SeaORM already. `bigdecimal` allocates and has no bound.
+- **`jiff-tzdb`** serves the ORM's days too, so a zone is read from the binary.
+- **`serde_json` is built with `float_roundtrip`**, so a float read from a document is the one
+  written.

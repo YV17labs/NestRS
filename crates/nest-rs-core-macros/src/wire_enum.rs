@@ -2,6 +2,7 @@
 //! and `JsonSchema` routed through `nest_rs_core`, and `async_graphql::Enum`
 //! under its `graphql` key.
 
+use nest_rs_codegen::__private::written_attr;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Fields, Item, ItemEnum};
@@ -33,15 +34,22 @@ fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let graphql_crate =
         graphql.then(|| quote!(#[graphql(crate = "::nest_rs_graphql::async_graphql")]));
 
-    // Our derive leads the developer's attributes: a helper (`#[serde(rename_all)]`)
-    // above the derive that claims it trips `legacy_derive_helpers`.
-    Ok(quote! {
-        #[derive(
+    // `#[column_enum]`, standing under this one, derives them too.
+    let own = written_attr(&item.attrs, "column_enum").is_none().then(|| {
+        quote! {
             ::core::clone::Clone,
             ::core::marker::Copy,
             ::core::fmt::Debug,
             ::core::cmp::PartialEq,
             ::core::cmp::Eq,
+        }
+    });
+
+    // Our derive leads the developer's attributes: a helper (`#[serde(rename_all)]`)
+    // above the derive that claims it trips `legacy_derive_helpers`.
+    Ok(quote! {
+        #[derive(
+            #own
             ::nest_rs_core::__private::serde::Serialize,
             ::nest_rs_core::__private::serde::Deserialize,
             #graphql_derive

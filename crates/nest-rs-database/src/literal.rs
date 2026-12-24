@@ -2,10 +2,10 @@
 
 use std::marker::PhantomData;
 
-use crate::comparison::{Compared, Given, list};
-use crate::condition::{Condition, Node};
+use crate::comparison::Compared;
+use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
-use crate::value::{ColumnType, Scalar};
+use crate::value::ColumnType;
 
 /// What `condition!` and `expression!` expand to: they alone write one, having checked
 /// that its texts read no table and leave no parenthesis.
@@ -33,7 +33,7 @@ impl<E> Literal<E> {
 
     /// The condition it writes.
     pub fn condition(self) -> Condition<E> {
-        Condition::new(Node::Holds(Expr::Written(self.texts, self.slots)))
+        Condition::written(self.texts, self.slots)
     }
 
     /// The value it writes, which a field of type `T` would read.
@@ -53,35 +53,9 @@ pub trait Slot<E, T> {
     fn slot(self) -> Expr;
 }
 
-// `Vec<T>` is no column's type, so the bound on `T` keeps this one apart from the lists'.
 #[diagnostic::do_not_recommend]
-impl<E, T: ColumnType, S: Compared<E, T>> Slot<E, T> for S {
+impl<E, T, S: Compared<E, T>> Slot<E, T> for S {
     fn slot(self) -> Expr {
         self.compared()
-    }
-}
-
-/// One array, whatever its length: `{Post::id} = ANY({ids})`.
-impl<E, T: Scalar, I: Given<T>> Slot<E, Vec<T>> for Vec<I> {
-    fn slot(self) -> Expr {
-        list::<T>(self)
-    }
-}
-
-impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l Vec<I>
-where
-    &'l I: Given<T>,
-{
-    fn slot(self) -> Expr {
-        list::<T>(self)
-    }
-}
-
-impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
-where
-    &'l I: Given<T>,
-{
-    fn slot(self) -> Expr {
-        list::<T>(self)
     }
 }

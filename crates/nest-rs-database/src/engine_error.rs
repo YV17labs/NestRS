@@ -84,6 +84,14 @@ impl EngineError {
         }
     }
 
+    /// The same, which the server refused under `code`.
+    pub(crate) fn under(self, code: &str) -> Self {
+        Self {
+            code: Some(code.into()),
+            ..self
+        }
+    }
+
     pub(crate) fn unanswered() -> Self {
         Self::met(
             ErrorClass::Unanswered,

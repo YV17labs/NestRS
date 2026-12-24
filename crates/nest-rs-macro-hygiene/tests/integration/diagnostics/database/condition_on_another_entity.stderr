@@ -43,8 +43,7 @@ error[E0277]: `nest_rs::database::__private::Column<Post, i64>` does not compare
    |                              |
    |                              required by a bound introduced by this call
    |
-   = note: a secret is compared with a `Secret::from(...)`
-   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
 help: the trait `Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
       but trait `Compared<Post, i64>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
@@ -57,7 +56,7 @@ note: required by a bound in `nest_rs::queue::__private::nest_rs_database::compa
    |
    |         impl<E, T: ColumnType> $of<E, T> {
    |             /// It is `value`.
-   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+   |             pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
    |                                         ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::eq`
 ...
    | comparisons!(Column, Expression);

@@ -1,4 +1,4 @@
-error: unknown #[entity] argument `tabel`; expected `table`, `soft_delete`, `unique` or `index`
+error: unknown #[entity] argument `tabel`; expected `table`, `unique` or `index`
  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:6:10
   |
 6 | #[entity(tabel = "posts")]
@@ -15,6 +15,12 @@ error: #[entity] `index` takes a list of columns — write `index(org_id, slug)`
    |
 13 | #[entity(index, soft_delete)]
    |          ^^^^^
+
+error: unknown #[entity] argument `soft_delete`; expected `table`, `unique` or `index`
+  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:13:17
+   |
+13 | #[entity(index, soft_delete)]
+   |                 ^^^^^^^^^^^
 
 error: unknown #[column] argument `uniqe`; expected `key`, `name`, `generated`, `unique` or `index`
   --> tests/integration/diagnostics/database/entity_unknown_argument.rs:15:14
@@ -34,23 +40,11 @@ error: unknown #[column] argument `names`; expected `key`, `name`, `generated`, 
 18 |     #[column(names = "of")]
    |              ^^^^^
 
-error: #[entity] `soft_delete` stamps `deleted_at`, and `Country` has no such field — add `pub deleted_at: Option<Timestamp>`
-  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:13:17
-   |
-13 | #[entity(index, soft_delete)]
-   |                 ^^^^^^^^^^^
-
 error: #[column] `name` takes a string literal, e.g. `name = "ref"`
   --> tests/integration/diagnostics/database/entity_unknown_argument.rs:25:21
    |
 25 |     #[column(name = iso code, key)]
    |                     ^^^
-
-error: #[entity] `soft_delete` takes no value
-  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:30:10
-   |
-30 | #[entity(soft_delete = "removed_at")]
-   |          ^^^^^^^^^^^
 
 error: #[column] `key` takes no value
   --> tests/integration/diagnostics/database/entity_unknown_argument.rs:32:14

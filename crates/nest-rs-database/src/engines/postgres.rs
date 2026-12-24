@@ -6,7 +6,9 @@ use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use nest_rs_config::{ClientTls, ConfigError};
 use nest_rs_core::{AppIdentity, error_message};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgDatabaseError, PgSeverity, PgSslMode};
+use sqlx::postgres::{
+    PgConnectOptions, PgConnection, PgDatabaseError, PgErrorPosition, PgSeverity, PgSslMode,
+};
 use sqlx::{
     AssertSqlSafe, ConnectOptions as _, Connection as _, Either, Error as SqlxError, Executor as _,
     Postgres, Row as _,
@@ -16,7 +18,9 @@ use crate::config::{DatabaseConfig, Pooler};
 use crate::engine::{Answer, Engine, Session};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::engines::postgres_value;
+use crate::entity::EntityInfo;
 use crate::statement::Statement;
+use crate::table::column_at;
 use crate::url::Address;
 
 /// The variables of libpq's that sqlx reads and leaves no way to unset.
@@ -174,8 +178,9 @@ impl Session for PostgresSession {
                 rows: 0,
                 values: Ok(Vec::new()),
             };
+            let refused = |met| mistyped(&met, entity).unwrap_or_else(|| refused(&met));
             // To its end, whatever a row holds: the connection is then the next caller's.
-            while let Some(next) = answers.try_next().await.map_err(|met| refused(&met))? {
+            while let Some(next) = answers.try_next().await.map_err(refused)? {
                 match next {
                     Either::Left(done) => answer.rows = done.rows_affected(),
                     Either::Right(row) => {
@@ -261,6 +266,22 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     .collect();
     let names = (!names.is_empty()).then(|| format!(" on {}", names.join(", ")));
     EngineError::refused(class, server.code(), &names.unwrap_or_default())
+}
+
+/// That a column of `entity` is not of the type of the app's its field reads: the server
+/// says where it stands, and which type it has in its own words alone.
+fn mistyped(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
+    let server = server(met)?;
+    let Some(PgErrorPosition::Original(at)) = server.position() else {
+        return None;
+    };
+    // A type of another kind, one of the same kind, no such type, no such schema.
+    if !matches!(server.code(), "42804" | "42846" | "42704" | "3F000") {
+        return None;
+    }
+    let place = column_at(entity, at)?;
+    let unreadable = entity.unreadable(place, "another type");
+    Some(unreadable.under(server.code()))
 }
 
 fn server(met: &SqlxError) -> Option<&PgDatabaseError> {

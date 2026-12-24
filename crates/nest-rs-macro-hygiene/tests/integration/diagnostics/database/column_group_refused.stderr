@@ -1,0 +1,35 @@
+error: #[column_group] applies to a struct with named fields, and this is a tuple struct (e.g. `#[column_group] pub struct Address { pub street: String, pub city: String }`)
+ --> tests/integration/diagnostics/database/column_group_refused.rs:6:1
+  |
+6 | pub struct Pair(String, String);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column_group] applies to a struct with named fields, and this is a struct of no field (e.g. `#[column_group] pub struct Address { pub street: String, pub city: String }`)
+ --> tests/integration/diagnostics/database/column_group_refused.rs:9:1
+  |
+9 | pub struct Nothing {}
+  | ^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column_group] takes no arguments: the field holding it names its columns
+  --> tests/integration/diagnostics/database/column_group_refused.rs:11:16
+   |
+11 | #[column_group(name = "address")]
+   |                ^^^^^^^^^^^^^^^^
+
+error: #[column_group] derives `Clone` and `Debug`: take it off
+  --> tests/integration/diagnostics/database/column_group_refused.rs:12:10
+   |
+12 | #[derive(Debug)]
+   |          ^^^^^
+
+error: #[column] applies to a field of an entity: a group's member is named by its field
+  --> tests/integration/diagnostics/database/column_group_refused.rs:14:5
+   |
+14 |     #[column(name = "road")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column_group] takes no condition on a field: what is stored is the same in every build — take it off
+  --> tests/integration/diagnostics/database/column_group_refused.rs:16:5
+   |
+16 |     #[cfg(windows)]
+   |     ^^^^^^^^^^^^^^^

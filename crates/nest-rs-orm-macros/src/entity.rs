@@ -1,13 +1,12 @@
 //! `#[entity(table = "…")]` — the columns, the names and the key a struct declares.
 
-use nest_rs_codegen::__private::{
-    item_shape, parse_each, repeating, site, type_label, ungrouped_type, written_attr,
-};
+use nest_rs_codegen::__private::{item_shape, parse_each, repeating, site, written_attr};
 use nest_rs_codegen::{Grammar, Refusals, repeated_attribute, snake_case};
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser as _};
+use syn::spanned::Spanned as _;
 use syn::{Attribute, Field, Fields, Item, ItemStruct, Type, Visibility};
 
 use crate::index::{List, indexes};
@@ -15,7 +14,7 @@ use crate::relation::{self, Relation};
 
 /// Every key `#[entity]` takes, in the order its unknown-key refusal lists them.
 const ENTITY: Grammar = repeating(
-    Grammar::new("entity", &["table", "soft_delete", "unique", "index"]),
+    Grammar::new("entity", &["table", "unique", "index"]),
     &["unique", "index"],
 );
 
@@ -23,7 +22,7 @@ const ENTITY: Grammar = repeating(
 const COLUMN: Grammar = Grammar::new("column", &["key", "name", "generated", "unique", "index"]);
 
 /// Postgres cuts a longer name instead of refusing it.
-const LONGEST_NAME: usize = 63;
+pub(crate) const LONGEST_NAME: usize = 63;
 
 const MOST_KEYS: usize = 4;
 
@@ -35,12 +34,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let mut item = declared(syn::parse2(input)?)?;
     let mut refusals = Refusals::default();
     let args = EntityArgs::read(args, &item.ident, &mut refusals);
-    unconditional(&item, &mut refusals);
-    underived(&item, &mut refusals);
+    for field in &item.fields {
+        unconditional("entity", "a field", &field.attrs, &mut refusals);
+    }
+    underived("entity", &["Clone", "Debug"], &item.attrs, &mut refusals);
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
-    let deleted_at = args.stamp(&item.ident, &columns, &mut refusals);
+    let deleted_at = stamp(&columns, &mut refusals);
     let mut relations: Vec<Relation> = Vec::new();
     for field in fields {
         let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
@@ -68,7 +69,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         _ => quote!((#(#key_types),*)),
     };
     let idents = columns.iter().map(|column| &column.ident);
-    let types = columns.iter().map(|column| &column.ty);
+    let reads = columns.iter().map(Column::read_from);
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
         #item
@@ -81,12 +82,15 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             type Key = #key_type;
 
             fn info() -> &'static ::nest_rs_database::__private::EntityInfo {
+                const FIELDS: &[::nest_rs_database::__private::FieldInfo] = &[#(#infos),*];
                 static INFO: ::nest_rs_database::__private::EntityInfo =
                     ::nest_rs_database::__private::EntityInfo {
                         name: #name,
                         table: ::nest_rs_database::__private::Table::new(#table),
-                        columns: &[#(#infos),*],
-                        key: &[#(#key),*],
+                        columns: &::nest_rs_database::__private::columns::<{
+                            ::nest_rs_database::__private::place(FIELDS, FIELDS.len())
+                        }>(FIELDS),
+                        key: &[#(::nest_rs_database::__private::place(FIELDS, #key)),*],
                         deleted_at: #deleted_at,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
@@ -98,7 +102,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
             ) -> ::core::result::Result<Self, ::nest_rs_database::__private::EngineError> {
                 ::core::result::Result::Ok(Self {
-                    #(#idents: row.read(&::nest_rs_database::__private::held::<#types>())?),*
+                    #(#idents: #reads),*
                 })
             }
         }
@@ -130,30 +134,46 @@ fn declared(item: Item) -> syn::Result<ItemStruct> {
     ))
 }
 
-/// Refuse a field, or what is read on it, that only some builds have: a column is told by
-/// its place, counted here, before any condition is evaluated.
-fn unconditional(item: &ItemStruct, refusals: &mut Refusals) {
-    for attr in item.fields.iter().flat_map(|field| &field.attrs) {
+/// Refuse `carrier`, or what `decorator` reads among its `attrs`, that only some builds
+/// have: what is stored is read here, before any condition is evaluated.
+pub(crate) fn unconditional(
+    decorator: &str,
+    carrier: &str,
+    attrs: &[Attribute],
+    refusals: &mut Refusals,
+) {
+    for attr in attrs {
         let says = |name| written_attr(std::slice::from_ref(attr), name).is_some();
         let hidden = attr.path().is_ident("cfg_attr") && (says("column") || says("relation"));
         if says("cfg") || hidden {
             refusals.push(syn::Error::new_spanned(
                 attr,
-                "#[entity] takes no condition on a field: a table has the same columns in every \
-                 build — take it off, or put it on a second entity of the same `table`",
+                format!(
+                    "#[{decorator}] takes no condition on {carrier}: what is stored is the same \
+                     in every build — take it off"
+                ),
             ));
         }
     }
 }
 
-/// Refuse what `item` derives and the macro does already.
-fn underived(item: &ItemStruct, refusals: &mut Refusals) {
-    let attrs = item.attrs.iter();
-    let derives = attrs.filter(|attr| attr.path().is_ident("derive"));
+/// Refuse each of `derived`, which `decorator` derives, written again among `attrs`.
+pub(crate) fn underived(
+    decorator: &str,
+    derived: &[&str],
+    attrs: &[Attribute],
+    refusals: &mut Refusals,
+) {
+    let derives = attrs.iter().filter(|attr| attr.path().is_ident("derive"));
     let lists = derives.filter_map(|attr| attr.meta.require_list().ok());
     for word in lists.flat_map(|list| list.tokens.clone()) {
-        if ["Clone", "Debug"].contains(&&*word.to_string()) {
-            let why = "#[entity] derives `Clone` and `Debug`: take it off";
+        if derived.contains(&&*word.to_string()) {
+            let names = format!("`{}`", derived.join("`, `"));
+            let names = match names.rsplit_once(", ") {
+                Some((first, last)) => format!("{first} and {last}"),
+                None => names,
+            };
+            let why = format!("#[{decorator}] derives {names}: take it off");
             refusals.push(syn::Error::new_spanned(word, why));
         }
     }
@@ -163,26 +183,21 @@ fn underived(item: &ItemStruct, refusals: &mut Refusals) {
 struct EntityArgs {
     /// `table`'s, or the entity's own name in snake case.
     table: String,
-    /// Where `soft_delete` is written.
-    soft_delete: Option<Span>,
     /// Each `unique(…)` and `index(…)`, as written.
     lists: Vec<List>,
-    /// Whether all it says was read.
-    whole: bool,
 }
 
 impl EntityArgs {
     fn read(args: TokenStream, entity: &Ident, refusals: &mut Refusals) -> Self {
         let mut table = (snake_case(&entity.unraw().to_string()), entity.span());
-        let (mut soft_delete, mut lists, mut whole) = (None, Vec::new(), true);
+        let mut lists = Vec::new();
         let read = |input: ParseStream<'_>| {
-            parse_each(&ENTITY, input, &mut whole, |arg| {
+            parse_each(&ENTITY, input, &mut true, |arg| {
                 match arg.key() {
                     "table" => {
                         let written = arg.str_lit("billing.invoice")?;
                         table = (written.value(), written.span());
                     }
-                    "soft_delete" => soft_delete = Some(arg.ident().span()),
                     kind => lists.push(List::read(kind, arg.ident().span(), arg.input())?),
                 }
                 Ok(())
@@ -190,66 +205,44 @@ impl EntityArgs {
         };
         refusals.handle(read.parse2(args));
         let (table, at) = table;
-        if table.split('.').count() > 2 || !table.split('.').all(is_a_name) {
-            refusals.push(syn::Error::new(
-                at,
-                format!(
-                    "{}: `{table}` is not a table's name — letters, digits and `_`, after its \
-                     schema and a dot where it has one, {LONGEST_NAME} bytes at most each",
-                    site("entity", Some("table"))
-                ),
-            ));
-        }
-        Self {
-            table,
-            soft_delete,
-            lists,
-            whole,
-        }
-    }
-
-    /// Where a deleted row says so, held to its type.
-    fn stamp(&self, entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> TokenStream {
-        let entity = entity.unraw();
-        let place = place(columns, &format_ident!("deleted_at"));
-        let Some(at) = self.soft_delete else {
-            if let Some(stamp) = place.map(|place| &columns[place])
-                && self.whole
-                && type_label(ungrouped_type(&stamp.ty)) == "Option<Timestamp>"
-            {
-                refusals.push(syn::Error::new(
-                    stamp.ident.span(),
-                    format!(
-                        "`{entity}` does not say `soft_delete`, so its deleted rows would be read \
-                         — write `#[entity(soft_delete)]`, or name the field otherwise and keep \
-                         its column with `#[column(name = {:?})]`",
-                        stamp.name
-                    ),
-                ));
-            }
-            return quote!(::core::option::Option::None);
-        };
-        let by = site("entity", Some("soft_delete"));
-        let Some(place) = place else {
-            refusals.push(syn::Error::new(
-                at,
-                format!(
-                    "{by} stamps `deleted_at`, and `{entity}` has no such field — add `pub \
-                     deleted_at: Option<Timestamp>`"
-                ),
-            ));
-            return TokenStream::new();
-        };
-        let column = &columns[place];
-        column.written_by(&by, refusals);
-        let ty = &column.ty;
-        quote!(::core::option::Option::Some(
-            ::nest_rs_database::__private::stamp::<#ty>(#place)
-        ))
+        refusals.handle(qualified(&table, at, ("entity", "table"), "a table's name"));
+        Self { table, lists }
     }
 }
 
-/// Whether `part`, quoted alone, names one table, schema or column.
+/// Where a deleted row says so: the field `deleted_at`, held to its type.
+fn stamp(columns: &[Column], refusals: &mut Refusals) -> TokenStream {
+    let Some(place) = place(columns, &format_ident!("deleted_at")) else {
+        return quote!(::core::option::Option::None);
+    };
+    columns[place].written_by("a soft delete", refusals);
+    let (ty, at) = columns[place].ty();
+    let place = quote_spanned!(at=> ::nest_rs_database::__private::stamp::<#ty>(FIELDS, #place));
+    quote!(::core::option::Option::Some(#place))
+}
+
+/// Refuse `name`, which `key` of `decorator` gives, where it is no `what`: one after its
+/// schema's where it has one.
+pub(crate) fn qualified(
+    name: &str,
+    at: Span,
+    (decorator, key): (&str, &str),
+    what: &str,
+) -> syn::Result<()> {
+    if name.split('.').count() <= 2 && name.split('.').all(is_a_name) {
+        return Ok(());
+    }
+    Err(syn::Error::new(
+        at,
+        format!(
+            "{}: `{name}` is not {what} — letters, digits and `_`, after its schema and a dot \
+             where it has one, {LONGEST_NAME} bytes at most each",
+            site(decorator, Some(key))
+        ),
+    ))
+}
+
+/// Whether `part`, quoted alone, names one table, type, schema or column.
 fn is_a_name(part: &str) -> bool {
     !part.is_empty()
         && part.len() <= LONGEST_NAME
@@ -287,6 +280,14 @@ pub(crate) fn taken(
         refusals.push(syn::Error::new_spanned(again, repeated_attribute(name)));
     }
     taken
+}
+
+/// `ident` as a name the macro writes: no lint of the developer's crate reads its case, its
+/// use or its documentation.
+pub(crate) fn quiet(ident: &Ident) -> Ident {
+    let mut ident = ident.clone();
+    ident.set_span(Span::call_site().located_at(ident.span()));
+    ident
 }
 
 /// The place of the field `name` among `columns`.
@@ -395,39 +396,56 @@ impl Column {
         ));
     }
 
-    /// The constant naming it, whose span is the macro's: no lint of the developer's
-    /// crate reads its case, its use or its documentation.
+    /// Its type, and where what is asked of it is said.
+    pub(crate) fn ty(&self) -> (&Type, Span) {
+        (&self.ty, Span::call_site().located_at(self.ty.span()))
+    }
+
+    /// The constant naming it.
     fn constant(&self, entity: &Ident) -> TokenStream {
         let Self {
-            vis,
-            ty,
-            name,
-            ident,
-            ..
+            vis, name, ident, ..
         } = self;
+        let (ty, at) = self.ty();
         let doc = format!("The `{}` column.", ident.unraw());
-        let mut constant = ident.clone();
-        constant.set_span(Span::call_site().located_at(ident.span()));
-        let (kind, built) = if self.generated.is_some() {
-            (quote!(Expression), quote!(generated))
+        let constant = quiet(ident);
+        let database = quote_spanned!(at=> ::nest_rs_database::__private);
+        let (kind, named) = if self.generated.is_some() {
+            let kind = quote_spanned!(at=> #database::Expression<#entity, #ty>);
+            (kind, quote_spanned!(at=> #database::generated(#name)))
         } else {
-            (quote!(Column), quote!(column))
+            let kind = quote_spanned!(at=> #database::Constant<#entity, #ty>);
+            let named = quote_spanned!(at=> <#kind>::__nestrs_named(#name));
+            (kind, named)
         };
-        quote! {
-            #[doc = #doc]
-            #vis const #constant: ::nest_rs_database::__private::#kind<#entity, #ty> =
-                ::nest_rs_database::__private::#built(#name);
-        }
+        // Of one span but its name, so that a type that is no column's is refused once for
+        // the constant, where it is written.
+        let vis = vis.to_token_stream().into_iter().map(|mut token| {
+            token.set_span(at);
+            token
+        });
+        quote_spanned!(at=> #[doc = #doc] #(#vis)* const #constant: #kind = #named;)
     }
 
     fn info(&self) -> TokenStream {
-        let Self {
-            ident, ty, name, ..
-        } = self;
-        let field = ident.unraw().to_string();
-        let generated = self.generated.map(|_| quote!(.generated()));
-        let held = quote!(&::nest_rs_database::__private::held::<#ty>());
-        quote!(::nest_rs_database::__private::ColumnInfo::of(#field, #name, #held) #generated)
+        let (field, name) = (self.ident.unraw().to_string(), &self.name);
+        let (ty, at) = self.ty();
+        let generated = self.generated.is_some();
+        quote_spanned! {at=>
+            ::nest_rs_database::__private::FieldInfo {
+                field: #field,
+                column: #name,
+                members: <#ty as ::nest_rs_database::__private::Field>::MEMBERS,
+                nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
+                generated: #generated,
+            }
+        }
+    }
+
+    /// The next value of its type in `row`.
+    fn read_from(&self) -> TokenStream {
+        let (ty, at) = self.ty();
+        quote_spanned!(at=> <#ty as ::nest_rs_database::__private::Field>::read(row)?)
     }
 }
 

@@ -53,6 +53,16 @@ pub struct Condition<E> {
     of: PhantomData<fn() -> E>,
 }
 
+/// What a `ne` that is not there would ask, for its refusal to say what to write.
+#[diagnostic::on_unimplemented(
+    message = "a group and a path of a document have no `ne`",
+    label = "write `!x.eq(...)`, which keeps every row holding anything else, or nothing"
+)]
+pub trait Unequal<E> {
+    /// Nothing answers it.
+    fn unequal(self) -> Condition<E>;
+}
+
 #[derive(Clone)]
 pub(crate) enum Node {
     Compare(Expr, Op, Expr),
@@ -105,6 +115,20 @@ impl<E> Condition<E> {
             node,
             of: PhantomData,
         }
+    }
+
+    /// The one `texts` write, one of `slots` standing between each and the next.
+    pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>) -> Self {
+        Self::new(Node::Holds(Expr::Written(texts, slots)))
+    }
+
+    /// The same, and false where `held` is null, of which SQL answers nothing: `!` before it
+    /// then keeps the row.
+    pub(crate) fn false_of_a_null(self, held: Expr, nullable: bool) -> Self {
+        if !nullable {
+            return self;
+        }
+        Self::new(Node::All(vec![self.node, Node::Null(held, false)]))
     }
 
     /// The one every row meets.

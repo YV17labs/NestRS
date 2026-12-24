@@ -1,5 +1,0 @@
-error: #[entity] `soft_delete` stamps `deleted_at`, and `Post` has no such field — add `pub deleted_at: Option<Timestamp>`
- --> tests/integration/diagnostics/database/soft_delete_without_its_stamp.rs:5:10
-  |
-5 | #[entity(soft_delete)]
-  |          ^^^^^^^^^^^

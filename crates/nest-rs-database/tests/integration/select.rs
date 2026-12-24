@@ -12,16 +12,26 @@ struct Invoice {
 }
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
-#[entity(soft_delete)]
+#[entity]
 struct Post {
     id: i64,
     #[column(name = "removed_at")]
     deleted_at: Option<Timestamp>,
 }
 
+/// The column under another name of the entity's says something else.
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Audit {
+    id: i64,
+    #[column(name = "deleted_at")]
+    removed_at: Option<Timestamp>,
+}
+
 const INVOICES: &str = r#"SELECT t1."id", t1."ref" FROM "billing"."invoice" AS t1"#;
 const POSTS: &str =
     r#"SELECT t1."id", t1."removed_at" FROM "post" AS t1 WHERE t1."removed_at" IS NULL"#;
+const AUDITS: &str = r#"SELECT t1."id", t1."deleted_at" FROM "audit" AS t1"#;
 
 #[test]
 fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value() {
@@ -30,6 +40,11 @@ fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value
     for (statement, text, values) in [
         (invoices().statement(), INVOICES.to_owned(), vec![]),
         (posts().statement(), POSTS.to_owned(), vec![]),
+        (
+            Select::<Audit>::unscoped().statement(),
+            AUDITS.to_owned(),
+            vec![],
+        ),
         (
             posts().offset(40).limit(20).statement(),
             format!("{POSTS} LIMIT $1::bigint OFFSET $2::bigint"),

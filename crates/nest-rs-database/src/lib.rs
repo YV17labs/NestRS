@@ -71,6 +71,8 @@ mod atomic;
 #[cfg(feature = "postgres")]
 mod column;
 #[cfg(feature = "postgres")]
+mod column_name;
+#[cfg(feature = "postgres")]
 mod comparison;
 #[cfg(feature = "postgres")]
 mod condition;
@@ -78,6 +80,12 @@ mod condition;
 mod config;
 #[cfg(feature = "postgres")]
 mod connection;
+#[cfg(feature = "postgres")]
+mod date;
+#[cfg(feature = "postgres")]
+mod day;
+#[cfg(feature = "postgres")]
+mod decimal;
 #[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
@@ -95,9 +103,19 @@ mod executor;
 #[cfg(feature = "postgres")]
 mod expression;
 #[cfg(feature = "postgres")]
+mod field;
+#[cfg(feature = "postgres")]
+mod finite;
+#[cfg(feature = "postgres")]
+mod json;
+#[cfg(feature = "postgres")]
+mod json_path;
+#[cfg(feature = "postgres")]
 mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
+#[cfg(feature = "postgres")]
+mod local_date_time;
 #[cfg(feature = "postgres")]
 mod module;
 mod notice;
@@ -117,8 +135,14 @@ mod sql;
 #[cfg(feature = "postgres")]
 mod statement;
 #[cfg(feature = "postgres")]
+mod stored_as;
+#[cfg(feature = "postgres")]
 mod table;
 mod target;
+#[cfg(feature = "postgres")]
+mod text;
+#[cfg(feature = "postgres")]
+mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
 mod unit;
@@ -152,18 +176,28 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
-        column::{Column, column},
-        comparison::{Bounds, Compared, Given},
-        condition::Condition,
+        column::Column,
+        column_name::ColumnName,
+        comparison::{Bounds, Compared, Containing, Given},
+        condition::{Condition, Unequal},
         config::{DatabaseConfig, Pooler},
+        date::Date,
+        day::Day,
+        decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
-        entity::{ColumnInfo, Entity, EntityInfo, Held, IndexInfo, KeyValue, Stamp, held, stamp},
+        entity::{ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, stamp},
         expression::{Expression, generated},
+        field::{
+            Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
+        },
+        json::{Document, Json},
+        json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
         literal::{Literal, Slot},
+        local_date_time::LocalDateTime,
         module::{DatabaseModule, DatabaseSetup},
-        order::{NullsSaid, OrderBy, Said, Unsaid},
+        order::{Nulls, NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         relation::{
             BelongsTo, Emptied, FoundBy, OnDelete, Pointing, RelationInfo, set_null, target,
@@ -171,10 +205,16 @@ pub mod __private {
         row_reader::RowReader,
         select::Select,
         statement::Statement,
+        stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         table::Table,
-        timestamp::{Timestamp, TimestampError},
+        text::TextError,
+        time::Time,
+        timestamp::Timestamp,
         url::DatabaseUrl,
-        value::{ColumnType, Ordered, Scalar, SqlType, Value},
+        value::{
+            Array, ColumnType, Equal, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value,
+            Whole, is_no,
+        },
     };
 
     /// The span targets this crate owns.

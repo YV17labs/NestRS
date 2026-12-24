@@ -16,6 +16,6 @@ pub struct Comment {
 fn main() {
     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
     let _ = condition!("{Post::id} = {Comment::id}");
-    let _ = Select::<Post>::unscoped().filter(condition!("now() > {1.5}"));
+    let _ = Select::<Post>::unscoped().filter(condition!("now() > {1_u64}"));
     let _ = condition!("{Post::id} = ANY({[1_i64, 2]})");
 }

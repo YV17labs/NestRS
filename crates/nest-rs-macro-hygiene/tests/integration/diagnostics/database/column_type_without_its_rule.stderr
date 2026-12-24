@@ -1,0 +1,15 @@
+error[E0277]: nothing says which `std::string::String` is a `Email`
+ --> tests/integration/diagnostics/database/column_type_without_its_rule.rs:6:12
+  |
+5 | #[column_type(String)]
+  | ---------------------- in this attribute macro expansion
+6 | pub struct Email(String);
+  |            ^^^^^ unsatisfied trait bound
+  |
+help: the trait `nest_rs::database::__private::ParsedFrom<std::string::String>` is not implemented for `Email`
+ --> tests/integration/diagnostics/database/column_type_without_its_rule.rs:6:1
+  |
+6 | pub struct Email(String);
+  | ^^^^^^^^^^^^^^^^
+  = note: write `impl TryFrom<std::string::String> for Email`, the one place that says it, or `impl From<std::string::String>` where every one is
+  = note: this error originates in the attribute macro `column_type` (in Nightly builds, run with -Z macro-backtrace for more info)

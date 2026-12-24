@@ -165,7 +165,7 @@ pub mod __private {
     #[cfg(feature = "postgres")]
     pub use crate::{
         column::{Column, column},
-        comparison::{Bounds, Compared, Given},
+        comparison::{Bounds, Compared, Containing, Given},
         condition::Condition,
         config::{DatabaseConfig, Pooler},
         date::Date,
@@ -192,7 +192,7 @@ pub mod __private {
         time::Time,
         timestamp::Timestamp,
         url::DatabaseUrl,
-        value::{ColumnType, Ordered, Scalar, SqlType, Value},
+        value::{Array, ColumnType, Listed, Ordered, Scalar, SqlType, Value, Whole},
     };
 
     /// The span targets this crate owns.

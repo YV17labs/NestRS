@@ -47,6 +47,10 @@ pub enum SqlType {
     Time,
     /// `timestamp`, without a zone.
     LocalDateTime,
+    /// `bytea`.
+    Bytes,
+    /// An array of the type.
+    Array(&'static SqlType),
 }
 
 /// The database's word for it.
@@ -67,6 +71,8 @@ impl fmt::Display for SqlType {
             Self::Date => "date",
             Self::Time => "time",
             Self::LocalDateTime => "timestamp",
+            Self::Bytes => "bytea",
+            Self::Array(item) => return write!(f, "{item}[]"),
         })
     }
 }
@@ -106,15 +112,17 @@ pub enum Value {
     Time(Time),
     /// A `timestamp`, without a zone.
     LocalDateTime(LocalDateTime),
+    /// A `bytea`.
+    Bytes(Vec<u8>),
     /// One array of values of the type, none a null.
-    List(SqlType, Vec<Value>),
+    List(&'static SqlType, Vec<Value>),
 }
 
 impl Value {
-    /// Its type, a list's being its values'.
+    /// Its type.
     pub(crate) fn sql(&self) -> SqlType {
         match self {
-            Self::Null(sql) | Self::List(sql, _) => *sql,
+            Self::Null(sql) => *sql,
             Self::Uuid(_) => SqlType::Uuid,
             Self::Text(_) => SqlType::Text,
             Self::SmallInt(_) => SqlType::SmallInt,
@@ -129,6 +137,8 @@ impl Value {
             Self::Date(_) => SqlType::Date,
             Self::Time(_) => SqlType::Time,
             Self::LocalDateTime(_) => SqlType::LocalDateTime,
+            Self::Bytes(_) => SqlType::Bytes,
+            Self::List(item, _) => SqlType::Array(item),
         }
     }
 
@@ -165,20 +175,36 @@ pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     fn from_value(value: Value) -> Result<Self, String>;
 }
 
+/// What is given as itself, and not item by item as a list is.
+pub trait Whole: ColumnType {}
+
+/// What an array holds, and a list of values to compare with.
+#[diagnostic::on_unimplemented(
+    message = "a list holds no `{Self}`",
+    note = "it holds values of one column each: no `Option`, no other list, no document"
+)]
+pub trait Listed: Scalar {}
+
+/// An array of values.
+pub trait Array: Scalar {
+    /// What each of them is.
+    type Item: Listed;
+}
+
 /// A value an order may tell: every one but a `Secret`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is compared for equality alone",
     label = "an order of it would tell it letter by letter",
     note = "ask `.eq(...)`, `.is_in(...)` or `.is_null()`"
 )]
-pub trait Ordered: Scalar {}
+pub trait Ordered: Listed {}
 
 /// What a field of an entity holds: a scalar, or an `Option` of one where its column
 /// may be null.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, or an `Option` of one",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either",
     note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -214,6 +240,8 @@ macro_rules! scalars {
             }
         }
 
+        impl Whole for $rust {}
+        impl Listed for $rust {}
         impl Ordered for $rust {}
     )*};
 }
@@ -229,6 +257,7 @@ scalars! {
     f32 => Real,
     f64 => Double,
     IpAddr => Inet,
+    Vec<u8> => Bytes,
     Decimal => Numeric,
     Date => Date,
     Time => Time,
@@ -253,6 +282,8 @@ impl Scalar for i8 {
     }
 }
 
+impl Whole for i8 {}
+impl Listed for i8 {}
 impl Ordered for i8 {}
 
 impl Scalar for Secret<String> {
@@ -266,6 +297,32 @@ impl Scalar for Secret<String> {
         <String as Scalar>::from_value(value).map(Self::new)
     }
 }
+
+impl Whole for Secret<String> {}
+impl Listed for Secret<String> {}
+
+impl<T: Listed> Scalar for Vec<T> {
+    const SQL: SqlType = SqlType::Array(&T::SQL);
+
+    fn into_value(self) -> Value {
+        let items = self.into_iter().map(Scalar::into_value);
+        Value::List(&T::SQL, items.collect())
+    }
+
+    fn from_value(value: Value) -> Result<Self, String> {
+        match value {
+            Value::List(_, items) => items.into_iter().map(Scalar::from_value).collect(),
+            other => Err(other.kind()),
+        }
+    }
+}
+
+impl<T: Listed> Array for Vec<T> {
+    type Item = T;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar> Whole for Option<T> {}
 
 #[diagnostic::do_not_recommend]
 impl<T: Scalar> ColumnType for T {

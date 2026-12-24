@@ -1,0 +1,114 @@
+error[E0277]: `Vec<Vec<i64>>` is no column type
+  --> tests/integration/diagnostics/database/list_of_no_value.rs:16:16
+   |
+16 |     pub cells: Vec<Vec<i64>>,
+   |                ^^^^^^^^^^^^^ nothing says how it is stored
+   |
+   = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<Vec<i64>>`
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either
+   = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+note: required by a bound in `nest_rs::database::__private::held`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn held<T: ColumnType>() -> Held<T> {
+   |                      ^^^^^^^^^^ required by this bound in `held`
+
+error[E0277]: `Vec<std::option::Option<i64>>` is no column type
+  --> tests/integration/diagnostics/database/list_of_no_value.rs:17:16
+   |
+17 |     pub votes: Vec<Option<i64>>,
+   |                ^^^^^^^^^^^^^^^^ nothing says how it is stored
+   |
+   = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Vec<std::option::Option<i64>>`
+   = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `Vec` of one, or an `Option` of either
+   = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+note: required by a bound in `nest_rs::database::__private::held`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn held<T: ColumnType>() -> Held<T> {
+   |                      ^^^^^^^^^^ required by this bound in `held`
+
+error[E0277]: a list holds no `Vec<std::string::String>`
+  --> tests/integration/diagnostics/database/list_of_no_value.rs:21:26
+   |
+21 |     let _ = Post::labels.is_in([vec![String::from("a")]]);
+   |                          ^^^^^ the trait `nest_rs::database::__private::Listed` is not implemented for `Vec<std::string::String>`
+   |
+   = note: it holds values of one column each: no `Option`, no other list, no document
+help: the trait `nest_rs::database::__private::Listed` is implemented for `Vec<u8>`
+  --> $WORKSPACE/crates/nest-rs-database/src/value.rs
+   |
+   |           impl Listed for $rust {}
+   |           ^^^^^^^^^^^^^^^^^^^^^
+...
+   | / scalars! {
+   | |     Uuid => Uuid,
+   | |     String => Text,
+   | |     i16 => SmallInt,
+...  |
+   | |     LocalDateTime => LocalDateTime,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::is_in`
+  --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+...
+   |             pub fn is_in(
+...
+   |                 T::Scalar: Listed,
+   |                            ^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl Column<E, T>>::is_in`
+...
+   | comparisons!(Column, Expression);
+   | -------------------------------- in this macro invocation
+   = note: this error originates in the macro `scalars` which comes from the expansion of the macro `comparisons` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `Vec<std::string::String>` is compared for equality alone
+  --> tests/integration/diagnostics/database/list_of_no_value.rs:22:26
+   |
+22 |     let _ = Post::labels.asc();
+   |                          ^^^ an order of it would tell it letter by letter
+   |
+   = help: the trait `nest_rs::database::__private::Ordered` is not implemented for `Vec<std::string::String>`
+   = note: ask `.eq(...)`, `.is_in(...)` or `.is_null()`
+help: the trait `nest_rs::database::__private::Ordered` is implemented for `Vec<u8>`
+  --> $WORKSPACE/crates/nest-rs-database/src/value.rs
+   |
+   |           impl Ordered for $rust {}
+   |           ^^^^^^^^^^^^^^^^^^^^^^
+...
+   | / scalars! {
+   | |     Uuid => Uuid,
+   | |     String => Text,
+   | |     i16 => SmallInt,
+...  |
+   | |     LocalDateTime => LocalDateTime,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `nest_rs::queue::__private::nest_rs_database::order::<impl nest_rs::database::__private::Column<E, T>>::asc`
+  --> $WORKSPACE/crates/nest-rs-database/src/order.rs
+   |
+   |         impl<E, T: ColumnType> $of<E, T> {
+   |             /// The least first.
+   |             pub fn asc(self) -> OrderBy<E, T::Nulls>
+   |             where
+   |                 T::Scalar: Ordered,
+   |                            ^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::order::<impl Column<E, T>>::asc`
+...
+   | orders!(Column, Expression);
+   | --------------------------- in this macro invocation
+   = note: this error originates in the macro `scalars` which comes from the expansion of the macro `orders` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `contains_all` exists for struct `nest_rs::database::__private::Column<Post, std::string::String>`, but its trait bounds were not satisfied
+  --> tests/integration/diagnostics/database/list_of_no_value.rs:23:25
+   |
+23 |     let _ = Post::title.contains_all(["a"]);
+   |                         ^^^^^^^^^^^^
+   |
+  ::: $RUST/alloc/src/string.rs
+   |
+   | pub struct String {
+   | ----------------- doesn't satisfy `_: Array`
+   |
+   = note: the following trait bounds were not satisfied:
+           `std::string::String: nest_rs::database::__private::Array`

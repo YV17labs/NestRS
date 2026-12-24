@@ -8,7 +8,7 @@ use crate::date::Date;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
 use crate::timestamp::Timestamp;
-use crate::value::{ColumnType, Ordered, Scalar, Value};
+use crate::value::{Array, ColumnType, Listed, Ordered, Scalar, Value, Whole};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -19,14 +19,14 @@ pub trait Given<T>: Compared<(), T> {
 }
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar> Given<T> for T {
+impl<T: Scalar + Whole> Given<T> for T {
     fn given(self) -> T {
         self
     }
 }
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar> Given<T> for &T {
+impl<T: Scalar + Whole> Given<T> for &T {
     fn given(self) -> T {
         self.clone()
     }
@@ -60,14 +60,14 @@ pub trait Compared<E, T> {
 }
 
 #[diagnostic::do_not_recommend]
-impl<E, T: ColumnType> Compared<E, T> for T {
+impl<E, T: Whole> Compared<E, T> for T {
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self))
     }
 }
 
 #[diagnostic::do_not_recommend]
-impl<E, T: ColumnType> Compared<E, T> for &T {
+impl<E, T: Whole> Compared<E, T> for &T {
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self.clone()))
     }
@@ -84,6 +84,51 @@ impl<E> Compared<E, String> for &str {
 impl<E> Compared<E, String> for &&str {
     fn compared(self) -> Expr {
         Expr::Value(Value::Text((*self).to_owned()))
+    }
+}
+
+/// So that a list of arrays is refused once, for what it lists.
+#[diagnostic::do_not_recommend]
+impl<T: Listed + Whole> Given<Vec<T>> for Vec<T> {
+    fn given(self) -> Vec<T> {
+        self
+    }
+}
+
+impl Given<Vec<u8>> for &[u8] {
+    fn given(self) -> Vec<u8> {
+        self.to_vec()
+    }
+}
+
+impl<E> Compared<E, Vec<u8>> for &[u8] {
+    fn compared(self) -> Expr {
+        Expr::Value(Value::Bytes(self.to_vec()))
+    }
+}
+
+/// One array, whatever its length: `{Post::id} = ANY({ids})`.
+impl<E, T: Listed, I: Given<T>> Compared<E, Vec<T>> for Vec<I> {
+    fn compared(self) -> Expr {
+        list::<T>(self)
+    }
+}
+
+impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l Vec<I>
+where
+    &'l I: Given<T>,
+{
+    fn compared(self) -> Expr {
+        list::<T>(self)
+    }
+}
+
+impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l [I]
+where
+    &'l I: Given<T>,
+{
+    fn compared(self) -> Expr {
+        list::<T>(self)
     }
 }
 
@@ -129,21 +174,56 @@ fn value<T: Scalar>(given: impl Given<T>) -> Expr {
 }
 
 /// Several values, bound as one.
-pub(crate) fn list<T: Scalar>(given: impl IntoIterator<Item: Given<T>>) -> Expr {
+pub(crate) fn list<T: Listed>(given: impl IntoIterator<Item: Given<T>>) -> Expr {
     let values = given.into_iter().map(|one| Scalar::into_value(one.given()));
-    Expr::Value(Value::List(T::SQL, values.collect()))
+    Expr::Value(Value::List(&T::SQL, values.collect()))
 }
 
 /// `text` with every character a pattern reads as another escaped.
-fn escaped(text: impl Given<String>) -> String {
+fn escaped(text: String) -> String {
     let mut escaped = String::new();
-    for letter in text.given().chars() {
+    for letter in text.chars() {
         if matches!(letter, '\\' | '%' | '_') {
             escaped.push('\\');
         }
         escaped.push(letter);
     }
     escaped
+}
+
+/// A value something may stand in: a part in a text, an item in an array.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is neither a text nor an array, which `contains` looks in",
+    note = "a secret is compared for equality alone: a search in it would tell it letter by letter"
+)]
+pub trait Containing: Scalar {
+    /// What may stand in it.
+    type Part;
+
+    /// That `part` stands in `held`.
+    fn contains<E>(held: Expr, part: Self::Part) -> Condition<E>;
+}
+
+impl Containing for String {
+    type Part = Self;
+
+    fn contains<E>(held: Expr, part: Self) -> Condition<E> {
+        let pattern = Value::Text(format!("%{}%", escaped(part)));
+        compare(held, Op::Like, Expr::Value(pattern))
+    }
+}
+
+impl<T: Listed> Containing for Vec<T> {
+    type Part = T;
+
+    fn contains<E>(held: Expr, part: T) -> Condition<E> {
+        holds_all(held, Expr::Value(Scalar::into_value(vec![part])))
+    }
+}
+
+/// That the array `held` holds every item of `items`.
+fn holds_all<E>(held: Expr, items: Expr) -> Condition<E> {
+    Condition::written(&["", " @> ", ""], vec![held, items])
 }
 
 macro_rules! comparisons {
@@ -200,7 +280,10 @@ macro_rules! comparisons {
             pub fn is_in(
                 self,
                 values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E> {
+            ) -> Condition<E>
+            where
+                T::Scalar: Listed,
+            {
                 compare(self, Op::In, list(values))
             }
 
@@ -208,7 +291,10 @@ macro_rules! comparisons {
             pub fn not_in(
                 self,
                 values: impl IntoIterator<Item: Given<T::Scalar>>,
-            ) -> Condition<E> {
+            ) -> Condition<E>
+            where
+                T::Scalar: Listed,
+            {
                 compare(self, Op::NotIn, list(values))
             }
 
@@ -231,6 +317,41 @@ macro_rules! comparisons {
                     Some(Node::compare(held.clone(), op, value(bound.clone())))
                 });
                 Condition::new(Node::All(bounds.collect()))
+            }
+
+            /// `part` stands in it: a text in a text, `%` and `_` being letters like any
+            /// other, or an item in an array.
+            pub fn contains(
+                self,
+                part: impl Given<<T::Scalar as Containing>::Part>,
+            ) -> Condition<E>
+            where
+                T::Scalar: Containing,
+            {
+                <T::Scalar as Containing>::contains(self.into(), part.given())
+            }
+        }
+
+        impl<E, T: ColumnType<Scalar: Array>> $of<E, T> {
+            /// Every one of `values` stands in it, whatever their order.
+            pub fn contains_all(
+                self,
+                values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
+            ) -> Condition<E> {
+                holds_all(self.into(), list(values))
+            }
+
+            /// One of `values` at least stands in it.
+            pub fn overlaps(
+                self,
+                values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
+            ) -> Condition<E> {
+                Condition::written(&["", " && ", ""], vec![self.into(), list(values)])
+            }
+
+            /// How many items it holds; null where it is null.
+            pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
+                Expression::new(Expr::Written(&["cardinality(", ")"], vec![self.into()]))
             }
         }
 
@@ -261,19 +382,14 @@ macro_rules! comparisons {
         }
 
         impl<E, T: ColumnType<Scalar = String>> $of<E, T> {
-            /// `text` stands in it, `%` and `_` being letters like any other.
-            pub fn contains(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("%{}%", escaped(text)))
-            }
-
             /// It starts with `text`, `%` and `_` being letters like any other.
             pub fn starts_with(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("{}%", escaped(text)))
+                self.like(format!("{}%", escaped(text.given())))
             }
 
             /// It ends with `text`, `%` and `_` being letters like any other.
             pub fn ends_with(self, text: impl Given<String>) -> Condition<E> {
-                self.like(format!("%{}", escaped(text)))
+                self.like(format!("%{}", escaped(text.given())))
             }
 
             /// It follows `pattern`, taken as written.

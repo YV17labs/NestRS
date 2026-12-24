@@ -36,6 +36,9 @@ const fn oids(sql: SqlType) -> (u32, u32) {
         SqlType::Date => (1082, 1182),
         SqlType::Time => (1083, 1183),
         SqlType::LocalDateTime => (1114, 1115),
+        SqlType::Bytes => (17, 1001),
+        // No array holds another.
+        SqlType::Array(item) => (oids(*item).1, 0),
     }
 }
 
@@ -97,13 +100,7 @@ impl Encode<'_, Postgres> for Bound<'_> {
 
     /// Said for a null and a list too, which Postgres would otherwise have to guess.
     fn produces(&self) -> Option<PgTypeInfo> {
-        let (one, list) = oids(self.0.sql());
-        let oid = if matches!(self.0, Value::List(..)) {
-            list
-        } else {
-            one
-        };
-        Some(PgTypeInfo::with_oid(Oid(oid)))
+        Some(PgTypeInfo::with_oid(Oid(oids(self.0.sql()).0)))
     }
 }
 
@@ -222,11 +219,12 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
             put(&i32::try_from(days)?.to_be_bytes(), out)?;
         }
         Value::Time(held) => put(&held.0.as_microsecond().to_be_bytes(), out)?,
-        Value::List(sql, held) => {
+        Value::Bytes(held) => put(held, out)?,
+        Value::List(item, held) => {
             // One dimension, no null said, the type, the count, and the first index.
             put(&1_i32.to_be_bytes(), out)?;
             put(&0_i32.to_be_bytes(), out)?;
-            put(&oids(*sql).0.to_be_bytes(), out)?;
+            put(&oids(**item).0.to_be_bytes(), out)?;
             put(&i32::try_from(held.len())?.to_be_bytes(), out)?;
             put(&1_i32.to_be_bytes(), out)?;
             for value in held {
@@ -280,6 +278,9 @@ const UNWRITTEN: &str = "what its type does not write";
 
 /// The value `bytes` write, or what they hold that no field reads.
 fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
+    if let SqlType::Array(item) = sql {
+        return list(item, bytes);
+    }
     one(sql, bytes).ok_or(match sql {
         SqlType::Timestamp => "an instant outside the years 0 to 9999 in UTC",
         SqlType::Real | SqlType::Double => "a NaN",
@@ -290,6 +291,37 @@ fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
         SqlType::LocalDateTime => "a date and time outside the years 0 to 9999",
         _ => UNWRITTEN,
     })
+}
+
+const NO_LIST: &str = "an array that is no list: it holds a null, or has other dimensions";
+
+/// The values of an array of one dimension counted from 1, as [`write`] writes it: counted
+/// otherwise, the database would find it other than the same values here.
+fn list(item: &'static SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
+    fn next(left: &mut &[u8]) -> Option<i32> {
+        let (held, rest) = left.split_first_chunk()?;
+        *left = rest;
+        Some(i32::from_be_bytes(*held))
+    }
+
+    let left = &mut &bytes[..];
+    let (dimensions, _nulls, _type) = (next(left), next(left), next(left));
+    let mut held = Vec::new();
+    if dimensions == Some(0) {
+        return Ok(Value::List(item, held));
+    }
+    let (count, first) = (next(left).ok_or(NO_LIST)?, next(left));
+    if (dimensions, first) != (Some(1), Some(1)) {
+        return Err(NO_LIST);
+    }
+    for _ in 0..count {
+        let length = next(left).and_then(|length| usize::try_from(length).ok());
+        let split = length.and_then(|length| left.split_at_checked(length));
+        let (one, rest) = split.ok_or(NO_LIST)?;
+        *left = rest;
+        held.push(value(*item, one)?);
+    }
+    Ok(Value::List(item, held))
 }
 
 fn micros(bytes: &[u8]) -> Option<i64> {
@@ -324,6 +356,8 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
             _ => return None,
         }),
         SqlType::Numeric => Value::Numeric(numeric(bytes)?),
+        SqlType::Bytes => Value::Bytes(bytes.to_vec()),
+        SqlType::Array(_) => return None,
         SqlType::Date => {
             let days = i32::from_be_bytes(bytes.try_into().ok()?);
             Value::Date(Date(from_2000(i64::from(days).checked_mul(DAY)?)?))
@@ -399,7 +433,7 @@ mod tests {
         for value in [
             Value::Real(f32::NAN),
             Value::Double(f64::NAN),
-            Value::List(SqlType::Double, vec![Value::Double(f64::NAN)]),
+            Value::List(&SqlType::Double, vec![Value::Double(f64::NAN)]),
         ] {
             let refused = arguments(&[value]).map(drop).expect_err("a NaN");
             assert_eq!(refused.class(), ErrorClass::Unwritable);

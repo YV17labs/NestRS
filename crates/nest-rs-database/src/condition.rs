@@ -107,6 +107,11 @@ impl<E> Condition<E> {
         }
     }
 
+    /// The one `texts` write, one of `slots` standing between each and the next.
+    pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>) -> Self {
+        Self::new(Node::Holds(Expr::Written(texts, slots)))
+    }
+
     /// The one every row meets.
     pub fn always() -> Self {
         Self::new(Node::All(Vec::new()))

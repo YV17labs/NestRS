@@ -43,21 +43,6 @@ error[E0277]: `nest_rs::database::__private::Column<Comment, i64>` is neither a 
    |
    = help: the trait `nest_rs::database::__private::Slot<Post, nest_rs::database::__private::Column<Comment, i64>>` is not implemented for `nest_rs::database::__private::Column<Comment, i64>`
    = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
-help: the following other types implement trait `nest_rs::database::__private::Slot<E, T>`
-  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
-   |
-   |   impl<E, T: Scalar, I: Given<T>> Slot<E, Vec<T>> for Vec<I> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<I>`
-...
-   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l Vec<I>
-   | | where
-   | |     &'l I: Given<T>,
-   | |____________________^ `&'l Vec<I>`
-...
-   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
-   | | where
-   | |     &'l I: Given<T>,
-   | |____________________^ `&'l [I]`
 note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
   --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
    |
@@ -74,21 +59,6 @@ error[E0277]: `u64` is neither a column of `_` nor a value a statement binds
    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<_, u64>` is not implemented for `u64`
    |
    = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
-help: the following other types implement trait `nest_rs::database::__private::Slot<E, T>`
-  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
-   |
-   |   impl<E, T: Scalar, I: Given<T>> Slot<E, Vec<T>> for Vec<I> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<I>`
-...
-   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l Vec<I>
-   | | where
-   | |     &'l I: Given<T>,
-   | |____________________^ `&'l Vec<I>`
-...
-   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
-   | | where
-   | |     &'l I: Given<T>,
-   | |____________________^ `&'l [I]`
 note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
   --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
    |
@@ -105,14 +75,6 @@ error[E0277]: `[i64; 2]` is neither a column of `Post` nor a value a statement b
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<Post, [i64; 2]>` is not implemented for `[i64; 2]`
    |
    = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
-help: the trait `Slot<Post, [i64; 2]>` is not implemented for `[i64; 2]`
-      but trait `Slot<Post, Vec<_>>` is implemented for `&[_]`
-  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
-   |
-   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
-   | | where
-   | |     &'l I: Given<T>,
-   | |____________________^
 note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
   --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
    |

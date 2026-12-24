@@ -38,6 +38,10 @@ struct Kinds {
     first: Date,
     hour: Time,
     local: LocalDateTime,
+    digest: Vec<u8>,
+    labels: Vec<String>,
+    days: Vec<Date>,
+    nobody: Vec<i64>,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -57,7 +61,7 @@ async fn each_type_and_its_null_are_read_as_written() {
     let database = empty().await;
     execute(
         &database,
-        "CREATE SCHEMA billing;
+        r#"CREATE SCHEMA billing;
          CREATE TABLE billing.every_kind (
              id uuid PRIMARY KEY, name varchar(20) NOT NULL, token text NOT NULL,
              small smallint NOT NULL, medium integer NOT NULL, large bigint NOT NULL,
@@ -65,7 +69,8 @@ async fn each_type_and_its_null_are_read_as_written() {
              real real NOT NULL, double double precision NOT NULL, ip inet NOT NULL,
              ip6 inet NOT NULL, price numeric NOT NULL, finest numeric NOT NULL,
              day date NOT NULL, first date NOT NULL, hour time NOT NULL,
-             local timestamp NOT NULL, no_id uuid, no_name text,
+             local timestamp NOT NULL, digest bytea NOT NULL, labels text[] NOT NULL,
+             days date[] NOT NULL, nobody bigint[] NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
@@ -74,8 +79,9 @@ async fn each_type_and_its_null_are_read_as_written() {
              -7000000000, true, '1969-12-31T23:59:59.250001Z', -128, '-Infinity', -0.1,
              '192.0.2.1', '2001:db8::1', '-12345.6780',
              '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
-             '23:59:59.999999', '9999-12-31T23:59:59.999999'
-         )",
+             '23:59:59.999999', '9999-12-31T23:59:59.999999', '\x00ff',
+             '{"a,b",""}', '{2000-02-29}', '{}'
+         )"#,
     )
     .await;
     let pool = pool(database.url());
@@ -101,6 +107,10 @@ async fn each_type_and_its_null_are_read_as_written() {
         first: read("0000-01-01"),
         hour: read("23:59:59.999999"),
         local: read("9999-12-31T23:59:59.999999"),
+        digest: vec![0, 255],
+        labels: vec!["a,b".into(), String::new()],
+        days: vec![read("2000-02-29")],
+        nobody: vec![],
         no_id: None,
         no_name: None,
         no_token: None,
@@ -145,6 +155,9 @@ misread! {
     Billed { total: Decimal }
     Opened { opens: Time }
     Born { born: Date }
+    Tagged { tags: Vec<String> }
+    Scored { scores: Vec<i64> }
+    Labelled { labels: Vec<String> }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -166,12 +179,13 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
          CREATE TABLE reading (
              id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
              email citext, country char(3), grade smallint, weight double precision, net inet,
-             total numeric, opens time, born date
+             total numeric, opens time, born date,
+             tags text[], scores bigint[], labels varchar(20)[]
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity')",
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}')",
     )
     .await;
     let logs = LogCapture::install();
@@ -192,6 +206,9 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Billed>(lease).await,
             refused::<Opened>(lease).await,
             refused::<Born>(lease).await,
+            refused::<Tagged>(lease).await,
+            refused::<Scored>(lease).await,
+            refused::<Labelled>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -206,11 +223,14 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Billed.total` reads numeric, and its column holds a number past 28 digits, or none at all",
             "`Opened.opens` reads time, and its column holds a time past the end of a day",
             "`Born.born` reads date, and its column holds a date outside the years 0 to 9999",
+            "`Tagged.tags` reads text[], and its column holds an array that is no list: it holds a null, or has other dimensions",
+            "`Scored.scores` reads bigint[], and its column holds an array that is no list: it holds a null, or has other dimensions",
+            "`Labelled.labels` reads text[], and its column holds varchar[]",
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
-    assert_eq!(met.count(), 10, "all but the null and the `i8`: {lines:#?}");
+    assert_eq!(met.count(), 13, "all but the null and the `i8`: {lines:#?}");
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 
@@ -260,6 +280,7 @@ struct Item {
     day: Date,
     hour: Time,
     local: LocalDateTime,
+    labels: Vec<String>,
     #[column(generated)]
     total: i64,
 }
@@ -275,18 +296,19 @@ async fn items() -> nest_rs_testing::EphemeralDatabase {
              paid boolean NOT NULL, at timestamptz NOT NULL,
              weight double precision NOT NULL, ip inet NOT NULL, price numeric NOT NULL,
              day date NOT NULL, hour time NOT NULL, local timestamp NOT NULL,
+             labels text[] NOT NULL,
              total bigint NOT NULL GENERATED ALWAYS AS (id * medium) STORED
          );
          INSERT INTO item VALUES
              (1, '00000000-0000-0000-0000-000000000001', '100%', 'Ann', 'a', 1, 10, true,
               '2026-01-01T00:00:00Z', 0, '10.0.0.9', 1.50,
-              '2026-01-01', '09:00', '2026-01-01T09:00'),
+              '2026-01-01', '09:00', '2026-01-01T09:00', '{rust,sql}'),
              (2, '00000000-0000-0000-0000-000000000002', '100 euros', 'ann', 'b', 2, 20, false,
               '2026-01-02T00:00:00.000001Z', -1.5, '10.0.0.10', 1.5,
-              '2026-02-01', '10:00', '2026-02-01T10:00'),
+              '2026-02-01', '10:00', '2026-02-01T10:00', '{sql}'),
              (3, '00000000-0000-0000-0000-000000000003', 'Straße', NULL, 'c', 3, 0, false,
               '1969-12-31T23:59:59Z', 'Infinity', '::1', 10,
-              '2026-03-01', '11:00', '2026-03-01T11:00')",
+              '2026-03-01', '11:00', '2026-03-01T11:00', '{}')",
     )
     .await;
     database
@@ -342,6 +364,11 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
             Item::local.eq(read::<LocalDateTime>("2026-03-01T11:00:00")),
             &[3],
         ),
+        (Item::labels.contains("rust"), &[1]),
+        (Item::labels.contains_all(["sql", "rust"]), &[1]),
+        (Item::labels.overlaps(["sql", "go"]), &[1, 2]),
+        (Item::labels.len().eq(0), &[3]),
+        (Item::labels.eq(Vec::<String>::new()), &[3]),
         (Item::id.is_in(none), &[]),
         (Item::nick.not_in(Vec::<String>::new()), &[1, 2, 3]),
         (Item::id.not_in([1]), &[2, 3]),

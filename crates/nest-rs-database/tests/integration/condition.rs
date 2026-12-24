@@ -13,6 +13,9 @@ struct Post {
     votes: i64,
     likes: Option<i64>,
     token: Secret<String>,
+    labels: Vec<String>,
+    notes: Option<Vec<String>>,
+    digest: Vec<u8>,
     #[column(generated)]
     score: i64,
 }
@@ -31,7 +34,7 @@ fn text(value: &str) -> Value {
 
 fn texts(values: &[&str]) -> Value {
     Value::List(
-        SqlType::Text,
+        &SqlType::Text,
         values.iter().map(|value| text(value)).collect(),
     )
 }
@@ -51,7 +54,7 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
 fn a_condition_is_one_operand_and_every_value_is_bound() {
     let one = Value::BigInt(1);
     let two = Value::BigInt(2);
-    let ones = Value::List(SqlType::BigInt, vec![one.clone()]);
+    let ones = Value::List(&SqlType::BigInt, vec![one.clone()]);
     for (condition, operand, values) in [
         (
             Post::votes.eq(1),
@@ -209,6 +212,50 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
 }
 
 #[test]
+fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
+    let owned = vec![String::from("a")];
+    let one = || vec![texts(&["a"])];
+    let equal = r#"t1."labels" = $1::text[]"#;
+    for (condition, operand, values) in [
+        (
+            Post::labels.contains("a"),
+            r#"(t1."labels" @> ($1::text[]))"#,
+            one(),
+        ),
+        (
+            Post::labels.contains_all(["a", "b"]),
+            r#"(t1."labels" @> ($1::text[]))"#,
+            vec![texts(&["a", "b"])],
+        ),
+        (
+            Post::notes.overlaps(["a"]),
+            r#"(t1."notes" && ($1::text[]))"#,
+            one(),
+        ),
+        (
+            Post::labels.len().gt(1),
+            r#"(cardinality(t1."labels")) > $1::integer"#,
+            vec![Value::Int(1)],
+        ),
+        (
+            Post::notes.len().is_null(),
+            r#"(cardinality(t1."notes")) IS NULL"#,
+            vec![],
+        ),
+        (Post::labels.eq(vec!["a"]), equal, one()),
+        (Post::labels.eq(&owned), equal, one()),
+        (Post::labels.eq(&owned[..]), equal, one()),
+        (
+            Post::notes.is_distinct_from(Post::labels),
+            r#"t1."notes" IS DISTINCT FROM t1."labels""#,
+            vec![],
+        ),
+    ] {
+        assert_eq!(written([condition]), (format!(" WHERE {operand}"), values));
+    }
+}
+
+#[test]
 fn an_instant_falls_on_a_day_of_a_zone() {
     let date: Date = "2026-12-24".parse().expect("a date");
     let (text, values) = written([Comment::written_at.date_in("Europe/Paris").eq(date)]);
@@ -254,6 +301,7 @@ fn a_value_is_given_owned_or_borrowed() {
     let words: &[&str] = &["a", "b"];
     let word: &&str = &words[0];
     let many: &[i64] = &[1, 2];
+    let bytes: &[u8] = &[0, 255];
     for (borrowed, owned) in [
         (Post::title.eq(title), Post::title.eq("a")),
         (Post::title.eq(word), Post::title.eq("a")),
@@ -263,6 +311,11 @@ fn a_value_is_given_owned_or_borrowed() {
         (Post::title.is_in(titles), Post::title.is_in(["a", "b"])),
         (Post::title.is_in(words), Post::title.is_in(["a", "b"])),
         (Post::votes.not_in(many), Post::votes.not_in([1, 2])),
+        (Post::digest.eq(bytes), Post::digest.eq(vec![0, 255])),
+        (
+            Post::digest.is_in([bytes]),
+            Post::digest.is_in([&bytes.to_vec()]),
+        ),
         (Post::votes.within(votes..), Post::votes.within(1..)),
         (
             Post::title.within(title..=title),

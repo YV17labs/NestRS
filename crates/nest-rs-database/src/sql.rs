@@ -44,15 +44,10 @@ impl Sql {
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a
     /// prepared statement by its text alone (`.claude/upstream/sqlx.md`).
     pub(crate) fn bind(&mut self, value: Value) {
-        let list = if matches!(value, Value::List(..)) {
-            "[]"
-        } else {
-            ""
-        };
         let sql = value.sql();
         self.values.push(value);
         self.text
-            .push_str(&format!("${}::{sql}{list}", self.values.len()));
+            .push_str(&format!("${}::{sql}", self.values.len()));
     }
 
     /// The entity, its table, the text and the values bound to it.

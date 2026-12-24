@@ -64,8 +64,9 @@ read again, and nothing recovers it. Keep a copy, apart from the data's backups.
 
 ### Importing the module
 
-An encrypted queue and a mail import nothing. An app encrypting values of its own
-imports the module that provides the
+Whatever [the framework keeps under the key](#what-the-framework-keeps-under-the-key)
+reads it with no import of yours. An app encrypting values of its own imports the
+module that provides the
 [`Encrypter`](https://docs.rs/nest-rs-encryption/latest/nest_rs_encryption/struct.Encrypter.html):
 
 ```rust title="crates/features/src/users/module.rs"
@@ -97,6 +98,21 @@ $ valkey-cli --raw XRANGE 'nestrs:queue:{exports}:jobs' - + | grep payload
 
 `4487526ebbf4576f` names the key it was encrypted under, and the rest of the record
 [stays readable](/queue/#encrypting-a-queue).
+
+## What the framework keeps under the key
+
+An app using none of these needs no key:
+
+| What | Kept as | Purpose |
+|---|---|---|
+| a job on a queue declared `encrypted`, [every mailer's](/mail/#mailing-a-secret) included | encrypted | `nestrs:queue:payload` |
+| [the checkpoint](/queue/#resuming-from-a-checkpoint) of such a job | encrypted | `nestrs:queue:checkpoint` |
+| the caller a [rate limiter on Valkey](/redis-throttler/#setting-the-encryption-key) counts | a keyed hash | `nestrs:throttler:subject` |
+| [a sign-in in progress](/oauth-client/#carrying-the-transaction-in-a-cookie), in the browser's cookie | encrypted | `nestrs:oauth:transaction` |
+
+Nothing else goes under it. A password is hashed with no key, and the keys that sign
+tokens and mails, open a bucket or serve TLS stay secrets of their own, so whoever
+reads this one signs nothing with it.
 
 ## Encrypting your own values
 
@@ -208,7 +224,8 @@ The new key encrypts, and the one it replaces is still read:
 ```
 
 Every job already stored still runs, whether it waits, was delayed or is filed back
-from the dead letters. While that deployment rolls, a worker still on the old key
+from the dead letters, and a sign-in begun under the old key still ends. While that
+deployment rolls, a worker still on the old key
 [hands a newer job back](/queue/#rolling-deploys) for a minute; none waits where the
 new key first joined `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` everywhere.
 
@@ -357,8 +374,11 @@ EncryptionModule::for_root(EncryptionConfig {
 ## Limits
 
 - **One leak opens everything the keys protect** in that environment, copies already
-  taken included, and any process holding them reads every purpose. Give an app that
-  shares nothing encrypted a key of its own, and never store a key beside the data.
+  taken included: it reads the jobs and your values, forges a sign-in's cookie, and
+  finds which address a rate limiter counted. Any process holding the keys can read
+  every purpose. Never store a key beside the data.
+- **An app that shares nothing encrypted takes a key of its own.** One that only rate
+  limits, or only signs people in, then holds nothing that opens another app's jobs.
 - **A writer of the store is not held off.** It can file a job in clear on an
   encrypted queue, or a copy of an earlier one.
 - **A keyed hash is guessed by whoever holds the key.** Phone numbers are few enough
@@ -381,7 +401,7 @@ Caused by:
 
 | What is wrong | What answers |
 |---|---|
-| no current key, previous ones set or not | the boot of a worker draining an encrypted queue and of an app importing `EncryptionModule`; elsewhere the push, `encrypt`, `keyed_hash` or `keyed_hashes` fails with `no encryption key is set` |
+| no current key, previous ones set or not | the boot of a worker draining an encrypted queue, of an app rate limiting on Valkey, of one with an OAuth client or a configured social provider, and of one importing `EncryptionModule`; elsewhere the push, `encrypt`, `keyed_hash` or `keyed_hashes` fails with `no encryption key is set` |
 | a key that is not 32 bytes in base64 | the boot, naming the variable and the entry's place in the list |
 | `encrypted = true` | the build: the flag takes no value |
 | a purpose off its form | the build, quoting the form |

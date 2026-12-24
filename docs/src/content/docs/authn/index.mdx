@@ -332,8 +332,8 @@ refuses a blank resource, and claims carrying an `aud` of their own.
 
 Most code reaches the claims through `Ambient<C>`. A path that verifies an access
 token itself — a queue job carrying a signed envelope — injects `Arc<JwtService>`
-and calls `verify`, which refuses a handshake token such as the OAuth transaction
-cookie, which takes `verify_handshake`:
+and calls `verify`. It refuses a token `sign_handshake` minted, which
+`verify_handshake` reads:
 
 ```rust title="crates/features/src/authn/service.rs"
 let claims: Claims = self.jwt.verify(token).await?;
@@ -427,8 +427,8 @@ export NESTRS_AUTHN__AUDIENCE='https://api.example.com'
 
 Nothing else changes: `JwtStrategy` verifies, the claims reach `Ambient<C>`, and
 `iss`, `aud` and `exp` are checked as above. The service holds no signing key, so
-`sign` refuses, and so do `sign_handshake` and `verify_handshake`: an OAuth flow's
-transaction cookie needs a key of this deployment's own. An issuer that stamps no
+`sign` refuses, and so do `sign_handshake` and `verify_handshake`, which need a key of
+this deployment's own. An issuer that stamps no
 `typ: at+jwt` on its access tokens also needs
 `<PREFIX>_AUTHN__EXPLICIT_TYPING=false` — read one token's header to know — and
 [External identity provider](/security/external-identity-provider/) walks the

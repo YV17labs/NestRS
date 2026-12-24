@@ -1,6 +1,6 @@
 ---
 title: OAuth 2.0 client
-description: "Authorization-code flow with PKCE: OAuthClient builds the redirect and validates the callback, its transaction carried stateless in a signed cookie."
+description: "Authorization-code flow with PKCE: OAuthClient builds the redirect and validates the callback, its transaction carried in a cookie your app alone reads."
 sidebar:
   order: 1
 ---
@@ -16,7 +16,6 @@ user info. A controller exposes the two legs:
 ```rust title="crates/features/src/sign_in/http/controller.rs"
 use std::sync::Arc;
 
-use nest_rs::authn::JwtService;
 use nest_rs::core::Ambient;
 use nest_rs::http::{Result, controller, routes};
 use nest_rs::oauth::client::{AuthorizationRedirect, OAuthClient};
@@ -27,8 +26,6 @@ pub struct SignInController {
     #[inject]
     client: Arc<OAuthClient>,
     #[inject]
-    jwt: Arc<JwtService>,
-    #[inject]
     issuer: Arc<TokenIssuer>,
 }
 
@@ -37,7 +34,7 @@ impl SignInController {
     #[get("/authorize")]
     #[public]
     async fn authorize(&self) -> Result<AuthorizationRedirect> {
-        Ok(self.client.authorize(&self.jwt, "github", None)?)
+        Ok(self.client.authorize("github", None)?)
     }
 
     // NOT `#[public]`: `SignInHttpGuard` authenticates *from* `code`/`state`, so it
@@ -54,11 +51,11 @@ impl SignInController {
 }
 ```
 
-The flow uses PKCE end to end and keeps the CSRF state in a signed cookie: no
-server-side session, no Redis lookup, no in-memory map. The client wraps the
-[`oauth2`](https://docs.rs/oauth2) crate, and profile mapping stays in your app's
-[strategy](/authn/writing-a-strategy/), `SignInHttpGuard` here, so the client itself
-never sees your principal type.
+The flow uses PKCE end to end and keeps the CSRF state in an encrypted cookie: no
+server-side session, no Redis lookup, no in-memory map, and no key that signs tokens.
+The client wraps the [`oauth2`](https://docs.rs/oauth2) crate, and profile mapping
+stays in your app's [strategy](/authn/writing-a-strategy/), `SignInHttpGuard` here, so
+the client itself never sees your principal type.
 
 ## Install
 
@@ -95,6 +92,13 @@ pins the config in code:
 pub struct AuthModule;
 ```
 
+What a flow carries between its two legs is encrypted under
+[the app's key](/encryption/#making-a-key), and the boot is refused without one:
+
+```bash
+NESTRS_ENCRYPTION__KEY_FILE=/run/secrets/encryption.key   # openssl rand -base64 32
+```
+
 Only `/authorize` is `#[public]`: it runs before any credential exists, and it binds
 no guard because there is nothing yet to authenticate. `/callback` is the opposite —
 `code` and `state` *are* the credential, and `SignInHttpGuard` (your app's
@@ -127,7 +131,7 @@ The redirect leg answers RFC 6749 §4.1.1's redirect, the route returning a
 ```http
 HTTP/1.1 302 Found
 location: <url>
-set-cookie: __Host-oauth_tx=<token>; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax
+set-cookie: __Host-oauth_tx=v1.4bb06f8e4e3a7715.8IeYY-15…; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax
 cache-control: no-store
 ```
 
@@ -136,10 +140,10 @@ cache-control: no-store
 ### Naming the provider and the resource
 
 `authorize` produces the answer a handler returns: the URL the browser follows and
-the signed transaction cookie that ties the round trip together:
+the encrypted transaction cookie that ties the round trip together:
 
 ```rust title="crates/features/src/sign_in/http/controller.rs"
-Ok(self.client.authorize(&self.jwt, "github", Some("https://api.example.com"))?)
+Ok(self.client.authorize("github", Some("https://api.example.com"))?)
 ```
 
 The `provider` argument is the registry key of the provider this flow is for, and
@@ -148,13 +152,13 @@ transaction issued for a different provider (`AuthError::Failed`, its detail `OA
 provider mismatch`) *before* the CSRF compare, which is what stops a transaction
 being replayed across providers. The `resource` is the
 [RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) resource your own token is
-asked for once the flow ends, signed into the transaction so the callback reads back
+asked for once the flow ends, kept in the transaction so the callback reads back
 what the redirect leg asked (`None` when it named none).
 
-The transaction is a JSON Web Token signed by your app's `JwtService`, carrying the
-random CSRF `state`, the PKCE verifier, the `resource` and `exp`; the browser stores
-it as a cookie the framework names and writes, and the callback leg verifies the
-signature before trusting any of it. The framework generates a fresh PKCE pair per
+The transaction holds the provider, the random CSRF `state`, the PKCE verifier, the
+`resource` and when it expires. The browser stores a text it cannot read
+([how it is encrypted](/encryption/#how-a-value-is-encrypted)), and the callback leg
+trusts nothing that does not decrypt. The framework generates a fresh PKCE pair per
 flow (`PkceCodeChallenge::new_random_sha256`) and a fresh CSRF token
 (`CsrfToken::new_random`), never reused across requests.
 
@@ -183,9 +187,10 @@ yours. Its `__Host-` prefix makes a browser refuse it unless it is `Secure`, on
 `Path=/` and without a `Domain`, so a sibling subdomain can neither plant nor
 overwrite it; `HttpOnly` keeps it from every script, and `SameSite=Lax` lets it ride
 the provider's redirect back, a top-level cross-site navigation that `Strict` would
-strip. The transaction lives `OAuthClient::TRANSACTION_TTL_SECS` — ten minutes, the
-signed token's `exp` and the cookie's `Max-Age` alike — whatever your `JwtService`'s
-`expires_in`, so a user who takes longer to consent starts the flow again.
+strip. The transaction lives `OAuthClient::TRANSACTION_TTL_SECS`, ten minutes: the
+cookie's `Max-Age` says it to the browser, and the callback holds the encrypted value
+to it whatever the browser kept. A user who takes longer to consent starts the flow
+again.
 
 ## Handling the callback
 
@@ -195,7 +200,7 @@ The provider redirects to `redirect_url` with `state` and `code` query parameter
 or, when it refuses, `state` and §4.1.2.1's `error`. `OAuthClient::transaction_from`
 reads the transaction back from the request's `Cookie` fields, every one of them
 since HTTP/2 may split the cookies over several, by its exact name. `callback`
-verifies the cookie's signature, checks it belongs to the provider and compares its
+decrypts it, checks it has not expired and belongs to the provider, and compares its
 CSRF state to the query's in constant time before it reads anything else there, then
 answers the provider's refusal or the matched `AuthorizationResponse`, the only value
 `exchange` trades for a `TokenSet`:
@@ -209,8 +214,7 @@ let transaction_cookie = OAuthClient::transaction_from(
 )
 .ok_or_else(|| AuthError::failed("OAuth transaction cookie missing"))?;
 
-let response = OAuthClient::callback(
-    &self.jwt,
+let response = self.client.callback(
     "github",              // the same provider the transaction was minted for
     transaction_cookie,
     req.uri().query().unwrap_or_default(),
@@ -249,13 +253,14 @@ database, creating one if absent, issuing your app's JWT — is the strategy's j
 ## Reaching the provider
 
 `OAuthClient::new` runs `validate()` first, then holds every URL to TLS, then builds
-the client. The provider's three endpoints are `https`: the authorization endpoint
-is where the user signs in (RFC 6749 §3.1), the token endpoint receives the client
-secret and the code (§3.2), and the userinfo endpoint a bearer token (RFC 6750 §5.3).
-The redirect may also be `http` on `localhost`, `127.0.0.1` or `[::1]` — the loopback
-exception of RFC 8252 §7.3, which keeps a local `http://localhost:3000/callback`
-working — in a declared development or test profile (`<PREFIX>_ENV`) alone, so
-staging and production take the code back over `https`, loopback included.
+the client over the `Encrypter` it is given. The provider's three endpoints are
+`https`: the authorization endpoint is where the user signs in (RFC 6749 §3.1), the
+token endpoint receives the client secret and the code (§3.2), and the userinfo
+endpoint a bearer token (RFC 6750 §5.3). The redirect may also be `http` on
+`localhost`, `127.0.0.1` or `[::1]` — the loopback exception of RFC 8252 §7.3, which
+keeps a local `http://localhost:3000/callback` working — in a declared development or
+test profile (`<PREFIX>_ENV`) alone, so staging and production take the code back over
+`https`, loopback included.
 
 Anything else fails the boot naming the variable, the RFC and the profile, never the
 URL, which may carry credentials. An `OAuthClient::new` over a config you composed in
@@ -362,22 +367,22 @@ async fn a_handler_returning_the_redirect_answers_the_302_with_its_transaction_n
     // …
     let transaction =
         OAuthClient::transaction_from([cookie]).expect("the callback reads the transaction back");
-    let jwt = app
+    let client = app
         .container()
-        .get::<JwtService>()
-        .expect("AuthnModule provides the JwtService");
-    let matched = OAuthClient::callback(
-        &jwt,
-        PROVIDER,
-        transaction,
-        &format!("code=the-code&state={state}"),
-    )
-    .expect("the callback matches the transaction the redirect set");
+        .get::<OAuthClient>()
+        .expect("OAuthClientModule provides the client");
+    let matched = client
+        .callback(
+            PROVIDER,
+            transaction,
+            &format!("code=the-code&state={state}"),
+        )
+        .expect("the callback matches the transaction the redirect set");
     assert_eq!(matched.resource(), Some(RESOURCE));
 }
 ```
 
-`AuthorizeApp` imports `AuthnModule`, `OAuthClientModule` and the controller with
+`AuthorizeApp` imports `EncryptionModule`, `OAuthClientModule` and the controller with
 configs pinned through `for_root`, so the suite reaches no provider; `TestApp` and
 its HTTP client are on [Sending a request](/testing/#sending-a-request).
 
@@ -425,13 +430,13 @@ framework, since a public client cannot protect a secret.
   value.
 - **A callback for another provider.** `AuthError::Failed`, its detail `OAuth
   provider mismatch`, before the CSRF compare.
-- **A forged or stale state.** `AuthError::Failed`, its detail `OAuth state
-  mismatch`; a missing cookie is `OAuth transaction cookie missing`, a `401` either
-  way.
+- **A forged state.** `AuthError::Failed`, its detail `OAuth state mismatch`; a
+  missing cookie is `OAuth transaction cookie missing`, and one altered or encrypted
+  under a key you no longer hold `the OAuth transaction cookie cannot be read`.
+- **A flow ended past its ten minutes.** `AuthError::Expired`, a `401` as the others.
 - **`/callback` marked `#[public]`.** A forged callback no longer answers `401`, and
   the handler fails on the missing principal instead.
-- **A transaction `jwt` cannot sign** — a verify-only service — is a `SignError`,
-  the opaque `500` with no cookie, no challenge and its chain at `error`.
+- **No `<PREFIX>_ENCRYPTION__KEY`** fails the boot, naming the variable.
 
 ## Going further
 

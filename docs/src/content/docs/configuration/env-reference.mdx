@@ -191,14 +191,14 @@ survives a swap of the backend underneath.
 
 ## `encryption` — `<PREFIX>_ENCRYPTION__*`
 
-The keys an app encrypts what it stores under, read by a queue binding for the queues
-declared `encrypted` and by `EncryptionModule`, and pinned through
-`EncryptionModule::for_root`. The same values in every process that writes or reads
+The keys an app encrypts what it stores under, read by whatever
+[keeps something under them](/encryption/#what-the-framework-keeps-under-the-key) and
+by `EncryptionModule`, and pinned through `EncryptionModule::for_root`. The same values in every process that writes or reads
 what they encrypt ([Encryption](/encryption/)).
 
 | Key | Meaning |
 |---|---|
-| `KEY` | the key everything new is encrypted and hashed under: 32 random bytes in base64, as `openssl rand -base64 32` prints, whitespace around it ignored. Unset, it fails the boot of a worker draining an encrypted queue, every mailer's among them, and of an app importing `EncryptionModule`; an app that only pushes on such a queue boots, and its push fails |
+| `KEY` | the key everything new is encrypted and hashed under: 32 random bytes in base64, as `openssl rand -base64 32` prints, whitespace around it ignored. Unset, it fails the boot of a worker draining an encrypted queue, every mailer's among them, of an app rate limiting on Valkey, of one with an OAuth client or a configured social provider, and of one importing `EncryptionModule`; an app that only pushes on such a queue boots, and its push fails |
 | `PREVIOUS_KEYS` | the keys still read and never encrypted under, separated by commas, each written as `KEY` is. Alone, it encrypts nothing. An entry that is no such key fails the boot, naming its place in the list |
 
 ## `mail` — `<PREFIX>_MAIL__*`

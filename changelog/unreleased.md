@@ -1234,7 +1234,8 @@ A developer runs it on their own machine, like every other provider
   ([Encrypting a queue](https://nestrs.dev/main/queue/#encrypting-a-queue))
   **Breaking** for a job carrying one, and for a serialized `Secret` of a type that does not
   serialize (upgrading, step 35).
-- **Every app with a queue reads the namespace `encryption`**, set or not.
+- **Every app with a queue, the rate limiter or a social provider reads the namespace
+  `encryption`**, set or not.
   **Breaking** for a `#[config]` of the app's own on it, and for an app setting
   `<PREFIX>_ENCRYPTION__KEY` to anything but 32 bytes in base64 (upgrading, step 35).
 - **A queue says whether it is encrypted**: `Jobs::new` takes the `Encrypter` a push uses,
@@ -1256,8 +1257,35 @@ A developer runs it on their own machine, like every other provider
   newer release's does.
   ([Rolling deploys](https://nestrs.dev/main/queue/#rolling-deploys))
   **Breaking** for a use of either (upgrading, step 35).
+- **The rate limiter on Valkey counts under the app's encryption key**, one secret fewer to
+  make, hold and rotate: a bucket is the first 128 bits of its caller's keyed hash under
+  `<PREFIX>_ENCRYPTION__KEY`, and `<PREFIX>_THROTTLER__PSEUDONYM_KEY` goes, with
+  `ThrottlerConfig::pseudonym_key`. The counters start again once. A policy pinned in code no
+  longer takes the key off a `.env` file.
+  ([Setting the encryption key](https://nestrs.dev/main/redis-throttler/#setting-the-encryption-key))
+  **Breaking** for an app counting on Valkey, or in a store of a community's (upgrading, step 36).
+- **An app signs people in through a third party with no key that signs tokens.**
+  `OAuthClient` holds the `Encrypter` its flows are kept with: `new` takes it, `authorize` and
+  `callback` take no `JwtService`, and `callback` is a method. `SocialProvider::authorize`,
+  `SocialRegistry::authorize` and `SocialStrategy::new` lose the same argument, and
+  `resolve_provider` hands its closure the `Encrypter`.
+  ([Redirecting to the provider](https://nestrs.dev/main/oauth-client/#redirecting-to-the-provider))
+  **Breaking** for a call to any of them (upgrading, step 36).
+- **`OAuth callback rejected` has one set of fields**: `reason`, which gains `expired`,
+  `provider`, and `error`, the whole chain.
+  **Breaking** for a query on `token_reason` or `expected`, which are gone (upgrading, step 36).
 
 ### Security
+
+- **A sign-in's cookie is encrypted for your app alone.** It was a token signed with the key
+  that signs access tokens, under the same issuer and audience: whoever held it read the
+  flow's `state` and PKCE verifier, and a verifier that skips a token's `typ`, as RFC 8725
+  §3.11 warns some do, took it for an access token. It now goes under
+  `<PREFIX>_ENCRYPTION__KEY` and shows nothing but which key.
+  ([Carrying the transaction in a cookie](https://nestrs.dev/main/oauth-client/#carrying-the-transaction-in-a-cookie))
+  **Breaking** for an app with an OAuth client or a configured social provider: its boot is
+  refused without the key, and a sign-in begun before the deployment starts again
+  (upgrading, step 36).
 
 - **A WebSocket gateway's sockets sit in a registry of its own, which no other
   gateway's push reaches.** On 7.x every gateway without a namespace shares one

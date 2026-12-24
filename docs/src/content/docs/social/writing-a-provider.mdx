@@ -159,7 +159,9 @@ pub struct AcmeSocialModule;
 `SocialProviderEntry::new` names the provider and the module that opens it as types,
 then takes the key, the config's namespace and how to build the provider.
 `resolve_provider` is the standard build — a provided instance wins, then a provided
-config, then the environment — and the module is the one gate the registry reads:
+config, then the environment — and hands your closure the
+[`Encrypter`](/encryption/) the client keeps each flow with. The module is the one
+gate the registry reads:
 
 ```rust title="crates/features/src/acme_social/provider.rs"
 nest_rs::core::inventory::submit! {
@@ -167,8 +169,8 @@ nest_rs::core::inventory::submit! {
         "acme",
         AcmeSocialConfig::NAMESPACE,
         |container| {
-            resolve_provider::<AcmeProvider, AcmeSocialConfig>(container, |config| {
-                let client = OAuthClient::new(config.oauth2_config()?)
+            resolve_provider::<AcmeProvider, AcmeSocialConfig>(container, |config, encrypter| {
+                let client = OAuthClient::new(config.oauth2_config()?, encrypter)
                     .map_err(|e| anyhow::anyhow!("invalid Acme OAuth2 client config: {e}"))?;
                 Ok(AcmeProvider::new(client))
             })
@@ -212,15 +214,10 @@ impl SocialProvider for StubProvider {
 #[test]
 fn default_authorize_delegates_to_the_configured_client() {
     let provider = StubProvider {
-        client: OAuthClient::new(oauth_config()).expect("valid client"),
+        client: crate::client(oauth_config()),
     };
-    let mut options = JwtOptions::new("social-int-tests-padded-to-32-bytes");
-    options.issuer = Some(crate::APP.into());
-    options.audience = Some(crate::APP.into());
-    let jwt = JwtService::new(options).expect("hmac jwt");
-
     let authorization = provider
-        .authorize(&jwt, None)
+        .authorize(None)
         .expect("the trait default drives the shared flow through client()");
 
     assert!(
@@ -234,9 +231,11 @@ fn default_authorize_delegates_to_the_configured_client() {
 }
 ```
 
-`oauth_config` is an `OAuthClientConfig` of the test's own, every URL `https`. The
-callback leg your provider's `profile` serves is proved through the app's own routes,
-as [Social login's suite](/social/#testing) does.
+`oauth_config` is an `OAuthClientConfig` of the test's own, every URL `https`, and
+`client` builds the client over it and an `Encrypter`
+[made from a config](/encryption/#proving-where-a-value-is-read). The callback leg your
+provider's `profile` serves is proved through the app's own routes, as
+[Social login's suite](/social/#testing) does.
 
 ## What fails if you get it wrong
 

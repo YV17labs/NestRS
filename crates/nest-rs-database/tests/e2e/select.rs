@@ -315,7 +315,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Located.country` reads text, and its column holds char",
             "`Graded.grade` reads smallint, and its column holds one that is no `i8`",
             "`Weighed.weight` reads double precision, and its column holds a NaN",
-            "`Routed.net` reads inet, and its column holds a network, not one address",
+            "`Routed.net` reads inet, and its column holds an address with a mask",
             "`Billed.total` reads numeric, and its column holds a number past 28 digits, or none at all",
             "`Opened.opens` reads time, and its column holds a time past the end of a day",
             "`Born.born` reads date, and its column holds a date outside the years 0 to 9999",

@@ -189,8 +189,7 @@ pub mod __private {
         entity::{ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, stamp},
         expression::{Expression, generated},
         field::{
-            Constant, Field, FieldInfo, GivenGroup, MemberInfo, Members, columns, holds, indexed,
-            member, place,
+            Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
         },
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},

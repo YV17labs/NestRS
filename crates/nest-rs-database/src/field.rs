@@ -54,7 +54,7 @@ pub trait Members: Sized {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either, and a `#[column_group]` is several",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json<T>` whose `T` is `Clone`, `Debug`, `Serialize` and `Deserialize`, or an `Option` of either, and a `#[column_group]` is several",
     note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative"
 )]
 pub trait Field: Sized {
@@ -212,37 +212,13 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
     columns
 }
 
-/// The columns a field named so stands for, which `#[column_group]` alone writes.
+/// The column of the member `member` of the field whose column is `group`, which
+/// `#[column_group]` alone writes.
 pub const fn member<E, T>(group: &'static str, member: &'static str) -> Column<E, T> {
     Column::of(ColumnName {
         column: group,
         member: Some(member),
     })
-}
-
-/// A value of the group `T`, owned or borrowed.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is no `{T}`",
-    label = "the group holds a `{T}`",
-    note = "a column of it alone is `Customer::shipping.city`"
-)]
-pub trait GivenGroup<T> {
-    /// The value.
-    fn given(self) -> T;
-}
-
-#[diagnostic::do_not_recommend]
-impl<T: Clone> GivenGroup<T> for T {
-    fn given(self) -> T {
-        self
-    }
-}
-
-#[diagnostic::do_not_recommend]
-impl<T: Clone> GivenGroup<T> for &T {
-    fn given(self) -> T {
-        self.clone()
-    }
 }
 
 /// That `column` holds `value`, a null being one: true or false, and never null, so that

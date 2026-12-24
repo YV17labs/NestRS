@@ -114,19 +114,40 @@ note: required by a bound in `nest_rs::database::__private::generated`
    |                              ^^^^^^^^^^ required by this bound in `generated`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `&str` is no `Address`
+error[E0277]: the trait bound `&str: Borrow<Address>` is not satisfied
   --> tests/integration/diagnostics/database/column_group_misused.rs:60:35
    |
 60 |     let _ = Customer::shipping.eq("Lyon");
-   |                                -- ^^^^^^ the group holds a `Address`
+   |                                -- ^^^^^^ the trait `Borrow<Address>` is not implemented for `&str`
    |                                |
    |                                required by a bound introduced by this call
    |
-   = help: the trait `nest_rs::database::__private::GivenGroup<Address>` is not implemented for `&str`
-   = note: a column of it alone is `Customer::shipping.city`
-note: required by a bound in `AddressColumns::<E, N>::eq`
+help: the trait `Borrow<str>` is implemented for `std::string::String`
+  --> $RUST/alloc/src/str.rs
+   |
+   | impl Borrow<str> for String {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `AddressColumns::<__E, __N>::eq`
   --> tests/integration/diagnostics/database/column_group_misused.rs:7:1
    |
  7 | #[column_group]
-   | ^^^^^^^^^^^^^^^ required by this bound in `AddressColumns::<E, N>::eq`
+   | ^^^^^^^^^^^^^^^ required by this bound in `AddressColumns::<__E, __N>::eq`
+   = note: this error originates in the attribute macro `column_group` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a group and a path of a document have no `ne`
+  --> tests/integration/diagnostics/database/column_group_misused.rs:61:32
+   |
+61 |     let _ = Customer::shipping.ne("Lyon");
+   |                                ^^ write `!x.eq(...)`, which keeps every row holding anything else, or nothing
+   |
+help: the trait `nest_rs::database::__private::Unequal<Customer>` is not implemented for `AddressColumns<Customer>`
+  --> tests/integration/diagnostics/database/column_group_misused.rs:7:1
+   |
+ 7 | #[column_group]
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `AddressColumns::<__E, __N>::ne`
+  --> tests/integration/diagnostics/database/column_group_misused.rs:7:1
+   |
+ 7 | #[column_group]
+   | ^^^^^^^^^^^^^^^ required by this bound in `AddressColumns::<__E, __N>::ne`
    = note: this error originates in the attribute macro `column_group` (in Nightly builds, run with -Z macro-backtrace for more info)

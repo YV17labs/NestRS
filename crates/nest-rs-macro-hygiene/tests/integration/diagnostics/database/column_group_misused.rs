@@ -58,4 +58,5 @@ pub struct Customer {
 
 fn main() {
     let _ = Customer::shipping.eq("Lyon");
+    let _ = Customer::shipping.ne("Lyon");
 }

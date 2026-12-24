@@ -55,8 +55,7 @@ impl Given<String> for &&str {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not compare with a `{T}`",
     label = "the column holds a `{T}`",
-    note = "a secret is compared with a `Secret::from(...)`",
-    note = "a null is asked with `.is_null()` or `.is_not_null()`, never compared"
+    note = "a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`"
 )]
 pub trait Compared<E, T> {
     /// The other side of the comparison.

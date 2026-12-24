@@ -7,8 +7,7 @@ error[E0277]: `{integer}` does not compare with a `std::string::String`
    |                         required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Compared<Post, std::string::String>` is not implemented for `{integer}`
-   = note: a secret is compared with a `Secret::from(...)`
-   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
    = help: the following other types implement trait `nest_rs::database::__private::Compared<E, T>`:
              `&'l Vec<I>` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
              `&'l [I]` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
@@ -36,8 +35,7 @@ error[E0277]: `std::option::Option<{integer}>` does not compare with a `i64`
    |                         required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Compared<Post, i64>` is not implemented for `std::option::Option<{integer}>`
-   = note: a secret is compared with a `Secret::from(...)`
-   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
    = help: the following other types implement trait `nest_rs::database::__private::Compared<E, T>`:
              `&'l Vec<I>` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
              `&'l [I]` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
@@ -132,8 +130,7 @@ error[E0277]: `&std::option::Option<{integer}>` does not compare with a `i64`
    |                         required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Compared<Post, i64>` is not implemented for `&std::option::Option<{integer}>`
-   = note: a secret is compared with a `Secret::from(...)`
-   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
    = help: the following other types implement trait `nest_rs::database::__private::Compared<E, T>`:
              `&'l Vec<I>` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
              `&'l [I]` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
@@ -161,8 +158,7 @@ error[E0277]: `&str` does not compare with a `Secret<std::string::String>`
    |                         required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Compared<Post, Secret<std::string::String>>` is not implemented for `&str`
-   = note: a secret is compared with a `Secret::from(...)`
-   = note: a null is asked with `.is_null()` or `.is_not_null()`, never compared
+   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
 help: the trait `nest_rs::database::__private::Compared<E, std::string::String>` is implemented for `&str`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |

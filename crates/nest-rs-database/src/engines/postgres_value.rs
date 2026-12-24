@@ -313,7 +313,7 @@ fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
     one(sql, bytes).ok_or(match sql {
         SqlType::Timestamp => "an instant outside the years 0 to 9999 in UTC",
         SqlType::Real | SqlType::Double => "a NaN",
-        SqlType::Inet => "a network, not one address",
+        SqlType::Inet => "an address with a mask",
         SqlType::Numeric => "a number past 28 digits, or none at all",
         SqlType::Date => "a date outside the years 0 to 9999",
         SqlType::Time => "a time past the end of a day",

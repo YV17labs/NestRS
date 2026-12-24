@@ -33,6 +33,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     }
     refusals.finish()?;
 
+    // No type of an app's is named as a parameter here is, or a member's would be read as it.
     let (mut members, mut named, mut infos) = (vec![], vec![], vec![]);
     let (mut reads, mut columns_of, mut held) = (vec![], vec![], vec![]);
     for field in &item.fields {
@@ -51,8 +52,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         named.push(quote!(#member: ::nest_rs_database::__private::member(group, #name)));
         let column = quote_spanned! {at=>
             ::nest_rs_database::__private::Column<
-                E,
-                <N as ::nest_rs_database::__private::Nulls>::Of<#ty>,
+                __E,
+                <__N as ::nest_rs_database::__private::Nulls>::Of<#ty>,
             >
         };
         // Asked by each item below, which takes it as given: said once, at the type.
@@ -78,7 +79,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             #(#held),*
         {
             const MEMBERS: &'static [::nest_rs_database::__private::MemberInfo] = &[#(#infos),*];
-            type Columns<E, N: ::nest_rs_database::__private::Nulls> = #columns<E, N>;
+            type Columns<__E, __N: ::nest_rs_database::__private::Nulls> = #columns<__E, __N>;
 
             fn read(
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
@@ -89,8 +90,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
         #[doc = #doc]
         #vis struct #columns<
-            E,
-            N: ::nest_rs_database::__private::Nulls = ::nest_rs_database::__private::Said,
+            __E,
+            __N: ::nest_rs_database::__private::Nulls = ::nest_rs_database::__private::Said,
         >
         where
             #(#held),*
@@ -98,7 +99,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             #(#columns_of),*
         }
 
-        impl<E, N: ::nest_rs_database::__private::Nulls> ::core::clone::Clone for #columns<E, N>
+        impl<__E, __N: ::nest_rs_database::__private::Nulls> ::core::clone::Clone for #columns<__E, __N>
         where
             #(#held),*
         {
@@ -107,13 +108,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
-        impl<E, N: ::nest_rs_database::__private::Nulls> ::core::marker::Copy for #columns<E, N>
+        impl<__E, __N: ::nest_rs_database::__private::Nulls> ::core::marker::Copy for #columns<__E, __N>
         where
             #(#held),*
         {
         }
 
-        impl<E, N: ::nest_rs_database::__private::Nulls> #columns<E, N>
+        impl<__E, __N: ::nest_rs_database::__private::Nulls> #columns<__E, __N>
         where
             #(#held),*
         {
@@ -125,24 +126,35 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             /// Each of them holds what `value` does, a null being one.
             pub fn eq(
                 self,
-                value: impl ::nest_rs_database::__private::GivenGroup<#group>,
-            ) -> ::nest_rs_database::__private::Condition<E> {
-                let value = ::nest_rs_database::__private::GivenGroup::given(value);
-                #(::nest_rs_database::__private::holds(self.#members, value.#members))&*
+                value: impl ::core::borrow::Borrow<#group>,
+            ) -> ::nest_rs_database::__private::Condition<__E> {
+                let value: &#group = ::core::borrow::Borrow::borrow(&value);
+                #(::nest_rs_database::__private::holds(
+                    self.#members,
+                    ::core::clone::Clone::clone(&value.#members),
+                ))&*
+            }
+
+            #[doc(hidden)]
+            pub fn ne<__V>(self, _: __V) -> ::nest_rs_database::__private::Condition<__E>
+            where
+                Self: ::nest_rs_database::__private::Unequal<__E>,
+            {
+                ::nest_rs_database::__private::Unequal::unequal(self)
             }
         }
 
-        impl<E> #columns<E, ::nest_rs_database::__private::Unsaid>
+        impl<__E> #columns<__E, ::nest_rs_database::__private::Unsaid>
         where
             #(#held),*
         {
             /// None stands there.
-            pub fn is_null(self) -> ::nest_rs_database::__private::Condition<E> {
+            pub fn is_null(self) -> ::nest_rs_database::__private::Condition<__E> {
                 #(self.#members.is_null())&*
             }
 
             /// One stands there.
-            pub fn is_not_null(self) -> ::nest_rs_database::__private::Condition<E> {
+            pub fn is_not_null(self) -> ::nest_rs_database::__private::Condition<__E> {
                 !self.is_null()
             }
         }

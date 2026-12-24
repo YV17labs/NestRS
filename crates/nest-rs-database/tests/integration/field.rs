@@ -3,7 +3,7 @@
 use nest_rs_database::__private::{
     BelongsTo, Condition, Entity as _, IndexInfo, Select, Timestamp, Value,
 };
-use nest_rs_orm_macros::{column_group, entity};
+use nest_rs_orm_macros::{column_enum, column_group, column_type, entity};
 
 #[column_group]
 struct Address {
@@ -81,6 +81,51 @@ fn a_group_is_its_columns() {
         let (written, _) = written.split_once(" ORDER BY ").expect("an order");
         assert_eq!((written, statement.values()), (operand, &*values));
     }
+}
+
+/// The names a macro would give its own parameters.
+mod named_as_a_parameter {
+    use super::{column_enum, column_group, column_type};
+
+    #[column_type(String)]
+    pub(super) struct E(String);
+
+    impl From<String> for E {
+        fn from(text: String) -> Self {
+            Self(text)
+        }
+    }
+
+    #[column_enum]
+    pub(super) enum N {
+        North,
+    }
+
+    #[expect(dead_code, reason = "its columns are read, never a value of it")]
+    #[column_group]
+    pub(super) struct T {
+        pub(super) east: E,
+        pub(super) north: N,
+    }
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Place {
+    id: i64,
+    at: named_as_a_parameter::T,
+}
+
+#[test]
+fn a_member_s_type_bears_any_name() {
+    let north = Place::at.north.eq(named_as_a_parameter::N::North);
+    let east = Place::at.east.contains("st");
+    let statement = Select::unscoped().filter(north & east).statement();
+    let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+    assert_eq!(
+        written,
+        r#"(t1."at_north" = $1::text AND t1."at_east" LIKE $2::text)"#
+    );
 }
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]

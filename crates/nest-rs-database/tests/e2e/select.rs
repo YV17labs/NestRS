@@ -8,10 +8,12 @@ use std::str::FromStr;
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Date, Decimal, Entity, ErrorClass, Lease, LocalDateTime, Select, Time, Timestamp,
+    Condition, Date, Decimal, Entity, ErrorClass, Json, Lease, LocalDateTime, Select, Time,
+    Timestamp,
 };
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
 use nest_rs_testing::LogCapture;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::harness::{empty, execute, pool};
@@ -39,6 +41,11 @@ enum State {
 #[column_enum]
 enum Kind {
     Invoice,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Preferences {
+    theme: String,
 }
 
 #[entity(table = "billing.every_kind")]
@@ -71,6 +78,7 @@ struct Kinds {
     state: State,
     states: Vec<State>,
     kind: Kind,
+    preferences: Json<Preferences>,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -102,7 +110,7 @@ async fn each_type_and_its_null_are_read_as_written() {
              local timestamp NOT NULL, digest bytea NOT NULL, labels text[] NOT NULL,
              days date[] NOT NULL, nobody bigint[] NOT NULL, email text NOT NULL,
              state billing.state NOT NULL, states billing.state[] NOT NULL,
-             kind text NOT NULL, no_id uuid, no_name text,
+             kind text NOT NULL, preferences jsonb NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
@@ -113,7 +121,7 @@ async fn each_type_and_its_null_are_read_as_written() {
              '0.0000000000000000000000000001', '2000-02-29', '0001-01-01 BC',
              '23:59:59.999999', '9999-12-31T23:59:59.999999', '\x00ff',
              '{"a,b",""}', '{2000-02-29}', '{}', 'zoe@example.com',
-             'Sent; paid', '{"Sent; paid",draft}', 'invoice'
+             'Sent; paid', '{"Sent; paid",draft}', 'invoice', '{"theme":"dark","old":1}'
          )"#,
     )
     .await;
@@ -148,6 +156,9 @@ async fn each_type_and_its_null_are_read_as_written() {
         state: State::Paid,
         states: vec![State::Paid, State::Draft],
         kind: Kind::Invoice,
+        preferences: Json(Preferences {
+            theme: "dark".into(),
+        }),
         no_id: None,
         no_name: None,
         no_token: None,
@@ -197,6 +208,7 @@ misread! {
     Labelled { labels: Vec<String> }
     Reached { address: Email }
     Moderated { state: Kind }
+    Preferring { preferences: Json<Preferences> }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -220,12 +232,12 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
              email citext, country char(3), grade smallint, weight double precision, net inet,
              total numeric, opens time, born date,
              tags text[], scores bigint[], labels varchar(20)[],
-             address text, state text
+             address text, state text, preferences jsonb
          );
          INSERT INTO reading VALUES
              (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
               'NaN', '10.71.0.0/16', 71077000000000000000000000000,
-              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077')",
+              '24:00', 'infinity', '[0:1]={a,b}', '{71077,NULL}', '{a}', '71077', '71077', '{\"theme\":71077}')",
     )
     .await;
     let logs = LogCapture::install();
@@ -251,6 +263,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Labelled>(lease).await,
             refused::<Reached>(lease).await,
             refused::<Moderated>(lease).await,
+            refused::<Preferring>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -270,6 +283,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Labelled.labels` reads text[], and its column holds varchar[]",
             "`Reached.address` reads text, and its column holds one that is no `Email`",
             "`Moderated.state` reads text, and its column holds one that is no `Kind`",
+            "`Preferring.preferences` reads jsonb, and its column holds one that is no `Preferences`: `theme`: invalid type: an integer, expected a string",
         ]
     );
     let lines = logs.find(ORM, "statement");

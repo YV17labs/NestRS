@@ -37,6 +37,7 @@ const fn oids(sql: SqlType) -> (u32, u32) {
         SqlType::Time => (1083, 1183),
         SqlType::LocalDateTime => (1114, 1115),
         SqlType::Bytes => (17, 1001),
+        SqlType::Json => (3802, 3807),
         // No array holds another.
         SqlType::Array(item) => (oids(*item).1, 0),
     }
@@ -181,6 +182,23 @@ fn numeric(bytes: &[u8]) -> Option<Decimal> {
     }
 }
 
+/// Whether a text of the document `json` holds a NUL, which it writes as an escape.
+fn holds_a_nul(json: &str) -> bool {
+    let mut left = json;
+    while let Some((_, escaped)) = left.split_once('\\') {
+        if escaped.starts_with("u0000") {
+            return true;
+        }
+        let mut letters = escaped.chars();
+        letters.next();
+        left = letters.as_str();
+    }
+    false
+}
+
+/// How a `jsonb` crosses: the one version of its form, then its text.
+const JSONB: u8 = 1;
+
 fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     match value {
         Value::Null(_) => return Ok(IsNull::Yes),
@@ -221,6 +239,21 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         }
         Value::Time(held) => put(&held.0.as_microsecond().to_be_bytes(), out)?,
         Value::Bytes(held) => put(held, out)?,
+        Value::Json(None) => {
+            return Err(unwritable(
+                "a value has no JSON form: a NaN, an infinity, or a document its type refuses to \
+                 write",
+            ));
+        }
+        Value::Json(Some(held)) if holds_a_nul(held) => {
+            return Err(unwritable(
+                "a document holds a NUL, which no column does: refuse it where it comes in",
+            ));
+        }
+        Value::Json(Some(held)) => {
+            put(&[JSONB], out)?;
+            put(held.as_bytes(), out)?;
+        }
         Value::List(item, held) => {
             // One dimension, no null said, the type, the count, and the first index.
             put(&1_i32.to_be_bytes(), out)?;
@@ -360,6 +393,10 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
         }),
         SqlType::Numeric => Value::Numeric(numeric(bytes)?),
         SqlType::Bytes => Value::Bytes(bytes.to_vec()),
+        SqlType::Json => {
+            let text = bytes.strip_prefix(&[JSONB])?;
+            Value::Json(Some(std::str::from_utf8(text).ok()?.to_owned()))
+        }
         SqlType::Array(_) => return None,
         SqlType::Date => {
             let days = i32::from_be_bytes(bytes.try_into().ok()?);
@@ -441,6 +478,20 @@ mod tests {
             let refused = arguments(&[value]).map(drop).expect_err("a NaN");
             assert_eq!(refused.class(), ErrorClass::Unwritable);
         }
+    }
+
+    #[test]
+    fn what_a_document_cannot_hold_is_never_sent() {
+        let document = |text: &str| Value::Json(Some(text.into()));
+        for value in [
+            Value::Json(None),
+            document(r#"{"a":"\u0000"}"#),
+            document(r#"["\\\u0000"]"#),
+        ] {
+            let refused = arguments(&[value]).map(drop).expect_err("no document");
+            assert_eq!(refused.class(), ErrorClass::Unwritable);
+        }
+        assert!(arguments(&[document(r#"["\\u0000"]"#)]).is_ok());
     }
 
     #[test]

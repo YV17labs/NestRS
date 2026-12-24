@@ -14,6 +14,7 @@ mod dialer;
 mod direct_dialer;
 mod engines;
 mod entity;
+mod json_path;
 mod lease;
 mod literal;
 mod module;

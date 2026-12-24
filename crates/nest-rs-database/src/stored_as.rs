@@ -7,7 +7,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::comparison::Containing;
 use crate::condition::Condition;
 use crate::expression::Expr;
-use crate::value::{Array, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole, is_no};
+use crate::value::{
+    Array, Equal, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole, is_no,
+};
 
 /// A type of the app's, kept in a column of another type, which `#[column_type]` declares.
 ///
@@ -95,7 +97,7 @@ macro_rules! as_what_it_is_stored_as {
     )+};
 }
 
-as_what_it_is_stored_as!(Listed, Ordered, Ranked, Textual);
+as_what_it_is_stored_as!(Equal, Listed, Ordered, Ranked, Textual);
 
 #[diagnostic::do_not_recommend]
 impl<S: StoredAs<As: Array>> Array for S {

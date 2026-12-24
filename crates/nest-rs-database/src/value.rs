@@ -50,6 +50,8 @@ pub enum SqlType {
     LocalDateTime,
     /// `bytea`.
     Bytes,
+    /// `jsonb`.
+    Json,
     /// The app's own type of labels, by its name after its schema's.
     Enum(&'static str),
     /// An array of the type.
@@ -87,6 +89,7 @@ impl fmt::Display for SqlType {
             Self::Time => "time",
             Self::LocalDateTime => "timestamp",
             Self::Bytes => "bytea",
+            Self::Json => "jsonb",
             Self::Enum(name) => return f.write_str(&quoted(name)),
             Self::Array(item) => return write!(f, "{item}[]"),
         })
@@ -130,6 +133,8 @@ pub enum Value {
     LocalDateTime(LocalDateTime),
     /// A `bytea`.
     Bytes(Vec<u8>),
+    /// A `jsonb`, or `None` for a value that has no JSON form.
+    Json(Option<String>),
     /// One of the labels of a column of the type.
     Label(SqlType, &'static str),
     /// One array of values of the type, none a null.
@@ -156,6 +161,7 @@ impl Value {
             Self::Time(_) => SqlType::Time,
             Self::LocalDateTime(_) => SqlType::LocalDateTime,
             Self::Bytes(_) => SqlType::Bytes,
+            Self::Json(_) => SqlType::Json,
             Self::List(item, _) => SqlType::Array(item),
         }
     }
@@ -196,12 +202,19 @@ pub trait Scalar: Sized + Clone + Send + Sync + 'static {
 /// What is given as itself, and not item by item as a list is.
 pub trait Whole: ColumnType {}
 
+/// A value the database finds equal to another where Rust does: every one but a document.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is not compared whole",
+    note = "two documents the database finds equal may be two values here: ask one of its paths, `.path(\"theme\").eq(...)`"
+)]
+pub trait Equal: Scalar {}
+
 /// What an array holds, and a list of values to compare with.
 #[diagnostic::on_unimplemented(
     message = "a list holds no `{Self}`",
     note = "it holds values of one column each: no `Option`, no other list, no document"
 )]
-pub trait Listed: Scalar {}
+pub trait Listed: Equal {}
 
 /// An array of values.
 pub trait Array: Scalar {
@@ -235,7 +248,7 @@ pub trait Ranked: Ordered {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, or an `Option` of either",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either",
     note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -272,6 +285,7 @@ macro_rules! scalars {
         }
 
         impl Whole for $rust {}
+        impl Equal for $rust {}
         impl Listed for $rust {}
         impl Ordered for $rust {}
         impl Ranked for $rust {}
@@ -315,6 +329,7 @@ impl Scalar for i8 {
 }
 
 impl Whole for i8 {}
+impl Equal for i8 {}
 impl Listed for i8 {}
 impl Ordered for i8 {}
 impl Ranked for i8 {}
@@ -332,6 +347,7 @@ impl Scalar for Secret<String> {
 }
 
 impl Whole for Secret<String> {}
+impl Equal for Secret<String> {}
 impl Listed for Secret<String> {}
 
 impl<T: Listed> Scalar for Vec<T> {
@@ -349,6 +365,8 @@ impl<T: Listed> Scalar for Vec<T> {
         }
     }
 }
+
+impl<T: Listed> Equal for Vec<T> {}
 
 impl<T: Listed> Array for Vec<T> {
     type Item = T;

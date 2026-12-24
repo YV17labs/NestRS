@@ -101,6 +101,10 @@ mod executor;
 #[cfg(feature = "postgres")]
 mod expression;
 #[cfg(feature = "postgres")]
+mod json;
+#[cfg(feature = "postgres")]
+mod json_path;
+#[cfg(feature = "postgres")]
 mod lease;
 #[cfg(feature = "postgres")]
 mod literal;
@@ -177,6 +181,8 @@ pub mod __private {
         engine_error::{EngineError, ErrorClass},
         entity::{ColumnInfo, Entity, EntityInfo, Held, IndexInfo, KeyValue, Stamp, held, stamp},
         expression::{Expression, generated},
+        json::{Document, Json},
+        json_path::{InDocument, JsonKeys, JsonPath},
         lease::Lease,
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
@@ -196,8 +202,8 @@ pub mod __private {
         timestamp::Timestamp,
         url::DatabaseUrl,
         value::{
-            Array, ColumnType, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value, Whole,
-            is_no,
+            Array, ColumnType, Equal, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value,
+            Whole, is_no,
         },
     };
 

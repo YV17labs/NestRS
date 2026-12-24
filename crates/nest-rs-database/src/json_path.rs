@@ -1,0 +1,163 @@
+//! [`JsonPath`] — one place in a document, which a condition asks.
+
+use std::marker::PhantomData;
+
+use serde::Serialize;
+
+use crate::column::Column;
+use crate::comparison::Given;
+use crate::condition::Condition;
+use crate::expression::{Expr, Expression};
+use crate::json::Document;
+use crate::value::{ColumnType, Scalar, Value};
+
+/// The keys leading to a place in a document, each written in the source.
+///
+/// One names a key at least.
+///
+/// ```compile_fail,E0080
+/// use nest_rs_database::__private::JsonKeys;
+///
+/// let none = JsonKeys::keys([]);
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no path",
+    note = "a path is written in the source: `path(\"notifications.email\")`, or `path([\"a.b\", \"c\"])` where a key holds a dot"
+)]
+pub trait JsonKeys {
+    /// They, from the outermost in.
+    fn keys(self) -> Vec<&'static str>;
+}
+
+impl JsonKeys for &'static str {
+    fn keys(self) -> Vec<&'static str> {
+        self.split('.').collect()
+    }
+}
+
+impl<const N: usize> JsonKeys for [&'static str; N] {
+    fn keys(self) -> Vec<&'static str> {
+        const { assert!(N > 0, "a path names one key at least") }
+        self.to_vec()
+    }
+}
+
+/// A value a place in a document is compared with.
+#[diagnostic::on_unimplemented(
+    message = "a path is not compared with a `{Self}`",
+    note = "it is compared with a text, an `i32`, an `i64`, an `f64` or a `bool`"
+)]
+pub trait InDocument: Serialize {}
+
+macro_rules! in_document {
+    ($($rust:ty),+) => {$(impl InDocument for $rust {})+};
+}
+
+in_document!(bool, i32, i64, f64, &str, String, &String);
+
+/// serde_json writes `null` for a NaN or an infinity, which no document holds.
+fn json(value: &impl InDocument) -> Option<String> {
+    let text = serde_json::to_string(value).ok();
+    text.filter(|text| text != "null")
+}
+
+/// The place `path` names in a document of `E`. A document where nothing stands there, or a
+/// value of another type, answers no comparison.
+pub struct JsonPath<E> {
+    document: Expr,
+    /// Each as a document writes it, between its quotes.
+    keys: Vec<String>,
+    of: PhantomData<fn() -> E>,
+}
+
+impl<E> JsonPath<E> {
+    /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there.
+    pub fn eq(self, value: impl InDocument) -> Condition<E> {
+        self.holds(json(&value))
+    }
+
+    /// It is an array, and `value` one of its items.
+    pub fn contains(self, value: impl InDocument) -> Condition<E> {
+        self.holds(json(&value).map(|value| format!("[{value}]")))
+    }
+
+    /// It is past `value`.
+    pub fn gt(self, value: impl InDocument) -> Condition<E> {
+        self.ordered(">", &value)
+    }
+
+    /// It is `value` or past it.
+    pub fn gte(self, value: impl InDocument) -> Condition<E> {
+        self.ordered(">=", &value)
+    }
+
+    /// It is before `value`.
+    pub fn lt(self, value: impl InDocument) -> Condition<E> {
+        self.ordered("<", &value)
+    }
+
+    /// It is `value` or before it.
+    pub fn lte(self, value: impl InDocument) -> Condition<E> {
+        self.ordered("<=", &value)
+    }
+
+    /// How many items the array there holds; null where none stands there.
+    pub fn len(self) -> Expression<E, Option<i32>> {
+        let path = Value::Text(format!("strict $.{}.size()", self.keys.join(".")));
+        Expression::new(Expr::Written(
+            &[
+                "jsonb_path_query_first(",
+                ", ",
+                "::jsonpath, '{}', true)::integer",
+            ],
+            vec![self.document, Expr::Value(path)],
+        ))
+    }
+
+    /// That the document holds `value` there.
+    fn holds(self, value: Option<String>) -> Condition<E> {
+        let keys = self.keys.iter().rev();
+        let held = value.map(|value| keys.fold(value, |held, key| format!("{{{key}:{held}}}")));
+        let slots = vec![self.document, Expr::Value(Value::Json(held))];
+        Condition::written(&["", " @> ", ""], slots)
+    }
+
+    /// Strict, or an array standing there would answer by any of its items.
+    fn ordered(self, op: &str, value: &impl InDocument) -> Condition<E> {
+        let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
+        let vars = json(value).map(|value| format!(r#"{{"v":{value}}}"#));
+        Condition::written(
+            &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
+            vec![
+                self.document,
+                Expr::Value(Value::Text(path)),
+                Expr::Value(Value::Json(vars)),
+            ],
+        )
+    }
+}
+
+macro_rules! documents {
+    ($($of:ident),+) => {$(
+        impl<E, T: ColumnType<Scalar: Document>> $of<E, T> {
+            /// The place `keys` leads to: `path("notifications.email")`, or
+            /// `path(["a.b", "c"])` where a key holds a dot.
+            pub fn path(self, keys: impl JsonKeys) -> JsonPath<E> {
+                let keys = keys.keys().into_iter();
+                JsonPath {
+                    document: self.into(),
+                    keys: keys.map(|key| serde_json::Value::from(key).to_string()).collect(),
+                    of: PhantomData,
+                }
+            }
+
+            /// It holds `key`, whatever stands there.
+            pub fn has_key(self, key: impl Given<String>) -> Condition<E> {
+                let key = Expr::Value(Scalar::into_value(key.given()));
+                Condition::written(&["", " ? ", ""], vec![self.into(), key])
+            }
+        }
+    )+};
+}
+
+documents!(Column, Expression);

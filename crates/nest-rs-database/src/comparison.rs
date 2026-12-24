@@ -8,7 +8,7 @@ use crate::date::Date;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
 use crate::timestamp::Timestamp;
-use crate::value::{Array, ColumnType, Listed, Ranked, Scalar, Textual, Value, Whole};
+use crate::value::{Array, ColumnType, Equal, Listed, Ranked, Scalar, Textual, Value, Whole};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -223,12 +223,18 @@ macro_rules! comparisons {
     ($($of:ident),+) => {$(
         impl<E, T: ColumnType> $of<E, T> {
             /// It is `value`.
-            pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn eq(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::Eq, value.compared())
             }
 
             /// It is another than `value`, and not null.
-            pub fn ne(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn ne(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::Ne, value.compared())
             }
 
@@ -265,7 +271,10 @@ macro_rules! comparisons {
             }
 
             /// It is another than `value`, a null being one too.
-            pub fn is_distinct_from(self, value: impl Compared<E, T::Scalar>) -> Condition<E> {
+            pub fn is_distinct_from(self, value: impl Compared<E, T::Scalar>) -> Condition<E>
+            where
+                T::Scalar: Equal,
+            {
                 compare(self, Op::DistinctFrom, value.compared())
             }
 

@@ -1,6 +1,6 @@
 ---
 title: Upgrading to the unreleased changes
-description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, data, storage, config, WebSockets, scopes, timings and names."
+description: "The breaks since the last release, one before and after each: manifest, GraphQL, errors, data, storage, config, WebSockets, scopes, queues and names."
 tableOfContents:
   maxHeadingLevel: 2
 ---
@@ -11,8 +11,8 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
-each of steps 14 and 17 and two each of steps 19, 26 and 29 change behaviour alone, so no
-compiler sends you there.
+each of steps 14 and 17, two each of steps 19, 26 and 29 and three of step 35 change
+behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -1678,6 +1678,161 @@ fails to build ([Leaving a state](/authz/#leaving-a-state)).
 
 **What to search for:** `Action::Update`, `Action::Manage`, `.cannot(`
 
+## 35. Take the queue that can store a job encrypted
+
+A queue declared [`encrypted`](/queue/#encrypting-a-queue) stores no payload in clear. No
+queue of yours is until you declare it, and an app encrypting nothing sets no key.
+
+### Encrypting a queue once every worker is upgraded
+
+Upgrade and set `<PREFIX>_ENCRYPTION__KEY` everywhere first, then declare the queue in a
+deployment of its own:
+
+```diff lang="rust" title="crates/features/src/audio/commands/transcode.rs"
+-#[queue(name = "audio", job = TranscodeCommand)]
++#[queue(name = "audio", job = TranscodeCommand, encrypted)]
+```
+
+The jobs already waiting in clear run on the new workers. A worker still on 7.x hands an
+encrypted job back each minute for a day, then dead-letters it, and its outbox relay files
+one as stored. To roll back past this release, keep one of its workers until the queue
+holds none of its jobs.
+
+**What to search for:** `#[queue(`
+
+### Moving a secret off a queue in clear
+
+A `Secret` in a payload or in a checkpoint was stored as the word `<redacted>`, which its
+handler then read as the secret. The push, or the save, is now refused with
+`QueueError::ClearSecret`:
+
+```diff lang="rust" title="crates/features/src/users/commands/export.rs"
+-#[queue(name = "exports", job = ExportCommand)]
++#[queue(name = "exports", job = ExportCommand, encrypted)]
+```
+
+Or push an id its handler reads the secret with.
+
+**What to search for:** `Secret<` in a type a `#[queue]` names as its `job`, or a
+`Checkpoint<…>` holds
+
+### Renaming an `encryption` namespace of your own
+
+Every app with a queue reads the namespace `encryption`:
+
+```diff lang="rust" title="crates/features/src/vault/config.rs"
+-#[config(namespace = "encryption")]
++#[config(namespace = "vault")]
+```
+
+Two types on one namespace fail the boot, naming both. Rename its variables in the same
+change: a `<PREFIX>_ENCRYPTION__KEY` that is not 32 bytes in base64 fails the boot too.
+
+**What to search for:** `namespace = "encryption"`, `<PREFIX>_ENCRYPTION__`
+
+### Serializing what a `Secret` holds
+
+A `Secret<T>` serializes only where `T` does, since an encrypted value stores what it
+holds:
+
+```diff lang="rust" title="crates/features/src/vault/token.rs"
++#[derive(Serialize)]
+ pub struct VaultToken(String);
+```
+
+It still prints and serializes as `<redacted>` everywhere else.
+
+**What to search for:** ``the trait bound `…: Serialize` is not satisfied``
+
+### Handing `Jobs` its encrypter
+
+A test or a driver building the port's `Jobs` passes what encrypts, and a test with no
+encrypted queue passes the default:
+
+```diff lang="rust" title="crates/features/src/audio/service.rs"
+-let jobs = Jobs::new(producer);
++let jobs = Jobs::new(producer, Default::default());
+```
+
+A driver passes `Encrypter::of(&container)?` in its factory
+([the binding](/queue/writing-a-driver/#the-binding)).
+
+**What to search for:** `Jobs::new(`
+
+### Saying whether a queue written by hand is encrypted
+
+`#[queue]` writes it; an implementation of your own says it:
+
+```diff lang="rust" title="crates/features/src/audio/commands/partition.rs"
+ impl Queue for PartitionQueue {
+     const NAME: &'static str = "audio-partition";
++    const ENCRYPTED: bool = false;
+     type Job = TranscodeCommand;
+ }
+
+ impl Destination for Partition {
+     type Job = TranscodeCommand;
+
+     fn queue_name(&self) -> Result<QueueName, QueueError> {
+         QueueName::new(format!("audio-{}", self.0))
+     }
++
++    fn encrypted(&self) -> bool {
++        false
++    }
+ }
+```
+
+Neither has a default, so a queue that forgot does not store in clear in silence.
+
+**What to search for:** `impl Queue for`, `impl Destination for`
+
+### Saying when your driver first handed a job back
+
+`Delivery::with_deferred_for` takes an `Option`, said of every delivery:
+
+```diff lang="rust" title="crates/nestrs-<storage>/src/consumer.rs"
+-match first {
+-    Some(first) => delivery.with_deferred_for(now - first),
+-    None => delivery,
+-}
++delivery.with_deferred_for(first.map(|first| now - first))
+```
+
+A driver silent for a job never handed back had one delayed past a day dead-lettered at its
+first delivery, where its worker could not read it. A driver that never called it gets no
+compile error: [`queue_kit!`](/queue/writing-a-driver/#testing) tells it.
+
+**What to search for:** `with_deferred_for`
+
+### Ageing a queue in your driver's kit
+
+`KitBackend` gains `age`, which makes what a queue holds back older, for a case of its own:
+
+```diff lang="rust" title="crates/nestrs-<storage>/tests/e2e/consumer.rs"
+ impl KitBackend for StorageKit {
+     // …
++    async fn age(&self, queue: &QueueName, by: Duration) -> anyhow::Result<()> {
++        self.storage.move_back(queue, by).await
++    }
+ }
+```
+
+**What to search for:** `impl KitBackend`
+
+### Renaming the wait of an unread job
+
+The two constants cover a job under a key its worker does not hold too:
+
+```diff lang="rust" title="crates/nestrs-<storage>/src/consumer.rs"
+-use nest_rs::queue::{NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT};
++use nest_rs::queue::{UNREAD_PATIENCE, UNREAD_WAIT};
+```
+
+Their values are the same, a day and a minute.
+
+**What to search for:** `NEWER_RELEASE_`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1717,6 +1872,9 @@ fails to build ([Leaving a state](/authz/#leaving-a-state)).
 | `nestrs lint` says a path climbs 2 levels | [Step 32](#32-write-a-path-from-the-crates-root) |
 | `migrate fresh` asks for `--in production` | [Step 33](#33-make-your-migrate-binary-one-call) |
 | An update answers `403`, "the row as written is outside the caller's scope" in the log | [Step 34](#34-say-in-from-the-state-an-update-leaves) |
+| The boot refuses the namespace `encryption`, declared twice, or `<PREFIX>_ENCRYPTION__KEY` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
+| A push or a checkpoint's save says the value holds a `Secret` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
+| `queue_kit!` fails `a_job_left_unread_is_given_a_day_from_its_first_hand_back` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
 
 ## Going further
 

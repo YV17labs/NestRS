@@ -87,7 +87,8 @@ pub struct WorkerModule;
 ```
 
 Each queue has its own dead letters and its own share of its mailer's connections, so
-fifty thousand letters hold back no password reset.
+fifty thousand letters hold back no password reset. Every mailer's queue is encrypted
+under [the app's one key](/encryption/#making-a-key).
 
 ## Handing over to another server
 

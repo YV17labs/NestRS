@@ -15,8 +15,7 @@ pub trait Mail {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be written in a mail",
     note = "a field a mail writes implements `Display`; one holding a `Secret` is named in the \
-            attribute, `secrets(field)`, and its mail is sent at once by `Mailer::send`, never \
-            pushed"
+            attribute, `secrets(field)`"
 )]
 pub trait MailText: Display {}
 

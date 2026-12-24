@@ -354,6 +354,7 @@ export default defineConfig({
             { autogenerate: { directory: 'oauth-server' } },
             { autogenerate: { directory: 'oauth-resource' } },
             { autogenerate: { directory: 'social' } },
+            { autogenerate: { directory: 'encryption' } },
           ],
         },
         {

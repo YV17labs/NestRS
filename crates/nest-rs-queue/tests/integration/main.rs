@@ -12,6 +12,7 @@ mod backend;
 mod checkpoint;
 mod consume;
 mod inventory;
+mod job_cipher;
 mod jobs;
 #[path = "../harness/memory.rs"]
 mod memory;

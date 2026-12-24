@@ -64,7 +64,7 @@ field of a per-queue hash keyed by its id, never a key of its own:
 | `…:delayed` | hash | each delayed job's record | it is due |
 | `…:unique` | hash | the job holding each unique key | the job ends |
 | `…:claims` | hash | the unique key each job holds | the job ends |
-| `…:deferred` | hash | when a job a newer release sealed was first handed back | a delivery reads it |
+| `…:deferred` | hash | when a job its consumer cannot read was first handed back | a delivery reads it |
 | `…:checkpoints` | hash | the progress each job saved | the job ends |
 | `…:throttle` | string | the starts counted in the throttle window | the window ends |
 | `…:dead` | stream | each dead letter, `job`, `record`, `reason` and its `unique` key | 7 days, or 10,000 entries |
@@ -105,6 +105,8 @@ and [the schedule's](/redis-schedule/#granting-the-scheduler-its-rule) rules.
 A record is as trusted as whoever writes these keys, since the worker restores
 its actor and tenant as filed: give the producer, worker and
 [operator](#filing-a-dead-letter-back) rules to nobody else.
+[Encrypting a queue](/queue/#encrypting-a-queue) hides its payloads from a reader, and
+keeps no writer out.
 
 ## What the backend supports
 
@@ -222,7 +224,7 @@ $ valkey-cli XLEN 'nestrs:queue:{audio}:dead'
 ```
 
 The stream keeps a week and about the last 10,000. A record holds the payload,
-its `baggage`, and the actor and tenant it was pushed for, so a retention policy
+[encrypted](/queue/#encrypting-a-queue) or not, its `baggage`, and the actor and tenant it was pushed for, so a retention policy
 covers `…:dead`; `XDEL` removes one ([reading one](/queue/#reading-a-dead-letter)).
 
 ### Filing a dead letter back
@@ -235,7 +237,10 @@ unique key again:
 valkey-cli EVAL "local e = redis.call('XRANGE', KEYS[1], ARGV[1], ARGV[1])[1] if not e then return false end local f = {} for i = 1, #e[2], 2 do f[e[2][i]] = e[2][i + 1] end if f.unique then local holder = redis.call('HGET', KEYS[4], f.unique) if holder and holder ~= f.job then return redis.error_reply('its unique key is held by job ' .. holder) end redis.call('HSET', KEYS[4], f.unique, f.job) redis.call('HSET', KEYS[5], f.job, f.unique) end local id = redis.call('XADD', KEYS[2], '*', 'job', f.job, 'record', f.record) redis.call('HSET', KEYS[3], f.job, id) redis.call('XDEL', KEYS[1], ARGV[1]) return id" 5 'nestrs:queue:{audio}:dead' 'nestrs:queue:{audio}:jobs' 'nestrs:queue:{audio}:entries' 'nestrs:queue:{audio}:unique' 'nestrs:queue:{audio}:claims' 1767225600000-0
 ```
 
-When another job took the key meanwhile, it files nothing and names that job.
+When another job took the key meanwhile, it files nothing and names that job. An
+encrypted dead letter goes back on its own queue alone: its payload decrypts on no
+other.
+
 An operator runs it as a user of their own, which this rule allows and nothing
 more:
 

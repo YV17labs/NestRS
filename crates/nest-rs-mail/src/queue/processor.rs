@@ -59,7 +59,8 @@ pub(crate) fn consumer<I: Instance>(max_connections: u32) -> ProcessMethod {
         .with_retries(RETRIES)
         .with_concurrency(at_once)
         .with_timeout(ATTEMPT)
-        .with_transaction(TransactionPolicy::Pool);
+        .with_transaction(TransactionPolicy::Pool)
+        .with_encrypted(true);
     process_method(
         module_path!(),
         "MailProcessor::deliver",

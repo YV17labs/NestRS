@@ -42,7 +42,7 @@ pub(super) fn scaffold_root(
         r.render(workspace::FEATURES_CARGO),
     );
     queue_db_crates(&mut s, &root, &Registered::default(), true);
-    queue_root_files(&mut s, &root, names, env_prefix);
+    queue_root_files(&mut s, &root, names, env_prefix)?;
 
     // The first app is always `hello`, whatever the workspace is called.
     let hello_names = Names::parse("hello");
@@ -110,7 +110,7 @@ pub(super) fn scaffold_app(ws: &NestrsWorkspace, names: &Names, dry_run: bool) -
     // from there.
     let env_prefix = crate::context::env_prefix();
     queue_app(&mut s, &root, names, port, &env_prefix, ws.lints);
-    queue_root_files(&mut s, &ws.root, names, &env_prefix);
+    queue_root_files(&mut s, &ws.root, names, &env_prefix)?;
 
     let report = s.apply(dry_run)?;
     if !dry_run {
@@ -199,15 +199,21 @@ fn queue_app(
     s.create(app_root.join("tests/e2e/main.rs"), r.render(shared::E2E));
 }
 
-fn queue_root_files(s: &mut Scaffold, base: &Path, names: &Names, env_prefix: &str) {
+fn queue_root_files(
+    s: &mut Scaffold,
+    base: &Path,
+    names: &Names,
+    env_prefix: &str,
+) -> CliResult<()> {
     // Seeded: the Justfile sets the prefix on every process `nestrs run` starts.
     let r = with_env_prefix(Renderer::new(names), env_prefix);
-    queue_env_files(s, base, &r);
+    queue_env_files(s, base, &r)?;
     s.create_if_missing(base.join("Justfile"), r.render(workspace::JUSTFILE));
     s.create_if_missing(base.join("test.just"), r.render(workspace::TEST_JUSTFILE));
     s.create_if_missing(base.join("db.just"), r.render(shared::DB_JUSTFILE));
     s.create_if_missing(base.join("compose.yml"), r.render(shared::COMPOSE));
     s.create_if_missing(base.join(".gitignore"), r.render(shared::GITIGNORE));
+    Ok(())
 }
 
 fn print_root_next_steps(root: &Path) {

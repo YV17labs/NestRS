@@ -44,4 +44,15 @@ pub trait KitBackend: Send + Sync + 'static {
     /// once, whatever its kind — what a holder frozen past its lease meets: its
     /// lease is taken, and the next receive of any worker reclaims the job.
     fn take(&self, queue: &QueueName) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Make what `queue` holds back `by` older, as `by` passing leaves it: each
+    /// job due that much sooner, and first filed back unread that much longer ago.
+    /// No worker drains the queue meanwhile. A backend keeping both on tokio's
+    /// clock answers with `tokio::time::advance(by)`, one holding nothing back
+    /// with `Ok(())`.
+    fn age(
+        &self,
+        queue: &QueueName,
+        by: Duration,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }

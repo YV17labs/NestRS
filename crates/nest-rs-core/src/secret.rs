@@ -1,5 +1,6 @@
 //! [`Secret`] — a value no format, log line or serialized reply prints.
 
+use std::cell::Cell;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -78,11 +79,37 @@ impl<T: AsRef<[u8]>> PartialEq for Secret<T> {
 
 impl<T: AsRef<[u8]>> Eq for Secret<T> {}
 
+thread_local! {
+    /// `None` writes the placeholder; `Some` the value, saying whether one was met.
+    static REVEALING: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Run `write`, each [`Secret`] it serializes on this thread written as the value
+/// it holds, and answer whether there was one: for a caller that encrypts what it
+/// wrote, or refuses it.
+pub fn reveal_secrets<T>(write: impl FnOnce() -> T) -> (T, bool) {
+    /// Restored on a panic too: the thread serves another unit next.
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REVEALING.set(self.0);
+        }
+    }
+    let _restore = Restore(REVEALING.replace(Some(false)));
+    let written = write();
+    (written, REVEALING.get() == Some(true))
+}
+
 /// The placeholder, never the value: a reply, a stored document or a validation
-/// error's parameters built by serializing a struct carries `"<redacted>"`.
-impl<T> Serialize for Secret<T> {
+/// error's parameters built by serializing a struct carries `"<redacted>"`. What
+/// the framework encrypts holds the value.
+impl<T: Serialize> Serialize for Secret<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(REDACTED)
+        if REVEALING.get().is_none() {
+            return serializer.serialize_str(REDACTED);
+        }
+        REVEALING.set(Some(true));
+        self.0.serialize(serializer)
     }
 }
 
@@ -213,6 +240,29 @@ mod tests {
         let absent: Option<Secret<String>> =
             serde_json::from_value(serde_json::Value::Null).unwrap_or_else(|e| panic!("{e}"));
         assert!(absent.is_none());
+    }
+
+    fn written<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::to_value(value).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn a_secret_is_written_whole_inside_reveal_secrets_alone_which_says_it_met_one() {
+        let secret = Some(text("s3cr3t"));
+        let whole = (serde_json::json!("s3cr3t"), true);
+        assert_eq!(reveal_secrets(|| written(&secret)), whole);
+        assert_eq!(written(&secret), serde_json::json!("<redacted>"));
+        assert_eq!(
+            reveal_secrets(|| written(&7)),
+            (serde_json::json!(7), false)
+        );
+    }
+
+    #[test]
+    fn a_write_that_panics_leaves_every_secret_after_it_redacted() {
+        let unwound = std::panic::catch_unwind(|| reveal_secrets(|| panic!("halfway")));
+        assert!(unwound.is_err());
+        assert_eq!(written(&text("s3cr3t")), serde_json::json!("<redacted>"));
     }
 
     #[test]

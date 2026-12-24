@@ -62,6 +62,10 @@ config:
 #                            `noeviction`
 #   STORAGE__ACCESS_KEY      the object store's access key id — api, assistant, worker
 #   STORAGE__SECRET_KEY      and its secret
+#   ENCRYPTION__KEY          32 random bytes in base64 — api, assistant, worker, the same
+#                            in the three: what a mail waiting to be sent is encrypted
+#                            with. Another one, once a release runs, leaves unread what
+#                            the first encrypted, unless ENCRYPTION__PREVIOUS_KEYS holds it
 #   AUTHN__PUBLIC_KEY        PEM, Ed25519 — api, assistant, auth, live
 #   AUTHN__PRIVATE_KEY       its private half — auth alone; generate your own, never the
 #                            repo's. `auth` boots without it, its token endpoint
@@ -73,6 +77,9 @@ config:
 # one requires (see `host` below); and, under `config`, the worker's alone,
 # `MAIL__URL`, the mail server (smtps://smtp.example.com), and `MAIL__FROM`, the
 # address its mails are from.
+#
+# Optional, api, assistant and worker: ENCRYPTION__PREVIOUS_KEYS, the keys still read
+# once ENCRYPTION__KEY changed, separated by commas.
 #
 # Optional, the worker alone: MAIL__USERNAME / MAIL__PASSWORD, what it signs in to the
 # mail server with, both or neither; and MAIL__DKIM_KEY, the PEM key its mails are signed
@@ -237,6 +244,8 @@ apps:
       STORAGE__URL: required
       STORAGE__ACCESS_KEY: required
       STORAGE__SECRET_KEY: required
+      ENCRYPTION__KEY: required
+      ENCRYPTION__PREVIOUS_KEYS: optional
       AUTHN__PUBLIC_KEY: required
       AUTHN__ISSUER: required
       AUTHN__AUDIENCE: required
@@ -271,6 +280,8 @@ apps:
       STORAGE__URL: required
       STORAGE__ACCESS_KEY: required
       STORAGE__SECRET_KEY: required
+      ENCRYPTION__KEY: required
+      ENCRYPTION__PREVIOUS_KEYS: optional
       AUTHN__PUBLIC_KEY: required
       OAUTH__RESOURCE__RESOURCE: required
       OAUTH__RESOURCE__AUTHORIZATION_SERVERS: required
@@ -302,6 +313,8 @@ apps:
       STORAGE__URL: required
       STORAGE__ACCESS_KEY: required
       STORAGE__SECRET_KEY: required
+      ENCRYPTION__KEY: required
+      ENCRYPTION__PREVIOUS_KEYS: optional
       MAIL__URL: required
       MAIL__FROM: required
       MAIL__USERNAME: optional

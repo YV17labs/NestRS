@@ -9,7 +9,7 @@ help: the trait `nest_rs::mail::__private::MailText` is not implemented for `Mon
   |
 5 | struct Money(u32);
   | ^^^^^^^^^^^^
-  = note: a field a mail writes implements `Display`; one holding a `Secret` is named in the attribute, `secrets(field)`, and its mail is sent at once by `Mailer::send`, never pushed
+  = note: a field a mail writes implements `Display`; one holding a `Secret` is named in the attribute, `secrets(field)`
 note: required by a bound in `nest_rs::mail::__private::shown`
  --> $WORKSPACE/crates/nest-rs-mail/src/mail.rs
   |

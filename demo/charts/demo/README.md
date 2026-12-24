@@ -9,6 +9,7 @@ names its binary. Adding one is an entry in `apps`, not a template.
 ```bash
 openssl genpkey -algorithm ed25519 -out signing.pem
 openssl pkey -in signing.pem -pubout -out verifying.pem
+openssl rand -base64 32 > encryption.key
 
 helm upgrade --install demo demo/charts/demo \
   --set image.repository=registry.example.com/publish \
@@ -31,6 +32,7 @@ helm upgrade --install demo demo/charts/demo \
   --set secrets.REDIS__TRANSCODES__URL="rediss://cache:6379" \
   --set secrets.STORAGE__ACCESS_KEY="$STORAGE_ACCESS_KEY" \
   --set secrets.STORAGE__SECRET_KEY="$STORAGE_SECRET_KEY" \
+  --set-file secrets.ENCRYPTION__KEY=encryption.key \
   --set-file secrets.AUTHN__PRIVATE_KEY=signing.pem \
   --set-file secrets.AUTHN__PUBLIC_KEY=verifying.pem \
   --set-file secrets.OAUTH__SERVER__CLIENTS=clients.json

@@ -6,8 +6,8 @@ use std::time::Duration;
 use nest_rs_core::{Correlation, async_trait, injectable, module, with_request_scope};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule,
-    MailSecretMessage, MailSentEvent, MailTransport, Mailer,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule, MailSentEvent,
+    MailTransport, Mailer,
 };
 use nest_rs_queue::__private::nest_rs_database::__private::with_executor;
 use nest_rs_queue::__private::nest_rs_database::{
@@ -32,7 +32,7 @@ async fn booted(
 }
 
 fn welcome() -> MailMessage {
-    WELCOME.to("ada@acme.test").expect("a mail")
+    WELCOME.to("ada@home.test").expect("a mail")
 }
 
 #[tokio::test]
@@ -44,10 +44,7 @@ async fn a_mail_leaves_from_the_configured_sender_or_its_own() {
     let own = welcome()
         .with_from("news@letters.test")
         .expect("an address");
-    let second = mailer
-        .send(MailSecretMessage::from(own))
-        .await
-        .expect("accepted");
+    let second = mailer.send(own).await.expect("accepted");
 
     assert_ne!(first, second);
     for (id, domain) in [(&first, "acme.test"), (&second, "letters.test")] {
@@ -74,9 +71,9 @@ async fn a_mail_sent_is_one_line_naming_no_one() {
     let logs = LogCapture::install();
     let (_app, mailer) = booted(Arc::new(Recorder::default()), sending()).await;
     let mail = welcome()
-        .with_cc("Bob <bob@acme.test>")
-        .and_then(|mail| mail.with_bcc("eve@acme.test"))
-        .and_then(|mail| mail.with_bcc("ada@acme.test"))
+        .with_cc("Bob <bob@home.test>")
+        .and_then(|mail| mail.with_bcc("eve@home.test"))
+        .and_then(|mail| mail.with_bcc("ada@home.test"))
         .expect("a mail");
     let id = mailer.send(mail).await.expect("accepted");
 
@@ -86,7 +83,7 @@ async fn a_mail_sent_is_one_line_naming_no_one() {
     assert_eq!(line.field("backend").as_deref(), Some("Recorder"));
     assert_eq!(line.field("recipients").as_deref(), Some("3"));
     assert_eq!(line.field("message_id"), Some(id.to_string()));
-    for marked in ["ada@", "bob@", "eve@", "no-reply", "marked"] {
+    for marked in ["home.test", "no-reply", "marked"] {
         assert!(!logs.quotes(marked), "a line quotes {marked}");
     }
 }
@@ -162,7 +159,7 @@ async fn a_mail_of_a_newer_format_is_left_to_a_newer_release() {
     let transport = Arc::new(Recorder::default());
     let (_app, mailer) = booted(transport.clone(), sending()).await;
     let newer: MailMessage = serde_json::from_value(json!({
-        "v": 2, "mail": "WelcomeMail", "to": { "address": "ada@acme.test" },
+        "v": 2, "mail": "WelcomeMail", "to": { "address": "ada@home.test" },
         "subject": "Hello", "text": "Hello", "html": "<p>Hello</p>",
     }))
     .expect("a newer format decodes");

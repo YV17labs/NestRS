@@ -87,7 +87,10 @@ async fn a_job_runs_in_the_trace_that_enqueued_it_as_a_child_of_the_enqueue() {
 
     // Enqueue *under an ambient context*, the way an HTTP handler does. This id
     // is the one the consumer must end up running under.
-    let jobs = Jobs::new(Arc::new(RedisQueueProducer::new(crate::connect().await)));
+    let jobs = Jobs::new(
+        Arc::new(RedisQueueProducer::new(crate::connect().await)),
+        Default::default(),
+    );
     let correlation = nest_rs_core::Correlation::minted(None);
     // This run's own marker, so a job left behind by an earlier run cannot be
     // mistaken for it — see `SEEN`.

@@ -13,7 +13,7 @@ use crate::signer::MailSigner;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
 use crate::{
-    MailConfig, MailDelivery, MailError, MailSecretMessage, MailToken, MailTokenSource, Mailbox,
+    MailConfig, MailDelivery, MailError, MailMessage, MailToken, MailTokenSource, Mailbox,
     MessageId, TARGET,
 };
 
@@ -191,9 +191,8 @@ impl<I> Mailer<I> {
         }
     }
 
-    /// Send `mail`, a [`MailMessage`](crate::MailMessage) or a
-    /// [`MailSecretMessage`], and answer the Message-ID it left under, once the
-    /// server accepted it for every recipient: at most
+    /// Send `mail`, and answer the Message-ID it left under, once the server accepted
+    /// it for every recipient: at most
     /// [`send_timeout`](crate::MailConfig::send_timeout).
     ///
     /// A refusal reached no recipient. Past the bound, or on a connection lost
@@ -203,8 +202,8 @@ impl<I> Mailer<I> {
     /// With the feature `events`, [`MailSentEvent`](crate::MailSentEvent) or
     /// [`MailFailedEvent`](crate::MailFailedEvent) is told, and its listeners are not
     /// waited for.
-    pub async fn send(&self, mail: impl Into<MailSecretMessage>) -> Result<MessageId, MailError> {
-        let delivery = self.delivery(Uuid::now_v7(), mail.into(), false);
+    pub async fn send(&self, mail: MailMessage) -> Result<MessageId, MailError> {
+        let delivery = self.delivery(Uuid::now_v7(), mail, false);
         let sent = self.hand_over(&delivery, self.send_timeout).await;
         #[cfg(feature = "events")]
         self.telling.tell(&delivery, &sent);
@@ -227,10 +226,10 @@ impl<I> Mailer<I> {
     pub(crate) async fn send_queued(
         &self,
         attempt: &nest_rs_queue::Attempt,
-        mail: crate::MailMessage,
+        mail: MailMessage,
         wait: Duration,
     ) -> Result<(), MailError> {
-        let delivery = self.delivery(attempt.job_id(), mail.into(), true);
+        let delivery = self.delivery(attempt.job_id(), mail, true);
         let sent = self.hand_over(&delivery, wait).await;
         #[cfg(feature = "events")]
         if attempt.number() > crate::queue::RETRIES
@@ -242,13 +241,13 @@ impl<I> Mailer<I> {
     }
 
     /// `mail` as it leaves, under the Message-ID `id` gives.
-    fn delivery(&self, id: impl Display, mail: MailSecretMessage, queued: bool) -> MailDelivery {
-        let from = mail.expose_secret().from().unwrap_or(&self.from).clone();
+    fn delivery(&self, id: impl Display, mail: MailMessage, queued: bool) -> MailDelivery {
+        let from = mail.from().unwrap_or(&self.from).clone();
         let address = self.redirect.as_ref();
         MailDelivery {
             message_id: MessageId::of(id, &from),
             from,
-            redirected: address.map(|to| mail.expose_secret().redirected(to).into()),
+            redirected: address.map(|to| mail.redirected(to)),
             message: mail,
             return_path: self.return_path.clone(),
             signer: self.signer.clone(),

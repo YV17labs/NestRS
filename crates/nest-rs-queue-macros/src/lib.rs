@@ -60,6 +60,10 @@ pub fn processor(args: TokenStream, input: TokenStream) -> TokenStream {
 /// each replica reads, so a key that varies at runtime rides in the job
 /// instead.
 ///
+/// `encrypted` stores no payload of the queue in clear: each is encrypted before
+/// it is stored, wherever the job waits, and read by the worker holding the key. It
+/// takes no value.
+///
 /// The struct is re-emitted unchanged and gains `impl Queue` and
 /// `impl Destination`.
 #[proc_macro_attribute]

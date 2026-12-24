@@ -142,6 +142,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | HTTP client | the app's own `reqwest` with `ReqwestMiddleware` and `ResilienceMiddleware` |
 | Rate limiting | `nest-rs-throttler`, with its Valkey binding |
 | Authentication, hashing, social login | JWT with JWKS, Argon2id, an OAuth 2.0 server, OAuth clients and social sign-in with PKCE; item 8 for the flows |
+| Encryption, key rotation | `nest-rs-encryption`: queued payloads, queued mails and an app's own values; item 19 for a column |
 | Authorization | `nest-rs-authz`: abilities, row-level filtering and per-field masking on every edge |
 | Logging, tracing | `tracing`, and OTLP for logs, traces and metrics |
 | Testing | `nest-rs-testing`: `TestApp` on the real module, against real services |
@@ -150,7 +151,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | A benchmark of its own | `bench/`: a Laravel Rust provider serves every tier of the contract (`bench/contract/CONTRACT.md`); no figure is published |
 
 What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
-(18), sessions, email verification and password reset (8), encryption (19), durable workflows (10), MariaDB
+(18), sessions, email verification and password reset (8), encrypted columns (19), durable workflows (10), MariaDB
 (12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox and row-level filtering.
 
 ## 4. Not planned, and why
@@ -216,7 +217,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
-| 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
+| 19 | Encrypted columns | `nest-rs-encryption`, `nest-rs-orm` | 10–20 h | item 11 | Proposed |
 | 20 | Speed, tier by tier | `bench/`, and the crates it points at | — | item 11 | Accepted |
 | 21 | Less to write, simpler to look at | the crates that own each decorator | — | item 11 for a part | Accepted |
 | 22 | A database of the developer's own | `nest-rs-database`, `nest-rs-testing` | — | item 12 | Accepted |
@@ -233,7 +234,7 @@ The items are numbered as they were written down, and built in this order:
    **MariaDB** (12), then **a database of the developer's own** (22). The owner moved the ORM up on
    2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
-4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
+4. **What keeps rows**, each writing its store once, on item 11: encrypted columns (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
 5. **Storage completed (3), internationalization (7) and language models (9)** keep no row and wait for nothing: each is
    taken when an app asks for it.
@@ -293,14 +294,13 @@ Ours are held to semver from their first release: each design is settled before 
 - **Laravel Rust**: a mail declared by a derive with its subject and view, Resend and SES transports and no SMTP, mail
   components, a preview in development, and a queued send held in memory until its transaction commits.
 - **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
-  port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit, and `Mailer::send`
-  sends one at once; `.mail_capture()` reads both in a test. Mails are signed with DKIM; the server is signed in to with
-  a password or an OAuth token; an app names several mailers, each with its server and its queue, and one takes over
-  from another; a staging deployment sends to one address; `Mailer::check` asks the server; two events say how a mail
-  ended.
+  port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit and waits
+  encrypted, so a reset link is pushed like any other, and `Mailer::send` sends one at once; `.mail_capture()` reads
+  both in a test. Mails are signed with DKIM; the server is signed in to with a password or an OAuth token; an app names
+  several mailers, each with its server and its queue, and one takes over from another; a staging deployment sends to
+  one address; `Mailer::check` asks the server; two events say how a mail ended.
 - **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
-  part and preview; attachments and inline images; the unsubscribe headers; a queued mail sealed at rest, so a reset
-  link can be pushed.
+  part and preview; attachments and inline images; the unsubscribe headers.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;
@@ -331,8 +331,8 @@ Ours are held to semver from their first release: each design is settled before 
   route makes a retry return the first answer instead of charging twice.
 - **Builds on**: the core pipeline (HTTP and GraphQL), and the store bindings as in item 2.
 - **Constraints**: replaying a response means storing it, and `AGENTS.md` refuses a payload value in a stored record. The
-  proposal is mandatory encryption at rest (AES-256-GCM, HKDF keys held as `Secret`s, with rotation). It needs the owner's
-  yes, because it reads against a hard "no". Without it, the item ships deduplication without replay.
+  proposal is to store it encrypted, always, by `nest-rs-encryption`. It needs the owner's yes, because it reads against a
+  hard "no". Without it, the item ships deduplication without replay.
 
 ### 6. Webhooks — `nest-rs-webhooks`
 
@@ -350,7 +350,7 @@ Ours are held to semver from their first release: each design is settled before 
 - **Constraints**:
   - delivery rides the queue;
   - SSRF follows OWASP: https only, and the resolved address is checked, then pinned for the connection;
-  - secrets are encrypted at rest;
+  - secrets are encrypted at rest, by `nest-rs-encryption`;
   - the delivery log keeps status and timing, never a response excerpt;
   - tests run against an in-process HTTPS receiver double.
 
@@ -390,7 +390,7 @@ Ours are held to semver from their first release: each design is settled before 
   - rotating refresh tokens.
 - **Constraints**:
   - every credential check is a strategy or a guard;
-  - tokens are stored hashed, and second-factor secrets encrypted;
+  - tokens are stored hashed, and second-factor secrets encrypted, by `nest-rs-encryption`;
   - OWASP ASVS and its Authentication, Session Management and Forgot Password cheat sheets apply;
   - the user table stays the app's.
 - **History**: an identity server was declined on 2026-10-08 as "not NestJS-native". `@nestjs/authentication` is now
@@ -572,20 +572,18 @@ Ours are held to semver from their first release: each design is settled before 
 - **Open**: setting Inertia and views aside (§ 4); the reserved folder's name.
 - **History**: the owner asked for it on 2026-12-03.
 
-### 19. A key ring and encrypted columns — `nest-rs-core`, `nest-rs-orm`
+### 19. Encrypted columns — `nest-rs-encryption`, `nest-rs-orm`
 
 - **NestJS**: each package encrypts its own records.
 - **Laravel Rust**: one application key for encryption, signing and every derived secret, rotation through previous
   keys, and an `Encrypted<T>` column.
-- **Today**: `Secret` redacts a value in memory; nothing encrypts one at rest. Items 5, 6 and 8 each need it.
-- **What it serves**: a stored response, a webhook's secret and a second factor's seed encrypted once, the same way,
-  with keys that rotate.
+- **Today**: `nest-rs-encryption` holds the keys and their rotation, and its `Encrypter` encrypts and hashes an app's
+  values, a queue's payloads and every queued mail (`one-ring-encrypts-what-is-stored.md`). An app stores the text in a
+  column itself, and calls `encrypt` and `decrypt` in its service.
+- **What it serves**: a phone number or a second factor's seed encrypted by the entity's declaration, bound to its table,
+  its column and its row, with no call to forget.
 - **Constraints**:
-  - AES-256-GCM, a key derived per purpose with HKDF (RFC 5869), keys held as `Secret`s, a key's id stored beside what
-    it encrypted;
-  - an encrypted column cannot be serialized, logged or filtered on;
-  - built once, before the first of items 5, 6 and 8.
-- **Open**: it answers the yes item 5 asks for, on encryption at rest.
+  - an encrypted column cannot be serialized, logged or filtered on; a lookup goes through a keyed hash beside it.
 
 ### 20. Speed, tier by tier — `bench/`
 

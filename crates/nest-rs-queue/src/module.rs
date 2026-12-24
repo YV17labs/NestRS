@@ -5,6 +5,7 @@
 use nest_rs_config::{ConfigModule, ConfigSetup};
 use nest_rs_core::__private::RuntimeModule;
 use nest_rs_core::{Collecting, ContainerBuilder, Module, Registering, Unnamed};
+use nest_rs_encryption::EncryptionConfig;
 
 use crate::{QueueConfig, QueueWorker};
 
@@ -33,9 +34,11 @@ pub type QueueSetup = ConfigSetup<QueueModule, QueueConfig>;
 
 impl Module for QueueModule {
     // A bare import still reads `<PREFIX>_QUEUE__*`; a `for_root(cfg)`'s
-    // declared value supersedes this env-only one.
+    // declared value supersedes this env-only one. The keys are read and none
+    // is asked for: an app whose queues are clear sets none.
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
-        ConfigModule::provide_feature::<Unnamed, QueueConfig>(builder)
+        let builder = ConfigModule::provide_feature::<Unnamed, QueueConfig>(builder);
+        ConfigModule::provide_feature::<Unnamed, EncryptionConfig>(builder)
     }
 
     // Registered once however many modules import it, so two importers attach
@@ -75,6 +78,7 @@ mod tests {
     fn two_imports_attach_one_worker() {
         let container = Container::builder()
             .provide(QueueConfig::default())
+            .provide(EncryptionConfig::default())
             .import::<QueueModule>()
             .import::<QueueModule>()
             .build()

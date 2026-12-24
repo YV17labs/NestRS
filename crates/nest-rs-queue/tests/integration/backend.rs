@@ -150,7 +150,7 @@ struct AppJobsModule;
 
 impl Module for AppJobsModule {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        builder.provide(Jobs::new(Arc::new(AppProducer)))
+        builder.provide(Jobs::new(Arc::new(AppProducer), Default::default()))
     }
 }
 

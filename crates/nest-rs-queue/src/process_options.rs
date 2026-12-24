@@ -52,6 +52,7 @@ pub struct ProcessOptions {
     concurrency: NonZeroU32,
     throttle: Option<Throttle>,
     checkpoint: bool,
+    encrypted: bool,
     timeout: Duration,
     transaction: TransactionPolicy,
 }
@@ -65,6 +66,7 @@ impl ProcessOptions {
         concurrency: NonZeroU32::MIN,
         throttle: None,
         checkpoint: false,
+        encrypted: false,
         timeout: nest_rs_core::JOB_TIMEOUT,
         transaction: TransactionPolicy::PerUnit,
     };
@@ -93,6 +95,12 @@ impl ProcessOptions {
     /// The method takes a `Checkpoint<_>` parameter.
     pub const fn with_checkpoint(mut self, checkpoint: bool) -> Self {
         self.checkpoint = checkpoint;
+        self
+    }
+
+    /// The queue the method drains is declared `encrypted`.
+    pub const fn with_encrypted(mut self, encrypted: bool) -> Self {
+        self.encrypted = encrypted;
         self
     }
 
@@ -128,6 +136,11 @@ impl ProcessOptions {
     /// Whether the method takes a `Checkpoint<_>` parameter.
     pub const fn checkpoint(&self) -> bool {
         self.checkpoint
+    }
+
+    /// Whether the queue the method drains is declared `encrypted`.
+    pub const fn encrypted(&self) -> bool {
+        self.encrypted
     }
 
     /// How long an attempt runs before it is cut.

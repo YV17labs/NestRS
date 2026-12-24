@@ -2,6 +2,7 @@
 paths:
   - "crates/nest-rs-queue/**"
   - "crates/nest-rs-queue-macros/**"
+  - "crates/nest-rs-encryption/**"
   - "crates/nest-rs-redis/**"
   - "crates/nest-rs-schedule/**"
   - "crates/nest-rs-schedule-macros/**"
@@ -84,22 +85,34 @@ contract (`.claude/decisions/queue-redis-streams.md`).
   the attempt makes, dropped at `warn` otherwise, and read by no decision of
   the framework's (`.claude/decisions/ambient-carry.md`). Held by
   `envelope.rs`'s tests.
-- **A newer wire version is handed back, for a bounded time.** An older worker
-  cannot read or re-seal it, so the attempt defers without spending an attempt
-  and warns per delivery naming both versions; past a patience it is
-  dead-lettered once, at `error`. The wait counts from the **first hand-back**,
-  which the backend keeps per job, never from the push — a delayed push would
-  otherwise be dead-lettered by the rolling deploy deferral exists for. A
-  backend keeping no record falls back to the id's age and says so to its driver
-  authors. An older version is refused: reading an older shape is the bumping
-  release's decision.
+- **A job a worker cannot read is handed back, for a bounded time**: one a newer
+  release sealed, or one encrypted under a key this process does not hold. The
+  attempt defers without spending an attempt and warns per delivery, naming both
+  versions or the key; past `UNREAD_PATIENCE` it is dead-lettered once, at
+  `error`. The wait counts from the **first hand-back**, never from the push,
+  or the rolling deploy it exists for would dead-letter a delayed push. A
+  backend declaring `DelayedPush` keeps that instant per job and says it of
+  every delivery, `None` before one (`Delivery::with_deferred_for`), held by
+  `queue_kit!`; one declaring none is never handed a `Defer`, so its wait is the
+  id's age, as is that of a driver that never says it. Versions 1, in clear,
+  and 2, encrypted, are both current. An older version is refused: reading an
+  older shape is the bumping release's decision.
+- **A payload is encrypted by the port**, after the push recorder and before the
+  outbox, and its checkpoint under the same key: a driver and the relay store
+  text and need no key. The record says whether it is encrypted, never the
+  queue's declaration, so a rollout loses no job. **A release changing the text
+  `Encrypter::encrypt` writes raises the envelope's version too**
+  (`ENCRYPTED_WIRE_FORMAT_VERSION`): an older worker hands an unknown version
+  back, but dead-letters at once a payload it cannot parse. Held by
+  `job_cipher.rs` and review
+  (`.claude/decisions/one-ring-encrypts-what-is-stored.md`).
 - **`#[input]` stays off queue scaffolds.** Unknown-key rejection suits an
   untrusted caller; a job's sender is a producer possibly one deploy ahead, whose
   extra field would dead-letter on attempt one. Scaffolds write tolerant serde
   derives; a payload opting into `#[input]` versions its producer and workers
   together.
-- **A queue per runtime key is not offered** — `#[queue]` takes `name` and `job`
-  only, and a key that varies rides in the job; why is `#[queue]`'s rustdoc.
+- **A queue per runtime key is not offered** — `#[queue]` takes `name`,
+  `job` and the flag `encrypted` only, and a key that varies rides in the job; why is `#[queue]`'s rustdoc.
 
 ## Delivery is at least once
 
@@ -228,6 +241,9 @@ derivation: crate, span target, `<PREFIX>_<CONCERN>__*`, key.
   `nestrs_<subject>:<structure>[:<member>]`, never `nestrs:` — `SCAN nestrs:*`
   is the framework's, and the two differ before the first colon
   (`decisions/community-naming.md`).
+- **A purpose is derived like a key**, `nestrs:<concern>:<what>` for what the
+  framework encrypts (`purpose!("nestrs:queue:payload")`), and is as permanent:
+  renamed, nothing stored under it is read again.
 
 Held by each binding's unit test over its key constants; a chart, a script or a
 page that spells a key follows the constant by review. The table of a queue's

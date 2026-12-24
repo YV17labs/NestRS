@@ -87,6 +87,7 @@ outside the caller's org answers `403`, an absent one `404`.
 | `@nestjs/mail`: `mailer.send(WelcomeMail, { to, data })` | `#[mail]`, its struct pushed on `MailQueue` or sent by `Mailer` ([Mail](/mail/)) |
 | `InMemoryMailTransport` | [`mail_capture()`](/mail/#testing) |
 | `SmtpTransport`'s `dkim` | [`<PREFIX>_MAIL__DKIM_*`](/mail/deliverability/) |
+| `createCipheriv` from `node:crypto` | [`Encrypter`](/encryption/), and `encrypted` on a queue |
 | `Test.createTestingModule()` | `TestApp` booting the real `ApiModule` |
 | `createApplicationContext()` | `build()`, `init()`, `close()` ([no server](/fundamentals/lifecycle/#running-without-serving)) |
 | `nest g resource users` | `nestrs g resource users` |

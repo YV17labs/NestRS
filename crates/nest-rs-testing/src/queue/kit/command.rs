@@ -66,3 +66,12 @@ pub(crate) struct TraceQueue;
 
 #[queue(name = "nestrs-e2e-kit-resend", job = KitCommand)]
 pub(crate) struct ResendQueue;
+
+#[queue(name = "nestrs-e2e-kit-unread", job = KitCommand)]
+pub(crate) struct UnreadQueue;
+
+#[queue(name = "nestrs-e2e-kit-namesake", job = KitCommand)]
+pub(crate) struct NamesakeQueue;
+
+#[queue(name = "nestrs-e2e-kit-other-namesake", job = KitCommand)]
+pub(crate) struct OtherNamesakeQueue;

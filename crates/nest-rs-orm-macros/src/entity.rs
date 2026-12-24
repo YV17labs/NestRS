@@ -7,7 +7,7 @@ use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser as _};
 use syn::spanned::Spanned as _;
-use syn::{Attribute, Field, Fields, Item, ItemStruct, Type, Visibility};
+use syn::{Attribute, Expr, Field, Fields, Item, ItemStruct, Token, Type, Visibility};
 
 use crate::index::{List, indexes};
 use crate::relation::{self, Relation};
@@ -19,7 +19,25 @@ const ENTITY: Grammar = repeating(
 );
 
 /// Every key `#[column]` takes.
-const COLUMN: Grammar = Grammar::new("column", &["key", "name", "generated", "unique", "index"]);
+const COLUMN: Grammar = Grammar::new(
+    "column",
+    &[
+        "key",
+        "name",
+        "default",
+        "granted",
+        "generated",
+        "unique",
+        "index",
+    ],
+);
+
+/// The fields whose name says what they hold, and what writes each.
+const DATES: [(&str, &str); 3] = [
+    ("created_at", "an insert"),
+    ("updated_at", "every write"),
+    ("deleted_at", "a soft delete"),
+];
 
 /// Postgres cuts a longer name instead of refusing it.
 pub(crate) const LONGEST_NAME: usize = 63;
@@ -41,7 +59,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
-    let deleted_at = stamp(&columns, &mut refusals);
+    for column in &columns {
+        column.filled_once(&mut refusals);
+    }
+    let [created_at, updated_at, deleted_at] = DATES.map(|(name, _)| dated(name, &columns));
     let mut relations: Vec<Relation> = Vec::new();
     for field in fields {
         let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
@@ -61,6 +82,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let name = entity.unraw().to_string();
     let table = &args.table;
     let constants = columns.iter().map(|column| column.constant(entity));
+    let new = new_row(&item, &columns);
+    let fills = columns.iter().filter_map(Column::fill);
     let infos = columns.iter().map(Column::info);
     let relations = relations.iter().map(|relation| &relation.info);
     let key_types = key.iter().map(|place| &columns[*place].ty);
@@ -91,6 +114,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                             ::nest_rs_database::__private::place(FIELDS, FIELDS.len())
                         }>(FIELDS),
                         key: &[#(::nest_rs_database::__private::place(FIELDS, #key)),*],
+                        created_at: #created_at,
+                        updated_at: #updated_at,
                         deleted_at: #deleted_at,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
@@ -105,8 +130,69 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                     #(#idents: #reads),*
                 })
             }
+
+            fn fill(row: &mut ::nest_rs_database::__private::Changeset) {
+                let _ = &row;
+                #(#fills)*
+            }
         }
+
+        #new
     })
+}
+
+/// The struct an insert takes, of the columns nothing else fills, and a row's own copy.
+fn new_row(item: &ItemStruct, columns: &[Column]) -> TokenStream {
+    let (entity, vis) = (&item.ident, &item.vis);
+    let new = quiet(&format_ident!(
+        "New{}",
+        entity.unraw(),
+        span = entity.span()
+    ));
+    let doc = format!(
+        "A `{}` to insert, less the columns filled without it.",
+        entity.unraw()
+    );
+    let given = columns.iter().filter(|column| column.filler().is_none());
+    let given: Vec<&Column> = given.collect();
+    let idents: Vec<Ident> = given.iter().map(|column| quiet(&column.ident)).collect();
+    let fields = given.iter().zip(&idents).map(|(column, ident)| {
+        let Column { vis, ty, name, .. } = column;
+        let doc = format!("The `{name}` column.");
+        quote!(#[doc = #doc] #vis #ident: #ty)
+    });
+    let writes = given.iter().zip(&idents).map(|(column, ident)| {
+        let (name, (ty, at)) = (&column.name, column.ty());
+        // Named, then called: rustc points at an argument too, and would refuse a type that is
+        // no column's a second time.
+        quote_spanned! {at=> {
+            let write = <#ty as ::nest_rs_database::__private::Field>::write;
+            write(self.#ident, #name, changes);
+        }}
+    });
+    quote! {
+        #[doc = #doc]
+        #[derive(::core::clone::Clone, ::core::fmt::Debug)]
+        #vis struct #new {
+            #(#fields),*
+        }
+
+        impl ::core::convert::From<#entity> for #new {
+            fn from(row: #entity) -> Self {
+                let #entity { #(#idents,)* .. } = row;
+                Self { #(#idents),* }
+            }
+        }
+
+        impl ::nest_rs_database::__private::Insertable for #new {
+            type Entity = #entity;
+
+            fn write(self, changes: &mut ::nest_rs_database::__private::Changeset) {
+                let _ = &changes;
+                #(#writes)*
+            }
+        }
+    }
 }
 
 /// The struct an entity is declared by, or the refusal naming what was written.
@@ -210,14 +296,21 @@ impl EntityArgs {
     }
 }
 
-/// Where a deleted row says so: the field `deleted_at`, held to its type.
-fn stamp(columns: &[Column], refusals: &mut Refusals) -> TokenStream {
-    let Some(place) = place(columns, &format_ident!("deleted_at")) else {
+/// Where a row holds the date `name` says, held to its type.
+fn dated(name: &str, columns: &[Column]) -> TokenStream {
+    let Some(place) = place(columns, &format_ident!("{name}")) else {
         return quote!(::core::option::Option::None);
     };
-    columns[place].written_by("a soft delete", refusals);
     let (ty, at) = columns[place].ty();
-    let place = quote_spanned!(at=> ::nest_rs_database::__private::stamp::<#ty>(FIELDS, #place));
+    let held = format_ident!(
+        "{}",
+        if name == "deleted_at" {
+            "stamp"
+        } else {
+            "written_at"
+        }
+    );
+    let place = quote_spanned!(at=> ::nest_rs_database::__private::#held::<#ty>(FIELDS, #place));
     quote!(::core::option::Option::Some(#place))
 }
 
@@ -257,8 +350,14 @@ pub(crate) struct Column {
     name: String,
     /// Marked `#[column(key)]`.
     key: bool,
+    /// The key by its name, `id`, where no column is marked.
+    id: bool,
     /// Whether all its `#[column]` says was read.
     whole: bool,
+    /// Where `default` is written, and the value it says, where the database does not.
+    default: Option<(Span, Option<Expr>)>,
+    /// Where `granted` is written.
+    granted: Option<Span>,
     /// Where `generated` is written.
     generated: Option<Span>,
     /// Where `unique` is written.
@@ -319,6 +418,10 @@ fn columns(item: &mut ItemStruct, refusals: &mut Refusals) -> Vec<Column> {
         }
         columns.push(column);
     }
+    let marked = columns.iter().any(|column| column.key);
+    for column in &mut columns {
+        column.id = !marked && column.ident.unraw() == "id";
+    }
     columns
 }
 
@@ -328,6 +431,7 @@ impl Column {
         let ident = field.ident.clone()?;
         let mut name = (ident.unraw().to_string(), ident.span());
         let (mut key, mut generated, mut unique, mut index) = (false, None, None, None);
+        let (mut default, mut granted) = (None, None);
         if !taken(&mut field.attrs, "relation", refusals).is_empty() {
             refusals.push(syn::Error::new(
                 ident.span(),
@@ -343,6 +447,13 @@ impl Column {
                 parse_each(&COLUMN, input, &mut whole, |arg| {
                     match arg.key() {
                         "key" => key = true,
+                        "default" => {
+                            default = Some((arg.ident().span(), None));
+                            if arg.input().peek(Token![=]) {
+                                default = Some((arg.ident().span(), Some(arg.expr()?)));
+                            }
+                        }
+                        "granted" => granted = Some(arg.ident().span()),
                         "generated" => generated = Some(arg.ident().span()),
                         "unique" => unique = Some(arg.ident().span()),
                         "index" => index = Some(arg.ident().span()),
@@ -372,12 +483,72 @@ impl Column {
             ty: field.ty.clone(),
             name,
             key,
+            id: false,
             whole,
+            default,
+            granted,
             generated,
             unique,
             index,
         };
         Some((column, at))
+    }
+
+    /// What fills it in an insert, by the field's name.
+    fn named(&self) -> Option<&'static str> {
+        let name = self.ident.unraw();
+        let date = DATES.iter().find(|(date, _)| name == date);
+        let id = self.id.then_some("the insert, or the database,");
+        date.map(|(_, by)| *by).or(id)
+    }
+
+    /// The word of `#[column]` that says what fills it, and where each is written.
+    fn said(&self) -> impl Iterator<Item = (&'static str, Span)> {
+        let default = self.default.as_ref().map(|(at, _)| ("default", *at));
+        let granted = self.granted.map(|at| ("granted", at));
+        let generated = self.generated.map(|at| ("generated", at));
+        default.into_iter().chain(granted).chain(generated)
+    }
+
+    /// What fills it in an insert, so that `New…` does not hold it.
+    fn filler(&self) -> Option<&'static str> {
+        self.named()
+            .or_else(|| self.said().next().map(|(word, _)| word))
+    }
+
+    /// Refuse each filler past the first.
+    fn filled_once(&self, refusals: &mut Refusals) {
+        let mut said = self.said();
+        let first = match self.named() {
+            Some(by) => format!("{by} writes `{}`", self.ident.unraw()),
+            None => match said.next() {
+                Some((word, _)) => format!("`{word}` says what fills `{}`", self.ident.unraw()),
+                None => return,
+            },
+        };
+        for (word, at) in said {
+            let why = format!(
+                "{}: {first} already — take it off",
+                site("column", Some(word))
+            );
+            refusals.push(syn::Error::new(at, why));
+        }
+    }
+
+    /// What sets it where the insert says nothing of it, from Rust.
+    fn fill(&self) -> Option<TokenStream> {
+        let mut constant = self.ident.clone();
+        if self.id {
+            let (_, at) = self.ty();
+            constant.set_span(at);
+            return Some(quote_spanned!(at=> row.mint(Self::#constant);));
+        }
+        // Of one span, so that a value of another type is refused where it is written, but the
+        // one name macro hygiene reads: a macro may hand the value over from elsewhere.
+        let value = self.default.as_ref()?.1.as_ref()?;
+        constant.set_span(value.span());
+        let row = quiet(&format_ident!("row", span = value.span()));
+        Some(quote_spanned!(value.span()=> #row.set(Self::#constant, #value);))
     }
 
     /// Refuse that `by` writes this column, where the database computes it.
@@ -414,7 +585,11 @@ impl Column {
             let kind = quote_spanned!(at=> #database::Expression<#entity, #ty>);
             (kind, quote_spanned!(at=> #database::generated(#name)))
         } else {
-            let kind = quote_spanned!(at=> #database::Constant<#entity, #ty>);
+            let kind = if self.key || self.named().is_some() {
+                quote_spanned!(at=> #database::Column<#entity, #database::Kept<#ty>>)
+            } else {
+                quote_spanned!(at=> #database::Constant<#entity, #ty>)
+            };
             let named = quote_spanned!(at=> <#kind>::__nestrs_named(#name));
             (kind, named)
         };
@@ -430,7 +605,7 @@ impl Column {
     fn info(&self) -> TokenStream {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
-        let generated = self.generated.is_some();
+        let (generated, granted) = (self.generated.is_some(), self.granted.is_some());
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
@@ -438,6 +613,7 @@ impl Column {
                 members: <#ty as ::nest_rs_database::__private::Field>::MEMBERS,
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
+                granted: #granted,
             }
         }
     }
@@ -451,14 +627,9 @@ impl Column {
 
 /// The places of the key's columns: those marked, else the field `id`.
 fn key(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Vec<usize> {
-    let places = |held: fn(&Column) -> bool| -> Vec<usize> {
-        let places = 0..columns.len();
-        places.filter(|place| held(&columns[*place])).collect()
-    };
-    let mut key = places(|column| column.key);
-    if key.is_empty() {
-        key = places(|column| column.ident.unraw() == "id");
-    }
+    let places = 0..columns.len();
+    let held = |place: &usize| columns[*place].key || columns[*place].id;
+    let key: Vec<usize> = places.filter(held).collect();
     let entity_name = entity.unraw();
     if key.is_empty() && columns.iter().all(|column| column.whole) {
         refusals.push(syn::Error::new(

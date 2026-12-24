@@ -1,0 +1,192 @@
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `&str`
+  --> tests/integration/diagnostics/database/update_refused.rs:36:20
+   |
+36 |     let _ = post().set(Post::views, "12");
+   |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, i64>` doesn't satisfy the trait bound
+   |                    |
+   |                    no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, &str, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::string::String>` to a `std::option::Option<std::string::String>`
+  --> tests/integration/diagnostics/database/update_refused.rs:37:20
+   |
+37 |     let _ = post().set(Post::title, None::<String>);
+   |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, std::string::String>` doesn't satisfy the trait bound
+   |                    |
+   |                    no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, std::option::Option<std::string::String>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, std::string::String>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::string::String>` to a `nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>`
+  --> tests/integration/diagnostics/database/update_refused.rs:38:20
+   |
+38 |     let _ = post().set(Post::title, Post::nick);
+   |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, std::string::String>` doesn't satisfy the trait bound
+   |                    |
+   |                    no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, std::string::String>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>` to a `std::option::Option<&str>`
+  --> tests/integration/diagnostics/database/update_refused.rs:39:24
+   |
+39 |     let _ = post().set(Post::nick, Some("x"));
+   |                    --- ^^^^^^^^^^ no such write
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, std::option::Option<&str>, _>` is not implemented for `nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::InGroup<std::string::String>>` to a `std::option::Option<std::string::String>`
+  --> tests/integration/diagnostics/database/update_refused.rs:40:24
+   |
+40 |     let _ = post().set(Post::billing.city, None::<String>);
+   |                    --- ^^^^^^^^^^^^^^^^^^ no such write
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, std::option::Option<std::string::String>, _>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::InGroup<std::string::String>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` to a `{integer}`
+  --> tests/integration/diagnostics/database/update_refused.rs:41:20
+   |
+41 |     let _ = post().set(Post::id, 8);
+   |                    ^^^ -------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` doesn't satisfy the trait bound
+   |                    |
+   |                    no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` to a `nest_rs::database::__private::Timestamp`
+  --> tests/integration/diagnostics/database/update_refused.rs:42:20
+   |
+42 |     let _ = post().set(Post::updated_at, Timestamp::now());
+   |                    ^^^ ---------------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` doesn't satisfy the trait bound
+   |                    |
+   |                    no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, nest_rs::database::__private::Timestamp, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Expression<Post, i64>` to a `_`
+  --> tests/integration/diagnostics/database/update_refused.rs:43:24
+   |
+43 |     let _ = post().set(Post::total, 8);
+   |                    --- ^^^^^^^^^^^ no such write
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, _, _>` is not implemented for `nest_rs::database::__private::Expression<Post, i64>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<User, std::string::String>` to a `_`
+  --> tests/integration/diagnostics/database/update_refused.rs:44:24
+   |
+44 |     let _ = post().set(User::name, "x");
+   |                    --- ^^^^^^^^^^ no such write
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Post, Post, _, _>` is not implemented for `nest_rs::database::__private::Column<User, std::string::String>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Update::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/update.rs
+   |
+   | impl<E: Entity, S> Update<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> Update<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `Update::<E, S>::set`
+
+error[E0369]: cannot add `{integer}` to `nest_rs::database::__private::Column<Post, std::string::String>`
+  --> tests/integration/diagnostics/database/update_refused.rs:45:49
+   |
+45 |     let _ = post().set(Post::title, Post::title + 1);
+   |                                     ----------- ^ - {integer}
+   |                                     |
+   |                                     nest_rs::database::__private::Column<Post, std::string::String>
+   |
+note: `std::string::String` does not implement `nest_rs::database::__private::StoredAs`
+  --> $RUST/alloc/src/string.rs
+   |
+   | pub struct String {
+   | ^^^^^^^^^^^^^^^^^ `std::string::String` is defined in another crate
+
+error[E0599]: no method named `run` found for struct `nest_rs::database::__private::Update<Post>` in the current scope
+  --> tests/integration/diagnostics/database/update_refused.rs:46:20
+   |
+46 |     let _ = post().run(lease).await;
+   |                    ^^^ method not found in `nest_rs::database::__private::Update<Post>`
+   |
+   = note: the method was found for `nest_rs::database::__private::Update<E, nest_rs::database::__private::Set>`

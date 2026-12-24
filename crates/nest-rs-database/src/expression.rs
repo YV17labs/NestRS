@@ -21,6 +21,8 @@ pub enum Expr {
     Position(Box<Expr>, Box<Expr>),
     /// Texts written in the source, and what stands between one and the next.
     Written(&'static [&'static str], Vec<Expr>),
+    /// What the insert an update stands for gives a column, never sent where none does.
+    Given(ColumnName),
 }
 
 impl Expr {
@@ -28,6 +30,16 @@ impl Expr {
         match self {
             Self::Caseless(_) => self,
             cased => Self::Caseless(Box::new(cased)),
+        }
+    }
+
+    /// Whether it is computed from the column `group`, or from a member of that group.
+    pub(crate) fn reads(&self, group: &str) -> bool {
+        match self {
+            Self::Column(read) => read.column == group,
+            Self::Caseless(held) => held.reads(group),
+            Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(group)),
+            _ => false,
         }
     }
 
@@ -48,6 +60,7 @@ impl Expr {
                 held.write(sql);
                 sql.push(after);
             }
+            Self::Given(name) => sql.given.given(name).write(sql),
             Self::Position(list, held) => {
                 sql.push("array_position(");
                 list.write(sql);
@@ -63,9 +76,9 @@ impl Expr {
                     sql.push(text);
                     match slots.next() {
                         // A `[1]` written past it would otherwise be read as part of its type.
-                        Some(Self::Value(value)) => {
+                        Some(bound @ (Self::Value(_) | Self::Given(_))) => {
                             sql.push("(");
-                            sql.bind(value);
+                            bound.write(sql);
                             sql.push(")");
                         }
                         Some(slot) => slot.write(sql),

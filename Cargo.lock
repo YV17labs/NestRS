@@ -2918,6 +2918,7 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-database",
  "nest-rs-http",
+ "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-seaorm",
  "nest-rs-testing",

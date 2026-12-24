@@ -35,6 +35,15 @@ pub(crate) fn document(value: &impl Serialize, within: impl FnOnce(String) -> St
     })
 }
 
+/// `value` as a column keeps it, whole or at a place of a document.
+pub(crate) fn kept(value: &impl Serialize) -> Value {
+    let (written, secret) = reveal_secrets(|| document(value, |text| text));
+    if secret {
+        return Value::Refused(SqlType::Json, SECRET);
+    }
+    written
+}
+
 /// A `T` in a `jsonb`, read and written by its serde.
 ///
 /// A condition asks one of its paths, never the whole of it: the database drops the order
@@ -106,11 +115,7 @@ where
     const SQL: SqlType = SqlType::Json;
 
     fn into_value(self) -> Value {
-        let (written, secret) = reveal_secrets(|| document(&self.0, |text| text));
-        if secret {
-            return Value::Refused(SqlType::Json, SECRET);
-        }
-        written
+        kept(&self.0)
     }
 
     fn from_value(value: Value) -> Result<Self, String> {

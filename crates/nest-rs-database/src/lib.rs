@@ -67,7 +67,11 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+#[cfg(feature = "postgres")]
+mod arithmetic;
 mod atomic;
+#[cfg(feature = "postgres")]
+mod changeset;
 #[cfg(feature = "postgres")]
 mod column;
 #[cfg(feature = "postgres")]
@@ -107,6 +111,14 @@ mod field;
 #[cfg(feature = "postgres")]
 mod finite;
 #[cfg(feature = "postgres")]
+mod insert;
+#[cfg(feature = "postgres")]
+mod insert_or_existing;
+#[cfg(feature = "postgres")]
+mod insert_or_update;
+#[cfg(feature = "postgres")]
+mod insertion;
+#[cfg(feature = "postgres")]
 mod json;
 #[cfg(feature = "postgres")]
 mod json_path;
@@ -116,6 +128,8 @@ mod lease;
 mod literal;
 #[cfg(feature = "postgres")]
 mod local_date_time;
+#[cfg(feature = "postgres")]
+mod minted;
 #[cfg(feature = "postgres")]
 mod module;
 mod notice;
@@ -131,6 +145,8 @@ mod row_reader;
 #[cfg(feature = "postgres")]
 mod select;
 #[cfg(feature = "postgres")]
+mod settable;
+#[cfg(feature = "postgres")]
 mod sql;
 #[cfg(feature = "postgres")]
 mod statement;
@@ -145,7 +161,13 @@ mod text;
 mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
+#[cfg(feature = "postgres")]
+mod unique_key;
 mod unit;
+#[cfg(feature = "postgres")]
+mod update;
+#[cfg(feature = "postgres")]
+mod upsertion;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -176,6 +198,7 @@ pub mod __private {
 
     #[cfg(feature = "postgres")]
     pub use crate::{
+        changeset::Changeset,
         column::Column,
         column_name::ColumnName,
         comparison::{Bounds, Compared, Containing, Given},
@@ -186,34 +209,46 @@ pub mod __private {
         decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
-        entity::{ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, stamp},
+        entity::{
+            ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, WrittenAt, stamp,
+            written_at,
+        },
         expression::{Expression, generated},
         field::{
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
         },
+        insert::{Insert, Insertable},
+        insert_or_existing::InsertOrExisting,
+        insert_or_update::InsertOrUpdate,
+        insertion::Insertion,
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
+        minted::Minted,
         module::{DatabaseModule, DatabaseSetup},
-        order::{Nulls, NullsSaid, OrderBy, Said, Unsaid},
+        order::{Nullable, Nulls, NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         relation::{
             BelongsTo, Emptied, FoundBy, OnDelete, Pointing, RelationInfo, set_null, target,
         },
         row_reader::RowReader,
         select::Select,
+        settable::{InGroup, Kept, Settable},
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         table::Table,
         text::TextError,
         time::Time,
         timestamp::Timestamp,
+        unique_key::UniqueKey,
+        update::{Set, Unset, Update},
+        upsertion::Upsertion,
         url::DatabaseUrl,
         value::{
-            Array, ColumnType, Equal, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value,
-            Whole, is_no,
+            Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
+            Value, Whole, is_no,
         },
     };
 

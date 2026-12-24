@@ -18,9 +18,9 @@ all-features = true
 
 [features]
 # The framework's own ORM as far as it is built: its pool, its module and its config,
-# with Postgres as their engine, its entities, conditions and reads. No umbrella
-# feature names it until that ORM is handed to apps, so everything it compiles is
-# reached through `__private` alone.
+# with Postgres as their engine, its entities, conditions, reads and writes of one
+# row. No umbrella feature names it until that ORM is handed to apps, so everything it
+# compiles is reached through `__private` alone.
 postgres = [
     "dep:anyhow",
     "dep:jiff-tzdb",
@@ -104,9 +104,11 @@ sea-orm-migration.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 # The authority's certificate, in a file the URL names.
 tempfile.workspace = true
-# The macros its suites and its examples declare entities with. Path-only: the crate
-# is unpublished until the ORM is handed to apps.
+# The macros its suites and its examples declare entities with, and the clone each live
+# test writing rows runs on. Path-only: the crates are unpublished until the ORM is handed
+# to apps.
 nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
+nest-rs-orm = { path = "../nest-rs-orm", features = ["test-support"] }
 # An instant's text in a body.
 serde_json.workspace = true
 

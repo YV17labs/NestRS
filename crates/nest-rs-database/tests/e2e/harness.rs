@@ -1,13 +1,31 @@
 //! A database of a test's own on the suite's Postgres, and the pool on it.
 
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Lease, Statement};
-use nest_rs_testing::EphemeralDatabase;
+use nest_rs_config::ConfigService;
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{
+    DatabaseConfig, DatabasePool, Json, Lease, Statement, Timestamp,
+};
+use nest_rs_orm::__private::{Migration, TestDatabase, migrations};
+use nest_rs_orm_macros::{column_group, entity};
+use nest_rs_testing::{EphemeralDatabase, LogCapture, load_project_env};
 use sea_orm::ConnectionTrait as _;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Every row of the table [`notes`] creates.
 pub(crate) const NOTES: Statement =
     Statement::read("SELECT", Some("notes"), "SELECT id FROM notes");
+
+/// Each line the statements said since the last call, as its summary.
+pub(crate) fn said(logs: &LogCapture, past: &mut usize) -> Vec<String> {
+    let lines = logs.find(ORM, "statement");
+    let new = lines[*past..].iter();
+    let new = new.map(|line| line.field("summary").expect("a summary"));
+    let new = new.collect();
+    *past = lines.len();
+    new
+}
 
 struct NoMigrations;
 
@@ -70,4 +88,75 @@ pub(crate) fn pool(url: impl Into<String>) -> DatabasePool {
 /// How many rows `notes` holds.
 pub(crate) async fn count(lease: &mut Lease) -> u64 {
     lease.run(&NOTES).await.expect("the notes")
+}
+
+const POSTS: &[Migration] = migrations!["20260101_000000_create_post"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Preferences {
+    pub(crate) theme: String,
+    #[serde(default)]
+    pub(crate) retries: u8,
+}
+
+#[column_group]
+#[derive(PartialEq)]
+pub(crate) struct Address {
+    pub(crate) street: String,
+    pub(crate) city: String,
+}
+
+/// A row of the one table of [`posts`].
+#[entity(unique(org_id, slug))]
+#[derive(PartialEq)]
+pub(crate) struct Post {
+    pub(crate) id: Uuid,
+    pub(crate) org_id: i64,
+    #[column(unique)]
+    pub(crate) email: Option<String>,
+    pub(crate) slug: String,
+    pub(crate) title: String,
+    #[column(default)]
+    pub(crate) votes: i32,
+    #[column(default)]
+    pub(crate) ratio: f64,
+    pub(crate) labels: Option<Vec<String>>,
+    pub(crate) preferences: Option<Json<Preferences>>,
+    pub(crate) billing: Option<Address>,
+    pub(crate) created_at: Timestamp,
+    pub(crate) updated_at: Timestamp,
+    pub(crate) deleted_at: Option<Timestamp>,
+}
+
+/// One to insert, told apart by its slug and its email.
+pub(crate) fn new(slug: &str) -> NewPost {
+    NewPost {
+        org_id: 7,
+        email: Some(format!("{slug}@b.c")),
+        slug: slug.into(),
+        title: "First".into(),
+        labels: None,
+        preferences: None,
+        billing: None,
+    }
+}
+
+/// A database holding the table of [`Post`], and a pool on it.
+pub(crate) async fn posts() -> (TestDatabase, DatabasePool) {
+    load_project_env();
+    let url = ConfigService::for_namespace("seaorm").get("URL");
+    let server = DatabaseConfig {
+        url: url.expect("it reads").expect("the suite's server").into(),
+        ..DatabaseConfig::default()
+    };
+    let database = TestDatabase::create_with(server, POSTS).await;
+    let database = database.expect("a database of the test's own");
+    let pool = pool(database.url());
+    (database, pool)
+}
+
+/// Run `text`, which defines what a test alone needs.
+pub(crate) async fn define(lease: &mut Lease, text: &'static str) {
+    let defined = lease.run(&Statement::write("DDL", None, text)).await;
+    defined.expect(text);
 }

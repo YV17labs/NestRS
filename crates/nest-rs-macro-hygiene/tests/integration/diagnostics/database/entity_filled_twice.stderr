@@ -1,0 +1,23 @@
+error: #[column] `default`: the insert, or the database, writes `id` already — take it off
+ --> tests/integration/diagnostics/database/entity_filled_twice.rs:7:14
+  |
+7 |     #[column(default = 7)]
+  |              ^^^^^^^
+
+error: #[column] `granted`: `default` says what fills `org_id` already — take it off
+ --> tests/integration/diagnostics/database/entity_filled_twice.rs:9:14
+  |
+9 |     #[column(granted, default = 3)]
+  |              ^^^^^^^
+
+error: #[column] `generated`: `default` says what fills `total` already — take it off
+  --> tests/integration/diagnostics/database/entity_filled_twice.rs:11:14
+   |
+11 |     #[column(generated, default)]
+   |              ^^^^^^^^^
+
+error: #[column] `default`: an insert writes `created_at` already — take it off
+  --> tests/integration/diagnostics/database/entity_filled_twice.rs:13:14
+   |
+13 |     #[column(default)]
+   |              ^^^^^^^

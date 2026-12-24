@@ -12,7 +12,7 @@ use sqlx::{
 
 use crate::date::Date;
 use crate::decimal::Decimal;
-use crate::engine_error::{EngineError, ErrorClass};
+use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::local_date_time::LocalDateTime;
 use crate::time::Time;
@@ -79,9 +79,10 @@ pub(super) fn arguments(values: &[Value]) -> Result<PgArguments, EngineError> {
         );
         EngineError::met(ErrorClass::TooLarge, said)
     };
-    for value in values {
+    for (at, value) in values.iter().enumerate() {
         let added = arguments.add(Bound(value));
-        added.map_err(|met| met.downcast().map_or_else(too_long, |met| *met))?;
+        let unwritable = |met: Box<EngineError>| met.pointing(At::Value(at));
+        added.map_err(|met| met.downcast().map_or_else(too_long, unwritable))?;
     }
     Ok(arguments)
 }
@@ -113,14 +114,6 @@ fn put(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), BoxDynError> {
     out.extend_from_slice(bytes);
     Ok(())
 }
-
-/// That no column holds a value, `why` saying what it is: never the value.
-fn unwritable(why: &'static str) -> BoxDynError {
-    EngineError::met(ErrorClass::Unwritable, why).into()
-}
-
-const NAN: &str = "a number is a NaN, which Postgres finds equal to itself and Rust does not: \
-                   refuse it where it comes in";
 
 /// The sign of a `numeric` below zero; zero is the other, and what is no number has one of
 /// its own.
@@ -182,20 +175,6 @@ fn numeric(bytes: &[u8]) -> Option<Decimal> {
     }
 }
 
-/// Whether a text of the document `json` holds a NUL, which it writes as an escape.
-fn holds_a_nul(json: &str) -> bool {
-    let mut left = json;
-    while let Some((_, escaped)) = left.split_once('\\') {
-        if escaped.starts_with("u0000") {
-            return true;
-        }
-        let mut letters = escaped.chars();
-        letters.next();
-        left = letters.as_str();
-    }
-    false
-}
-
 /// How a `jsonb` crosses: the one version of its form, then its text.
 const JSONB: u8 = 1;
 
@@ -203,14 +182,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     match value {
         Value::Null(_) => return Ok(IsNull::Yes),
         Value::Uuid(held) => put(held.as_bytes(), out)?,
-        Value::Text(held) => {
-            put(held.as_bytes(), out)?;
-            if held.contains('\0') {
-                return Err(unwritable(
-                    "a text holds a NUL, which no column does: refuse it where it comes in",
-                ));
-            }
-        }
+        Value::Text(held) => put(held.as_bytes(), out)?,
         Value::Label(_, held) => put(held.as_bytes(), out)?,
         Value::SmallInt(held) => put(&held.to_be_bytes(), out)?,
         Value::Int(held) => put(&held.to_be_bytes(), out)?,
@@ -219,8 +191,6 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         Value::Timestamp(held) | Value::LocalDateTime(LocalDateTime(held)) => {
             put(&(held.as_microsecond() - FROM_1970).to_be_bytes(), out)?;
         }
-        Value::Real(held) if held.is_nan() => return Err(unwritable(NAN)),
-        Value::Double(held) if held.is_nan() => return Err(unwritable(NAN)),
         Value::Real(held) => put(&held.to_be_bytes(), out)?,
         Value::Double(held) => put(&held.to_be_bytes(), out)?,
         // The family, how many bits are said, no network, and the count of its octets.
@@ -239,11 +209,8 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         }
         Value::Time(held) => put(&held.0.as_microsecond().to_be_bytes(), out)?,
         Value::Bytes(held) => put(held, out)?,
-        Value::Refused(_, why) => return Err(unwritable(why)),
-        Value::Json(held) if holds_a_nul(held) => {
-            return Err(unwritable(
-                "a document holds a NUL, which no column does: refuse it where it comes in",
-            ));
+        Value::Refused(_, why) => {
+            return Err(EngineError::met(ErrorClass::Unwritable, *why).into());
         }
         Value::Json(held) => {
             put(&[JSONB], out)?;
@@ -461,32 +428,6 @@ mod tests {
         ] {
             assert!(value(SqlType::Numeric, &held).is_err(), "{what}");
         }
-    }
-
-    #[test]
-    fn a_nan_is_never_sent() {
-        for value in [
-            Value::Real(f32::NAN),
-            Value::Double(f64::NAN),
-            Value::List(&SqlType::Double, vec![Value::Double(f64::NAN)]),
-        ] {
-            let refused = arguments(&[value]).map(drop).expect_err("a NaN");
-            assert_eq!(refused.class(), ErrorClass::Unwritable);
-        }
-    }
-
-    #[test]
-    fn what_a_document_cannot_hold_is_never_sent() {
-        let document = |text: &str| Value::Json(text.into());
-        for value in [
-            Value::Refused(SqlType::Json, "no JSON form"),
-            document(r#"{"a":"\u0000"}"#),
-            document(r#"["\\\u0000"]"#),
-        ] {
-            let refused = arguments(&[value]).map(drop).expect_err("no document");
-            assert_eq!(refused.class(), ErrorClass::Unwritable);
-        }
-        assert!(arguments(&[document(r#"["\\u0000"]"#)]).is_ok());
     }
 
     #[test]

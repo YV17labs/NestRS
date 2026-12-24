@@ -2,8 +2,11 @@
 
 use std::fmt;
 
+use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
+use crate::condition::{Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
 use crate::relation::RelationInfo;
 use crate::row_reader::RowReader;
@@ -44,6 +47,20 @@ pub trait Entity: Sized + Send + Sync + 'static {
 
     /// The next row of `row`, its columns in the order of the fields.
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
+
+    /// Set in `row` what an insert is not asked for: the key `id`, and each default the entity
+    /// says.
+    fn fill(row: &mut Changeset);
+}
+
+/// That a row of `E` is the one whose key is `id`.
+pub(crate) fn keyed<E: Entity>(id: E::Key) -> Vec<Node> {
+    let entity = E::info();
+    let held = |(place, value): (&usize, Value)| {
+        let column = Expr::Column(entity.columns[*place].name);
+        Node::compare(column, Op::Eq, Expr::Value(value))
+    };
+    entity.key.iter().zip(id.into_values()).map(held).collect()
 }
 
 /// All an entity says of its table.
@@ -57,6 +74,10 @@ pub struct EntityInfo {
     pub columns: &'static [ColumnInfo],
     /// The places of the key's columns among `columns`.
     pub key: &'static [usize],
+    /// The place of `created_at`, where a row says when it was inserted.
+    pub created_at: Option<usize>,
+    /// The place of `updated_at`, where a row says when it was last written.
+    pub updated_at: Option<usize>,
     /// The place of `deleted_at`, where a deleted row stays and is no longer read.
     pub deleted_at: Option<usize>,
     /// Its indexes but its key's and its relations' keys': its columns' in their order,
@@ -69,14 +90,28 @@ pub struct EntityInfo {
 impl EntityInfo {
     /// That the column at `place` holds what its field does not read: never the value.
     pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
-        let (entity, column) = (self.name, &self.columns[place]);
-        let ColumnInfo { field, sql, .. } = column;
-        let member = column.name.member.map(|member| format!(".{member}"));
-        let member = member.unwrap_or_default();
+        let (field, sql) = (self.field(place), self.columns[place].sql);
         EngineError::met(
             ErrorClass::Unreadable,
-            format!("`{entity}.{field}{member}` reads {sql}, and its column holds {holds}"),
+            format!("{field} reads {sql}, and its column holds {holds}"),
         )
+    }
+
+    /// The field the column at `place` is read into, alone or with the rest of its group.
+    pub(crate) fn field(&self, place: usize) -> String {
+        let ColumnInfo { field, name, .. } = &self.columns[place];
+        let member = name.member.map(|member| format!(".{member}"));
+        format!("`{}.{field}{}`", self.name, member.unwrap_or_default())
+    }
+
+    /// Whether no two live rows hold the columns `names` alike, as the key or an index says.
+    pub(crate) fn is_unique(&self, names: &[ColumnName]) -> bool {
+        let unique = self.indexes.iter().filter(|index| index.unique);
+        let mut keys = unique.map(|index| index.columns).chain([self.key]);
+        keys.any(|key| {
+            let named = |place: &usize| names.contains(&self.columns[*place].name);
+            key.len() == names.len() && key.iter().all(named)
+        })
     }
 }
 
@@ -102,6 +137,8 @@ pub struct ColumnInfo {
     pub nullable: bool,
     /// Whether the database computes it, so that it is read and never written.
     pub generated: bool,
+    /// Whether what its caller is granted fills it, so that no upsert overwrites it unasked.
+    pub granted: bool,
 }
 
 /// The place of the column of the field at `field`, once it is known to hold when its row
@@ -119,6 +156,22 @@ pub const fn stamp<T: Stamp>(fields: &[FieldInfo], field: usize) -> usize {
 pub trait Stamp {}
 
 impl Stamp for Option<Timestamp> {}
+
+/// The place of the column of the field at `field`, once it is known to hold when its row
+/// was written.
+pub const fn written_at<T: WrittenAt>(fields: &[FieldInfo], field: usize) -> usize {
+    place(fields, field)
+}
+
+/// What `created_at` and `updated_at` hold.
+#[diagnostic::on_unimplemented(
+    message = "`created_at` and `updated_at` say when a row is written, in a `Timestamp`, and this is a `{Self}`",
+    label = "no instant",
+    note = "a column that says something else keeps its name under another field: `#[column(name = \"updated_at\")]`"
+)]
+pub trait WrittenAt {}
+
+impl WrittenAt for Timestamp {}
 
 /// A key's value: never a `Secret`, since the key closes every order.
 #[diagnostic::on_unimplemented(

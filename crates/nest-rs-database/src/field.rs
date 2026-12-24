@@ -1,6 +1,7 @@
 //! [`Field`] — what a field of an entity holds: one column's value, or a group's of
 //! several.
 
+use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
@@ -48,6 +49,9 @@ pub trait Members: Sized {
 
     /// The next one in `row`.
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
+
+    /// Set the columns `column` names to it in `changes`.
+    fn write(self, column: &'static str, changes: &mut Changeset);
 }
 
 /// What a field of an entity holds: a [`Members`], or an `Option` of one.
@@ -67,6 +71,9 @@ pub trait Field: Sized {
 
     /// The next one in `row`.
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
+
+    /// Set the columns `column` names to it in `changes`.
+    fn write(self, column: &'static str, changes: &mut Changeset);
 }
 
 /// What stands under the name of a field of type `T` on `E`.
@@ -80,6 +87,11 @@ impl<T: Scalar> Members for T {
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError> {
         row.read()
     }
+
+    fn write(self, column: &'static str, changes: &mut Changeset) {
+        let to = Expr::Value(Scalar::into_value(self));
+        changes.put(ColumnName::new(column), to);
+    }
 }
 
 #[diagnostic::do_not_recommend]
@@ -90,6 +102,10 @@ impl<T: Members> Field for T {
 
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError> {
         T::read(row)
+    }
+
+    fn write(self, column: &'static str, changes: &mut Changeset) {
+        Members::write(self, column, changes);
     }
 }
 
@@ -104,6 +120,20 @@ impl<T: Members> Field for Option<T> {
             return Ok(None);
         }
         T::read(row).map(Some)
+    }
+
+    fn write(self, column: &'static str, changes: &mut Changeset) {
+        let Some(held) = self else {
+            for MemberInfo { name, sql, .. } in T::MEMBERS {
+                let member = *name;
+                changes.put(
+                    ColumnName { column, member },
+                    Expr::Value(Value::Null(*sql)),
+                );
+            }
+            return;
+        };
+        held.write(column, changes);
     }
 }
 
@@ -139,6 +169,8 @@ pub struct FieldInfo {
     pub nullable: bool,
     /// Whether the database computes it.
     pub generated: bool,
+    /// Whether what its caller is granted fills it.
+    pub granted: bool,
 }
 
 /// The place of the first column of the field at `field`, or how many `fields` have in all.
@@ -165,6 +197,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         sql: SqlType::Bool,
         nullable: false,
         generated: false,
+        granted: false,
     };
     let (mut columns, mut place, mut at) = ([none; N], 0, 0);
     while at < fields.len() {
@@ -198,6 +231,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
                 sql,
                 nullable: field.nullable || nullable,
                 generated: field.generated,
+                granted: field.granted,
             };
             required += !nullable as usize;
             place += 1;

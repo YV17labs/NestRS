@@ -59,7 +59,7 @@ async fn a_refusal_says_its_code_and_the_names_of_the_schema_and_no_value() {
     for (statement, class, said) in [
         (
             write("INSERT INTO notes VALUES (71077)"),
-            ErrorClass::Refused,
+            ErrorClass::UniqueViolation,
             "database error 23505 on constraint \"notes_pkey\", table \"notes\"",
         ),
         (

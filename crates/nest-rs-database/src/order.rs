@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use crate::column::Column;
 use crate::comparison::{Given, list};
 use crate::expression::{Expr, Expression};
+use crate::settable::InGroup;
 use crate::sql::Sql;
 use crate::value::{ColumnType, Ordered, Ranked};
 
@@ -26,14 +27,18 @@ pub struct Unsaid;
 pub trait Nulls {
     /// A `T`, or an `Option` of what it holds where the column may be null.
     type Of<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
+    /// The same for a member of a group, which a write sets to what a `T` holds alone.
+    type Member<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
 }
 
 impl Nulls for Said {
     type Of<T: ColumnType> = T;
+    type Member<T: ColumnType> = T;
 }
 
 impl Nulls for Unsaid {
     type Of<T: ColumnType> = Option<T::Scalar>;
+    type Member<T: ColumnType> = InGroup<T>;
 }
 
 /// What an order says before a select takes it.
@@ -44,6 +49,12 @@ impl Nulls for Unsaid {
 pub trait NullsSaid {}
 
 impl NullsSaid for Said {}
+
+/// What a condition asks for a null.
+#[diagnostic::on_unimplemented(message = "this is never null", label = "nothing to ask")]
+pub trait Nullable {}
+
+impl Nullable for Unsaid {}
 
 pub(crate) struct Order {
     pub(crate) by: Expr,

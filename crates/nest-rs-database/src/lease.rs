@@ -15,10 +15,11 @@ use crate::connection::Connection;
 use crate::dialer::{Dialer, retried};
 use crate::engine::Answer;
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::entity::Entity;
 use crate::pool::Shared;
+use crate::row_reader;
 use crate::statement::{Kind, Statement};
 use crate::target::ORM;
-use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -31,13 +32,37 @@ pub struct Lease {
     place: Option<OwnedSemaphorePermit>,
 }
 
-/// Where the lease's transaction stands, as the server holds it.
+/// Where the lease's transaction stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transaction {
     Closed,
-    Open,
+    Open {
+        writes: bool,
+        /// Whether a statement of it was never sent, or was a write whose answer no field reads.
+        missing: bool,
+    },
     /// A refusal undid it, and the server takes nothing more of it but its end.
     Aborted,
+}
+
+impl Transaction {
+    /// Why a `COMMIT` of it is a `ROLLBACK`: it would keep nothing, or what it wrote without
+    /// the rest.
+    fn undone(self) -> Option<&'static str> {
+        match self {
+            Self::Aborted => {
+                Some("the transaction was aborted by an earlier refusal, and rolled back")
+            }
+            Self::Open {
+                writes: true,
+                missing: true,
+            } => Some(
+                "the transaction writes, and misses a statement refused before it was sent or a \
+                 row no read would answer, so it was rolled back",
+            ),
+            _ => None,
+        }
+    }
 }
 
 impl Lease {
@@ -66,46 +91,117 @@ impl Lease {
     /// Dropped before it answers, it closes the connection it ran on: what the server
     /// was doing goes on there until its own bound.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
-        self.read(statement).await.map(|(rows, _)| rows)
+        let counted = |answer: Answer| answer.values.map(|_| answer.rows);
+        self.read(statement, counted).await
     }
 
-    /// How many rows `statement` reads or writes, and the values it reads, row by row.
-    ///
-    /// Behind a pooler, outside a transaction, one with values runs in one of its own: sqlx
-    /// prepares in one exchange and runs in the next, which the pooler may give another of
-    /// its connections (`.claude/upstream/sqlx.md`).
-    pub(crate) async fn read(
+    /// The rows of `E` that `statement` answers.
+    pub(crate) async fn rows<E: Entity>(
         &mut self,
         statement: &Statement,
-    ) -> Result<(u64, Vec<Value>), EngineError> {
-        let alone = self.pool.dialer.config.pooler.is_some()
-            && statement.bound.is_some()
-            && self.transaction == Transaction::Closed;
-        if alone {
-            self.answer(&Statement::begin()).await?;
-        }
-        let answer = self.answer(statement).await;
-        let read = answer.and_then(|answer| Ok((answer.rows, answer.values?)));
-        if !alone {
-            return read;
-        }
-        let end = if read.is_ok() {
-            Statement::commit()
-        } else {
-            Statement::rollback()
+    ) -> Result<Vec<E>, EngineError> {
+        self.read(statement, row_reader::rows).await
+    }
+
+    /// The one row of `E` that `statement` finds by a key, where there is one. Where the table
+    /// lets several hold it, that is refused, and none is written.
+    pub(crate) async fn one<E: Entity>(
+        &mut self,
+        statement: &Statement,
+    ) -> Result<Option<E>, EngineError> {
+        let read = |answer| {
+            let mut rows = row_reader::rows(answer)?;
+            if rows.len() > 1 {
+                let name = E::info().name;
+                let said = format!("several rows of `{name}` hold the key it is found by");
+                return Err(EngineError::met(ErrorClass::Refused, said));
+            }
+            Ok(rows.pop())
         };
-        let ended = self.answer(&end).await;
-        let read = read?;
-        ended?;
-        Ok(read)
+        self.read(statement, read).await
+    }
+
+    /// The one row of `E` that `statement` inserts.
+    pub(crate) async fn row<E: Entity>(&mut self, statement: &Statement) -> Result<E, EngineError> {
+        let none = || {
+            let said = format!(
+                "a trigger of its table kept the row of `{}` out",
+                E::info().name
+            );
+            EngineError::met(ErrorClass::Refused, said)
+        };
+        let read = |answer| row_reader::rows(answer)?.pop().ok_or_else(none);
+        self.read(statement, read).await
+    }
+
+    /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.
+    pub(crate) async fn in_transaction<T>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut Self) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        if self.transaction != Transaction::Closed {
+            return work(self).await;
+        }
+        self.answer(&Statement::begin()).await?;
+        match work(self).await {
+            Ok(done) => self.answer(&Statement::commit()).await.map(|_| done),
+            Err(met) => {
+                drop(self.answer(&Statement::rollback()).await);
+                Err(met)
+            }
+        }
+    }
+
+    /// What `read` makes of the answer to `statement`.
+    ///
+    /// Outside a transaction, a write of an entity's runs in one of its own, so that a row no
+    /// field reads is not kept. So does any statement of one behind a pooler: sqlx prepares in
+    /// one exchange and runs in the next, which the pooler may give another of its connections
+    /// (`.claude/upstream/sqlx.md`).
+    async fn read<T>(
+        &mut self,
+        statement: &Statement,
+        read: impl FnOnce(Answer) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let writes = statement.kind == Kind::Write;
+        let run = async |lease: &mut Self| {
+            let answer = lease.answer(statement).await?;
+            read(answer).map_err(|met| {
+                if !writes {
+                    return met;
+                }
+                if let Transaction::Open { missing, .. } = &mut lease.transaction {
+                    *missing = true;
+                }
+                let said = format!("{met}, so the write is not kept");
+                EngineError::met(met.class(), said)
+            })
+        };
+        let alone = writes || self.pool.dialer.config.pooler.is_some();
+        if alone && statement.bound.is_some() {
+            return self.in_transaction(run).await;
+        }
+        run(self).await
+    }
+
+    /// What the server answers `statement`, a `COMMIT` its transaction may not have being a
+    /// `ROLLBACK`.
+    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+        let commit = statement.kind == Kind::Commit;
+        let Some(why) = self.transaction.undone().filter(|_| commit) else {
+            return self.said(statement).await;
+        };
+        self.said(&Statement::rollback()).await?;
+        Err(EngineError::met(ErrorClass::TransactionAborted, why))
     }
 
     /// What the server answers `statement`, said in its one line and recorded once.
-    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+    async fn said(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
         let answer = self.sent(statement).await;
-        let answer = self.settled(statement.kind, answer);
+        let answer = answer.map_err(|met| statement.located(met));
+        self.settle(statement.kind, answer.as_ref().err());
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),
             Err(met) => Some(met),
@@ -140,27 +236,31 @@ impl Lease {
         }
     }
 
-    /// `answer`, once the transaction stands where it leaves it.
-    fn settled<T>(&mut self, kind: Kind, answer: Result<T, EngineError>) -> Result<T, EngineError> {
-        let was = self.transaction;
-        self.transaction = match (kind, &answer) {
-            (Kind::Begin, Ok(_)) => Transaction::Open,
+    /// Leave the transaction where a statement of `kind` does, refused with `met` or not.
+    fn settle(&mut self, kind: Kind, met: Option<&EngineError>) {
+        self.transaction = match (kind, met.map(EngineError::class), self.transaction) {
+            (Kind::Begin, None, Transaction::Closed) => Transaction::Open {
+                writes: false,
+                missing: false,
+            },
             // A `COMMIT` the server refuses ends its transaction all the same.
-            (Kind::Commit, _) | (Kind::Rollback, Ok(_)) => Transaction::Closed,
+            (Kind::Commit, ..) | (Kind::Rollback, None, _) => Transaction::Closed,
             // Never sent, so the server's transaction stands.
-            (_, Err(met)) if met.class() == ErrorClass::Unwritable => was,
-            (_, Err(_)) if was == Transaction::Open => Transaction::Aborted,
-            _ => was,
+            (
+                _,
+                Some(ErrorClass::Unwritable | ErrorClass::TooLarge),
+                Transaction::Open { writes, .. },
+            ) => Transaction::Open {
+                writes: writes || kind == Kind::Write,
+                missing: true,
+            },
+            (_, Some(_), Transaction::Open { .. }) => Transaction::Aborted,
+            (Kind::Write, None, Transaction::Open { missing, .. }) => Transaction::Open {
+                writes: true,
+                missing,
+            },
+            (_, _, stands) => stands,
         };
-        if kind == Kind::Commit && was == Transaction::Aborted && answer.is_ok() {
-            // The server answers that `COMMIT` with a `ROLLBACK` tag and no error, and
-            // sqlx drops the tag.
-            return Err(EngineError::met(
-                ErrorClass::TransactionAborted,
-                "the transaction was aborted by an earlier refusal, and rolled back",
-            ));
-        }
-        answer
     }
 }
 

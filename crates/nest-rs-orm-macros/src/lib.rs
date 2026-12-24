@@ -31,16 +31,29 @@ mod relation;
 ///   that no two live rows hold alike, or that rows are found fast by. Each may be
 ///   written again; a column alone says it itself.
 ///
-/// A field `deleted_at: Option<Timestamp>` says that a deleted row stays and since when, and
-/// no select reads it. The name is reserved: a column that says something else takes
-/// another field name, and `#[column(name = "deleted_at")]`.
+/// Three fields say by their name when their row was written: `created_at: Timestamp`, by its
+/// insert; `updated_at: Timestamp`, by each write that sets something; and
+/// `deleted_at: Option<Timestamp>`, since when it is deleted, a row that stays and no select
+/// reads. The names are reserved: a column that says something else takes another field name,
+/// and `#[column(name = "updated_at")]`.
+///
+/// Beside `Post` stands `NewPost`, what an insert takes: every column but the key `id`, the
+/// three dates and those marked `default`, `granted` or `generated`. The insert's `.set`
+/// reaches each one left out, but a generated one. `NewPost::from(post)` copies a row, and
+/// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
 /// On a field, `#[column(…)]` takes:
 ///
 /// - `name = "ref"` — the column's name; the field's when unsaid.
 /// - `key` — the field is the key, or one of the two to four that make it, in the
-///   struct's order. When no field says it, the key is the field `id`. None is an `Option`
-///   nor a `Secret`: a row is found by its key, which closes every order.
+///   struct's order, and the insert gives it. When no field says it, the key is the field
+///   `id`, which nobody gives: a `Uuid` is minted, a v7, as its row is inserted, and an `i16`,
+///   an `i32` or an `i64` is the database's, by an identity column. None is an `Option` nor a
+///   `Secret`: a row is found by its key, which closes every order.
+/// - `default`, `default = PostStatus::Draft` — an insert may leave the column out: the
+///   table's own default fills it, or the value does, computed at each insert.
+/// - `granted` — an insert leaves the column out: what its caller is granted fills it, which
+///   comes with `Repo`, and `.set` does until then.
 /// - `generated` — the database computes the column: it is read, never written, so it is
 ///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
@@ -57,9 +70,10 @@ mod relation;
 /// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
 ///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
 ///
-/// The entity gets `Clone` and `Debug`, and one constant per column, under the field's
-/// name and visibility: a method of the entity cannot take a column's name. Any other derive
-/// stands under `#[entity]`: above it, it would read the relations, which are taken off.
+/// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column, under
+/// the field's name and visibility: a method of the entity cannot take a column's name. Any
+/// other derive stands under `#[entity]`: above it, it would read the relations, which are
+/// taken off.
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()
@@ -125,6 +139,9 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// Under an `Option` every column may be null, and `None` is read where all are: a row
 /// holding some and missing a member that is no `Option` is refused by that member's name.
+///
+/// An update sets it whole or by a member, `Customer::shipping.city`; a member that is no
+/// `Option` takes no `None`, the group under an `Option` does.
 ///
 /// A group is no key, stands in no index, is not generated, and holds no group nor document.
 ///

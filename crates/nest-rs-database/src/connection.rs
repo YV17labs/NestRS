@@ -99,8 +99,7 @@ impl Connection {
         let lost = |met: &EngineError| {
             matches!(
                 met.class(),
-                // Never sent, so a later `COMMIT` would keep a transaction it is missing from.
-                ErrorClass::TooLarge | ErrorClass::ConnectionLost | ErrorClass::Unanswered
+                ErrorClass::ConnectionLost | ErrorClass::Unanswered
             )
         };
         if !answer.as_ref().is_err_and(lost) {

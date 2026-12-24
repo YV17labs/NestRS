@@ -2,13 +2,12 @@
 
 use std::marker::PhantomData;
 
-use crate::condition::{Condition, Node, Op};
+use crate::condition::{Condition, Node};
 use crate::engine_error::EngineError;
-use crate::entity::{Entity, EntityInfo, KeyValue as _};
+use crate::entity::{Entity, EntityInfo, keyed};
 use crate::expression::Expr;
 use crate::lease::Lease;
 use crate::order::{NullsSaid, Order, OrderBy};
-use crate::row_reader::RowReader;
 use crate::sql::Sql;
 use crate::statement::Statement;
 use crate::table;
@@ -103,13 +102,7 @@ impl<E: Entity> Select<E> {
 
     /// Every row it reads.
     pub async fn all(self, lease: &mut Lease) -> Result<Vec<E>, EngineError> {
-        let (_, values) = lease.read(&self.statement()).await?;
-        let mut values = values.into_iter();
-        let mut rows = Vec::new();
-        while values.len() > 0 {
-            rows.push(E::read(&mut RowReader::new(E::info(), &mut values))?);
-        }
-        Ok(rows)
+        lease.rows(&self.statement()).await
     }
 
     /// The first row it reads.
@@ -124,12 +117,7 @@ impl<E: Entity> Select<E> {
         id: E::Key,
         lease: &mut Lease,
     ) -> Result<Option<E>, EngineError> {
-        let entity = E::info();
-        for (place, value) in entity.key.iter().zip(id.into_values()) {
-            let column = Expr::Column(entity.columns[*place].name);
-            let held = Node::compare(column, Op::Eq, Expr::Value(value));
-            self.conditions.push(held);
-        }
+        self.conditions.extend(keyed::<E>(id));
         self.one(lease).await
     }
 }

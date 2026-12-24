@@ -1,13 +1,12 @@
 //! Covers `src/lease.rs`: a transaction a real server undid is one the lease says so of.
 
-use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, ErrorClass, Pooler, Select, Statement,
 };
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::harness::{count, empty, execute, notes, pool};
+use crate::harness::{count, empty, execute, notes, pool, said};
 
 const fn insert(text: &'static str) -> Statement {
     Statement::write("INSERT", Some("notes"), text)
@@ -92,16 +91,6 @@ async fn with_no_pooler_a_statement_with_values_is_prepared_once_per_connection(
     let held = Select::<Prepared>::unscoped().statement();
     // The two reads share one, and the count itself is the other.
     assert_eq!(lease.run(&held).await.expect("it reads"), 2);
-}
-
-/// Each line the statements said since the last call, as its summary.
-fn said(logs: &LogCapture, past: &mut usize) -> Vec<String> {
-    let lines = logs.find(ORM, "statement");
-    let new = lines[*past..].iter();
-    let new = new.map(|line| line.field("summary").expect("a summary"));
-    let new = new.collect();
-    *past = lines.len();
-    new
 }
 
 #[tokio::test]

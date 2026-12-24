@@ -4,11 +4,13 @@ use std::marker::PhantomData;
 
 use serde::Serialize;
 
+use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::comparison::Given;
 use crate::condition::{Condition, Unequal};
 use crate::expression::{Expr, Expression};
 use crate::json::{self, Document};
+use crate::settable::Settable;
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -63,19 +65,52 @@ macro_rules! in_document {
 in_document!(InDocument: bool, i8, i16, i32, i64, f32, f64, &str, &&str, String, &String);
 in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 
-/// The place `path` names in a document of `E`. Every condition on it is true or false: one
-/// of a document where nothing stands there, or a value of another type, is false, and a
-/// null document holds nothing.
-pub struct JsonPath<E> {
-    document: Expr,
+/// The place `path` names in a document of `E`, a column or an expression `D`. Every condition
+/// on it is true or false: one of a document where nothing stands there, or a value of another
+/// type, is false, and a null document holds nothing.
+///
+/// An update sets it to whatever serde writes, the rest of the document kept, and makes the
+/// objects leading to it where a null or nothing stands. The path is not checked against the document's
+/// type, but the row the update leaves is: one that no longer reads is not kept.
+///
+/// ```
+/// use nest_rs_database::__private::{Json, Update};
+/// use nest_rs_orm_macros::entity;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Clone, Debug, Serialize, Deserialize)]
+/// struct Preferences {
+///     theme: String,
+/// }
+///
+/// #[entity]
+/// struct Reader {
+///     id: i64,
+///     preferences: Json<Preferences>,
+/// }
+///
+/// let dark = Update::<Reader>::unscoped(7).set(Reader::preferences.path("theme"), "dark");
+/// ```
+pub struct JsonPath<E, D> {
+    document: D,
     /// Whether it may be null.
     nullable: bool,
-    /// Each as a document writes it, between its quotes.
-    keys: Vec<String>,
+    keys: Vec<&'static str>,
     of: PhantomData<fn() -> E>,
 }
 
-impl<E> JsonPath<E> {
+impl<E, T, V: Serialize> Settable<E, E, V, V> for JsonPath<E, Column<E, T>> {
+    fn set(self, value: V, changes: &mut Changeset) {
+        changes.put_at(self.document.name, self.keys, json::kept(&value));
+    }
+}
+
+/// `key` as a document writes it, between its quotes.
+fn quoted(key: &str) -> String {
+    serde_json::Value::from(key).to_string()
+}
+
+impl<E, D: Into<Expr>> JsonPath<E, D> {
     /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there, a
     /// null document among them.
     pub fn eq(self, value: impl InDocument) -> Condition<E> {
@@ -117,41 +152,49 @@ impl<E> JsonPath<E> {
 
     /// How many items the array there holds; null where none stands there.
     pub fn len(self) -> Expression<E, Option<i32>> {
-        let path = Value::Text(format!("strict $.{}.size()", self.keys.join(".")));
+        let path = Value::Text(format!("strict $.{}.size()", self.joined()));
         Expression::new(Expr::Written(
             &[
                 "jsonb_path_query_first(",
                 ", ",
                 "::jsonpath, '{}', true)::integer",
             ],
-            vec![self.document, Expr::Value(path)],
+            vec![self.document.into(), Expr::Value(path)],
         ))
+    }
+
+    /// Its keys, as a path of the database's writes them.
+    fn joined(&self) -> String {
+        let keys: Vec<String> = self.keys.iter().map(|key| quoted(key)).collect();
+        keys.join(".")
     }
 
     /// That the document holds there what `within` writes of `value`.
     fn holds(self, value: &impl InDocument, within: fn(String) -> String) -> Condition<E> {
-        let keys = self.keys.iter().rev();
+        let keys = self.keys.iter().rev().map(|key| quoted(key));
         let held = json::document(value, |value| {
             keys.fold(within(value), |held, key| format!("{{{key}:{held}}}"))
         });
-        let slots = vec![self.document.clone(), Expr::Value(held)];
+        let document: Expr = self.document.into();
+        let slots = vec![document.clone(), Expr::Value(held)];
         let holds = Condition::written(&["", " @> ", ""], slots);
-        holds.false_of_a_null(self.document, self.nullable)
+        holds.false_of_a_null(document, self.nullable)
     }
 
     /// Strict, or an array standing there would answer by any of its items.
     fn ordered(self, op: &str, value: &impl NumberInDocument) -> Condition<E> {
-        let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
+        let path = format!("strict $ ? (@.{} {op} $v)", self.joined());
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
+        let document: Expr = self.document.into();
         let past = Condition::written(
             &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
-                self.document.clone(),
+                document.clone(),
                 Expr::Value(Value::Text(path)),
                 Expr::Value(vars),
             ],
         );
-        past.false_of_a_null(self.document, self.nullable)
+        past.false_of_a_null(document, self.nullable)
     }
 }
 
@@ -160,12 +203,11 @@ macro_rules! documents {
         impl<E, T: ColumnType<Scalar: Document>> $of<E, T> {
             /// The place `keys` leads to: `path("notifications.email")`, or
             /// `path(["a.b", "c"])` where a key holds a dot.
-            pub fn path(self, keys: impl JsonKeys) -> JsonPath<E> {
-                let keys = keys.keys().into_iter();
+            pub fn path(self, keys: impl JsonKeys) -> JsonPath<E, Self> {
                 JsonPath {
-                    document: self.into(),
+                    document: self,
                     nullable: T::NULLABLE,
-                    keys: keys.map(|key| serde_json::Value::from(key).to_string()).collect(),
+                    keys: keys.keys(),
                     of: PhantomData,
                 }
             }

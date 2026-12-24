@@ -8,7 +8,7 @@ use std::str::FromStr;
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Date, Decimal, Entity, ErrorClass, Json, Lease, LocalDateTime, Select, Time,
+    Condition, Date, Decimal, Entity, ErrorClass, Insert, Json, Lease, LocalDateTime, Select, Time,
     Timestamp,
 };
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
@@ -109,7 +109,7 @@ fn read<T: FromStr<Err: Debug>>(text: &str) -> T {
 }
 
 #[tokio::test]
-async fn each_type_and_its_null_are_read_as_written() {
+async fn each_type_and_its_null_are_read_and_written_alike() {
     let database = empty().await;
     execute(
         &database,
@@ -194,6 +194,23 @@ async fn each_type_and_its_null_are_read_as_written() {
     let rows = rows.expect("it reads");
     assert_eq!(rows, [written]);
     assert_eq!(rows[0].price.to_string(), "-12345.6780");
+
+    let copy = NewKinds {
+        no_name: Some("Zoé".into()),
+        no_small: Some(-7),
+        ..rows[0].clone().into()
+    };
+    let copy = Insert::unscoped(copy).run(&mut lease).await;
+    let copy = copy.expect("it is written");
+    let expected = Kinds {
+        id: copy.id,
+        no_name: Some("Zoé".into()),
+        no_small: Some(-7),
+        ..rows[0].clone()
+    };
+    assert_eq!(copy, expected);
+    let kept = Select::unscoped().find_by_id(copy.id, &mut lease).await;
+    assert_eq!(kept.expect("it reads"), Some(expected));
 }
 
 #[entity(table = "reading")]

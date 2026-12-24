@@ -4,7 +4,7 @@ error: unknown #[entity] argument `tabel`; expected `table`, `unique` or `index`
 6 | #[entity(tabel = "posts")]
   |          ^^^^^
 
-error: unknown #[column] argument `nmae`; expected `key`, `name`, `generated`, `unique` or `index`
+error: unknown #[column] argument `nmae`; expected `key`, `name`, `default`, `granted`, `generated`, `unique` or `index`
  --> tests/integration/diagnostics/database/entity_unknown_argument.rs:9:14
   |
 9 |     #[column(nmae = "ref")]
@@ -22,7 +22,7 @@ error: unknown #[entity] argument `soft_delete`; expected `table`, `unique` or `
 13 | #[entity(index, soft_delete)]
    |                 ^^^^^^^^^^^
 
-error: unknown #[column] argument `uniqe`; expected `key`, `name`, `generated`, `unique` or `index`
+error: unknown #[column] argument `uniqe`; expected `key`, `name`, `default`, `granted`, `generated`, `unique` or `index`
   --> tests/integration/diagnostics/database/entity_unknown_argument.rs:15:14
    |
 15 |     #[column(uniqe, key)]
@@ -34,7 +34,7 @@ error: `#[column]` is written twice here — it declares once, and a second copy
 18 |     #[column(names = "of")]
    |     ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: unknown #[column] argument `names`; expected `key`, `name`, `generated`, `unique` or `index`
+error: unknown #[column] argument `names`; expected `key`, `name`, `default`, `granted`, `generated`, `unique` or `index`
   --> tests/integration/diagnostics/database/entity_unknown_argument.rs:18:14
    |
 18 |     #[column(names = "of")]

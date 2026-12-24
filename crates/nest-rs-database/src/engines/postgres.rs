@@ -16,11 +16,10 @@ use sqlx::{
 
 use crate::config::{DatabaseConfig, Pooler};
 use crate::engine::{Answer, Engine, Session};
-use crate::engine_error::{EngineError, ErrorClass};
+use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::engines::postgres_value;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::statement::Statement;
-use crate::table::column_at;
 use crate::url::Address;
 
 /// The variables of libpq's that sqlx reads and leaves no way to unset.
@@ -155,7 +154,7 @@ impl Session for PostgresSession {
 
     fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>> {
         let text = AssertSqlSafe(statement.text.clone());
-        let Some((entity, ref values)) = statement.bound else {
+        let Some(bound) = &statement.bound else {
             let ran = self.connection.execute(sqlx::raw_sql(text));
             return ran
                 .map(|answer| match answer {
@@ -167,18 +166,19 @@ impl Session for PostgresSession {
                 })
                 .boxed();
         };
-        let arguments = match postgres_value::arguments(values) {
+        let arguments = match postgres_value::arguments(&bound.values) {
             Ok(arguments) => arguments,
             Err(met) => return ready(Err(met)).boxed(),
         };
         let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
+        let entity = bound.entity;
         let mut answers = self.connection.fetch_many(query);
         async move {
             let mut answer = Answer {
                 rows: 0,
                 values: Ok(Vec::new()),
             };
-            let refused = |met| mistyped(&met, entity).unwrap_or_else(|| refused(&met));
+            let refused = |met| held_alike(&met, entity).unwrap_or_else(|| refused(&met));
             // To its end, whatever a row holds: the connection is then the next caller's.
             while let Some(next) = answers.try_next().await.map_err(refused)? {
                 match next {
@@ -254,6 +254,7 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let class = match (server.severity(), server.code()) {
         (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
+        (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
         _ => ErrorClass::Refused,
     };
     let names: Vec<String> = [
@@ -265,23 +266,47 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     .filter_map(|(what, name)| Some(format!("{what} {:?}", name?)))
     .collect();
     let names = (!names.is_empty()).then(|| format!(" on {}", names.join(", ")));
-    EngineError::refused(class, server.code(), &names.unwrap_or_default())
+    let refused = EngineError::refused(class, server.code(), &names.unwrap_or_default());
+    match (server.code(), server.position()) {
+        // Another type, one of the same kind, no such type, no such schema.
+        ("42804" | "42846" | "42704" | "3F000", Some(PgErrorPosition::Original(at))) => {
+            refused.pointing(At::Text(at))
+        }
+        _ => refused,
+    }
 }
 
-/// That a column of `entity` is not of the type of the app's its field reads: the server
-/// says where it stands, and which type it has in its own words alone.
-fn mistyped(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
+const UNIQUE_VIOLATION: &str = "23505";
+
+/// That another row of `entity` holds the same values of a unique key, by the fields they are
+/// in: the server's detail names their columns, `Key (org_id, slug)=(…)`, then quotes the
+/// values, which are left unread. A partition names a table of its own, and an index over an
+/// expression no column: the server's names are then said.
+fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
     let server = server(met)?;
-    let Some(PgErrorPosition::Original(at)) = server.position() else {
-        return None;
-    };
-    // A type of another kind, one of the same kind, no such type, no such schema.
-    if !matches!(server.code(), "42804" | "42846" | "42704" | "3F000") {
+    let table = entity.table.to_string();
+    let own = table.rsplit('.').next() == server.table();
+    if server.code() != UNIQUE_VIOLATION || !own {
         return None;
     }
-    let place = column_at(entity, at)?;
-    let unreadable = entity.unreadable(place, "another type");
-    Some(unreadable.under(server.code()))
+    let (_, key) = server.detail()?.split_once('(')?;
+    let (names, _) = key.split_once(")=(")?;
+    let field = |name: &str| {
+        let name = name.trim_matches('"');
+        let held = |column: &ColumnInfo| column.name.to_string() == name;
+        entity.columns.iter().position(held)
+    };
+    let places: Option<Vec<usize>> = names.split(", ").map(field).collect();
+    let fields = places?.into_iter().map(|place| entity.field(place));
+    let said = format!(
+        ": another row holds the same {}",
+        fields.collect::<Vec<_>>().join(" and ")
+    );
+    Some(EngineError::refused(
+        ErrorClass::UniqueViolation,
+        UNIQUE_VIOLATION,
+        &said,
+    ))
 }
 
 fn server(met: &SqlxError) -> Option<&PgDatabaseError> {

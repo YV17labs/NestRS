@@ -1,7 +1,7 @@
 //! Covers `src/lease.rs` and `src/connection.rs`: each statement says one line and
 //! records one operation, never by a value; a wait that runs out closes its
-//! connection; nothing that may have been done is sent twice; and what holds too much to be
-//! sent keeps no transaction, where a text no column holds leaves it as it was.
+//! connection; nothing that may have been done is sent twice; and what is never sent keeps
+//! a transaction that writes from being committed.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
 use nest_rs_database::__private::{
-    Condition, DatabaseConfig, DatabasePool, ErrorClass, Lease, Select, Statement,
+    Condition, DatabaseConfig, DatabasePool, ErrorClass, Insert, Lease, Select, Statement,
 };
 use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
@@ -48,7 +48,7 @@ async fn a_statement_says_one_line_and_records_one_operation_and_no_value_of_a_r
     });
     let mut lease = peer.pool().lease().await.expect("a connection");
     let refused = lease.run(&WRITE).await.expect_err("it is refused");
-    assert_eq!(refused.class(), ErrorClass::Refused);
+    assert_eq!(refused.class(), ErrorClass::UniqueViolation);
     assert_eq!(refused.code(), Some("23505"));
     assert_eq!(lease.run(&READ).await.expect("its session goes on"), 3);
 
@@ -168,26 +168,87 @@ fn crowded() -> Select<Post> {
     Select::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
 }
 
+/// Whether anything `peer` was sent was prepared, as whatever holds a value is.
+fn prepared(peer: &PostgresPeer) -> bool {
+    let mut tags = peer.heard().into_iter().flat_map(|heard| heard.tags);
+    tags.any(|tag| tag == 'P')
+}
+
+/// One statement of a transaction.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// Again, which the server warns of and changes nothing by.
+    Begin,
+    Read,
+    Write,
+    /// A read never sent.
+    Crowded,
+    /// A write never sent.
+    Unwritable,
+}
+
+impl Step {
+    async fn take(self, lease: &mut Lease) {
+        let sent = match self {
+            Self::Begin => Statement::begin(),
+            Self::Read => READ,
+            Self::Write => WRITE,
+            Self::Crowded => {
+                let refused = crowded().all(lease).await.map(drop);
+                let refused = refused.expect_err("it holds too much").class();
+                assert_eq!(refused, ErrorClass::TooLarge);
+                assert!(!refused.may_clear());
+                return;
+            }
+            Self::Unwritable => {
+                let new = NewPost { title: "\0".into() };
+                let refused = Insert::unscoped(new).run(lease).await.map(drop);
+                let said = refused.expect_err("no text holds it").to_string();
+                assert!(said.starts_with("`Post.title` is not written"), "{said}");
+                return;
+            }
+        };
+        lease.run(&sent).await.expect("the transaction goes on");
+    }
+}
+
 #[tokio::test]
-async fn a_statement_holding_too_much_is_never_sent_and_its_transaction_never_kept() {
+async fn a_transaction_that_writes_is_never_committed_without_one_of_its_statements() {
+    use Step::{Begin, Crowded, Read, Unwritable, Write};
+    for (steps, kept) in [
+        (&[Write, Read][..], true),
+        (&[Crowded, Read], true),
+        (&[Crowded, Begin, Write], false),
+        (&[Write, Crowded, Read], false),
+        (&[Unwritable, Read], false),
+    ] {
+        let peer = PostgresPeer::start().await;
+        let pool = peer.pool();
+        let mut lease = idle(&pool).await;
+        lease.run(&Statement::begin()).await.expect("it opens");
+        for step in steps {
+            step.take(&mut lease).await;
+        }
+        let ended = lease.run(&Statement::commit()).await;
+        let ended = ended.map(drop).map_err(|met| met.class());
+        let undone = Err(ErrorClass::TransactionAborted);
+        assert_eq!(ended, if kept { Ok(()) } else { undone }, "{steps:?}");
+        let ends = [sent(&peer, "COMMIT"), sent(&peer, "ROLLBACK")];
+        assert_eq!(ends, if kept { [1, 0] } else { [0, 1] }, "{steps:?}");
+        drop(lease);
+        drop(pool.lease().await.expect("the same connection"));
+        assert_eq!(peer.accepted(), 1);
+        assert!(!prepared(&peer), "what holds a value was never sent");
+    }
+}
+
+#[tokio::test]
+async fn a_write_outside_a_transaction_runs_in_one_of_its_own() {
     let peer = PostgresPeer::start().await;
     let mut lease = idle(&peer.pool()).await;
-    let refused = crowded().all(&mut lease).await.map(drop);
-    let refused = refused.expect_err("it holds too much").class();
-    assert_eq!(refused, ErrorClass::TooLarge);
-    assert!(!refused.may_clear());
-    assert_eq!(peer.accepted(), 1, "no second connection is dialled");
-
-    let mut lease = peer.pool().lease().await.expect("a connection");
-    lease.run(&Statement::begin()).await.expect("it opens");
-    let refused = crowded().all(&mut lease).await.map(drop);
-    refused.expect_err("it holds too much");
-    let lost = lease.run(&Statement::commit()).await;
-    let lost = lost.expect_err("nothing is kept");
-    assert_eq!(lost.class(), ErrorClass::ConnectionLost);
-    assert_eq!(sent(&peer, "COMMIT"), 0);
-    let mut tags = peer.heard().into_iter().flat_map(|heard| heard.tags);
-    assert!(!tags.any(|tag| tag == 'P'), "nothing was prepared");
+    let asked = peer.heard()[0].queries.len();
+    Step::Unwritable.take(&mut lease).await;
+    assert_eq!(peer.heard()[0].queries[asked..], ["BEGIN", "ROLLBACK"]);
 }
 
 #[tokio::test]
@@ -213,8 +274,7 @@ async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
     let kept = lease.run(&Statement::commit()).await;
     kept.expect("it is as the server holds it");
     assert_eq!((peer.accepted(), sent(&peer, "COMMIT")), (1, 1));
-    let mut tags = peer.heard().into_iter().flat_map(|heard| heard.tags);
-    assert!(!tags.any(|tag| tag == 'P'), "nothing was prepared");
+    assert!(!prepared(&peer), "it was never sent");
     assert!(!logs.quotes(MARKED), "{:#?}", logs.events());
 }
 

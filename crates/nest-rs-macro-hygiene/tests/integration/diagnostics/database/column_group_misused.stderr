@@ -72,6 +72,45 @@ note: required by a bound in `nest_rs::database::__private::Entity::Key`
    |     type Key: KeyValue;
    |               ^^^^^^^^ required by this bound in `Entity::Key`
 
+error[E0277]: nothing gives a `Address` to the key `id`
+  --> tests/integration/diagnostics/database/column_group_misused.rs:36:13
+   |
+34 | #[entity]
+   | --------- in this attribute macro expansion
+35 | pub struct Depot {
+36 |     pub id: Address,
+   |             ^^^^^^^ an insert would lack it
+   |
+help: the trait `nest_rs::database::__private::Minted` is not implemented for `Address`
+  --> tests/integration/diagnostics/database/column_group_misused.rs:8:1
+   |
+ 8 | pub struct Address {
+   | ^^^^^^^^^^^^^^^^^^
+   = note: a `Uuid` is minted, and an `i16`, an `i32` or an `i64` is the database's to give: a key of any other type is marked `#[column(key)]`, and the insert holds it
+help: the following other types implement trait `nest_rs::database::__private::Minted`
+  --> $WORKSPACE/crates/nest-rs-database/src/minted.rs
+   |
+   | impl Minted for Uuid {
+   | ^^^^^^^^^^^^^^^^^^^^ `nest_rs::seaorm::sea_orm::sea_query::prelude::uuid::Uuid`
+...
+   |         impl Minted for $rust {
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `i16`
+   |         `i32`
+   |         `i64`
+...
+   | given_by_the_database!(i16, i32, i64);
+   | ------------------------------------- in this macro invocation
+note: required by a bound in `nest_rs::database::__private::Changeset::mint`
+  --> $WORKSPACE/crates/nest-rs-database/src/changeset.rs
+   |
+   | impl Changeset {
+...
+   |     pub fn mint<E, T: Minted>(&mut self, key: Column<E, Kept<T>>) {
+   |                       ^^^^^^ required by this bound in `Changeset::mint`
+   = note: this error originates in the attribute macro `entity` which comes from the expansion of the macro `given_by_the_database` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: `Address` is not the type of one column
   --> tests/integration/diagnostics/database/column_group_misused.rs:43:18
    |

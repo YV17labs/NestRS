@@ -1234,8 +1234,8 @@ A developer runs it on their own machine, like every other provider
   ([Encrypting a queue](https://nestrs.dev/main/queue/#encrypting-a-queue))
   **Breaking** for a job carrying one, and for a serialized `Secret` of a type that does not
   serialize (upgrading, step 35).
-- **Every app with a queue, the rate limiter or a social provider reads the namespace
-  `encryption`**, set or not.
+- **Every app with a queue, the rate limiter, an OAuth client or a social provider reads the
+  namespace `encryption`**, set or not.
   **Breaking** for a `#[config]` of the app's own on it, and for an app setting
   `<PREFIX>_ENCRYPTION__KEY` to anything but 32 bytes in base64 (upgrading, step 35).
 - **A queue says whether it is encrypted**: `Jobs::new` takes the `Encrypter` a push uses,

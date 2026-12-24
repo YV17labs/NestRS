@@ -226,8 +226,9 @@ The new key encrypts, and the one it replaces is still read:
 Every job already stored still runs, whether it waits, was delayed or is filed back
 from the dead letters, and a sign-in begun under the old key still ends. While that
 deployment rolls, a worker still on the old key
-[hands a newer job back](/queue/#rolling-deploys) for a minute; none waits where the
-new key first joined `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` everywhere.
+[hands a newer job back](/queue/#rolling-deploys) for a minute, and a replica still on it
+answers `401` to a sign-in begun under the new one. Neither happens where the new key
+first joined `<PREFIX>_ENCRYPTION__PREVIOUS_KEYS` everywhere, in the two deployments below.
 
 ### Rotating under a lookup
 

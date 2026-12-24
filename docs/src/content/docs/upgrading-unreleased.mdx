@@ -1719,8 +1719,8 @@ Or push an id its handler reads the secret with.
 
 ### Renaming an `encryption` namespace of your own
 
-Every app with a queue, the rate limiter or a social provider reads the namespace
-`encryption`:
+Every app with a queue, the rate limiter, an OAuth client or a social provider reads the
+namespace `encryption`:
 
 ```diff lang="rust" title="crates/features/src/vault/config.rs"
 -#[config(namespace = "encryption")]
@@ -1915,8 +1915,13 @@ The line has one set of fields whatever was refused, `error` holding the whole c
 +OAuth callback rejected reason="provider_mismatch" provider="google" error="authentication failed: OAuth provider mismatch"
 ```
 
+A cookie that does not decrypt files `reason="failed"` on the guard's own line, where a
+forged one said `invalid_signature` or `invalid_token`: move an alert to
+`reason="invalid_transaction"` on `nest_rs::oauth::client`.
+
 **What to search for:** `token_reason`, `expected`, in your dashboards on
-`nest_rs::oauth::client`
+`nest_rs::oauth::client`; `invalid_signature`, `invalid_token`, in your alerts on
+`nest_rs::authn`
 
 ## What fails if you get it wrong
 

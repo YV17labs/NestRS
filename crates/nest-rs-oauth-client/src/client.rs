@@ -5,10 +5,11 @@
 
 use std::fmt;
 use std::sync::PoisonError;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nest_rs_config::{ClientTls, ConfigError, ConfigService, Environment, Namespaced};
 use nest_rs_core::Secret;
+use nest_rs_encryption::{Encrypter, Purpose, purpose};
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType};
 use oauth2::{
     AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, HttpClientError,
@@ -21,7 +22,7 @@ use validator::{Validate, ValidationErrors};
 
 use crate::config::OAuthClientConfig;
 use crate::redirect::AuthorizationRedirect;
-use nest_rs_authn::{AuthError, JwtService, SignError};
+use nest_rs_authn::{AuthError, SignError};
 
 /// Outcome of the Authorization-Code exchange: three bearer credentials, so
 /// each is a [`Secret`].
@@ -75,7 +76,7 @@ impl TokenSet {
 /// RFC 6749 §4.1.2's authorization response — the `code` and `state` a
 /// provider sends the redirect URI — matched to the transaction cookie that
 /// began the flow, by [`OAuthClient::callback`]: bound to its provider, its
-/// `state` the one the transaction signed. What [`OAuthClient::exchange`]
+/// `state` the one the transaction holds. What [`OAuthClient::exchange`]
 /// trades for a [`TokenSet`], so no exchange runs on a response nobody
 /// matched.
 #[derive(Debug)]
@@ -99,36 +100,33 @@ impl AuthorizationResponse {
 
     /// The resource (RFC 8707) the flow's own access token was asked for
     /// when it began ([`OAuthClient::authorize`]), carried across the
-    /// provider in the signed transaction; `None` when it named none.
+    /// provider in the encrypted transaction; `None` when it named none.
     pub fn resource(&self) -> Option<&str> {
         self.resource.as_deref()
     }
 }
 
-/// The transaction cookie's handshake purpose (RFC 8725 §3.11): a resource server
-/// verifying `at+jwt` refuses the cookie, and an access token is refused as one.
-const TRANSACTION_PURPOSE: &str = "oauth-tx";
+const TRANSACTION: Purpose = purpose!("nestrs:oauth:transaction");
 
-#[derive(Serialize, Deserialize)]
-enum TransactionKind {
-    #[serde(rename = "oauth_tx")]
-    OauthTx,
-}
-
-/// Carried as a [`JwtService`]-signed cookie so the client cannot forge it.
+/// What the transaction cookie holds, encrypted for this server alone.
 /// `provider` binds it to the flow that minted it: one cookie name serves
 /// every provider, and PKCE alone would not stop a cross-provider replay.
-/// `resource` is the one the flow's own access token is asked for, signed so
-/// the callback mints for what the authorize leg asked.
+/// `resource` is the one the flow's own access token is asked for, so the
+/// callback mints for what the authorize leg asked.
 #[derive(Serialize, Deserialize)]
 struct Transaction {
-    typ: TransactionKind,
     provider: String,
-    csrf: String,
-    pkce: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    csrf: Secret<String>,
+    pkce: Secret<String>,
     resource: Option<String>,
     exp: u64,
+}
+
+/// Seconds since the Unix epoch, as `exp` counts them.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(u64::MAX, |since| since.as_secs())
 }
 
 /// The redirect URI's query as §4.1.2 and §4.1.2.1 name its parameters; any
@@ -188,9 +186,10 @@ fn refused_by_provider(code: &str) -> AuthError {
     }
 }
 
-/// Low-cardinality `reason` codes for the three ways a transaction does not
+/// Low-cardinality `reason` codes for the four ways a transaction does not
 /// match its callback.
 const REASON_INVALID_TRANSACTION: &str = "invalid_transaction";
+const REASON_EXPIRED: &str = "expired";
 const REASON_PROVIDER_MISMATCH: &str = "provider_mismatch";
 const REASON_CSRF_STATE_MISMATCH: &str = "csrf_state_mismatch";
 
@@ -571,6 +570,7 @@ nest_rs_core::inventory::submit! {
 pub struct OAuthClient {
     config: OAuthClientConfig,
     http: reqwest::Client,
+    encrypter: Encrypter,
     /// The variables `config` was read under, which a refused handshake's
     /// remedy names: `<PREFIX>_OAUTH__CLIENT__*` when
     /// [`OAuthClientModule`](crate::OAuthClientModule) built the client, `None`
@@ -610,15 +610,22 @@ impl OAuthClient {
     /// For the same reason a handshake a provider later refuses is said with
     /// rustls's reason alone — the alert the provider sent by its name, a
     /// certificate it presented without the names and the dates it holds.
-    pub fn new(config: OAuthClientConfig) -> Result<Self, AuthError> {
-        Self::built(config, None)
+    ///
+    /// `encrypter` keeps each flow's transaction, so one with no key is refused
+    /// last, naming the variable.
+    pub fn new(config: OAuthClientConfig, encrypter: Encrypter) -> Result<Self, AuthError> {
+        Self::built(config, encrypter, None)
     }
 
     /// [`new`](Self::new) over a config read under `<PREFIX>_OAUTH__CLIENT__*`,
     /// whose variables a refusal and a refused handshake's remedy then name.
-    pub(crate) fn from_variables(config: OAuthClientConfig) -> Result<Self, AuthError> {
+    pub(crate) fn from_variables(
+        config: OAuthClientConfig,
+        encrypter: Encrypter,
+    ) -> Result<Self, AuthError> {
         Self::built(
             config,
+            encrypter,
             Some(ConfigService::for_namespace(OAuthClientConfig::NAMESPACE)),
         )
     }
@@ -627,6 +634,7 @@ impl OAuthClient {
     /// config was read under them and its fields alone otherwise.
     fn built(
         config: OAuthClientConfig,
+        encrypter: Encrypter,
         variables: Option<ConfigService>,
     ) -> Result<Self, AuthError> {
         config
@@ -634,9 +642,16 @@ impl OAuthClient {
             .map_err(|errors| invalid(errors, variables.as_ref()))?;
         config.refuse_plaintext(variables.as_ref(), Environment::from_env())?;
         let http = verified(&config.tls, variables.as_ref())?;
+        encrypter.require_key().map_err(|error| {
+            AuthError::failed_because(
+                "the OAuth client keeps a flow's state and PKCE verifier in an encrypted cookie",
+                error,
+            )
+        })?;
         Ok(Self {
             config,
             http,
+            encrypter,
             variables,
         })
     }
@@ -682,7 +697,7 @@ impl OAuthClient {
             ))
     }
 
-    /// Lifetime of the signed transaction token and of its cookie's `Max-Age`.
+    /// Lifetime of a flow's transaction and of its cookie's `Max-Age`.
     pub const TRANSACTION_TTL_SECS: u64 = 600;
 
     /// The transaction cookie's name. The `__Host-` prefix (RFC 6265bis
@@ -697,8 +712,8 @@ impl OAuthClient {
     /// ```
     /// use nest_rs_oauth_client::OAuthClient;
     ///
-    /// let fields = ["theme=dark", "__Host-oauth_tx=eyJ0eXAi; lang=en"];
-    /// assert_eq!(OAuthClient::transaction_from(fields), Some("eyJ0eXAi"));
+    /// let fields = ["theme=dark", "__Host-oauth_tx=v1.4bb06f8e; lang=en"];
+    /// assert_eq!(OAuthClient::transaction_from(fields), Some("v1.4bb06f8e"));
     /// ```
     pub fn transaction_from<'a>(
         cookie_fields: impl IntoIterator<Item = &'a str>,
@@ -714,16 +729,15 @@ impl OAuthClient {
     }
 
     /// Begin the flow: the [`AuthorizationRedirect`] a handler returns, its
-    /// signed transaction bound to `provider` and carrying `resource`, the one
+    /// encrypted transaction bound to `provider` and carrying `resource`, the one
     /// (RFC 8707) the flow's own access token is asked for —
     /// [`AuthorizationResponse::resource`] reads it back at the callback. The
     /// request carries the configured
     /// [`authorization_parameters`](OAuthClientConfig::authorization_parameters)
-    /// after the client's own. A transaction `jwt` cannot sign is the server's
+    /// after the client's own. A flow that could not begin is the server's
     /// failure, which a caller is never answered as its own.
     pub fn authorize(
         &self,
-        jwt: &JwtService,
         provider: &str,
         resource: Option<&str>,
     ) -> Result<AuthorizationRedirect, SignError> {
@@ -738,23 +752,26 @@ impl OAuthClient {
             request = request.add_extra_param(name, value);
         }
         let (url, csrf) = request.set_pkce_challenge(challenge).url();
-        let transaction = jwt.sign_handshake(
-            TRANSACTION_PURPOSE,
-            &Transaction {
-                typ: TransactionKind::OauthTx,
-                provider: provider.to_owned(),
-                csrf: csrf.secret().clone(),
-                pkce: verifier.secret().clone(),
-                resource: resource.map(str::to_owned),
-                exp: jwt.expiry_in(Self::TRANSACTION_TTL_SECS),
-            },
-        )?;
+        let transaction = Transaction {
+            provider: provider.to_owned(),
+            csrf: Secret::new(csrf.into_secret()),
+            pkce: Secret::new(verifier.into_secret()),
+            resource: resource.map(str::to_owned),
+            exp: now().saturating_add(Self::TRANSACTION_TTL_SECS),
+        };
+        let transaction = self
+            .encrypter
+            .encrypt(TRANSACTION, &[], &transaction)
+            .map_err(|error| {
+                SignError::because("the flow's transaction could not be encrypted", error)
+            })?;
         AuthorizationRedirect::new(&url, &transaction)
     }
 
     /// Read the redirect URI's `query` — RFC 6749 §4.1.2's response, or
     /// §4.1.2.1's error response — against the transaction that began the
-    /// flow, before anything else in it is read: `transaction` must verify,
+    /// flow, before anything else in it is read: `transaction` must decrypt,
+    /// have [`TRANSACTION_TTL_SECS`](Self::TRANSACTION_TTL_SECS) left to run,
     /// belong to `provider` and carry the response's `state`, compared in
     /// constant time. A response no transaction matches is refused as the
     /// transaction's failure whatever it says — never as the outage it may
@@ -767,7 +784,7 @@ impl OAuthClient {
     /// sent twice (§3.1), no `state` or no `code` is refused naming the
     /// parameter, never its value.
     pub fn callback(
-        jwt: &JwtService,
+        &self,
         provider: &str,
         transaction: &str,
         query: &str,
@@ -776,38 +793,36 @@ impl OAuthClient {
         let state = parameters
             .state
             .ok_or_else(|| AuthError::failed("OAuth callback missing state"))?;
-        // The only `warn` for a forged cookie: no guard sits above this path, and
-        // `JwtService` logs its decode reason at `debug`.
-        let tx: Transaction = jwt
-            .verify_handshake(TRANSACTION_PURPOSE, transaction)
-            .inspect_err(|error| {
-                tracing::warn!(
+        let rejected = |reason, error| {
+            tracing::warn!(
                 target: crate::TARGET,
-                reason = REASON_INVALID_TRANSACTION,
-                token_reason = error.reason(),
+                reason,
                 provider,
+                error = nest_rs_core::error_message(&error),
                 "{CALLBACK_REJECTED}",
-                );
+            );
+            error
+        };
+        let tx: Transaction = self
+            .encrypter
+            .decrypt(TRANSACTION, &[], transaction)
+            .map_err(|error| {
+                let error =
+                    AuthError::failed_because("the OAuth transaction cookie cannot be read", error);
+                rejected(REASON_INVALID_TRANSACTION, error)
             })?;
+        if tx.exp <= now() {
+            return Err(rejected(REASON_EXPIRED, AuthError::Expired));
+        }
         // Provider binding first: a transaction replayed on another provider's
         // callback is rejected before its CSRF value is ever compared.
         if tx.provider != provider {
-            tracing::warn!(
-                target: crate::TARGET,
-                reason = REASON_PROVIDER_MISMATCH,
-                expected = provider,
-                "{CALLBACK_REJECTED}",
-            );
-            return Err(AuthError::failed("OAuth provider mismatch"));
+            let error = AuthError::failed("OAuth provider mismatch");
+            return Err(rejected(REASON_PROVIDER_MISMATCH, error));
         }
-        if Secret::new(tx.csrf) != Secret::new(state) {
-            tracing::warn!(
-                target: crate::TARGET,
-                reason = REASON_CSRF_STATE_MISMATCH,
-                provider,
-                "{CALLBACK_REJECTED}",
-            );
-            return Err(AuthError::failed("OAuth state mismatch"));
+        if tx.csrf != Secret::new(state) {
+            let error = AuthError::failed("OAuth state mismatch");
+            return Err(rejected(REASON_CSRF_STATE_MISMATCH, error));
         }
         if let Some(error) = parameters.error {
             return Err(refused_by_provider(&error));
@@ -818,7 +833,7 @@ impl OAuthClient {
             .ok_or_else(|| AuthError::failed("OAuth callback missing code"))?;
         Ok(AuthorizationResponse {
             code: Secret::new(code),
-            pkce_verifier: Secret::new(tx.pkce),
+            pkce_verifier: tx.pkce,
             resource: tx.resource,
         })
     }
@@ -933,7 +948,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use nest_rs_authn::JwtOptions;
+    use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
     use nest_rs_http::{IntoResponse, header};
 
     fn valid_config() -> OAuthClientConfig {
@@ -956,6 +971,7 @@ mod tests {
         OAuthClient {
             config,
             http: backend().build().expect("the backend builds"),
+            encrypter: ring(),
             variables: None,
         }
     }
@@ -965,26 +981,33 @@ mod tests {
         std::error::Error::source(error).map_or_default(nest_rs_core::error_message)
     }
 
-    fn jwt() -> JwtService {
-        let mut options = JwtOptions::new("oauth-client-tests-padded-to-32b");
-        options.issuer = Some("https://app.example".into());
-        options.audience = Some("https://app.example".into());
-        JwtService::new(options).expect("HMAC service")
+    fn ring() -> Encrypter {
+        Encrypter::new(&EncryptionConfig {
+            key: Some(EncryptionKey::new([7; 32])),
+            ..EncryptionConfig::default()
+        })
     }
 
-    fn signed_transaction(jwt: &JwtService, provider: &str, csrf: &str) -> String {
-        jwt.sign_handshake(
-            TRANSACTION_PURPOSE,
-            &Transaction {
-                typ: TransactionKind::OauthTx,
-                provider: provider.into(),
-                csrf: csrf.into(),
-                pkce: "verifier".into(),
-                resource: None,
-                exp: jwt.expiry_in(OAuthClient::TRANSACTION_TTL_SECS),
-            },
-        )
-        .expect("sign")
+    fn client() -> OAuthClient {
+        OAuthClient::new(valid_config(), ring()).expect("new accepts a valid config")
+    }
+
+    /// The cookie of a flow begun at `provider` under `csrf`, expiring at `exp`.
+    fn transaction_until(exp: u64, provider: &str, csrf: &str) -> String {
+        let transaction = Transaction {
+            provider: provider.into(),
+            csrf: csrf.into(),
+            pkce: "verifier".into(),
+            resource: None,
+            exp,
+        };
+        ring()
+            .encrypt(TRANSACTION, &[], &transaction)
+            .expect("encrypts")
+    }
+
+    fn transaction(provider: &str, csrf: &str) -> String {
+        transaction_until(now() + 60, provider, csrf)
     }
 
     /// A config its caller composed — a social provider's — was read under
@@ -1039,7 +1062,7 @@ mod tests {
                 ),
             ),
         ] {
-            let Err(refused) = OAuthClient::new(config.clone()) else {
+            let Err(refused) = OAuthClient::new(config.clone(), ring()) else {
                 panic!("a composed config is refused");
             };
             let said = nest_rs_core::error_message(&refused);
@@ -1049,7 +1072,7 @@ mod tests {
                     && !said.contains(&var("")),
                 "{said}"
             );
-            let Err(refused) = OAuthClient::from_variables(config) else {
+            let Err(refused) = OAuthClient::from_variables(config, ring()) else {
                 panic!("a config read under the variables is refused");
             };
             let said = nest_rs_core::error_message(&refused);
@@ -1060,12 +1083,12 @@ mod tests {
     #[test]
     fn new_rejects_invalid_config_at_validate_stage() {
         // `OAuthClient` is not `Debug`, hence `is_err`.
-        assert!(OAuthClient::new(OAuthClientConfig::default()).is_err());
+        assert!(OAuthClient::new(OAuthClientConfig::default(), ring()).is_err());
     }
 
     #[test]
     fn new_accepts_a_valid_config() {
-        assert!(OAuthClient::new(valid_config()).is_ok());
+        assert!(OAuthClient::new(valid_config(), ring()).is_ok());
         OAuthClient::basic_client(&valid_config()).expect("basic_client builds");
     }
 
@@ -1176,12 +1199,12 @@ mod tests {
         config.auth_url = "not a url".into();
         assert!(
             matches!(
-                OAuthClient::new(config.clone()),
+                OAuthClient::new(config.clone(), ring()),
                 Err(AuthError::Failed { .. })
             ),
             "new refuses it first"
         );
-        let Err(refused) = unchecked(config).authorize(&jwt(), "acme", None) else {
+        let Err(refused) = unchecked(config).authorize("acme", None) else {
             panic!("an authorize URL that does not parse began a flow");
         };
         let said = nest_rs_core::error_message(&refused);
@@ -1190,11 +1213,10 @@ mod tests {
 
     #[test]
     fn a_callback_refuses_a_transaction_minted_for_another_provider() {
-        let jwt = jwt();
-        let transaction = signed_transaction(&jwt, "provider-a", "agreed-state");
+        let transaction = transaction("provider-a", "agreed-state");
+        let logs = nest_rs_testing::LogCapture::install();
 
-        let Err(err) = OAuthClient::callback(
-            &jwt,
+        let Err(err) = client().callback(
             "provider-b",
             &transaction,
             "code=the-code&state=agreed-state",
@@ -1203,22 +1225,43 @@ mod tests {
         };
         let said = nest_rs_core::error_message(&err);
         assert!(said.contains("provider mismatch"), "{said}");
+        let line = logs.expect_one(crate::TARGET, CALLBACK_REJECTED);
+        assert_eq!(line.field("reason").as_deref(), Some("provider_mismatch"));
+        assert_eq!(line.field("provider").as_deref(), Some("provider-b"));
+    }
+
+    /// Ten minutes and no more, whatever the browser kept: the deployment that
+    /// wrote the time reads it, so no clock is allowed for.
+    #[test]
+    fn a_transaction_past_its_ten_minutes_is_expired_with_no_leeway() {
+        let query = "code=the-code&state=agreed-state";
+        let logs = nest_rs_testing::LogCapture::install();
+        let past = transaction_until(now(), "acme", "agreed-state");
+
+        let refused = client()
+            .callback("acme", &past, query)
+            .expect_err("a transaction whose time is up");
+
+        assert!(matches!(refused, AuthError::Expired), "{refused}");
+        let line = logs.expect_one(crate::TARGET, CALLBACK_REJECTED);
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("reason").as_deref(), Some("expired"));
+        let live = transaction_until(now() + 60, "acme", "agreed-state");
+        assert!(client().callback("acme", &live, query).is_ok());
     }
 
     #[test]
     fn the_state_matches_only_byte_for_byte_whatever_its_length() {
-        let jwt = jwt();
-        let transaction = signed_transaction(&jwt, "acme", "the-signed-state");
+        let transaction = transaction("acme", "the-agreed-state");
 
         for (presented, matches) in [
-            ("the-signed-state", true),
-            ("the-signed-statE", false),
-            ("the-signed-stat", false),
-            ("the-signed-states", false),
+            ("the-agreed-state", true),
+            ("the-agreed-statE", false),
+            ("the-agreed-stat", false),
+            ("the-agreed-states", false),
             ("", false),
         ] {
-            let answered = OAuthClient::callback(
-                &jwt,
+            let answered = client().callback(
                 "acme",
                 &transaction,
                 &format!("code=the-code&state={presented}"),
@@ -1236,32 +1279,32 @@ mod tests {
     }
 
     /// RFC 8707: the resource the authorize leg asked for is the one the
-    /// callback reads back, signed with the transaction.
+    /// callback reads back, carried by the transaction.
     #[test]
     fn the_resource_asked_at_authorize_is_read_back_at_the_callback() {
-        let jwt = jwt();
-        let client = OAuthClient::new(valid_config()).expect("new accepts a valid config");
+        let client = client();
         for resource in [Some("https://mcp.example.com/mcp"), None] {
-            let redirect = client.authorize(&jwt, "acme", resource).expect("authorize");
+            let redirect = client.authorize("acme", resource).expect("authorize");
+            let query = format!(
+                "{}&code=the-code",
+                redirect.url().split_once('?').expect("a query").1
+            );
             let answered = redirect.into_response();
             let cookie = answered.headers()[header::SET_COOKIE]
                 .to_str()
                 .expect("ASCII");
             let transaction =
                 OAuthClient::transaction_from([cookie]).expect("the redirect set its transaction");
-            let tx: Transaction = jwt
-                .verify_handshake(TRANSACTION_PURPOSE, transaction)
-                .expect("the transaction verifies");
 
-            let response = OAuthClient::callback(
-                &jwt,
-                "acme",
-                transaction,
-                &format!("state={}&code=the-code", tx.csrf),
-            )
-            .expect("the callback matches");
+            let response = client
+                .callback("acme", transaction, &query)
+                .expect("the callback matches");
 
             assert_eq!(response.resource(), resource);
+            let kept: Transaction = ring()
+                .decrypt(TRANSACTION, &[], transaction)
+                .expect("decrypts");
+            assert!(kept.exp <= now() + OAuthClient::TRANSACTION_TTL_SECS);
             assert_eq!(response.code().expose_secret(), "the-code");
             assert!(!format!("{response:?}").contains("the-code"));
         }
@@ -1271,8 +1314,7 @@ mod tests {
     /// transaction: an outage nobody's flow met is no outage.
     #[test]
     fn an_error_response_no_transaction_matches_is_refused_as_unmatched() {
-        let jwt = jwt();
-        let transaction = signed_transaction(&jwt, "acme", "agreed-state");
+        let transaction = transaction("acme", "agreed-state");
 
         for (provider, query, said) in [
             (
@@ -1287,7 +1329,7 @@ mod tests {
                 "provider mismatch",
             ),
         ] {
-            let Err(refused) = OAuthClient::callback(&jwt, provider, &transaction, query) else {
+            let Err(refused) = client().callback(provider, &transaction, query) else {
                 panic!("{query}: an unmatched response is refused");
             };
             assert!(matches!(refused, AuthError::Failed { .. }), "{query}");
@@ -1298,21 +1340,20 @@ mod tests {
 
     #[test]
     fn a_matched_error_response_is_the_providers_refusal_as_it_says() {
-        let jwt = jwt();
-        let transaction = signed_transaction(&jwt, "acme", "agreed-state");
+        let transaction = transaction("acme", "agreed-state");
 
         for (code, unavailable) in [
             ("server_error", true),
             ("temporarily_unavailable", true),
             ("access_denied", false),
         ] {
-            let refused = OAuthClient::callback(
-                &jwt,
-                "acme",
-                &transaction,
-                &format!("error={code}&state=agreed-state&code=ignored"),
-            )
-            .expect_err("a matched error response is refused");
+            let refused = client()
+                .callback(
+                    "acme",
+                    &transaction,
+                    &format!("error={code}&state=agreed-state&code=ignored"),
+                )
+                .expect_err("a matched error response is refused");
             assert_eq!(
                 matches!(refused, AuthError::Unavailable { .. }),
                 unavailable,
@@ -1393,11 +1434,11 @@ mod tests {
 
     #[test]
     fn a_matched_response_with_no_code_is_refused() {
-        let jwt = jwt();
-        let transaction = signed_transaction(&jwt, "acme", "agreed-state");
+        let transaction = transaction("acme", "agreed-state");
 
         for query in ["state=agreed-state", "code=&state=agreed-state"] {
-            let refused = OAuthClient::callback(&jwt, "acme", &transaction, query)
+            let refused = client()
+                .callback("acme", &transaction, query)
                 .expect_err("no code to exchange");
             assert!(
                 nest_rs_core::error_message(&refused).contains("missing code"),
@@ -1423,8 +1464,7 @@ mod tests {
         });
         let url = format!("http://{addr}/user/emails");
 
-        let Err(detail @ AuthError::Unavailable { .. }) = OAuthClient::new(valid_config())
-            .expect("new accepts a valid config")
+        let Err(detail @ AuthError::Unavailable { .. }) = client()
             .read::<serde_json::Value>(
                 &Endpoint {
                     role: PROVIDER_ENDPOINT,
@@ -1502,6 +1542,7 @@ mod tests {
                 .dns_resolver(std::sync::Arc::new(NeverResolves))
                 .build()
                 .expect("the backend builds"),
+            encrypter: ring(),
             variables: None,
         };
 

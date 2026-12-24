@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use nest_rs_authn::{AuthError, JwtService, SignError};
+use nest_rs_authn::{AuthError, SignError};
 use nest_rs_core::Secret;
 use nest_rs_oauth_client::{AuthorizationRedirect, AuthorizationResponse, OAuthClient, TokenSet};
 
@@ -80,12 +80,8 @@ pub trait SocialProvider: Send + Sync + 'static {
     /// callback, and carries `resource` (RFC 8707), the one this app's own
     /// token is asked for, which the callback reads back
     /// ([`AuthorizationResponse::resource`]).
-    fn authorize(
-        &self,
-        jwt: &JwtService,
-        resource: Option<&str>,
-    ) -> Result<AuthorizationRedirect, SignError> {
-        self.client().authorize(jwt, self.key(), resource)
+    fn authorize(&self, resource: Option<&str>) -> Result<AuthorizationRedirect, SignError> {
+        self.client().authorize(self.key(), resource)
     }
 
     /// Trade the callback's authorization response — already matched to the

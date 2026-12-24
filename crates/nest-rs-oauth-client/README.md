@@ -1,6 +1,6 @@
 # nest-rs-oauth-client
 
-OAuth 2.0 client for NestRS: the Authorization Code flow with PKCE, a signed CSRF/PKCE transaction, and the token exchange — the role RFC 6749 §1.1 calls the client.
+OAuth 2.0 client for NestRS: the Authorization Code flow with PKCE, an encrypted CSRF/PKCE transaction, and the token exchange — the role RFC 6749 §1.1 calls the client.
 
 Part of [NestRS](https://nestrs.dev/7.x/) — every framework crate ships at the same version in lockstep, under one [semver policy](https://nestrs.dev/7.x/semver/).
 

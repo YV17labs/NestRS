@@ -6,37 +6,24 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use nest_rs_authn::__private::sign_unchecked;
-use nest_rs_authn::{AuthError, JwtOptions, JwtService};
+use base64::Engine as _;
+use nest_rs_authn::AuthError;
 use nest_rs_config::{ClientTls, Config, ConfigService, Namespaced, var_name};
 use nest_rs_core::{App, Correlation, module};
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_http::{IntoResponse as _, header};
 use nest_rs_oauth_client::{
     AuthorizationRedirect, AuthorizationResponse, OAuthClient, OAuthClientConfig,
     OAuthClientModule, TARGET, TokenSet,
 };
 use nest_rs_testing::{LogCapture, TestAuthority, TestCertificate};
-use serde::Deserialize;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::config::valid_config;
 
-#[derive(Debug, Deserialize)]
-struct Transaction {
-    typ: String,
-    provider: String,
-    csrf: String,
-    pkce: String,
-    #[expect(
-        dead_code,
-        reason = "the field exists for serde to require; the test reads the others"
-    )]
-    exp: u64,
-}
-
 fn client() -> OAuthClient {
-    OAuthClient::new(valid_config()).expect("client builds")
+    OAuthClient::new(valid_config(), crate::encrypter()).expect("client builds")
 }
 
 /// The transaction `redirect` answers with, read off its `Set-Cookie` as a
@@ -51,10 +38,19 @@ fn transaction_of(redirect: AuthorizationRedirect) -> String {
         .to_owned()
 }
 
+/// The `state` `redirect` sends the provider, which its response repeats.
+fn state_of(redirect: &AuthorizationRedirect) -> String {
+    redirect
+        .url()
+        .split(['?', '&'])
+        .find_map(|pair| pair.strip_prefix("state="))
+        .expect("the redirect carries its state")
+        .to_owned()
+}
+
 #[test]
-fn authorize_url_carries_client_scope_and_pkce_and_a_verifiable_transaction() {
-    let jwt = crate::jwt();
-    let auth = client().authorize(&jwt, "acme", None).expect("authorize");
+fn authorize_url_carries_client_scope_and_pkce_and_a_transaction() {
+    let auth = client().authorize("acme", None).expect("authorize");
 
     let url = auth.url().to_owned();
     assert!(url.starts_with("https://provider.example/authorize?"));
@@ -63,13 +59,44 @@ fn authorize_url_carries_client_scope_and_pkce_and_a_verifiable_transaction() {
     assert!(url.contains("code_challenge="));
     assert!(url.contains("code_challenge_method=S256"));
 
-    let tx: Transaction = jwt
-        .verify_handshake("oauth-tx", &transaction_of(auth))
-        .expect("transaction verifies as a handshake token");
-    assert!(url.contains(&format!("state={}", tx.csrf)));
-    assert!(!tx.pkce.is_empty());
-    assert_eq!(tx.typ, "oauth_tx");
-    assert_eq!(tx.provider, "acme");
+    assert!(!state_of(&auth).is_empty());
+    assert!(!transaction_of(auth).is_empty());
+}
+
+/// What a browser, or whoever reads its cookies, sees of a flow: nothing, once
+/// decoded as well.
+#[test]
+fn the_transaction_cookie_shows_nothing_of_the_flow() {
+    let client = client();
+    let auth = client
+        .authorize("acme", Some("https://mcp.example.com/mcp"))
+        .expect("authorize");
+    let state = state_of(&auth);
+    let transaction = transaction_of(auth);
+    let shown: Vec<u8> = transaction
+        .split('.')
+        .flat_map(|part| {
+            let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(part)
+                .unwrap_or_default();
+            [part.as_bytes().to_vec(), decoded].concat()
+        })
+        .collect();
+    let response = client
+        .callback("acme", &transaction, &format!("code={CODE}&state={state}"))
+        .expect("the callback reads the transaction back");
+    for hidden in [
+        state.as_str(),
+        response.pkce_verifier().expose_secret(),
+        "https://mcp.example.com/mcp",
+    ] {
+        assert!(
+            !shown
+                .windows(hidden.len())
+                .any(|bytes| bytes == hidden.as_bytes()),
+            "{hidden:?} is read off {transaction}"
+        );
+    }
 }
 
 /// A provider asking for a parameter this client does not send — Google's
@@ -87,9 +114,9 @@ fn the_authorization_parameters_a_deployment_sets_reach_the_provider() {
     );
     let config = OAuthClientConfig::from_env(&env, valid_config()).expect("the variable reads");
 
-    let url = OAuthClient::new(config)
+    let url = OAuthClient::new(config, crate::encrypter())
         .expect("client builds")
-        .authorize(&crate::jwt(), "acme", None)
+        .authorize("acme", None)
         .expect("authorize")
         .url()
         .to_owned();
@@ -109,53 +136,13 @@ fn the_authorization_parameters_a_deployment_sets_reach_the_provider() {
     );
 }
 
-/// The cookie is signed by the same service, key, `aud` and `iss` as an access
-/// token: the media type (RFC 9068 §2.1) is the only thing telling them apart.
-#[tokio::test]
-async fn the_transaction_cookie_is_not_accepted_as_an_access_token() {
-    let jwt = crate::jwt();
-    let auth = client().authorize(&jwt, "acme", None).expect("authorize");
-
-    assert!(
-        matches!(
-            jwt.verify::<Transaction>(&transaction_of(auth)).await,
-            Err(AuthError::InvalidToken)
-        ),
-        "a handshake token must not verify as an access token",
-    );
-}
-
-#[test]
-fn an_access_token_is_not_accepted_as_a_transaction() {
-    let jwt = crate::jwt();
-    let access = sign_unchecked(
-        &jwt,
-        &serde_json::json!({
-            "typ": "oauth_tx",
-            "provider": "acme",
-            "csrf": "forged",
-            "pkce": "forged",
-        }),
-    )
-    .expect("sign an access token shaped like a transaction");
-
-    assert!(
-        matches!(
-            jwt.verify_handshake::<Transaction>("oauth-tx", &access),
-            Err(AuthError::InvalidToken)
-        ),
-        "an access token must not verify as a handshake token",
-    );
-}
-
 #[tokio::test]
 async fn a_callback_refuses_a_state_that_does_not_match_the_transaction() {
     let logs = LogCapture::install();
-    let jwt = crate::jwt();
-    let auth = client().authorize(&jwt, "acme", None).expect("authorize");
+    let client = client();
+    let auth = client.authorize("acme", None).expect("authorize");
 
-    let Err(err) = OAuthClient::callback(
-        &jwt,
+    let Err(err) = client.callback(
         "acme",
         &transaction_of(auth),
         "code=some-code&state=not-the-csrf",
@@ -172,77 +159,52 @@ async fn a_callback_refuses_a_state_that_does_not_match_the_transaction() {
     );
 }
 
-#[tokio::test]
-async fn a_callback_reports_a_transaction_cookie_that_does_not_verify() {
-    // On this path no guard emits the `warn`, and `JwtService` logs its reason at `debug`.
-    let logs = LogCapture::install();
-    let attacker = JwtService::new(crate::named(JwtOptions::new(
-        "attacker-secret-padded-to-32-byt",
-    )))
-    .expect("HMAC JwtService");
-    let forged = sign_unchecked(
-        &attacker,
-        &serde_json::json!({
-            "typ": "oauth_tx",
-            "provider": "acme",
-            "csrf": "agreed-state",
-            "pkce": "verifier",
-        }),
-    )
-    .expect("sign with the wrong key");
-
-    let Err(err) = OAuthClient::callback(
-        &crate::jwt(),
-        "acme",
-        &forged,
-        "code=some-code&state=agreed-state",
-    ) else {
-        panic!("a transaction signed by another key is rejected");
+/// What a browser may send back in place of the cookie it was given: one
+/// altered, one another deployment wrote, and the signed token a release before
+/// this one set.
+#[test]
+fn a_transaction_this_app_did_not_write_is_refused_and_said_once() {
+    let client = client();
+    let elsewhere = Encrypter::new(&EncryptionConfig {
+        key: Some(EncryptionKey::new([8; 32])),
+        ..EncryptionConfig::default()
+    });
+    let elsewhere = OAuthClient::new(valid_config(), elsewhere).expect("client builds");
+    let written = transaction_of(client.authorize("acme", None).expect("authorize"));
+    let altered = match written.strip_suffix('A') {
+        Some(rest) => format!("{rest}Q"),
+        None => format!("{}A", &written[..written.len() - 1]),
     };
-    assert!(matches!(err, AuthError::InvalidSignature), "{err}");
+    for foreign in [
+        altered,
+        transaction_of(elsewhere.authorize("acme", None).expect("authorize")),
+        "eyJ0eXAiOiJucnMtb2F1dGgtdHgrand0In0.eyJwcm92aWRlciI6ImFjbWUifQ.c2lnbmF0dXJl".to_owned(),
+        "forged".to_owned(),
+    ] {
+        let logs = LogCapture::install();
 
-    let event = logs.expect_one(TARGET, "OAuth callback rejected");
-    assert_eq!(
-        event.level, "warn",
-        "a forged handshake cookie is a security event, not a debug line",
-    );
-    assert_eq!(
-        event.field("reason").as_deref(),
-        Some("invalid_transaction"),
-        "grouped under its own low-cardinality reason: {event:?}",
-    );
-    assert_eq!(
-        event.field("token_reason").as_deref(),
-        Some("invalid_signature"),
-        "and it carries which token check failed: {event:?}",
-    );
-}
+        let Err(err) = client.callback("acme", &foreign, "code=some-code&state=agreed-state")
+        else {
+            panic!("{foreign}: a transaction this app did not write");
+        };
 
-#[tokio::test]
-async fn an_expired_transaction_cookie_is_reported_the_same_way() {
-    let logs = LogCapture::install();
-    let jwt = crate::jwt();
-    let stale = sign_unchecked(
-        &jwt,
-        &serde_json::json!({
-            "typ": "oauth_tx",
-            "provider": "acme",
-            "csrf": "agreed-state",
-            "pkce": "verifier",
-            "exp": jsonwebtoken::get_current_timestamp() - 3600,
-        }),
-    )
-    .expect("sign");
-
-    let Err(err) = OAuthClient::callback(&jwt, "acme", &stale, "code=some-code&state=agreed-state")
-    else {
-        panic!("an expired transaction is rejected");
-    };
-    assert!(matches!(err, AuthError::Expired), "{err}");
-
-    let event = logs.expect_one(TARGET, "OAuth callback rejected");
-    assert_eq!(event.level, "warn");
-    assert_eq!(event.field("token_reason").as_deref(), Some("expired"));
+        assert!(matches!(err, AuthError::Failed { .. }), "{err}");
+        let event = logs.expect_one(TARGET, "OAuth callback rejected");
+        assert_eq!(
+            event.level, "warn",
+            "a forged cookie is a security event, not a debug line",
+        );
+        assert_eq!(
+            event.field("reason").as_deref(),
+            Some("invalid_transaction")
+        );
+        let chain = event.field("error").expect("the chain");
+        assert!(
+            chain.contains("the OAuth transaction cookie cannot be read: the value"),
+            "{chain}"
+        );
+        assert!(!format!("{event:?}").contains(&foreign), "{event:?}");
+    }
 }
 
 /// Secrets a failed call must never repeat.
@@ -421,7 +383,11 @@ async fn stream_chunked(
 /// A client whose every endpoint is on `addr`, each URL carrying
 /// [`QUERY_SECRET`] in its query, trusting [`AUTHORITY`].
 fn client_for(addr: SocketAddr) -> OAuthClient {
-    OAuthClient::new(endpoints_on(addr, AUTHORITY.client_tls())).expect("client builds")
+    OAuthClient::new(
+        endpoints_on(addr, AUTHORITY.client_tls()),
+        crate::encrypter(),
+    )
+    .expect("client builds")
 }
 
 fn endpoints_on(addr: SocketAddr, tls: ClientTls) -> OAuthClientConfig {
@@ -489,7 +455,8 @@ async fn an_exchange_the_provider_never_answers_fails_at_the_call_timeout() {
     let provider = Provider::serving(Behaviour::Silent).await;
     let addr = provider.addr;
     let client = client_for(addr);
-    let (response, tx) = matched(&client);
+    let response = matched(&client);
+    let verifier = response.pkce_verifier().expose_secret().clone();
 
     let sent = tokio::time::Instant::now();
     let Err(error) = within_twice(OAuthClient::CALL_TIMEOUT, client.exchange(response)).await
@@ -503,7 +470,7 @@ async fn an_exchange_the_provider_never_answers_fails_at_the_call_timeout() {
         "failed at the bound, not before: {waited:?}"
     );
     assert_eq!(
-        unavailable_sentence_of(&error, &[&tx.pkce]),
+        unavailable_sentence_of(&error, &[&verifier]),
         format!(
             "the OAuth provider's token endpoint (https://{addr}/token) did not answer within {:?}",
             OAuthClient::CALL_TIMEOUT
@@ -729,12 +696,13 @@ async fn a_provider_saying_it_cannot_answer_now_is_unavailable_with_its_wait() {
     .await;
     let addr = provider.addr;
     let client = client_for(addr);
-    let (response, tx) = matched(&client);
+    let response = matched(&client);
+    let verifier = response.pkce_verifier().expose_secret().clone();
     let Err(error) = client.exchange(response).await else {
         panic!("an outage completes no exchange");
     };
     assert_eq!(
-        unavailable_sentence_of(&error, &[&tx.pkce]),
+        unavailable_sentence_of(&error, &[&verifier]),
         format!("the OAuth provider's token endpoint (https://{addr}/token) answered 502"),
     );
     assert_eq!(
@@ -828,6 +796,7 @@ struct OAuthClientHost;
 async fn module_built(config: OAuthClientConfig) -> Arc<OAuthClient> {
     let app = App::builder()
         .provide(config)
+        .provide(crate::ring())
         .module::<OAuthClientHost>()
         .build()
         .await
@@ -837,29 +806,18 @@ async fn module_built(config: OAuthClientConfig) -> Arc<OAuthClient> {
         .expect("the module provides the client")
 }
 
-/// A flow `client` began, its callback matched to the transaction it signed,
-/// which comes back beside it.
-fn matched(client: &OAuthClient) -> (AuthorizationResponse, Transaction) {
-    let jwt = crate::jwt();
-    let auth = client.authorize(&jwt, "acme", None).expect("authorize");
-    let transaction = transaction_of(auth);
-    let tx: Transaction = jwt
-        .verify_handshake("oauth-tx", &transaction)
-        .expect("the transaction verifies");
-    let response = OAuthClient::callback(
-        &jwt,
-        "acme",
-        &transaction,
-        &format!("code={CODE}&state={}", tx.csrf),
-    )
-    .expect("the callback matches its transaction");
-    (response, tx)
+/// A flow `client` began, its callback matched to its transaction.
+fn matched(client: &OAuthClient) -> AuthorizationResponse {
+    let auth = client.authorize("acme", None).expect("authorize");
+    let query = format!("code={CODE}&state={}", state_of(&auth));
+    client
+        .callback("acme", &transaction_of(auth), &query)
+        .expect("the callback matches its transaction")
 }
 
 /// A full exchange through `client`, its transaction minted by `client` itself.
 async fn exchange(client: &OAuthClient) -> Result<TokenSet, AuthError> {
-    let (response, _) = matched(client);
-    client.exchange(response).await
+    client.exchange(matched(client)).await
 }
 
 /// A provider whose certificate a private authority signed is trusted only
@@ -900,7 +858,9 @@ async fn a_token_endpoint_behind_a_private_authority_is_trusted_only_with_its_au
     let configured =
         OAuthClientConfig::from_env(&env, endpoints_on(provider.addr, ClientTls::default()))
             .expect("the authority reads");
-    let Ok(tokens) = exchange(&OAuthClient::new(configured).expect("client builds")).await else {
+    let Ok(tokens) =
+        exchange(&OAuthClient::new(configured, crate::encrypter()).expect("client builds")).await
+    else {
         panic!("the authority the deployment named is trusted");
     };
     assert_eq!(tokens.access_token.expose_secret(), "issued");
@@ -952,7 +912,7 @@ async fn a_provider_requiring_a_client_certificate_is_handed_the_configured_one(
     let presenting =
         OAuthClientConfig::from_env(&env, endpoints_on(provider.addr, ClientTls::default()))
             .expect("the deployment's certificate over the trusted authority");
-    OAuthClient::new(presenting)
+    OAuthClient::new(presenting, crate::encrypter())
         .expect("client builds")
         .userinfo::<serde_json::Value>(ACCESS_TOKEN)
         .await
@@ -972,8 +932,11 @@ async fn a_composed_client_refused_a_handshake_names_no_variable_it_never_reads(
         r#"{"access_token":"issued","token_type":"bearer"}"#,
     )
     .await;
-    let composed =
-        OAuthClient::new(endpoints_on(provider.addr, ClientTls::default())).expect("client builds");
+    let composed = OAuthClient::new(
+        endpoints_on(provider.addr, ClientTls::default()),
+        crate::encrypter(),
+    )
+    .expect("client builds");
 
     let Err(refused) = exchange(&composed).await else {
         panic!("a certificate no trusted authority signed must not be talked to");
@@ -1102,7 +1065,9 @@ struct PlaintextHost;
 /// variable that sets it beside the field.
 #[tokio::test]
 async fn a_provider_endpoint_over_plain_http_is_refused_at_construction() {
-    let Err(sentence @ AuthError::Failed { .. }) = OAuthClient::new(plaintext()) else {
+    let Err(sentence @ AuthError::Failed { .. }) =
+        OAuthClient::new(plaintext(), crate::encrypter())
+    else {
         panic!("a plaintext token endpoint must not build a client");
     };
     let sentence = nest_rs_core::error_message(&sentence);

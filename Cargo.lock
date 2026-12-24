@@ -3226,10 +3226,11 @@ name = "nest-rs-oauth-client"
 version = "7.0.0"
 dependencies = [
  "anyhow",
- "jsonwebtoken",
+ "base64 0.23.1",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-guards",
  "nest-rs-http",
  "nest-rs-openapi",
@@ -3647,6 +3648,7 @@ dependencies = [
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-guards",
  "nest-rs-http",
  "nest-rs-oauth-client",

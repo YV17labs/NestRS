@@ -195,11 +195,12 @@ events = [
 # the test's own (`ephemeral_signing_key`, `bearer`).
 authn = ["dep:nest-rs-authn", "http", "nest-rs-testing?/authn"]
 # The OAuth 2.0 *client* role: obtaining a token from somebody else's
-# authorization server. Its transaction cookie is `JwtService`-signed, hence
-# `authn`.
+# authorization server. `authn` for the `AuthError` a flow fails with, and
+# `encryption` for the keys its transaction cookie is kept under.
 oauth-client = [
     "dep:nest-rs-oauth-client",
     "authn",
+    "encryption",
     # Beside `mail`, a mailer signs in with a token its `OAUTH_*` variables ask for.
     "nest-rs-mail?/oauth",
 ]
@@ -218,7 +219,7 @@ oauth-resource = ["dep:nest-rs-oauth-resource", "authn", "http"]
 # `guards`. Beside `testing`, the harness runs a unit of work under an ability
 # (`unit`).
 authz = ["dep:nest-rs-authz", "guards", "nest-rs-testing?/authz"]
-social = ["dep:nest-rs-social", "authn", "oauth-client"]
+social = ["dep:nest-rs-social", "authn", "encryption", "oauth-client"]
 # Beside `resilience`, a policy's four counters and the reads observed of what
 # it holds sit on the meter `OpenTelemetry::init()` installs.
 opentelemetry = ["dep:nest-rs-opentelemetry", "nest-rs-resilience?/opentelemetry"]

@@ -36,9 +36,9 @@ nest_rs::core::inventory::submit! {
         ProbeSocialProvider::KEY,
         <ProbeSocialConfig as Namespaced>::NAMESPACE,
         |container| {
-            resolve_provider::<ProbeSocialProvider, ProbeSocialConfig>(container, |config| {
+            resolve_provider::<ProbeSocialProvider, ProbeSocialConfig>(container, |config, encrypter| {
                 Ok(ProbeSocialProvider {
-                    client: OAuthClient::new(config.oauth2_config())?,
+                    client: OAuthClient::new(config.oauth2_config(), encrypter)?,
                 })
             })
         },

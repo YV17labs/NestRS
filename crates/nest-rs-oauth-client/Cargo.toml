@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "OAuth 2.0 client for NestRS: the Authorization Code flow with PKCE, a signed CSRF/PKCE transaction, and the token exchange — the role RFC 6749 §1.1 calls the client."
+description = "OAuth 2.0 client for NestRS: the Authorization Code flow with PKCE, an encrypted CSRF/PKCE transaction, and the token exchange — the role RFC 6749 §1.1 calls the client."
 keywords = ["framework", "nestrs", "oauth", "oauth2", "pkce"]
 categories = ["authentication", "web-programming"]
 
@@ -21,10 +21,11 @@ nest-rs-core.workspace = true
 # the certificate presented to it, converted for the client calling it.
 nest-rs-config = { workspace = true, features = ["reqwest"] }
 validator.workspace = true
-# `AuthError` is the framework's authentication failure, and the CSRF/PKCE
-# transaction is a `JwtService`-signed cookie — both belong to the crate that
-# answers *who*, so this crate reads them rather than declaring a second pair.
+# `AuthError` is the framework's authentication failure: it belongs to the crate
+# that answers *who*, so this crate reads it rather than declaring a second one.
 nest-rs-authn.workspace = true
+# The CSRF/PKCE transaction leaves in a cookie encrypted for this server alone.
+nest-rs-encryption.workspace = true
 # `AuthorizationRedirect` answers the authorization request itself, a response
 # and the route's document.
 nest-rs-http.workspace = true
@@ -55,10 +56,8 @@ tracing.workspace = true
 nest-rs-testing = { path = "../nest-rs-testing", features = ["http", "tls"] }
 # The document a `#[routes]` route is read into.
 nest-rs-openapi = { path = "../nest-rs-openapi" }
-# Forging an expired transaction cookie, to prove `exchange` refuses it. The
-# crate hides `jsonwebtoken` from consumers; only the test that has to mint a
-# malformed token names it.
-jsonwebtoken = { workspace = true }
+# What the transaction cookie shows once decoded.
+base64.workspace = true
 # `test-util` stops the clock once a silent provider has taken the connection, so
 # the bounds are waited out without the suite waiting them.
 tokio = { workspace = true, features = ["test-util"] }

@@ -85,8 +85,8 @@ pub(crate) fn one_of(algorithms: impl IntoIterator<Item = Algorithm>) -> String 
 /// refusing the legacy `typ: JWT` that `explicit_typing = false` accepts.
 const HANDSHAKE_TYP_PREFIX: &str = "nrs-";
 
-/// Build the media type for a handshake `purpose` — `"oauth-tx"` ⇒
-/// `"nrs-oauth-tx+jwt"`.
+/// Build the media type for a handshake `purpose` — `"confirm-email"` ⇒
+/// `"nrs-confirm-email+jwt"`.
 fn handshake_typ(purpose: &str) -> String {
     format!("{HANDSHAKE_TYP_PREFIX}{purpose}+jwt")
 }
@@ -823,14 +823,14 @@ impl JwtService {
     }
 
     /// Sign a short-lived **handshake** token — a value this deployment mints
-    /// for one of its own flows (an OAuth transaction cookie), never a
+    /// for one of its own flows (the link confirming an address), never a
     /// credential a resource server should accept.
     ///
     /// `typ` names the purpose (RFC 8725 §3.11): [`verify`](Self::verify)
     /// refuses this token whatever `explicit_typing` is, and
     /// [`verify_handshake`](Self::verify_handshake) refuses an access token.
-    /// `purpose` names the flow (`"oauth-tx"`); the reserved media type is built
-    /// from it.
+    /// `purpose` names the flow (`"confirm-email"`); the reserved media type is
+    /// built from it.
     ///
     /// The token carries the stamps [`sign`](Self::sign) does but `exp`, which
     /// `claims` name themselves with [`expiry_in`](Self::expiry_in): claims
@@ -883,7 +883,7 @@ impl JwtService {
     }
 
     /// Absolute `exp` for a token that should live exactly `secs` seconds —
-    /// a short-lived handshake token (the OAuth transaction), whose claims must
+    /// a short-lived handshake token, whose claims must
     /// name it: [`sign_handshake`](Self::sign_handshake) stamps no lifetime.
     ///
     /// Saturates rather than wrapping: a wrapped sum would mint a token already expired.

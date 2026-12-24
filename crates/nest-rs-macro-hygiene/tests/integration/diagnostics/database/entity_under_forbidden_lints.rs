@@ -1,8 +1,10 @@
-//! An entity compiles where its developer forbids the lints its constants would meet, and
-//! writes no `#[allow]`, which `forbid` refuses: each error here is an item of the
-//! developer's own.
+//! An entity compiles where its developer refuses the lints its constants would meet, and
+//! writes no `#[allow]` of its own, which `forbid` refuses: each error here is an item of the
+//! developer's own. `non_upper_case_globals` is denied alone, since `inventory`, which every
+//! decorator registers through, allows it.
 
-#![forbid(missing_docs, non_upper_case_globals, dead_code)]
+#![forbid(missing_docs, dead_code)]
+#![deny(non_upper_case_globals)]
 
 use nest_rs_orm_macros::{column_enum, column_group, column_type, entity};
 

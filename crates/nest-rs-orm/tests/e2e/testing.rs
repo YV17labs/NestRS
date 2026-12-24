@@ -22,6 +22,22 @@ use crate::lab::{Lab, Role, database_of, exists, on_its_own, server, session};
 })])]
 struct AppModule;
 
+/// An app whose entity stands in no table of its list.
+mod blog {
+    use nest_rs_core::module;
+    use nest_rs_database::__private::DatabaseModule;
+    use nest_rs_orm_macros::entity;
+
+    #[module(imports = [DatabaseModule])]
+    pub(super) struct BlogModule;
+
+    #[expect(dead_code, reason = "what it declares is read, never a row")]
+    #[entity]
+    pub(super) struct Post {
+        id: i64,
+    }
+}
+
 const WRITE: Statement = Statement::write(
     "INSERT",
     Some("made"),
@@ -71,6 +87,17 @@ async fn an_app_given_a_config() {
     }
 }
 
+/// As [`an_app`], for one whose entity its list does not make: it says what refused its boot.
+#[tokio::test]
+async fn an_app_of_an_entity() {
+    let Some(list) = given_list() else {
+        return;
+    };
+    let app = HeadlessApp::builder().module::<blog::BlogModule>();
+    let refused = app.database(list).build_headless().await.err();
+    println!("\n{}", refused.expect("a refusal").root_cause());
+}
+
 /// The database `app` runs on, once it says so.
 fn database(app: &mut Running) -> String {
     let printed = BufReader::new(app.0.stdout.as_mut().expect("its output"));
@@ -109,6 +136,18 @@ fn an_app_runs_on_its_clone_whatever_config_its_test_gives_it() {
     let empty = Folder::new(&[]);
     let app = empty.on(server().url.expose_secret());
     end(app.start_test("testing::an_app_given_a_config"));
+}
+
+#[test]
+fn a_suite_is_told_of_an_entity_its_migrations_do_not_make() {
+    let empty = Folder::new(&[]);
+    let app = empty.on(server().url.expose_secret());
+    let mut app = app.start_test("testing::an_app_of_an_entity");
+    let mut printed = String::new();
+    let output = app.0.stdout.as_mut().expect("its output");
+    output.read_to_string(&mut printed).expect("UTF-8");
+    let refusal = "holds none of this app's tables in schema public; run `migrate up`\n";
+    assert!(printed.contains(refusal), "{printed}");
 }
 
 #[tokio::test]

@@ -112,12 +112,14 @@ mod tests {
             ModuleDescriptor {
                 module: || TypeId::of::<OtherModule>(),
                 name: "OtherModule",
+                origin: module_path!(),
                 imports: &[],
                 providers: &[TASKS],
             },
             ModuleDescriptor {
                 module: || TypeId::of::<ServedModule>(),
                 name: "ServedModule",
+                origin: module_path!(),
                 imports: &[],
                 providers: &[TASKS],
             },

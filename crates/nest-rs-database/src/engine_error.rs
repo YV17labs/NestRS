@@ -36,6 +36,8 @@ pub enum ErrorClass {
     Unwritable,
     /// The statement holds more than the server takes at once, and was never sent.
     TooLarge,
+    /// Another session holds what it asks for, or was changing it.
+    Contended,
     /// Another row holds the same values of a key no two do.
     UniqueViolation,
     /// The server refused it, and its code says why.
@@ -52,6 +54,7 @@ impl ErrorClass {
                 | Self::Exhausted
                 | Self::ConnectionLost
                 | Self::Unanswered
+                | Self::Contended
         )
     }
 }

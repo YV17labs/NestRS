@@ -1,6 +1,9 @@
-//! A database of a test's own on the suite's Postgres, and the pool on it.
+//! A database of a test's own on the suite's Postgres, the pool on it and an app on that.
+
+use std::time::Duration;
 
 use nest_rs_config::ConfigService;
+use nest_rs_core::{App, Module};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, Json, Lease, Statement, Timestamp,
@@ -42,18 +45,55 @@ pub(crate) async fn empty() -> EphemeralDatabase {
         .expect("a database of the test's own")
 }
 
+/// One holding what `statements` make.
+pub(crate) async fn holding(statements: &str) -> EphemeralDatabase {
+    let database = empty().await;
+    execute(&database, statements).await;
+    database
+}
+
+/// Past what any boot of this suite takes: a guard, never a pace.
+pub(crate) const LONG: Duration = Duration::from_secs(30);
+
+/// An app of `M` on `database`, or the text its boot is refused with, below what names the
+/// pool's factory, where the database's address and name read `blog`.
+pub(crate) async fn boot<M: Module + 'static>(
+    database: &EphemeralDatabase,
+    connect_timeout: Duration,
+) -> Result<App, String> {
+    let config = DatabaseConfig {
+        url: database.url().into(),
+        connect_timeout,
+        ..DatabaseConfig::default()
+    };
+    let app = App::builder().provide(config).module::<M>().build().await;
+    app.map_err(|refused| {
+        let (_, at) = database.url().rsplit_once('@').expect("a URL");
+        let at = at.split('?').next().expect("its address");
+        let said: Vec<_> = refused.chain().skip(1).map(ToString::to_string).collect();
+        said.join(": ").replace(at, "blog")
+    })
+}
+
+/// The first line of a refusal that says what differs.
+pub(crate) const REFUSED: &str = "The database at blog is not what this app's entities say; \
+                                  run `migrate up`, or correct what follows:";
+
+/// The text the boot of `M` on `database` is refused with.
+pub(crate) async fn refused<M: Module + 'static>(database: &EphemeralDatabase) -> String {
+    let refused = boot::<M>(database, LONG).await.err();
+    refused.expect("a refusal")
+}
+
 /// A database holding one table, `notes`, whose `id` defaults to the next one.
 pub(crate) async fn notes() -> EphemeralDatabase {
-    let database = empty().await;
-    execute(
-        &database,
+    holding(
         "CREATE TABLE notes (
              id serial PRIMARY KEY,
              parent int REFERENCES notes (id) DEFERRABLE INITIALLY DEFERRED
          )",
     )
-    .await;
-    database
+    .await
 }
 
 /// Run `statement` past the pool under test.

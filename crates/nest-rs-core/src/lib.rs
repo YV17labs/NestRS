@@ -257,6 +257,7 @@ pub mod __private {
     pub use crate::access::__private::{
         HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, reachable_providers,
     };
+    pub use crate::access::ModuleFolders;
     pub use crate::ambient::{
         Pending, ReadsWithheld, attached, deadline, install_pending, with_ambient_from,
         with_deadline,

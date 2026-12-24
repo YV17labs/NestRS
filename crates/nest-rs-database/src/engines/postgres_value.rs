@@ -23,7 +23,7 @@ use crate::value::{SqlType, Value};
 const fn oids(sql: SqlType) -> (u32, u32) {
     match sql {
         SqlType::Uuid => (2950, 2951),
-        SqlType::Text | SqlType::Enum(_) => (25, 1009),
+        SqlType::Text | SqlType::Enum(..) => (25, 1009),
         SqlType::SmallInt => (21, 1005),
         SqlType::Int => (23, 1007),
         SqlType::BigInt => (20, 1016),
@@ -332,7 +332,7 @@ fn from_2000(micros: i64) -> Option<Timestamp> {
 fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
     Some(match sql {
         SqlType::Uuid => Value::Uuid(uuid::Uuid::from_slice(bytes).ok()?),
-        SqlType::Text | SqlType::Enum(_) => {
+        SqlType::Text | SqlType::Enum(..) => {
             Value::Text(std::str::from_utf8(bytes).ok()?.to_owned())
         }
         SqlType::SmallInt => Value::SmallInt(i16::from_be_bytes(bytes.try_into().ok()?)),

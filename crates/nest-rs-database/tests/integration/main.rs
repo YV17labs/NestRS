@@ -11,9 +11,11 @@
 
 mod condition;
 mod dialer;
+mod difference;
 mod direct_dialer;
 mod engines;
 mod entity;
+mod entity_proof;
 mod field;
 mod insert;
 mod json_path;

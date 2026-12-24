@@ -109,6 +109,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 static INFO: ::nest_rs_database::__private::EntityInfo =
                     ::nest_rs_database::__private::EntityInfo {
                         name: #name,
+                        origin: ::core::module_path!(),
                         table: ::nest_rs_database::__private::Table::new(#table),
                         columns: &::nest_rs_database::__private::columns::<{
                             ::nest_rs_database::__private::place(FIELDS, FIELDS.len())
@@ -138,6 +139,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         }
 
         #new
+
+        ::nest_rs_database::__private::inventory::submit! {
+            ::nest_rs_database::__private::LinkedEntity(
+                <#entity as ::nest_rs_database::__private::Entity>::info,
+            )
+        }
     })
 }
 
@@ -606,6 +613,14 @@ impl Column {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
         let (generated, granted) = (self.generated.is_some(), self.granted.is_some());
+        let filled = if self.id {
+            quote_spanned! {at=> ::nest_rs_database::__private::counted(
+                <#ty as ::nest_rs_database::__private::Field>::MEMBERS
+            )}
+        } else {
+            let by_default = matches!(self.default, Some((_, None)));
+            (generated || by_default).to_token_stream()
+        };
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
@@ -614,6 +629,7 @@ impl Column {
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
                 granted: #granted,
+                filled: #filled,
             }
         }
     }

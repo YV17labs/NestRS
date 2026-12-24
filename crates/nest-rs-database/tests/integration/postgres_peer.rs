@@ -112,7 +112,7 @@ pub(crate) struct Script {
     pub(crate) bound: &'static str,
     /// Whether it answers a `Sync`, which asks whether it still answers.
     pub(crate) answers_sync: bool,
-    /// What a statement of this text meets; any other is done.
+    /// What a statement holding this text meets; any other is done.
     pub(crate) replies: Vec<(&'static str, Reply)>,
 }
 
@@ -418,14 +418,14 @@ impl Shared {
     fn forget(&self, query: &str) {
         locked(&self.script)
             .replies
-            .retain(|(text, _)| *text != query);
+            .retain(|(text, _)| !query.contains(text));
     }
 
     fn reply(&self, query: &str) -> Reply {
         locked(&self.script)
             .replies
             .iter()
-            .find(|(text, _)| *text == query)
+            .find(|(text, _)| query.contains(text))
             .map_or(Reply::Done("SELECT 0"), |(_, reply)| reply.clone())
     }
 }

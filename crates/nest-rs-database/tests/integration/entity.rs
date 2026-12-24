@@ -39,6 +39,16 @@ struct PostTag {
     tag: String,
 }
 
+/// An `Option` the macro does not see.
+type Deleted = Option<Timestamp>;
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Draft {
+    id: Uuid,
+    deleted_at: Deleted,
+}
+
 fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
     ColumnInfo {
         field,
@@ -47,6 +57,7 @@ fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool)
         nullable,
         generated: false,
         granted: false,
+        filled: false,
     }
 }
 
@@ -55,6 +66,7 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     let invoice = Invoice::info();
     let number = ColumnInfo {
         generated: true,
+        filled: true,
         ..column("number", "number", SqlType::BigInt, false)
     };
     assert_eq!(invoice.name, "Invoice");
@@ -76,6 +88,7 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     assert_eq!(country.columns[1].sql, SqlType::Int);
     let folded = ColumnInfo {
         generated: true,
+        filled: true,
         ..column("folded", "folded", SqlType::Text, true)
     };
     assert_eq!(country.columns[2], folded);
@@ -85,6 +98,11 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     assert_eq!(tag.columns[0].sql, SqlType::Uuid);
     assert_eq!(tag.columns[1].sql, SqlType::Bool);
     assert_eq!(tag.key, [0, 2]);
+
+    let draft = Draft::info();
+    let deleted_at = column("deleted_at", "deleted_at", SqlType::Timestamp, true);
+    assert_eq!(draft.columns[1], deleted_at);
+    assert_eq!(draft.deleted_at, Some(1));
 
     let _: Expression<Invoice, i64> = Invoice::number;
     let _: Column<Invoice, i16> = Invoice::r#type;

@@ -111,6 +111,9 @@ pub(crate) mod __private {
         pub module: fn() -> TypeId,
         /// The module type's name, for boot errors.
         pub name: &'static str,
+        /// `module_path!()` at the `#[module]` site, whose folder is the module's
+        /// ([`ModuleFolders`](super::ModuleFolders)).
+        pub origin: &'static str,
         /// Every import in declaration order: a module by its type, a dynamic
         /// import (`for_root(...)`) by the module its value declares
         /// ([`DynamicModule::module`](crate::DynamicModule::module)).
@@ -245,6 +248,48 @@ impl ReachableProviders {
     /// infrastructure — the gate a reader applies before it mounts an entry.
     pub fn reaches(&self, provider: TypeId) -> bool {
         self.0.contains(&provider)
+    }
+}
+
+/// The folder each linked module stands in: the gate of what belongs to a module by
+/// where it is written, as an entity does, no module listing it. [`ReachableProviders`]
+/// is the gate of what one lists.
+pub struct ModuleFolders(Vec<(&'static str, bool)>);
+
+impl ModuleFolders {
+    /// The folder of each of `descriptors`, and whether it is one of `reached`.
+    pub(crate) fn from_descriptors(
+        descriptors: &[&ModuleDescriptor],
+        reached: &[&ModuleDescriptor],
+    ) -> Self {
+        let reached: HashSet<TypeId> = reached.iter().map(|d| (d.module)()).collect();
+        let folders = descriptors.iter().map(|d| {
+            let folder = d.origin.strip_suffix("::module").unwrap_or(d.origin);
+            (folder, reached.contains(&(d.module)()))
+        });
+        Self(folders.collect())
+    }
+
+    /// The folders the running app's boot provided to `container`, or a refusal naming
+    /// `reader`, as [`ReachableProviders::of`] says it.
+    pub fn of(
+        container: &Container,
+        reader: &'static str,
+    ) -> Result<Arc<Self>, UngatedDiscoveryError> {
+        let folders = container.get::<Self>();
+        folders.ok_or(UngatedDiscoveryError { reader })
+    }
+
+    /// Whether the app imports the module `origin`, a `module_path!()`, belongs to: the one
+    /// of the innermost folder holding it. `None` where no module's folder does.
+    pub fn imports(&self, origin: &str) -> Option<bool> {
+        let holds = |folder: &str| {
+            let below = origin.strip_prefix(folder);
+            below.is_some_and(|below| below.is_empty() || below.starts_with("::"))
+        };
+        let holding = self.0.iter().filter(|(folder, _)| holds(folder));
+        let innermost = holding.max_by_key(|(folder, imported)| (folder.len(), *imported));
+        innermost.map(|(_, imported)| *imported)
     }
 }
 
@@ -1063,6 +1108,7 @@ mod tests {
         ModuleDescriptor {
             module: || TypeId::of::<UsersMod>(),
             name: "UsersModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "UsersService",
@@ -1089,6 +1135,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<UsersMod>()],
             providers: &[],
         };
@@ -1110,6 +1157,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[
                 ProviderDescriptor {
@@ -1156,6 +1204,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<UsersMod>()],
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1173,6 +1222,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<BillingMod>(), || TypeId::of::<UsersMod>()],
             providers: &[],
         };
@@ -1194,6 +1244,7 @@ mod tests {
         let billing = |imports: &'static [fn() -> TypeId]| ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports,
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1211,6 +1262,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<BillingMod>(), || TypeId::of::<UsersMod>()],
             providers: &[],
         };
@@ -1250,6 +1302,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1267,6 +1320,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<BillingMod>(), || TypeId::of::<UsersMod>()],
             providers: &[],
         };
@@ -1298,6 +1352,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1340,6 +1395,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1357,6 +1413,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[],
         };
@@ -1391,6 +1448,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "OrgsResolver",
@@ -1418,6 +1476,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "dyn Port",
@@ -1445,6 +1504,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "OrgsResolver",
@@ -1462,6 +1522,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[],
         };
@@ -1477,6 +1538,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[],
         };
@@ -1493,6 +1555,7 @@ mod tests {
         let billing = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BillingModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<UsersMod>()],
             providers: &[ProviderDescriptor {
                 name: "BillingService",
@@ -1540,6 +1603,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[
                 ProviderDescriptor {
@@ -1605,6 +1669,7 @@ mod tests {
         let app = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AppModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[
                 ProviderDescriptor {
@@ -1646,6 +1711,7 @@ mod tests {
         let b = ModuleDescriptor {
             module: || TypeId::of::<BillingMod>(),
             name: "BModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "Mrepo",
@@ -1663,6 +1729,7 @@ mod tests {
         let c = ModuleDescriptor {
             module: || TypeId::of::<CMod>(),
             name: "CModule",
+            origin: module_path!(),
             imports: &[],
             providers: &[ProviderDescriptor {
                 name: "Zdb",
@@ -1680,6 +1747,7 @@ mod tests {
         let a = ModuleDescriptor {
             module: || TypeId::of::<AppMod>(),
             name: "AModule",
+            origin: module_path!(),
             imports: &[|| TypeId::of::<BillingMod>(), || TypeId::of::<CMod>()],
             providers: &[ProviderDescriptor {
                 name: "Aservice",
@@ -1702,5 +1770,33 @@ mod tests {
                 TypeId::of::<Aservice>()
             ],
         );
+    }
+
+    #[test]
+    fn a_folder_holds_what_is_written_below_it_and_the_innermost_decides() {
+        let module = |module, origin| ModuleDescriptor {
+            module,
+            name: "",
+            origin,
+            imports: &[],
+            providers: &[],
+        };
+        let orders = module(TypeId::of::<AppMod>, "shop::orders::module");
+        let refunds = module(TypeId::of::<UsersMod>, "shop::orders::refunds::module");
+        let crate_root = module(TypeId::of::<BillingMod>, "billing");
+        let folders = ModuleFolders::from_descriptors(
+            &[&refunds, &orders, &crate_root],
+            &[&orders, &crate_root],
+        );
+        for (origin, imported) in [
+            ("shop::orders", Some(true)),
+            ("shop::orders::entities::order", Some(true)),
+            ("shop::orders::refunds::entity", Some(false)),
+            ("billing::entity", Some(true)),
+            ("shop::orders_archive::entity", None),
+            ("shop", None),
+        ] {
+            assert_eq!(folders.imports(origin), imported, "{origin}");
+        }
     }
 }

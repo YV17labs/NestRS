@@ -93,6 +93,8 @@ mod decimal;
 #[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
+mod difference;
+#[cfg(feature = "postgres")]
 mod direct_dialer;
 #[cfg(feature = "postgres")]
 mod engine;
@@ -102,6 +104,8 @@ mod engine_error;
 mod engines;
 #[cfg(feature = "postgres")]
 mod entity;
+#[cfg(feature = "postgres")]
+mod entity_proof;
 mod error;
 mod executor;
 #[cfg(feature = "postgres")]
@@ -118,6 +122,8 @@ mod insert_or_existing;
 mod insert_or_update;
 #[cfg(feature = "postgres")]
 mod insertion;
+#[cfg(feature = "postgres")]
+mod inventory;
 #[cfg(feature = "postgres")]
 mod json;
 #[cfg(feature = "postgres")]
@@ -154,6 +160,8 @@ mod statement;
 mod stored_as;
 #[cfg(feature = "postgres")]
 mod table;
+#[cfg(feature = "postgres")]
+mod table_shape;
 mod target;
 #[cfg(feature = "postgres")]
 mod text;
@@ -195,6 +203,8 @@ pub mod __private {
         with_request_executor,
     };
     pub use crate::unit::run_unit_bounded;
+    #[cfg(feature = "postgres")]
+    pub use nest_rs_core::inventory;
 
     #[cfg(feature = "postgres")]
     pub use crate::{
@@ -207,8 +217,10 @@ pub mod __private {
         date::Date,
         day::Day,
         decimal::Decimal,
+        difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
+        engines::MIGRATION_LOCK,
         entity::{
             ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, WrittenAt, stamp,
             written_at,
@@ -221,12 +233,13 @@ pub mod __private {
         insert_or_existing::InsertOrExisting,
         insert_or_update::InsertOrUpdate,
         insertion::Insertion,
+        inventory::LinkedEntity,
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
-        minted::Minted,
+        minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},
         order::{Nullable, Nulls, NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
@@ -239,6 +252,7 @@ pub mod __private {
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         table::Table,
+        table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape},
         text::TextError,
         time::Time,
         timestamp::Timestamp,

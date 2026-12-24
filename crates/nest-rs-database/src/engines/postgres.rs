@@ -15,9 +15,9 @@ use sqlx::{
 };
 
 use crate::config::{DatabaseConfig, Pooler};
-use crate::engine::{Answer, Engine, Session};
+use crate::engine::{Answer, Catalog, Engine, Session};
 use crate::engine_error::{At, EngineError, ErrorClass};
-use crate::engines::postgres_value;
+use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::statement::Statement;
 use crate::url::Address;
@@ -197,6 +197,24 @@ impl Session for PostgresSession {
         .boxed()
     }
 
+    fn catalog(
+        &mut self,
+        entities: &[&'static EntityInfo],
+    ) -> BoxFuture<'_, Result<Catalog, EngineError>> {
+        let (text, asked) = (postgres_catalog::text(entities), entities.len());
+        let answers = self.connection.fetch(sqlx::raw_sql(AssertSqlSafe(text)));
+        async move {
+            let mut rows = Vec::new();
+            let ended = answers.try_for_each(|row| {
+                rows.push(row);
+                ready(Ok(()))
+            });
+            let ended = ended.await.map_err(|met| refused(&met));
+            postgres_catalog::read(&rows, ended, asked)
+        }
+        .boxed()
+    }
+
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
         let said = self.connection.close();
         said.map(|met| met.map_err(|met| refused(&met))).boxed()
@@ -254,6 +272,7 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let class = match (server.severity(), server.code()) {
         (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
+        (_, "55P03") => ErrorClass::Contended,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
         _ => ErrorClass::Refused,
     };
@@ -297,7 +316,9 @@ fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
         entity.columns.iter().position(held)
     };
     let places: Option<Vec<usize>> = names.split(", ").map(field).collect();
-    let fields = places?.into_iter().map(|place| entity.field(place));
+    let fields = places?
+        .into_iter()
+        .map(|place| format!("`{}`", entity.field(place)));
     let said = format!(
         ": another row holds the same {}",
         fields.collect::<Vec<_>>().join(" and ")

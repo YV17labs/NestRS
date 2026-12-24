@@ -156,3 +156,10 @@ follows, then security. The rustdoc of each type and of each macro says how it i
 `the-orm-types-its-writes.md` holds what a write keeps, and moves two lines above. A
 statement holding more than the server takes no longer closes its connection: it is refused
 as a NUL is. A transaction goes on past either, and one that writes does not commit.
+
+## 2026-12-24 — the boot compares the entities with their tables
+
+It closes what the limits above leave to it: an app does not start on a column of another type,
+one whose collation is not deterministic, a domain over a native enum or a type lacking a
+variant's label, and its refusal names the field (`the-boot-holds-entities-to-the-schema.md`).
+What changes once it runs is still met by the statement that meets it.

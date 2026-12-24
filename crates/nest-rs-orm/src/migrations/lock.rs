@@ -3,13 +3,11 @@
 use std::time::{Duration, Instant};
 
 use nest_rs_core::__private::millis;
+use nest_rs_database::__private::MIGRATION_LOCK;
 use nest_rs_database::__private::target::ORM;
 
 use super::ended::Ended;
 use super::run::Run;
-
-/// `nestrs`, in ASCII. A database's advisory locks are its own.
-const KEY: i64 = 0x6e65_7374_7273;
 
 const ASK_EVERY: Duration = Duration::from_millis(100);
 
@@ -30,7 +28,7 @@ impl Run {
         let began = Instant::now();
         let mut said: Option<Instant> = None;
         loop {
-            let asked = sqlx::query("SELECT pg_try_advisory_lock($1)").bind(KEY);
+            let asked = sqlx::query("SELECT pg_try_advisory_lock($1)").bind(MIGRATION_LOCK);
             let taken: Vec<(bool,)> = self.ask(asked.persistent(false)).await?;
             if taken.contains(&(true,)) {
                 return Ok(());
@@ -40,7 +38,7 @@ impl Run {
             if given_up || said.is_none_or(|at| at.elapsed() >= self.waits.say) {
                 said = Some(Instant::now());
                 let waited_ms = millis(waited);
-                let holder = sqlx::query(HOLDER).bind(KEY).persistent(false);
+                let holder = sqlx::query(HOLDER).bind(MIGRATION_LOCK).persistent(false);
                 let holder: Vec<(i32, Option<String>, Option<String>)> = self.ask(holder).await?;
                 // None, once it let go meanwhile.
                 let (pid, since, from) = match holder.into_iter().next() {

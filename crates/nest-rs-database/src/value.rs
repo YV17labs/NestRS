@@ -52,8 +52,9 @@ pub enum SqlType {
     Bytes,
     /// `jsonb`.
     Json,
-    /// The app's own type of labels, by its name after its schema's.
-    Enum(&'static str),
+    /// The app's own type of labels: its name after its schema's, and each label the app
+    /// writes.
+    Enum(&'static str, &'static [&'static str]),
     /// An array of the type.
     Array(&'static SqlType),
 }
@@ -63,10 +64,19 @@ impl SqlType {
     /// catalog for a type that has no OID of its own.
     pub(crate) const fn cast(self) -> &'static str {
         match self {
-            Self::Enum(_) => "::text",
-            Self::Array(Self::Enum(_)) => "::text[]",
+            Self::Enum(..) => "::text",
+            Self::Array(Self::Enum(..)) => "::text[]",
             _ => "",
         }
+    }
+
+    /// The labels of the app's own type, its own or its items'.
+    pub(crate) fn labels(self) -> Vec<String> {
+        let labels = match self {
+            Self::Enum(_, labels) | Self::Array(&Self::Enum(_, labels)) => labels,
+            _ => &[],
+        };
+        labels.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -90,7 +100,7 @@ impl fmt::Display for SqlType {
             Self::LocalDateTime => "timestamp",
             Self::Bytes => "bytea",
             Self::Json => "jsonb",
-            Self::Enum(name) => return f.write_str(&quoted(name)),
+            Self::Enum(name, _) => return f.write_str(&quoted(name)),
             Self::Array(item) => return write!(f, "{item}[]"),
         })
     }

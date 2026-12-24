@@ -113,7 +113,7 @@ impl Statement {
         match at {
             At::Value(at) => match written(&|mark| mark.values <= at) {
                 Some(place) => {
-                    let said = format!("{} is not written: {met}", bound.entity.field(place));
+                    let said = format!("`{}` is not written: {met}", bound.entity.field(place));
                     EngineError::met(met.class(), said)
                 }
                 None => met,

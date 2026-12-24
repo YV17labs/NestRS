@@ -11,6 +11,7 @@
 mod dialer;
 mod direct_dialer;
 mod engines;
+mod entity_proof;
 mod field;
 mod harness;
 mod insert;

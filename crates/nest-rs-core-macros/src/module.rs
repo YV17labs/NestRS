@@ -151,6 +151,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
             ::nest_rs_core::__private::ModuleDescriptor {
                 module: || ::std::any::TypeId::of::<#name>(),
                 name: #name_str,
+                origin: ::core::module_path!(),
                 imports: &[ #(#import_type_ids),* ],
                 providers: &[ #(#provider_descriptors),* ],
             }

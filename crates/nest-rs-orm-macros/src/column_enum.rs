@@ -6,7 +6,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
-use syn::{Fields, Item, ItemEnum, Variant};
+use syn::{Fields, Item, ItemEnum, LitStr, Variant};
 
 use crate::entity::{LONGEST_NAME, qualified, taken, unconditional, underived};
 
@@ -23,7 +23,7 @@ pub(crate) fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream 
 fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let mut item = declared(syn::parse2(input)?)?;
     let mut refusals = Refusals::default();
-    let sql = sql(args, &mut refusals);
+    let named = named(args, &mut refusals);
     // `#[wire_enum]` derives what an enum here does.
     let derives = if written_attr(&item.attrs, "wire_enum").is_some() {
         quote!()
@@ -42,6 +42,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     };
     let labels = labels(&mut item, &mut refusals);
     refusals.finish()?;
+    let sql = match named {
+        Some(name) => quote!(Enum(#name, &[#(#labels),*])),
+        None => quote!(Text),
+    };
 
     let ident = &item.ident;
     let variants: Vec<_> = item.variants.iter().map(|variant| &variant.ident).collect();
@@ -50,7 +54,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         #item
 
         impl ::nest_rs_database::__private::Scalar for #ident {
-            const SQL: ::nest_rs_database::__private::SqlType = #sql;
+            const SQL: ::nest_rs_database::__private::SqlType =
+                ::nest_rs_database::__private::SqlType::#sql;
 
             fn into_value(self) -> ::nest_rs_database::__private::Value {
                 ::nest_rs_database::__private::Value::Label(
@@ -103,9 +108,9 @@ fn declared(item: Item) -> syn::Result<ItemEnum> {
     ))
 }
 
-/// The type its column has: the one `type` names, or a text.
-fn sql(args: TokenStream, refusals: &mut Refusals) -> TokenStream {
-    let mut sql = quote!(::nest_rs_database::__private::SqlType::Text);
+/// The type of the database `type` names: a text's column where it names none.
+fn named(args: TokenStream, refusals: &mut Refusals) -> Option<LitStr> {
+    let mut named = None;
     refusals.handle(COLUMN_ENUM.parse2(args, |arg| {
         let written = arg.str_lit("billing.post_status")?;
         qualified(
@@ -114,10 +119,10 @@ fn sql(args: TokenStream, refusals: &mut Refusals) -> TokenStream {
             ("column_enum", "type"),
             "a type's name",
         )?;
-        sql = quote!(::nest_rs_database::__private::SqlType::Enum(#written));
+        named = Some(written);
         Ok(())
     }));
-    sql
+    named
 }
 
 /// The label of each variant of `item`, each `#[column]` taken off.

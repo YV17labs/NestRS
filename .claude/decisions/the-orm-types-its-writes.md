@@ -83,3 +83,12 @@ security. `#[entity]`'s rustdoc says what fills a column.
   row is found, and the answer is the unique violation.
 - So is it where the row met is deleted, and another inserted in its place, between the
   statements. Under `REPEATABLE READ`, an upsert contended for is a `40001`, to run again.
+
+## 2026-12-24 — the boot compares the entities with their tables
+
+It closes two of the limits above, and not the one on what a column rounds
+(`the-boot-holds-entities-to-the-schema.md`). An app does not start where no unique index holds,
+over the live rows at least, what an entity says is unique, nor where its role may not read a column, so
+a violation is left unnamed on a partition and on an index over an expression alone. It does not
+start either where nothing fills what an insert leaves to the database, a `#[column(default)]`
+or an integer key. A column that rounds passes: no entity says a size.

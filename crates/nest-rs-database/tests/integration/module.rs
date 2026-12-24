@@ -12,12 +12,35 @@ use nest_rs_database::UnitOfWork;
 use nest_rs_http::Request;
 
 use crate::postgres_peer::PostgresPeer;
+use pooled::{GuardedPoolModule, OtherModule, PoolModule};
 
-#[module(imports = [DatabaseModule])]
-struct PoolModule;
+/// Away from this suite's entities: an app is held to those below its modules' folders.
+mod pooled {
+    use super::*;
 
-#[module(providers = [])]
-struct OtherModule;
+    #[module(imports = [DatabaseModule])]
+    pub(super) struct PoolModule;
+
+    #[module(providers = [])]
+    pub(super) struct OtherModule;
+
+    #[module(
+        imports = [DatabaseModule],
+        providers = [PoolStrategy, AuthnGuard<PoolStrategy>],
+    )]
+    pub(super) struct GuardedPoolModule;
+
+    #[expect(dead_code, reason = "linked, and imported by no app")]
+    mod archive {
+        #[nest_rs_core::module(providers = [])]
+        struct ArchiveModule;
+
+        #[nest_rs_orm_macros::entity]
+        struct Archived {
+            id: i64,
+        }
+    }
+}
 
 /// Runs `check` in a process whose `<PREFIX>_DATABASE__*` are `variables` alone.
 #[expect(
@@ -123,12 +146,6 @@ impl Strategy for PoolStrategy {
         Err(AuthError::MissingCredentials)
     }
 }
-
-#[module(
-    imports = [DatabaseModule],
-    providers = [PoolStrategy, AuthnGuard<PoolStrategy>],
-)]
-struct GuardedPoolModule;
 
 #[tokio::test]
 async fn a_wait_of_the_pools_as_long_as_the_guard_around_it_fails_the_boot() {

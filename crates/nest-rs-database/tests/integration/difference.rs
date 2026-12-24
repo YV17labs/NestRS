@@ -1,0 +1,396 @@
+//! What an entity says of its table that the database does not hold so: one line each, and
+//! whether the app starts all the same.
+
+use nest_rs_database::__private::{
+    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, TableShape, Timestamp, differences,
+};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
+use uuid::Uuid;
+
+#[column_enum(type = "post_status")]
+enum Status {
+    Draft,
+    Published,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct User {
+    id: Uuid,
+}
+
+#[column_group]
+struct Address {
+    city: String,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(unique(org_id, slug), index(org_id, title))]
+struct Post {
+    id: Uuid,
+    org_id: Uuid,
+    title: String,
+    slug: String,
+    status: Status,
+    votes: i32,
+    #[column(generated)]
+    words: i32,
+    author_id: Uuid,
+    #[relation(on_delete = cascade)]
+    author: BelongsTo<User>,
+    sent_from: Address,
+    deleted_at: Option<Timestamp>,
+}
+
+/// Its `id` and its `rank` are the database's to give.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Part {
+    id: i64,
+    #[column(default)]
+    rank: i32,
+    #[column(default = 0)]
+    votes: i32,
+    #[column(granted)]
+    org_id: i64,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Seat {
+    #[column(key)]
+    number: i64,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "billing.invoice")]
+struct Invoice {
+    id: Uuid,
+}
+
+/// It knows nothing of a row that is deleted.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Badge {
+    id: Uuid,
+    #[column(unique)]
+    code: String,
+    #[column(index)]
+    rank: i32,
+}
+
+/// It reads the rows of [`Post`], and leaves out what says that one is deleted.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "post")]
+struct Card {
+    id: Uuid,
+    title: String,
+}
+
+/// Each line met by `entities` where `tables` stand, and whether it refuses the boot.
+fn met(entities: &[&'static EntityInfo], tables: &[Option<TableShape>]) -> Vec<(String, bool)> {
+    let met = differences(entities, "public", tables);
+    let said = met.iter().map(|met| (met.to_string(), met.refuses()));
+    said.collect()
+}
+
+fn column<'t>(table: &'t mut TableShape, name: &str) -> &'t mut ColumnShape {
+    let mut columns = table.columns.iter_mut();
+    columns
+        .find(|column| column.name == name)
+        .expect("a column of the entity")
+}
+
+/// A column the entity does not know, which may be null and which nothing fills.
+fn unknown(name: &str) -> ColumnShape {
+    ColumnShape {
+        name: name.into(),
+        sql: vec!["text".into()],
+        labels: Vec::new(),
+        nullable: true,
+        generated: false,
+        filled: false,
+        readable: true,
+    }
+}
+
+#[test]
+fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
+    type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
+    let cases: [Case; 29] = [
+        (|_| {}, &[]),
+        (
+            |post| post.view = true,
+            &[(
+                r#"Post: "post" is a view or a foreign table, and an entity reads a table"#,
+                true,
+            )],
+        ),
+        (
+            |post| {
+                post.columns
+                    .retain(|column| column.name != "sent_from_city")
+            },
+            &[(r#"Post.sent_from.city: no column "sent_from_city""#, true)],
+        ),
+        (
+            |post| column(post, "votes").sql = vec!["bigint".into()],
+            &[(
+                "Post.votes: the column is bigint, and the field reads integer",
+                true,
+            )],
+        ),
+        (
+            // Whoever may create a type names it.
+            |post| column(post, "votes").sql = vec!["app.a\n  b\u{1b}[2K".into()],
+            &[(
+                r"Post.votes: the column is app.a\n  b\u{1b}[2K, and the field reads integer",
+                true,
+            )],
+        ),
+        (
+            |post| column(post, "title").sql = vec!["varchar".into(), "text".into()],
+            &[],
+        ),
+        (
+            |post| column(post, "title").nullable = true,
+            &[(
+                "Post.title: the column may be null, and the field is no Option",
+                true,
+            )],
+        ),
+        (
+            |post| column(post, "deleted_at").nullable = false,
+            &[(
+                "Post.deleted_at: the column is never null, and the field is an Option",
+                false,
+            )],
+        ),
+        (
+            |post| column(post, "votes").generated = true,
+            &[(
+                "Post.votes: the column is generated, and the field does not say so",
+                true,
+            )],
+        ),
+        (
+            |post| column(post, "words").filled = false,
+            &[(
+                "Post.words: the column has no default, and an insert leaves it to the database",
+                true,
+            )],
+        ),
+        (
+            |post| column(post, "status").labels = vec!["draft".into(), "archived".into()],
+            &[
+                (
+                    r#"Post.status: "post_status" has no label "published""#,
+                    true,
+                ),
+                (
+                    r#"Post.status: "post_status" has a label no variant reads, "archived""#,
+                    false,
+                ),
+            ],
+        ),
+        (
+            |post| {
+                post.columns
+                    .iter_mut()
+                    .for_each(|column| column.readable = false)
+            },
+            &[(
+                r#"Post: this role may not read "post": grant it SELECT, and USAGE on its schema"#,
+                true,
+            )],
+        ),
+        (
+            |post| column(post, "slug").readable = false,
+            &[(
+                r#"Post.slug: this role may not read "slug": grant it SELECT, and USAGE on the schema of its type"#,
+                true,
+            )],
+        ),
+        (
+            |post| post.denied = vec!["UPDATE".into(), "DELETE".into()],
+            &[(r#"Post: this role may not UPDATE, DELETE in "post""#, false)],
+        ),
+        (|post| post.columns.push(unknown("note")), &[]),
+        (
+            |post| {
+                post.columns.push(ColumnShape {
+                    nullable: false,
+                    filled: true,
+                    ..unknown("seq")
+                })
+            },
+            &[],
+        ),
+        (
+            |post| {
+                post.columns.push(ColumnShape {
+                    nullable: false,
+                    ..unknown("legacy")
+                })
+            },
+            &[(
+                r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
+                false,
+            )],
+        ),
+        (
+            |post| post.indexes.remove(0).columns.clear(),
+            &[("Post.id: no unique index on (id)", true)],
+        ),
+        (
+            // As a table in partitions holds its key, beside what it is divided by.
+            |post| post.indexes[0].columns.push(Some("org_id".into())),
+            &[("Post.id: no unique index on (id)", true)],
+        ),
+        (
+            |post| post.indexes[1].live = None,
+            &[(
+                "Post: no unique index on (org_id, slug) where deleted_at is null",
+                true,
+            )],
+        ),
+        (|post| post.indexes[1].columns.reverse(), &[]),
+        (
+            |post| post.indexes[1].columns.push(Some("title".into())),
+            &[(
+                "Post: no unique index on (org_id, slug) where deleted_at is null",
+                true,
+            )],
+        ),
+        (
+            |post| post.indexes[2].columns.reverse(),
+            &[("Post: no index on (org_id, title)", false)],
+        ),
+        (|post| post.indexes[3].columns.push(None), &[]),
+        (|post| post.indexes[2].live = Some("deleted_at".into()), &[]),
+        (
+            |post| post.foreign_keys[0].on_delete = "restrict".into(),
+            &[(
+                "Post.author_id: the foreign key is on delete restrict, and the relation says cascade",
+                false,
+            )],
+        ),
+        (
+            |post| {
+                let mut other = post.foreign_keys[0].clone();
+                other.on_delete = "restrict".into();
+                post.foreign_keys.insert(0, other);
+            },
+            &[],
+        ),
+        (
+            |post| post.foreign_keys[0].tables = vec!["public.member".into(), "member".into()],
+            &[(
+                r#"Post.author_id: no foreign key to "user" (id) on delete cascade"#,
+                true,
+            )],
+        ),
+        (
+            |post| {
+                post.foreign_keys[0]
+                    .columns
+                    .push(("org_id".into(), "org_id".into()))
+            },
+            &[],
+        ),
+    ];
+    for (place, (change, lines)) in cases.into_iter().enumerate() {
+        let mut post = TableShape::from(Post::info());
+        change(&mut post);
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|(line, refuses)| ((*line).to_owned(), *refuses))
+            .collect();
+        assert_eq!(met(&[Post::info()], &[Some(post)]), lines, "case {place}");
+    }
+}
+
+#[test]
+fn a_table_nowhere_is_said_with_the_schemas_it_was_looked_for_in() {
+    let entities = [Post::info(), Invoice::info()];
+    for (schemas, post) in [
+        (
+            "app, public",
+            r#"Post: no table "post" in schema app, public"#,
+        ),
+        (
+            "",
+            r#"Post: no table "post" in any schema this role may use"#,
+        ),
+        ("a\nb", r#"Post: no table "post" in schema a\nb"#),
+    ] {
+        let met = differences(&entities, schemas, &[None, None]);
+        assert!(met.iter().all(Difference::refuses));
+        let said = met.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(said, [post, r#"Invoice: no table "billing"."invoice""#]);
+    }
+}
+
+#[test]
+fn a_column_an_insert_leaves_to_the_database_is_one_it_fills() {
+    let table = |entity: &EntityInfo, filled| {
+        let mut table = TableShape::from(entity);
+        let columns = table.columns.iter_mut();
+        columns.for_each(|column| column.filled = filled);
+        [Some(table)]
+    };
+    let line = "the column has no default, and an insert leaves it to the database";
+    let lines = [format!("Part.id: {line}"), format!("Part.rank: {line}")];
+    let of_part = met(&[Part::info()], &table(Part::info(), false));
+    assert_eq!(of_part, lines.map(|line| (line, true)));
+    assert_eq!(met(&[Part::info()], &table(Part::info(), true)), []);
+    let of_seat = met(&[Seat::info()], &table(Seat::info(), false));
+    assert_eq!(of_seat, [], "the app gives a key it marks");
+    let of_user = met(&[User::info()], &table(User::info(), false));
+    assert_eq!(of_user, [], "a `Uuid` is minted");
+}
+
+#[test]
+fn an_entity_leaving_out_what_says_a_row_is_deleted_is_refused_beside_one_that_says_it() {
+    let table = || Some(TableShape::from(Post::info()));
+    let line = r#"Card: no field is "deleted_at": it reads the deleted rows too"#;
+    let of = |met: Vec<(String, bool)>| met.into_iter().find(|(said, _)| said == line);
+    let beside = met(&[Card::info(), Post::info()], &[table(), table()]);
+    assert_eq!(of(beside), Some((line.to_owned(), true)));
+    let alone = met(&[Card::info()], &[table()]);
+    assert_eq!(of(alone), Some((line.to_owned(), false)));
+}
+
+#[test]
+fn an_index_over_the_live_rows_does_half_of_what_an_entity_that_reads_them_all_says() {
+    let table = |change: fn(&mut TableShape)| {
+        let mut table = TableShape::from(Badge::info());
+        change(&mut table);
+        let live = Some("deleted_at".to_owned());
+        table
+            .indexes
+            .iter_mut()
+            .for_each(|index| index.live = live.clone());
+        met(&[Badge::info()], &[Some(table)])
+    };
+    let line = |line: &str, refuses| (line.to_owned(), refuses);
+    let lines = [
+        line("Badge.id: no unique index on (id)", true),
+        line(
+            "Badge.code: the unique index on (code) leaves the deleted rows out",
+            false,
+        ),
+        line(
+            "Badge.rank: the index on (rank) leaves the deleted rows out",
+            false,
+        ),
+    ];
+    assert_eq!(table(|_| {}), lines);
+    let [key, _, rank] = lines;
+    let lines = [
+        key,
+        line("Badge.code: no unique index on (code)", true),
+        rank,
+    ];
+    assert_eq!(table(|table| table.indexes[1].unique = false), lines);
+}

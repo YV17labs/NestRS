@@ -1,0 +1,309 @@
+//! [`Difference`] — what an entity says of its table that the database does not hold so.
+
+use std::fmt;
+
+use nest_rs_core::__private::LineSafe;
+
+use crate::entity::EntityInfo;
+use crate::sql::quoted;
+use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
+
+/// One difference between an entity and its table.
+#[derive(Clone, Debug)]
+pub struct Difference {
+    /// The entity.
+    pub entity: &'static EntityInfo,
+    /// The place of its column, where it is about one.
+    pub column: Option<usize>,
+    /// What it is.
+    pub what: Differing,
+}
+
+/// How an entity and its table differ.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Differing {
+    /// There is no such table: in none of these schemas, where its name says none.
+    NoTable(Option<String>),
+    /// Under its name stands a view, or a foreign table.
+    View,
+    /// The app's role may not read it.
+    Unreadable,
+    /// The app's role may not write it in each of these ways: `INSERT`.
+    Unwritable(Vec<String>),
+    /// There is no such column.
+    NoColumn,
+    /// The column is of this type.
+    Type(String),
+    /// Whether the column may be null, which its field says otherwise.
+    Nullable(bool),
+    /// The database computes the column, and the app gives it a value.
+    Generated,
+    /// Nothing fills the column, and the app leaves it to the database.
+    Unfilled,
+    /// The column's type lacks this label.
+    NoLabel(String),
+    /// The column's type has this label, which no variant reads.
+    UnknownLabel(String),
+    /// The table has this column, never null, which nothing fills and no field reads.
+    UnknownRequired(String),
+    /// The table has this column, which says since when a row is deleted, and no field reads
+    /// it: `true` where another entity of the table does.
+    UnknownDeletedAt(String, bool),
+    /// No index does what this one says.
+    NoIndex(IndexShape),
+    /// The one index that does what this one says holds the live rows alone, which the entity
+    /// does not tell from the others.
+    LiveIndex(IndexShape),
+    /// No foreign key does what this one says.
+    NoForeignKey(ForeignKeyShape),
+    /// The foreign key does the first where the row it points to is deleted, and the relation
+    /// says the second.
+    OnDelete(String, String),
+}
+
+/// Each difference between `entities` and their tables, `held` being what the database holds
+/// under the name of each, a name with no schema looked for in `schemas`.
+pub fn differences(
+    entities: &[&'static EntityInfo],
+    schemas: &str,
+    held: &[Option<TableShape>],
+) -> Vec<Difference> {
+    let deleted_at = entities.iter().zip(held).filter_map(|(entity, held)| {
+        let column = &entity.columns[entity.deleted_at?];
+        Some((&*held.as_ref()?.name, column.name.to_string()))
+    });
+    let deleted_at: Vec<_> = deleted_at.collect();
+    let met = entities.iter().zip(held).flat_map(|(entity, held)| {
+        let of_one = match held {
+            None => {
+                let named = entity.table.to_string().contains('.');
+                vec![(None, Differing::NoTable((!named).then(|| schemas.into())))]
+            }
+            Some(held) => compared(&TableShape::from(*entity), held, &deleted_at),
+        };
+        of_one.into_iter().map(|(column, what)| Difference {
+            entity,
+            column,
+            what,
+        })
+    });
+    met.collect()
+}
+
+/// What `held` does not hold as `said`, each beside the place of the column it is about.
+/// `deleted_at` is each column an entity reads the deleted rows of its table by.
+fn compared(
+    said: &TableShape,
+    held: &TableShape,
+    deleted_at: &[(&str, String)],
+) -> Vec<(Option<usize>, Differing)> {
+    if held.view {
+        return vec![(None, Differing::View)];
+    }
+    let mut met = Vec::new();
+    let place = |name: &str| said.columns.iter().position(|column| column.name == name);
+    let unreadable = held.columns.iter().all(|column| !column.readable);
+    if unreadable {
+        met.push((None, Differing::Unreadable));
+    }
+    if !held.denied.is_empty() {
+        met.push((None, Differing::Unwritable(held.denied.clone())));
+    }
+    for (place, said) in said.columns.iter().enumerate() {
+        let mut differs = |what| met.push((Some(place), what));
+        let Some(held) = held.columns.iter().find(|held| held.name == said.name) else {
+            differs(Differing::NoColumn);
+            continue;
+        };
+        if !held.readable && !unreadable {
+            differs(Differing::Unreadable);
+        }
+        if held.nullable != said.nullable {
+            differs(Differing::Nullable(held.nullable));
+        }
+        if held.generated && !said.filled {
+            differs(Differing::Generated);
+        }
+        if said.filled && !held.filled {
+            differs(Differing::Unfilled);
+        }
+        if !held.sql.contains(&said.sql[0]) {
+            differs(Differing::Type(held.sql[0].clone()));
+            continue;
+        }
+        let lacking = |label: &&String| !held.labels.contains(label);
+        for label in said.labels.iter().filter(lacking) {
+            differs(Differing::NoLabel(label.clone()));
+        }
+        let unknown = |label: &&String| !said.labels.contains(label);
+        for label in held.labels.iter().filter(unknown) {
+            differs(Differing::UnknownLabel(label.clone()));
+        }
+    }
+    let unknown = |column: &&ColumnShape| place(&column.name).is_none();
+    for column in held.columns.iter().filter(unknown) {
+        let name = column.name.clone();
+        let read = deleted_at.contains(&(&held.name, name.clone()));
+        if read || name == "deleted_at" {
+            met.push((None, Differing::UnknownDeletedAt(name, read)));
+        } else if !column.nullable && !column.filled {
+            met.push((None, Differing::UnknownRequired(name)));
+        }
+    }
+    let live_alone = |held: &IndexShape| held.live.as_deref().is_some_and(|by| place(by).is_none());
+    for (at, index) in said.indexes.iter().enumerate() {
+        let serving = held.indexes.iter().filter(|held| held.serves(index));
+        let (live, whole): (Vec<_>, Vec<_>) = serving.partition(|held| live_alone(held));
+        if whole
+            .iter()
+            .any(|held| !index.unique || held.live == index.live)
+        {
+            continue;
+        }
+        let alone = match &*index.columns {
+            [Some(column)] => place(column),
+            _ => None,
+        };
+        // The first is the key, which finds the one row a statement names.
+        let what = if at == 0 || live.is_empty() {
+            Differing::NoIndex(index.clone())
+        } else {
+            Differing::LiveIndex(index.clone())
+        };
+        met.push((alone, what));
+    }
+    for key in &said.foreign_keys {
+        let serving = held.foreign_keys.iter().filter(|held| held.serves(key));
+        let ways: Vec<_> = serving.map(|held| &held.on_delete).collect();
+        let what = match ways.first() {
+            _ if ways.contains(&&key.on_delete) => continue,
+            Some(way) => Differing::OnDelete((*way).clone(), key.on_delete.clone()),
+            None => Differing::NoForeignKey(key.clone()),
+        };
+        met.push((place(&key.columns[0].0), what));
+    }
+    met
+}
+
+/// Where a table named with no schema was looked for: the path the role may use of `schemas`.
+pub(crate) fn looked_in(schemas: &str) -> String {
+    match schemas {
+        "" => "any schema this role may use".into(),
+        schemas => format!("schema {}", LineSafe(schemas)),
+    }
+}
+
+impl IndexShape {
+    /// Whether it does what `said` says for the rows it holds: unique by the same columns, or
+    /// its columns found first.
+    fn serves(&self, said: &Self) -> bool {
+        if !said.unique {
+            return self.columns.starts_with(&said.columns);
+        }
+        let holds = |column| self.columns.contains(column);
+        let same = self.columns.len() == said.columns.len() && said.columns.iter().all(holds);
+        self.unique && same
+    }
+}
+
+impl ForeignKeyShape {
+    /// Whether it points where `said` does, whatever column it holds besides.
+    fn serves(&self, said: &Self) -> bool {
+        said.columns.iter().all(|pair| self.columns.contains(pair))
+            && said.tables.iter().any(|table| self.tables.contains(table))
+    }
+}
+
+impl Difference {
+    /// Whether the app does not start on it. It starts on what a deployment may mean: a right
+    /// withheld, a migration in two releases, one rolled back under an app that worked. There
+    /// a write may be refused, and a row whose label no variant reads, each at its statement;
+    /// a search may be slow, a deleted row read, and a deletion may do what the table says.
+    pub fn refuses(&self) -> bool {
+        !matches!(
+            self.what,
+            Differing::Unwritable(_)
+                | Differing::Nullable(false)
+                | Differing::UnknownLabel(_)
+                | Differing::UnknownRequired(_)
+                | Differing::UnknownDeletedAt(_, false)
+                | Differing::NoIndex(IndexShape { unique: false, .. })
+                | Differing::LiveIndex(_)
+                | Differing::OnDelete(..)
+        )
+    }
+}
+
+/// The entity or its field, then what to write or to correct, on one line.
+impl fmt::Display for Difference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entity = self.entity;
+        let column = self.column.map(|place| &entity.columns[place]);
+        let at = self.column.map(|place| entity.field(place));
+        let at = at.unwrap_or_else(|| entity.name.to_owned());
+        let held = column.map(|column| column.name.to_string());
+        let held = quoted(&held.unwrap_or_else(|| entity.table.to_string()));
+        let sql = column.map(|column| column.sql.to_string());
+        let sql = sql.unwrap_or_default();
+        write!(f, "{at}: ")?;
+        match &self.what {
+            Differing::NoTable(None) => write!(f, "no table {held}"),
+            Differing::NoTable(Some(schemas)) => {
+                write!(f, "no table {held} in {}", looked_in(schemas))
+            }
+            Differing::View => write!(
+                f,
+                "{held} is a view or a foreign table, and an entity reads a table"
+            ),
+            Differing::Unreadable => {
+                let of = column.map_or("its schema", |_| "the schema of its type");
+                write!(
+                    f,
+                    "this role may not read {held}: grant it SELECT, and USAGE on {of}"
+                )
+            }
+            Differing::Unwritable(ways) => {
+                write!(f, "this role may not {} in {held}", ways.join(", "))
+            }
+            Differing::NoColumn => write!(f, "no column {held}"),
+            Differing::Type(held) => {
+                let held = LineSafe(held);
+                write!(f, "the column is {held}, and the field reads {sql}")
+            }
+            Differing::Nullable(true) => {
+                f.write_str("the column may be null, and the field is no Option")
+            }
+            Differing::Nullable(false) => {
+                f.write_str("the column is never null, and the field is an Option")
+            }
+            Differing::Generated => {
+                f.write_str("the column is generated, and the field does not say so")
+            }
+            Differing::Unfilled => {
+                f.write_str("the column has no default, and an insert leaves it to the database")
+            }
+            Differing::NoLabel(label) => write!(f, "{sql} has no label {label:?}"),
+            Differing::UnknownLabel(label) => {
+                write!(f, "{sql} has a label no variant reads, {label:?}")
+            }
+            Differing::UnknownRequired(name) => write!(
+                f,
+                "no field is {name:?}, which is never null and which nothing fills: an insert is \
+                 refused"
+            ),
+            Differing::UnknownDeletedAt(name, _) => {
+                write!(f, "no field is {name:?}: it reads the deleted rows too")
+            }
+            Differing::NoIndex(index) => write!(f, "no {index}"),
+            Differing::LiveIndex(index) => {
+                write!(f, "the {index} leaves the deleted rows out")
+            }
+            Differing::NoForeignKey(key) => write!(f, "no {key}"),
+            Differing::OnDelete(held, said) => write!(
+                f,
+                "the foreign key is on delete {held}, and the relation says {said}"
+            ),
+        }
+    }
+}

@@ -162,7 +162,8 @@ writes objects itself, within a bound: [Uploads and downloads](/storage/transfer
 `list` matches on path segments, so `posts/cover` returns `posts/cover/a.png`
 and never `posts/cover-2.png`. `put_stream` aborts its multipart upload on any
 failure — the store's or your stream's — so an interrupted upload leaves no
-billable parts behind.
+billable parts behind. An empty key names no object: any call but `list` refuses it with
+`StorageError::Unsignable`.
 
 `StorageError` says no problem of its own: an infrastructure error does not
 get to pick what a client reads, so wrap it in the feature's own error, which is

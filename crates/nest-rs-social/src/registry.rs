@@ -397,6 +397,10 @@ mod tests {
         client_secret: String,
     }
 
+    impl nest_rs_core::ProviderResidency for StubConfig {
+        const SINGLETON: bool = true;
+    }
+
     impl nest_rs_config::Namespaced for StubConfig {
         const NAMESPACE: &'static str = "social__nestrs_stub_provider";
     }

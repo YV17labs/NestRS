@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nest_rs_config::{
     Config, ConfigError, ConfigModule, ConfigService, Environment, Result, config, var_name,
 };
+use nest_rs_core::__private::FieldProbe;
 use nest_rs_core::{
     App, AppBuilder, Collecting, ContainerBuilder, FactoryFailedError, MissingDependencyError,
     Module, Registering, Unnamed, hooks, injectable, module,
@@ -273,6 +274,13 @@ impl Config for KilnTowerConfig {
         })
     }
 }
+
+/// Whether a host generic over its config is refused holding it by value.
+const fn held_by_value_is_refused<C: Config>() -> bool {
+    <FieldProbe<C>>::__NESTRS_PROVIDED
+}
+
+const _: () = assert!(held_by_value_is_refused::<KilnBellConfig>());
 
 /// No decorator builds it, so what it holds is its author's.
 #[derive(Default)]

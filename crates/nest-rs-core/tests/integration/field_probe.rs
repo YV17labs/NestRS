@@ -28,6 +28,15 @@ struct Registry<T: Default + Send + Sync + 'static> {
     served: u64,
     #[cfg(not(test))]
     compiled_out: NoSuchType,
+    #[cfg(not(test))]
+    #[inject]
+    gone: Arc<NoSuchType>,
+    #[cfg(not(test))]
+    #[inject]
+    gone_port: Option<Arc<dyn NoSuchTrait>>,
+    #[cfg(test)]
+    #[inject]
+    kept: Option<Arc<Clock>>,
     count: AtomicU64,
     name: &'static str,
     routes: HashMap<String, u16>,
@@ -87,6 +96,8 @@ async fn what_a_host_makes_itself_keeps_its_default() {
     assert!(registry.spare.is_none() && registry.own.is_none());
     let clock = container.get::<Clock>().expect("a provider");
     assert!(Arc::ptr_eq(&registry.clock, &clock));
+    let kept = registry.kept.as_ref().expect("its condition holds");
+    assert!(Arc::ptr_eq(kept, &clock));
 
     let counter = container.get::<Counter<7>>().expect("a provider");
     assert_eq!(counter.next.load(Ordering::Relaxed), 7);

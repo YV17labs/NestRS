@@ -122,6 +122,39 @@ async fn the_collision_stays_closed_under_a_response_shaper() {
     resp.assert_text("shaped tagged 0.0.0.0").await;
 }
 
+/// A controller whose dependencies this build compiles out, each with all its
+/// injection emits.
+#[controller(path = "/gated")]
+struct GatedController {
+    #[cfg(not(test))]
+    #[inject]
+    gone: Arc<NoSuchType>,
+    #[cfg(not(test))]
+    #[inject]
+    gone_port: Option<Arc<dyn NoSuchTrait>>,
+    served: u8,
+}
+
+#[routes]
+impl GatedController {
+    #[get("/")]
+    #[public]
+    async fn served(&self) -> String {
+        self.served.to_string()
+    }
+}
+
+#[module(providers = [GatedController])]
+struct GatedModule;
+
+#[tokio::test]
+async fn a_dependency_compiled_out_leaves_its_controller_serving() {
+    let client = crate::boot::<GatedModule>().await;
+    let resp = client.get("/gated").send().await;
+    resp.assert_status_is_ok();
+    resp.assert_text("0").await;
+}
+
 /// Method syntax on the route's `Arc<Controller>` finds this impl before it
 /// derefs to the handler of the same name.
 #[expect(

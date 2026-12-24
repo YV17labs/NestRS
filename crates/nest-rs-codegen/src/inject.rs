@@ -15,7 +15,7 @@ use crate::ty::{arc_inner, nth_generic_type, type_label, type_span};
 use crate::ungrouped::ungrouped_type;
 
 /// The constructor expression plus, per `#[inject]` dependency, its `TypeId`
-/// expression and a human-readable label.
+/// expression and a human-readable label, each under its field's `#[cfg]`s.
 pub struct InjectableBody {
     /// The struct-literal constructor expression that builds `Self` from the
     /// resolved `#[inject]` fields.
@@ -34,7 +34,13 @@ pub struct InjectableBody {
     /// Per `#[inject]` field, required or optional, the remedy its type
     /// carries beside its key, asked of `RemedyProbe` — an
     /// `Option<nest_rs_core::InjectedRemedy>` expression.
-    pub remedies: Vec<TokenStream2>,
+    pub remedies: Vec<FieldRemedy>,
+}
+
+/// The remedy one `#[inject]` field asks for, under the field's `#[cfg]`s.
+pub struct FieldRemedy {
+    cfgs: Vec<TokenStream2>,
+    ask: TokenStream2,
 }
 
 /// Strip `#[inject]` attributes from `item`'s fields and build its
@@ -88,6 +94,7 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
                 }
 
                 let field_ty = &field.ty;
+                let cfgs = cfg_attrs(&field.attrs);
 
                 // Optional `#[inject] Option<Arc<…>>`: lenient resolution,
                 // out of `dependencies`/`injected` so a provider no reached
@@ -102,19 +109,20 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
                         ));
                     };
                     let label = type_label(arc_inner_ty);
-                    opt_names.push(quote! { #label });
+                    opt_names.push(quote! { #(#cfgs)* #label });
                     let key = if matches!(arc_inner_ty, syn::Type::TraitObject(_)) {
                         field_inits.push(quote! {
-                            #field_name: container.get_dyn::<#arc_inner_ty>()
+                            #(#cfgs)* #field_name: container.get_dyn::<#arc_inner_ty>()
                         });
                         // `provide_dyn` keys by `Arc<dyn Trait>` = `opt_inner`.
                         quote! { ::core::any::TypeId::of::<#opt_inner>() }
                     } else {
-                        field_inits.push(quote! { #field_name: container.get() });
+                        field_inits.push(quote! { #(#cfgs)* #field_name: container.get() });
                         quote! { ::core::any::TypeId::of::<#arc_inner_ty>() }
                     };
-                    remedies.push(carried_remedy(arc_inner_ty, &key));
-                    opt_keys.push(key);
+                    let ask = carried_remedy(arc_inner_ty, &key);
+                    opt_keys.push(quote! { #(#cfgs)* #key });
+                    remedies.push(FieldRemedy { cfgs, ask });
                     continue;
                 }
 
@@ -130,23 +138,24 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
                     item.ident, field_name
                 );
                 let label = type_label(inner_ty);
-                dep_names.push(quote! { #label });
+                dep_names.push(quote! { #(#cfgs)* #label });
 
                 let key = if matches!(inner_ty, syn::Type::TraitObject(_)) {
                     field_inits.push(quote! {
-                        #field_name: container.get_dyn::<#inner_ty>().expect(#msg)
+                        #(#cfgs)* #field_name: container.get_dyn::<#inner_ty>().expect(#msg)
                     });
                     // `provide_dyn` keys by `Arc<dyn Trait>` = `field_ty`.
                     quote! { ::core::any::TypeId::of::<#field_ty>() }
                 } else {
                     field_inits.push(quote! {
-                        #field_name: container.get().expect(#msg)
+                        #(#cfgs)* #field_name: container.get().expect(#msg)
                     });
                     // `get()` keys by the type inside `Arc<…>`.
                     quote! { ::core::any::TypeId::of::<#inner_ty>() }
                 };
-                remedies.push(carried_remedy(inner_ty, &key));
-                dep_keys.push(key);
+                let ask = carried_remedy(inner_ty, &key);
+                dep_keys.push(quote! { #(#cfgs)* #key });
+                remedies.push(FieldRemedy { cfgs, ask });
             }
 
             // A struct with no field is built as written, never asked for a
@@ -687,7 +696,7 @@ pub fn injected_methods_with_layers<'a>(
 /// beside `__nestrs_injected()`: the remedy each `#[inject]` field's type
 /// carries ([`InjectableBody::remedies`]), read back by its impl half through
 /// [`injected_methods_with_layers`].
-pub fn injected_remedies_fn(remedies: &[TokenStream2]) -> TokenStream2 {
+pub fn injected_remedies_fn(remedies: &[FieldRemedy]) -> TokenStream2 {
     let body = field_remedies_body(remedies);
     quote! {
         #[doc(hidden)]
@@ -758,7 +767,7 @@ impl HostFns {
 /// the trait: the remedy each `#[inject]` field's type carries. Nothing is
 /// emitted for a provider injecting nothing, which keeps the trait's empty
 /// default.
-pub fn injected_remedies_method(remedies: &[TokenStream2]) -> TokenStream2 {
+pub fn injected_remedies_method(remedies: &[FieldRemedy]) -> TokenStream2 {
     if remedies.is_empty() {
         return quote! {};
     }
@@ -771,12 +780,12 @@ pub fn injected_remedies_method(remedies: &[TokenStream2]) -> TokenStream2 {
 }
 
 /// The body collecting what each `#[inject]` field's type carries.
-fn field_remedies_body(remedies: &[TokenStream2]) -> TokenStream2 {
+fn field_remedies_body(remedies: &[FieldRemedy]) -> TokenStream2 {
     remedies_body(
         quote! { ::std::vec::Vec::new() },
         remedies
             .iter()
-            .map(|remedy| (&[] as &[TokenStream2], remedy)),
+            .map(|FieldRemedy { cfgs, ask }| (cfgs.as_slice(), ask)),
     )
 }
 
@@ -1152,7 +1161,7 @@ mod tests {
             }
         };
         let body = build_injectable_body(&mut host).expect("four injected fields");
-        let asked: Vec<String> = body.remedies.iter().map(ToString::to_string).collect();
+        let asked: Vec<String> = body.remedies.iter().map(|r| r.ask.to_string()).collect();
         let probe_and_key = |probe: TokenStream2, key: TokenStream2| {
             let probe = quote!(RemedyProbe::<#probe>).to_string();
             let key = quote!(::core::any::TypeId::of::<#key>()).to_string();

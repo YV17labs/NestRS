@@ -136,7 +136,6 @@ mod signing {
     use std::sync::Arc;
 
     use nest_rs_authn::{JwtOptions, JwtService};
-    use nest_rs_core::injectable;
     use nest_rs_http::Result;
     use serde::Serialize;
     use serde_json::Value;
@@ -154,26 +153,17 @@ mod signing {
     }
 
     /// The verify-only service a resource server holds.
-    #[injectable]
-    struct VerifyOnly {
-        jwt: JwtService,
-    }
-
-    impl Default for VerifyOnly {
-        fn default() -> Self {
-            Self {
-                jwt: JwtService::new(crate::named(JwtOptions::jwks(
-                    "https://issuer.example/jwks",
-                )))
-                .expect("a JWK Set service"),
-            }
-        }
+    fn verify_only() -> JwtService {
+        JwtService::new(crate::named(JwtOptions::jwks(
+            "https://issuer.example/jwks",
+        )))
+        .expect("a JWK Set service")
     }
 
     #[controller(path = "/mint")]
     struct MintController {
         #[inject]
-        keys: Arc<VerifyOnly>,
+        jwt: Arc<JwtService>,
     }
 
     #[routes]
@@ -181,30 +171,35 @@ mod signing {
         #[get("/sign")]
         #[public]
         async fn sign(&self) -> Result<String> {
-            Ok(self.keys.jwt.sign(&ada())?)
+            Ok(self.jwt.sign(&ada())?)
         }
 
         #[get("/sign-for")]
         #[public]
         async fn sign_for(&self) -> Result<String> {
-            Ok(self.keys.jwt.sign_for("https://api.example", &ada())?)
+            Ok(self.jwt.sign_for("https://api.example", &ada())?)
         }
 
         #[get("/handshake")]
         #[public]
         async fn handshake(&self) -> Result<String> {
-            Ok(self.keys.jwt.sign_handshake("oauth-tx", &ada())?)
+            Ok(self.jwt.sign_handshake("oauth-tx", &ada())?)
         }
     }
 
-    #[module(imports = [HttpModule], providers = [VerifyOnly, MintController])]
+    #[module(imports = [HttpModule], providers = [MintController])]
     struct MintApp;
 
     #[tokio::test]
     async fn a_signing_failure_answers_the_opaque_500_and_files_its_chain_at_error() {
         for path in ["/mint/sign", "/mint/sign-for", "/mint/handshake"] {
             let logs = LogCapture::install();
-            let app = TestApp::for_module::<MintApp>().await.expect("boots");
+            let app = TestApp::builder()
+                .provide(verify_only())
+                .module::<MintApp>()
+                .build()
+                .await
+                .expect("boots");
 
             let response = app.http().get(path).send().await;
 

@@ -1,6 +1,6 @@
 //! Type/path inspection helpers shared by the decorator macros.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
@@ -170,11 +170,7 @@ pub fn no_tail_decoded<'a>(
         })
         .filter(|ty| tail_param(ty).is_none() && !matches!(ty, Type::ImplTrait(_)))
         .map(|ty| {
-            // Stable `span()` is a path's first token: point at its own name instead.
-            let at = match ty {
-                Type::Path(path) => last_segment_ident(&path.path).span(),
-                _ => ty.span(),
-            };
+            let at = type_span(ty);
             let asked = lifetimes_static(ty.to_token_stream());
             quote_spanned! {at=>
                 ::nest_rs_core::__private::ParamProbe::<#asked>::new().decoded();
@@ -194,6 +190,15 @@ pub fn no_tail_decoded<'a>(
             use ::nest_rs_core::__private::ParamProbeFallback as _;
             #(#calls)*
         }
+    }
+}
+
+/// Where a sentence about `ty` points: a path's own name, since stable `span()`
+/// is its first token, and any other type's span.
+pub(crate) fn type_span(ty: &Type) -> Span {
+    match ty {
+        Type::Path(path) => last_segment_ident(&path.path).span(),
+        _ => ty.span(),
     }
 }
 

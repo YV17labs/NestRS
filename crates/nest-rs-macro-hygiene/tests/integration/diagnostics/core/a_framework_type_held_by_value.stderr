@@ -1,0 +1,32 @@
+error[E0080]: evaluation panicked: `events` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `events: Arc<EventBus>`, or over `events: Option<Arc<EventBus>>` where the app may not provide it; what the struct makes itself goes in a type of its own
+  --> tests/integration/diagnostics/core/a_framework_type_held_by_value.rs:23:13
+   |
+20 | #[injectable]
+   | ------------- in this attribute macro expansion
+...
+23 |     events: EventBus,
+   |             ^^^^^^^^ evaluation of `PostsService::__nestrs_from_container::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `sockets` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `sockets: Arc<WsServer<ChatGateway>>`, or over `sockets: Option<Arc<WsServer<ChatGateway>>>` where the app may not provide it; what the struct makes itself goes in a type of its own
+  --> tests/integration/diagnostics/core/a_framework_type_held_by_value.rs:24:14
+   |
+20 | #[injectable]
+   | ------------- in this attribute macro expansion
+...
+24 |     sockets: WsServer<ChatGateway>,
+   |              ^^^^^^^^ evaluation of `PostsService::__nestrs_from_container::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `jwt` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `jwt: Arc<JwtService>`, or over `jwt: Option<Arc<JwtService>>` where the app may not provide it; what the struct makes itself goes in a type of its own
+  --> tests/integration/diagnostics/core/a_framework_type_held_by_value.rs:25:10
+   |
+20 | #[injectable]
+   | ------------- in this attribute macro expansion
+...
+25 |     jwt: Option<JwtService>,
+   |          ^^^^^^ evaluation of `PostsService::__nestrs_from_container::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

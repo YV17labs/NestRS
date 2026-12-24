@@ -205,6 +205,11 @@ reference asks `nest_rs_core::__private::RemedyProbe`, on
 `Scoped<T>` carries `T`'s), and hands it to `Discoverable::injected_remedies` —
 an edge's struct half through its `__nestrs_injected_remedies()`, its impl half
 adding its parameters' — which the boot reads only where it refuses one.
+A field with no `#[inject]` is its host's own state unless the container provides
+its type, which the shared constructor asks of
+`nest_rs_core::__private::FieldProbe`: what states `ProviderResidency`, bare or
+in an `Option`, is refused at the field, so a framework type a module provides
+states it too, held by `nest-rs-testing`'s setups table.
 Spelling decides only what no value can tell a macro, and each such reading is
 stated in the decorator's rustdoc: the wrapper async-graphql's derive itself
 reads by name, the `Json<T>` a tool's output schema is read off (`#[tools]` hands

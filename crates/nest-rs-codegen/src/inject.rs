@@ -4,12 +4,15 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::{Group, Spacing, TokenStream as TokenStream2, TokenTree};
-use quote::{ToTokens, format_ident, quote};
-use syn::{Fields, FnArg, Ident, ItemStruct, Pat, Signature, Type};
+use proc_macro2::{Group, Spacing, Span, TokenStream as TokenStream2, TokenTree};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::{
+    Attribute, Fields, FnArg, GenericParam, Generics, Ident, ItemStruct, Pat, Signature, Type,
+};
 
-use crate::attrs::Conditional;
-use crate::ty::{arc_inner, nth_generic_type, type_label};
+use crate::attrs::{Conditional, cfg_attrs};
+use crate::ty::{arc_inner, nth_generic_type, type_label, type_span};
+use crate::ungrouped::ungrouped_type;
 
 /// The constructor expression plus, per `#[inject]` dependency, its `TypeId`
 /// expression and a human-readable label.
@@ -38,9 +41,11 @@ pub struct InjectableBody {
 /// `__nestrs_from_container` constructor. `Arc<dyn Trait>` resolves via `get_dyn`,
 /// `Arc<Concrete>` via `get`. `Option<Arc<…>>` is an optional dependency,
 /// reported apart from `dependencies`/`injected`. An `#[inject]` field
-/// that is neither errors; a non-`#[inject]` field falls back to
-/// `Default::default()`. A struct with no field — unit or braced — is built as
-/// written, with no `Default`.
+/// that is neither errors. Any other field is the host's own state and holds its
+/// `Default`: one the container provides is refused, an `Arc<…>` by its spelling
+/// and any other type by asking the compiler (`FieldProbe`), beside the
+/// constructor, so the struct stays defined. A struct with no field — unit or
+/// braced — is built as written, with no `Default`.
 pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBody> {
     match &mut item.fields {
         Fields::Unit => Ok(InjectableBody {
@@ -59,6 +64,8 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
             let mut opt_keys = Vec::new();
             let mut opt_names = Vec::new();
             let mut remedies = Vec::new();
+            let mut own_fields = Vec::new();
+            let params = parameters(&item.generics);
 
             for field in fields.named.iter_mut() {
                 #[expect(
@@ -67,23 +74,12 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
                 )]
                 let field_name = field.ident.clone().expect("named field has an ident");
                 let Some(inject_attr) = crate::take_single_attr(&mut field.attrs, "inject")? else {
-                    // A forgotten `#[inject]` would default to an empty config or
-                    // a no-op guard — a security footgun.
-                    let is_arc = arc_inner(&field.ty).is_some();
-                    let is_opt_arc = nth_generic_type(&field.ty, "Option", 0)
-                        .is_some_and(|inner| arc_inner(inner).is_some());
-                    if is_arc || is_opt_arc {
-                        return Err(syn::Error::new_spanned(
-                            &field.ty,
-                            "an `Arc<…>` field without `#[inject]` would be silently \
-                             `Default::default()`-d (an empty config, a no-op guard/strategy) — \
-                             add `#[inject]` to resolve it from the container, or store the \
-                             default behind a non-`Arc` type if that is truly intended",
-                        ));
-                    }
-                    field_inits.push(quote! {
-                        #field_name: ::core::default::Default::default()
-                    });
+                    let own = OwnField::read(&field_name, &field.ty, &field.attrs, &params);
+                    let default = quote_spanned!(own.at=> ::core::default::Default::default());
+                    let filled = own.filled(&default);
+                    let cfgs = &own.cfgs;
+                    field_inits.push(quote! { #(#cfgs)* #field_name: #filled });
+                    own_fields.push(own);
                     continue;
                 };
                 has_inject = true;
@@ -155,11 +151,20 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
 
             // A struct with no field is built as written, never asked for a
             // `Default` it has nothing to default.
-            let ctor = if has_inject || fields.named.is_empty() {
+            let built = if has_inject || fields.named.is_empty() {
                 quote! { Self { #(#field_inits),* } }
             } else {
-                quote! { <Self as ::core::default::Default>::default() }
+                // One refused field leaves no `Default` to ask of the host; one under
+                // a `#[cfg]`, which no expression takes, is refused beside it alone.
+                own_fields
+                    .iter()
+                    .filter(|own| own.cfgs.is_empty())
+                    .fold(quote!(::core::default::Default::default()), |built, own| {
+                        own.filled(&built)
+                    })
             };
+            let refusals = own_fields.iter().map(|own| &own.refusal);
+            let ctor = quote!({ #(#refusals)* #built });
             Ok(InjectableBody {
                 ctor,
                 dep_keys,
@@ -174,6 +179,83 @@ pub fn build_injectable_body(item: &mut ItemStruct) -> syn::Result<InjectableBod
             "#[injectable] does not support tuple structs",
         )),
     }
+}
+
+/// A field no `#[inject]` stands on.
+struct OwnField {
+    /// Where a sentence about the field points: its type.
+    at: Span,
+    cfgs: Vec<TokenStream2>,
+    /// What `FieldProbe` answers of its type.
+    answer: TokenStream2,
+    /// The statement refusing the field where the container provides its type.
+    refusal: TokenStream2,
+}
+
+impl OwnField {
+    fn read(name: &Ident, ty: &Type, attrs: &[Attribute], params: &HashSet<String>) -> Self {
+        let at = Span::call_site().located_at(type_span(ty));
+        let cfgs = cfg_attrs(attrs);
+        let bare = ungrouped_type(ty);
+        let held = nth_generic_type(bare, "Option", 0).map_or(bare, ungrouped_type);
+        if let Some(shared) = arc_inner(held) {
+            let refused =
+                syn::Error::new_spanned(ty, held_by_default(name, shared)).to_compile_error();
+            return Self {
+                at,
+                refusal: quote!(#(#cfgs)* #refused;),
+                cfgs,
+                answer: quote!(::nest_rs_core::__private::ProvidedField),
+            };
+        }
+        let sentence = held_by_default(name, held);
+        let probe = mixed_site_ident("probe");
+        let refused = quote_spanned! {at=>
+            if ::nest_rs_core::__private::is_provided::<#ty, _>(|#probe| #probe.__nestrs_field()) {
+                ::core::panic!("{}", #sentence)
+            }
+        };
+        // An item names no parameter of its host: such a field is asked once the
+        // host is built with a type for each.
+        let refusal = if names_a_parameter(ty.to_token_stream(), params) {
+            quote_spanned!(at=> #(#cfgs)* let () = const { #refused };)
+        } else {
+            quote_spanned!(at=> #(#cfgs)* const _: () = #refused;)
+        };
+        Self {
+            at,
+            cfgs,
+            answer: quote_spanned! {at=>
+                ::nest_rs_core::__private::FieldProbe::<#ty>::new().__nestrs_field()
+            },
+            refusal,
+        }
+    }
+
+    /// `seat`, evaluated as the value wanted where the field is its host's own and
+    /// as `()` where it is refused, which has a `Default` whatever is wanted.
+    fn filled(&self, seat: &TokenStream2) -> TokenStream2 {
+        let (at, answer) = (self.at, &self.answer);
+        quote_spanned!(at=> #answer.__nestrs_filled(#seat))
+    }
+}
+
+/// The one refusal of a field left to a `Default` the container provides, with
+/// the two lines to write for the `held` type.
+fn held_by_default(name: &Ident, held: &Type) -> String {
+    let held = held
+        .to_token_stream()
+        .to_string()
+        .replace(" :: ", "::")
+        .replace(" < ", "<")
+        .replace(" >", ">")
+        .replace(" ,", ",");
+    format!(
+        "`{name}` would silently hold a `Default` (an empty config, a guard with an empty list), \
+         never what the container provides — write `#[inject]` over `{name}: Arc<{held}>`, or over \
+         `{name}: Option<Arc<{held}>>` where the app may not provide it; what the struct makes \
+         itself goes in a type of its own"
+    )
 }
 
 /// The remedy the dependency `ty`, held under `key`, carries — asked of
@@ -262,6 +344,17 @@ pub fn injects_impls(item: &ItemStruct, decorator: &str) -> syn::Result<TokenStr
         });
     }
     Ok(impls)
+}
+
+/// What only an item of the host itself may name: each generic parameter, and
+/// `Self`.
+fn parameters(generics: &Generics) -> HashSet<String> {
+    let named = generics.params.iter().map(|param| match param {
+        GenericParam::Type(param) => param.ident.to_string(),
+        GenericParam::Const(param) => param.ident.to_string(),
+        GenericParam::Lifetime(param) => param.lifetime.ident.to_string(),
+    });
+    named.chain(["Self".to_owned()]).collect()
 }
 
 /// Whether `tokens` name one of `params`, at any depth.

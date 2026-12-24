@@ -2,7 +2,8 @@
 //! into their outbox, at least once.
 //!
 //! **A pass claims, files, then settles.** It locks a batch of due records no
-//! other relay holds, hands them to the backend in as few calls as their
+//! other relay holds, bounded in records and in text ([`PASS_BYTES`]), hands
+//! them to the backend in as few calls as their
 //! queues, delays and unique keys allow, then deletes what was filed and makes
 //! what failed due again after a wait. A relay dying between a call and the
 //! settle leaves its records to the next pass, which sends them again: the
@@ -39,6 +40,10 @@ use crate::{
     BACKEND_TIMEOUT, ENQUEUE_BATCH, JobId, JobProducer, Jobs, PushOptions, QueueError, QueueName,
     QueueOutboxConfig, TARGET,
 };
+
+/// The text a pass holds at most, past the record that brings it there: a full
+/// batch of everyday jobs, and a few of those carrying files.
+const PASS_BYTES: usize = 16 * 1024 * 1024;
 
 /// The transport [`QueueOutboxModule`](crate::QueueOutboxModule) attaches: it files the
 /// jobs units wrote into the [`OutboxStore`] a data driver bound, on the
@@ -208,7 +213,9 @@ impl Relaying {
         let claimed = tokio::select! {
             biased;
             () = cancel.cancelled() => return false,
-            claimed = within(self.ready.net, async { self.ready.store.claim(limit).await }) => claimed,
+            claimed = within(self.ready.net, async {
+                self.ready.store.claim(limit, PASS_BYTES).await
+            }) => claimed,
         };
         let claim = match claimed {
             Ok(Ok(claim)) => claim,
@@ -237,7 +244,9 @@ impl Relaying {
                 return false;
             }
         };
-        let full = claim.records().len() >= limit;
+        let records = claim.records();
+        let text: usize = records.iter().map(|held| held.record.sealed.len()).sum();
+        let full = records.len() >= limit || text >= PASS_BYTES;
         let mut settling = Settling::default();
         let calls = calls(claim.records(), &mut settling);
         let filed = self

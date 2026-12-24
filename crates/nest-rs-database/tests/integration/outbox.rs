@@ -57,6 +57,7 @@ impl OutboxStore for AppOutbox {
     fn claim(
         &self,
         _: usize,
+        _: usize,
     ) -> futures_util::future::BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
         Box::pin(async {
             Err(OutboxError::Missing {

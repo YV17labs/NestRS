@@ -95,17 +95,23 @@ mod tests {
 
     #[test]
     fn a_type_the_container_provides_is_known_in_every_shape_a_default_hides_it_in() {
-        assert!(<FieldProbe<AllowList>>::__NESTRS_PROVIDED);
-        assert!(<FieldProbe<PerRequest>>::__NESTRS_PROVIDED);
-        assert!(<FieldProbe<Option<AllowList>>>::__NESTRS_PROVIDED);
-        assert!(<FieldProbe<Shared>>::__NESTRS_PROVIDED);
+        let asked = [
+            <FieldProbe<AllowList>>::__NESTRS_PROVIDED,
+            <FieldProbe<PerRequest>>::__NESTRS_PROVIDED,
+            <FieldProbe<Option<AllowList>>>::__NESTRS_PROVIDED,
+            <FieldProbe<Shared>>::__NESTRS_PROVIDED,
+        ];
+        assert_eq!(asked, [true; 4]);
     }
 
     #[test]
     fn any_other_type_is_its_hosts_own() {
-        assert!(!<FieldProbe<u64>>::__NESTRS_PROVIDED);
-        assert!(!<FieldProbe<dyn std::fmt::Debug>>::__NESTRS_PROVIDED);
-        assert!(!<FieldProbe<Arc<Mutex<u64>>>>::__NESTRS_PROVIDED);
-        assert!(!<FieldProbe<Vec<AllowList>>>::__NESTRS_PROVIDED);
+        let asked = [
+            <FieldProbe<u64>>::__NESTRS_PROVIDED,
+            <FieldProbe<dyn std::fmt::Debug>>::__NESTRS_PROVIDED,
+            <FieldProbe<Arc<Mutex<u64>>>>::__NESTRS_PROVIDED,
+            <FieldProbe<Vec<AllowList>>>::__NESTRS_PROVIDED,
+        ];
+        assert_eq!(asked, [false; 4]);
     }
 }

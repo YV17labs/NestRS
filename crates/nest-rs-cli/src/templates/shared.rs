@@ -299,11 +299,12 @@ pub(crate) const TEST_SERVICES: &str = r#"# The test suites enqueue on Redis dat
 {{env_prefix}}_STORAGE__SECRET_KEY={{kebab}}
 "#;
 
-/// The key a queue declared `encrypted` and every mailer's queue store under,
-/// one per profile and per project: committed, so a clone runs, and read by
-/// neither production nor another project.
-pub(crate) const ENCRYPTION_KEY: &str = r#"# What a queue declared `encrypted`, and every mail waiting to be sent, is stored
-# under. This profile's alone: a deployment holds a key of its own.
+/// The key the framework encrypts and hashes what an app keeps under, one per
+/// profile and per project: committed, so a clone runs, and read by neither
+/// production nor another project.
+pub(crate) const ENCRYPTION_KEY: &str = r#"# What the app encrypts goes under this key: a queue declared `encrypted`, every mail
+# waiting to be sent, a sign-in in progress. The rate limiter on Valkey hashes its callers
+# with it. This profile's alone: a deployment holds a key of its own.
 {{env_prefix}}_ENCRYPTION__KEY={{encryption_key}}
 "#;
 

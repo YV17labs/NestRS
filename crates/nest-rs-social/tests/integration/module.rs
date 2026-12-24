@@ -39,6 +39,7 @@ async fn an_init_hook_reads_the_configured_providers() {
     let app = App::builder()
         .module::<LoginModule>()
         .provide(seeded_github_config())
+        .provide(crate::ring())
         .build()
         .await
         .expect("boots");

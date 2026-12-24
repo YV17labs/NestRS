@@ -17,6 +17,8 @@ nest-rs-authn.workspace = true
 # Providers compose the shared Authorization-Code flow rather than each writing
 # their own; `SocialProvider::authorize`/`exchange` default to it.
 nest-rs-oauth-client.workspace = true
+# The keys each configured provider's client keeps its flows under.
+nest-rs-encryption.workspace = true
 nest-rs-config = { workspace = true, features = ["tls"] }
 # `SocialStrategy` is an authn `Strategy`, reading the callback's request.
 nest-rs-http.workspace = true

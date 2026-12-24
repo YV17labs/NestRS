@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use nest_rs_core::{App, Module, module};
 use nest_rs_redis::RedisThrottlerModule;
-use nest_rs_throttler::{ThrottlerConfig, ThrottlerGuard, ThrottlerModule, ThrottlerStore};
+use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule, ThrottlerStore};
 
 use crate::connection::DemotedRedis;
 
@@ -33,10 +33,7 @@ struct BindingThenAdapter;
 async fn store_name<M: Module>(server: &DemotedRedis) -> &'static str {
     let app = App::builder()
         .provide(server.config())
-        .provide(ThrottlerConfig {
-            pseudonym_key: Some("nest-rs-redis integration pseudonym key".into()),
-            ..ThrottlerConfig::default()
-        })
+        .provide(crate::harness::ring())
         .module::<M>()
         .build()
         .await

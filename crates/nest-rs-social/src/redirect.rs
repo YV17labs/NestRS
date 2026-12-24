@@ -16,7 +16,6 @@ use nest_rs_oauth_client::AuthorizationRedirect;
 /// ```
 /// use std::sync::Arc;
 ///
-/// use nest_rs_authn::JwtService;
 /// use nest_rs_http::{Path, Result, controller, routes};
 /// use nest_rs_social::{SocialRedirect, SocialRegistry};
 ///
@@ -24,8 +23,6 @@ use nest_rs_oauth_client::AuthorizationRedirect;
 /// struct SignInController {
 ///     #[inject]
 ///     providers: Arc<SocialRegistry>,
-///     #[inject]
-///     jwt: Arc<JwtService>,
 /// }
 ///
 /// #[routes]
@@ -33,7 +30,7 @@ use nest_rs_oauth_client::AuthorizationRedirect;
 ///     #[get("/{provider}/authorize")]
 ///     #[public]
 ///     async fn authorize(&self, Path(provider): Path<String>) -> Result<SocialRedirect> {
-///         Ok(self.providers.authorize(&provider, &self.jwt, None)?)
+///         Ok(self.providers.authorize(&provider, None)?)
 ///     }
 /// }
 /// ```
@@ -68,13 +65,12 @@ impl DocumentedAnswer for SocialRedirect {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_authn::{JwtOptions, JwtService};
     use nest_rs_oauth_client::{OAuthClient, OAuthClientConfig};
 
     use super::*;
 
     fn begun() -> AuthorizationRedirect {
-        let client = OAuthClient::new(OAuthClientConfig {
+        let config = OAuthClientConfig {
             client_id: "id".into(),
             client_secret: "secret".into(),
             auth_url: "https://provider.example/authorize".into(),
@@ -84,15 +80,11 @@ mod tests {
             scopes: vec!["read".into()],
             authorization_parameters: Default::default(),
             tls: nest_rs_config::ClientTls::default(),
-        })
-        .expect("a valid client");
-        let mut options = JwtOptions::new("test-secret-padded-to-thirty-two-b");
-        options.issuer = Some("https://app.example".into());
-        options.audience = Some("https://app.example".into());
-        let jwt = JwtService::new(options).expect("an HMAC JwtService");
-        client
-            .authorize(&jwt, "provider", None)
-            .expect("the transaction signs")
+        };
+        OAuthClient::new(config, crate::testing::encrypter())
+            .expect("a valid client")
+            .authorize("provider", None)
+            .expect("the flow begins")
     }
 
     /// Each flow draws its own `state` and transaction, so what two answers

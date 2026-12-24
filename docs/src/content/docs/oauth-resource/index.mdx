@@ -139,8 +139,7 @@ variables.
 
 An app that also mints access tokens sets `<PREFIX>_AUTHN__ISSUER`, or `sign` and
 `sign_for` refuse naming it, since every access token names its issuer (RFC 9068
-§2.2); its OAuth transaction cookie is checked against what it stamps, and needs
-nothing. `ALLOW_ANY_AUDIENCE` beside the module fails the boot, since an
+§2.2). `ALLOW_ANY_AUDIENCE` beside the module fails the boot, since an
 audience-agnostic verifier protects no resource.
 
 A token your issuer bound to a key anyway — one carrying `cnf`, DPoP's `jkt` or a

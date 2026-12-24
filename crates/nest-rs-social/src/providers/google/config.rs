@@ -219,15 +219,12 @@ mod tests {
             )],
         );
         let config = GoogleSocialConfig::from_env(&env, complete()).expect("the variable reads");
-        let mut options = nest_rs_authn::JwtOptions::new("a-secret-padded-to-thirty-two-bytes");
-        options.issuer = Some("https://app.example".into());
-        options.audience = Some("https://app.example".into());
-        let jwt = nest_rs_authn::JwtService::new(options).expect("a signer");
-
-        let client =
-            nest_rs_oauth_client::OAuthClient::new(config.oauth2_config().expect("composes"))
-                .expect("builds");
-        let redirect = client.authorize(&jwt, "google", None).expect("authorize");
+        let client = nest_rs_oauth_client::OAuthClient::new(
+            config.oauth2_config().expect("composes"),
+            crate::testing::encrypter(),
+        )
+        .expect("builds");
+        let redirect = client.authorize("google", None).expect("authorize");
 
         let pairs: Vec<&str> = redirect.url().split(['?', '&']).skip(1).collect();
         for sent in ["access_type=offline", "prompt=consent"] {

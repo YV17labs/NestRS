@@ -82,7 +82,6 @@ fn policy() -> ThrottlerSetup {
     ThrottlerModule::for_root(ThrottlerConfig {
         limit: 60,
         window: std::time::Duration::from_secs(WINDOW_SECS),
-        pseudonym_key: Some("nest-rs-redis integration pseudonym key".into()),
     })
 }
 
@@ -115,6 +114,7 @@ async fn a_redis_that_stops_denies_with_one_line_from_the_guard_and_none_from_th
             tls: crate::harness::tls::trusting_the_test_authority(),
             ..RedisConfig::default()
         })
+        .provide(crate::harness::ring())
         .module::<RedisThrottlerHost>()
         .build()
         .await

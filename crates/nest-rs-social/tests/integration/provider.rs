@@ -1,7 +1,6 @@
 //! The flow-owning [`SocialProvider`] trait (`src/provider.rs`): its default
 //! `authorize`/`exchange` delegate to the configured `client()`.
 
-use nest_rs_authn::{JwtOptions, JwtService};
 use nest_rs_http::{IntoResponse as _, header};
 use nest_rs_oauth_client::{OAuthClient, OAuthClientConfig, TokenSet};
 use nest_rs_social::{ProfileFuture, SocialProfile, SocialProvider};
@@ -40,15 +39,10 @@ fn oauth_config() -> OAuthClientConfig {
 #[test]
 fn default_authorize_delegates_to_the_configured_client() {
     let provider = StubProvider {
-        client: OAuthClient::new(oauth_config()).expect("valid client"),
+        client: crate::client(oauth_config()),
     };
-    let mut options = JwtOptions::new("social-int-tests-padded-to-32-bytes");
-    options.issuer = Some(crate::APP.into());
-    options.audience = Some(crate::APP.into());
-    let jwt = JwtService::new(options).expect("hmac jwt");
-
     let authorization = provider
-        .authorize(&jwt, None)
+        .authorize(None)
         .expect("the trait default drives the shared flow through client()");
 
     assert!(

@@ -13,6 +13,7 @@ use nest_rs_core::{
     Collecting, Container, ContainerBuilder, Handler, Module, Peer, Registering, ServedAddress,
     UnitView, async_trait, module,
 };
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_guards::{GlobalGuards, Guard};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
@@ -97,16 +98,11 @@ impl RatedController {
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 60,
             window: Duration::from_secs(60),
-            pseudonym_key: None,
         }),
     ],
     providers = [RatedController],
 )]
 struct RatedModule;
-
-/// The key the suite's stores outside the process count under — a fixture,
-/// never a secret.
-const PSEUDONYM_KEY: &str = "nest-rs-throttler integration pseudonym key";
 
 #[module(imports = [RatedModule], providers = [GlobalGuards<(ThrottlerGuard,)>])]
 struct ThrottledApp;
@@ -350,8 +346,8 @@ impl ThrottlerStore for FailingStore {
     }
 }
 
-/// Binds `S` the way a store's own module does: a declared factory carrying the
-/// port's remedy.
+/// Binds `S` the way a store's own module does, a declared factory carrying the
+/// port's remedy, over the key a store outside the process is counted in under.
 struct StoreModule<S>(std::marker::PhantomData<S>);
 
 impl<S: ThrottlerStore + Default> Module for StoreModule<S> {
@@ -361,6 +357,10 @@ impl<S: ThrottlerStore + Default> Module for StoreModule<S> {
 
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         builder
+            .provide(EncryptionConfig {
+                key: Some(EncryptionKey::new([7; 32])),
+                ..EncryptionConfig::default()
+            })
             .provide_declared_factory::<Arc<dyn ThrottlerStore>, _, _>(BACKEND_REMEDY, |_| async {
                 Ok(Arc::new(S::default()) as Arc<dyn ThrottlerStore>)
             })
@@ -533,7 +533,6 @@ impl StalledController {
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 60,
             window: Duration::from_secs(WINDOW_SECS),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
         }),
         StalledStoreModule,
     ],
@@ -547,7 +546,6 @@ struct StalledHttpModule;
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 60,
             window: Duration::from_secs(WINDOW_SECS),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
         }),
         SlowStoreModule,
     ],
@@ -561,7 +559,6 @@ struct SlowHttpModule;
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 60,
             window: Duration::from_secs(WINDOW_SECS),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
         }),
         PanickingStoreModule,
     ],
@@ -575,7 +572,6 @@ struct PanickingHttpModule;
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 60,
             window: Duration::from_secs(WINDOW_SECS),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
         }),
         FailingStoreModule,
     ],
@@ -724,7 +720,6 @@ fn generous() -> ThrottlerConfig {
     ThrottlerConfig {
         limit: 1_000,
         window: Duration::from_secs(60),
-        pseudonym_key: Some(PSEUDONYM_KEY.into()),
     }
 }
 
@@ -2140,8 +2135,7 @@ mod self_mount {
             ThrottlerModule::for_root(ThrottlerConfig {
                 limit: 2,
                 window: std::time::Duration::from_secs(60),
-                pseudonym_key: None,
-            }),
+                }),
         ],
         providers = [Identified, Files],
     )]
@@ -2254,8 +2248,7 @@ mod hand_route {
             ThrottlerModule::for_root(ThrottlerConfig {
                 limit: 1,
                 window: std::time::Duration::from_secs(60),
-                pseudonym_key: None,
-            }),
+                }),
         ],
         providers = [Hooks],
     )]
@@ -2360,8 +2353,7 @@ mod hand_route {
             ThrottlerModule::for_root(ThrottlerConfig {
                 limit: 1,
                 window: std::time::Duration::from_secs(60),
-                pseudonym_key: None,
-            }),
+                }),
         ],
         providers = [Calls],
     )]

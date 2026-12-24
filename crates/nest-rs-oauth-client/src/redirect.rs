@@ -12,19 +12,18 @@ use crate::client::OAuthClient;
 /// answer to the authorization request (RFC 6749 §4.1.1). A handler returns
 /// it, bare or inside a `Result`, and it answers a `302` sending the user agent
 /// to the provider's authorization endpoint, which sets the flow's transaction
-/// cookie — `__Host-oauth_tx=<token>; Path=/; Max-Age=600; HttpOnly; Secure;
+/// cookie — `__Host-oauth_tx=<transaction>; Path=/; Max-Age=600; HttpOnly; Secure;
 /// SameSite=Lax` — and `Cache-Control: no-store`, so no cache keeps the response
 /// that set it; the route documents its `302` and `Location` by the type.
 ///
 /// `SameSite=Lax`, not `Strict`: the callback is a top-level cross-site
 /// navigation from the provider, which `Strict` would strip (RFC 6265bis
-/// §5.6.7.1). `Max-Age` is the signed token's own lifetime,
+/// §5.6.7.1). `Max-Age` is the transaction's own lifetime,
 /// [`OAuthClient::TRANSACTION_TTL_SECS`].
 ///
 /// ```
 /// use std::sync::Arc;
 ///
-/// use nest_rs_authn::JwtService;
 /// use nest_rs_http::{Result, controller, routes};
 /// use nest_rs_oauth_client::{AuthorizationRedirect, OAuthClient};
 ///
@@ -32,8 +31,6 @@ use crate::client::OAuthClient;
 /// struct SignInController {
 ///     #[inject]
 ///     client: Arc<OAuthClient>,
-///     #[inject]
-///     jwt: Arc<JwtService>,
 /// }
 ///
 /// #[routes]
@@ -41,7 +38,7 @@ use crate::client::OAuthClient;
 ///     #[get("/authorize")]
 ///     #[public]
 ///     async fn authorize(&self) -> Result<AuthorizationRedirect> {
-///         Ok(self.client.authorize(&self.jwt, "acme", None)?)
+///         Ok(self.client.authorize("acme", None)?)
 ///     }
 /// }
 /// ```
@@ -119,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn the_transaction_cookie_is_host_prefixed_secure_and_lives_as_long_as_its_token() {
+    fn the_transaction_cookie_is_host_prefixed_secure_and_lives_as_long_as_the_flow() {
         let redirect = AuthorizationRedirect::new(&provider(), "tok").expect("valid");
         let cookie = redirect.set_cookie.to_str().expect("ASCII");
         assert!(

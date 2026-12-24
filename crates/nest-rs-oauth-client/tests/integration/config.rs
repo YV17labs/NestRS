@@ -38,19 +38,19 @@ fn missing_client_id_fails_validation() {
 #[test]
 fn empty_config_fails_at_client_construction() {
     assert!(matches!(
-        OAuthClient::new(OAuthClientConfig::default()),
+        OAuthClient::new(OAuthClientConfig::default(), crate::encrypter()),
         Err(AuthError::Failed { .. })
     ));
 }
 
 #[test]
 fn valid_config_builds_client() {
-    OAuthClient::new(valid_config()).expect("valid config");
+    OAuthClient::new(valid_config(), crate::encrypter()).expect("valid config");
 }
 
 #[test]
 fn missing_client_id_fails_at_client_construction() {
     let mut config = valid_config();
     config.client_id.clear();
-    assert!(OAuthClient::new(config).is_err());
+    assert!(OAuthClient::new(config, crate::encrypter()).is_err());
 }

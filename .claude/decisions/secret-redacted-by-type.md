@@ -4,7 +4,7 @@ A value no `Debug`, log line or serialized reply may print is a
 `nest_rs::core::Secret<T>`: its `Debug` writes `<redacted>`, it has no
 `Display`, it serializes as the string `"<redacted>"`, and `expose_secret()` is
 the one read. Every secret the framework stores in a field is one — the
-credential-bearing URLs, the storage pair, the pseudonym key, the JWT secret
+credential-bearing URLs, the storage pair, the encryption keys, the JWT secret
 and private key, every OAuth client secret, the tokens of an exchange, a TLS
 private key, the personal data a social provider reports — and the types
 holding them have a `Debug`. Under `nest-rs-seaorm` it is a column type over

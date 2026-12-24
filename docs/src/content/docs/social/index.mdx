@@ -56,6 +56,10 @@ NESTRS_SOCIAL__GOOGLE__CLIENT_SECRET=…
 NESTRS_SOCIAL__GOOGLE__REDIRECT_URL=https://auth.example/social/google/callback
 ```
 
+A configured provider also needs
+[the app's encryption key](/oauth-client/#wire-it-in), which keeps what a sign-in
+carries between its two legs.
+
 Three outcomes per imported provider, and no fourth:
 
 | Config for `<PREFIX>_SOCIAL__<PROVIDER>__*` | Outcome |
@@ -102,13 +106,13 @@ decides: the path prefix, the throttle, the resources a sign-in may ask for, and
 and both legs are dispatched by a `{provider}` path segment.
 
 `GET /social/{provider}/authorize` begins the redirect: a plain handler returns what
-`SocialRegistry::authorize(provider, jwt, resource)` answers, a `SocialRedirect` — a
-`302` to the provider with the PKCE and CSRF transaction in a signed, short-lived
+`SocialRegistry::authorize(provider, resource)` answers, a `SocialRedirect` — a
+`302` to the provider with the PKCE and CSRF transaction in an encrypted, short-lived
 cookie, under `Cache-Control: no-store`, so no cache keeps the response that set it.
 The transaction carries the [RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707)
-`resource` the sign-in asked for (`?resource=`), signed, so the callback mints for
-it, and a provider no imported module registers answers the `404` problem a route
-that does not exist does.
+`resource` the sign-in asked for (`?resource=`), so the callback mints for it, and a
+provider no imported module registers answers the `404` problem a route that does not
+exist does.
 
 `GET /social/{provider}/callback` is the redirect URI, guarded by
 `AuthnGuard<SocialStrategy<S>>`: the strategy reads RFC 6749 §4.1.2's response
@@ -176,9 +180,7 @@ pub fn authorize(
     resource: Option<&str>,
 ) -> Result<SocialRedirect, TokenError> {
     self.sign_in_audience(resource)?;
-    Ok(self
-        .providers
-        .authorize(provider, &self.jwt_svc, resource)?)
+    Ok(self.providers.authorize(provider, resource)?)
 }
 ```
 
@@ -342,7 +344,8 @@ the user's access token.
 
 ## What fails if you get it wrong
 
-- **A partial or invalid config** fails the boot, naming the provider.
+- **A partial or invalid config** fails the boot, naming the provider, and so does a
+  configured provider with no `<PREFIX>_ENCRYPTION__KEY`.
 - **A scope holding a space**, or an authorization parameter the client sends
   itself, fails the boot naming the variable.
 - **A provider's module not imported.** Its credentials are read by nothing, and its

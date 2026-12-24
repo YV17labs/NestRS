@@ -798,42 +798,36 @@ whose rules span the struct, and one whose fields depend on each other.
 
 ### Writing a reader of your own
 
-`with = path` hands a field to a function of yours, as the throttler does for a key
-it refuses when short:
+`with = path` hands a field to a function of yours, as the Valkey connection does
+for a URL left blank:
 
-```rust title="nest_rs::throttler::ThrottlerConfig (abridged)"
-#[config(namespace = "throttler")]
+```rust title="nest_rs::redis::RedisConfig (abridged)"
+#[config(namespace = "redis")]
 #[derive(Clone, Debug)]
-pub struct ThrottlerConfig {
+pub struct RedisConfig {
     // …
-    #[config(with = pseudonym_key)]
-    pub pseudonym_key: Option<Secret<String>>,
+    #[config(with = url)]
+    pub url: Secret<String>,
+    // …
 }
 // …
-fn pseudonym_key(
-    env: &ConfigService,
-    field: Field,
-    base: Option<Secret<String>>,
-) -> Result<Option<Secret<String>>> {
+fn url(env: &ConfigService, field: Field, base: Secret<String>) -> Result<Secret<String>> {
     match env.setting(field.key())? {
-        Some(setting) if setting.value.len() < MIN_KEY_BYTES => Err(setting.refuse(SHORT_KEY)),
-        Some(setting) => Ok(Some(Secret::new(setting.value))),
-        None => match base {
-            Some(pinned) if pinned.expose_secret().len() < MIN_KEY_BYTES => {
-                Err(ConfigError::parse(
-                    env.var_name(field.key()),
-                    format!("`{}` set in code {SHORT_KEY}", field.path()),
-                ))
-            }
-            pinned => Ok(pinned),
-        },
+        Some(setting) if setting.value.trim().is_empty() => {
+            Err(setting.refuse("is blank — it must hold the Redis URL"))
+        }
+        Some(setting) => Ok(Secret::new(setting.value)),
+        None if base.expose_secret().trim().is_empty() => Err(ConfigError::unset(
+            // …
+        )),
+        None => Ok(base),
     }
 }
 ```
 
 `env.setting(field.key())` keeps which spelling was set, the variable or its
-`_FILE`, and `setting.refuse(reason)` names that one and never the value. A value
-set in code is refused naming `field.path()`.
+`_FILE`, and `setting.refuse(reason)` names that one and never the value. `base` is
+what the code pinned, or the default: a reader refusing it names `field.path()`.
 [`ConfigService`](https://docs.rs/nest-rs-config/latest/nest_rs_config/struct.ConfigService.html)
 lists every other reader.
 

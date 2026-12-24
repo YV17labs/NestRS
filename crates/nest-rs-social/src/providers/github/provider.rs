@@ -115,8 +115,8 @@ nest_rs_core::inventory::submit! {
         GithubSocialProvider::KEY,
         <GithubSocialConfig as nest_rs_config::Namespaced>::NAMESPACE,
         |container| {
-            resolve_provider::<GithubSocialProvider, GithubSocialConfig>(container, |config| {
-                let client = OAuthClient::new(config.oauth2_config()?)
+            resolve_provider::<GithubSocialProvider, GithubSocialConfig>(container, |config, encrypter| {
+                let client = OAuthClient::new(config.oauth2_config()?, encrypter)
                     .map_err(|e| anyhow::Error::new(e).context("invalid GitHub OAuth2 client config"))?;
                 Ok(GithubSocialProvider::new(client))
             })
@@ -240,7 +240,7 @@ mod tests {
                 let _ = tls.shutdown().await;
             }
         });
-        let client = OAuthClient::new(nest_rs_oauth_client::OAuthClientConfig {
+        let config = nest_rs_oauth_client::OAuthClientConfig {
             userinfo_url: format!("https://{addr}/user"),
             tls: authority.client_tls(),
             ..GithubSocialConfig {
@@ -252,8 +252,9 @@ mod tests {
             }
             .oauth2_config()
             .expect("an https redirect composes")
-        })
-        .expect("the client builds");
+        };
+        let client =
+            OAuthClient::new(config, crate::testing::encrypter()).expect("the client builds");
         let provider = GithubSocialProvider::new(client);
         let logs = nest_rs_testing::LogCapture::install();
 

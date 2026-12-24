@@ -142,7 +142,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | HTTP client | the app's own `reqwest` with `ReqwestMiddleware` and `ResilienceMiddleware` |
 | Rate limiting | `nest-rs-throttler`, with its Valkey binding |
 | Authentication, hashing, social login | JWT with JWKS, Argon2id, an OAuth 2.0 server, OAuth clients and social sign-in with PKCE; item 8 for the flows |
-| Encryption, key rotation | `nest-rs-encryption`: queued payloads, queued mails and an app's own values; item 19 for a column |
+| Encryption, key rotation | `nest-rs-encryption`: queued payloads, queued mails, a sign-in's cookie and an app's own values; item 19 for a column |
 | Authorization | `nest-rs-authz`: abilities, row-level filtering and per-field masking on every edge |
 | Logging, tracing | `tracing`, and OTLP for logs, traces and metrics |
 | Testing | `nest-rs-testing`: `TestApp` on the real module, against real services |

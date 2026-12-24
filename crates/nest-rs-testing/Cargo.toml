@@ -208,6 +208,7 @@ nest-rs-authn = { path = "../nest-rs-authn" }
 # one, granted an ability.
 nest-rs-authz = { path = "../nest-rs-authz" }
 nest-rs-database = { path = "../nest-rs-database", features = ["postgres"] }
+nest-rs-encryption = { path = "../nest-rs-encryption" }
 nest-rs-health = { path = "../nest-rs-health" }
 nest-rs-mail = { path = "../nest-rs-mail" }
 nest-rs-oauth-client = { path = "../nest-rs-oauth-client" }

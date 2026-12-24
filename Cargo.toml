@@ -231,6 +231,7 @@ nest-rs-authn-macros = { version = "=7.0.0", path = "crates/nest-rs-authn-macros
 nest-rs-throttler = { version = "=7.0.0", path = "crates/nest-rs-throttler" }
 nest-rs-config = { version = "=7.0.0", path = "crates/nest-rs-config" }
 nest-rs-config-macros = { version = "=7.0.0", path = "crates/nest-rs-config-macros" }
+nest-rs-encryption = { version = "=7.0.0", path = "crates/nest-rs-encryption" }
 nest-rs-events = { version = "=7.0.0", path = "crates/nest-rs-events" }
 nest-rs-events-macros = { version = "=7.0.0", path = "crates/nest-rs-events-macros" }
 nest-rs-authz = { version = "=7.0.0", path = "crates/nest-rs-authz" }

@@ -338,6 +338,7 @@ pub mod __private {
     };
     pub use crate::request_scope::AnswerContext;
     pub use crate::row_probe::{CrossesAWire, RowProbe, RowProbeFallback};
+    pub use crate::secret::reveal_secrets;
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,
         declare_site,

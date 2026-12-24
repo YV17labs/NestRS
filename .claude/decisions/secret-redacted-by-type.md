@@ -136,3 +136,9 @@ placeholder, after a write that panicked included. So `Secret<T>` serializes onl
 (`QueueError::ClearSecret`). It was stored as `<redacted>`, and its handler took that word for the
 secret: a swallowed error, on the hard "no". The published 7.x keeps it, documented there: the
 refusal is a new error variant, which no patch takes.
+
+## 2026-12-24 — a document of the framework's own ORM holding one is refused
+
+It was stored as `<redacted>` and read back as that word, the swallowed error a clear queue was
+refused for the same day (`the-orm-types-its-entities.md`). A JSON column of SeaORM's still
+stores the word: the derive writing it is SeaORM's, and leaves with it.

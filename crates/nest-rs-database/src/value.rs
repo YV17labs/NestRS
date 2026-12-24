@@ -133,19 +133,21 @@ pub enum Value {
     LocalDateTime(LocalDateTime),
     /// A `bytea`.
     Bytes(Vec<u8>),
-    /// A `jsonb`, or why the value has no form a column may hold.
-    Json(Result<String, &'static str>),
+    /// A `jsonb`.
+    Json(String),
     /// One of the labels of a column of the type.
     Label(SqlType, &'static str),
     /// One array of values of the type, none a null.
     List(&'static SqlType, Vec<Value>),
+    /// One no column of the type is to be given, and why: its statement is never sent.
+    Refused(SqlType, &'static str),
 }
 
 impl Value {
     /// Its type.
     pub(crate) fn sql(&self) -> SqlType {
         match self {
-            Self::Null(sql) | Self::Label(sql, _) => *sql,
+            Self::Null(sql) | Self::Label(sql, _) | Self::Refused(sql, _) => *sql,
             Self::Uuid(_) => SqlType::Uuid,
             Self::Text(_) => SqlType::Text,
             Self::SmallInt(_) => SqlType::SmallInt,

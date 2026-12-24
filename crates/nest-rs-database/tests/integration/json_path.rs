@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Json, Select, Value};
+use nest_rs_database::__private::{Condition, Json, Select, SqlType, Value};
 use nest_rs_orm_macros::{column_type, condition, entity};
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,7 @@ struct User {
 
 #[test]
 fn a_path_is_bound_and_never_written() {
-    let json = |text: &str| Value::Json(Ok(text.into()));
+    let json = |text: &str| Value::Json(text.into());
     let text = |text: &str| Value::Text(text.into());
     let holds = r#"(t1."preferences" @> ($1::jsonb))"#;
     let past = r#"(jsonb_path_exists(t1."preferences", ($1::text)::jsonpath, ($2::jsonb)))"#;
@@ -105,7 +105,7 @@ struct Sensor {
 }
 
 #[test]
-fn a_nan_and_an_infinity_have_no_json_form_wherever_they_stand() {
+fn what_a_document_could_not_give_back_is_refused_wherever_it_stands() {
     let sensor = |measure, second| {
         let last = BTreeMap::from([("null".into(), vec![Measure::None, measure])]);
         let pair = (None, second);
@@ -113,7 +113,17 @@ fn a_nan_and_an_infinity_have_no_json_form_wherever_they_stand() {
     };
     let within = |held: Json<Sensor>| condition!("{User::preferences} @> {held}");
     let path = || User::preferences.path("ratio");
-    let conditions: [(Condition<User>, bool); 11] = [
+    let nested = |levels| {
+        let whole = "[".repeat(levels) + &"]".repeat(levels);
+        // serde_json reads none past 127 levels, so they are built.
+        let held = (1..levels).fold(serde_json::json!([]), |held, _| serde_json::json!([held]));
+        assert_eq!(held.to_string(), whole);
+        let held = Json(held);
+        condition!("{User::preferences} @> {held}")
+    };
+    let conditions: [(Condition<User>, bool); 13] = [
+        (nested(127), true),
+        (nested(128), false),
         (path().eq(f64::NAN), false),
         (path().contains(f64::NEG_INFINITY), false),
         (path().lt(f64::INFINITY), false),
@@ -146,10 +156,10 @@ fn a_nan_and_an_infinity_have_no_json_form_wherever_they_stand() {
     ];
     for (place, (condition, has_one)) in conditions.into_iter().enumerate() {
         let statement = Select::unscoped().filter(condition).statement();
-        let Some(Value::Json(written)) = statement.values().last() else {
-            panic!("condition {place} binds no document");
-        };
-        assert_eq!(written.is_ok(), has_one, "condition {place}: {written:?}");
+        let written = statement.values().last();
+        let sent = matches!(written, Some(Value::Json(_)));
+        let refused = matches!(written, Some(Value::Refused(SqlType::Json, _)));
+        assert_eq!((sent, refused), (has_one, !has_one), "condition {place}");
     }
 }
 
@@ -181,7 +191,7 @@ fn a_type_stored_as_a_document_is_asked_through_its_paths() {
         (
             Account::hook.path("url").eq("x"),
             r#"(t1."hook" @> ($1::jsonb))"#,
-            Value::Json(Ok(r#"{"url":"x"}"#.into())),
+            Value::Json(r#"{"url":"x"}"#.into()),
         ),
         (
             Account::hook.has_key("url"),
@@ -222,17 +232,17 @@ fn a_secret_is_refused_whichever_way_its_document_is_bound() {
         ];
         conditions.map(|(way, condition)| {
             let statement = Select::unscoped().filter(condition).statement();
-            let [Value::Json(written)] = statement.values() else {
-                panic!("{way} binds no document");
-            };
-            (way, written.clone())
+            (way, statement.values()[0].clone())
         })
     };
     for (way, written) in bound(Some("k3y")) {
-        let refused = written.expect_err(way);
+        let Value::Refused(SqlType::Json, refused) = written else {
+            panic!("{way} is sent");
+        };
         assert!(refused.contains("holds a `Secret`"), "{way}: {refused}");
     }
     for (way, written) in bound(None) {
-        assert_eq!(written, Ok(r#"{"url":"x","key":null}"#.into()), "{way}");
+        let whole = r#"{"url":"x","key":null}"#;
+        assert_eq!(written, Value::Json(whole.into()), "{way}");
     }
 }

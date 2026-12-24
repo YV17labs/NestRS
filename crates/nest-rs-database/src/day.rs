@@ -40,21 +40,25 @@ pub struct Day {
     zone: TimeZone,
 }
 
-const NO_ZONE: TextError =
-    TextError("zone: one is named as the IANA database names it, such as `Europe/Paris`");
+const NO_ZONE: TextError = TextError(
+    "zone: one is named by its area and its place in the IANA database, `Europe/Paris`, or is `UTC`",
+);
 
 /// What parts an instant from the next, as a row holds them.
 const MICROSECOND: Duration = Duration::from_micros(1);
 
-/// The zone `name` in the database the binary holds, never the host's.
-fn zone(name: &str) -> Result<TimeZone, TextError> {
-    let held = jiff_tzdb::get(name);
+/// The zone `name` in the database the binary holds, never the host's. A name of no area
+/// is refused but `UTC`: Postgres reads `CET` as an abbreviation, which has no summer.
+pub(crate) fn zone(name: &str) -> Result<TimeZone, TextError> {
+    let named = name.contains('/') || name.eq_ignore_ascii_case("UTC");
+    let held = jiff_tzdb::get(name).filter(|_| named);
     let zone = held.and_then(|(name, data)| TimeZone::tzif(name, data).ok());
     zone.ok_or(NO_ZONE)
 }
 
 impl Date {
-    /// The day it is in `zone`, one of the IANA database's.
+    /// The day it is in `zone`, one named by its area and its place in the IANA database, or
+    /// `UTC`.
     pub fn today(zone: &str) -> Result<Day, TextError> {
         let zone = self::zone(zone)?;
         let now = zone.to_datetime(jiff1::Timestamp::now());
@@ -65,7 +69,7 @@ impl Date {
         })
     }
 
-    /// This day as `zone` lives it, one of the IANA database's.
+    /// This day as `zone` lives it, named as [`today`](Self::today) takes one.
     pub fn in_zone(self, zone: &str) -> Result<Day, TextError> {
         let zone = self::zone(zone)?;
         Ok(Day { date: self, zone })

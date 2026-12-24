@@ -8,7 +8,7 @@ use crate::column::Column;
 use crate::comparison::Given;
 use crate::condition::Condition;
 use crate::expression::{Expr, Expression};
-use crate::json::{Document, written};
+use crate::json::{self, Document};
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -69,12 +69,12 @@ pub struct JsonPath<E> {
 impl<E> JsonPath<E> {
     /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there.
     pub fn eq(self, value: impl InDocument) -> Condition<E> {
-        self.holds(written(&value))
+        self.holds(&value, |value| value)
     }
 
     /// It is an array, and `value` one of its items.
     pub fn contains(self, value: impl InDocument) -> Condition<E> {
-        self.holds(written(&value).map(|value| format!("[{value}]")))
+        self.holds(&value, |value| format!("[{value}]"))
     }
 
     /// It is past `value`.
@@ -110,11 +110,13 @@ impl<E> JsonPath<E> {
         ))
     }
 
-    /// That the document holds `value` there.
-    fn holds(self, value: Result<String, &'static str>) -> Condition<E> {
+    /// That the document holds there what `within` writes of `value`.
+    fn holds(self, value: &impl InDocument, within: fn(String) -> String) -> Condition<E> {
         let keys = self.keys.iter().rev();
-        let held = value.map(|value| keys.fold(value, |held, key| format!("{{{key}:{held}}}")));
-        let slots = vec![self.document.clone(), Expr::Value(Value::Json(held))];
+        let held = json::document(value, |value| {
+            keys.fold(within(value), |held, key| format!("{{{key}:{held}}}"))
+        });
+        let slots = vec![self.document.clone(), Expr::Value(held)];
         let holds = Condition::written(&["", " @> ", ""], slots);
         holds.false_of_a_null(self.document, self.nullable)
     }
@@ -122,13 +124,13 @@ impl<E> JsonPath<E> {
     /// Strict, or an array standing there would answer by any of its items.
     fn ordered(self, op: &str, value: &impl InDocument) -> Condition<E> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
-        let vars = written(value).map(|value| format!(r#"{{"v":{value}}}"#));
+        let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let past = Condition::written(
             &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
                 self.document.clone(),
                 Expr::Value(Value::Text(path)),
-                Expr::Value(Value::Json(vars)),
+                Expr::Value(vars),
             ],
         );
         past.false_of_a_null(self.document, self.nullable)

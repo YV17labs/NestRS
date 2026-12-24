@@ -14,25 +14,35 @@ use crate::stored_as::StoredAs;
 use crate::value::{Scalar, SqlType, Value, Whole, is_no};
 
 /// Why a value is no document.
-const NO_JSON: &str =
-    "a value has no JSON form: a NaN, an infinity, or a document its type refuses to write";
+const NO_JSON: &str = "a value has no JSON form a row gives back: a NaN, an infinity, a document \
+                       nested past 127 levels, or one its type refuses to write";
 
 /// Why a document is not sent: a path of it asks for an order as it asks for the rest.
 const SECRET: &str = "a document holds a `Secret`, which one of its paths would tell letter by \
                       letter: keep it in a column of its own";
 
-/// `value` as a document holds it, or why none does. serde_json writes a NaN and an infinity
-/// as it writes nothing: `null`.
-pub(crate) fn written(value: &impl Serialize) -> Result<String, &'static str> {
-    let text = serde_json::to_string(value).ok();
-    let held = |text: &String| !text.contains("null") || value.serialize(Finite).is_ok();
-    text.filter(held).ok_or(NO_JSON)
+/// The document holding `value`, which `within` writes the rest of. serde_json writes a NaN
+/// and an infinity as it writes nothing, `null`, and what is nested past what it reads.
+pub(crate) fn document(value: &impl Serialize, within: impl FnOnce(String) -> String) -> Value {
+    let held = |text: &String| {
+        (!text.contains("null") || value.serialize(Finite).is_ok())
+            && (text.matches(['[', '{']).count() < 128
+                || serde_json::from_str::<serde_json::Value>(text).is_ok())
+    };
+    let text = serde_json::to_string(value).ok().filter(held);
+    text.map_or(Value::Refused(SqlType::Json, NO_JSON), |text| {
+        Value::Json(within(text))
+    })
 }
 
 /// A `T` in a `jsonb`, read and written by its serde.
 ///
 /// A condition asks one of its paths, never the whole of it: the database drops the order
 /// of a document's keys and compares its numbers as numbers.
+///
+/// One holding a `Secret` is read and never sent, since a path of it would tell the secret
+/// letter by letter: it takes a column of its own. A number no `i64`, `u64` nor `f64` holds
+/// is rounded, as serde_json reads it: keep it as a `Decimal`, which is a text there.
 ///
 /// ```
 /// use nest_rs_database::__private::{Json, Select};
@@ -96,13 +106,16 @@ where
     const SQL: SqlType = SqlType::Json;
 
     fn into_value(self) -> Value {
-        let (written, secret) = reveal_secrets(|| written(&self.0));
-        Value::Json(if secret { Err(SECRET) } else { written })
+        let (written, secret) = reveal_secrets(|| document(&self.0, |text| text));
+        if secret {
+            return Value::Refused(SqlType::Json, SECRET);
+        }
+        written
     }
 
     fn from_value(value: Value) -> Result<Self, String> {
         let text = match value {
-            Value::Json(Ok(text)) => text,
+            Value::Json(text) => text,
             other => return Err(other.kind()),
         };
         serde_json::from_str(&text).map(Self).map_err(|error| {
@@ -139,7 +152,7 @@ mod tests {
         }
 
         let document = r#"{"url":"https://a.b","key":"k3y"}"#;
-        let read = Json::<Webhook>::from_value(Value::Json(Ok(document.into())));
+        let read = Json::<Webhook>::from_value(Value::Json(document.into()));
         let Json(held) = read.expect("a webhook");
         let key = held.key.as_ref().expect("its key");
         assert_eq!(key.expose_secret(), "k3y");
@@ -148,13 +161,10 @@ mod tests {
             key: None,
             ..held.clone()
         };
-        let written = |held| match Scalar::into_value(Json(held)) {
-            Value::Json(written) => written,
-            other => panic!("{other:?} is no document"),
-        };
-        assert_eq!(written(held), Err(SECRET));
+        let refused = Value::Refused(SqlType::Json, SECRET);
+        assert_eq!(Scalar::into_value(Json(held)), refused);
         let whole = r#"{"url":"https://a.b","key":null}"#;
-        assert_eq!(written(none), Ok(whole.into()));
+        assert_eq!(Scalar::into_value(Json(none)), Value::Json(whole.into()));
     }
 
     #[test]

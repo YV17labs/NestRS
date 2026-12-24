@@ -271,6 +271,44 @@ fn an_instant_falls_on_a_day_of_a_zone() {
     );
 }
 
+/// What a server reads otherwise than the zones a [`Day`] is counted in: an offset, whose
+/// sign it inverts, and an abbreviation, which has no summer.
+///
+/// [`Day`]: nest_rs_database::__private::Day
+#[test]
+fn a_zone_is_one_name_wherever_it_is_given() {
+    let date: Date = "2026-06-15".parse().expect("a date");
+    for zone in [
+        "+02:00",
+        "GMT+02:00",
+        "UTC+2",
+        "Foo+2",
+        "BST",
+        "CET",
+        "EST5EDT",
+        "Mars/Phobos",
+        "",
+    ] {
+        let refused = date.in_zone(zone).expect_err(zone).to_string();
+        assert!(zone.is_empty() || !refused.contains(zone), "{refused}");
+        let (_, values) = written([Comment::written_at.date_in(zone).eq(date)]);
+        assert!(
+            matches!(values[0], Value::Refused(SqlType::Text, _)),
+            "{zone} is sent"
+        );
+    }
+    for zone in [
+        "Europe/Paris",
+        "america/argentina/ushuaia",
+        "Etc/GMT+5",
+        "UTC",
+    ] {
+        assert!(date.in_zone(zone).is_ok(), "{zone}");
+        let (_, values) = written([Comment::written_at.date_in(zone).eq(date)]);
+        assert_eq!(values[0], text(zone));
+    }
+}
+
 #[test]
 fn several_filters_are_each_met_beside_the_live_rows() {
     let of = |held: i64| Post::votes.eq(held) | Post::likes.eq(held);

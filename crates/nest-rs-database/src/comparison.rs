@@ -5,10 +5,14 @@ use std::ops::{Bound, Range, RangeBounds, RangeFrom, RangeInclusive, RangeTo, Ra
 use crate::column::Column;
 use crate::condition::{Condition, Node, Op};
 use crate::date::Date;
+use crate::day;
 use crate::expression::{Expr, Expression};
 use crate::order::Nulls;
+use crate::text::TextError;
 use crate::timestamp::Timestamp;
-use crate::value::{Array, ColumnType, Equal, Listed, Ranked, Scalar, Textual, Value, Whole};
+use crate::value::{
+    Array, ColumnType, Equal, Listed, Ranked, Scalar, SqlType, Textual, Value, Whole,
+};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
 /// comparison takes each of them too, whatever its entity: the bound holds it.
@@ -367,15 +371,21 @@ macro_rules! comparisons {
         }
 
         impl<E, T: ColumnType<Scalar = Timestamp>> $of<E, T> {
-            /// The day it falls on in `zone`, one the database's own list of zones holds; null
-            /// where it is null.
+            /// The day it falls on in `zone`, named as [`Date::in_zone`] takes one; null where
+            /// it is null. The server counts it, by its own copy of the IANA database.
             pub fn date_in(
                 self,
                 zone: impl Given<String>,
             ) -> Expression<E, <T::Nulls as Nulls>::Of<Date>> {
+                let zone = zone.given();
+                // Postgres reads one it does not know as an offset, its sign inverted.
+                let zone = match day::zone(&zone) {
+                    Ok(_) => Value::Text(zone),
+                    Err(TextError(why)) => Value::Refused(SqlType::Text, why),
+                };
                 Expression::new(Expr::Written(
                     &["(", " AT TIME ZONE ", ")::date"],
-                    vec![self.into(), value(zone)],
+                    vec![self.into(), Expr::Value(zone)],
                 ))
             }
         }

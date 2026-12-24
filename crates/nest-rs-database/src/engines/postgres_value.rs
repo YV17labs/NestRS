@@ -239,13 +239,13 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         }
         Value::Time(held) => put(&held.0.as_microsecond().to_be_bytes(), out)?,
         Value::Bytes(held) => put(held, out)?,
-        Value::Json(Err(why)) => return Err(unwritable(why)),
-        Value::Json(Ok(held)) if holds_a_nul(held) => {
+        Value::Refused(_, why) => return Err(unwritable(why)),
+        Value::Json(held) if holds_a_nul(held) => {
             return Err(unwritable(
                 "a document holds a NUL, which no column does: refuse it where it comes in",
             ));
         }
-        Value::Json(Ok(held)) => {
+        Value::Json(held) => {
             put(&[JSONB], out)?;
             put(held.as_bytes(), out)?;
         }
@@ -390,7 +390,7 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
         SqlType::Bytes => Value::Bytes(bytes.to_vec()),
         SqlType::Json => {
             let text = bytes.strip_prefix(&[JSONB])?;
-            Value::Json(Ok(std::str::from_utf8(text).ok()?.to_owned()))
+            Value::Json(std::str::from_utf8(text).ok()?.to_owned())
         }
         SqlType::Array(_) => return None,
         SqlType::Date => {
@@ -477,9 +477,9 @@ mod tests {
 
     #[test]
     fn what_a_document_cannot_hold_is_never_sent() {
-        let document = |text: &str| Value::Json(Ok(text.into()));
+        let document = |text: &str| Value::Json(text.into());
         for value in [
-            Value::Json(Err("no JSON form")),
+            Value::Refused(SqlType::Json, "no JSON form"),
             document(r#"{"a":"\u0000"}"#),
             document(r#"["\\\u0000"]"#),
         ] {

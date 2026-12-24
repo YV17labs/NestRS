@@ -19,7 +19,7 @@ const EPOCH: DateTime = DateTime::constant(1970, 1, 1, 0, 0, 0, 0);
 ///
 /// It is written one way everywhere: RFC 3339 in UTC, with the fewest of 0, 3 or 6
 /// digits of a second that hold it. A text read is held to RFC 3339 too, whatever its
-/// offset.
+/// offset, but for a leap second, which no column holds.
 /// Another date library is reached through [`SystemTime`].
 ///
 /// ```

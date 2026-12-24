@@ -827,6 +827,78 @@ enum Unrun {
     },
 }
 
+impl Unrun {
+    /// Say at `error` why nothing ran, and answer what the job is dead-lettered
+    /// with.
+    fn dead_letter(self) -> JobError {
+        match self {
+            Self::Unread {
+                unread: Unread::UnknownKey { key_id, held },
+                waited,
+            } => {
+                tracing::error!(
+                    target: TARGET,
+                    key_id,
+                    held_key_ids = listed(&held),
+                    waited_ms = waited.map(millis),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = %unknown_key_remedy(),
+                    "job dead-lettered: it is encrypted with a key none of its consumers held in \
+                     time",
+                );
+                let why = match waited {
+                    Some(_) => "waited unread past the day it is given",
+                    None => UNCOUNTED_WAIT,
+                };
+                JobError::abort(format!(
+                    "job encrypted with key {key_id}, which this consumer does not hold, {why}; \
+                     its record is kept with the dead letters for a consumer holding that key"
+                ))
+            }
+            Self::Unread {
+                unread: Unread::NewerRelease { version },
+                waited,
+            } => {
+                let supported = crate::ENCRYPTED_WIRE_FORMAT_VERSION;
+                tracing::error!(
+                    target: TARGET,
+                    version,
+                    supported,
+                    waited_ms = waited.map(millis),
+                    patience_ms = millis(UNREAD_PATIENCE),
+                    hint = NEWER_RELEASE_REMEDY,
+                    "job dead-lettered: a newer release sealed it, and none of its consumers ran \
+                     it in time",
+                );
+                let why = match waited {
+                    Some(_) => "waited unread past the day this release gives a newer one's job",
+                    None => UNCOUNTED_WAIT,
+                };
+                JobError::abort(format!(
+                    "job sealed by wire-format version {version}, which this consumer (version \
+                     {supported}) cannot read, {why}; its record is kept with the dead letters for \
+                     a consumer of that release"
+                ))
+            }
+            Self::Stalled { deliveries } => {
+                let unanswered = deliveries.saturating_sub(1);
+                tracing::error!(
+                    target: TARGET,
+                    deliveries,
+                    stall_limit = STALL_LIMIT,
+                    "job dead-lettered: its deliveries ended without an answer past the stall \
+                     limit",
+                );
+                JobError::abort(format!(
+                    "{unanswered} deliveries of the job ended without an answer — the process \
+                     running each was stopped, froze or lost the queue backend past its lease — so \
+                     it is dead-lettered without running"
+                ))
+            }
+        }
+    }
+}
+
 /// What one job attempt is, for the line that reports it ran: `tracing` cannot
 /// read a span's fields back, and a log line renders none of them.
 struct JobIdentity {
@@ -927,82 +999,8 @@ async fn run(
         Input::Unread { unread, waited } => Err(Unrun::Unread { unread, waited }),
     };
     let (settled, result) = match outcome {
-        Err(Unrun::Unread {
-            unread: Unread::UnknownKey { key_id, held },
-            waited,
-        }) => {
-            tracing::error!(
-                target: TARGET,
-                key_id,
-                held_key_ids = listed(&held),
-                waited_ms = waited.map(millis),
-                patience_ms = millis(UNREAD_PATIENCE),
-                hint = %unknown_key_remedy(),
-                "job dead-lettered: it is encrypted with a key none of its consumers held in time",
-            );
-            let why = match waited {
-                Some(_) => "waited unread past the day it is given",
-                None => UNCOUNTED_WAIT,
-            };
-            let dead_letter = JobError::abort(format!(
-                "job encrypted with key {key_id}, which this consumer does not hold, {why}; its \
-                 record is kept with the dead letters for a consumer holding that key"
-            ));
-            nest_rs_core::operation_log::record_cause(
-                &line.span,
-                &nest_rs_core::error_message(&dead_letter),
-            );
-            (
-                nest_rs_core::operation_log::ERROR,
-                AttemptOutcome::DeadLetter(dead_letter),
-            )
-        }
-        Err(Unrun::Unread {
-            unread: Unread::NewerRelease { version },
-            waited,
-        }) => {
-            let supported = crate::ENCRYPTED_WIRE_FORMAT_VERSION;
-            tracing::error!(
-                target: TARGET,
-                version,
-                supported,
-                waited_ms = waited.map(millis),
-                patience_ms = millis(UNREAD_PATIENCE),
-                hint = NEWER_RELEASE_REMEDY,
-                "job dead-lettered: a newer release sealed it, and none of its consumers ran it \
-                 in time",
-            );
-            let why = match waited {
-                Some(_) => "waited unread past the day this release gives a newer one's job",
-                None => UNCOUNTED_WAIT,
-            };
-            let dead_letter = JobError::abort(format!(
-                "job sealed by wire-format version {version}, which this consumer (version \
-                 {supported}) cannot read, {why}; its record is kept with the dead letters for a \
-                 consumer of that release"
-            ));
-            nest_rs_core::operation_log::record_cause(
-                &line.span,
-                &nest_rs_core::error_message(&dead_letter),
-            );
-            (
-                nest_rs_core::operation_log::ERROR,
-                AttemptOutcome::DeadLetter(dead_letter),
-            )
-        }
-        Err(Unrun::Stalled { deliveries }) => {
-            let unanswered = deliveries.saturating_sub(1);
-            tracing::error!(
-                target: TARGET,
-                deliveries,
-                stall_limit = STALL_LIMIT,
-                "job dead-lettered: its deliveries ended without an answer past the stall limit",
-            );
-            let dead_letter = JobError::abort(format!(
-                "{unanswered} deliveries of the job ended without an answer — the process running \
-                 each was stopped, froze or lost the queue backend past its lease — so it is \
-                 dead-lettered without running"
-            ));
+        Err(unrun) => {
+            let dead_letter = unrun.dead_letter();
             nest_rs_core::operation_log::record_cause(
                 &line.span,
                 &nest_rs_core::error_message(&dead_letter),

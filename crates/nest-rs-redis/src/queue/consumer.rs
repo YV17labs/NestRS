@@ -28,7 +28,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::backend::BACKEND;
 use super::checkpoint::RedisCheckpoint;
-use super::error::{PreparedTwice, UnexpectedReply, UnknownDisposition};
+use super::error::{PreparedTwiceError, UnexpectedReplyError, UnknownDispositionError};
 use super::layout::{DEAD_KEPT, DEAD_MOST, GROUP, QueueKeys};
 use super::scripts::SCRIPTS;
 use crate::RedisConnection;
@@ -125,7 +125,7 @@ impl<I: Instance> RedisQueueConsumer<I> {
             .get()
             .and_then(|drained| drained.get(method.queue()))
             .ok_or_else(|| {
-                QueueError::backend(UnexpectedReply {
+                QueueError::backend(UnexpectedReplyError {
                     call: "a queue the worker did not prepare",
                     expected: "a method prepared at boot",
                 })
@@ -319,7 +319,7 @@ impl<I: Instance> JobConsumer for RedisQueueConsumer<I> {
             .await
             .map_err(QueueError::backend)?;
         if self.drained.set(drained).is_err() {
-            return Err(QueueError::backend(PreparedTwice));
+            return Err(QueueError::backend(PreparedTwiceError));
         }
         Ok(Prepared::new(self.conn.budget()))
     }
@@ -405,7 +405,7 @@ impl<I: Instance> JobConsumer for RedisQueueConsumer<I> {
             .await
             .map_err(QueueError::backend)?;
         if held.len() != leases.len() {
-            return Err(QueueError::backend(UnexpectedReply {
+            return Err(QueueError::backend(UnexpectedReplyError {
                 call: "the renewal",
                 expected: "one answer per lease",
             }));
@@ -433,7 +433,7 @@ impl<I: Instance> JobConsumer for RedisQueueConsumer<I> {
             Disposition::Defer { after, record, .. } => ("defer", wait(after), record, ""),
             Disposition::Requeue { record, .. } => ("requeue", 0, record, ""),
             Disposition::DeadLetter { reason, record, .. } => ("dead", 0, record, reason),
-            _ => return Err(QueueError::backend(UnknownDisposition)),
+            _ => return Err(QueueError::backend(UnknownDispositionError)),
         };
         let keys = &self.drained(method)?.keys;
         let settled: i64 = self
@@ -567,7 +567,7 @@ async fn create_group<I: Instance>(
 /// The entries an `XREADGROUP` of one stream answered: none on a timeout.
 fn entries(read: Value) -> Result<Vec<(String, Value)>, QueueError> {
     let shape = || {
-        QueueError::backend(UnexpectedReply {
+        QueueError::backend(UnexpectedReplyError {
             call: "the read",
             expected: "nil, or one stream's entries",
         })
@@ -648,7 +648,7 @@ fn hold(answer: i64) -> LeaseHold {
 }
 
 fn reclaim_shape() -> QueueError {
-    QueueError::backend(UnexpectedReply {
+    QueueError::backend(UnexpectedReplyError {
         call: "the reclaim",
         expected: "an entry, its delivery count and its fields",
     })

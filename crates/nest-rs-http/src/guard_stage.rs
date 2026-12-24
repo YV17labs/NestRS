@@ -24,8 +24,8 @@ use nest_rs_guards::__private::{
 };
 use nest_rs_guards::{BearerErrorCode, Denial, Guard, RequiredScopes};
 
-use crate::ambient::RejectedCredential;
 use crate::problem::ProblemDetails;
+use crate::rejected_credential::RejectedCredential;
 use crate::request::Request;
 use crate::response::{IntoResponse, Response};
 use crate::view::HttpView;

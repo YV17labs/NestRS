@@ -171,7 +171,7 @@ mod config;
 mod envelope;
 mod error;
 mod gateway;
-mod guard;
+mod guard_stage;
 mod message;
 mod module;
 mod opaque;
@@ -186,7 +186,7 @@ mod view;
 pub use config::WsConfig;
 pub use envelope::{WsEnvelope, WsError, WsProblemType, WsReply};
 pub use gateway::Gateway;
-pub use guard::denial_to_ws_error;
+pub use guard_stage::denial_to_ws_error;
 pub use module::{WsModule, WsSetup};
 pub use opaque::Opaque;
 pub use registries::WsRegistries;
@@ -204,7 +204,7 @@ pub mod __private {
         ReplyOutcome, ReplyValue, ReplyValueFallback, decode_payload, reply_at,
     };
     pub use crate::gateway::{GATEWAY_LABEL, gateway_endpoint, served_path, wire_gateway};
-    pub use crate::guard::{MessageGuards, message_guard_stage, refused_origin};
+    pub use crate::guard_stage::{MessageGuards, message_guard_stage, refused_origin};
     pub use crate::message::{DeclaredMessage, MessageTable};
     pub use crate::module::RUNTIME;
     pub use crate::registries::WsRegistryEntry;

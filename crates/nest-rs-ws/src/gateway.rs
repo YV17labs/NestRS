@@ -65,7 +65,7 @@ pub trait Gateway: Sized + Send + Sync + 'static {
     ) -> WsReply {
         let (data, attached) = match self.__nestrs_gate(event) {
             Some((handler, gate)) => {
-                match crate::guard::gate_alone(client.id(), handler, gate, data) {
+                match crate::guard_stage::gate_alone(client.id(), handler, gate, data) {
                     Ok(passed) => passed,
                     Err(refused) => return WsReply::Error(refused),
                 }
@@ -168,9 +168,9 @@ pub fn wire_gateway(
     host_pipes: &[PipeSpec],
     messages: &[DeclaredMessage],
 ) -> nest_rs_core::anyhow::Result<()> {
-    let upgrade = crate::guard::validate_upgrade(container, path, upgrade)?;
+    let upgrade = crate::guard_stage::validate_upgrade(container, path, upgrade)?;
     crate::message::compose_declared(container, host_pipes, messages)?;
-    crate::guard::check_posture(container, path, &upgrade, messages)?;
+    crate::guard_stage::check_posture(container, path, &upgrade, messages)?;
     Ok(())
 }
 
@@ -1407,10 +1407,10 @@ mod tests {
         container: &Container,
         handler: &nest_rs_core::Handler,
     ) -> nest_rs_core::anyhow::Result<Option<Arc<dyn nest_rs_core::__private::GuardStage>>> {
-        crate::guard::message_guard_stage(
+        crate::guard_stage::message_guard_stage(
             container,
             handler,
-            crate::guard::MessageGuards {
+            crate::guard_stage::MessageGuards {
                 upgrade: Vec::new(),
                 method: vec![nest_rs_guards::__private::guard::<DenyAll>()],
                 force: Vec::new(),

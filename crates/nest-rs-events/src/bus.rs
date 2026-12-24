@@ -22,7 +22,7 @@ use tokio::sync::broadcast;
 
 use crate::EventsView;
 use crate::answer::ListenerAnswer;
-use crate::error::ListenerTimedOut;
+use crate::error::ListenerTimedOutError;
 
 type BoxedEvent = Box<dyn Any + Send>;
 /// What one listener call came to: `Ok`, or why its unit failed.
@@ -399,7 +399,7 @@ async fn run(listener: &Listener, event: &'static str, tail: &mut ListenerTail) 
         },
         Result::is_ok,
         |why| Err(Failure::from(why)),
-        move || Err(Failure::from(ListenerTimedOut::new(timeout))),
+        move || Err(Failure::from(ListenerTimedOutError::new(timeout))),
     )
     .await
 }

@@ -99,11 +99,14 @@ nextest prints each test's time: compare before and after.
   system's trust to the service — so what it reads or holds back is the
   protocol, never a record; the client under test trusts both authorities.
 - **`TestAppBuilder::ephemeral_database::<Migrator>()`** (`orm` feature) —
-  the one boot on a database of the test's own: created and migrated for the
-  test, held by the app and dropped after it; a test seeding rows, or booting a
-  second app on it, reads the connection back from the booted app's container.
-  `EphemeralDatabase` alone is for a test that boots no app, or whose subject
-  is a pool opening its URL.
+  the one boot over SeaORM on a database of the test's own: created and
+  migrated for the test, held by the app and dropped after it; a test seeding
+  rows, or booting a second app on it, reads the connection back from the
+  booted app's container. `EphemeralDatabase` alone is for a test that boots no
+  app, or whose subject is a pool opening its URL. A suite over the framework's
+  own ORM boots on `.database(LIST)`, or takes a `TestDatabase` where it boots
+  no app: a clone of what `LIST` makes
+  (`.claude/decisions/a-test-clones-its-database.md`).
 - **`TestApp::unit(ability, || …)` / `system_unit(|| …)`** (`authz`,
   `database`) — a service's body run in one unit of the app's bound
   `UnitOfWork`, as a request granted the ability, a visitor's too, or as system

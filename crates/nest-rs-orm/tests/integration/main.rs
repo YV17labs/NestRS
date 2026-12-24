@@ -11,6 +11,7 @@
 #[path = "../harness/child.rs"]
 mod child;
 mod migrations;
+mod testing;
 
 /// A database's URL whose server is `listener`.
 fn url(listener: &std::net::TcpListener) -> String {

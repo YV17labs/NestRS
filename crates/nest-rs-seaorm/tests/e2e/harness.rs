@@ -88,6 +88,23 @@ pub(crate) async fn setup_shared_table(conn: &DatabaseConnection, table: &str, s
     .unwrap_or_else(|err| panic!("set up the shared probe table `{table}`: {err}"));
 }
 
+/// The text of the one `` ```sql title="{title}" `` block of `page`, a path under
+/// the docs' pages: a procedure an operator runs, as printed.
+pub(crate) fn documented_sql(page: &str, title: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/src/content/docs")
+        .join(page);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the page {} reads: {error}", path.display()));
+    let fence = format!("```sql title=\"{title}\"\n");
+    let mut blocks = text.split(&fence).skip(1);
+    let (Some(block), None) = (blocks.next(), blocks.next()) else {
+        panic!("{page} holds one block titled `{title}`");
+    };
+    let (sql, _) = block.split_once("```").expect("the block closes");
+    sql.trim().to_owned()
+}
+
 /// The two tables a commit-time failure is provoked with: a child whose foreign
 /// key is `DEFERRABLE INITIALLY DEFERRED`, so the `COMMIT` is what refuses an
 /// orphan. Returns the child table's name.

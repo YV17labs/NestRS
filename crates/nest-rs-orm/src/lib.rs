@@ -6,6 +6,8 @@
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
 mod migrations;
+#[cfg(feature = "test-support")]
+mod testing;
 
 #[doc(hidden)]
 pub mod __private {
@@ -13,5 +15,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run};
+    #[cfg(feature = "test-support")]
+    pub use crate::testing::{TestAppBuilderExt, TestDatabase};
     pub use nest_rs_orm_macros::migrations;
 }

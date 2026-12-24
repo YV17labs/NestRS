@@ -14,3 +14,4 @@ mod child;
 mod lab;
 mod migrations;
 mod relay;
+mod testing;

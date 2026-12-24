@@ -1,0 +1,290 @@
+//! Covers `src/testing.rs`: a database of a test's own is a clone of its list's template,
+//! which tests in processes of their own make once.
+
+use std::collections::BTreeSet;
+use std::io::{BufRead as _, BufReader, Read as _};
+
+use nest_rs_config::var_name;
+use nest_rs_core::module;
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool, Statement};
+use nest_rs_orm::__private::{TestAppBuilderExt as _, TestDatabase};
+use nest_rs_testing::{HeadlessApp, LogCapture, url_on};
+use sqlx::Executor as _;
+
+use crate::child::{Folder, Running, compiled, given_list};
+use crate::lab::{Lab, Role, database_of, exists, on_its_own, server, session};
+
+/// Pinned to a server that is not there: the test's own is opened in its place.
+#[module(imports = [DatabaseModule::for_root(DatabaseConfig {
+    url: "postgres://nobody@127.0.0.1:1/nowhere?sslmode=disable".into(),
+    ..DatabaseConfig::default()
+})])]
+struct AppModule;
+
+const WRITE: Statement = Statement::write(
+    "INSERT",
+    Some("made"),
+    "INSERT INTO made VALUES ('the app')",
+);
+
+/// An app's test, where another one starts it: its app writes a row, it says on which
+/// database, and it ends once its input does.
+#[tokio::test]
+async fn an_app() {
+    let Some(list) = given_list() else {
+        return;
+    };
+    let app = HeadlessApp::builder()
+        .module::<AppModule>()
+        .database(list)
+        .build_headless()
+        .await
+        .expect("it boots");
+    let pool = app.container().get::<DatabasePool>().expect("the pool");
+    let mut lease = pool.lease().await.expect("a connection");
+    lease.run(&WRITE).await.expect("the write");
+    drop((lease, pool));
+    let config = app.container().get::<DatabaseConfig>().expect("seeded");
+    println!("\n{}", database_of(config.url.expose_secret()));
+    let ended = std::io::stdin().read_to_end(&mut Vec::new());
+    ended.expect("its input ends");
+    app.close().await;
+}
+
+/// As [`an_app`], for one whose test gives it a config of its own, on the suite's own database.
+#[tokio::test]
+async fn an_app_given_a_config() {
+    let Some(list) = given_list() else {
+        return;
+    };
+    let builder = || HeadlessApp::builder().module::<AppModule>();
+    for builder in [
+        builder().provide(server()),
+        builder().override_value(server()),
+    ] {
+        let app = builder.database(list).build_headless().await;
+        let app = app.expect("it boots");
+        let config = app.container().get::<DatabaseConfig>().expect("seeded");
+        parts(&database_of(config.url.expose_secret()));
+        app.close().await;
+    }
+}
+
+/// The database `app` runs on, once it says so.
+fn database(app: &mut Running) -> String {
+    let printed = BufReader::new(app.0.stdout.as_mut().expect("its output"));
+    let mut lines = printed.lines().map(|line| line.expect("UTF-8"));
+    let said = lines.find(|line| line.starts_with("nestrs_test_"));
+    said.expect("it booted")
+}
+
+fn end(mut app: Running) {
+    drop(app.0.stdin.take());
+    assert!(app.0.wait().expect("its status").success());
+}
+
+/// The template `clone` was copied from, and its number.
+fn parts(clone: &str) -> (&str, &str) {
+    let ours = clone.starts_with("nestrs_test_");
+    let parts = clone.rsplit_once('_').filter(|_| ours);
+    parts.unwrap_or_else(|| panic!("{clone} is a clone"))
+}
+
+/// A database whose name is almost one of ours, dropped however the test ends.
+struct Neighbour<'a> {
+    name: String,
+    lab: &'a str,
+}
+
+impl Drop for Neighbour<'_> {
+    fn drop(&mut self) {
+        let gone = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name);
+        on_its_own(self.lab.to_owned(), gone);
+    }
+}
+
+#[test]
+fn an_app_runs_on_its_clone_whatever_config_its_test_gives_it() {
+    let empty = Folder::new(&[]);
+    let app = empty.on(server().url.expose_secret());
+    end(app.start_test("testing::an_app_given_a_config"));
+}
+
+#[tokio::test]
+async fn tests_at_once_run_on_clones_of_one_template_that_go_with_them() {
+    let mut lab = Lab::new().await;
+    let made = format!(
+        "CREATE TABLE made AS SELECT gen_random_uuid()::text AS by; -- for {}\n\n\
+         -- down\nDROP TABLE made;\n",
+        lab.named()
+    );
+    let made_by = "-- outside a transaction\nCREATE INDEX CONCURRENTLY made_by ON made (by);\n\n\
+                   -- down\nDROP INDEX CONCURRENTLY made_by;\n";
+    let list = Folder::new(&[("1_made", &made), ("2_made_by", made_by)]);
+    let test = list.on(lab.url());
+    let mut apps = [(); 4].map(|()| test.start_test("testing::an_app"));
+    let clones = apps.each_mut().map(database);
+
+    let mut makings = BTreeSet::new();
+    let mut open = Vec::new();
+    for clone in &clones {
+        let mut session = session(&url_on(lab.url(), clone)).await;
+        let held = "SELECT by FROM made, pg_index WHERE indexrelid = 'made_by'::regclass \
+                    AND indisvalid ORDER BY by = 'the app'";
+        let held: Result<Vec<(String,)>, _> = sqlx::query_as(held).fetch_all(&mut session).await;
+        let held = held.expect("whole");
+        let [(making,), (app,)] = &held[..] else {
+            panic!("the template's row, then its own app's: {held:?}");
+        };
+        assert_eq!(app, "the app");
+        makings.insert(making.clone());
+        open.push(session);
+    }
+    assert_eq!(makings.len(), 1, "made once");
+    let (template, _) = parts(&clones[0]);
+    let closed = format!("(SELECT NOT datallowconn FROM pg_database WHERE datname = '{template}')");
+    assert!(lab.is(&closed).await);
+
+    apps.into_iter().for_each(end);
+    for clone in &clones {
+        assert!(!lab.is(&exists(clone)).await, "a session was still on it");
+    }
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+}
+
+#[tokio::test]
+async fn a_template_whose_maker_was_killed_is_made_again_whole() {
+    let mut lab = Lab::new().await;
+    lab.execute("SELECT pg_advisory_lock(1)").await;
+    let gate = database_of(lab.url());
+    let made = format!(
+        "CREATE TABLE made (by text);\n\
+         DO $$ BEGIN WHILE EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+         WHERE l.locktype = 'advisory' AND d.datname = '{gate}') LOOP PERFORM pg_sleep(0.02); \
+         END LOOP; END $$;\n\
+         CREATE TABLE whole ();\n\n-- down\nDROP TABLE made, whole;\n"
+    );
+    let list = Folder::new(&[("1_made", &made)]);
+    let test = list.on(lab.url());
+    // Its migration, as it runs: a session keeps its last query, and one made this database.
+    let making = format!(
+        "SELECT pid FROM pg_stat_activity \
+         WHERE datname <> '{gate}' AND state = 'active' AND query LIKE '%{gate}%'"
+    );
+    let maker = test.start_test("testing::an_app");
+    lab.until_true(&format!("EXISTS ({making})")).await;
+    let killed: Vec<(i32,)> = lab.rows(&making).await;
+    maker.signal("KILL");
+    drop(maker);
+    let mut next = test.start_test("testing::an_app");
+    // The server still runs what the killed one sent: the gate opens for the next alone.
+    lab.until_true(&format!("EXISTS ({making} AND pid <> {})", killed[0].0))
+        .await;
+    // One of another list that ends meanwhile leaves the half-made one to its maker.
+    drop(
+        TestDatabase::create_with(server(), &[])
+            .await
+            .expect("another"),
+    );
+    lab.execute("SELECT pg_advisory_unlock(1)").await;
+
+    let clone = database(&mut next);
+    let mut session = session(&url_on(lab.url(), &clone)).await;
+    session.execute("SELECT FROM whole").await.expect("whole");
+    end(next);
+    let (template, _) = parts(&clone);
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+}
+
+#[tokio::test]
+async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
+    let mut lab = Lab::new().await;
+    let mine = database_of(lab.url());
+    let (template, number) = parts(&mine);
+    let left = [
+        format!("nestrs_test_20200101_{number}"),
+        format!("nestrs_test_20200101_{number}_making"),
+        format!("{template}_{}", number.chars().rev().collect::<String>()),
+    ];
+    let url = lab.url().to_owned();
+    let other = Neighbour {
+        name: format!("{mine}_new"),
+        lab: &url,
+    };
+    for database in left.iter().chain([&other.name]) {
+        lab.execute(&format!("CREATE DATABASE {database}")).await;
+    }
+
+    drop(
+        TestDatabase::create_with(server(), &[])
+            .await
+            .expect("one more"),
+    );
+
+    for database in &left {
+        // Another test that ends may be the one dropping it.
+        lab.until_true(&format!("NOT {}", exists(database))).await;
+    }
+    for database in [&mine, template, &other.name] {
+        assert!(lab.is(&exists(database)).await, "{database}");
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_fails_says_where_to_every_test_that_asks() {
+    let logs = LogCapture::install_global();
+    let mut lab = Lab::new().await;
+    let mine = database_of(lab.url());
+    // Read from any database of the server, and gone with the one it is about.
+    let post = format!(
+        "CREATE TABLE post (n int);\n\
+         DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS ''{mine}''', current_database()); \
+         END $$;\n\n-- down\nDROP TABLE post;\n"
+    );
+    let again = "ALTER TABLE post\n    ADD COLUMN n int;\n\n-- down\nSELECT 1;\n";
+    let list = Folder::new(&[("1_post", &post), ("2_post_n", again)]);
+    for _ in 0..2 {
+        let refused = TestDatabase::create_with(server(), compiled(list.path())).await;
+        let refused = format!("{:#}", refused.err().expect("a column added twice"));
+        assert!(refused.contains("sql/2_post_n.sql:1"), "{refused}");
+        assert!(refused.contains("42701 duplicate_column"), "{refused}");
+    }
+    logs.expect_none(ORM, "migration applied");
+    let half_made = format!("EXISTS (SELECT FROM pg_shdescription WHERE description = '{mine}')");
+    assert!(!lab.is(&half_made).await, "it stays on the server");
+}
+
+#[tokio::test]
+async fn a_test_hears_its_own_lines_whoever_made_its_template() {
+    const SAYS: &str = "DO $$ BEGIN RAISE WARNING 'said'; END $$;";
+    let logs = LogCapture::install_global();
+    let mut lab = Lab::new().await;
+    // A list no other test has, so its template is made here.
+    let says = format!(
+        "{SAYS} -- {}\n\n-- down\nSELECT 1;\n",
+        database_of(lab.url())
+    );
+    let list = Folder::new(&[("1_says", &says)]);
+    let database = TestDatabase::create_with(server(), compiled(list.path())).await;
+    let clone = database_of(database.expect("a clone").url());
+    lab.execute(SAYS).await;
+    let (template, _) = parts(&clone);
+    lab.execute(&format!("DROP DATABASE {template}")).await;
+    let heard = logs.find("sqlx::postgres::notice", "said");
+    assert_eq!(heard.len(), 1, "its own, and never the runner's: {heard:?}");
+}
+
+#[tokio::test]
+async fn a_role_that_may_create_no_database_is_told_so() {
+    let mut lab = Lab::new().await;
+    let role = Role::new(&mut lab, "").await;
+    let server = DatabaseConfig {
+        url: role.url().into(),
+        ..server()
+    };
+    let refused = TestDatabase::create_with(server, &[]).await;
+    let refused = format!("{:#}", refused.err().expect("a role without it"));
+    assert!(refused.contains("needs `CREATEDB`"), "{refused}");
+    assert!(refused.contains(&var_name("database", "URL")), "{refused}");
+}

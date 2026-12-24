@@ -19,8 +19,13 @@ pub struct DatabaseUrl {
 }
 
 impl DatabaseUrl {
+    /// The whole of it, its password included.
+    pub fn expose_secret(&self) -> &str {
+        self.text.expose_secret()
+    }
+
     /// The variable that gives it, `_FILE` where that names a file.
-    pub(crate) fn variable(&self) -> String {
+    pub fn variable(&self) -> String {
         self.file.as_ref().map_or_else(
             || DatabaseConfig::URL.var(DatabaseConfig::NAMESPACE),
             |file| file.var().to_owned(),
@@ -132,6 +137,10 @@ fn read(text: &str) -> Result<Address, String> {
     };
     let url = ::url::Url::parse(text).map_err(|met| refused(&format!("is no URL ({met})")))?;
     let engine = engine_of(url.scheme()).ok_or_else(|| refused("is no Postgres URL"))?;
+    let (_, rest) = text.split_once(':').unwrap_or_default();
+    if !rest.starts_with("//") {
+        return Err(refused("has no `//` after its scheme"));
+    }
     let (named, path) = (url.host_str().unwrap_or_default(), url.path());
     // A `/`, `?` or `#` a password holds unencoded ends the host early: a piece of the
     // password would then read as the host or the database, which every line names.
@@ -269,6 +278,8 @@ mod tests {
             ("mysql://app:s3cr3t@db/app", "is no Postgres URL"),
             ("postgres://app:s3cr3t@/app", "is no URL"),
             ("postgres:///app?user=app&password=s3cr3t", "names no host"),
+            ("postgres:/app?host=/s&user=app&password=s3cr3t", "no `//`"),
+            ("postgres:/app?host=/s&user=a&password=s3cr3t://", "no `//`"),
             ("postgres://:s3cr3t@db/app", "names no user"),
             ("postgres://app:s3cr3t@db", "names no database"),
             ("postgres://app:1/s3cr3t@db/app", "does not name one server"),

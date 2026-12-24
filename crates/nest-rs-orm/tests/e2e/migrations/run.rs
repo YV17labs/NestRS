@@ -1,41 +1,24 @@
 //! Covers `src/migrations/run.rs`: a database that is not there.
 
-use nest_rs_testing::url_on;
+use nest_rs_orm::__private::TestDatabase;
 
 use crate::child::Folder;
-use crate::lab::{Lab, on_its_own};
-
-/// A database no test created, dropped where a run did, however the test ends.
-struct Missing {
-    name: String,
-    /// The lab's URL, through which it is dropped.
-    admin: String,
-}
-
-impl Drop for Missing {
-    fn drop(&mut self) {
-        let drop = format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", self.name);
-        on_its_own(self.admin.clone(), drop);
-    }
-}
+use crate::lab::{Lab, database_of, exists, server};
 
 #[tokio::test]
 async fn a_missing_database_is_created_in_development_alone_by_what_fills_it() {
     let mut lab = Lab::new().await;
-    let named: Vec<(String,)> = lab.rows("SELECT current_database()::text").await;
-    let missing = Missing {
-        name: format!("{}_new", named[0].0),
-        admin: lab.url().to_owned(),
-    };
-    let there = format!(
-        "EXISTS (SELECT FROM pg_database WHERE datname = '{}')",
-        missing.name
-    );
+    // Its name stays held, so a run killed here leaves what the next test to end drops.
+    let missing = TestDatabase::create_with(server(), &[]).await;
+    let missing = missing.expect("a second database");
+    let name = database_of(missing.url());
+    lab.execute(&format!("DROP DATABASE {name}")).await;
+    let there = exists(&name);
     let folder = Folder::new(&[(
         "1_post",
         "CREATE TABLE post (n int);\n\n-- down\nDROP TABLE post;\n",
     )]);
-    let migrate = folder.on(&url_on(lab.url(), &missing.name));
+    let migrate = folder.on(missing.url());
     for (environment, words) in [
         ("production", "up"),
         ("staging", "up"),

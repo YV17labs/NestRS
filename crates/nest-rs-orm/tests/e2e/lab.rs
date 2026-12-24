@@ -3,28 +3,20 @@
 
 use std::time::Duration;
 
-use nest_rs_config::Environment;
+use nest_rs_config::{ConfigService, Environment};
 use nest_rs_core::EnvPrefix;
 use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
-use nest_rs_orm::__private::Waits;
-use nest_rs_testing::{EphemeralDatabase, url_as, wait_for};
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use nest_rs_orm::__private::{TestDatabase, Waits};
+use nest_rs_testing::{load_project_env, url_as, wait_for};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Executor as _, FromRow};
 
 use crate::child::{Folder, Migrate, WAITS};
 
-struct NoMigrations;
-
-impl MigratorTrait for NoMigrations {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        Vec::new()
-    }
-}
-
 pub(crate) struct Lab {
-    database: EphemeralDatabase,
+    // Closed first: the server waits a tenth of a second for each one the drop ends.
     session: PgConnection,
+    database: TestDatabase,
 }
 
 /// All a database holds but the record: its schemas, its extensions, the objects of each
@@ -58,14 +50,10 @@ SELECT line FROM (
 
 impl Lab {
     pub(crate) async fn new() -> Self {
-        let database = EphemeralDatabase::create::<NoMigrations>()
-            .await
-            .expect("a database of the test's own");
+        let database = TestDatabase::create_with(server(), &[]).await;
+        let database = database.expect("a database of the test's own");
         let session = session(database.url()).await;
-        let mut lab = Self { database, session };
-        // The fixture's own, which would make the database one holding tables.
-        lab.execute("DROP TABLE seaql_migrations").await;
-        lab
+        Self { session, database }
     }
 
     pub(crate) fn url(&self) -> &str {
@@ -75,7 +63,7 @@ impl Lab {
     /// It as a run names it, on whichever server this suite was given.
     pub(crate) fn named(&self) -> String {
         let at: PgConnectOptions = self.url().parse().expect("a Postgres URL");
-        let database = at.get_database().expect("the database it names");
+        let database = database_of(self.url());
         format!("{database} on {}:{}", at.get_host(), at.get_port())
     }
 
@@ -113,6 +101,15 @@ impl Lab {
         held == [(true,)]
     }
 
+    /// Wait until it does.
+    pub(crate) async fn until_true(&mut self, condition: &str) {
+        let lab = tokio::sync::Mutex::new(self);
+        wait_for(Duration::from_secs(20), || async {
+            lab.lock().await.is(condition).await
+        })
+        .await;
+    }
+
     /// The names recorded, in the order they were applied.
     pub(crate) async fn applied(&mut self) -> Vec<String> {
         let names: Vec<(String,)> = self
@@ -146,14 +143,35 @@ impl Lab {
     }
 }
 
-pub(crate) async fn session(url: &str) -> PgConnection {
-    let config = DatabaseConfig {
+/// The name of the database `url` says.
+pub(crate) fn database_of(url: &str) -> String {
+    let at: PgConnectOptions = url.parse().expect("a Postgres URL");
+    at.get_database().expect("the database it names").to_owned()
+}
+
+/// The suite's server, which the environment names for SeaORM.
+pub(crate) fn server() -> DatabaseConfig {
+    load_project_env();
+    let url = ConfigService::for_namespace("seaorm").get("URL");
+    at(&url.expect("it reads").expect("the suite's server"))
+}
+
+fn at(url: &str) -> DatabaseConfig {
+    DatabaseConfig {
         url: url.into(),
         ..DatabaseConfig::default()
-    };
-    let dialer = DirectDialer::new(&config, "nestrs test").expect("a URL it takes");
+    }
+}
+
+pub(crate) async fn session(url: &str) -> PgConnection {
+    let dialer = DirectDialer::new(&at(url), "nestrs test").expect("a URL it takes");
     let (session, _id) = dialer.open().await.expect("it opens");
     session
+}
+
+/// Whether there is a database of this name, as [`Lab::is`] asks.
+pub(crate) fn exists(database: &str) -> String {
+    format!("EXISTS (SELECT FROM pg_database WHERE datname = '{database}')")
 }
 
 /// A fixture, never a secret.

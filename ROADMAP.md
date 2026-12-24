@@ -167,9 +167,11 @@ What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), 
 - **Proprietary mail HTTP APIs** (Resend, Postmark, SendGrid, SES) **and proprietary LLM APIs**: by the value "open source
   only: a backend's server is free software". Every one of those mail providers accepts SMTP, and LLMs are reached through
   the OpenAI-compatible protocol that free servers speak.
-- **MongoDB**: its server has been under the SSPL since 2018, which the OSI does not accept as open source, and Percona's
-  distribution keeps that license. The value "open source only" refuses it. A document model, once asked for, comes
-  through Postgres: DocumentDB (Linux Foundation, MIT) is an extension of it.
+- **A proprietary database** (SQL Server, Oracle): by "open source only", NestRS never ships nor maintains one. Whoever
+  needs it plugs it in through item 22's contract, and the community keeps it.
+- **MongoDB's own server**: it has been under the SSPL since 2018, which the OSI does not accept as open source, and
+  Percona's distribution keeps that license, so it stands with the proprietary ones above. Its open equivalents are
+  welcome: a candidate of § 5.
 - **SQLite**: an embedded engine with one writer at a time, which replicas on several hosts cannot share. The outbox they
   relay and every claim between them need a server every replica reaches.
 
@@ -213,6 +215,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 | 19 | A key ring and encrypted columns | `nest-rs-core`, `nest-rs-orm` | 25–40 h | item 11 | Proposed |
 | 20 | Speed, tier by tier | `bench/`, and the crates it points at | — | item 11 | Accepted |
 | 21 | Less to write, simpler to look at | the crates that own each decorator | — | item 11 for a part | Accepted |
+| 22 | A database of the developer's own | `nest-rs-database`, `nest-rs-testing` | — | item 12 | Accepted |
 
 Items 16 and 18 were asked for by the owner on 2026-12-03, and stay `Proposed` until the questions their sections list are
 answered.
@@ -223,7 +226,8 @@ The items are numbered as they were written down, and built in this order:
 
 1. **Mail** (4), which keeps no row, and beside it **less to write** (21), but for the part the ORM settles.
 2. **The ORM** (11), designed and approved, then **speed, tier by tier** (20), then
-   **MySQL and MariaDB** (12). The owner moved the ORM up on 2026-12-22: every item that keeps rows waits for it.
+   **MySQL and MariaDB** (12), then **a database of the developer's own** (22). The owner moved the ORM up on
+   2026-12-22: every item that keeps rows waits for it.
 3. **What keeps no row either**: notifications but for its in-app channel (16), cache (17), front ends (18).
 4. **What keeps rows**, each writing its store once, on item 11: the key ring (19), locks (2), idempotency keys (5),
    webhooks (6), authentication flows (8), the in-app notification channel (16), workflows (10).
@@ -612,12 +616,40 @@ Ours are held to semver from their first release: each design is settled before 
   (`.claude/decisions/a-dependency-is-declared-by-inject.md`).
 - **History**: the owner asked for it on 2026-12-22, and agreed to `#[capability]` by name.
 
+### 22. A database of the developer's own — `nest-rs-database`, `nest-rs-testing`
+
+- **The rule** (the owner, 2026-12-24): what is a service on the market can be plugged in, as a queue backend or a mail
+  transport is today, and what is a Rust library is ours alone. So a developer brings their database, relational or not,
+  and never another ORM. NestRS ships and maintains open-source databases only; any other is its community's.
+- **Today**: none. The engine seam is private to `nest-rs-database`, and that crate's public contract plugs in an ORM,
+  which item 11 removes.
+- **What it serves**: an app whose database is imposed on it, a company's SQL Server for one, keeps the whole framework.
+- **A relational one** goes under our ORM: its engine alone is written, the URL's scheme picks it, and `Repo`, the row
+  filter, the transactions and the migrations stay as they are.
+- **Any other** is a module of its own, beside the ORM: relations, transactions and `condition!` are SQL, and one ORM over
+  both worlds would offer only what they share.
+- **Builds on**: item 12. Three engines show what a contract holds in common, where Postgres alone would publish its own
+  shape.
+- **Constraints**:
+  - no obligation has a default, so the compiler lists what an engine leaves out;
+  - a contract kit in `nest-rs-testing` runs the guarantees against it: the row filter, every wait bounded, TLS verified,
+    the migration lock;
+  - the contract names no type of sqlx;
+  - it is an addition, so it needs no major.
+- **Open**: how a grant reaches a database that is not relational. A condition is a tree, which its module could write as
+  a filter of its own, and one holding SQL would have to be refused, never skipped. Until it is proved, the page says
+  first that the row filter stops at the ORM.
+
 ### Candidates
 
-Read in one of the two references on 2026-12-03, written down and not sized. None is proposed yet.
+Read in one of the two references on 2026-12-03, or named by the owner since, written down and not sized. None is
+proposed yet.
 
 - **A command an app defines and runs by hand**: both have it (`#[command]`, a Commander recipe). In NestRS it is either
   a new edge or a queue command run in place; `Command` already names a queue payload, which is the first fact to settle.
+- **An open-source document database, kept by NestRS**: DocumentDB (Linux Foundation, MIT), an extension of Postgres
+  compatible with MongoDB, last released on 2026-12-21. FerretDB (Apache 2.0) was last released on
+  2025-11-10, past the freshness bar on 2026-12-24. Item 22 opens the way to either.
 - **Feature flags** (Laravel Rust): typed flags stored per scope.
 - **Search** (Laravel Rust): a searchable entity on the database's full-text index, or on Meilisearch or Typesense.
 - **Read replicas with sticky reads** (Laravel Rust): item 11's engine seam leaves room for them.

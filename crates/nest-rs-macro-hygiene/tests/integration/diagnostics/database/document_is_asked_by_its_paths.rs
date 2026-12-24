@@ -24,5 +24,7 @@ fn main() {
     let _ = User::preferences.is_in([Json(Value::Null)]);
     let _ = User::preferences.asc();
     let _ = User::preferences.path("theme").eq(Theme);
+    let _ = User::preferences.path("amount").gt("9.99");
+    let _ = User::preferences.path("theme").ne("dark");
     let _ = User::preferences.path(String::from("theme"));
 }

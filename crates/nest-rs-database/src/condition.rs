@@ -53,6 +53,16 @@ pub struct Condition<E> {
     of: PhantomData<fn() -> E>,
 }
 
+/// What a `ne` that is not there would ask, for its refusal to say what to write.
+#[diagnostic::on_unimplemented(
+    message = "a group and a path of a document have no `ne`",
+    label = "write `!x.eq(...)`, which keeps every row holding anything else, or nothing"
+)]
+pub trait Unequal<E> {
+    /// Nothing answers it.
+    fn unequal(self) -> Condition<E>;
+}
+
 #[derive(Clone)]
 pub(crate) enum Node {
     Compare(Expr, Op, Expr),

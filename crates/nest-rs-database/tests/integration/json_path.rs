@@ -22,8 +22,9 @@ fn a_path_is_bound_and_never_written() {
     let holds = r#"(t1."preferences" @> ($1::jsonb))"#;
     let past = r#"(jsonb_path_exists(t1."preferences", ($1::text)::jsonpath, ($2::jsonb)))"#;
     let len = r#"(jsonb_path_query_first(t1."preferences", ($1::text)::jsonpath, '{}', true)::integer) > $2::integer"#;
+    let word: &&str = &["dark"][0];
     let path = |keys| User::preferences.path(keys);
-    let conditions: [(Condition<User>, &str, Vec<Value>); 11] = [
+    let conditions: [(Condition<User>, &str, Vec<Value>); 13] = [
         (
             path("theme").eq("dark"),
             holds,
@@ -43,6 +44,16 @@ fn a_path_is_bound_and_never_written() {
             path("languages").contains("fr"),
             holds,
             vec![json(r#"{"languages":["fr"]}"#)],
+        ),
+        (
+            path("ratio").eq(0.1_f32),
+            holds,
+            vec![json(r#"{"ratio":0.1}"#)],
+        ),
+        (
+            path("theme").eq(word),
+            holds,
+            vec![json(r#"{"theme":"dark"}"#)],
         ),
         (
             path("retries").gt(3),

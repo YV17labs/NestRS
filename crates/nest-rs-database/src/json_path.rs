@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::column::Column;
 use crate::comparison::Given;
-use crate::condition::Condition;
+use crate::condition::{Condition, Unequal};
 use crate::expression::{Expr, Expression};
 use crate::json::{self, Document};
 use crate::value::{ColumnType, Scalar, Value};
@@ -45,18 +45,27 @@ impl<const N: usize> JsonKeys for [&'static str; N] {
 /// A value a place in a document is compared with.
 #[diagnostic::on_unimplemented(
     message = "a path is not compared with a `{Self}`",
-    note = "it is compared with a text, an `i32`, an `i64`, an `f64` or a `bool`"
+    note = "it is compared with a text, a `bool`, or a number of the type the document holds"
 )]
 pub trait InDocument: Serialize {}
 
+/// A number a place in a document is past or before.
+#[diagnostic::on_unimplemented(
+    message = "a path is past or before a number, and this is a `{Self}`",
+    note = "a decimal and a date are texts in a document, which tell their order letter by letter: write `expression!(\"({{User::settings}} ->> 'price')::numeric\" as Option<Decimal>)`, and compare it"
+)]
+pub trait NumberInDocument: InDocument {}
+
 macro_rules! in_document {
-    ($($rust:ty),+) => {$(impl InDocument for $rust {})+};
+    ($trait:ident: $($rust:ty),+) => {$(impl $trait for $rust {})+};
 }
 
-in_document!(bool, i32, i64, f64, &str, String, &String);
+in_document!(InDocument: bool, i8, i16, i32, i64, f32, f64, &str, &&str, String, &String);
+in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 
-/// The place `path` names in a document of `E`. A document where nothing stands there, or a
-/// value of another type, answers no comparison.
+/// The place `path` names in a document of `E`. Every condition on it is true or false: one
+/// of a document where nothing stands there, or a value of another type, is false, and a
+/// null document holds nothing.
 pub struct JsonPath<E> {
     document: Expr,
     /// Whether it may be null.
@@ -67,9 +76,18 @@ pub struct JsonPath<E> {
 }
 
 impl<E> JsonPath<E> {
-    /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there.
+    /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there, a
+    /// null document among them.
     pub fn eq(self, value: impl InDocument) -> Condition<E> {
         self.holds(&value, |value| value)
+    }
+
+    #[doc(hidden)]
+    pub fn ne<V>(self, _: V) -> Condition<E>
+    where
+        Self: Unequal<E>,
+    {
+        self.unequal()
     }
 
     /// It is an array, and `value` one of its items.
@@ -78,22 +96,22 @@ impl<E> JsonPath<E> {
     }
 
     /// It is past `value`.
-    pub fn gt(self, value: impl InDocument) -> Condition<E> {
+    pub fn gt(self, value: impl NumberInDocument) -> Condition<E> {
         self.ordered(">", &value)
     }
 
     /// It is `value` or past it.
-    pub fn gte(self, value: impl InDocument) -> Condition<E> {
+    pub fn gte(self, value: impl NumberInDocument) -> Condition<E> {
         self.ordered(">=", &value)
     }
 
     /// It is before `value`.
-    pub fn lt(self, value: impl InDocument) -> Condition<E> {
+    pub fn lt(self, value: impl NumberInDocument) -> Condition<E> {
         self.ordered("<", &value)
     }
 
     /// It is `value` or before it.
-    pub fn lte(self, value: impl InDocument) -> Condition<E> {
+    pub fn lte(self, value: impl NumberInDocument) -> Condition<E> {
         self.ordered("<=", &value)
     }
 
@@ -122,7 +140,7 @@ impl<E> JsonPath<E> {
     }
 
     /// Strict, or an array standing there would answer by any of its items.
-    fn ordered(self, op: &str, value: &impl InDocument) -> Condition<E> {
+    fn ordered(self, op: &str, value: &impl NumberInDocument) -> Condition<E> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let past = Condition::written(
@@ -152,7 +170,8 @@ macro_rules! documents {
                 }
             }
 
-            /// It holds `key`, whatever stands there.
+            /// It is an object holding `key`, whatever stands there: an array and a text hold
+            /// none.
             pub fn has_key(self, key: impl Given<String>) -> Condition<E> {
                 let key = Expr::Value(Scalar::into_value(key.given()));
                 let document: Expr = self.into();

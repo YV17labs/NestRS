@@ -1,7 +1,7 @@
 //! What a place in a document answers, whatever stands there.
 
-use nest_rs_database::__private::{Condition, Json, Select};
-use nest_rs_orm_macros::entity;
+use nest_rs_database::__private::{Condition, Decimal, Json, Select};
+use nest_rs_orm_macros::{entity, expression};
 
 use crate::harness::{empty, execute, pool};
 
@@ -19,8 +19,8 @@ async fn a_path_asks_a_document_and_another_shape_answers_nothing() {
         &database,
         r#"CREATE TABLE account (id bigint PRIMARY KEY, preferences jsonb);
          INSERT INTO account VALUES
-             (1, '{"theme":"dark","retries":4,"languages":["fr","en"],"notifications":{"email":true}}'),
-             (2, '{"theme":"light","retries":10.0,"languages":[]}'),
+             (1, '{"theme":"dark","retries":4,"languages":["fr","en"],"amount":"10.50","notifications":{"email":true}}'),
+             (2, '{"theme":"light","retries":10.0,"amount":"9.99","languages":[]}'),
              (3, '{"theme":["dark"],"retries":[9],"languages":"fr"}'),
              (4, '{}'),
              (5, NULL),
@@ -44,6 +44,12 @@ async fn a_path_asks_a_document_and_another_shape_answers_nothing() {
         (path("languages").len().gt(1), &[1]),
         (path("languages").len().is_null(), &[3, 4, 5, 6, 7]),
         (Account::preferences.has_key("theme"), &[1, 2, 3]),
+        // What the refusal of `path("amount").gt("9.99")` says to write.
+        (
+            expression!("({Account::preferences} ->> 'amount')::numeric" as Option<Decimal>)
+                .gt("9.99".parse::<Decimal>().expect("a decimal")),
+            &[1],
+        ),
         // A null document holds nothing, which is an answer.
         (!path("theme").eq("dark"), &[2, 3, 4, 5, 6, 7]),
         (!path("retries").gt(4), &[1, 3, 4, 5, 6, 7]),

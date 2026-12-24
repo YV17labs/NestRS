@@ -128,27 +128,70 @@ help: the trait `nest_rs::database::__private::InDocument` is not implemented fo
    |
 20 | pub struct Theme;
    | ^^^^^^^^^^^^^^^^
-   = note: it is compared with a text, an `i32`, an `i64`, an `f64` or a `bool`
+   = note: it is compared with a text, a `bool`, or a number of the type the document holds
    = help: the following other types implement trait `nest_rs::database::__private::InDocument`:
+             &&str
              &std::string::String
              &str
              bool
+             f32
              f64
+             i16
              i32
-             i64
-             std::string::String
+           and $N others
 note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::eq`
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
    |
    | impl<E> JsonPath<E> {
-   |     /// It is `value`. There is no `ne`: `!path.eq(value)` counts what holds nothing there.
+...
    |     pub fn eq(self, value: impl InDocument) -> Condition<E> {
    |                                 ^^^^^^^^^^ required by this bound in `JsonPath::<E>::eq`
 
-error[E0277]: `std::string::String` is no path
-  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:27:36
+error[E0277]: a path is past or before a number, and this is a `&str`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:27:49
    |
-27 |     let _ = User::preferences.path(String::from("theme"));
+27 |     let _ = User::preferences.path("amount").gt("9.99");
+   |                                              -- ^^^^^^ the trait `nest_rs::database::__private::NumberInDocument` is not implemented for `&str`
+   |                                              |
+   |                                              required by a bound introduced by this call
+   |
+   = note: a decimal and a date are texts in a document, which tell their order letter by letter: write `expression!("({User::settings} ->> 'price')::numeric" as Option<Decimal>)`, and compare it
+   = help: the following other types implement trait `nest_rs::database::__private::NumberInDocument`:
+             f32
+             f64
+             i16
+             i32
+             i64
+             i8
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::gt`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E> JsonPath<E> {
+...
+   |     pub fn gt(self, value: impl NumberInDocument) -> Condition<E> {
+   |                                 ^^^^^^^^^^^^^^^^ required by this bound in `JsonPath::<E>::gt`
+
+error[E0277]: a group and a path of a document have no `ne`
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:28:45
+   |
+28 |     let _ = User::preferences.path("theme").ne("dark");
+   |                                             ^^ write `!x.eq(...)`, which keeps every row holding anything else, or nothing
+   |
+   = help: the trait `nest_rs::database::__private::Unequal<User>` is not implemented for `nest_rs::database::__private::JsonPath<User>`
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::ne`
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E> JsonPath<E> {
+...
+   |     pub fn ne<V>(self, _: V) -> Condition<E>
+   |     where
+   |         Self: Unequal<E>,
+   |               ^^^^^^^^^^ required by this bound in `JsonPath::<E>::ne`
+
+error[E0277]: `std::string::String` is no path
+  --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:29:36
+   |
+29 |     let _ = User::preferences.path(String::from("theme"));
    |                               ---- ^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::JsonKeys` is not implemented for `std::string::String`
    |                               |
    |                               required by a bound introduced by this call

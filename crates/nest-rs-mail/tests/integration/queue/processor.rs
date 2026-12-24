@@ -203,7 +203,7 @@ impl WritingListener {
     #[on_event]
     async fn on_sent(&self, _: MailSentEvent) {
         let kept: MailMessage = serde_json::from_value(json!({
-            "v": 1, "mail": "WelcomeMail", "to": { "address": "ada@home.test" },
+            "v": 1, "mail": "WelcomeMail", "to": [{ "address": "ada@home.test" }],
             "subject": "Hello", "text": "Hello",
         }))
         .expect("a mail");

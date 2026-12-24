@@ -35,6 +35,7 @@ mod dkim;
 mod error;
 #[cfg(feature = "events")]
 mod failed_event;
+mod headers;
 mod instance;
 mod mail;
 mod mailbox;
@@ -89,7 +90,7 @@ pub mod __private {
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
-    pub use crate::message::{NAME_MAX, addressed};
+    pub use crate::message::{MailParts, NAME_MAX, addressed};
     pub use crate::transport::SeatedTransport;
 }
 

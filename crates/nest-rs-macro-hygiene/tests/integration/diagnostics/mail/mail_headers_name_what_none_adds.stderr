@@ -1,0 +1,29 @@
+error: #[mail] `headers`: a header is written by the mail itself or by its server
+ --> tests/integration/diagnostics/mail/mail_headers_name_what_none_adds.rs:9:9
+  |
+9 |         "Bcc" = "eve@acme.test",
+  |         ^^^^^
+
+error: #[mail] `headers`: a header is written by the mail itself or by its server
+  --> tests/integration/diagnostics/mail/mail_headers_name_what_none_adds.rs:10:9
+   |
+10 |         "content-type" = "text/html",
+   |         ^^^^^^^^^^^^^^
+
+error: #[mail] `headers`: a header is written by `unsubscribe` or `in_reply_to` alone
+  --> tests/integration/diagnostics/mail/mail_headers_name_what_none_adds.rs:11:9
+   |
+11 |         "References" = "<1@acme.test>",
+   |         ^^^^^^^^^^^^
+
+error: #[mail] `headers`: a header is not named by 1 to 76 letters, digits and `-`
+  --> tests/integration/diagnostics/mail/mail_headers_name_what_none_adds.rs:12:9
+   |
+12 |         "X Order" = "42",
+   |         ^^^^^^^^^
+
+error: #[mail] `headers` names `x-order` twice
+  --> tests/integration/diagnostics/mail/mail_headers_name_what_none_adds.rs:14:9
+   |
+14 |         "x-order" = "43",
+   |         ^^^^^^^^^

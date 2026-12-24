@@ -68,7 +68,7 @@ impl fmt::Debug for MailDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::addressed;
+    use crate::message::{MailParts, addressed};
 
     #[test]
     fn debug_prints_the_message_id_and_the_mails_type_alone() {
@@ -76,8 +76,11 @@ mod tests {
         let message = addressed(
             "WelcomeMail",
             "ada@home.test",
-            "Subject-marked".into(),
-            "Text-marked".into(),
+            MailParts {
+                subject: "Subject-marked".into(),
+                text: "Text-marked".into(),
+                ..MailParts::default()
+            },
         )
         .expect("a mail");
         let delivery = MailDelivery {

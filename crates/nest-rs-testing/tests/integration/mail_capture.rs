@@ -230,14 +230,15 @@ async fn a_mail_sent_is_read_back_by_its_type_and_its_recipient() {
 }
 
 #[tokio::test]
-async fn a_copy_s_reader_is_a_recipient_blind_or_not() {
+async fn each_reader_is_a_recipient_written_to_or_in_copy_blind_or_not() {
     let (app, mailer) = sender().await;
     let mail = published()
-        .with_cc("bob@acme.test")
+        .with_to("eli@acme.test")
+        .and_then(|mail| mail.with_cc("bob@acme.test"))
         .and_then(|mail| mail.with_bcc("cat@acme.test"))
         .expect("a mail");
     mailer.send(mail).await.expect("captured");
-    for reader in [ADA, "bob@acme.test", "Cat <cat@acme.test>"] {
+    for reader in [ADA, "eli@acme.test", "bob@acme.test", "Cat <cat@acme.test>"] {
         let _ = app.mail().assert_sent::<PostPublishedMail>(reader);
     }
 }

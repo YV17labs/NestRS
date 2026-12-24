@@ -159,7 +159,7 @@ async fn a_mail_of_a_newer_format_is_left_to_a_newer_release() {
     let transport = Arc::new(Recorder::default());
     let (_app, mailer) = booted(transport.clone(), sending()).await;
     let newer: MailMessage = serde_json::from_value(json!({
-        "v": 2, "mail": "WelcomeMail", "to": { "address": "ada@home.test" },
+        "v": 2, "mail": "WelcomeMail", "to": [{ "address": "ada@home.test" }],
         "subject": "Hello", "text": "Hello", "html": "<p>Hello</p>",
     }))
     .expect("a newer format decodes");

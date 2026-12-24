@@ -26,7 +26,7 @@ fn the_subject_and_the_text_are_read_off_the_fields() {
     let message = published().to("Ada <ada@acme.test>").expect("a mail");
     assert_eq!(message.name(), "PostPublishedMail");
     assert_eq!(<PostPublishedMail as Mail>::NAME, "PostPublishedMail");
-    assert_eq!(message.to().address(), "ada@acme.test");
+    assert_eq!(message.to()[0].address(), "ada@acme.test");
     assert_eq!(message.subject(), "Your post \"Engines\" is published");
     assert_eq!(
         message.text(),
@@ -44,7 +44,8 @@ fn an_address_is_a_mailbox_or_a_text() {
         published().to(owned.clone()),
         published().to(mailbox.clone()),
     ] {
-        assert_eq!(message.expect("a mail").to(), &mailbox);
+        let message = message.expect("a mail");
+        assert_eq!(message.to(), std::slice::from_ref(&mailbox));
     }
     let refused = published()
         .to("ada@acme.test\r\nBcc: eve@evil.test")
@@ -187,10 +188,109 @@ fn a_mail_revealing_a_secret_is_written_whole_and_prints_nothing_it_holds() {
     };
     assert_eq!(addresses(mail.cc()), ["bob@acme.test"]);
     assert_eq!(addresses(mail.bcc()), ["eve@acme.test"]);
-    assert_eq!(
-        mail.reply_to().map(Mailbox::address),
-        Some("help@acme.test")
-    );
+    assert_eq!(addresses(mail.reply_to()), ["help@acme.test"]);
     assert_eq!(mail.from().map(Mailbox::address), Some("news@acme.test"));
     assert_eq!(mail.text(), "Hello Ada, open https://acme.test/reset/t0k3n");
+}
+
+#[mail(
+    subject = "Re: your order",
+    text = "To leave: {leave}",
+    unsubscribe = "{leave}",
+    in_reply_to = "{thread}",
+    headers("X-Order" = "{order}", "Keywords" = "billing, paid"),
+    secrets(leave)
+)]
+struct AnswerMail<'a> {
+    order: &'a str,
+    leave: Secret<&'a str>,
+    thread: &'a str,
+}
+
+const ANSWER: AnswerMail<'static> = AnswerMail {
+    order: "42",
+    leave: Secret::new("https://acme.test/leave?by=Zo\u{e9} L"),
+    thread: "<1@acme.test>\r\n\t<2@home.test>",
+};
+
+#[test]
+fn what_a_declaration_adds_stands_among_the_headers() {
+    let headers = |mail: AnswerMail<'static>| {
+        let mail = mail.to("ada@acme.test").expect("a mail");
+        let headers = mail
+            .headers()
+            .map(|(name, value)| format!("{name}: {value}"));
+        headers.collect::<Vec<_>>()
+    };
+    let leaving = [
+        "List-Unsubscribe: <https://acme.test/leave?by=Zo%C3%A9%20L>",
+        "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+    ];
+    assert_eq!(
+        headers(ANSWER),
+        [
+            "In-Reply-To: <2@home.test>",
+            "Keywords: billing, paid",
+            leaving[0],
+            leaving[1],
+            "References: <1@acme.test> <2@home.test>",
+            "X-Order: 42",
+        ]
+    );
+    let blank = AnswerMail {
+        order: " ",
+        thread: "",
+        ..ANSWER
+    };
+    assert_eq!(
+        headers(blank),
+        ["Keywords: billing, paid", leaving[0], leaving[1]]
+    );
+    let mail = ANSWER.to("ada@acme.test").expect("a mail");
+    assert_eq!(mail.header("x-order"), Some("42"));
+    assert_eq!(mail.header("X-Other"), None);
+}
+
+#[test]
+fn what_no_header_holds_is_refused_without_being_quoted() {
+    const NO_URL: &str = "the mail's unsubscribe is no `https` URL of 900 characters at most";
+    const NO_ID: &str = "the mail's in_reply_to holds what is no message id: write each as \
+                         `<id@domain>`, a space between two";
+    let long = format!("https://acme.test/{}", "marked".repeat(200));
+    let long_id = format!("<{}@acme.test>", "marked".repeat(200));
+    let leaving = |leave| AnswerMail {
+        leave: Secret::new(leave),
+        ..ANSWER
+    };
+    let answering = |thread| AnswerMail { thread, ..ANSWER };
+    let refused = [
+        (leaving("http://acme.test/marked"), NO_URL),
+        (leaving("mailto:marked@acme.test"), NO_URL),
+        (leaving(" "), NO_URL),
+        (leaving(&long), NO_URL),
+        (
+            leaving("https://acme.test/\r\nBcc: marked@evil.test"),
+            "the mail's unsubscribe holds a control character",
+        ),
+        (answering("marked@acme.test"), NO_ID),
+        (answering("<marked @acme.test>"), NO_ID),
+        (answering("<marked@acme.test><2@acme.test>"), NO_ID),
+        (answering("<marked\u{e9}@acme.test>"), NO_ID),
+        (answering("<>"), NO_ID),
+        (answering(&long_id), NO_ID),
+        (
+            AnswerMail {
+                order: "42\u{85}marked",
+                ..ANSWER
+            },
+            "the mail's header holds a control character",
+        ),
+    ];
+    for (mail, said) in refused {
+        let refused = mail.to("ada@acme.test").expect_err(said);
+        assert_eq!(refused.to_string(), said);
+        assert!(!format!("{refused:?}").contains("marked"), "{refused:?}");
+    }
+    let own_machine = leaving("http://localhost:3000/leave?who=1").to("ada@acme.test");
+    assert!(own_machine.is_ok(), "{own_machine:?}");
 }

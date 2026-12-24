@@ -1,0 +1,5 @@
+error: #[mail] `unsubscribe` writes no field: a reader leaves by this URL alone, so it says who leaves which list (e.g. `unsubscribe = "{leave}"`)
+ --> tests/integration/diagnostics/mail/mail_unsubscribe_names_nobody.rs:8:19
+  |
+8 |     unsubscribe = "https://acme.test/leave"
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^

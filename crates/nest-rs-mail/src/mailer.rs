@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
@@ -52,7 +53,9 @@ pub struct Mailer<I = Unnamed> {
     /// The servers asked after its own, in order, set once by the boot's wiring.
     fallbacks: OnceLock<Vec<Arc<MailCarrier>>>,
     from: Mailbox,
+    reply_to: Option<Mailbox>,
     return_path: Option<Mailbox>,
+    headers: BTreeMap<String, String>,
     redirect: Option<Mailbox>,
     signer: Option<Arc<MailSigner>>,
     send_timeout: Duration,
@@ -175,8 +178,8 @@ impl<I: nest_rs_core::Instance> nest_rs_core::ProviderResidency for Mailer<I> {
 impl<I> Mailer<I> {
     pub(crate) fn new(
         own: MailCarrier,
+        config: &MailConfig,
         from: Mailbox,
-        return_path: Option<Mailbox>,
         redirect: Option<Mailbox>,
         signer: Option<Arc<MailSigner>>,
         send_timeout: Duration,
@@ -185,7 +188,9 @@ impl<I> Mailer<I> {
             own: Arc::new(own),
             fallbacks: OnceLock::new(),
             from,
-            return_path,
+            reply_to: config.reply_to.clone(),
+            return_path: config.return_path.clone(),
+            headers: config.headers.clone(),
             redirect,
             signer,
             send_timeout,
@@ -247,6 +252,7 @@ impl<I> Mailer<I> {
     /// `mail` as it leaves, under the Message-ID `id` gives.
     fn delivery(&self, id: impl Display, mail: MailMessage, queued: bool) -> MailDelivery {
         let from = mail.from().unwrap_or(&self.from).clone();
+        let mail = mail.completed(self.reply_to.as_ref(), &self.headers);
         let address = self.redirect.as_ref();
         MailDelivery {
             message_id: MessageId::of(id, &from),

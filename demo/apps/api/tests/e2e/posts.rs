@@ -264,7 +264,7 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
             .mail()
             .sent::<PostPublishedMail>()
             .iter()
-            .any(|mail| mail.to().address() == email)
+            .any(|mail| mail.to()[0].address() == email)
     })
     .await;
     let _ = worker.mail().assert_sent::<PostPublishedMail>(&email);

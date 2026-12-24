@@ -318,7 +318,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
             .mail()
             .sent::<PostPublishedMail>()
             .iter()
-            .any(|mail| mail.to().address() == email)
+            .any(|mail| mail.to()[0].address() == email)
     })
     .await;
     draining

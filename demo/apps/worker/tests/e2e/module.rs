@@ -94,7 +94,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
             .mail()
             .sent::<PostPublishedMail>()
             .iter()
-            .any(|mail| mail.to().address() == author)
+            .any(|mail| mail.to()[0].address() == author)
     })
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;

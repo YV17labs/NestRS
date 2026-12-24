@@ -11,8 +11,8 @@ pub enum MailError {
     /// address that is none.
     #[error("the mail's {part} {reason}")]
     Invalid {
-        /// The part refused: `address`, `name`, `sender`, `subject`, `text`, `type`
-        /// or `message`.
+        /// The part refused: `address`, `header`, `in_reply_to`, `message`, `name`,
+        /// `sender`, `subject`, `text`, `type` or `unsubscribe`.
         part: &'static str,
         /// What the part does wrong, never its value.
         reason: &'static str,

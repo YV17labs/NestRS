@@ -1,5 +1,6 @@
 #[cfg(feature = "queue")]
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 #[cfg(feature = "queue")]
 use std::marker::PhantomData;
@@ -11,7 +12,7 @@ use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::mailbox::refuse_control;
-use crate::{MailError, Mailbox};
+use crate::{MailError, Mailbox, headers};
 
 /// The format this release writes and reads whole. A later one only adds keys
 /// and raises it.
@@ -24,9 +25,9 @@ pub const NAME_MAX: usize = 128;
 /// it.
 ///
 /// A `#[mail]` struct's `to` builds it; the `with_` methods add who else reads
-/// it, each taking an address as `to` does. Its subject holds no control
-/// character, so no value written in it starts a header, and its text keeps its
-/// line endings as LF. `Debug` prints the type that declared it and none of its
+/// it, each taking an address as `to` does. Its subject and its headers hold no
+/// control character, so no value written in one starts another, and its text keeps
+/// its line endings as LF. `Debug` prints the type that declared it and none of its
 /// values.
 ///
 /// Stored, it is a JSON object carrying its format, `v`: decoding runs every
@@ -41,15 +42,17 @@ pub struct MailMessage {
     mail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<Mailbox>,
-    to: Mailbox,
+    to: Vec<Mailbox>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cc: Vec<Mailbox>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bcc: Vec<Mailbox>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reply_to: Option<Mailbox>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reply_to: Vec<Mailbox>,
     subject: String,
     text: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "is_told", serialize_with = "marked_untold")]
     untold: bool,
 }
@@ -60,35 +63,61 @@ struct Stored {
     v: u32,
     mail: String,
     from: Option<Mailbox>,
-    to: Mailbox,
+    to: Vec<Mailbox>,
     #[serde(default)]
     cc: Vec<Mailbox>,
     #[serde(default)]
     bcc: Vec<Mailbox>,
-    reply_to: Option<Mailbox>,
+    #[serde(default)]
+    reply_to: Vec<Mailbox>,
     subject: String,
     text: String,
     #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default)]
     untold: bool,
+}
+
+/// What a `#[mail]` writes, each part under the key writing it.
+#[derive(Default)]
+#[expect(missing_docs, reason = "a field is the key it is named for")]
+pub struct MailParts {
+    pub subject: String,
+    pub text: String,
+    pub unsubscribe: Option<String>,
+    pub in_reply_to: Option<String>,
+    pub headers: Vec<(&'static str, String)>,
 }
 
 /// The mail `name` declares, written to `address`.
 pub fn addressed(
     name: &str,
     address: impl TryInto<Mailbox, Error: Into<MailError>>,
-    subject: String,
-    text: String,
+    parts: MailParts,
 ) -> Result<MailMessage, MailError> {
+    let mut headers: BTreeMap<String, String> = parts
+        .headers
+        .into_iter()
+        .filter(|(_, value)| !value.trim().is_empty())
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    if let Some(url) = parts.unsubscribe {
+        headers.extend(headers::one_click(&url)?);
+    }
+    if let Some(ids) = parts.in_reply_to {
+        headers.extend(headers::answering(&ids)?);
+    }
     Stored {
         v: FORMAT,
         mail: name.to_owned(),
         from: None,
-        to: address.try_into().map_err(Into::into)?,
+        to: vec![address.try_into().map_err(Into::into)?],
         cc: Vec::new(),
         bcc: Vec::new(),
-        reply_to: None,
-        subject,
-        text,
+        reply_to: Vec::new(),
+        subject: parts.subject,
+        text: parts.text,
+        headers,
         untold: false,
     }
     .try_into()
@@ -123,6 +152,7 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            headers,
             untold,
         } = stored;
         let named = (1..=NAME_MAX).contains(&mail.chars().count())
@@ -133,7 +163,13 @@ impl TryFrom<Stored> for MailMessage {
                 "is not named by 1 to 128 letters, digits and `_`",
             ));
         }
+        if to.is_empty() {
+            return Err(MailError::invalid("address", "is missing"));
+        }
         refuse_control("subject", &subject)?;
+        for (name, value) in &headers {
+            headers::check(name, value)?;
+        }
         if text.contains('\0') {
             return Err(MailError::invalid("text", "holds a NUL"));
         }
@@ -152,12 +188,22 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            headers,
             untold: !is_told(&untold),
         })
     }
 }
 
 impl MailMessage {
+    /// This mail, also written to `address`: each one it is written to reads the others.
+    pub fn with_to(
+        mut self,
+        address: impl TryInto<Mailbox, Error: Into<MailError>>,
+    ) -> Result<Self, MailError> {
+        self.to.push(address.try_into().map_err(Into::into)?);
+        Ok(self)
+    }
+
     /// This mail, a copy also going to `address`, named in its headers.
     pub fn with_cc(
         mut self,
@@ -176,12 +222,13 @@ impl MailMessage {
         Ok(self)
     }
 
-    /// This mail, its answers going to `address`, the last one given.
+    /// This mail, its answers also going to `address`, and no more to the configured
+    /// [`reply_to`](crate::MailConfig::reply_to).
     pub fn with_reply_to(
         mut self,
         address: impl TryInto<Mailbox, Error: Into<MailError>>,
     ) -> Result<Self, MailError> {
-        self.reply_to = Some(address.try_into().map_err(Into::into)?);
+        self.reply_to.push(address.try_into().map_err(Into::into)?);
         Ok(self)
     }
 
@@ -204,8 +251,8 @@ impl MailMessage {
         self.from.as_ref()
     }
 
-    /// Who it is written to.
-    pub fn to(&self) -> &Mailbox {
+    /// Who it is written to, one at least.
+    pub fn to(&self) -> &[Mailbox] {
         &self.to
     }
 
@@ -220,8 +267,8 @@ impl MailMessage {
     }
 
     /// Where its answers go, when not to the sender.
-    pub fn reply_to(&self) -> Option<&Mailbox> {
-        self.reply_to.as_ref()
+    pub fn reply_to(&self) -> &[Mailbox] {
+        &self.reply_to
     }
 
     /// Its subject.
@@ -232,6 +279,44 @@ impl MailMessage {
     /// Its text, line endings as LF.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The header `name`, read in any case, among [`headers`](Self::headers).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers()
+            .find_map(|(known, value)| known.eq_ignore_ascii_case(name).then_some(value))
+    }
+
+    /// Each header it carries beside its addresses and its subject, by its name and its
+    /// value as text: those its declaration writes, and, on a mail being sent, those
+    /// its mailer adds.
+    pub fn headers(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
+    /// This mail with what it leaves unsaid: where its answers go and each header, as
+    /// the deployment sets them, and that nobody typed it (RFC 3834, 5).
+    pub(crate) fn completed(
+        mut self,
+        reply_to: Option<&Mailbox>,
+        headers: &BTreeMap<String, String>,
+    ) -> Self {
+        if self.reply_to.is_empty() {
+            self.reply_to.extend(reply_to.cloned());
+        }
+        let answers = self.header("In-Reply-To").is_some();
+        let automatic = (!answers).then_some(("Auto-Submitted", "auto-generated"));
+        let set = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        for (name, value) in set.chain(automatic) {
+            if self.header(name).is_none() {
+                self.headers.insert(name.to_owned(), value.to_owned());
+            }
+        }
+        self
     }
 
     /// Whether a newer release wrote it, with parts this one does not read.
@@ -248,7 +333,7 @@ impl MailMessage {
     /// This mail, written to `address` alone.
     pub(crate) fn redirected(&self, address: &Mailbox) -> Self {
         Self {
-            to: address.clone(),
+            to: vec![address.clone()],
             cc: Vec::new(),
             bcc: Vec::new(),
             ..self.clone()
@@ -257,8 +342,8 @@ impl MailMessage {
 
     /// Everyone it reaches, each address once.
     pub(crate) fn recipients(&self) -> Vec<&Mailbox> {
-        let mut recipients: Vec<&Mailbox> = Vec::with_capacity(1 + self.cc.len() + self.bcc.len());
-        for mailbox in std::iter::once(&self.to).chain(&self.cc).chain(&self.bcc) {
+        let mut recipients: Vec<&Mailbox> = Vec::new();
+        for mailbox in self.to.iter().chain(&self.cc).chain(&self.bcc) {
             if !recipients
                 .iter()
                 .any(|known| known.address() == mailbox.address())
@@ -379,8 +464,11 @@ mod tests {
         addressed(
             "WelcomeMail",
             mailbox("Ada <ada@acme.test>"),
-            subject.to_owned(),
-            text.to_owned(),
+            MailParts {
+                subject: subject.to_owned(),
+                text: text.to_owned(),
+                ..MailParts::default()
+            },
         )
     }
 
@@ -418,8 +506,8 @@ mod tests {
             "Order\u{b7}Mail",
             &"a".repeat(129),
         ] {
-            let error = addressed(name, mailbox("ada@acme.test"), String::new(), String::new())
-                .expect_err(name);
+            let error =
+                addressed(name, mailbox("ada@acme.test"), MailParts::default()).expect_err(name);
             assert_eq!(
                 error.to_string(),
                 "the mail's type is not named by 1 to 128 letters, digits and `_`"
@@ -428,12 +516,14 @@ mod tests {
     }
 
     #[test]
-    fn copies_accumulate_and_the_sender_and_the_reply_address_are_one() {
+    fn recipients_and_reply_addresses_accumulate_and_the_sender_is_one() {
         let mail = message("Hello", "text")
+            .and_then(|mail| mail.with_to("eli@acme.test"))
             .and_then(|mail| mail.with_cc("bob@acme.test"))
             .and_then(|mail| mail.with_cc(mailbox("cat@acme.test")))
             .and_then(|mail| mail.with_bcc(String::from("dan@acme.test")))
             .and_then(|mail| mail.with_reply_to("help@acme.test"))
+            .and_then(|mail| mail.with_reply_to("desk@acme.test"))
             .and_then(|mail| mail.with_from("Acme <no-reply@acme.test>"))
             .unwrap_or_else(|error| panic!("{error}"));
         let addresses = |list: &[Mailbox]| {
@@ -442,12 +532,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(mail.name(), "WelcomeMail");
-        assert_eq!(mail.to().address(), "ada@acme.test");
+        assert_eq!(addresses(mail.to()), ["ada@acme.test", "eli@acme.test"]);
         assert_eq!(addresses(mail.cc()), ["bob@acme.test", "cat@acme.test"]);
         assert_eq!(addresses(mail.bcc()), ["dan@acme.test"]);
         assert_eq!(
-            mail.reply_to().map(Mailbox::address),
-            Some("help@acme.test")
+            addresses(mail.reply_to()),
+            ["help@acme.test", "desk@acme.test"]
         );
         assert_eq!(mail.from().and_then(Mailbox::name), Some("Acme"));
 
@@ -476,7 +566,7 @@ mod tests {
             json!({
                 "v": 1,
                 "mail": "WelcomeMail",
-                "to": { "address": "ada@acme.test", "name": "Ada" },
+                "to": [{ "address": "ada@acme.test", "name": "Ada" }],
                 "bcc": [{ "address": "dan@acme.test" }],
                 "subject": "Héllo",
                 "text": "one\ntwo",
@@ -491,7 +581,7 @@ mod tests {
     fn decoding_runs_every_refusal_again_and_keeps_a_newer_format() {
         let stored = |changed: serde_json::Value| {
             let mut stored = json!({
-                "v": 1, "mail": "WelcomeMail", "to": { "address": "ada@acme.test" },
+                "v": 1, "mail": "WelcomeMail", "to": [{ "address": "ada@acme.test" }],
                 "subject": "Hello", "text": "text",
             });
             for (key, value) in changed.as_object().expect("an object") {
@@ -503,10 +593,15 @@ mod tests {
             json!({ "subject": "Hello\r\nBcc: eve@evil.test" }),
             json!({ "text": "a\0b" }),
             json!({ "mail": "a b" }),
-            json!({ "to": { "address": "ada@acme.test\n" } }),
+            json!({ "to": [{ "address": "ada@acme.test\n" }] }),
+            json!({ "to": [] }),
             json!({ "cc": [{ "address": "ada" }] }),
+            json!({ "headers": { "X-Order": "42\r\nBcc: eve@evil.test" } }),
+            json!({ "headers": { "Bcc": "eve@evil.test" } }),
+            json!({ "headers": { "X-Order: 42\r\nBcc": "eve@evil.test" } }),
         ] {
-            stored(refused.clone()).expect_err(&refused.to_string());
+            let error = stored(refused.clone()).expect_err(&refused.to_string());
+            assert!(!error.to_string().contains("eve"), "{error}");
         }
         let odd = stored(json!({ "color": "blue" })).expect("an unknown key is ignored");
         assert_eq!(odd.subject(), "Hello");

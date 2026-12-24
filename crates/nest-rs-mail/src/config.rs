@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use url::Host;
 
 use crate::backend::{Backend, Security};
 use crate::mailbox::host;
-use crate::{MailDkim, MailOAuth, MailRedirect, Mailbox};
+use crate::{MailDkim, MailOAuth, MailRedirect, Mailbox, headers};
 
 const DEFAULT_MAX_CONNECTIONS: u32 = 5;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -49,6 +50,13 @@ pub struct MailConfig {
     /// mail's sender; no header shows it, and a name beside the address is said
     /// nowhere. Read from `<PREFIX>_MAIL__RETURN_PATH`.
     pub return_path: Option<Mailbox>,
+    /// Where the answers to a mail naming no reply address go, in place of its sender.
+    /// Read from `<PREFIX>_MAIL__REPLY_TO`.
+    pub reply_to: Option<Mailbox>,
+    /// The headers each mail leaves with, unless it writes its own: `X-PM-Tag`, or
+    /// whatever its provider reads. Read from `<PREFIX>_MAIL__HEADERS`, a JSON object of
+    /// strings.
+    pub headers: BTreeMap<String, String>,
     /// Who the mails really go to: one address in place of all their recipients, or
     /// `none` for the recipients themselves. A staging deployment says one of the two,
     /// and a production profile, an undeclared one included, refuses an address. By
@@ -108,6 +116,8 @@ impl fmt::Debug for MailConfig {
             .field("from", &self.from)
             .field("hostname", &self.hostname)
             .field("return_path", &self.return_path)
+            .field("reply_to", &self.reply_to)
+            .field("headers", &self.headers.keys())
             .field("redirect_to", &self.redirect_to)
             .field("fallback", &self.fallback)
             .field("username", &self.username)
@@ -130,6 +140,8 @@ impl Default for MailConfig {
             from: None,
             hostname: None,
             return_path: None,
+            reply_to: None,
+            headers: BTreeMap::new(),
             redirect_to: MailRedirect::default(),
             fallback: None,
             username: Secret::new(String::new()),
@@ -168,6 +180,8 @@ impl Config for MailConfig {
                 .map(|set| set.value)
                 .or(base.hostname),
             return_path: resolve_mailbox(env, Self::RETURN_PATH, base.return_path)?,
+            reply_to: resolve_mailbox(env, Self::REPLY_TO, base.reply_to)?,
+            headers: env.json(Self::HEADERS.key())?.unwrap_or(base.headers),
             redirect_to: MailRedirect::overlay(env, Self::REDIRECT_TO.key(), base.redirect_to)?,
             fallback: env
                 .setting(Self::FALLBACK.key())?
@@ -201,6 +215,10 @@ impl MailConfig {
     pub const HOSTNAME: Field = Field::new("HOSTNAME", "MailConfig::hostname");
     /// [`return_path`](Self::return_path)'s key and path.
     pub const RETURN_PATH: Field = Field::new("RETURN_PATH", "MailConfig::return_path");
+    /// [`reply_to`](Self::reply_to)'s key and path.
+    pub const REPLY_TO: Field = Field::new("REPLY_TO", "MailConfig::reply_to");
+    /// [`headers`](Self::headers)'s key and path.
+    pub const HEADERS: Field = Field::new("HEADERS", "MailConfig::headers");
     /// [`redirect_to`](Self::redirect_to)'s key and path.
     pub const REDIRECT_TO: Field = Field::new("REDIRECT_TO", "MailConfig::redirect_to");
     /// [`fallback`](Self::fallback)'s key and path.
@@ -297,6 +315,9 @@ impl MailConfig {
     /// transport they name, if any.
     fn checked(&self, env: &ConfigService) -> nest_rs_config::Result<Option<Backend>> {
         self.tls.check(env)?;
+        headers::check_added(&self.headers).map_err(|why| {
+            ConfigError::parse(env.var_name(Self::HEADERS.key()), format!("a header {why}"))
+        })?;
         let backend = (!self.url.trim().is_empty())
             .then(|| Backend::parse(&self.url))
             .transpose()
@@ -710,25 +731,60 @@ mod tests {
     }
 
     #[test]
-    fn the_return_path_is_an_address_every_transport_reads() {
+    fn a_bounce_and_an_answer_go_to_an_address_every_transport_reads() {
         let from = ("FROM", "no-reply@acme.test");
         let bounced = ("RETURN_PATH", "bounces@acme.test");
+        let answered = ("REPLY_TO", "Help <help@acme.test>");
         under(Some("test"), || {
             for set in [
-                &[from, bounced][..],
-                &[from, bounced, ("URL", "memory:///")],
+                &[from, bounced, answered][..],
+                &[from, bounced, answered, ("URL", "memory:///")],
             ] {
-                let read = read(set).expect("a return path");
+                let read = read(set).expect("two addresses");
                 let address = read.return_path.as_ref().map(Mailbox::address);
                 assert_eq!(address, Some("bounces@acme.test"));
+                let address = read.reply_to.as_ref().map(Mailbox::address);
+                assert_eq!(address, Some("help@acme.test"));
             }
         });
-        let refused = read(&[from, ("RETURN_PATH", "s3cr3t")]).expect_err("no address");
-        assert!(
-            refused.contains(&var_name("mail", "RETURN_PATH")),
-            "{refused}"
+        for key in ["RETURN_PATH", "REPLY_TO"] {
+            let refused = read(&[from, (key, "s3cr3t")]).expect_err("no address");
+            assert!(refused.contains(&var_name("mail", key)), "{refused}");
+            assert!(!refused.contains("s3cr3t"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_header_is_read_and_one_no_mail_adds_is_refused_without_being_quoted() {
+        let from = ("FROM", "no-reply@acme.test");
+        let config = read(&[from, ("HEADERS", r#"{"X-Stream":"receipts"}"#)]).expect("a header");
+        assert_eq!(
+            config.headers,
+            BTreeMap::from([("X-Stream".into(), "receipts".into())])
         );
-        assert!(!refused.contains("s3cr3t"), "{refused}");
+        for (refused, said) in [
+            (
+                r#"{"Bcc":"s3cr3t"}"#,
+                "a header is written by the mail itself",
+            ),
+            (
+                r#"{"References":"s3cr3t"}"#,
+                "a header is written by `unsubscribe` or `in_reply_to` alone",
+            ),
+            (r#"{"s3cr3t:":"a"}"#, "a header is not named by 1 to 76"),
+            (r#"{"X-A":"s3cr3t","x-a":"b"}"#, "a header stands twice"),
+            (r#"{"s3cr3t":" "}"#, "a header has no value"),
+            (
+                r#"{"X-A":"s3cr3t\nBcc: b@b.test"}"#,
+                "a header holds a control character",
+            ),
+            (r#"{"X-A":["s3cr3t"]}"#, "invalid type"),
+        ] {
+            let printed = read(&[from, ("HEADERS", refused)]).expect_err(refused);
+            assert!(printed.contains(&var_name("mail", "HEADERS")), "{printed}");
+            assert!(printed.contains(said), "{printed}");
+            assert!(!printed.contains("s3cr3t"), "{printed}");
+        }
     }
 
     #[test]
@@ -769,12 +825,16 @@ mod tests {
                 ..MailOAuth::default()
             },
             from: "Acme <no-reply@acme.test>".parse().ok(),
+            reply_to: "Acme <help@acme.test>".parse().ok(),
+            headers: BTreeMap::from([("X-Stream".into(), "s3cr3t".into())]),
             ..MailConfig::default()
         };
         let printed = format!("{config:?}");
-        for marked in ["s3cr3t", "no-reply", "acme", "Acme"] {
+        for marked in ["s3cr3t", "no-reply", "help", "acme", "Acme"] {
             assert!(!printed.contains(marked), "{printed}");
         }
-        assert!(printed.contains("smtps://mail.test"), "{printed}");
+        for shown in ["smtps://mail.test", "X-Stream"] {
+            assert!(printed.contains(shown), "{printed}");
+        }
     }
 }

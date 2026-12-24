@@ -281,7 +281,8 @@ fn of<M: Mail>(mails: &[MailMessage]) -> Vec<MailMessage> {
 fn received<M: Mail>(mails: &[MailMessage], to: &Mailbox) -> Vec<MailMessage> {
     let mut received = of::<M>(mails);
     received.retain(|mail| {
-        std::iter::once(mail.to())
+        mail.to()
+            .iter()
             .chain(mail.cc())
             .chain(mail.bcc())
             .any(|recipient| recipient.address() == to.address())

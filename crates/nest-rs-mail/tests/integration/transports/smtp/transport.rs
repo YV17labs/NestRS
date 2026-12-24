@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
 use nest_rs_mail::{MailConfig, mail};
@@ -110,6 +112,155 @@ async fn a_bounce_returns_to_the_configured_address_and_no_header_shows_it() {
     assert!(head.contains("From: Acme <no-reply@acme.test>"), "{head}");
     assert!(!head.to_lowercase().contains("bounces"), "{head}");
     assert!(id.to_string().ends_with("@acme.test>"), "{id}");
+}
+
+#[mail(
+    subject = "{subject}",
+    text = "Hello",
+    unsubscribe = "https://acme.test/leave?by={who}",
+    in_reply_to = "{thread}",
+    headers("X-Order" = "{who}", "X-Note" = "{subject}")
+)]
+struct AnswerMail<'a> {
+    subject: &'a str,
+    who: u32,
+    thread: &'a str,
+}
+
+/// Each header of `data` but the framework's own, unfolded.
+fn added(data: &str) -> Vec<String> {
+    let head = headers(data).replace("\r\n ", " ");
+    let own = ["From", "Message-ID", "Date", "MIME-Version", "Content-"];
+    let added = head
+        .lines()
+        .filter(|line| !own.iter().any(|name| line.starts_with(name)));
+    added.map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn a_mail_leaves_with_its_own_headers_and_its_deployment_s_where_it_writes_none() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let config = MailConfig {
+        reply_to: "Help <help@acme.test>".parse().ok(),
+        headers: [("X-Stream", "receipts"), ("x-order", "0")]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into(),
+        ..dialling(&peer, &authority)
+    };
+    let (_app, mailer) = booted(config).await;
+    let answer = AnswerMail {
+        subject: "Re: Zo\u{e9}",
+        who: 42,
+        thread: "<1=?a?=@acme.test> <2@home.test>",
+    };
+    let first = answer
+        .to("ada@home.test")
+        .and_then(|mail| mail.with_to("Eli <eli@home.test>"))
+        .and_then(|mail| mail.with_reply_to("desk@acme.test"))
+        .and_then(|mail| mail.with_reply_to("Desk <two@acme.test>"));
+    mailer.send(first.expect("a mail")).await.expect("accepted");
+    let plain = WELCOME.to("ada@home.test").expect("a mail");
+    mailer.send(plain).await.expect("accepted");
+
+    let [first, plain] = &peer.messages()[..] else {
+        panic!("two mails");
+    };
+    assert_eq!(first.to, ["ada@home.test", "eli@home.test"]);
+    assert_eq!(
+        added(&first.data),
+        [
+            "To: ada@home.test, Eli <eli@home.test>",
+            "Reply-To: desk@acme.test, Desk <two@acme.test>",
+            "Subject: Re: =?utf-8?b?Wm/DqQ==?=",
+            "In-Reply-To: <2@home.test>",
+            "List-Unsubscribe: <https://acme.test/leave?by=42>",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+            "References: <1=?a?=@acme.test> <2@home.test>",
+            "X-Note: Re: =?utf-8?b?Wm/DqQ==?=",
+            "X-Order: 42",
+            "X-Stream: receipts",
+        ],
+        "an answer is not said to be automatic"
+    );
+    assert_eq!(
+        added(&plain.data),
+        [
+            "To: ada@home.test",
+            "Reply-To: Help <help@acme.test>",
+            "Subject: Subject-marked Name-marked",
+            "Auto-Submitted: auto-generated",
+            "X-Stream: receipts",
+            "x-order: 0",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_subject_a_reader_would_misread_is_encoded_whole() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let subjects = [
+        "=?utf-8?q?Eve?=",
+        "Paid =?utf-8?b?RXZl?= today",
+        &"\u{e9}t".repeat(700),
+        &format!("a{}b", " ".repeat(1200)),
+        &"word".repeat(300),
+    ];
+    for subject in subjects {
+        let mail = AnswerMail {
+            subject,
+            who: 1,
+            thread: "",
+        };
+        let mail = mail.to("ada@home.test").expect("a mail");
+        mailer.send(mail).await.expect("accepted");
+        let data = peer.messages().pop().expect("a mail").data;
+        assert!(
+            headers(&data).lines().all(|line| line.len() <= 76),
+            "{data}"
+        );
+        for name in ["Subject:", "X-Note:"] {
+            let line = added(&data)
+                .into_iter()
+                .find_map(|line| line.strip_prefix(name).map(str::to_owned))
+                .expect(name);
+            let read: Vec<u8> = line
+                .split_ascii_whitespace()
+                .flat_map(|word| {
+                    let word = word.strip_circumfix("=?utf-8?b?", "?=").expect("encoded");
+                    let word = BASE64.decode(word).expect("base64");
+                    assert!(str::from_utf8(&word).is_ok(), "a character cut in two");
+                    word
+                })
+                .collect();
+            assert_eq!(String::from_utf8(read).as_deref(), Ok(subject), "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_long_header_its_provider_reads_is_folded_and_never_encoded() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let listed = vec!["\"ada@home.test\""; 100].join(", ");
+    let read = format!("{{\"to\": [{listed}]}}");
+    let mail = AnswerMail {
+        subject: &read,
+        who: 1,
+        thread: "",
+    };
+    let mail = mail.to("ada@home.test").expect("a mail");
+    mailer.send(mail).await.expect("accepted");
+    let data = peer.messages().pop().expect("a mail").data;
+    assert!(
+        headers(&data).lines().all(|line| line.len() <= 76),
+        "{data}"
+    );
+    let added = added(&data);
+    assert!(added.contains(&format!("X-Note: {read}")), "{added:?}");
 }
 
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]

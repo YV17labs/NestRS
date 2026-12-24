@@ -312,8 +312,11 @@ fn a_custom_env_prefix_reaches_every_artifact_that_names_a_variable() {
                 !read(workspace, ".env").contains("ENV_PREFIX"),
                 "the prefix cannot come from `.env` — the runtime aborts on it",
             );
-            assert!(read(workspace, ".env.development").contains("ACME_SEAORM__URL="));
-            assert!(read(workspace, ".env.test").contains("ACME_SEAORM__URL="));
+            for file in [".env.development", ".env.test"] {
+                for key in ["\nACME_SEAORM__URL=", "\nACME_ENCRYPTION__KEY="] {
+                    assert!(read(workspace, file).contains(key), "{file} names no {key}");
+                }
+            }
             assert!(
                 read(workspace, ".env.development").contains("\nRUST_LOG="),
                 "the console's filter is the ecosystem's, which no prefix renames",

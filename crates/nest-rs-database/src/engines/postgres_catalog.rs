@@ -12,26 +12,39 @@ use crate::entity::EntityInfo;
 /// The advisory lock a run of migrations holds: `nestrs`, in ASCII. A database's are its own.
 pub const MIGRATION_LOCK: i64 = 0x6e65_7374_7273;
 
-/// Two statements in one exchange: whether a migration runs, asked before the tables so that
-/// none is read older than its answer, and the schemas a name with none is looked for in;
-/// then the table under each name, a row for each. A trigger that runs before each row
-/// inserted, `tgtype & 7`, may fill any of its columns.
+/// One exchange, so one transaction, which what it sets does not outlive. Whether a migration
+/// runs is asked before the tables, so that none is read older than its answer; then the table
+/// under each name, a row for each. A trigger that runs before each row inserted,
+/// `tgtype & 7`, may fill any of its columns.
 ///
-/// `pg_get_expr` waits for a table another session is altering. Where that may be the
-/// migration's, the first statement has the second refused at once ([`HELD`]), for its
-/// transaction alone.
+/// It reads as the app's role, on a path another may create in: past the first statement, whose
+/// every name says its schema, nothing but the server's own is called (CVE-2018-1058). The
+/// schemas of that path are kept for `tables` and `types`, what a name with none finds there.
 ///
 /// Every role reads all of it: `information_schema` hides what the role has no right on, and
 /// `to_regclass` refuses to answer.
 const CATALOG: &str = r#"
-SELECT migrating, array_to_string(current_schemas(false), ', '),
-    CASE WHEN migrating THEN set_config('lock_timeout', '1', true) END
+SELECT pg_catalog.array_to_string(pg_catalog.current_schemas(false), ', '), pg_catalog.set_config(
+    'nestrs.schemas', pg_catalog.current_schemas(false)::pg_catalog.text, true);
+SET LOCAL search_path = pg_catalog;
+SELECT migrating, CASE WHEN migrating THEN set_config('lock_timeout', '1', true) END
 FROM (SELECT EXISTS (
     SELECT FROM pg_locks
     WHERE locktype = 'advisory' AND objsubid = 1
         AND (classid::bigint << 32 | objid::bigint) = {lock}
         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
 )) run (migrating);
+WITH path (schema, place) AS (
+    SELECT n.oid, p.place
+    FROM unnest(current_setting('nestrs.schemas')::name[]) WITH ORDINALITY p (name, place)
+    JOIN pg_namespace n ON n.nspname = p.name
+), tables (oid) AS (
+    SELECT DISTINCT ON (relname) oid FROM pg_class JOIN path ON schema = relnamespace
+    ORDER BY relname, place
+), types (oid) AS (
+    SELECT DISTINCT ON (typname) oid FROM pg_type JOIN path ON schema = typnamespace
+    ORDER BY typname, place
+)
 SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
     'name', c.nspname || '.' || c.relname,
     'kind', CASE c.relkind WHEN 'v' THEN 'a view' WHEN 'm' THEN 'a materialized view'
@@ -41,7 +54,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
             'name', a.attname,
             'sql', CASE
                 WHEN e.typtype = 'e' THEN ARRAY[format('"%s"."%s"%s', s.nspname, e.typname, list)]
-                    || CASE WHEN pg_type_is_visible(e.oid)
+                    || CASE WHEN e.oid IN (TABLE types)
                         THEN ARRAY[format('"%s"%s', e.typname, list)] END
                 WHEN NOT l.collisdeterministic
                     THEN ARRAY[word || ' under the nondeterministic collation ' || l.collname]
@@ -90,7 +103,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                 JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = p.here
                 JOIN pg_attribute b ON b.attrelid = k.confrelid AND b.attnum = p.there),
             'tables', ARRAY[s.nspname || '.' || f.relname]
-                || CASE WHEN pg_table_is_visible(f.oid) THEN ARRAY[f.relname::text] END,
+                || CASE WHEN f.oid IN (TABLE tables) THEN ARRAY[f.relname::text] END,
             'on_delete', CASE k.confdeltype WHEN 'c' THEN 'cascade' WHEN 'n' THEN 'set null'
                 WHEN 'd' THEN 'set default' ELSE 'restrict' END)
         FROM pg_constraint k
@@ -109,7 +122,7 @@ LEFT JOIN LATERAL (
         WHERE tgrelid = c.oid AND tgtype & 7 = 7 AND tgenabled IN ('O', 'A')) AS triggered
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relname = asked.name AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-        AND CASE WHEN asked.schema IS NULL THEN pg_table_is_visible(c.oid)
+        AND CASE WHEN asked.schema IS NULL THEN c.oid IN (TABLE tables)
             ELSE n.nspname = asked.schema END
 ) c ON true
 ORDER BY asked.place"#;
@@ -155,15 +168,17 @@ pub(super) fn read(
         rows => rows?,
     };
     let unread = || EngineError::met(ErrorClass::Refused, "the catalog's answer does not read");
-    let (first, tables) = rows.split_first().ok_or_else(unread)?;
+    let [schemas, run, tables @ ..] = &*rows else {
+        return Err(unread());
+    };
     let tables = tables.iter().map(|row| {
         let table: Option<String> = row.try_get(0).map_err(|met| refused(&met))?;
         let table = table.map(|table| serde_json::from_str(&table).ok().ok_or_else(unread));
         table.transpose()
     });
     Ok(Catalog {
-        migrating: first.try_get(0).map_err(|met| refused(&met))?,
-        schemas: first.try_get(1).map_err(|met| refused(&met))?,
+        migrating: run.try_get(0).map_err(|met| refused(&met))?,
+        schemas: schemas.try_get(0).map_err(|met| refused(&met))?,
         tables: tables.collect::<Result<_, _>>()?,
     })
 }

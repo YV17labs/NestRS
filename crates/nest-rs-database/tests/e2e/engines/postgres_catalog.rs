@@ -108,7 +108,7 @@ async fn a_column_an_index_and_a_key_count_where_a_statement_may_rely_on_them() 
         "Pair.e: no unique index on (e)",
         "Pair: no unique index on (c, d)",
         "Word.id: the column has no default, and an insert leaves it to the database",
-        "Word.folded: the column is citext, and the field reads text",
+        "Word.folded: the column is public.citext, and the field reads text",
         "Word.padded: the column is character, and the field reads text",
         "Word.unordered: the column is text under the nondeterministic collation folding, and \
          the field reads text",

@@ -159,6 +159,27 @@ async fn an_app_starts_on_a_database_that_holds_what_its_entities_say() {
     assert!(!of_none.contains("entity_proof"), "{of_none}");
 }
 
+/// What a role that may create in a schema of the app's path leaves there: a function of the
+/// server's own name, and nearer matches than its own for what a text on the catalog gives
+/// them (CVE-2018-1058).
+const TRAPS: &str = "
+    CREATE FUNCTION sprung() RETURNS text LANGUAGE plpgsql AS 'BEGIN RAISE ''sprung''; END';
+    CREATE FUNCTION current_schemas(boolean) RETURNS name[] LANGUAGE sql AS 'SELECT ARRAY[sprung()]';
+    CREATE FUNCTION array_to_string(name[], text) RETURNS text LANGUAGE sql AS 'SELECT sprung()';
+    CREATE FUNCTION unnest(text[]) RETURNS SETOF text LANGUAGE sql AS 'SELECT sprung()';
+    CREATE FUNCTION joined(name, text) RETURNS text LANGUAGE sql AS 'SELECT sprung()';
+    CREATE OPERATOR || (LEFTARG = name, RIGHTARG = text, FUNCTION = joined);
+    DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, pg_catalog',
+        current_database()); END $$;
+";
+
+#[tokio::test]
+async fn an_app_reads_the_catalog_with_the_servers_own_functions_alone() {
+    let database = holding(&format!("{TABLES}{TRAPS}")).await;
+    let app = boot::<blog::BlogModule>(&database, LONG).await;
+    app.expect("it boots").close().await;
+}
+
 #[tokio::test]
 async fn an_empty_database_says_the_command_that_fills_it_once() {
     let (empty, other) = tokio::join!(empty(), empty());

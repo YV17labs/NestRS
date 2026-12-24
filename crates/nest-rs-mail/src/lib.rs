@@ -3,7 +3,8 @@
 //! A mail is a struct under `#[mail]`, addressed to a [`Mailbox`] and carried as
 //! a [`MailMessage`], values that refuse what no mail can hold, a header
 //! injection first; a failure is a [`MailError`], which says whether sending
-//! again could end otherwise.
+//! again could end otherwise. It carries its files as [`MailAttachment`]s, one the
+//! app made or one its storage holds, read when the mail leaves.
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,

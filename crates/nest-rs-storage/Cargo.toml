@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Object storage for NestRS: an injectable Storage client (presigned PUT/GET, head, byte and streamed read/write, prefix listing) over the `object_store` crate, whose backend the store's URL picks — s3:// for AWS S3 and servers speaking its API, memory:/// for development and tests — proved at boot, and its readiness indicator, which StorageModule attaches (feature `health`)."
+description = "Object storage for NestRS: an injectable Storage client (presigned PUT/GET, head, byte and streamed read/write, prefix listing) over the `object_store` crate, whose backend the store's URL picks — s3:// for AWS S3 and servers speaking its API, memory:/// for development and tests — proved at boot, and its readiness indicator, which StorageModule attaches (feature `health`), and the files a mail names by their key (feature `mail`)."
 keywords = ["framework", "nestrs", "storage", "s3", "object-store"]
 categories = ["web-programming", "filesystem"]
 

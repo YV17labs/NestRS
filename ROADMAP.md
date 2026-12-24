@@ -205,7 +205,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 |---|---|---|---|---|---|
 | 2 | Distributed locks | `nest-rs-locks`, plus Valkey and SeaORM bindings | 25–40 h | — | Proposed |
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
-| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-is-signed-and-fails-over` |
+| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-carries-files` |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
 | 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
@@ -298,9 +298,10 @@ Ours are held to semver from their first release: each design is settled before 
   encrypted, so a reset link is pushed like any other, and `Mailer::send` sends one at once; `.mail_capture()` reads
   both in a test. Mails are signed with DKIM; the server is signed in to with a password or an OAuth token; an app names
   several mailers, each with its server and its queue, and one takes over from another; a staging deployment sends to
-  one address; `Mailer::check` asks the server; two events say how a mail ended.
+  one address; `Mailer::check` asks the server; two events say how a mail ended. A mail carries files, made by the app
+  or read from its storage, an invitation, a one-click unsubscribe link, its thread and any other header.
 - **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
-  part and preview; attachments and inline images; the unsubscribe headers.
+  part and preview; inline images; a link read out of a mail by the test double.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;

@@ -22,8 +22,13 @@ pub struct NewsletterService {
 }
 
 impl NewsletterService {
-    pub async fn send_issue(&self, reader: &User, issue: &Issue) -> Result<(), MailError> {
-        let mail = IssueMail { title: &issue.title, text: &issue.text };
+    pub async fn send_issue(
+        &self,
+        reader: &User,
+        issue: &Issue,
+        leave: String,
+    ) -> Result<(), MailError> {
+        let mail = IssueMail { title: &issue.title, text: &issue.text, leave };
         self.mailer.send(mail.to(&reader.email)?).await?;
         Ok(())
     }
@@ -31,6 +36,7 @@ impl NewsletterService {
 ```
 
 `Mailer<Newsletter>` has its own server, sender, pool of connections and signature.
+`leave` is the reader's [unsubscribe link](/mail/#serving-the-unsubscribe-link).
 
 ## Install
 
@@ -67,15 +73,15 @@ NESTRS_MAIL__NEWSLETTER__URL=smtps://smtp.letters.example
 NESTRS_MAIL__NEWSLETTER__FROM="Publish's letter <letter@letters.example>"
 ```
 
-It inherits nothing from the default mailer: a sender, a key or a password set for one
-is never used by the other. `MailModule::for_root((Newsletter, cfg))` pins it in code.
+It inherits nothing from the default mailer: a sender, a header, a key or a password set
+for one is never used by the other. `MailModule::for_root((Newsletter, cfg))` pins it in code.
 
 ### Pushing on its queue
 
 `MailQueue::of` names the queue of a mailer, `nestrs_mail_newsletter` here:
 
 ```rust title="crates/features/src/newsletter/service.rs"
-let mail = IssueMail { title: &issue.title, text: &issue.text }.to(&reader.email)?;
+let mail = IssueMail { title: &issue.title, text: &issue.text, leave }.to(&reader.email)?;
 self.jobs.push(MailQueue::of(Newsletter), mail).await?;
 ```
 

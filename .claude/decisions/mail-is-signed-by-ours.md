@@ -35,3 +35,13 @@ signature that leaves a header open lets anyone add a second one.
 
 Held by the unit suite of `crates/nest-rs-mail/src/signer.rs`, and by
 `tests/integration/signer.rs`, whose verifier shares no code with the signer.
+
+## 2026-12-24 — the signed headers are a closed list
+
+A mail now writes headers of its own, so the list is said: the fourteen a reader or its
+provider acts on, `In-Reply-To`, `References` and the unsubscribe pair RFC 8058 §4 wants signed
+among them, each named once more than it stands. The body's hash covers the files.
+
+**Refused:** signing every header the mail writes. A provider removes the ones it reads, a
+tag's for instance, and a signature naming a header that is gone no longer verifies
+(RFC 6376 §5.4.1).

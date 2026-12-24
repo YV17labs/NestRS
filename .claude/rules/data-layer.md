@@ -552,3 +552,10 @@ one implementation of `Scalar` and of the capabilities it has, never a branch el
 an operator asks for one, so a `Secret` is never ordered and a document never compared whole;
 one holding a `Secret` is never sent. `Select::unscoped`, `Insert::unscoped` and
 `Update::unscoped` are for the crate and its tests, until `Repo` filters.
+
+An entity belongs to the innermost module whose folder holds it, and the boot compares those of
+the modules an app imports with their tables, so a schema that is not theirs refuses it
+(`.claude/decisions/the-boot-holds-entities-to-the-schema.md`). What an entity comes to say of its
+table goes in `TableShape`, from the entity and from the catalog, and `differences` compares it:
+never a check of its own, which review holds. No text of an expression leaves the catalog, since
+it may hold a value.

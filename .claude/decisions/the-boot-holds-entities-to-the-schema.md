@@ -1,0 +1,114 @@
+# An app does not start on tables that are not what its entities say
+
+2026-12-24. An entity says what a table is, and until now nothing read the table: a column of
+another type failed the first request that met it, and a missing unique index let a duplicate
+in. The pool's proof at boot now reads the catalog and compares it with the entities of the
+modules the app imports. Correctness decided what follows, then simplicity. Nothing public
+names any of it until apps are handed the ORM.
+
+**What it guarantees** (`nest-rs-database/src/`: `table_shape.rs`, `difference.rs`,
+`entity_proof.rs`, `engines/postgres_catalog.rs`):
+
+- One description of a table, `TableShape`, made from the entity on one side and from the
+  catalog on the other, and one function, `differences`, that compares the two and answers
+  values. The refusal and the lines are written from them, and the draft of a migration will
+  be.
+- What refuses the boot is what no deployment means: a table, a column, a label, a unique index
+  or a foreign key missing, a view or a foreign table in its place, another type, a null no field
+  reads, a column the role may not read, one the database computes and the app gives, and one an
+  insert leaves to the database that nothing fills: no default, its domain's included, no
+  identity, no trigger run before each row inserted.
+- The refusal names each at once, a line each, since each turn costs a deployment; the
+  wiring's own, met at a desk, are one at a time (`boot-refusal-order.md`). On a database
+  holding none of the tables it says the command, and no list. A missing table is said with the
+  schemas it was looked for in, so one the role may not enter is seen missing from them. What
+  whoever creates a type chose, its name, is escaped (CWE-117).
+- What a deployment may mean is said at `warn` and passes. A migration runs before the binary
+  that knows it, so what the table has and the entity does not know refuses nothing: a label, a
+  column an insert will lack, a `deleted_at` no entity reads; one an insert may leave out
+  passes in silence. A migration in two releases ends on a column never null, which the pods
+  still serving read behind an `Option`. An operator may withhold a write: `INSERT` is asked of
+  each column the entity names, since an insert names them all, and `UPDATE` of any. And a plain
+  index missing is slow, not wrong.
+- An app that worked starts again after a rollback, a restart or a scale-up. So two more are said
+  and pass: a `unique` whose only index holds the live rows, where the entity knows no
+  `deleted_at`, and a foreign key that deletes otherwise than the relation says. A missing
+  foreign key is refused.
+- An app starting while `migrate up` runs waits for it, the connect timeout at most, and is then
+  refused saying that a migration still runs. One whose tables are already right starts at once,
+  unless the run is altering one of them.
+- A table any other session holds, a `VACUUM FULL` or another tool's migration, is waited for as
+  well, and so is an answer that does not read, which a column dropped as it is read gives. Each
+  wait is said at `warn` with what it is for. The pool's proof and this one share one connect
+  timeout.
+- Nothing another role left on the app's `search_path` is called (CVE-2018-1058). The text keeps
+  the path, sets it to `pg_catalog` for its transaction, and finds a name with no schema by what
+  it kept. A run of migrations writes `pg_catalog.` and exact types instead: an event trigger of
+  the app's runs under the path its statements see.
+- An app a test boots on a clone of its migrations is held the same way, so a suite finds a wrong
+  entity (`a-test-clones-its-database.md`).
+- An entity belongs to the innermost module whose folder holds it. An app that links a module it
+  does not import is not held to its tables, and an entity in no module's folder is named at
+  `warn`.
+- The names of the schema leave the catalog, an enum's labels among them, and no text of a
+  default, a check, an index's condition or a generated column: each may hold a value.
+- It is one exchange whatever the number of entities. Measured that day over TLS on the dev
+  container's Postgres 18, in a new session: 2 ms for five tables, 6 for fifty, 21 for two
+  hundred, the path's rule adding under 2 since. The handshake before it takes 14.
+
+**Refused:**
+
+- **`information_schema`.** It hides what the role has no right on, so a missing right would read
+  as a missing table.
+- **A switch that turns it off.** The one app to need it reads through a role that writes
+  nothing, or writes one table by inserts alone, and it starts.
+- **Refusing a role that may not write.** An entity does not say which writes its app does.
+- **Refusing a `deleted_at` that no entity of the table reads.** The pods already serving would go
+  on, and none of them could start again: the release could not be undone. Where another entity
+  reads it, the app disagrees with itself, and is refused.
+- **A word on a column's size.** No entity says one: a length is a rule of validation, and a
+  precision is SQL written by hand. Refused, a `numeric(10, 2)` would ask for a switch; said at
+  `warn`, it would be at every boot, with nothing to correct. The row a write answers is the one
+  stored, and what a column does not hold the server refuses (`the-orm-types-its-writes.md`).
+- **Listing entities in `providers`**, which holds what is injected; **every entity linked**,
+  which would hold an app to the tables of modules it never imports.
+- **Waiting in the server for the migration's lock**, or for a table it alters, which
+  `pg_get_expr` does. A waiting session holds a snapshot, and the run's
+  `CREATE INDEX CONCURRENTLY` waits for it for ever (`migrations-go-up-and-down.md`); and an app
+  that waits there is told only that the database does not answer. Whoever holds the table, the
+  reading gives way after a millisecond and is asked again.
+- **Passing a table keyed by more than the entity says.** A table in partitions holds no unique
+  index on `id` alone, so nothing stops two rows of one `id`. The way out is the entity's: both
+  columns `#[column(key)]`.
+- **Reading the lock and the tables in one statement.** Its snapshot is older than what it reads
+  of the lock, so a run ending between the two would be taken for one that never came. They are
+  two statements of one exchange, the lock first.
+- **A check of its own for each thing that may differ.** What an entity comes to say goes in both
+  descriptions, and is compared there.
+
+**Known limits:**
+
+- Once the app runs, a change of the schema is met by the statement that meets it
+  (`the-orm-types-its-entities.md`).
+- A migration run by another tool holds no lock the app knows, a replica shows none of its
+  primary's, and an app that starts before its migration does not wait for it: each is refused,
+  and its supervisor starts it again.
+- A run that starts between the two statements, about a millisecond, is not seen, and the app may
+  be refused in the middle of it.
+- A rename carried by a view of the old name, which serves the pods of the last release, refuses
+  them once they start again: an entity reads a table. That release is then neither scaled up
+  nor rolled back to, which is what the check costs there.
+- The app's own queries run on its path, and an operator or a function another role created there
+  may stand in for the server's. Postgres 15 and later let no other role create in `public`; an
+  older database upgraded in place still may.
+- Not compared: a check, what a default gives, a sequence, what a trigger does, a policy, a
+  partition; the method, the collation and the name of an index; whether a foreign key was
+  validated or is enforced.
+- An entity of a module the app does not import is not compared, even where a relation of one it
+  does import points to it.
+- A second entity of a table may leave out the `updated_at` another one says: its updates stamp
+  nothing, and nothing says so.
+- A domain over an enum is refused by its name. One over a domain is read by its base, but a
+  `NOT NULL` said by the inner one alone is not seen: the column reads as one that may be null.
+- It was not run behind PgBouncer. The statements go in one message, prepare nothing and set
+  nothing past their own transaction, so one connection of the server runs both.

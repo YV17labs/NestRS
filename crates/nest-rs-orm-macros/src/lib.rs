@@ -42,6 +42,10 @@ mod relation;
 /// reaches each one left out, but a generated one. `NewPost::from(post)` copies a row, and
 /// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
+/// An entity belongs to the innermost module whose folder holds it. An app that imports this
+/// module does not start on a table that is not what the entity says, and is told what differs,
+/// field by field.
+///
 /// On a field, `#[column(…)]` takes:
 ///
 /// - `name = "ref"` — the column's name; the field's when unsaid.

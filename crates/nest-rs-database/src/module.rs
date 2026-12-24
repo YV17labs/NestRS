@@ -11,8 +11,8 @@ use crate::entity_proof::prove_entities;
 use crate::inventory::imported_entities;
 use crate::pool::DatabasePool;
 
-/// The database: its one pool, opened and proved as the app boots, and closed
-/// once every shutdown hook ran.
+/// The database: its one pool, opened and proved as the app boots, then compared with
+/// the entities of the modules the app imports, and closed once every shutdown hook ran.
 ///
 /// Imported bare it reads `<PREFIX>_DATABASE__*`. It binds nothing to the unit of
 /// work, so what runs through [`run_unit`](crate::run_unit) does not reach it. It

@@ -464,8 +464,9 @@ Ours are held to semver from their first release: each design is settled before 
   and `nest-rs-orm-macros` its decorators. `nest-rs-database`, the port, gains the connection and the engines, so its
   variable is read off its stem, `<PREFIX>_DATABASE__URL`, in place of today's `<PREFIX>_SEAORM__URL`.
 - **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres. The pool, the entities
-  with every column type, the conditions, the reads and the writes of one row are built, and no app reaches them yet
-  (`the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`):
+  with every column type, the conditions, the reads, the writes of one row and the boot's comparison of the entities
+  with their tables are built, and no app reaches them yet (`the-orm-types-its-entities.md`,
+  `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`):
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

@@ -60,7 +60,7 @@ help: the trait `nest_rs::database::__private::Listed` is implemented for `Vec<u
    | / scalars! {
    | |     Uuid => Uuid,
    | |     String => Text,
-   | |     i16 => SmallInt,
+   | |     i8 => SmallInt,
 ...  |
    | |     LocalDateTime => LocalDateTime,
    | | }
@@ -96,7 +96,7 @@ help: the trait `nest_rs::database::__private::Ranked` is implemented for `Vec<u
    | / scalars! {
    | |     Uuid => Uuid,
    | |     String => Text,
-   | |     i16 => SmallInt,
+   | |     i8 => SmallInt,
 ...  |
    | |     LocalDateTime => LocalDateTime,
    | | }

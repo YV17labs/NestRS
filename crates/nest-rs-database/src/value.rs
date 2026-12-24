@@ -273,12 +273,12 @@ macro_rules! scalars {
             const SQL: SqlType = SqlType::$sql;
 
             fn into_value(self) -> Value {
-                Value::$sql(self)
+                Value::$sql(self.into())
             }
 
             fn from_value(value: Value) -> Result<Self, String> {
                 match value {
-                    Value::$sql(held) => Ok(held),
+                    Value::$sql(held) => Self::try_from(held).ok().ok_or_else(is_no::<Self>),
                     other => Err(other.kind()),
                 }
             }
@@ -295,6 +295,7 @@ macro_rules! scalars {
 scalars! {
     Uuid => Uuid,
     String => Text,
+    i8 => SmallInt,
     i16 => SmallInt,
     i32 => Int,
     i64 => BigInt,
@@ -314,25 +315,6 @@ scalars! {
 pub fn is_no<T>() -> String {
     format!("one that is no `{}`", short_type_name::<T>())
 }
-
-impl Scalar for i8 {
-    const SQL: SqlType = SqlType::SmallInt;
-
-    fn into_value(self) -> Value {
-        Value::SmallInt(self.into())
-    }
-
-    fn from_value(value: Value) -> Result<Self, String> {
-        let held = <i16 as Scalar>::from_value(value)?;
-        Self::try_from(held).ok().ok_or_else(is_no::<Self>)
-    }
-}
-
-impl Whole for i8 {}
-impl Equal for i8 {}
-impl Listed for i8 {}
-impl Ordered for i8 {}
-impl Ranked for i8 {}
 
 impl Scalar for Secret<String> {
     const SQL: SqlType = SqlType::Text;

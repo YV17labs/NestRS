@@ -50,9 +50,16 @@ async fn an_update_answers_the_live_row_as_it_leaves_it() {
     let moved = post().set(Post::billing.city, "Lyon").run(lease).await;
     let moved = moved.expect("it runs").expect("the live row");
     assert_eq!(moved.billing.map(|at| at.city), Some("Lyon".into()));
+    let lowered = || post().set(Post::billing.city, Post::billing.city.ignore_case());
+    let moved = lowered().run(lease).await.expect("it runs");
+    let moved = moved.expect("the live row").billing;
+    assert_eq!(moved.map(|at| at.city), Some("lyon".into()));
     let emptied = post().set(Post::billing, None).run(lease).await;
     let emptied = emptied.expect("it runs").expect("the live row");
     assert_eq!(emptied.billing, None);
+    let missing = lowered().run(lease).await.expect("it runs");
+    let emptied = missing.expect("the live row");
+    assert_eq!(emptied.billing, None, "a missing group stays one");
 
     let still = post().set_if_some(Post::title, None::<String>).run(lease);
     assert_eq!(still.await.expect("it reads"), Some(emptied));

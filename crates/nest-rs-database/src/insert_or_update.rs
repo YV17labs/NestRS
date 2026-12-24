@@ -9,6 +9,7 @@ use crate::expression::{Expr, Expression};
 use crate::insert::Insert;
 use crate::insertion::Insertion;
 use crate::lease::Lease;
+use crate::order::Nulls;
 use crate::settable::Settable;
 use crate::statement::Statement;
 use crate::unique_key::UniqueKey;
@@ -83,7 +84,7 @@ fn kept(entity: &EntityInfo) -> Vec<ColumnName> {
 
 impl<E, T: ColumnType> Column<E, T> {
     /// What the insert gives it, in an update an `.or_update` sets.
-    pub fn given(self) -> Expression<E, T> {
+    pub fn given(self) -> Expression<E, <T::Nulls as Nulls>::Of<T>> {
         Expression::new(Expr::Given(self.name))
     }
 }

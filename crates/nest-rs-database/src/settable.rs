@@ -3,6 +3,7 @@
 use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::comparison::Compared;
+use crate::expression::{Expr, Expression};
 use crate::order::{Said, Unsaid};
 use crate::value::{ColumnType, Scalar, Value};
 
@@ -44,6 +45,21 @@ where
 {
     fn set(self, value: V, changes: &mut Changeset) {
         Column::<E, T>::of(self.name).set(value, changes);
+    }
+}
+
+/// Why a member is not computed from another optional group's.
+const ELSEWHERE: &str = "a member of an optional group is computed from itself, or it would be null \
+                         where the group it is computed from is missing: write `expression!` with \
+                         a `coalesce`";
+
+/// Computed from itself, a member is null where its own group is missing, and there alone.
+#[diagnostic::do_not_recommend]
+impl<E, T: Scalar> Settable<E, E, Expression<E, InGroup<T>>, Unsaid> for Column<E, InGroup<T>> {
+    fn set(self, value: Expression<E, InGroup<T>>, changes: &mut Changeset) {
+        let to = Expr::from(value);
+        let refused = Expr::Value(Value::Refused(T::SQL, ELSEWHERE));
+        changes.put(self.name, if to.reads(self.name) { to } else { refused });
     }
 }
 

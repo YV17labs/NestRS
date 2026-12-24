@@ -33,6 +33,16 @@ impl Expr {
         }
     }
 
+    /// Whether it is computed from the column `name`.
+    pub(crate) fn reads(&self, name: ColumnName) -> bool {
+        match self {
+            Self::Column(read) => *read == name,
+            Self::Caseless(held) => held.reads(name),
+            Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(name)),
+            _ => false,
+        }
+    }
+
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),

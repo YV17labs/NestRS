@@ -15,6 +15,12 @@ struct Address {
     city: String,
 }
 
+#[column_group]
+struct Quota {
+    used: i64,
+    limit: i64,
+}
+
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Post {
@@ -25,6 +31,8 @@ struct Post {
     labels: Vec<String>,
     preferences: Option<Json<Preferences>>,
     billing: Option<Address>,
+    quota: Option<Quota>,
+    spent: Option<Quota>,
     updated_at: Timestamp,
     deleted_at: Option<Timestamp>,
 }
@@ -107,6 +115,16 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
             r#""billing_city" = $1::text"#,
             vec![text("Lyon")],
         ),
+        (
+            post().set(Post::views, 10 - Post::views * 2),
+            r#""views" = (($1::bigint) - (t1."views" * ($2::bigint)))"#,
+            vec![Value::BigInt(10), Value::BigInt(2)],
+        ),
+        (
+            post().set(Post::quota.used, (Post::quota.used + 1) * Post::views),
+            r#""quota_used" = ((t1."quota_used" + ($1::bigint)) * t1."views")"#,
+            vec![Value::BigInt(1)],
+        ),
     ] {
         let update = update.statement();
         assert_eq!(set(&update), (written, &*values));
@@ -138,4 +156,13 @@ fn a_document_is_set_whole_or_by_its_places() {
         r#""preferences" = $1::jsonb, "preferences"[$2::text] = $3::jsonb"#
     );
     assert!(matches!(values[2], Value::Refused(_, why) if why.contains("write one of the two")));
+}
+
+/// The other group missing, this one would lose one of its members, or all it has.
+#[test]
+fn a_member_of_an_optional_group_is_computed_from_itself_and_no_other_group() {
+    let elsewhere = Update::<Post>::unscoped(7).set(Post::quota.used, Post::spent.used + 1);
+    let elsewhere = elsewhere.statement();
+    let (_, values) = set(&elsewhere);
+    assert!(matches!(values, [Value::Refused(_, why)] if why.contains("computed from itself")));
 }

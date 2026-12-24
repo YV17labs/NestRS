@@ -39,7 +39,7 @@ error[E0277]: `u64` is no column type
    |               ^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::Scalar` is not implemented for `u64`
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
    = help: the following other types implement trait `nest_rs::database::__private::Scalar`:
              f32
              f64

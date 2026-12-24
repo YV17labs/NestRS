@@ -185,7 +185,7 @@ impl fmt::Debug for Value {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative"
 )]
 pub trait Scalar: Sized + Clone + Send + Sync + 'static {
     /// Its type in the database.
@@ -247,7 +247,7 @@ pub trait Ranked: Ordered {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not the type of one column",
     note = "a `#[column_group]` stands over several: name one of its members, `Customer::shipping.city`, and nest no group in a group",
-    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative"
+    note = "a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// The value, where it is not null.

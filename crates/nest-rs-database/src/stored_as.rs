@@ -74,6 +74,24 @@ impl<T, S: TryFrom<T>> ParsedFrom<T> for S {
     }
 }
 
+/// What converts into a `T` whatever its value.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` does not convert into a `{T}` whatever its value",
+    label = "one may have no `{T}`",
+    note = "the field of a `#[column_type]` is what its column holds, `#[column_type(i64)] struct Votes(i64);`, whose `TryFrom<i64>` refuses a negative, or a type that converts into it by `From`, and from it too for a `Uuid`"
+)]
+pub trait ConvertedInto<T> {
+    /// It, as a `T`.
+    fn converted(self) -> T;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T, S: Into<T>> ConvertedInto<T> for S {
+    fn converted(self) -> T {
+        self.into()
+    }
+}
+
 #[diagnostic::do_not_recommend]
 impl<S: StoredAs> Scalar for S {
     const SQL: SqlType = <S::As as Scalar>::SQL;

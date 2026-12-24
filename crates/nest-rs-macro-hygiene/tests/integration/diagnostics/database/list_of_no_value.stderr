@@ -8,7 +8,7 @@ error[E0277]: `Vec<Vec<i64>>` is no column type
    |                ^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::Members` is not implemented for `Vec<Vec<i64>>`
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Vec<std::option::Option<i64>>` is no column type
@@ -21,7 +21,7 @@ error[E0277]: `Vec<std::option::Option<i64>>` is no column type
    |                ^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::Members` is not implemented for `Vec<std::option::Option<i64>>`
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Vec<Vec<i64>>` is no column type
@@ -32,7 +32,7 @@ error[E0277]: `Vec<Vec<i64>>` is no column type
    |
    = help: the trait `nest_rs::database::__private::Field` is not implemented for `Vec<Vec<i64>>`
    = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either, and a `#[column_group]` is several
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
 
 error[E0277]: `Vec<std::option::Option<i64>>` is no column type
   --> tests/integration/diagnostics/database/list_of_no_value.rs:17:16
@@ -42,7 +42,7 @@ error[E0277]: `Vec<std::option::Option<i64>>` is no column type
    |
    = help: the trait `nest_rs::database::__private::Field` is not implemented for `Vec<std::option::Option<i64>>`
    = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either, and a `#[column_group]` is several
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
 
 error[E0277]: a list holds no `Vec<std::string::String>`
   --> tests/integration/diagnostics/database/list_of_no_value.rs:21:26

@@ -1,0 +1,42 @@
+error[E0277]: a `u64` does not convert into a `i64` whatever its value
+ --> tests/integration/diagnostics/database/column_type_not_always_stored.rs:7:18
+  |
+7 | pub struct Votes(u64);
+  |                  ^^^
+  |                  |
+  |                  `u64` doesn't satisfy the trait bound
+  |                  one may have no `i64`
+  |
+  = help: the trait `nest_rs::database::__private::ConvertedInto<i64>` is not implemented for `u64`
+  = note: the field of a `#[column_type]` is what its column holds, `#[column_type(i64)] struct Votes(i64);`, whose `TryFrom<i64>` refuses a negative, or a type that converts into it by `From`, and from it too for a `Uuid`
+
+error[E0277]: a `sea_orm::prelude::Uuid` does not convert into a `Ulid` whatever its value
+  --> tests/integration/diagnostics/database/column_type_not_always_stored.rs:22:19
+   |
+21 | #[column_type(Uuid)]
+   | -------------------- in this attribute macro expansion
+22 | pub struct PostId(Ulid);
+   |                   ^^^^
+   |                   |
+   |                   `sea_orm::prelude::Uuid` doesn't satisfy the trait bound
+   |                   one may have no `Ulid`
+   |
+   = help: the trait `nest_rs::database::__private::ConvertedInto<Ulid>` is not implemented for `sea_orm::prelude::Uuid`
+   = note: the field of a `#[column_type]` is what its column holds, `#[column_type(i64)] struct Votes(i64);`, whose `TryFrom<i64>` refuses a negative, or a type that converts into it by `From`, and from it too for a `Uuid`
+   = note: this error originates in the attribute macro `column_type` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a `Ulid` does not convert into a `sea_orm::prelude::Uuid` whatever its value
+  --> tests/integration/diagnostics/database/column_type_not_always_stored.rs:22:19
+   |
+22 | pub struct PostId(Ulid);
+   |                   ^^^^
+   |                   |
+   |                   `Ulid` doesn't satisfy the trait bound
+   |                   one may have no `sea_orm::prelude::Uuid`
+   |
+help: the trait `nest_rs::database::__private::ConvertedInto<sea_orm::prelude::Uuid>` is not implemented for `Ulid`
+  --> tests/integration/diagnostics/database/column_type_not_always_stored.rs:19:1
+   |
+19 | pub struct Ulid(u128);
+   | ^^^^^^^^^^^^^^^
+   = note: the field of a `#[column_type]` is what its column holds, `#[column_type(i64)] struct Votes(i64);`, whose `TryFrom<i64>` refuses a negative, or a type that converts into it by `From`, and from it too for a `Uuid`

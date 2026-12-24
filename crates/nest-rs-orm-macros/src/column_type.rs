@@ -4,6 +4,7 @@ use nest_rs_codegen::__private::{item_shape, last_segment_ident, takes_value, un
 use nest_rs_codegen::Refusals;
 use proc_macro2::{Span, TokenStream};
 use quote::{quote, quote_spanned};
+use syn::spanned::Spanned as _;
 use syn::{Fields, Item, ItemStruct, Type};
 
 use crate::entity::underived;
@@ -13,7 +14,7 @@ pub(crate) fn column_type(args: TokenStream, input: TokenStream) -> TokenStream 
 }
 
 fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
-    let item = declared(syn::parse2(input)?)?;
+    let (item, held) = declared(syn::parse2(input)?)?;
     let stored = syn::parse2::<Type>(args).map_err(|refused| {
         let takes = "the type its column holds, e.g. `#[column_type(String)]`";
         syn::Error::new(refused.span(), takes_value("column_type", None, takes))
@@ -28,12 +29,19 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let parsed = quote_spanned! {at=>
         <Self as ::nest_rs_database::__private::ParsedFrom<#stored>>::parsed(stored)
     };
+    let field = Span::call_site().located_at(held.span());
+    let converted = quote_spanned! {field=>
+        <#held as ::nest_rs_database::__private::ConvertedInto<#stored>>::converted(self.0)
+    };
     // An id's: every `Uuid` is one.
     let from = is_a_uuid(&stored).then(|| {
+        let id = quote_spanned! {field=>
+            ::nest_rs_database::__private::ConvertedInto::<#held>::converted(id)
+        };
         quote! {
             impl ::core::convert::From<#stored> for #ident {
                 fn from(id: #stored) -> Self {
-                    Self(::core::convert::From::from(id))
+                    Self(#id)
                 }
             }
         }
@@ -48,7 +56,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             type As = #stored;
 
             fn store(self) -> #stored {
-                ::core::convert::From::from(self.0)
+                #converted
             }
 
             fn parse(stored: #stored) -> ::core::option::Option<Self> {
@@ -75,12 +83,15 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
-/// The struct a type of the app's is declared by, or the refusal naming what was written.
-fn declared(item: Item) -> syn::Result<ItemStruct> {
+/// The struct a type of the app's is declared by and the type of its field, or the refusal
+/// naming what was written.
+fn declared(item: Item) -> syn::Result<(ItemStruct, Type)> {
     let shape = match &item {
         Item::Struct(item) if !item.generics.params.is_empty() => "a generic struct",
         Item::Struct(item) => match &item.fields {
-            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => return Ok(item.clone()),
+            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                return Ok((item.clone(), fields.unnamed[0].ty.clone()));
+            }
             Fields::Unnamed(_) => "a tuple struct of none or several",
             Fields::Named(_) => "a struct with named fields",
             Fields::Unit => "a unit struct",

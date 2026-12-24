@@ -8,7 +8,7 @@ error[E0277]: `Vec<nest_rs::database::__private::Json<JsonValue>>` is no column 
    |                  ^^^ nothing says how it is stored
    |
    = help: the trait `nest_rs::database::__private::Members` is not implemented for `Vec<nest_rs::database::__private::Json<JsonValue>>`
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Vec<nest_rs::database::__private::Json<JsonValue>>` is no column type
@@ -19,7 +19,7 @@ error[E0277]: `Vec<nest_rs::database::__private::Json<JsonValue>>` is no column 
    |
    = help: the trait `nest_rs::database::__private::Field` is not implemented for `Vec<nest_rs::database::__private::Json<JsonValue>>`
    = note: a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Decimal`, `Timestamp`, `Date`, `Time`, `LocalDateTime`, `IpAddr`, `Vec<u8>`, a `#[column_type]`, a `#[column_enum]`, a `Vec` of one, a `Json`, or an `Option` of either, and a `#[column_group]` is several
-   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)]` that refuses a negative
+   = note: a duration is its milliseconds, in an `i64` named for them, `timeout_ms`; Postgres has no unsigned integer: store an `i64`, or a `#[column_type(i64)] struct Votes(i64)` whose `TryFrom<i64>` refuses a negative
 
 error[E0277]: a `nest_rs::database::__private::Json<JsonValue>` is not compared whole
   --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:23:31

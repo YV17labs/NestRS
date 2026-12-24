@@ -206,7 +206,7 @@ pub mod __private {
         row_reader::RowReader,
         select::Select,
         statement::Statement,
-        stored_as::{ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
+        stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
         table::Table,
         text::TextError,
         time::Time,

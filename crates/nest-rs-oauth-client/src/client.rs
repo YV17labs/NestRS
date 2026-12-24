@@ -7,7 +7,6 @@ use std::fmt;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use aws_lc_rs::constant_time::verify_slices_are_equal;
 use nest_rs_config::{ClientTls, ConfigError, ConfigService, Environment, Namespaced};
 use nest_rs_core::Secret;
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicErrorResponseType};
@@ -801,9 +800,7 @@ impl OAuthClient {
             );
             return Err(AuthError::failed("OAuth provider mismatch"));
         }
-        // Constant-time over the contents; a length mismatch, which is not secret, is
-        // unequal at once.
-        if verify_slices_are_equal(tx.csrf.as_bytes(), state.as_bytes()).is_err() {
+        if Secret::new(tx.csrf) != Secret::new(state) {
             tracing::warn!(
                 target: crate::TARGET,
                 reason = REASON_CSRF_STATE_MISMATCH,

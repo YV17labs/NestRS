@@ -2995,7 +2995,6 @@ name = "nest-rs-oauth-client"
 version = "7.0.0"
 dependencies = [
  "anyhow",
- "aws-lc-rs",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
@@ -3031,7 +3030,6 @@ name = "nest-rs-oauth-server"
 version = "7.0.0"
 dependencies = [
  "anyhow",
- "aws-lc-rs",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",

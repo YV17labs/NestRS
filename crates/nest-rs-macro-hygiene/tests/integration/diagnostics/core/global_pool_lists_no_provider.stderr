@@ -9,7 +9,7 @@ help: the trait `Discoverable` is not implemented for `Audit`
    |
  9 | struct Audit;
    | ^^^^^^^^^^^^
-   = note: add `#[injectable]` to the struct, or implement `Discoverable` when what it registers is more than a decorator can say
+   = note: a `#[config]` is injected by a provider and never listed; any other struct takes `#[injectable]`, or implements `Discoverable` when what it registers is more than a decorator can say
    = help: the following other types implement trait `Discoverable`:
              AuthnGuard<S>
              AuthzGuard<F>

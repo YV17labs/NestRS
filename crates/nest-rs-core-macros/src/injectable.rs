@@ -40,10 +40,14 @@ pub(crate) fn provider(
 
     let name = item.ident.clone();
     let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
-    let from_container = from_container_method(&ctor);
-    let from_scope = match scope {
-        InjectableScope::Request | InjectableScope::Transient => from_scope_method(&ctor),
-        InjectableScope::Singleton => TokenStream2::new(),
+    // One constructor holds `ctor`, so what it refuses is said once. A scoped host
+    // keeps the container's for `as dyn Trait`, which refuses it before any call.
+    let (from_container, from_scope) = match scope {
+        InjectableScope::Singleton => (from_container_method(&ctor), TokenStream2::new()),
+        InjectableScope::Request | InjectableScope::Transient => (
+            from_container_method(&quote!(::core::unreachable!("built from a scope alone"))),
+            from_scope_method(&ctor),
+        ),
     };
     let injected = injected_method(&dep_keys);
     // Every scope, so the access graph names a lazily-built provider's missing dependency.

@@ -17,8 +17,9 @@ use crate::container::{Container, ContainerBuilder};
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a provider a module or an app-wide pool can register",
     label = "no decorator made this type a provider",
-    note = "add `#[injectable]` to the struct, or implement `Discoverable` when what it registers \
-            is more than a decorator can say"
+    note = "a `#[config]` is injected by a provider and never listed; any other struct takes \
+            `#[injectable]`, or implements `Discoverable` when what it registers is more than a \
+            decorator can say"
 )]
 pub trait Discoverable {
     /// Provider types that must already be registered before
@@ -131,7 +132,8 @@ pub trait Discoverable {
 ///
 /// Every decorator that builds a provider writes this impl, `true` or `false`,
 /// so contradicting it is a coherence error. A provider registered by hand with
-/// [`ContainerBuilder::provide`] writes its own:
+/// [`ContainerBuilder::provide`] writes its own, which also refuses the type as a
+/// decorated struct's field held by value, where its `Default` would stand in:
 ///
 /// ```
 /// # use nest_rs_core::{Container, ProviderResidency};
@@ -285,9 +287,10 @@ impl InertHost {
             )),
             Self::NotListed => Cow::Borrowed(
                 "no `#[module]` lists it and nothing registers it under its own type: if nothing \
-                 registers it at all, list it in a `#[module]`'s `providers` or delete the \
-                 methods; if a hand-written module or a `for_root` binds it under a trait, move \
-                 the methods to a provider registered under its own type",
+                 registers it at all, list it in a `#[module]`'s `providers` — a `#[config]` is \
+                 injected by a provider listed there instead — or delete the methods; if a \
+                 hand-written module or a `for_root` binds it under a trait, move the methods to a \
+                 provider registered under its own type",
             ),
             Self::RegisteredOutsideModules => Cow::Borrowed(
                 "this app registers it by hand or through a `for_root`, and discovery reads only \
@@ -610,6 +613,9 @@ mod tests {
             assert!(own.is_the_apps());
             assert!(
                 own.hint().contains("if nothing registers it at all")
+                    && own
+                        .hint()
+                        .contains("a `#[config]` is injected by a provider")
                     && own.hint().contains("binds it under a trait"),
                 "{}",
                 own.hint()

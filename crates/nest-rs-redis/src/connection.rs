@@ -130,6 +130,10 @@ const LIVENESS_FLOOR: Duration = Duration::from_secs(1);
 /// doubling.
 pub(crate) const RECONNECT_FACTOR: f32 = 2.0;
 
+impl<I: nest_rs_core::Instance> nest_rs_core::ProviderResidency for RedisConnection<I> {
+    const SINGLETON: bool = true;
+}
+
 impl RedisConnection {
     /// Open the default instance's connection to the Redis `config` names and
     /// prove it answers, giving up after

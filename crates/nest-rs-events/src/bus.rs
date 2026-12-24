@@ -73,6 +73,10 @@ pub struct EventBus {
     wired: AtomicBool,
 }
 
+impl nest_rs_core::ProviderResidency for EventBus {
+    const SINGLETON: bool = true;
+}
+
 impl EventBus {
     /// An empty bus, which drops every event until the wiring step has
     /// subscribed the app's listeners.

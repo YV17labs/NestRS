@@ -1274,6 +1274,11 @@ A developer runs it on their own machine, like every other provider
 - **`OAuth callback rejected` has one set of fields**: `reason`, which gains `expired`,
   `provider`, and `error`, the whole chain.
   **Breaking** for a query on `token_reason` or `expected`, which are gone (upgrading, step 36).
+- **A `#[config]` states `ProviderResidency`**, as every decorator building what the
+  container holds does, so it hosts `#[hooks]` with no line of its author's.
+  A `Config` implemented on a struct without the decorator states it by hand.
+  **Breaking** for an `impl ProviderResidency` written beside a `#[config]`, and for such an
+  `impl Config` without one (upgrading, step 37).
 
 ### Security
 
@@ -1286,7 +1291,15 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for an app with an OAuth client or a configured social provider: its boot is
   refused without the key, and a sign-in begun before the deployment starts again
   (upgrading, step 36).
-
+- **A field holding what the container provides is refused without `#[inject]`.** Held by
+  value, bare or in an `Option`, a provider, a `#[config]` or a type a framework module
+  provides was filled with its `Default` in silence: a config blind to its environment, a
+  guard with an empty list, a service that was `None` for good. It is a compile error at the
+  field, on every struct a decorator builds, giving the line to write, in the words an
+  `Arc` without `#[inject]` is refused in. A provider the app registers by hand is refused
+  too once it states `ProviderResidency`.
+  ([Injecting a dependency](https://nestrs.dev/main/fundamentals/providers/#injecting-a-dependency))
+  **Breaking** for such a field (upgrading, step 37).
 - **A WebSocket gateway's sockets sit in a registry of its own, which no other
   gateway's push reaches.** On 7.x every gateway without a namespace shares one
   registry. Before that line's patch, a gateway open to visitors sat there
@@ -1674,3 +1687,6 @@ A developer runs it on their own machine, like every other provider
   ([Picking text or JSON](https://nestrs.dev/main/logging/#picking-text-or-json))
 - `LogCapture` reads an error value as its line says it, its causes included, and a
   record of the `log` crate under the target its line names.
+- An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
+  false: its initialiser and its entries in the access graph stayed, naming a field no
+  longer there.

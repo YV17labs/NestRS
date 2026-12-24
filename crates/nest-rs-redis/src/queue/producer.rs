@@ -90,6 +90,10 @@ impl KeptKeys {
     }
 }
 
+impl<I: Instance> nest_rs_core::ProviderResidency for RedisQueueProducer<I> {
+    const SINGLETON: bool = true;
+}
+
 impl<I: Instance> RedisQueueProducer<I> {
     /// A producer over the app's shared connection (reused, never reopened).
     pub fn new(conn: RedisConnection<I>) -> Self {

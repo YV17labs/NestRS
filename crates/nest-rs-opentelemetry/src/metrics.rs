@@ -125,6 +125,10 @@ impl<I: Clone> Made<I> {
     }
 }
 
+impl nest_rs_core::ProviderResidency for Metrics {
+    const SINGLETON: bool = true;
+}
+
 impl Metrics {
     pub(crate) fn new(meter: Meter) -> Self {
         Self {

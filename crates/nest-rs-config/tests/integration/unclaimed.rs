@@ -80,6 +80,10 @@ struct SingleConfig {
 #[derive(Clone, Default)]
 struct Arrival;
 
+impl nest_rs_core::ProviderResidency for Arrival {
+    const SINGLETON: bool = true;
+}
+
 impl Namespaced for Arrival {
     const NAMESPACE: &'static str = "Unclaimed_Arrival";
 }

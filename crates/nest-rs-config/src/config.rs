@@ -8,7 +8,7 @@
 use std::borrow::{Borrow, Cow};
 use std::sync::Arc;
 
-use nest_rs_core::{Container, Instance, Unnamed};
+use nest_rs_core::{Container, Instance, ProviderResidency, Unnamed};
 use validator::{Validate, ValidationErrors};
 
 use crate::service::ConfigService;
@@ -206,7 +206,16 @@ fn resolve_under<C: Config>(namespace: Cow<'static, str>, pinned: Option<C>) -> 
 /// there is never read. A named instance's config is seeded as
 /// [`Instanced<Marker, C>`](nest_rs_core::Instanced), the type its module holds
 /// it under and [`read_for`] answers; a bare `C` seeds the default instance alone.
-pub trait Config: Namespaced + Validate + Clone + Default + Send + Sync + Sized + 'static {
+///
+/// # What the container holds
+///
+/// The container holds a config once loaded, which [`ProviderResidency`] states:
+/// `#[config]` writes it, and an `impl Config` on a struct it does not decorate
+/// comes with its own, `const SINGLETON: bool = true`. So a host injects its config
+/// (`#[inject] config: Arc<C>`), and is refused holding it by value.
+pub trait Config:
+    Namespaced + Validate + ProviderResidency + Clone + Default + Send + Sync + Sized + 'static
+{
     /// Field-by-field overlay of this namespace's environment over `base`: every
     /// field takes its `<PREFIX>_<NAMESPACE>__<KEY>` value when the variable is
     /// set, and the matching field of `base` when it is not. `#[config]` writes
@@ -301,6 +310,9 @@ mod tests {
             }
         }
     }
+    impl ProviderResidency for DbCfg {
+        const SINGLETON: bool = true;
+    }
     impl Namespaced for DbCfg {
         const NAMESPACE: &'static str = "testdb";
     }
@@ -354,6 +366,9 @@ mod tests {
                 fn default() -> Self {
                     Self { port: 3000 }
                 }
+            }
+            impl ProviderResidency for $ty {
+                const SINGLETON: bool = true;
             }
             impl Namespaced for $ty {
                 const NAMESPACE: &'static str = $ns;

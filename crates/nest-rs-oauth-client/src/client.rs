@@ -582,6 +582,10 @@ pub struct OAuthClient {
     variables: Option<ConfigService>,
 }
 
+impl nest_rs_core::ProviderResidency for OAuthClient {
+    const SINGLETON: bool = true;
+}
+
 impl OAuthClient {
     /// How long reaching a provider (DNS, TCP and TLS handshakes) may take before a
     /// call gives up, naming the endpoint.

@@ -214,6 +214,10 @@ pub struct BoundConsumer {
     run: Box<dyn Run>,
 }
 
+impl nest_rs_core::ProviderResidency for BoundConsumer {
+    const SINGLETON: bool = true;
+}
+
 impl BoundConsumer {
     /// The consumer the worker runs for this app.
     pub fn new<C: JobConsumer>(consumer: C) -> Self {

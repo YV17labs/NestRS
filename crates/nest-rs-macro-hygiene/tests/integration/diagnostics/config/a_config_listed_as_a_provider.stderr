@@ -1,0 +1,56 @@
+error[E0277]: `PaymentsConfig` is not a provider a module or an app-wide pool can register
+  --> tests/integration/diagnostics/config/a_config_listed_as_a_provider.rs:17:23
+   |
+17 | #[module(providers = [PaymentsConfig])]
+   |                       ^^^^^^^^^^^^^^ no decorator made this type a provider
+   |
+help: the trait `Discoverable` is not implemented for `PaymentsConfig`
+  --> tests/integration/diagnostics/config/a_config_listed_as_a_provider.rs:11:1
+   |
+11 | struct PaymentsConfig {
+   | ^^^^^^^^^^^^^^^^^^^^^
+   = note: a `#[config]` is injected by a provider and never listed; any other struct takes `#[injectable]`, or implements `Discoverable` when what it registers is more than a decorator can say
+   = help: the following other types implement trait `Discoverable`:
+             AuthnGuard<S>
+             AuthzGuard<F>
+             DevelopmentOnlyGuard
+             EndpointGuards<V, G>
+             GlobalExceptionFilters<L>
+             GlobalGuards<L>
+             GlobalInterceptors<L>
+             GlobalPipes<L>
+           and $N others
+
+error[E0277]: `PaymentsConfig` is not a provider a module or an app-wide pool can register
+  --> tests/integration/diagnostics/config/a_config_listed_as_a_provider.rs:20:23
+   |
+20 | #[module(providers = [PaymentsConfig as dyn Endpoint])]
+   |                       ^^^^^^^^^^^^^^ no decorator made this type a provider
+   |
+help: the trait `Discoverable` is not implemented for `PaymentsConfig`
+  --> tests/integration/diagnostics/config/a_config_listed_as_a_provider.rs:11:1
+   |
+11 | struct PaymentsConfig {
+   | ^^^^^^^^^^^^^^^^^^^^^
+   = note: a `#[config]` is injected by a provider and never listed; any other struct takes `#[injectable]`, or implements `Discoverable` when what it registers is more than a decorator can say
+   = help: the following other types implement trait `Discoverable`:
+             AuthnGuard<S>
+             AuthzGuard<F>
+             DevelopmentOnlyGuard
+             EndpointGuards<V, G>
+             GlobalExceptionFilters<L>
+             GlobalGuards<L>
+             GlobalInterceptors<L>
+             GlobalPipes<L>
+           and $N others
+
+error[E0599]: no associated function or constant named `__nestrs_from_container` found for struct `PaymentsConfig` in the current scope
+  --> tests/integration/diagnostics/config/a_config_listed_as_a_provider.rs:20:1
+   |
+11 | struct PaymentsConfig {
+   | --------------------- associated function or constant `__nestrs_from_container` not found for this struct
+...
+20 | #[module(providers = [PaymentsConfig as dyn Endpoint])]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ associated function or constant not found in `PaymentsConfig`
+   |
+   = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)

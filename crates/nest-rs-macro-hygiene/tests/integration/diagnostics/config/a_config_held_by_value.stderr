@@ -1,0 +1,21 @@
+error[E0080]: evaluation panicked: `config` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `config: Arc<PaymentsConfig>`; what the struct makes itself, wrap it in a struct of your own
+  --> tests/integration/diagnostics/config/a_config_held_by_value.rs:18:13
+   |
+15 | #[injectable]
+   | ------------- in this attribute macro expansion
+...
+18 |     config: PaymentsConfig,
+   |             ^^^^^^^^^^^^^^ evaluation of `PaymentsService::__nestrs_from_container::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `config` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `config: Arc<PaymentsConfig>`; what the struct makes itself, wrap it in a struct of your own
+  --> tests/integration/diagnostics/config/a_config_held_by_value.rs:24:13
+   |
+21 | #[controller(path = "/payments")]
+   | --------------------------------- in this attribute macro expansion
+...
+24 |     config: Option<PaymentsConfig>,
+   |             ^^^^^^ evaluation of `PaymentsController::__nestrs_from_container::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `controller` (in Nightly builds, run with -Z macro-backtrace for more info)

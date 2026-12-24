@@ -608,7 +608,6 @@ Ours are held to semver from their first release: each design is settled before 
 - **What it serves**: the fourth value of `AGENTS.md`, elegance. A developer who has never seen NestRS reads the code
   once and says what it does, and writes only what they decide.
 - **To build, before item 11**:
-  - a provider or a `#[config]` held by value, without `#[inject]`, refused in place of filled with its default;
   - guards written the same way on every edge, and the modules every app copies kept by the framework;
   - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
   - an error nobody described answered opaquely through `?` alone, and a log line that names no target;

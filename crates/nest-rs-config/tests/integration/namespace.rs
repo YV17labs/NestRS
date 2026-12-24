@@ -64,6 +64,10 @@ fn a_hand_written_namespace_is_refused_beside_a_declared_one() {
     #[derive(Clone, Debug, Default)]
     struct Manual;
 
+    impl nest_rs_core::ProviderResidency for Manual {
+        const SINGLETON: bool = true;
+    }
+
     impl Namespaced for Manual {
         const NAMESPACE: &'static str = "declared_once";
     }
@@ -286,6 +290,10 @@ fn a_reader_built_in_another_case_is_its_config_s_own() {
 fn a_hand_written_namespace_with_capitals_still_loads() {
     #[derive(Clone, Debug, Default)]
     struct Capitals;
+
+    impl nest_rs_core::ProviderResidency for Capitals {
+        const SINGLETON: bool = true;
+    }
 
     impl Namespaced for Capitals {
         const NAMESPACE: &'static str = "HandWritten";

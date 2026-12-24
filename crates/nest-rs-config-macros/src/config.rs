@@ -61,6 +61,12 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
             const __DECLARATION: &'static str = #declaration;
         }
 
+        impl #impl_generics ::nest_rs_config::__private::ProviderResidency for #name #ty_generics
+            #where_clause
+        {
+            const SINGLETON: bool = true;
+        }
+
         ::nest_rs_config::__private::inventory::submit! {
             ::nest_rs_config::__private::ConfigNamespace::new(#namespace_lit, #declaration)
         }

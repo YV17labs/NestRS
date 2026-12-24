@@ -60,6 +60,10 @@ pub struct SeaOrmOutbox {
     written: Notify,
 }
 
+impl nest_rs_core::ProviderResidency for SeaOrmOutbox {
+    const SINGLETON: bool = true;
+}
+
 impl SeaOrmOutbox {
     /// The store over `db`'s pool, unarmed.
     pub fn new(db: DatabaseConnection) -> Self {

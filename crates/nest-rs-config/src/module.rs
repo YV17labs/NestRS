@@ -328,6 +328,10 @@ mod tests {
             bucket: String,
         }
 
+        impl nest_rs_core::ProviderResidency for SeamConfig {
+            const SINGLETON: bool = true;
+        }
+
         impl crate::Namespaced for SeamConfig {
             const NAMESPACE: &'static str = "config_seam_guard";
         }

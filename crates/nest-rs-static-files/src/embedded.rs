@@ -25,6 +25,10 @@ pub struct Embedded {
     files: fn() -> EmbeddedFiles,
 }
 
+impl nest_rs_core::ProviderResidency for Embedded {
+    const SINGLETON: bool = true;
+}
+
 impl Embedded {
     /// The folder `E` embeds — a type deriving [`Embed`](crate::Embed).
     pub fn of<E: RustEmbed>() -> Self {

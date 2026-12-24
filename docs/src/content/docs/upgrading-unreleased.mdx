@@ -1923,6 +1923,52 @@ forged one said `invalid_signature` or `invalid_token`: move an alert to
 `nest_rs::oauth::client`; `invalid_signature`, `invalid_token`, in your alerts on
 `nest_rs::authn`
 
+## 37. Inject what the container provides
+
+A field with no `#[inject]` held its type's `Default`, whatever its type. One the container
+provides is now refused, on every struct a decorator builds.
+
+### Injecting a field held by value
+
+A provider, a `#[config]` or a type a framework module provides is injected, as an `Option`
+where [the app may not provide it](/fundamentals/providers/#making-a-dependency-optional):
+
+```diff lang="rust" title="crates/features/src/payments/service.rs"
+ #[injectable]
+ pub struct PaymentsService {
+-    config: PaymentsConfig,
++    #[inject]
++    config: Arc<PaymentsConfig>,
+-    audit: Option<AuditService>,
++    #[inject]
++    audit: Option<Arc<AuditService>>,
+ }
+```
+
+The old `config` never read its environment and the old `audit` was `None` for good, so
+expect the service to behave as configured from this release on. The compiler names each
+field. On a host generic over the field's type, `cargo build` alone does, so an editor
+running `cargo check` shows nothing. One your `impl Default` filled on purpose goes in a
+struct of your own, or is provided: a test seeds it with `TestApp::builder().provide(…)`.
+
+**What to search for:** `would silently hold a`, in what the build prints
+
+### Moving a config's residency to where the config is written
+
+`#[config]` states what the container holds of it, so a config hosts `#[hooks]` with no line
+of yours. A line you had is `E0119`, two implementations of one trait:
+
+```diff lang="rust" title="crates/features/src/payments/config.rs"
+-impl ProviderResidency for PaymentsConfig {
+-    const SINGLETON: bool = true;
+-}
+```
+
+An `impl Config` on a struct without `#[config]` needs that same block, from
+`nest_rs::core`: `Config` now asks for it. `#[config(from_env = "manual")]` has it already.
+
+**What to search for:** `impl ProviderResidency for`, `impl Config for`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -1968,6 +2014,7 @@ forged one said `invalid_signature` or `invalid_token`: move an alert to
 | The boot says no encryption key is set, naming the rate limiter's store or the OAuth client | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
 | The boot warns that nothing reads `<PREFIX>_THROTTLER__PSEUDONYM_KEY` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
 | A sign-in begun before the deployment answers `401` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
+| The build says a field `would silently hold a Default` | [Step 37](#37-inject-what-the-container-provides) |
 
 ## Going further
 

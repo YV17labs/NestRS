@@ -2,20 +2,27 @@
 //! certificate, and logs in to none it cannot verify; the boot's proof refuses
 //! what every attempt would meet at once and retries the rest within the
 //! connect budget; nothing it says, by any reader, quotes the URL's password.
-//! Covers `src/config.rs` where libpq's own TLS variables meet that pool.
+//! Covers `src/config.rs` where libpq's own TLS variables meet that pool, and
+//! what the crate's modules provide under a type of its own, which says so.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use nest_rs_core::{App, module};
-use nest_rs_seaorm::{SeaOrmConfig, SeaOrmModule};
+use nest_rs_core::{App, ProviderResidency, module};
+use nest_rs_seaorm::queue::SeaOrmOutbox;
+use nest_rs_seaorm::{SeaOrmConfig, SeaOrmModule, SeaOrmOccurrenceLock};
 use nest_rs_testing::TestAuthority;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use crate::system_store::stand_in_system_store;
 use crate::{SSL_REQUEST, postgres_message};
+
+const _: () = {
+    assert!(<SeaOrmOccurrenceLock as ProviderResidency>::SINGLETON);
+    assert!(<SeaOrmOutbox as ProviderResidency>::SINGLETON);
+};
 
 #[module(imports = [SeaOrmModule])]
 struct PoolModule;

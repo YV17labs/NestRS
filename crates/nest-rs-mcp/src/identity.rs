@@ -56,6 +56,10 @@ pub struct McpIdentity {
     pub instructions: Option<String>,
 }
 
+impl nest_rs_core::ProviderResidency for McpIdentity {
+    const SINGLETON: bool = true;
+}
+
 impl McpIdentity {
     /// Whether this declaration states anything at all; an argumentless `#[mcp]`
     /// host is no claimant on its path.

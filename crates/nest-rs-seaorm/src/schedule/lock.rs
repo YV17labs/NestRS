@@ -323,6 +323,10 @@ pub struct SeaOrmOccurrenceLock {
     in_flight: Arc<Semaphore>,
 }
 
+impl nest_rs_core::ProviderResidency for SeaOrmOccurrenceLock {
+    const SINGLETON: bool = true;
+}
+
 impl SeaOrmOccurrenceLock {
     /// A lock over the app's pool (shared, never reopened).
     pub fn new(db: DatabaseConnection) -> Self {

@@ -87,6 +87,10 @@ pub struct MailCapture {
     kept: Arc<Mutex<Captured>>,
 }
 
+impl nest_rs_core::ProviderResidency for MailCapture {
+    const SINGLETON: bool = true;
+}
+
 #[derive(Default)]
 struct Captured {
     sent: Vec<MailMessage>,

@@ -71,8 +71,10 @@ impl PostsController {
 }
 ```
 
-An `Arc` field with no `#[inject]` does not compile, nor does a controller or a resolver
-injecting one type twice.
+A field with no `#[inject]` is the struct's own state and holds its `Default`. One the
+container provides does not compile: an `Arc`, a provider, a `#[config]` or a type a
+framework module provides, bare or in an `Option`, would silently be an empty config or a
+guard with an empty list. Nor does a controller or a resolver injecting one type twice.
 
 The port owns the service:
 

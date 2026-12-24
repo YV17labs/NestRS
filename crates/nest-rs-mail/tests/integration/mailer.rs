@@ -6,8 +6,8 @@ use std::time::Duration;
 use nest_rs_core::{Correlation, async_trait, injectable, module, with_request_scope};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule,
-    MailSecretMessage, MailSentEvent, MailTransport, Mailer,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule, MailSentEvent,
+    MailTransport, Mailer,
 };
 use nest_rs_queue::__private::nest_rs_database::__private::with_executor;
 use nest_rs_queue::__private::nest_rs_database::{
@@ -44,10 +44,7 @@ async fn a_mail_leaves_from_the_configured_sender_or_its_own() {
     let own = welcome()
         .with_from("news@letters.test")
         .expect("an address");
-    let second = mailer
-        .send(MailSecretMessage::from(own))
-        .await
-        .expect("accepted");
+    let second = mailer.send(own).await.expect("accepted");
 
     assert_ne!(first, second);
     for (id, domain) in [(&first, "acme.test"), (&second, "letters.test")] {

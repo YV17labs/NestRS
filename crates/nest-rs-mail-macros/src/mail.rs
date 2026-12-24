@@ -38,22 +38,6 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     } = &item;
     let name = ident.unraw().to_string();
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
-    let addressed = quote! {
-        ::nest_rs_mail::__private::addressed(
-            <Self as ::nest_rs_mail::Mail>::NAME,
-            address,
-            #subject,
-            #text,
-        )
-    };
-    let (message, answer) = if args.secrets.is_empty() {
-        (quote!(::nest_rs_mail::MailMessage), addressed)
-    } else {
-        (
-            quote!(::nest_rs_mail::MailSecretMessage),
-            quote!(#addressed.map(::nest_rs_mail::MailSecretMessage::from)),
-        )
-    };
 
     Ok(quote! {
         #item
@@ -70,8 +54,13 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                     ::nest_rs_mail::Mailbox,
                     Error: ::core::convert::Into<::nest_rs_mail::MailError>,
                 >,
-            ) -> ::core::result::Result<#message, ::nest_rs_mail::MailError> {
-                #answer
+            ) -> ::core::result::Result<::nest_rs_mail::MailMessage, ::nest_rs_mail::MailError> {
+                ::nest_rs_mail::__private::addressed(
+                    <Self as ::nest_rs_mail::Mail>::NAME,
+                    address,
+                    #subject,
+                    #text,
+                )
             }
         }
     })

@@ -87,6 +87,8 @@ nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "orm", 
 tokio = { workspace = true, features = ["test-util"] }
 # `figment::Jail` declares the profile `memory:///` is accepted or refused in.
 figment = { workspace = true, features = ["test"] }
+# The key a mailer's queue is encrypted with, seeded: no suite reads a deployment's.
+nest-rs-encryption = { path = "../nest-rs-encryption" }
 # The net a send can run under: the authentication guard's, around a strategy
 # injecting `Mailer`.
 nest-rs-authn = { path = "../nest-rs-authn" }

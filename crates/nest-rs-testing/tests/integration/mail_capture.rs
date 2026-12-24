@@ -14,6 +14,7 @@ use nest_rs_database::{
     AtomicBlock, Deferred, Executor, HeldTransaction, Holds, OpenUnit, Outbox, OutboxError,
     OutboxKept, OutboxRecord, Settlement, UnhonouredError, UnitOfWork, UnitSpec,
 };
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailQueue, MailTransport, Mailer,
     mail,
@@ -84,7 +85,11 @@ impl JobProducer for Filing {
 }
 
 fn filing() -> Jobs {
-    Jobs::new(Arc::new(Filing), Default::default())
+    let ring = EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    };
+    Jobs::new(Arc::new(Filing), Encrypter::new(&ring))
 }
 
 /// The data driver of an app whose pushes its units keep.

@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 
 use nest_rs_core::__private::current_correlation;
 use nest_rs_core::{Instanced, TraceId, async_trait, injectable, instance, module};
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailFailedEvent, MailSentEvent, MailTransport, mail,
@@ -169,9 +170,18 @@ fn newsletter(app: TestAppBuilder, transport: Arc<dyn MailTransport>) -> TestApp
     ))
 }
 
+/// What a mailer's queue is encrypted with.
+fn ring() -> EncryptionConfig {
+    EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    }
+}
+
 /// An app whose transport is `transport`, seeded, under `config`.
 fn over(transport: Arc<dyn MailTransport>, config: MailConfig) -> TestAppBuilder {
     HeadlessApp::builder()
+        .provide(ring())
         .provide(config)
         .provide_dyn::<dyn MailTransport>(transport)
         .module::<nest_rs_mail::MailModule>()

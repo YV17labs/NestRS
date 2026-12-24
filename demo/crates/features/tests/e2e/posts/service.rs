@@ -18,6 +18,7 @@ use nest_rs::core::{async_trait, module};
 use nest_rs::database::{
     ExecutorScope, Settlement, TransactionPolicy, UnitOfWork, UnitSpec, run_unit,
 };
+use nest_rs::encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs::mail::{MailQueue, MailQueueModule};
 use nest_rs::queue::{
     Capabilities, Envelope, JobProducer, Jobs, OutboxRelay, PushOptions, Queue, QueueBackend,
@@ -441,8 +442,12 @@ async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
 
 #[tokio::test]
 async fn a_push_the_queue_refuses_fails_the_publish() {
+    let encrypter = Encrypter::new(&EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..Default::default()
+    });
     for refused in [NotificationsQueue::NAME, MailQueue::NAME] {
-        let jobs = Jobs::new(Arc::new(RefusingProducer { refused }), Default::default());
+        let jobs = Jobs::new(Arc::new(RefusingProducer { refused }), encrypter.clone());
         let (_app, conn, svc, unit_of_work) =
             publishing(HeadlessApp::builder().provide(jobs)).await;
         let (org_id, author_id) = author(&conn, "ada@acme.test").await;

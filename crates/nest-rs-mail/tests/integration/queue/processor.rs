@@ -3,27 +3,29 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nest_rs_core::{async_trait, injectable, module};
+use nest_rs_core::{Secret, async_trait, injectable, module};
+use nest_rs_encryption::{Encrypter, EncryptionConfig};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailMessage, MailQueue, MailQueueModule, MailSentEvent,
-    MailTransport,
+    MailTransport, mail,
 };
 use nest_rs_queue::__private::consume::AttemptOutcome;
 use nest_rs_queue::__private::nest_rs_database::TransactionPolicy;
-use nest_rs_queue::Queue as _;
+use nest_rs_queue::{
+    Capabilities, Envelope, JobProducer, Jobs, PushOptions, Queue as _, QueueBackend, QueueError,
+    QueueName,
+};
 use nest_rs_testing::{HeadlessApp, LogCapture};
 use serde_json::{Value, json};
 
 use crate::{
     HearingModule, JOB, Newsletter, Recorder, WELCOME, attempt, delivered, heard, method,
-    newsletter, over, sending, stopped,
+    newsletter, over, ring, sending, stopped,
 };
 
 async fn worker(transport: Arc<dyn MailTransport>) -> HeadlessApp {
-    HeadlessApp::builder()
-        .provide(sending())
-        .provide_dyn::<dyn MailTransport>(transport)
+    over(transport, sending())
         .module::<MailQueueModule>()
         .build_headless()
         .await
@@ -38,12 +40,11 @@ fn welcome() -> Value {
 #[tokio::test]
 async fn a_queue_is_drained_by_one_mail_fewer_at_once_than_its_mailer_s_pool() {
     for (max_connections, at_once) in [(5, 4), (2, 1), (1, 1), (10, 9)] {
-        let app = HeadlessApp::builder()
-            .provide(MailConfig {
-                max_connections,
-                ..sending()
-            })
-            .provide_dyn::<dyn MailTransport>(Arc::new(Recorder::default()))
+        let config = MailConfig {
+            max_connections,
+            ..sending()
+        };
+        let app = over(Arc::new(Recorder::default()), config)
             .module::<MailQueueModule>()
             .build_headless()
             .await
@@ -53,6 +54,7 @@ async fn a_queue_is_drained_by_one_mail_fewer_at_once_than_its_mailer_s_pool() {
         assert_eq!(options.retries(), 20);
         assert_eq!(options.timeout(), Duration::from_mins(11));
         assert_eq!(options.transaction(), TransactionPolicy::Pool);
+        assert!(options.encrypted());
     }
 }
 
@@ -319,4 +321,90 @@ async fn a_queued_mail_waits_ten_minutes_for_its_server() {
         (Duration::from_mins(10)..Duration::from_mins(11)).contains(&waited),
         "{waited:?}"
     );
+}
+
+#[mail(
+    subject = "Reset your password",
+    text = "Open https://acme.test/reset/{token}",
+    secrets(token)
+)]
+struct PasswordResetMail {
+    token: Secret<String>,
+}
+
+static STORING: QueueBackend = QueueBackend::new("storing", Capabilities::NONE);
+
+/// A backend keeping each record as it is handed one.
+#[derive(Default)]
+struct Storing(Mutex<Vec<(String, Value)>>);
+
+#[async_trait]
+impl JobProducer for Storing {
+    fn backend(&self) -> &'static QueueBackend {
+        &STORING
+    }
+
+    async fn enqueue(
+        &self,
+        queue: &QueueName,
+        envelopes: Vec<Envelope>,
+        _options: &PushOptions,
+    ) -> Result<(), QueueError> {
+        let records = envelopes
+            .into_iter()
+            .map(|envelope| (queue.to_string(), envelope.into_json()));
+        self.0.lock().expect("lock").extend(records);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_reset_mail_waits_on_either_mailer_s_queue_with_no_link_in_clear() {
+    let storing = Arc::new(Storing::default());
+    let jobs = Jobs::new(storing.clone(), Encrypter::new(&ring()));
+    let reset = || {
+        PasswordResetMail {
+            token: "marked".into(),
+        }
+        .to("ada@acme.test")
+        .expect("a mail")
+    };
+    jobs.push(MailQueue, reset()).await.expect("filed");
+    jobs.push(MailQueue::of(Newsletter), reset())
+        .await
+        .expect("filed");
+
+    let stored = std::mem::take(&mut *storing.0.lock().expect("lock"));
+    let queues: Vec<_> = stored.iter().map(|(queue, _)| queue.as_str()).collect();
+    assert_eq!(queues, ["nestrs_mail", "nestrs_mail_newsletter"]);
+    for (_, record) in &stored {
+        let record = record.to_string();
+        for held in ["marked", "acme.test", "Reset"] {
+            assert!(!record.contains(held), "{record}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_worker_sending_mails_with_no_key_is_refused_naming_each_queue() {
+    let app = newsletter(
+        over(Arc::new(Recorder::default()), sending()),
+        Arc::new(Recorder::default()),
+    )
+    .override_value(EncryptionConfig::default())
+    .module::<MailQueueModule>()
+    .module::<MailQueueModule<Newsletter>>()
+    .build_headless()
+    .await
+    .expect("the module boots: its worker is refused as it configures");
+    let refused = nest_rs_queue::__private::consume::discover(app.container(), &STORING)
+        .expect_err("no key to encrypt under")
+        .to_string();
+    for part in [
+        "`nestrs_mail`",
+        "`nestrs_mail_newsletter`",
+        "NESTRS_ENCRYPTION__KEY",
+    ] {
+        assert!(refused.contains(part), "{refused}");
+    }
 }

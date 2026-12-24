@@ -279,7 +279,8 @@ impl fmt::Debug for MailMessage {
 }
 
 /// The queue a pushed mail rides: this marker names the default mailer's, and
-/// [`MailQueue::of`] a named one's.
+/// [`MailQueue::of`] a named one's. Each is `encrypted`, so a mail waits there in
+/// clear for nobody, whatever it holds.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -316,7 +317,7 @@ impl fmt::Debug for MailMessage {
 /// }
 /// ```
 #[cfg(feature = "queue")]
-#[nest_rs_queue::queue(name = "nestrs_mail", job = MailMessage)]
+#[nest_rs_queue::queue(name = "nestrs_mail", job = MailMessage, encrypted)]
 pub struct MailQueue;
 
 #[cfg(feature = "queue")]
@@ -341,7 +342,7 @@ impl<I: Instance> Destination for NamedMailQueue<I> {
     }
 
     fn encrypted(&self) -> bool {
-        false
+        true
     }
 }
 

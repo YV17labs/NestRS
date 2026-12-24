@@ -1,6 +1,8 @@
 //! What a field standing over several columns says of each, and asks of them together.
 
-use nest_rs_database::__private::{Condition, Entity as _, Select, Value};
+use nest_rs_database::__private::{
+    BelongsTo, Condition, Entity as _, IndexInfo, Select, Timestamp, Value,
+};
 use nest_rs_orm_macros::{column_group, entity};
 
 #[column_group]
@@ -79,4 +81,47 @@ fn a_group_is_its_columns() {
         let (written, _) = written.split_once(" ORDER BY ").expect("an order");
         assert_eq!((written, statement.values()), (operand, &*values));
     }
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(index(customer_id, email))]
+struct Order {
+    shipping: Address,
+    #[column(key)]
+    number: i64,
+    #[column(unique)]
+    email: String,
+    customer_id: i64,
+    customer: BelongsTo<Customer>,
+    deleted_at: Option<Timestamp>,
+}
+
+#[test]
+fn a_field_after_a_group_is_still_its_own_column() {
+    let order = Order::info();
+    let named = |places: &[usize]| -> Vec<_> {
+        let names = places.iter().map(|place| order.columns[*place].name);
+        names.map(|name| name.to_string()).collect()
+    };
+    assert_eq!(named(order.key), ["number"]);
+    assert_eq!(named(&[order.relations[0].key]), ["customer_id"]);
+    let indexes = order.indexes.iter();
+    let indexes: Vec<_> = indexes
+        .map(|IndexInfo { columns, unique }| (named(columns), *unique))
+        .collect();
+    assert_eq!(
+        indexes,
+        [
+            (vec!["email".into()], true),
+            (vec!["customer_id".into(), "email".into()], false),
+        ]
+    );
+
+    let orders = Select::<Order>::unscoped().order_by(Order::email.asc());
+    let statement = orders.statement();
+    let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+    assert_eq!(
+        written,
+        r#"t1."deleted_at" IS NULL ORDER BY t1."email" ASC, t1."number" ASC"#
+    );
 }

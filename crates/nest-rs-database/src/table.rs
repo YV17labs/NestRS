@@ -151,7 +151,8 @@ pub(crate) fn update(
     sql.given = given;
     let mut joint = "";
     for (place, column) in entity.columns.iter().enumerate() {
-        for change in changes.take(column.name) {
+        let parents = changes.parents(column.name);
+        for change in parents.chain(changes.take(column.name)) {
             sql.push(joint);
             sql.writes(Some(place));
             sql.name(column.name);

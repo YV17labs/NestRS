@@ -1,5 +1,7 @@
 //! [`Changeset`] — what a write sets.
 
+use std::collections::BTreeSet;
+
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
@@ -127,6 +129,25 @@ impl Changeset {
     pub(crate) fn take(&mut self, column: ColumnName) -> impl Iterator<Item = Change> {
         let said = move |change: &mut Change| change.column == column;
         self.changes.extract_if(.., said)
+    }
+
+    /// The objects leading to the places of `column` it sets, each made where a null or nothing
+    /// stands, the outermost first: a subscript makes none under a null, and an array to hold a
+    /// key that reads as a number.
+    pub(crate) fn parents(&self, column: ColumnName) -> impl Iterator<Item = Change> + use<> {
+        let paths = self.changes.iter().filter(|change| change.column == column);
+        let parents: BTreeSet<Vec<&'static str>> = paths
+            .flat_map(|path| (1..path.keys.len()).map(|end| path.keys[..end].to_vec()))
+            .collect();
+        parents.into_iter().map(move |keys| {
+            let path = keys.iter().map(|key| Value::Text((*key).to_owned()));
+            let path = Value::List(&SqlType::Text, path.collect());
+            let to = Expr::Written(
+                &["coalesce(nullif(", " #> ", ", 'null'), '{}')"],
+                vec![Expr::Column(column), Expr::Value(path)],
+            );
+            Change { column, keys, to }
+        })
     }
 
     /// What it says of every column but `columns`.

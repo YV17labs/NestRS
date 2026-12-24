@@ -1,6 +1,6 @@
 //! The statement an update writes: what is set, by a value or computed, on the one live row.
 
-use nest_rs_database::__private::{Json, Statement, Timestamp, Update, Value};
+use nest_rs_database::__private::{Json, SqlType, Statement, Timestamp, Update, Value};
 use nest_rs_orm_macros::{column_group, entity, expression};
 use serde::{Deserialize, Serialize};
 
@@ -62,10 +62,7 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
                 .set(Post::nick, None)
                 .set(Post::title, String::from("A")),
             r#""title" = $1::text, "nick" = $2::text"#,
-            vec![
-                text("A"),
-                Value::Null(nest_rs_database::__private::SqlType::Text),
-            ],
+            vec![text("A"), Value::Null(SqlType::Text)],
         ),
         (
             post().set(Post::nick, Post::title),
@@ -94,8 +91,10 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
             post()
                 .set(Post::preferences.path("theme"), "dark")
                 .set(Post::preferences.path(["a.b", "c"]), true),
-            r#""preferences"[$1::text] = $2::jsonb, "preferences"[$3::text][$4::text] = $5::jsonb"#,
+            r#""preferences"[$1::text] = (coalesce(nullif(t1."preferences" #> ($2::text[]), 'null'), '{}')), "preferences"[$3::text] = $4::jsonb, "preferences"[$5::text][$6::text] = $7::jsonb"#,
             vec![
+                text("a.b"),
+                Value::List(&SqlType::Text, vec![text("a.b")]),
                 text("theme"),
                 json(r#""dark""#),
                 text("a.b"),

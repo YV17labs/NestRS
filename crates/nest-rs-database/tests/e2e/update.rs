@@ -2,6 +2,7 @@
 
 use nest_rs_database::__private::{ErrorClass, Insert, Json, Select, Update};
 use nest_rs_orm_macros::entity;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::harness::{Address, NewPost, Post, Preferences, define, new, posts};
@@ -127,4 +128,48 @@ async fn an_update_by_a_key_two_rows_hold_changes_neither() {
     );
     let kept = Select::<Post>::unscoped().filter(Post::title.eq("First"));
     assert_eq!(kept.all(lease).await.expect("it reads").len(), 2);
+}
+
+/// A document whose shape is the test's, in the column of [`Post::preferences`].
+#[expect(dead_code, reason = "its document alone is read")]
+#[entity(table = "post")]
+struct Loose {
+    id: Uuid,
+    preferences: Option<Json<serde_json::Value>>,
+}
+
+#[tokio::test]
+async fn a_path_makes_the_objects_leading_to_it_where_a_null_or_nothing_stands() {
+    let (_database, pool) = posts().await;
+    let mut lease = pool.lease().await.expect("a connection");
+    let lease = &mut lease;
+    let row = Insert::unscoped(new("a")).run(lease).await.expect("a row");
+    let row = || Update::<Loose>::unscoped(row.id);
+    let path = |keys| Loose::preferences.path(keys);
+    for (stands, becomes) in [
+        (
+            None,
+            json!({"a": {"b": {"c": 1}, "d": 2}, "counts": {"2026": 3}}),
+        ),
+        (
+            Some(json!({"a": null, "counts": null, "kept": null})),
+            json!({"a": {"b": {"c": 1}, "d": 2}, "counts": {"2026": 3}, "kept": null}),
+        ),
+        (
+            Some(json!({"a": {"b": null, "e": 5}, "counts": {"2025": 4}})),
+            json!({"a": {"b": {"c": 1}, "d": 2, "e": 5}, "counts": {"2025": 4, "2026": 3}}),
+        ),
+    ] {
+        let said = format!("{stands:?}");
+        let set = row().set(Loose::preferences, stands.map(Json));
+        set.run(lease).await.expect("a document");
+        let set = row().set(path("a.b.c"), 1).set(path("a.d"), 2);
+        let set = set.set(path("counts.2026"), 3).run(lease).await;
+        let set = set.expect(&said).expect("the live row");
+        assert_eq!(set.preferences.map(|held| held.0), Some(becomes), "{said}");
+    }
+    let set = row().set(path("counts"), 7).run(lease).await;
+    set.expect("a number stands there");
+    let under = row().set(path("counts.2026"), 3).run(lease).await;
+    under.map(drop).expect_err("a number holds nothing");
 }

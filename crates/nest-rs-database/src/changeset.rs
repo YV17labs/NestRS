@@ -28,6 +28,9 @@ pub(crate) struct Change {
 
 const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
 
+const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and none \
+                         gives this one: give it with `.set` on the insert";
+
 impl Changeset {
     /// `column` becomes `to`, whatever was said of it before.
     pub(crate) fn put(&mut self, column: ColumnName, to: Expr) {
@@ -110,9 +113,26 @@ impl Changeset {
         self.changes.is_empty()
     }
 
+    /// What it gives `column`, or a value never sent where it gives none.
+    pub(crate) fn given(&self, column: ColumnName) -> Expr {
+        let mut changes = self.changes.iter();
+        let given = changes.find(|change| change.column == column);
+        given.map_or(
+            Expr::Value(Value::Refused(SqlType::Text, NOT_GIVEN)),
+            |change| change.to.clone(),
+        )
+    }
+
     /// All it says of `column`, taken out in the order it was said.
     pub(crate) fn take(&mut self, column: ColumnName) -> impl Iterator<Item = Change> {
         let said = move |change: &mut Change| change.column == column;
         self.changes.extract_if(.., said)
+    }
+
+    /// What it says of every column but `columns`.
+    pub(crate) fn without(mut self, columns: &[ColumnName]) -> Self {
+        self.changes
+            .retain(|change| !columns.contains(&change.column));
+        self
     }
 }

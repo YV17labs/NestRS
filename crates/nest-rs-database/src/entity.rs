@@ -103,6 +103,16 @@ impl EntityInfo {
         let member = name.member.map(|member| format!(".{member}"));
         format!("`{}.{field}{}`", self.name, member.unwrap_or_default())
     }
+
+    /// Whether no two live rows hold the columns `names` alike, as the key or an index says.
+    pub(crate) fn is_unique(&self, names: &[ColumnName]) -> bool {
+        let unique = self.indexes.iter().filter(|index| index.unique);
+        let mut keys = unique.map(|index| index.columns).chain([self.key]);
+        keys.any(|key| {
+            let named = |place: &usize| names.contains(&self.columns[*place].name);
+            key.len() == names.len() && key.iter().all(named)
+        })
+    }
 }
 
 /// What an entity says of one index.

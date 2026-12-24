@@ -113,6 +113,12 @@ mod finite;
 #[cfg(feature = "postgres")]
 mod insert;
 #[cfg(feature = "postgres")]
+mod insert_or_existing;
+#[cfg(feature = "postgres")]
+mod insert_or_update;
+#[cfg(feature = "postgres")]
+mod insertion;
+#[cfg(feature = "postgres")]
 mod json;
 #[cfg(feature = "postgres")]
 mod json_path;
@@ -155,9 +161,13 @@ mod text;
 mod time;
 #[cfg(feature = "postgres")]
 mod timestamp;
+#[cfg(feature = "postgres")]
+mod unique_key;
 mod unit;
 #[cfg(feature = "postgres")]
 mod update;
+#[cfg(feature = "postgres")]
+mod upsertion;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -208,6 +218,9 @@ pub mod __private {
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
         },
         insert::{Insert, Insertable},
+        insert_or_existing::InsertOrExisting,
+        insert_or_update::InsertOrUpdate,
+        insertion::Insertion,
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
@@ -229,7 +242,9 @@ pub mod __private {
         text::TextError,
         time::Time,
         timestamp::Timestamp,
+        unique_key::UniqueKey,
         update::{Set, Unset, Update},
+        upsertion::Upsertion,
         url::DatabaseUrl,
         value::{
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,

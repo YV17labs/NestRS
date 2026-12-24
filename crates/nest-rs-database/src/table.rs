@@ -4,11 +4,12 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use crate::changeset::Changeset;
+use crate::column_name::ColumnName;
 use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::sql::{ROW, Sql, quoted};
 use crate::statement::{Kind, Statement};
-use crate::value::Value;
+use crate::value::{SqlType, Value};
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
 #[derive(Debug)]
@@ -90,9 +91,19 @@ fn live(entity: &'static EntityInfo, conditions: Vec<Node>, sql: &mut Sql) {
     }
 }
 
+const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the columns of a \
+                      `unique(...)` list, and this names none of them";
+
+const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leaves it to the \
+                         database: give it with `.set`";
+
 /// The statement inserting `row` in `entity`'s table, a column it does not set being the
-/// database's to give.
-pub(crate) fn insert(entity: &'static EntityInfo, mut row: Changeset) -> Statement {
+/// database's to give, and nothing where a live row holds what it gives `key`, if any is named.
+pub(crate) fn insert(
+    entity: &'static EntityInfo,
+    mut row: Changeset,
+    key: &[ColumnName],
+) -> Statement {
     let texts = texts(entity);
     let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
     let mut joint = "";
@@ -101,22 +112,43 @@ pub(crate) fn insert(entity: &'static EntityInfo, mut row: Changeset) -> Stateme
         sql.writes(Some(place));
         match row.take(column.name).next() {
             Some(change) => change.to.write(&mut sql),
+            None if key.contains(&column.name) => {
+                sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+            }
             None => sql.push("DEFAULT"),
         }
         joint = ", ";
     }
     sql.push(")");
+    if !key.is_empty() {
+        joint = " ON CONFLICT (";
+        for column in key {
+            sql.push(joint);
+            sql.name(*column);
+            joint = ", ";
+        }
+        if !entity.is_unique(key) {
+            let named = |column: &ColumnInfo| key.contains(&column.name);
+            sql.writes(entity.columns.iter().position(named));
+            sql.bind(Value::Refused(SqlType::Text, NO_KEY));
+        }
+        sql.push(")");
+        live(entity, Vec::new(), &mut sql);
+        sql.push(" DO NOTHING");
+    }
     answered(entity, "INSERT", sql)
 }
 
 /// The statement setting `changes` on the live rows of `entity` that meet each of
-/// `conditions`.
+/// `conditions`, `given` being what the insert it stands for gives.
 pub(crate) fn update(
     entity: &'static EntityInfo,
     mut changes: Changeset,
+    given: Changeset,
     conditions: Vec<Node>,
 ) -> Statement {
     let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
+    sql.given = given;
     let mut joint = "";
     for (place, column) in entity.columns.iter().enumerate() {
         for change in changes.take(column.name) {

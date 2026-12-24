@@ -28,7 +28,9 @@ fn copy(post: Post, new: NewPost) {
 }
 
 fn meet(new: NewPost) {
-    let _ = Insert::unscoped(new).set(Post::preferences.path("a"), "b");
+    let _ = Insert::unscoped(new.clone()).set(Post::preferences.path("a"), "b");
+    let _ = Insert::unscoped(new.clone()).or_existing(User::email);
+    let _ = Insert::unscoped(new).or_existing("title");
 }
 
 fn main() {}

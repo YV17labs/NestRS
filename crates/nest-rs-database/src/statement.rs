@@ -183,6 +183,12 @@ impl Statement {
         &self.text
     }
 
+    /// Whether a value of it is one never sent.
+    pub(crate) fn is_refused(&self) -> bool {
+        let mut values = self.values().iter();
+        values.any(|value| matches!(value, Value::Refused(..)))
+    }
+
     /// The values bound, in the order of the text.
     pub fn values(&self) -> &[Value] {
         self.bound.as_ref().map_or(&[], |bound| &bound.values)

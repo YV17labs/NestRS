@@ -18,4 +18,5 @@ mod json_path;
 mod lease;
 mod module;
 mod select;
+mod unique_key;
 mod update;

@@ -18,6 +18,7 @@ use crate::config::{DatabaseConfig, Pooler};
 use crate::engine::{Answer, Engine, Session};
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::engines::postgres_value;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::statement::Statement;
 use crate::url::Address;
 
@@ -177,8 +178,9 @@ impl Session for PostgresSession {
                 rows: 0,
                 values: Ok(Vec::new()),
             };
+            let refused = |met| held_alike(&met, entity).unwrap_or_else(|| refused(&met));
             // To its end, whatever a row holds: the connection is then the next caller's.
-            while let Some(next) = answers.try_next().await.map_err(|met| refused(&met))? {
+            while let Some(next) = answers.try_next().await.map_err(refused)? {
                 match next {
                     Either::Left(done) => answer.rows = done.rows_affected(),
                     Either::Right(row) => {
@@ -252,6 +254,7 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let class = match (server.severity(), server.code()) {
         (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
+        (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
         _ => ErrorClass::Refused,
     };
     let names: Vec<String> = [
@@ -271,6 +274,39 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
         }
         _ => refused,
     }
+}
+
+const UNIQUE_VIOLATION: &str = "23505";
+
+/// That another row of `entity` holds the same values of a unique key, by the fields they are
+/// in: the server's detail names their columns, `Key (org_id, slug)=(…)`, then quotes the
+/// values, which are left unread. A partition names a table of its own, and an index over an
+/// expression no column: the server's names are then said.
+fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
+    let server = server(met)?;
+    let table = entity.table.to_string();
+    let own = table.rsplit('.').next() == server.table();
+    if server.code() != UNIQUE_VIOLATION || !own {
+        return None;
+    }
+    let (_, key) = server.detail()?.split_once('(')?;
+    let (names, _) = key.split_once(")=(")?;
+    let field = |name: &str| {
+        let name = name.trim_matches('"');
+        let held = |column: &ColumnInfo| column.name.to_string() == name;
+        entity.columns.iter().position(held)
+    };
+    let places: Option<Vec<usize>> = names.split(", ").map(field).collect();
+    let fields = places?.into_iter().map(|place| entity.field(place));
+    let said = format!(
+        ": another row holds the same {}",
+        fields.collect::<Vec<_>>().join(" and ")
+    );
+    Some(EngineError::refused(
+        ErrorClass::UniqueViolation,
+        UNIQUE_VIOLATION,
+        &said,
+    ))
 }
 
 fn server(met: &SqlxError) -> Option<&PgDatabaseError> {

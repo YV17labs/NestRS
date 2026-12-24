@@ -3,12 +3,21 @@
 use std::marker::PhantomData;
 
 use crate::changeset::Changeset;
+use crate::column_name::ColumnName;
+use crate::condition::{Node, Op};
 use crate::engine_error::EngineError;
 use crate::entity::Entity;
+use crate::expression::Expr;
+use crate::insert_or_existing::InsertOrExisting;
+use crate::insert_or_update::InsertOrUpdate;
+use crate::insertion::Insertion;
 use crate::lease::Lease;
 use crate::settable::Settable;
 use crate::statement::Statement;
 use crate::table;
+use crate::unique_key::UniqueKey;
+use crate::update::{Set, Update};
+use crate::value::Value;
 
 /// The row an insert takes, which `#[entity]` makes beside the entity: `NewPost` of `Post`.
 #[diagnostic::on_unimplemented(
@@ -29,7 +38,7 @@ pub trait Insertable {
 #[must_use = "nothing is written until it runs"]
 pub struct Insert<E> {
     /// What its caller gives.
-    changes: Changeset,
+    pub(crate) changes: Changeset,
     of: PhantomData<fn() -> E>,
 }
 
@@ -56,6 +65,17 @@ impl<E: Entity> Insert<E> {
         self
     }
 
+    /// It, or the live row already holding what it gives `key`, left as it stands: a unique
+    /// column, or a tuple of the columns one `unique(…)` names.
+    pub fn or_existing(self, key: impl UniqueKey<E>) -> InsertOrExisting<E> {
+        InsertOrExisting::new(self, key)
+    }
+
+    /// It, or the live row already holding what it gives `key`, updated.
+    pub fn or_update(self, key: impl UniqueKey<E>) -> InsertOrUpdate<E> {
+        InsertOrUpdate::new(self, key)
+    }
+
     /// The whole row: what fills a column by itself, then what the caller gives.
     fn row(self) -> Changeset {
         let (entity, mut row) = (E::info(), Changeset::default());
@@ -70,11 +90,48 @@ impl<E: Entity> Insert<E> {
 
     /// The statement that inserts it.
     pub fn statement(self) -> Statement {
-        table::insert(E::info(), self.row())
+        self.unless(&[])
+    }
+
+    /// The statement that inserts it, unless a live row holds what it gives `key`.
+    pub(crate) fn unless(self, key: &[ColumnName]) -> Statement {
+        table::insert(E::info(), self.row(), key)
     }
 
     /// Insert it.
     pub async fn run(self, lease: &mut Lease) -> Result<E, EngineError> {
         lease.row(&self.statement()).await
+    }
+
+    /// Insert it, unless a live row holds what it gives `key`: `changes` are then written to
+    /// that one, which is answered as they leave it.
+    ///
+    /// Two statements rather than `DO UPDATE`, which tells a row it inserted from one it updated
+    /// by a system column a partitioned table may not answer
+    /// (`.claude/decisions/the-orm-types-its-writes.md`).
+    pub(crate) async fn run_or(
+        self,
+        key: &[ColumnName],
+        changes: Changeset,
+        lease: &mut Lease,
+    ) -> Result<Insertion<E>, EngineError> {
+        let (entity, row) = (E::info(), self.row());
+        let held = key.iter().map(|column| match row.given(*column) {
+            Expr::Value(Value::Null(_)) => Node::Null(Expr::Column(*column), true),
+            given => Node::compare(Expr::Column(*column), Op::Eq, given),
+        });
+        let met = Update::<E, Set>::of(held.collect(), changes, row.clone()).statement();
+        let insert = table::insert(entity, row.clone(), key);
+        // What is never sent is refused at once, and not on the day a row is met.
+        let refused = [&insert, &met].into_iter().find(|one| one.is_refused());
+        if let Some(new) = lease.rows(refused.unwrap_or(&insert)).await?.pop() {
+            return Ok(Insertion::New(new));
+        }
+        if let Some(met) = lease.rows(&met).await?.pop() {
+            return Ok(Insertion::Existing(met));
+        }
+        // Deleted since, or held by a row no read answers: the plain insert says which.
+        let row = lease.row(&table::insert(entity, row, &[])).await?;
+        Ok(Insertion::New(row))
     }
 }

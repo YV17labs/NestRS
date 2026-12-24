@@ -1,5 +1,6 @@
 //! [`Sql`] — a statement being written.
 
+use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::statement::{Binding, Mark};
@@ -20,6 +21,8 @@ pub(crate) struct Sql {
     pub(crate) collection: &'static str,
     pub(crate) text: String,
     pub(crate) bound: Binding,
+    /// What the insert an update stands for gives.
+    pub(crate) given: Changeset,
 }
 
 impl Sql {
@@ -39,6 +42,7 @@ impl Sql {
                 written: Vec::new(),
                 read: 0,
             },
+            given: Changeset::default(),
         }
     }
 

@@ -48,7 +48,7 @@ async fn a_statement_says_one_line_and_records_one_operation_and_no_value_of_a_r
     });
     let mut lease = peer.pool().lease().await.expect("a connection");
     let refused = lease.run(&WRITE).await.expect_err("it is refused");
-    assert_eq!(refused.class(), ErrorClass::Refused);
+    assert_eq!(refused.class(), ErrorClass::UniqueViolation);
     assert_eq!(refused.code(), Some("23505"));
     assert_eq!(lease.run(&READ).await.expect("its session goes on"), 3);
 

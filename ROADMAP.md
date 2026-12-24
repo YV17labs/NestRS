@@ -93,6 +93,10 @@ latest a major can come; a better design brings it sooner.** The table is their 
 changelog's *Deprecated*, and every design compatibility held back, each with its upgrading entry. It ships when it is
 ready (`semver.md`, 2026-11-18). The unreleased line (`changelog/unreleased.md`) holds the breaks taken so far.
 
+**The next major waits for item 11 whole** (the owner, 2026-12-24): the change that removes SeaORM, then the ones that
+bring ours to the level of Laravel's. Until then `main` gathers what is merged, and the published line gets its fixes as
+patches.
+
 What async-graphql 8 would require was measured against rc.5 on 2026-11-18. GraphQL Playground is gone upstream, so the
 `playground` setting and its variable become GraphiQL's. Every `DataLoader` a `#[dataloader]` builds takes a `Spawn` and
 a `Timer`. A field whose name has a digit before a letter is spelled anew (`get_2fa` becomes `get2fa`). And a `?` on a

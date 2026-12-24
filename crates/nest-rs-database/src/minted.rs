@@ -45,7 +45,9 @@ const REFUSED: &str = "a UUID v7 is minted for the key `id`, and its own type re
 impl<S: StoredAs<As: Minted>> Minted for S {
     fn minted() -> Option<Value> {
         let minted = S::As::minted()?;
-        let read = S::from_value(minted.clone());
-        Some(read.map_or(Value::Refused(S::SQL, REFUSED), |_| minted))
+        Some(match S::from_value(minted.clone()) {
+            Ok(_) => minted,
+            Err(_) => Value::Refused(S::SQL, REFUSED),
+        })
     }
 }

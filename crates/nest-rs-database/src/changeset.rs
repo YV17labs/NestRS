@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::comparison::list;
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::field::Field;
@@ -140,11 +141,9 @@ impl Changeset {
             .flat_map(|path| (1..path.keys.len()).map(|end| path.keys[..end].to_vec()))
             .collect();
         parents.into_iter().map(move |keys| {
-            let path = keys.iter().map(|key| Value::Text((*key).to_owned()));
-            let path = Value::List(&SqlType::Text, path.collect());
             let to = Expr::Written(
                 &["coalesce(nullif(", " #> ", ", 'null'), '{}')"],
-                vec![Expr::Column(column), Expr::Value(path)],
+                vec![Expr::Column(column), list::<String>(&keys)],
             );
             Change { column, keys, to }
         })

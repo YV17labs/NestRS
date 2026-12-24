@@ -73,13 +73,11 @@ impl<E: Entity> InsertOrUpdate<E> {
 /// and what is granted, or an upsert would hand it to another tenant.
 fn kept(entity: &EntityInfo) -> Vec<ColumnName> {
     let dates = [entity.created_at, entity.updated_at, entity.deleted_at];
-    let kept = |place: &usize| {
-        entity.columns[*place].granted
-            || entity.key.contains(place)
-            || dates.contains(&Some(*place))
-    };
-    let places = (0..entity.columns.len()).filter(kept);
-    places.map(|place| entity.columns[place].name).collect()
+    let columns = entity.columns.iter().enumerate();
+    let kept = columns.filter(|(place, column)| {
+        column.granted || entity.key.contains(place) || dates.contains(&Some(*place))
+    });
+    kept.map(|(_, column)| column.name).collect()
 }
 
 impl<E, T: ColumnType> Column<E, T> {

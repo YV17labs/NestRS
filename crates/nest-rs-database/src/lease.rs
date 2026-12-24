@@ -109,15 +109,14 @@ impl Lease {
         &mut self,
         statement: &Statement,
     ) -> Result<Option<E>, EngineError> {
-        let several = || {
-            let name = E::info().name;
-            let said = format!("several rows of `{name}` hold the key it is found by");
-            EngineError::met(ErrorClass::Refused, said)
-        };
         let read = |answer| {
             let mut rows = row_reader::rows(answer)?;
-            let one = rows.pop();
-            rows.is_empty().then_some(one).ok_or_else(several)
+            if rows.len() > 1 {
+                let name = E::info().name;
+                let said = format!("several rows of `{name}` hold the key it is found by");
+                return Err(EngineError::met(ErrorClass::Refused, said));
+            }
+            Ok(rows.pop())
         };
         self.read(statement, read).await
     }
@@ -144,16 +143,13 @@ impl Lease {
             return work(self).await;
         }
         self.answer(&Statement::begin()).await?;
-        let done = work(self).await;
-        let end = if done.is_ok() {
-            Statement::commit()
-        } else {
-            Statement::rollback()
-        };
-        let ended = self.answer(&end).await;
-        let done = done?;
-        ended?;
-        Ok(done)
+        match work(self).await {
+            Ok(done) => self.answer(&Statement::commit()).await.map(|_| done),
+            Err(met) => {
+                drop(self.answer(&Statement::rollback()).await);
+                Err(met)
+            }
+        }
     }
 
     /// What `read` makes of the answer to `statement`.

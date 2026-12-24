@@ -1,12 +1,13 @@
 //! A database of a test's own on the suite's Postgres, and the pool on it.
 
 use nest_rs_config::ConfigService;
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     DatabaseConfig, DatabasePool, Json, Lease, Statement, Timestamp,
 };
 use nest_rs_orm::__private::{Migration, TestDatabase, migrations};
 use nest_rs_orm_macros::{column_group, entity};
-use nest_rs_testing::{EphemeralDatabase, load_project_env};
+use nest_rs_testing::{EphemeralDatabase, LogCapture, load_project_env};
 use sea_orm::ConnectionTrait as _;
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,16 @@ use uuid::Uuid;
 /// Every row of the table [`notes`] creates.
 pub(crate) const NOTES: Statement =
     Statement::read("SELECT", Some("notes"), "SELECT id FROM notes");
+
+/// Each line the statements said since the last call, as its summary.
+pub(crate) fn said(logs: &LogCapture, past: &mut usize) -> Vec<String> {
+    let lines = logs.find(ORM, "statement");
+    let new = lines[*past..].iter();
+    let new = new.map(|line| line.field("summary").expect("a summary"));
+    let new = new.collect();
+    *past = lines.len();
+    new
+}
 
 struct NoMigrations;
 

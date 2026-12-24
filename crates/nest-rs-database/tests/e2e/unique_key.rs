@@ -11,7 +11,7 @@ use nest_rs_orm_macros::{entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
-use crate::harness::{NewPost, Post, define, new, posts};
+use crate::harness::{NewPost, Post, define, new, posts, said};
 
 fn again(slug: &str) -> NewPost {
     NewPost {
@@ -162,20 +162,17 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
     )
     .await;
     let logs = LogCapture::install();
+    let mut past = 0;
+    let sent =
+        |read: &str| ["BEGIN", "INSERT post", read, "INSERT post", "COMMIT"].map(String::from);
     let met = Insert::unscoped(new("a")).or_update(Post::email);
     let met = met.run(lease).await.expect("it runs");
     assert!(matches!(met, Upsertion::New(_)), "{met:?}");
+    assert_eq!(said(&logs, &mut past), sent("UPDATE post"));
     let met = Insert::unscoped(new("b")).or_existing(Post::email);
     let met = met.run(lease).await.expect("it runs");
     assert!(matches!(met, Insertion::New(_)), "{met:?}");
-    let sent = logs.find(ORM, "statement");
-    let sent: Vec<_> = sent
-        .iter()
-        .filter_map(|line| line.field("summary"))
-        .collect();
-    let post =
-        |read: &str| ["BEGIN", "INSERT post", read, "INSERT post", "COMMIT"].map(String::from);
-    assert_eq!(sent, [post("UPDATE post"), post("SELECT post")].concat());
+    assert_eq!(said(&logs, &mut past), sent("SELECT post"));
 }
 
 /// Another reading of `post`, whose organisation is what its caller is granted.

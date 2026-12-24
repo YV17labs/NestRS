@@ -66,9 +66,9 @@ impl Expr {
                     sql.push(text);
                     match slots.next() {
                         // A `[1]` written past it would otherwise be read as part of its type.
-                        Some(Self::Value(value)) => {
+                        Some(bound @ (Self::Value(_) | Self::Given(_))) => {
                             sql.push("(");
-                            sql.bind(value);
+                            bound.write(sql);
                             sql.push(")");
                         }
                         Some(slot) => slot.write(sql),

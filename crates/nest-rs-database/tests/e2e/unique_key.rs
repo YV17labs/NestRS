@@ -7,7 +7,7 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     ErrorClass, Insert, Insertion, Lease, Select, Statement, Timestamp, Update, Upsertion,
 };
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
@@ -71,6 +71,15 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
         panic!("it was there");
     };
     assert_eq!((summed.votes, &*summed.title), (7, "Again"));
+
+    // What the insert gives is one operand, in a text too.
+    let met = Insert::unscoped(new("a")).set(Post::labels, vec!["a", "b"]);
+    let last = expression!("cardinality({Post::labels.given()}[2:])" as i32);
+    let met = met.or_update(Post::email).set(Post::votes, last);
+    let Upsertion::Updated(summed) = met.run(lease).await.expect("it runs") else {
+        panic!("it was there");
+    };
+    assert_eq!(summed.votes, 1);
 
     // Something said, and nothing of it: the row as it stands.
     let absent = same().or_update(Post::email);

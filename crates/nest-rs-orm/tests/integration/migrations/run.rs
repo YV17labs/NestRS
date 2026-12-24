@@ -6,7 +6,7 @@ use nest_rs_config::{Environment, var_name};
 use nest_rs_core::EnvPrefix;
 
 use crate::child::Folder;
-use crate::url;
+use crate::{CLOSED, url};
 
 #[test]
 fn what_it_does_not_take_is_refused_before_anything_is_dialled() {
@@ -34,12 +34,9 @@ fn what_it_does_not_take_is_refused_before_anything_is_dialled() {
 
 #[test]
 fn an_undeclared_environment_is_said_by_what_changes_the_database_alone() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let at = url(&listener);
-    drop(listener);
     let folder = Folder::new(&[]);
     let migrate = folder
-        .on(&at)
+        .on(CLOSED)
         .var(Environment::var_name(), "")
         .var(var_name("database", "CONNECT_TIMEOUT_SECS"), "1");
     let started = ["up", "status", "up --dry-run"].map(|words| migrate.start(words));
@@ -52,11 +49,8 @@ fn an_undeclared_environment_is_said_by_what_changes_the_database_alone() {
 
 #[test]
 fn a_database_that_does_not_answer_is_said_as_the_pool_says_it() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-    let at = url(&listener);
-    drop(listener);
     let printed = Folder::new(&[])
-        .on(&at)
+        .on(CLOSED)
         .var(var_name("database", "CONNECT_TIMEOUT_SECS"), "1")
         .run("up", 1);
     let end = printed.rfind("ERROR nothing was run\n").expect(&printed);

@@ -137,6 +137,8 @@ pub struct ColumnInfo {
     pub nullable: bool,
     /// Whether the database computes it, so that it is read and never written.
     pub generated: bool,
+    /// Whether what its caller is granted fills it, so that no upsert overwrites it unasked.
+    pub granted: bool,
 }
 
 /// The place of the column of the field at `field`, once it is known to hold when its row

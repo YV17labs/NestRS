@@ -603,7 +603,7 @@ impl Column {
     fn info(&self) -> TokenStream {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
-        let generated = self.generated.is_some();
+        let (generated, granted) = (self.generated.is_some(), self.granted.is_some());
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
@@ -611,6 +611,7 @@ impl Column {
                 members: <#ty as ::nest_rs_database::__private::Field>::MEMBERS,
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
+                granted: #granted,
             }
         }
     }

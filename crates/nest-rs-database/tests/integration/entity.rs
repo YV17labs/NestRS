@@ -46,6 +46,7 @@ fn column(field: &'static str, name: &'static str, sql: SqlType, nullable: bool)
         sql,
         nullable,
         generated: false,
+        granted: false,
     }
 }
 

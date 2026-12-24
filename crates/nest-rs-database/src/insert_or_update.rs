@@ -16,8 +16,8 @@ use crate::upsertion::Upsertion;
 use crate::value::ColumnType;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
-/// ones it met it by, or what `.set` says alone once it says something. The key, the dates and
-/// what only fills a new row are left as they stand, but `updated_at`.
+/// ones it met it by, or what `.set` says alone once it says something. The key, the dates, what
+/// is granted and what only fills a new row are left as they stand, but `updated_at`.
 #[must_use = "nothing is written until it runs"]
 pub struct InsertOrUpdate<E> {
     insert: Insert<E>,
@@ -68,14 +68,16 @@ impl<E: Entity> InsertOrUpdate<E> {
     }
 }
 
-/// The columns of `entity` no update sets.
+/// The columns of `entity` the row met keeps, whatever the insert gives them: its key, its dates,
+/// and what is granted, or an upsert would hand it to another tenant.
 fn kept(entity: &EntityInfo) -> Vec<ColumnName> {
     let dates = [entity.created_at, entity.updated_at, entity.deleted_at];
-    let places = entity
-        .key
-        .iter()
-        .copied()
-        .chain(dates.into_iter().flatten());
+    let kept = |place: &usize| {
+        entity.columns[*place].granted
+            || entity.key.contains(place)
+            || dates.contains(&Some(*place))
+    };
+    let places = (0..entity.columns.len()).filter(kept);
     places.map(|place| entity.columns[place].name).collect()
 }
 

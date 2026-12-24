@@ -169,6 +169,44 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
     assert_eq!(sent, [post("UPDATE post"), post("SELECT post")].concat());
 }
 
+/// Another reading of `post`, whose organisation is what its caller is granted.
+#[expect(dead_code, reason = "a few of its fields tell what became of the row")]
+#[entity(table = "post")]
+struct Owned {
+    id: Uuid,
+    #[column(granted)]
+    org_id: i64,
+    #[column(unique)]
+    email: Option<String>,
+    slug: String,
+    title: String,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    deleted_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn a_row_met_keeps_what_it_was_granted() {
+    let (_database, pool) = posts().await;
+    let mut lease = pool.lease().await.expect("a connection");
+    let lease = &mut lease;
+    let row = inserted(lease, "a").await;
+    let owned = NewOwned {
+        email: row.email.clone(),
+        slug: "b".into(),
+        title: "Again".into(),
+    };
+    let met = Insert::unscoped(owned).set(Owned::org_id, 8);
+    let met = met.or_update(Owned::email).run(lease).await;
+    let Upsertion::Updated(met) = met.expect("it runs") else {
+        panic!("it was there");
+    };
+    assert_eq!(
+        (met.org_id, &*met.slug, &*met.title),
+        (row.org_id, "b", "Again")
+    );
+}
+
 #[entity(unique(org_id, slug))]
 struct Entry {
     #[column(key)]

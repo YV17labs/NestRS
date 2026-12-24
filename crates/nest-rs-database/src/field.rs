@@ -169,6 +169,8 @@ pub struct FieldInfo {
     pub nullable: bool,
     /// Whether the database computes it.
     pub generated: bool,
+    /// Whether what its caller is granted fills it.
+    pub granted: bool,
 }
 
 /// The place of the first column of the field at `field`, or how many `fields` have in all.
@@ -195,6 +197,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         sql: SqlType::Bool,
         nullable: false,
         generated: false,
+        granted: false,
     };
     let (mut columns, mut place, mut at) = ([none; N], 0, 0);
     while at < fields.len() {
@@ -228,6 +231,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
                 sql,
                 nullable: field.nullable || nullable,
                 generated: field.generated,
+                granted: field.granted,
             };
             required += !nullable as usize;
             place += 1;

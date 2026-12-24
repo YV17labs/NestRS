@@ -201,15 +201,19 @@ fn a_text_encrypt_never_wrote_is_refused_unquoted() {
 }
 
 #[test]
-fn previous_keys_alone_are_read_and_encrypt_and_hash_nothing() {
+fn with_no_current_key_nothing_encrypts_or_hashes_and_previous_ones_are_read() {
     let stored = encrypter(1, &[]).encrypt(IBAN, &[], VALUE).unwrap();
     let reads = Encrypter::new(&ring(None, &[1]));
     let read: String = reads.decrypt(IBAN, &[], &stored).unwrap();
     assert_eq!(read, VALUE);
     for refused in [
+        Encrypter::default()
+            .keyed_hashes(IBAN, &[], VALUE)
+            .unwrap_err(),
         reads.require_key().unwrap_err(),
         reads.encrypt(IBAN, &[], VALUE).unwrap_err(),
         reads.keyed_hash(IBAN, &[], VALUE).unwrap_err(),
+        reads.keyed_hashes(IBAN, &[], VALUE).unwrap_err(),
     ] {
         assert_eq!(
             refused.to_string(),

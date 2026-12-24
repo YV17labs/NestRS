@@ -224,13 +224,16 @@ impl Encrypter {
     }
 
     /// `value` hashed under every key held, the current one's first, so a row
-    /// hashed before a rotation is still found.
+    /// hashed before a rotation is still found. Without a current key it fails,
+    /// as [`keyed_hash`](Self::keyed_hash) does, even where previous ones are
+    /// held: a row hashed under the missing key would read as no row.
     pub fn keyed_hashes(
         &self,
         purpose: Purpose,
         context: &[&dyn Display],
         value: impl AsRef<[u8]>,
     ) -> Result<Vec<String>, EncryptionError> {
+        self.require_key()?;
         self.keys
             .iter()
             .map(|key| key.hash(&Bound { purpose, context }, value.as_ref()))

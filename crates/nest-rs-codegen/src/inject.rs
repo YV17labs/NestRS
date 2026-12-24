@@ -385,7 +385,9 @@ fn names_a_parameter(tokens: TokenStream2, params: &HashSet<String>) -> bool {
 /// The hidden `__nestrs_from_container` constructor emitted by every decorator
 /// macro: the macro ABI its own expansions call, never an API of the type.
 pub fn from_container_method(ctor: &TokenStream2) -> TokenStream2 {
+    let allowed = fields_lints_allowed();
     quote! {
+        #allowed
         #[doc(hidden)]
         pub fn __nestrs_from_container(container: &::nest_rs_core::Container) -> Self {
             let _ = container;
@@ -399,12 +401,27 @@ pub fn from_container_method(ctor: &TokenStream2) -> TokenStream2 {
 /// [`from_container_method`] over a `&RequestScope`, still bound as
 /// `container` so the shared `ctor` tokens compile unchanged.
 pub fn from_scope_method(ctor: &TokenStream2) -> TokenStream2 {
+    let allowed = fields_lints_allowed();
     quote! {
+        #allowed
         #[doc(hidden)]
         pub fn __nestrs_from_scope(container: &::nest_rs_core::RequestScope) -> Self {
             let _ = container;
             #ctor
         }
+    }
+}
+
+/// A constructor names each un-injected field's type again and calls std's
+/// macros: what an app's lints say of either, they say at the field.
+fn fields_lints_allowed() -> TokenStream2 {
+    quote! {
+        #[allow(
+            deprecated,
+            clippy::disallowed_types,
+            clippy::disallowed_macros,
+            reason = "said where the field is declared"
+        )]
     }
 }
 

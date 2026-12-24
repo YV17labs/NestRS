@@ -103,3 +103,56 @@ async fn what_a_host_makes_itself_keeps_its_default() {
     assert_eq!(counter.next.load(Ordering::Relaxed), 7);
     assert_eq!(counter.seen, [7], "built by its own `Default`");
 }
+
+/// What a field says of its own type is said once, by its developer: the
+/// constructors naming it again report nothing.
+#[deny(deprecated)]
+mod an_allowed_type {
+    use std::sync::Arc;
+
+    use nest_rs_core::injectable;
+
+    use super::Clock;
+
+    #[deprecated]
+    #[derive(Default)]
+    pub(super) struct Legacy;
+
+    #[injectable]
+    pub(super) struct Archive {
+        #[allow(deprecated, reason = "the type under test")]
+        _legacy: Legacy,
+        pub(super) restored: bool,
+    }
+
+    impl Default for Archive {
+        fn default() -> Self {
+            Self {
+                _legacy: Default::default(),
+                restored: true,
+            }
+        }
+    }
+
+    #[injectable(scope = request)]
+    pub(super) struct Reading {
+        #[inject]
+        _clock: Arc<Clock>,
+        #[allow(deprecated, reason = "the type under test")]
+        _legacy: Option<Legacy>,
+    }
+}
+
+#[module(providers = [Clock, an_allowed_type::Archive, an_allowed_type::Reading])]
+struct ArchiveModule;
+
+#[tokio::test]
+async fn a_lint_allowed_on_a_field_stays_allowed_in_every_constructor() {
+    let app = App::builder()
+        .module::<ArchiveModule>()
+        .build()
+        .await
+        .expect("a deprecated type is its host's own state");
+    let archive = app.container().get::<an_allowed_type::Archive>();
+    assert!(archive.expect("a provider").restored);
+}

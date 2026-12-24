@@ -123,7 +123,7 @@ async fn the_collision_stays_closed_under_a_response_shaper() {
 }
 
 /// A controller whose dependencies this build compiles out, each with all its
-/// injection emits.
+/// injection emits, and whose own field says once what a lint says of its type.
 #[controller(path = "/gated")]
 struct GatedController {
     #[cfg(not(test))]
@@ -132,6 +132,11 @@ struct GatedController {
     #[cfg(not(test))]
     #[inject]
     gone_port: Option<Arc<dyn NoSuchTrait>>,
+    #[expect(
+        clippy::disallowed_types,
+        reason = "what the lint finds twice is a bug"
+    )]
+    last: Option<multer::Error>,
     served: u8,
 }
 
@@ -140,6 +145,7 @@ impl GatedController {
     #[get("/")]
     #[public]
     async fn served(&self) -> String {
+        assert!(self.last.is_none());
         self.served.to_string()
     }
 }

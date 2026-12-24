@@ -155,7 +155,7 @@ with a trybuild snapshot per decorator:
   nothing supplies one; lifetimes are allowed.
 - **`#[cfg]` travels with the method**, including a `cfg` inside `cfg_attr`: a
   method compiled out is compiled out of its wrapper, its registration and its
-  inventory entry.
+  inventory entry. A field of an `#[entity]` takes none: a column is told by its place.
 
 **A method decorator outside a pair** (`#[resilient]`) takes the members'
 receiver rule, `self: &Arc<Self>` lent as a provider's, and their reading by

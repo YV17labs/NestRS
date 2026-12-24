@@ -139,6 +139,71 @@
   > one. For `raw_sql`, which prepares nothing, the retry can only repeat it: a procedure
   > that commits and then raises `26000` commits twice.
 
+## A bound statement is prepared in one exchange and run in the next
+
+- **Seen** — 0.9.1: `prepare` sends `Parse`, `Describe` and `Sync`, and reads their answer
+  (`sqlx-postgres/src/connection/executor.rs:23-111`); `Bind` and `Execute` leave after it,
+  with a `Sync` of their own (`:214-307`).
+- **Effect** — behind a pooler in transaction mode, outside a transaction, the two may reach
+  two of the server's connections: the statement is unknown to the second, or another
+  client's unnamed one is bound in its place.
+- **Our side** — `Lease::read` in `crates/nest-rs-database/src/lease.rs` runs such a read in
+  a transaction of its own.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — `read` runs the statement alone, which saves two round trips. An hour.
+- **Ticket** —
+
+  > **Send `Parse`, `Bind` and `Execute` before one `Sync`**
+  >
+  > A query with arguments takes two round trips the first time, and between the two a pooler
+  > in transaction mode may change the server connection, so the unnamed statement is gone or
+  > is another client's. With `persistent(false)`, could the whole sequence be sent before a
+  > single `Sync`, as libpq's `PQexecParams` does?
+
+## A query with the statement cache off is not parsed again after a type lookup
+
+- **Seen** — 0.9.1: with a cache of capacity 0, a persistent query gets the unnamed statement
+  (`sqlx-postgres/src/connection/executor.rs:33-39`). Looking a custom type up destroys it,
+  and only a query that is not persistent is parsed again (`:95-109`).
+- **Effect** — a query answering a type sqlx does not know (`citext`) is refused with
+  `26000`. The driver's own retry hides it outside a transaction; inside one, the transaction
+  is lost.
+- **Our side** — `.persistent(false)` behind a pooler, in
+  `crates/nest-rs-database/src/engines/postgres.rs`.
+- **Canary** — none: the `citext` column of `Tagged` in
+  `crates/nest-rs-database/tests/e2e/lease.rs` holds our side, and passes with the fix too.
+- **Upstream** — not filed.
+- **When fixed** — `persistent` goes from the session. Minutes.
+- **Ticket** —
+
+  > **`statement_cache_capacity(0)` and a custom type: "unnamed prepared statement does not exist"**
+  >
+  > The re-parse added for #4305 runs when `!persistent`. A persistent query on a connection
+  > whose cache is disabled uses the unnamed statement as well, and is not parsed again. The
+  > condition could read `id == StatementId::UNNAMED`.
+
+## A prepared statement is kept by its text alone
+
+- **Seen** — 0.9.1: `get_or_prepare` answers the statement kept under a text, and compares no
+  argument type (`sqlx-postgres/src/connection/executor.rs:187-189`).
+- **Effect** — one text bound with values of another type is refused with `22P03` on the
+  connections that prepared the first, and on no other; two types of one width would be read
+  as each other.
+- **Our side** — `Sql::bind` in `crates/nest-rs-database/src/sql.rs` writes each value's type
+  beside its place.
+- **Canary** — none: `a_value_of_another_type_is_another_statement` passes with the fix too.
+- **Upstream** — not filed.
+- **When fixed** — nothing has to change; `bind` may write `$n` alone again. An hour.
+- **Ticket** —
+
+  > **A prepared statement is reused for arguments of another type**
+  >
+  > The statement cache is keyed by the SQL text alone. `SELECT $1 + 1` bound with an `i32`,
+  > then with an `i64` on the same connection, is refused with `22P03`, since the second
+  > binds eight bytes to a parameter prepared as `int4`. Could the key hold the arguments'
+  > types, or a statement whose types differ be prepared again?
+
 ## The key Postgres gives a client to cancel with is private
 
 - **Seen** — 0.9.1: a connection keeps its `process_id` and `secret_key`

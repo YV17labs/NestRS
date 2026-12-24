@@ -58,3 +58,8 @@ on a double. Behind one, nothing can be sent: a statement given up runs to the r
 bound, so there the maximum is the pooler's to hold. A server that cannot watch its client
 (Postgres on Windows, or before 14) refuses the setting, and the boot. The pool has no
 health indicator: the change that opens it to apps brings one.
+
+**2026-12-24, with the ORM's first reads** (`the-orm-types-its-entities.md`): behind a
+pooler, a read that binds a value runs in a transaction of its own unless one is open.
+sqlx prepares it in one exchange and runs it in the next, and the pooler may give the two to
+different connections (`upstream/sqlx.md`).

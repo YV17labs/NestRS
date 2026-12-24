@@ -2,7 +2,7 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, Entity, EntityInfo, TableShape, Timestamp, differences,
+    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, TableShape, Timestamp, differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -62,6 +62,12 @@ struct Seat {
     number: i64,
 }
 
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "billing.invoice")]
+struct Invoice {
+    id: Uuid,
+}
+
 /// It reads the rows of [`Post`], and leaves out what says that one is deleted.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
@@ -72,7 +78,7 @@ struct Card {
 
 /// Each line met by `entities` where `tables` stand, and whether it refuses the boot.
 fn met(entities: &[&'static EntityInfo], tables: &[Option<TableShape>]) -> Vec<(String, bool)> {
-    let met = differences(entities, tables);
+    let met = differences(entities, "public", tables);
     let said = met.iter().map(|met| (met.to_string(), met.refuses()));
     said.collect()
 }
@@ -100,12 +106,12 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 25] = [
+    let cases: [Case; 27] = [
         (|_| {}, &[]),
         (
-            |post| post.kind = Some("a view".into()),
+            |post| post.view = true,
             &[(
-                r#"Post: "post" is a view, and an entity reads a table"#,
+                r#"Post: "post" is a view or a foreign table, and an entity reads a table"#,
                 true,
             )],
         ),
@@ -120,6 +126,14 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             |post| column(post, "votes").sql = vec!["bigint".into()],
             &[(
                 "Post.votes: the column is bigint, and the field reads integer",
+                true,
+            )],
+        ),
+        (
+            // Whoever may create a type names it.
+            |post| column(post, "votes").sql = vec!["app.a\n  b\u{1b}[2K".into()],
+            &[(
+                r"Post.votes: the column is app.a\n  b\u{1b}[2K, and the field reads integer",
                 true,
             )],
         ),
@@ -218,6 +232,11 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             &[("Post.id: no unique index on (id)", true)],
         ),
         (
+            // As a table in partitions holds its key, beside what it is divided by.
+            |post| post.indexes[0].columns.push(Some("org_id".into())),
+            &[("Post.id: no unique index on (id)", true)],
+        ),
+        (
             |post| post.indexes[1].live = None,
             &[(
                 "Post: no unique index on (org_id, slug) where deleted_at is null",
@@ -269,8 +288,27 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             .collect();
         assert_eq!(met(&[Post::info()], &[Some(post)]), lines, "case {place}");
     }
-    let absent = (r#"Post: no table "post""#.to_owned(), true);
-    assert_eq!(met(&[Post::info()], &[None]), [absent]);
+}
+
+#[test]
+fn a_table_nowhere_is_said_with_the_schemas_it_was_looked_for_in() {
+    let entities = [Post::info(), Invoice::info()];
+    for (schemas, post) in [
+        (
+            "app, public",
+            r#"Post: no table "post" in schema app, public"#,
+        ),
+        (
+            "",
+            r#"Post: no table "post" in any schema this role may use"#,
+        ),
+        ("a\nb", r#"Post: no table "post" in schema a\nb"#),
+    ] {
+        let met = differences(&entities, schemas, &[None, None]);
+        assert!(met.iter().all(Difference::refuses));
+        let said = met.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(said, [post, r#"Invoice: no table "billing"."invoice""#]);
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use nest_rs_core::{Attempt, Backoff, Unproved, process_seed, prove};
 
-use crate::difference::{Difference, differences};
+use crate::difference::{Difference, differences, looked_in};
 use crate::engine::Catalog;
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
@@ -42,7 +42,7 @@ pub(crate) async fn prove_entities(
                 tracing::warn!(target: ORM, %error, "reading the tables again");
                 Attempt::Failed(met)
             })?;
-            let met = differences(entities, &catalog.tables);
+            let met = differences(entities, &catalog.schemas, &catalog.tables);
             match refusal(pool.name(), &catalog, &met) {
                 None => Ok(met),
                 Some(refusal) if catalog.migrating => {
@@ -87,10 +87,7 @@ fn refusal(database: &str, catalog: &Catalog, met: &[Difference]) -> Option<anyh
              app's entities say: start the app once it ends"
         )
     } else if catalog.tables.iter().all(Option::is_none) {
-        let schemas = match &*catalog.schemas {
-            "" => "any schema this role may use",
-            schemas => &format!("schema {schemas}"),
-        };
+        let schemas = looked_in(&catalog.schemas);
         anyhow::anyhow!(
             "The database at {database} holds none of this app's tables in {schemas}; run \
              `migrate up`"

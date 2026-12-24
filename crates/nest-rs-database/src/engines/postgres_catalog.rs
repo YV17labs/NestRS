@@ -50,8 +50,7 @@ WITH path (schema, place) AS (
 )
 SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
     'name', c.nspname || '.' || c.relname,
-    'kind', CASE c.relkind WHEN 'v' THEN 'a view' WHEN 'm' THEN 'a materialized view'
-        WHEN 'f' THEN 'a foreign table' END,
+    'view', c.relkind IN ('v', 'm', 'f'),
     'columns', ARRAY(
         SELECT json_build_object(
             'name', a.attname,
@@ -76,7 +75,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                 AND has_column_privilege(c.oid, a.attnum, 'SELECT'))
         FROM pg_attribute a
         JOIN pg_type d ON d.oid = a.atttypid
-        LEFT JOIN pg_type b ON b.oid = d.typbasetype AND b.typtype = 'b'
+        LEFT JOIN pg_type b ON b.oid = pg_basetype(d.oid) AND b.typtype = 'b'
         JOIN pg_type t ON t.oid = coalesce(b.oid, d.oid)
         JOIN pg_type e ON e.oid = CASE t.typcategory WHEN 'A' THEN t.typelem ELSE t.oid END
         JOIN pg_namespace s ON s.oid = e.typnamespace
@@ -115,10 +114,14 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         WHERE k.conrelid = c.oid AND k.contype = 'f'),
     'denied', ARRAY(
         SELECT way FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) way
-        WHERE NOT CASE way WHEN 'DELETE' THEN has_table_privilege(c.oid, way)
-            ELSE has_any_column_privilege(c.oid, way) END)
+        WHERE CASE way WHEN 'DELETE' THEN NOT has_table_privilege(c.oid, way)
+            WHEN 'UPDATE' THEN NOT has_any_column_privilege(c.oid, way)
+            ELSE EXISTS (
+                SELECT FROM pg_attribute
+                WHERE attrelid = c.oid AND attname = ANY (asked.columns)
+                    AND NOT has_column_privilege(c.oid, attnum, way)) END)
 ) END::text
-FROM (VALUES {asked}) asked (place, schema, name, live)
+FROM (VALUES {asked}) asked (place, schema, name, live, columns)
 LEFT JOIN LATERAL (
     SELECT c.oid, c.relname, c.relkind, c.relnamespace, n.nspname, EXISTS (
         SELECT FROM pg_trigger
@@ -144,7 +147,10 @@ pub(super) fn text(entities: &[&'static EntityInfo]) -> String {
             .deleted_at
             .map(|at| entity.columns[at].name.to_string());
         let (schema, live) = (quoted(schema), quoted(live.as_deref()));
-        format!("({place}, {schema}, '{name}', {live})")
+        let columns = entity.columns.iter().map(|column| column.name.to_string());
+        let columns: Vec<_> = columns.map(|name| format!("'{name}'")).collect();
+        let columns = columns.join(", ");
+        format!("({place}, {schema}, '{name}', {live}, ARRAY[{columns}])")
     });
     let asked: Vec<_> = asked.collect();
     CATALOG

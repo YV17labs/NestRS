@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use nest_rs_core::__private::LineSafe;
+
 use crate::entity::EntityInfo;
 use crate::sql::quoted;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
@@ -21,10 +23,10 @@ pub struct Difference {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Differing {
-    /// There is no such table.
-    NoTable,
-    /// Under its name stands something else: `a view`.
-    NoTableBut(String),
+    /// There is no such table: in none of these schemas, where its name says none.
+    NoTable(Option<String>),
+    /// Under its name stands a view, or a foreign table.
+    View,
     /// The app's role may not read it.
     Unreadable,
     /// The app's role may not write it in each of these ways: `INSERT`.
@@ -55,9 +57,10 @@ pub enum Differing {
 }
 
 /// Each difference between `entities` and their tables, `held` being what the database holds
-/// under the name of each.
+/// under the name of each, a name with no schema looked for in `schemas`.
 pub fn differences(
     entities: &[&'static EntityInfo],
+    schemas: &str,
     held: &[Option<TableShape>],
 ) -> Vec<Difference> {
     let deleted_at = entities.iter().zip(held).filter_map(|(entity, held)| {
@@ -67,7 +70,10 @@ pub fn differences(
     let deleted_at: Vec<_> = deleted_at.collect();
     let met = entities.iter().zip(held).flat_map(|(entity, held)| {
         let of_one = match held {
-            None => vec![(None, Differing::NoTable)],
+            None => {
+                let named = entity.table.to_string().contains('.');
+                vec![(None, Differing::NoTable((!named).then(|| schemas.into())))]
+            }
             Some(held) => compared(&TableShape::from(*entity), held, &deleted_at),
         };
         of_one.into_iter().map(|(column, what)| Difference {
@@ -86,8 +92,8 @@ fn compared(
     held: &TableShape,
     deleted_at: &[(&str, String)],
 ) -> Vec<(Option<usize>, Differing)> {
-    if let Some(kind) = &held.kind {
-        return vec![(None, Differing::NoTableBut(kind.clone()))];
+    if held.view {
+        return vec![(None, Differing::View)];
     }
     let mut met = Vec::new();
     let place = |name: &str| said.columns.iter().position(|column| column.name == name);
@@ -157,6 +163,14 @@ fn compared(
     met
 }
 
+/// Where a table named with no schema was looked for: the path the role may use of `schemas`.
+pub(crate) fn looked_in(schemas: &str) -> String {
+    match schemas {
+        "" => "any schema this role may use".into(),
+        schemas => format!("schema {}", LineSafe(schemas)),
+    }
+}
+
 impl IndexShape {
     /// Whether it does what `said` says: the same rows held unique by the same columns, or
     /// its columns found first.
@@ -208,10 +222,14 @@ impl fmt::Display for Difference {
         let sql = sql.unwrap_or_default();
         write!(f, "{at}: ")?;
         match &self.what {
-            Differing::NoTable => write!(f, "no table {held}"),
-            Differing::NoTableBut(kind) => {
-                write!(f, "{held} is {kind}, and an entity reads a table")
+            Differing::NoTable(None) => write!(f, "no table {held}"),
+            Differing::NoTable(Some(schemas)) => {
+                write!(f, "no table {held} in {}", looked_in(schemas))
             }
+            Differing::View => write!(
+                f,
+                "{held} is a view or a foreign table, and an entity reads a table"
+            ),
             Differing::Unreadable => {
                 let of = column.map_or("its schema", |_| "the schema of its type");
                 write!(
@@ -223,7 +241,10 @@ impl fmt::Display for Difference {
                 write!(f, "this role may not {} in {held}", ways.join(", "))
             }
             Differing::NoColumn => write!(f, "no column {held}"),
-            Differing::Type(held) => write!(f, "the column is {held}, and the field reads {sql}"),
+            Differing::Type(held) => {
+                let held = LineSafe(held);
+                write!(f, "the column is {held}, and the field reads {sql}")
+            }
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }

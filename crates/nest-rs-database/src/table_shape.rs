@@ -14,8 +14,8 @@ use crate::sql::quoted;
 pub struct TableShape {
     /// Its name, after its schema's where the database says it.
     pub name: String,
-    /// What stands under that name, where it is no table: `a view`.
-    pub kind: Option<String>,
+    /// Whether it is no table: a view, or a foreign table.
+    pub view: bool,
     /// Its columns, in their order.
     pub columns: Vec<ColumnShape>,
     /// Its indexes, its key's among them.
@@ -104,7 +104,7 @@ impl From<&EntityInfo> for TableShape {
         });
         Self {
             name: entity.table.to_string(),
-            kind: None,
+            view: false,
             columns: columns.collect(),
             indexes: key.into_iter().chain(said).chain(keys).collect(),
             foreign_keys: foreign_keys.collect(),

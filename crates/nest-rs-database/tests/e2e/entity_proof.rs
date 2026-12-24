@@ -188,6 +188,12 @@ async fn an_empty_database_says_the_command_that_fills_it_once() {
     let line = "The database at blog holds none of this app's tables in any schema this role may \
                 use; run `migrate up`";
     assert_eq!(refused::<blog::BlogModule>(&empty).await, line);
+
+    let one_made = "CREATE SCHEMA billing; CREATE TABLE billing.invoice (number bigint);";
+    execute(&empty, one_made).await;
+    let line = r#"  Post: no table "post" in any schema this role may use"#;
+    let said = refused::<blog::BlogModule>(&empty).await;
+    assert!(said.lines().any(|said| said == line), "{said}");
 }
 
 #[tokio::test]
@@ -260,15 +266,17 @@ async fn a_role_is_refused_what_it_may_not_read_and_told_what_it_may_not_write()
     let grants = "
         GRANT USAGE ON SCHEMA billing TO pg_checkpoint;
         GRANT INSERT (title), DELETE ON post TO pg_checkpoint;
-        GRANT ALL ON \"user\" TO pg_checkpoint;
+        ALTER TABLE billing.invoice ADD note text;
+        GRANT INSERT (number, ref, letters) ON billing.invoice TO pg_checkpoint;
+        GRANT SELECT, INSERT, DELETE, UPDATE (email) ON \"user\" TO pg_checkpoint;
     ";
     execute(&database, grants).await;
     let logs = LogCapture::install();
     let app = boot::<blog::BlogModule>(&database, LONG).await;
     app.expect("it boots").close().await;
     let lines = [
-        r#"Invoice: this role may not INSERT, UPDATE, DELETE in "billing"."invoice""#,
-        r#"Post: this role may not UPDATE in "post""#,
+        r#"Invoice: this role may not UPDATE, DELETE in "billing"."invoice""#,
+        r#"Post: this role may not INSERT, UPDATE in "post""#,
     ];
     assert_eq!(differences(&logs), lines);
 }

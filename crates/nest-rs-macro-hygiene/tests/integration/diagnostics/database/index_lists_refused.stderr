@@ -1,0 +1,59 @@
+error: #[entity] `index` takes a list of columns — write `index(org_id, slug)`
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:14:5
+   |
+14 |     index,
+   |     ^^^^^
+
+error: #[entity] `index` takes a list of columns — write `index(org_id, slug)`
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:15:5
+   |
+15 |     index()
+   |     ^^^^^
+
+error: #[entity] `unique(slug)` names one column: write `#[column(unique)]` on it
+ --> tests/integration/diagnostics/database/index_lists_refused.rs:7:12
+  |
+7 |     unique(slug),
+  |            ^^^^
+
+error: #[entity] `index(slg, org_id)`: `Post` has no column `slg` — its columns are id, org_id, slug, author_id
+ --> tests/integration/diagnostics/database/index_lists_refused.rs:8:11
+  |
+8 |     index(slg, org_id),
+  |           ^^^
+
+error: #[entity] `unique(slug, slug)` names `slug` twice
+ --> tests/integration/diagnostics/database/index_lists_refused.rs:9:18
+  |
+9 |     unique(slug, slug),
+  |                  ^^^^
+
+error: `id` is indexed already, as the key of `Post` — take `index` off
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:18:14
+   |
+18 |     #[column(index)]
+   |              ^^^^^
+
+error: `slug` is indexed already, by `unique` — keep one of the two
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:21:22
+   |
+21 |     #[column(unique, index)]
+   |                      ^^^^^
+
+error: `author_id` is indexed already, as the key of `author` — take `index` off
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:23:14
+   |
+23 |     #[column(index)]
+   |              ^^^^^
+
+error: `org_id, slug` is indexed already, by `unique(org_id, slug)` — keep one of the two
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:11:5
+   |
+11 |     index(org_id, slug),
+   |     ^^^^^
+
+error: `org_id, author_id` is indexed already, by `index(org_id, author_id)` — keep one of the two
+  --> tests/integration/diagnostics/database/index_lists_refused.rs:13:5
+   |
+13 |     unique(org_id, author_id),
+   |     ^^^^^^

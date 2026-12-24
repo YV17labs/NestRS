@@ -1,0 +1,119 @@
+error: `condition!`: takes a text written in place
+ --> tests/integration/diagnostics/database/condition_literal_refused.rs:8:24
+  |
+8 |     let _ = condition!(typed);
+  |                        ^^^^^
+
+error: `condition!`: takes a text written in place
+ --> tests/integration/diagnostics/database/condition_literal_refused.rs:9:32
+  |
+9 |     let _ = condition!("id = 1", typed);
+  |                                ^
+
+error: `condition!`: a parenthesis closes the condition it sits in
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:10:24
+   |
+10 |     let _ = condition!("true) OR (true");
+   |                        ^^^^^^^^^^^^^^^^
+
+error: `condition!`: a parenthesis is left open
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:11:24
+   |
+11 |     let _ = condition!("(true");
+   |                        ^^^^^^^
+
+error: `condition!`: a quote is left open
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:12:24
+   |
+12 |     let _ = condition!("name = 'it");
+   |                        ^^^^^^^^^^^^
+
+error: `condition!`: a comment
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:13:24
+   |
+13 |     let _ = condition!("true -- ");
+   |                        ^^^^^^^^^^
+
+error: `condition!`: a comment on MySQL: `#>>` is `jsonb_extract_path_text`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:14:24
+   |
+14 |     let _ = condition!("true # ");
+   |                        ^^^^^^^^^
+
+error: `condition!`: a second statement
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:15:24
+   |
+15 |     let _ = condition!("true; true");
+   |                        ^^^^^^^^^^^^
+
+error: `condition!`: a placeholder or a dollar quote: write `{value}`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:16:24
+   |
+16 |     let _ = condition!("name = $1");
+   |                        ^^^^^^^^^^^
+
+error: `condition!`: a backslash in a text reads differently per server: bind it, `{value}`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:17:24
+   |
+17 |     let _ = condition!(r"name = 'a\b'");
+   |                        ^^^^^^^^^^^^^^^
+
+error: `condition!`: a text or a name spelled `U&`: write its letters
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:18:24
+   |
+18 |     let _ = condition!("name = U&'a'");
+   |                        ^^^^^^^^^^^^^^
+
+error: `condition!`: a `{` is left open
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:19:24
+   |
+19 |     let _ = condition!("name = {typed");
+   |                        ^^^^^^^^^^^^^^^
+
+error: `condition!`: a `}` closes nothing
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:20:24
+   |
+20 |     let _ = condition!("name = typed}");
+   |                        ^^^^^^^^^^^^^^^
+
+error: `condition!`: a slot stands inside quotes: write `{value}` alone, it is bound as it is
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:21:24
+   |
+21 |     let _ = condition!("name LIKE '%{typed}%'");
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `condition!`: a slot touches a word or another slot: put a space between them
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:22:24
+   |
+22 |     let _ = condition!("name = x{typed}");
+   |                        ^^^^^^^^^^^^^^^^^
+
+error: `condition!`: a slot holds a column, `{User::name}`, or a value, `{typed}`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:23:24
+   |
+23 |     let _ = condition!("name = {let}");
+   |                        ^^^^^^^^^^^^^^
+
+error: `condition!`: `t1` is the select's own name of a table: write a column in a slot, `{User::name}`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:24:24
+   |
+24 |     let _ = condition!("t1.hidden = 'h'");
+   |                        ^^^^^^^^^^^^^^^^^
+
+error: `condition!`: a placeholder: write `{value}`, or `jsonb_exists` for `?`
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:25:24
+   |
+25 |     let _ = condition!("tags ? 'a'");
+   |                        ^^^^^^^^^^^^
+
+error: `condition!` holds no `SELECT` — a table is read by a select of the ORM alone, which carries its rows' filter
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:26:24
+   |
+26 |     let _ = condition!("id IN (SELECT id FROM post)");
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `condition!` holds no `QUERY_TO_XML` — a table is read by a select of the ORM alone, which carries its rows' filter
+  --> tests/integration/diagnostics/database/condition_literal_refused.rs:27:24
+   |
+27 |     let _ = condition!("\"query_to_xml\"('x', true, false, '') IS NULL");
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

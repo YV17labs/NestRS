@@ -1,6 +1,6 @@
 //! [`Day`] — a day of the calendar as one zone lives it.
 
-use std::ops::Range;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use jiff1::civil;
@@ -30,8 +30,8 @@ use crate::timestamp::Timestamp;
 ///
 /// let changed = "2026-03-29".parse::<Date>()?.in_zone("Europe/Paris")?;
 /// let instants = changed.instants();
-/// assert_eq!(instants.start.to_string(), "2026-03-28T23:00:00Z");
-/// assert_eq!(instants.end.to_string(), "2026-03-29T22:00:00Z");
+/// assert_eq!(instants.start().to_string(), "2026-03-28T23:00:00Z");
+/// assert_eq!(instants.end().to_string(), "2026-03-29T21:59:59.999999Z");
 /// # Ok::<(), nest_rs_database::__private::TextError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +42,9 @@ pub struct Day {
 
 const NO_ZONE: TextError =
     TextError("zone: one is named as the IANA database names it, such as `Europe/Paris`");
+
+/// What parts an instant from the next, as a row holds them.
+const MICROSECOND: Duration = Duration::from_micros(1);
 
 /// The zone `name` in the database the binary holds, never the host's.
 fn zone(name: &str) -> Result<TimeZone, TextError> {
@@ -75,16 +78,19 @@ impl Day {
         self.date
     }
 
-    /// From its first instant to the first of the next day, which is out.
-    pub fn instants(&self) -> Range<Timestamp> {
+    /// From its first instant to its last, both in: the microsecond before the next day
+    /// starts, or the last instant there is.
+    pub fn instants(&self) -> RangeInclusive<Timestamp> {
         let day = self.date.0.civil().date();
         let start = first(&self.zone, day);
-        let end = match day.tomorrow() {
-            Ok(next) => first(&self.zone, next),
-            // The last date there is, on which no clock changes.
-            Err(_) => start + Duration::from_secs(86_400),
+        // Its end is in: the last day there is has no instant after it to leave out.
+        let last = match day.tomorrow() {
+            Ok(next) => first(&self.zone, next) - MICROSECOND,
+            // The last date there is, on which no clock changes. The microsecond comes off
+            // first, since the sum stops at the last instant there is.
+            Err(_) => start + (Duration::from_secs(86_400) - MICROSECOND),
         };
-        start..end
+        start..=last
     }
 }
 
@@ -114,48 +120,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_day_runs_from_its_first_instant_to_the_next_day_s() {
+    fn a_day_runs_from_its_first_instant_to_its_last() {
+        let at = |text: &str| -> Timestamp { text.parse().expect(text) };
         for (zone, date, start, end) in [
             // 23 hours, then 25.
             (
                 "Europe/Paris",
                 "2026-03-29",
                 "2026-03-28T23:00:00Z",
-                "2026-03-29T22:00:00Z",
+                "2026-03-29T21:59:59.999999Z",
             ),
             (
                 "Europe/Paris",
                 "2026-10-25",
                 "2026-10-24T22:00:00Z",
-                "2026-10-25T23:00:00Z",
+                "2026-10-25T22:59:59.999999Z",
             ),
             // Its midnight does not exist.
             (
                 "America/Sao_Paulo",
                 "2018-11-04",
                 "2018-11-04T03:00:00Z",
-                "2018-11-05T02:00:00Z",
+                "2018-11-05T01:59:59.999999Z",
             ),
             // Its clock went from 23:30 the day before to 00:30.
             (
                 "America/Toronto",
                 "1919-03-31",
                 "1919-03-31T04:30:00Z",
-                "1919-04-01T04:00:00Z",
+                "1919-04-01T03:59:59.999999Z",
             ),
-            // The zone skipped it.
+            // The zone skipped it: it ends before it starts, and holds nothing.
             (
                 "Pacific/Apia",
                 "2011-12-30",
                 "2011-12-30T10:00:00Z",
-                "2011-12-30T10:00:00Z",
+                "2011-12-30T09:59:59.999999Z",
             ),
             // The last days there are, and the first.
             (
                 "UTC",
                 "9999-12-30",
                 "9999-12-30T00:00:00Z",
-                "9999-12-31T00:00:00Z",
+                "9999-12-30T23:59:59.999999Z",
             ),
             (
                 "UTC",
@@ -167,7 +174,7 @@ mod tests {
                 "America/Los_Angeles",
                 "9999-12-30",
                 "9999-12-30T08:00:00Z",
-                "9999-12-31T08:00:00Z",
+                "9999-12-31T07:59:59.999999Z",
             ),
             (
                 "America/Los_Angeles",
@@ -179,22 +186,25 @@ mod tests {
                 "Asia/Tokyo",
                 "9999-12-31",
                 "9999-12-30T15:00:00Z",
-                "9999-12-31T15:00:00Z",
+                "9999-12-31T14:59:59.999999Z",
             ),
             (
                 "Europe/Paris",
                 "0000-01-01",
                 "0000-01-01T00:00:00Z",
-                "0000-01-01T23:50:39Z",
+                "0000-01-01T23:50:38.999999Z",
             ),
         ] {
             let date: Date = date.parse().expect(date);
             let day = date.in_zone(zone).expect(zone);
             assert_eq!(day.date(), date);
-            let instants = day.instants();
-            assert_eq!(instants.start.to_string(), start, "{zone} {date}");
-            assert_eq!(instants.end.to_string(), end, "{zone} {date}");
+            assert_eq!(day.instants(), at(start)..=at(end), "{zone} {date}");
         }
+
+        // The usual "no end" of a row is on a day.
+        let last: Date = "9999-12-31".parse().expect("a date");
+        let last = last.in_zone("UTC").expect("a zone").instants();
+        assert!(last.contains(&(Timestamp::now() + Duration::MAX)));
 
         // Read before and after it, since midnight may fall between.
         let before = Timestamp::now();

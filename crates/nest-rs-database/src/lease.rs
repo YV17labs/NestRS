@@ -103,6 +103,25 @@ impl Lease {
         self.read(statement, row_reader::rows).await
     }
 
+    /// The one row of `E` that `statement` finds by a key, where there is one. Where the table
+    /// lets several hold it, that is refused, and none is written.
+    pub(crate) async fn one<E: Entity>(
+        &mut self,
+        statement: &Statement,
+    ) -> Result<Option<E>, EngineError> {
+        let several = || {
+            let name = E::info().name;
+            let said = format!("several rows of `{name}` hold the key it is found by");
+            EngineError::met(ErrorClass::Refused, said)
+        };
+        let read = |answer| {
+            let mut rows = row_reader::rows(answer)?;
+            let one = rows.pop();
+            rows.is_empty().then_some(one).ok_or_else(several)
+        };
+        self.read(statement, read).await
+    }
+
     /// The one row of `E` that `statement` inserts.
     pub(crate) async fn row<E: Entity>(&mut self, statement: &Statement) -> Result<E, EngineError> {
         let none = || {
@@ -114,6 +133,27 @@ impl Lease {
         };
         let read = |answer| row_reader::rows(answer)?.pop().ok_or_else(none);
         self.read(statement, read).await
+    }
+
+    /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.
+    pub(crate) async fn in_transaction<T>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut Self) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        if self.transaction != Transaction::Closed {
+            return work(self).await;
+        }
+        self.answer(&Statement::begin()).await?;
+        let done = work(self).await;
+        let end = if done.is_ok() {
+            Statement::commit()
+        } else {
+            Statement::rollback()
+        };
+        let ended = self.answer(&end).await;
+        let done = done?;
+        ended?;
+        Ok(done)
     }
 
     /// What `read` makes of the answer to `statement`.
@@ -128,35 +168,24 @@ impl Lease {
         read: impl FnOnce(Answer) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
         let writes = statement.kind == Kind::Write;
-        let alone = (writes || self.pool.dialer.config.pooler.is_some())
-            && statement.bound.is_some()
-            && self.transaction == Transaction::Closed;
-        if alone {
-            self.answer(&Statement::begin()).await?;
-        }
-        let answered = self.answer(statement).await;
-        let read = answered.and_then(|answer| match read(answer) {
-            Err(met) if writes => {
-                if let Transaction::Open { missing, .. } = &mut self.transaction {
+        let run = async |lease: &mut Self| {
+            let answer = lease.answer(statement).await?;
+            read(answer).map_err(|met| {
+                if !writes {
+                    return met;
+                }
+                if let Transaction::Open { missing, .. } = &mut lease.transaction {
                     *missing = true;
                 }
                 let said = format!("{met}, so the write is not kept");
-                Err(EngineError::met(met.class(), said))
-            }
-            read => read,
-        });
-        if !alone {
-            return read;
-        }
-        let end = if read.is_ok() {
-            Statement::commit()
-        } else {
-            Statement::rollback()
+                EngineError::met(met.class(), said)
+            })
         };
-        let ended = self.answer(&end).await;
-        let read = read?;
-        ended?;
-        Ok(read)
+        let alone = writes || self.pool.dialer.config.pooler.is_some();
+        if alone && statement.bound.is_some() {
+            return self.in_transaction(run).await;
+        }
+        run(self).await
     }
 
     /// What the server answers `statement`, a `COMMIT` its transaction may not have being a

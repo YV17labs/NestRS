@@ -72,6 +72,12 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     };
     assert_eq!((summed.votes, &*summed.title), (7, "Again"));
 
+    // Something said, and nothing of it: the row as it stands.
+    let absent = same().or_update(Post::email);
+    let absent = absent.set_if_some(Post::title, None::<String>);
+    let still = absent.run(lease).await.expect("it runs");
+    assert_eq!(still, Upsertion::Updated(summed));
+
     define(lease, "UPDATE post SET deleted_at = now()").await;
     let met = same().or_existing(Post::email).run(lease).await;
     let Insertion::New(fresh) = met.expect("it runs") else {
@@ -80,15 +86,19 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     assert_ne!(fresh.id, row.id);
 }
 
+fn nobody(slug: &str) -> NewPost {
+    NewPost {
+        email: None,
+        ..new(slug)
+    }
+}
+
+/// No row is met by a null, whatever kept the insert's own out.
 #[tokio::test]
-async fn two_nulls_are_one_key_only_where_the_index_says_so() {
+async fn a_key_holding_a_null_meets_nothing() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
-    let nobody = |slug| NewPost {
-        email: None,
-        ..new(slug)
-    };
     for slug in ["a", "b"] {
         let met = Insert::unscoped(nobody(slug)).or_existing(Post::email);
         let met = met.run(lease).await.expect("it runs");
@@ -96,15 +106,67 @@ async fn two_nulls_are_one_key_only_where_the_index_says_so() {
     }
     define(
         lease,
-        "DELETE FROM post WHERE slug = 'b'; DROP INDEX post_email;
+        "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
+         CREATE TRIGGER nothing BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION nothing()",
+    )
+    .await;
+    let over = || {
+        let over = Insert::unscoped(nobody("c")).or_update(Post::email);
+        over.set(Post::title, "Over")
+    };
+    let kept_out = over().run(lease).await.map(drop);
+    let kept_out = kept_out.expect_err("a trigger keeps it out");
+    assert_eq!(
+        kept_out.to_string(),
+        "a trigger of its table kept the row of `Post` out, so the write is not kept"
+    );
+    define(
+        lease,
+        "DROP TRIGGER nothing ON post; DELETE FROM post WHERE slug = 'b'; DROP INDEX post_email;
          CREATE UNIQUE INDEX post_email ON post (email) NULLS NOT DISTINCT WHERE deleted_at IS NULL",
     )
     .await;
-    let met = Insert::unscoped(nobody("b")).or_existing(Post::email);
-    let Insertion::Existing(met) = met.run(lease).await.expect("it runs") else {
-        panic!("its null is held");
-    };
-    assert_eq!(met.slug, "a");
+    let held = over().run(lease).await.map(drop);
+    let held = held.expect_err("the index says its null is held");
+    assert_eq!(held.class(), ErrorClass::UniqueViolation);
+    let rows = Select::<Post>::unscoped().all(lease).await;
+    let titles: Vec<String> = rows
+        .expect("it reads")
+        .into_iter()
+        .map(|row| row.title)
+        .collect();
+    assert_eq!(titles, ["First"]);
+}
+
+/// A trigger keeps the first insert out, as a row deleted right after it is met does.
+#[tokio::test]
+async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
+    let (_database, pool) = posts().await;
+    let mut lease = pool.lease().await.expect("a connection");
+    let lease = &mut lease;
+    define(
+        lease,
+        "CREATE SEQUENCE tries;
+         CREATE FUNCTION later() RETURNS trigger LANGUAGE plpgsql AS
+             'BEGIN IF nextval(''tries'') % 2 = 1 THEN RETURN NULL; END IF; RETURN NEW; END';
+         CREATE TRIGGER later BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION later()",
+    )
+    .await;
+    let logs = LogCapture::install();
+    let met = Insert::unscoped(new("a")).or_update(Post::email);
+    let met = met.run(lease).await.expect("it runs");
+    assert!(matches!(met, Upsertion::New(_)), "{met:?}");
+    let met = Insert::unscoped(new("b")).or_existing(Post::email);
+    let met = met.run(lease).await.expect("it runs");
+    assert!(matches!(met, Insertion::New(_)), "{met:?}");
+    let sent = logs.find(ORM, "statement");
+    let sent: Vec<_> = sent
+        .iter()
+        .filter_map(|line| line.field("summary"))
+        .collect();
+    let post =
+        |read: &str| ["BEGIN", "INSERT post", read, "INSERT post", "COMMIT"].map(String::from);
+    assert_eq!(sent, [post("UPDATE post"), post("SELECT post")].concat());
 }
 
 #[entity(unique(org_id, slug))]

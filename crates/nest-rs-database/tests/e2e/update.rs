@@ -100,3 +100,31 @@ async fn a_write_its_field_would_not_read_back_changes_nothing_and_names_it() {
     let kept = Select::unscoped().find_by_id(row.id, lease).await;
     assert_eq!(kept.expect("it reads"), Some(row));
 }
+
+/// Another reading of `post`, whose organisation is no key of its table's.
+#[expect(dead_code, reason = "it is refused, so no field of it is read")]
+#[entity(table = "post")]
+struct Unkeyed {
+    #[column(key)]
+    org_id: i64,
+    title: String,
+}
+
+#[tokio::test]
+async fn an_update_by_a_key_two_rows_hold_changes_neither() {
+    let (_database, pool) = posts().await;
+    let mut lease = pool.lease().await.expect("a connection");
+    let lease = &mut lease;
+    for slug in ["a", "b"] {
+        let row = Insert::unscoped(new(slug)).run(lease).await;
+        row.expect("a row");
+    }
+    let both = Update::<Unkeyed>::unscoped(7).set(Unkeyed::title, "Over");
+    let refused = both.run(lease).await.expect_err("two rows");
+    assert_eq!(
+        refused.to_string(),
+        "several rows of `Unkeyed` hold the key it is found by, so the write is not kept"
+    );
+    let kept = Select::<Post>::unscoped().filter(Post::title.eq("First"));
+    assert_eq!(kept.all(lease).await.expect("it reads").len(), 2);
+}

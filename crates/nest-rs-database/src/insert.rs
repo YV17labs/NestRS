@@ -17,7 +17,6 @@ use crate::statement::Statement;
 use crate::table;
 use crate::unique_key::UniqueKey;
 use crate::update::{Set, Update};
-use crate::value::Value;
 
 /// The row an insert takes, which `#[entity]` makes beside the entity: `NewPost` of `Post`.
 #[diagnostic::on_unimplemented(
@@ -116,22 +115,28 @@ impl<E: Entity> Insert<E> {
         lease: &mut Lease,
     ) -> Result<Insertion<E>, EngineError> {
         let (entity, row) = (E::info(), self.row());
-        let held = key.iter().map(|column| match row.given(*column) {
-            Expr::Value(Value::Null(_)) => Node::Null(Expr::Column(*column), true),
-            given => Node::compare(Expr::Column(*column), Op::Eq, given),
-        });
+        // A null equals nothing, so an insert holding one in its key meets no row.
+        let held =
+            |column: &ColumnName| Node::compare(Expr::Column(*column), Op::Eq, row.given(*column));
+        let held = key.iter().map(held);
         let met = Update::<E, Set>::of(held.collect(), changes, row.clone()).statement();
         let insert = table::insert(entity, row.clone(), key);
         // What is never sent is refused at once, and not on the day a row is met.
-        let refused = [&insert, &met].into_iter().find(|one| one.is_refused());
-        if let Some(new) = lease.rows(refused.unwrap_or(&insert)).await?.pop() {
-            return Ok(Insertion::New(new));
+        if let Some(refused) = [&insert, &met].into_iter().find(|one| one.is_refused()) {
+            return lease.row(refused).await.map(Insertion::New);
         }
-        if let Some(met) = lease.rows(&met).await?.pop() {
-            return Ok(Insertion::Existing(met));
-        }
-        // Deleted since, or held by a row no read answers: the plain insert says which.
-        let row = lease.row(&table::insert(entity, row, &[])).await?;
-        Ok(Insertion::New(row))
+        lease
+            .in_transaction(async |lease: &mut Lease| {
+                if let Some(new) = lease.one(&insert).await? {
+                    return Ok(Insertion::New(new));
+                }
+                if let Some(met) = lease.one(&met).await? {
+                    return Ok(Insertion::Existing(met));
+                }
+                // No row holds the key, or none does since: the plain insert says what kept it out.
+                let plain = table::insert(entity, row, &[]);
+                lease.row(&plain).await.map(Insertion::New)
+            })
+            .await
     }
 }

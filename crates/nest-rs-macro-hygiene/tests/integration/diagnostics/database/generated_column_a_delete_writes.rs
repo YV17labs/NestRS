@@ -2,7 +2,7 @@
 
 use nest_rs_orm_macros::entity;
 
-#[entity(soft_delete)]
+#[entity]
 pub struct Post {
     pub id: i64,
     #[column(generated)]

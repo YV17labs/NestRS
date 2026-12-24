@@ -18,7 +18,7 @@ struct Post {
 }
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
-#[entity(soft_delete)]
+#[entity]
 struct Comment {
     id: i64,
     deleted_at: Option<Timestamp>,

@@ -142,10 +142,11 @@ pub const fn stamp<T: Stamp>(place: usize) -> usize {
     place
 }
 
-/// What `soft_delete` reads `deleted_at` as.
+/// What `deleted_at` holds.
 #[diagnostic::on_unimplemented(
-    message = "`deleted_at` is a `{Self}`, and `soft_delete` reads an `Option<Timestamp>`",
-    label = "no instant that may be null"
+    message = "`deleted_at` is a `{Self}`, and it says since when a row is deleted, in an `Option<Timestamp>`",
+    label = "no instant that may be null",
+    note = "a column that says something else keeps its name under another field: `#[column(name = \"deleted_at\")]`"
 )]
 pub trait Stamp {}
 

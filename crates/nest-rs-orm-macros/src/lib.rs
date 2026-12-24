@@ -23,11 +23,13 @@ mod relation;
 ///
 /// - `table = "billing.invoice"` — the table, after its schema and a dot where it has
 ///   one; the struct's name in snake case when unsaid.
-/// - `soft_delete` — a deleted row stays, its field `deleted_at: Option<Timestamp>`
-///   saying since when, and no select reads it.
 /// - `unique(org_id, slug)`, `index(org_id, votes)` — two columns or more, in this order,
 ///   that no two live rows hold alike, or that rows are found fast by. Each may be
 ///   written again; a column alone says it itself.
+///
+/// A field `deleted_at: Option<Timestamp>` says that a deleted row stays and since when, and
+/// no select reads it. The name is reserved: a column that says something else takes
+/// another field name, and `#[column(name = "deleted_at")]`.
 ///
 /// On a field, `#[column(…)]` takes:
 ///
@@ -36,8 +38,7 @@ mod relation;
 ///   struct's order. When no field says it, the key is the field `id`. None is an `Option`
 ///   nor a `Secret`: a row is found by its key, which closes every order.
 /// - `generated` — the database computes the column: it is read, never written, so it is
-///   none a delete writes (`deleted_at` under `soft_delete`, the key of a relation saying
-///   `set_null`).
+///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
 ///
 /// No field carries a `#[cfg]`: a table has the same columns in every build.

@@ -152,7 +152,7 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 
-#[entity(soft_delete)]
+#[entity]
 struct Post {
     id: i64,
     deleted_at: Option<Timestamp>,

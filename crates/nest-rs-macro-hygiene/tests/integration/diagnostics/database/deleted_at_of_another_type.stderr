@@ -1,0 +1,56 @@
+error[E0277]: `deleted_at` is a `nest_rs::database::__private::Timestamp`, and it says since when a row is deleted, in an `Option<Timestamp>`
+ --> tests/integration/diagnostics/database/deleted_at_of_another_type.rs:9:21
+  |
+9 |     pub deleted_at: Timestamp,
+  |                     ^^^^^^^^^ no instant that may be null
+  |
+  = help: the trait `nest_rs::database::__private::Stamp` is not implemented for `nest_rs::database::__private::Timestamp`
+  = note: a column that says something else keeps its name under another field: `#[column(name = "deleted_at")]`
+help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::option::Option<nest_rs::database::__private::Timestamp>`
+ --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+  |
+  | impl Stamp for Option<Timestamp> {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::database::__private::stamp`
+ --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+  |
+  | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+  |                       ^^^^^ required by this bound in `stamp`
+
+error[E0277]: `deleted_at` is a `std::option::Option<i64>`, and it says since when a row is deleted, in an `Option<Timestamp>`
+  --> tests/integration/diagnostics/database/deleted_at_of_another_type.rs:15:21
+   |
+15 |     pub deleted_at: Option<i64>,
+   |                     ^^^^^^^^^^^ no instant that may be null
+   |
+   = help: the trait `nest_rs::database::__private::Stamp` is not implemented for `std::option::Option<i64>`
+   = note: a column that says something else keeps its name under another field: `#[column(name = "deleted_at")]`
+help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::option::Option<nest_rs::database::__private::Timestamp>`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | impl Stamp for Option<Timestamp> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::database::__private::stamp`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+   |                       ^^^^^ required by this bound in `stamp`
+
+error[E0277]: `deleted_at` is a `i64`, and it says since when a row is deleted, in an `Option<Timestamp>`
+  --> tests/integration/diagnostics/database/deleted_at_of_another_type.rs:21:21
+   |
+21 |     pub deleted_at: i64,
+   |                     ^^^ no instant that may be null
+   |
+   = help: the trait `nest_rs::database::__private::Stamp` is not implemented for `i64`
+   = note: a column that says something else keeps its name under another field: `#[column(name = "deleted_at")]`
+help: the trait `nest_rs::database::__private::Stamp` is implemented for `std::option::Option<nest_rs::database::__private::Timestamp>`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | impl Stamp for Option<Timestamp> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::database::__private::stamp`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn stamp<T: Stamp>(place: usize) -> usize {
+   |                       ^^^^^ required by this bound in `stamp`

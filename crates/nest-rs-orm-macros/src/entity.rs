@@ -1,8 +1,6 @@
 //! `#[entity(table = "…")]` — the columns, the names and the key a struct declares.
 
-use nest_rs_codegen::__private::{
-    item_shape, parse_each, repeating, site, type_label, ungrouped_type, written_attr,
-};
+use nest_rs_codegen::__private::{item_shape, parse_each, repeating, site, written_attr};
 use nest_rs_codegen::{Grammar, Refusals, repeated_attribute, snake_case};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
@@ -15,7 +13,7 @@ use crate::relation::{self, Relation};
 
 /// Every key `#[entity]` takes, in the order its unknown-key refusal lists them.
 const ENTITY: Grammar = repeating(
-    Grammar::new("entity", &["table", "soft_delete", "unique", "index"]),
+    Grammar::new("entity", &["table", "unique", "index"]),
     &["unique", "index"],
 );
 
@@ -40,7 +38,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
-    let deleted_at = args.stamp(&item.ident, &columns, &mut refusals);
+    let deleted_at = stamp(&columns, &mut refusals);
     let mut relations: Vec<Relation> = Vec::new();
     for field in fields {
         let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
@@ -163,26 +161,21 @@ fn underived(item: &ItemStruct, refusals: &mut Refusals) {
 struct EntityArgs {
     /// `table`'s, or the entity's own name in snake case.
     table: String,
-    /// Where `soft_delete` is written.
-    soft_delete: Option<Span>,
     /// Each `unique(…)` and `index(…)`, as written.
     lists: Vec<List>,
-    /// Whether all it says was read.
-    whole: bool,
 }
 
 impl EntityArgs {
     fn read(args: TokenStream, entity: &Ident, refusals: &mut Refusals) -> Self {
         let mut table = (snake_case(&entity.unraw().to_string()), entity.span());
-        let (mut soft_delete, mut lists, mut whole) = (None, Vec::new(), true);
+        let mut lists = Vec::new();
         let read = |input: ParseStream<'_>| {
-            parse_each(&ENTITY, input, &mut whole, |arg| {
+            parse_each(&ENTITY, input, &mut true, |arg| {
                 match arg.key() {
                     "table" => {
                         let written = arg.str_lit("billing.invoice")?;
                         table = (written.value(), written.span());
                     }
-                    "soft_delete" => soft_delete = Some(arg.ident().span()),
                     kind => lists.push(List::read(kind, arg.ident().span(), arg.input())?),
                 }
                 Ok(())
@@ -200,53 +193,20 @@ impl EntityArgs {
                 ),
             ));
         }
-        Self {
-            table,
-            soft_delete,
-            lists,
-            whole,
-        }
+        Self { table, lists }
     }
+}
 
-    /// Where a deleted row says so, held to its type.
-    fn stamp(&self, entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> TokenStream {
-        let entity = entity.unraw();
-        let place = place(columns, &format_ident!("deleted_at"));
-        let Some(at) = self.soft_delete else {
-            if let Some(stamp) = place.map(|place| &columns[place])
-                && self.whole
-                && type_label(ungrouped_type(&stamp.ty)) == "Option<Timestamp>"
-            {
-                refusals.push(syn::Error::new(
-                    stamp.ident.span(),
-                    format!(
-                        "`{entity}` does not say `soft_delete`, so its deleted rows would be read \
-                         — write `#[entity(soft_delete)]`, or name the field otherwise and keep \
-                         its column with `#[column(name = {:?})]`",
-                        stamp.name
-                    ),
-                ));
-            }
-            return quote!(::core::option::Option::None);
-        };
-        let by = site("entity", Some("soft_delete"));
-        let Some(place) = place else {
-            refusals.push(syn::Error::new(
-                at,
-                format!(
-                    "{by} stamps `deleted_at`, and `{entity}` has no such field — add `pub \
-                     deleted_at: Option<Timestamp>`"
-                ),
-            ));
-            return TokenStream::new();
-        };
-        let column = &columns[place];
-        column.written_by(&by, refusals);
-        let ty = &column.ty;
-        quote!(::core::option::Option::Some(
-            ::nest_rs_database::__private::stamp::<#ty>(#place)
-        ))
-    }
+/// Where a deleted row says so: the field `deleted_at`, held to its type.
+fn stamp(columns: &[Column], refusals: &mut Refusals) -> TokenStream {
+    let Some(place) = place(columns, &format_ident!("deleted_at")) else {
+        return quote!(::core::option::Option::None);
+    };
+    columns[place].written_by("a soft delete", refusals);
+    let ty = &columns[place].ty;
+    quote!(::core::option::Option::Some(
+        ::nest_rs_database::__private::stamp::<#ty>(#place)
+    ))
 }
 
 /// Whether `part`, quoted alone, names one table, schema or column.

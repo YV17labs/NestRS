@@ -27,12 +27,10 @@ pub struct Currency {
 }
 
 /// A flag takes no value.
-#[entity(soft_delete = "removed_at")]
+#[entity]
 pub struct Region {
     #[column(key = true)]
     pub code: String,
-    #[column(name = "removed_at")]
-    pub deleted_at: Option<nest_rs::database::__private::Timestamp>,
 }
 
 fn main() {}

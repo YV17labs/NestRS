@@ -10,7 +10,7 @@ use nest_rs_core::{
 };
 
 use crate::config::{Config, check_seed, resolve_instance};
-use crate::environment::Environment;
+use crate::environment::{Environment, boot_environment};
 use crate::error::ConfigNotResolvedError;
 use crate::for_instance::ForInstance;
 
@@ -245,17 +245,8 @@ fn environment(builder: ContainerBuilder) -> ContainerBuilder {
     if builder.contains(key) {
         return nest_rs_core::__private::stand_down(builder, key);
     }
-    let (environment, declared) = Environment::read_declared();
-    if declared.is_none() {
-        tracing::info!(
-            target: crate::TARGET,
-            environment = environment.as_str(),
-            declared = false,
-            "no environment declared; running as production",
-        );
-    }
     // No `set_var` on the boot path: a spawned worker's `getenv` could race it.
-    builder.provide(environment)
+    builder.provide(boot_environment())
 }
 
 /// The [`DynamicModule`] behind a `for_root` that only pins a config: resolves

@@ -63,12 +63,13 @@ impl Engine for PostgresEngine {
     }
 }
 
-/// What a connection opens with, all of it read off `address` and `config`.
+/// Where a connection opens and who it signs in as, all of it read off `address`:
+/// the caller names it.
 ///
 /// sqlx starts from libpq's `PG*` variables, so each setting it reads there is set
-/// again here, the authority where there is a server to verify, or refused by
-/// [`check`](Engine::check).
-fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
+/// again here or by the caller, the authority where there is a server to verify, or
+/// refused by [`check`](Engine::check).
+pub(crate) fn signed_in(address: &Address) -> PgConnectOptions {
     #[expect(
         clippy::disallowed_methods,
         reason = "the one call: the server is verified, or the URL says `sslmode=disable`"
@@ -79,7 +80,6 @@ fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
         .username(&address.user)
         .password(address.password.expose_secret())
         .database(&address.database)
-        .application_name(AppIdentity::current().map_or("nestrs", |app| &app.name))
         .ssl_mode(match address.tls {
             Some(_) => PgSslMode::VerifyFull,
             None => PgSslMode::Disable,
@@ -94,6 +94,13 @@ fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
             options = options.ssl_client_cert(certificate).ssl_client_key(key);
         }
     }
+    options
+}
+
+/// What a connection of the pool opens with.
+fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
+    let app = AppIdentity::current().map_or("nestrs", |app| &app.name);
+    let options = signed_in(address).application_name(app);
     match config.pooler {
         None => options.options([
             ("statement_timeout", config.statement_timeout.as_millis()),
@@ -146,7 +153,7 @@ impl Session for PostgresSession {
 }
 
 /// What a connection met as it opened.
-fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
+pub(crate) fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
     let server = match met {
         SqlxError::Tls(why) => return EngineError::met(ErrorClass::Tls, error_message(&**why)),
         SqlxError::Io(why) if ClientTls::negotiation_failed(why) => {
@@ -189,7 +196,7 @@ fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
 
 /// What an open connection met. The server's message, its detail and its hint quote
 /// rows, so its code and the names it gives are all that is kept.
-fn refused(met: &SqlxError) -> EngineError {
+pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let Some(server) = server(met) else {
         return unanswered(met, ErrorClass::ConnectionLost);
     };

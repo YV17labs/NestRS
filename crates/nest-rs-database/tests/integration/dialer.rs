@@ -4,9 +4,11 @@
 
 use std::time::Duration;
 
-use nest_rs_config::{Config as _, ConfigService, var_name};
+use nest_rs_config::{Config as _, ConfigService, Environment, var_name};
 use nest_rs_database::__private::target::DATABASE;
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, ErrorClass, Lease};
+use nest_rs_database::__private::{
+    DatabaseConfig, DatabasePool, DirectDialer, ErrorClass, Lease, Pooler,
+};
 use nest_rs_testing::{LogCapture, TestAuthority, printed, url_as};
 
 use crate::postgres_peer::{
@@ -40,6 +42,56 @@ async fn it_never_logs_in_to_a_server_it_does_not_verify() {
         assert!(peer.heard().is_empty(), "it sent its startup: {refused}");
         assert!(refused.contains("`sslrootcert`"), "{refused}");
     }
+}
+
+const PLAINTEXT: &str = "The database is reached in plaintext outside a dev profile: its queries and their results travel unencrypted";
+
+#[test]
+#[expect(
+    clippy::result_large_err,
+    reason = "figment::Jail fixes the closure's error type"
+)]
+fn a_database_reached_in_plaintext_is_said_in_a_deployment_whoever_opens_it() {
+    const OFF: &str = "postgres://app:marked-password@db:5433/app?sslmode=disable";
+    let opens: [fn(&DatabaseConfig); 2] = [
+        |config| drop(DatabasePool::new(config).expect("a config that reads")),
+        |config| drop(DirectDialer::new(config, "nestrs test").expect("a config it takes")),
+    ];
+    figment::Jail::expect_with(|jail| {
+        for open in opens {
+            for declared in ["production", "staging", ""] {
+                jail.set_env(Environment::var_name(), declared);
+                let logs = LogCapture::install();
+                open(&config_at(OFF.to_owned()));
+                let line = logs.expect_one(DATABASE, PLAINTEXT);
+                assert_eq!(line.level, "warn");
+                assert_eq!(line.field("endpoint").as_deref(), Some("db:5433"));
+                assert!(!logs.quotes(MARKED_PASSWORD), "{:#?}", logs.events());
+            }
+            for (declared, url) in [
+                ("development", OFF),
+                ("production", "postgres://app@localhost/app?sslmode=disable"),
+                (
+                    "production",
+                    "postgres:///app?host=/run/postgresql&user=app",
+                ),
+                ("production", "postgres://app@db/app"),
+            ] {
+                jail.set_env(Environment::var_name(), declared);
+                let logs = LogCapture::install();
+                open(&config_at(url.to_owned()));
+                logs.expect_none(DATABASE, PLAINTEXT);
+            }
+        }
+        let pooled = DatabaseConfig {
+            pooler: Some(Pooler::Transaction),
+            ..config_at(OFF.to_owned())
+        };
+        let logs = LogCapture::install();
+        assert!(DirectDialer::new(&pooled, "nestrs test").is_err());
+        logs.expect_none(DATABASE, PLAINTEXT);
+        Ok(())
+    });
 }
 
 /// Makes `pem` the whole of the system's store inside `jail`: `SSL_CERT_FILE`

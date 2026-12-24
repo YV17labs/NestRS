@@ -318,7 +318,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
             .mail()
             .sent::<PostPublishedMail>()
             .iter()
-            .any(|mail| mail.to().address() == email)
+            .any(|mail| mail.to()[0].address() == email)
     })
     .await;
     draining
@@ -382,7 +382,7 @@ async fn an_author_whose_address_no_mail_takes_is_published_and_only_the_org_is_
         );
         assert!(!line.quotes(email), "{line:?}");
     }
-    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    app.mail().assert_nothing_pushed();
     assert_eq!(
         queues_pushed_to(&conn).await,
         [NotificationsQueue::NAME; 2],
@@ -432,7 +432,7 @@ async fn an_author_nobody_can_read_is_published_and_only_the_org_is_notified() {
         assert_eq!(line.level, "debug");
         assert_eq!(line.field("id"), Some(post.to_string()));
     }
-    assert!(app.mail().pushed::<PostPublishedMail>().is_empty());
+    app.mail().assert_nothing_pushed();
     assert_eq!(
         queues_pushed_to(&conn).await,
         [NotificationsQueue::NAME; 2],

@@ -1,15 +1,16 @@
-//! [`media_type`] — the `Content-Type` a file is served with, read off its
+//! [`media_type`] — the `Content-Type` a file is served or sent with, read off its
 //! extension and never off its bytes: what `X-Content-Type-Options: nosniff`
 //! asks a browser to trust.
 
-/// What a file whose extension is not listed is served as: downloaded, never
+/// What a file whose extension is not listed is said to be: downloaded, never
 /// rendered or run.
 const UNKNOWN: &str = "application/octet-stream";
 
 /// The media type IANA registers for `name`'s extension, among the files a
-/// built front end and its public folder hold; [`UNKNOWN`] for any other.
-/// Text is declared UTF-8, and JavaScript is `text/javascript` (RFC 9239).
-pub(crate) fn media_type(name: &str) -> &'static str {
+/// built front end and its public folder hold and those a mail carries, else
+/// `application/octet-stream`. Text is declared UTF-8, and JavaScript is
+/// `text/javascript` (RFC 9239).
+pub fn media_type(name: &str) -> &'static str {
     let Some((_, extension)) = name.rsplit_once('.') else {
         return UNKNOWN;
     };
@@ -22,6 +23,8 @@ pub(crate) fn media_type(name: &str) -> &'static str {
         "txt" => "text/plain; charset=utf-8",
         "csv" => "text/csv; charset=utf-8",
         "md" => "text/markdown; charset=utf-8",
+        "ics" => "text/calendar; charset=utf-8",
+        "vcf" => "text/vcard; charset=utf-8",
         "xml" => "application/xml",
         "svg" => "image/svg+xml",
         "png" => "image/png",
@@ -29,6 +32,8 @@ pub(crate) fn media_type(name: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
+        "heic" => "image/heic",
+        "tif" | "tiff" => "image/tiff",
         "ico" => "image/vnd.microsoft.icon",
         "bmp" => "image/bmp",
         "woff" => "font/woff",
@@ -37,6 +42,18 @@ pub(crate) fn media_type(name: &str) -> &'static str {
         "otf" => "font/otf",
         "wasm" => "application/wasm",
         "pdf" => "application/pdf",
+        "rtf" => "application/rtf",
+        "epub" => "application/epub+zip",
+        "doc" => "application/msword",
+        "xls" => "application/vnd.ms-excel",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "pkpass" => "application/vnd.apple.pkpass",
         "zip" => "application/zip",
         "gz" => "application/gzip",
         "mp4" => "video/mp4",
@@ -50,7 +67,7 @@ pub(crate) fn media_type(name: &str) -> &'static str {
 
 /// Whether `media_type` is an HTML document — an entry point no bundler
 /// fingerprints, so it is revalidated whatever lifetime the other files get.
-pub(crate) fn is_html(media_type: &str) -> bool {
+pub fn is_html(media_type: &str) -> bool {
     media_type.starts_with("text/html")
 }
 

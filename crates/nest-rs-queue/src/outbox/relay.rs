@@ -2,13 +2,13 @@
 //! into their outbox, at least once.
 //!
 //! **A pass claims, files, then settles.** It locks a batch of due records no
-//! other relay holds, hands them to the backend in as few calls as their
-//! queues, delays and unique keys allow, then deletes what was filed and makes
-//! what failed due again after a wait. A relay dying between a call and the
-//! settle leaves its records to the next pass, which sends them again: the
-//! backend files an envelope whose job it still holds once
-//! ([`JobProducer::enqueue`]), and a handler keys its idempotency on the job's
-//! id for a job that already ended.
+//! other relay holds, bounded in records and in text ([`ENQUEUE_BYTES`]), hands
+//! them to the backend in as few calls as their queues, delays and unique keys
+//! allow, then deletes what was filed and makes what failed due again after a
+//! wait. A relay dying between a call and the settle leaves its records to the
+//! next pass, which sends them again: the backend files an envelope whose job it
+//! still holds once ([`JobProducer::enqueue`]), and a handler keys its
+//! idempotency on the job's id for a job that already ended.
 //!
 //! **The way down never cuts a call to the backend.** Once the app stops, the
 //! relay starts no call; the one in flight answers within the port's net, and
@@ -34,7 +34,7 @@ use crate::backoff::retry_after;
 use crate::consume::millis;
 use crate::envelope::Envelope;
 use crate::jobs::__private::producer_of;
-use crate::producer::refuse_what_no_push_may_carry;
+use crate::producer::{ENQUEUE_BYTES, refuse_what_no_push_may_carry};
 use crate::{
     BACKEND_TIMEOUT, ENQUEUE_BATCH, JobId, JobProducer, Jobs, PushOptions, QueueError, QueueName,
     QueueOutboxConfig, TARGET,
@@ -208,7 +208,9 @@ impl Relaying {
         let claimed = tokio::select! {
             biased;
             () = cancel.cancelled() => return false,
-            claimed = within(self.ready.net, async { self.ready.store.claim(limit).await }) => claimed,
+            claimed = within(self.ready.net, async {
+                self.ready.store.claim(limit, ENQUEUE_BYTES).await
+            }) => claimed,
         };
         let claim = match claimed {
             Ok(Ok(claim)) => claim,
@@ -237,7 +239,9 @@ impl Relaying {
                 return false;
             }
         };
-        let full = claim.records().len() >= limit;
+        let records = claim.records();
+        let text: usize = records.iter().map(|held| held.record.sealed.len()).sum();
+        let full = records.len() >= limit || text >= ENQUEUE_BYTES;
         let mut settling = Settling::default();
         let calls = calls(claim.records(), &mut settling);
         let filed = self

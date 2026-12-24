@@ -6,7 +6,7 @@ use nest_rs_encryption::EncryptionError;
 use thiserror::Error;
 
 use crate::capability::unsupported;
-use crate::{BACKEND_TIMEOUT, Capability, JobId, PushOptions, PushReceipt, QueueName};
+use crate::{BACKEND_TIMEOUT, Capability, JobId, Jobs, PushOptions, PushReceipt, QueueName};
 
 /// A failure of a queue operation: a push, a cancel, or a checkpoint save.
 #[derive(Debug, Error)]
@@ -148,6 +148,19 @@ pub enum QueueError {
     ClearSecret {
         /// The queue the value was for.
         queue: QueueName,
+    },
+    /// A payload or a checkpoint of more JSON than a queue stores of one job,
+    /// [`Jobs::MAX_JOB_LEN`].
+    #[error(
+        "the value takes {bytes} bytes of JSON, and queue `{queue}` stores {max} of one job at \
+         most: keep what is large in the storage or a table, and push its key",
+        max = Jobs::MAX_JOB_LEN,
+    )]
+    TooLarge {
+        /// The queue the value was for.
+        queue: QueueName,
+        /// What the value takes.
+        bytes: usize,
     },
     /// What an encrypted queue stores of a job was not encrypted, or not read
     /// back: no key is set, or what is stored is not what was encrypted there.

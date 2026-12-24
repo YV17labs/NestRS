@@ -250,7 +250,7 @@ it; answer the outbox once the store is armed.
 |---|---|
 | `OutboxStore::arm` | prove the table |
 | `OutboxStore::written` | wake once a unit that wrote records committed |
-| `OutboxStore::claim` | lock due records no other relay holds, oldest first |
+| `OutboxStore::claim` | lock due records no other relay holds, oldest first, `limit` at most, and answer none past the one whose text brings the claim to `bytes` |
 | `Outbox::write` | write the records on the transaction, in its turn, and wake the relay after its commit |
 | `remove`, `remove_unique` | delete a record no relay has filed, and wait for one a relay holds rather than skip it |
 

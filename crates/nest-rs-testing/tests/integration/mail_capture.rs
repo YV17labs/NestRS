@@ -230,14 +230,15 @@ async fn a_mail_sent_is_read_back_by_its_type_and_its_recipient() {
 }
 
 #[tokio::test]
-async fn a_copy_s_reader_is_a_recipient_blind_or_not() {
+async fn each_reader_is_a_recipient_written_to_or_in_copy_blind_or_not() {
     let (app, mailer) = sender().await;
     let mail = published()
-        .with_cc("bob@acme.test")
+        .with_to("eli@acme.test")
+        .and_then(|mail| mail.with_cc("bob@acme.test"))
         .and_then(|mail| mail.with_bcc("cat@acme.test"))
         .expect("a mail");
     mailer.send(mail).await.expect("captured");
-    for reader in [ADA, "bob@acme.test", "Cat <cat@acme.test>"] {
+    for reader in [ADA, "eli@acme.test", "bob@acme.test", "Cat <cat@acme.test>"] {
         let _ = app.mail().assert_sent::<PostPublishedMail>(reader);
     }
 }
@@ -274,6 +275,10 @@ async fn a_failed_assertion_names_the_mails_by_type_and_no_address_but_its_own()
         unexpected,
         "expected no `PostPublishedMail` sent to ada@acme.test, found 2"
     );
+    assert_eq!(
+        said(|| app.mail().assert_nothing_sent()),
+        "expected no mail sent — sent so far: `PostPublishedMail` 2, `WelcomeMail` 1"
+    );
 }
 
 #[tokio::test]
@@ -302,6 +307,7 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
         .await;
     rolled_back.expect_err("rolled back");
     app.mail().assert_not_pushed::<PostPublishedMail>(ADA);
+    app.mail().assert_nothing_pushed();
 
     app.system_unit(|| async {
         jobs.push(MailQueue, published()).await?;
@@ -314,6 +320,7 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     assert_eq!(mail.text(), "Hello Ada");
     assert_eq!(app.mail().pushed::<PostPublishedMail>().len(), 1);
     app.mail().assert_not_sent::<PostPublishedMail>(ADA);
+    app.mail().assert_nothing_sent();
 
     let to_a_named_one = WelcomeMail.to("bob@acme.test").expect("a mail");
     jobs.push(MailQueue::of(Newsletter), to_a_named_one)
@@ -333,6 +340,10 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     assert_eq!(
         unexpected,
         "expected no `PostPublishedMail` pushed to ada@acme.test, found 1"
+    );
+    assert_eq!(
+        said(|| app.mail().assert_nothing_pushed()),
+        "expected no mail pushed — pushed so far: `PostPublishedMail` 1, `WelcomeMail` 1"
     );
 }
 

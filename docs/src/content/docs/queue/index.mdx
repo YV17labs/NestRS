@@ -174,6 +174,10 @@ failure dead-letters at once, so a payload accepts a field it does not know
 yet. An imperative payload handled once is a `Command`; a past-tense fact with
 many consumers is an `Event`.
 
+A payload or a checkpoint is at most 2 MiB of JSON, `Jobs::MAX_JOB_LEN`. A push past it
+fails with `QueueError::TooLarge`, nothing stored: keep what is large in
+[the storage](/storage/) or a table, and push its key.
+
 ### Naming a queue another deployment drains
 
 A queue whose worker runs in another binary takes a marker of its own on this
@@ -561,8 +565,8 @@ match self.jobs.push_many(AudioQueue, commands).await {
 The failing call's own jobs may be queued too, and no receipt says which. A
 push failing at its first call returns that failure alone.
 
-A push is refused before anything is filed for an option the backend lacks, a
-key no backend could file (`InvalidUniqueKey`), a delay past `Delay::LATEST_DUE`, or, on
+A push is refused before anything is filed for an option the backend lacks, a payload
+too long (`TooLarge`), a key no backend could file (`InvalidUniqueKey`), a delay past `Delay::LATEST_DUE`, or, on
 [an encrypted queue](#encrypting-a-queue), the lack of a key. Past those, an error is a
 failure to answer: the job may be queued, so a retried push without a unique key can
 queue it twice.

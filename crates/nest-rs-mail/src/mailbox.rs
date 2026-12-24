@@ -9,6 +9,10 @@ use url::Host;
 
 use crate::MailError;
 
+/// The most characters a name takes. Lettre writes it on the line of its address, a
+/// backslash before each quote, and a line stops at 998 (RFC 5322, 2.1.1).
+const NAME_MAX: usize = 255;
+
 const NOT_AN_ADDRESS: MailError = MailError::invalid(
     "address",
     "is no mail address: write `ada@acme.test` or `Ada <ada@acme.test>`",
@@ -17,10 +21,10 @@ const NOT_AN_ADDRESS: MailError = MailError::invalid(
 /// An address and the name shown beside it, RFC 5322's *mailbox*.
 ///
 /// It is read from `ada@acme.test` or `Ada <ada@acme.test>`, and refuses a
-/// control character, a list, and a domain that is an IP address or holds a `%`;
-/// its domain is kept in ASCII and its local part in NFC, so two spellings of one
-/// address are one. It has no `Display`, and its `Debug` prints neither part:
-/// [`address`](Self::address) is the one read.
+/// control character, a name of more than 255 characters, a list, and a domain that
+/// is an IP address or holds a `%`; its domain is kept in ASCII and its local part in
+/// NFC, so two spellings of one address are one. It has no `Display`, and its `Debug`
+/// prints neither part: [`address`](Self::address) is the one read.
 ///
 /// ```
 /// use nest_rs_mail::Mailbox;
@@ -95,6 +99,9 @@ impl Mailbox {
             None => return Err(NOT_AN_ADDRESS),
         };
         let name = name.map(str::trim).filter(|name| !name.is_empty());
+        if name.is_some_and(|name| name.chars().count() > NAME_MAX) {
+            return Err(MailError::invalid("name", "is longer than 255 characters"));
+        }
         let user = ComposingNormalizerBorrowed::new_nfc().normalize(address.user());
         Ok(Self {
             name: name.map(str::to_owned),
@@ -205,6 +212,8 @@ impl fmt::Debug for Mailbox {
 
 #[cfg(test)]
 mod tests {
+    use lettre::message::Mailboxes;
+    use lettre::message::header::{Headers, ReplyTo};
     use nest_rs_testing::printed;
 
     use super::*;
@@ -304,6 +313,26 @@ mod tests {
                 "the mail's name holds a control character"
             );
         }
+        let long = "Eve".repeat(86);
+        for refused in [
+            Mailbox::new(&long, "ada@acme.test"),
+            format!("{long} <ada@acme.test>").parse(),
+        ] {
+            assert_eq!(
+                refused.expect_err("too long").to_string(),
+                "the mail's name is longer than 255 characters"
+            );
+        }
+    }
+
+    #[test]
+    fn the_longest_name_and_address_stand_on_one_line() {
+        let label = "a".repeat(63);
+        let address = format!("{label}@{label}.{label}.{label}.{}", &label[..61]);
+        let longest = Mailbox::new(&"\"".repeat(255), &address).expect("a mailbox");
+        let mut headers = Headers::new();
+        headers.set(ReplyTo::from(Mailboxes::from(longest.header())));
+        assert!(headers.to_string().lines().all(|line| line.len() <= 998));
     }
 
     #[test]

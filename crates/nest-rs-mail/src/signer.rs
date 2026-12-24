@@ -18,9 +18,11 @@ use crate::instance::MailInstance;
 use crate::mailbox::{host, is_label};
 use crate::{MailDkim, MailError, Mailbox, TARGET};
 
-/// The headers signed once more than they stand, so that one added on the way
-/// breaks the signature instead of being read in the place of the signed one.
-const SEALED: [&str; 12] = [
+/// The headers a signature covers, each signed once more than it stands, so that one
+/// added on the way breaks the signature instead of being read in the place of the signed
+/// one. Any other is left out: a provider takes the ones it reads off the mail, and a
+/// server adds some (RFC 6376, 5.4.1).
+const SEALED: [&str; 14] = [
     "from",
     "to",
     "cc",
@@ -28,6 +30,8 @@ const SEALED: [&str; 12] = [
     "date",
     "reply-to",
     "message-id",
+    "in-reply-to",
+    "references",
     "mime-version",
     "content-type",
     "content-transfer-encoding",
@@ -131,6 +135,7 @@ impl MailSigner {
         let names: Vec<&str> = headers
             .iter()
             .map(|header| header.name.as_str())
+            .filter(|name| SEALED.contains(name))
             .chain(SEALED)
             .collect();
         let listed: Vec<_> = names.chunks(3).map(|names| names.join(":")).collect();

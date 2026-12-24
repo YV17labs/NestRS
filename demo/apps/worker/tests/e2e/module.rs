@@ -5,7 +5,7 @@ use features::notifications::{Column, Entity, NotificationsQueue, NotifyCommand}
 use features::posts::PostPublishedMail;
 use features::testing::{RedisDatabase, connection};
 use nest_rs::core::module;
-use nest_rs::mail::MailQueue;
+use nest_rs::mail::{MailAttachment, MailQueue};
 use nest_rs::queue::{Jobs, PushReceipt, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::schedule::Scheduler;
@@ -72,6 +72,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
     let mail = PostPublishedMail {
         author: "Ada",
         title: "Launch",
+        copy: MailAttachment::new("post.md", "Big news"),
     }
     .to(&author)
     .expect("the mail is written");
@@ -94,7 +95,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
             .mail()
             .sent::<PostPublishedMail>()
             .iter()
-            .any(|mail| mail.to().address() == author)
+            .any(|mail| mail.to()[0].address() == author)
     })
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;

@@ -8,11 +8,11 @@ use std::time::Duration;
 #[non_exhaustive]
 pub enum MailError {
     /// The mail holds what no mail can: a control character in its subject, an
-    /// address that is none.
+    /// address that is none, a file nothing is stored of.
     #[error("the mail's {part} {reason}")]
     Invalid {
-        /// The part refused: `address`, `name`, `sender`, `subject`, `text`, `type`
-        /// or `message`.
+        /// The part refused: `address`, `attachment`, `header`, `in_reply_to`, `message`,
+        /// `name`, `sender`, `subject`, `text`, `type` or `unsubscribe`.
         part: &'static str,
         /// What the part does wrong, never its value.
         reason: &'static str,
@@ -26,6 +26,9 @@ pub enum MailError {
     /// The server could not be used, so the mail did not leave.
     #[error("the mail did not leave: its server could not be used")]
     Unavailable(#[source] Box<dyn Error + Send + Sync>),
+    /// A stored file the mail carries could not be read, so the mail did not leave.
+    #[error("the mail did not leave: the storage holding a file it carries could not be used")]
+    StorageUnavailable(#[source] Box<dyn Error + Send + Sync>),
     /// The mail was handed over whole and its answer never came: it may have left.
     #[error("the mail was handed over and its answer was lost: it may have left")]
     Unconfirmed(#[source] Box<dyn Error + Send + Sync>),
@@ -105,6 +108,7 @@ impl MailError {
             Self::Invalid { .. } | Self::Permanent(_) => true,
             Self::Transient(_)
             | Self::Unavailable(_)
+            | Self::StorageUnavailable(_)
             | Self::Unconfirmed(_)
             | Self::Unanswered { .. }
             | Self::Panicked
@@ -152,6 +156,7 @@ mod tests {
             (MailError::permanent(refused()), true),
             (MailError::transient(refused()), false),
             (MailError::unavailable(refused()), false),
+            (MailError::StorageUnavailable(refused().into()), false),
             (MailError::unconfirmed(refused()), false),
             (
                 MailError::Unanswered {
@@ -191,6 +196,10 @@ mod tests {
             (
                 MailError::unavailable(io::Error::other("why")),
                 "the mail did not leave: its server could not be used",
+            ),
+            (
+                MailError::StorageUnavailable("why".into()),
+                "the mail did not leave: the storage holding a file it carries could not be used",
             ),
             (
                 MailError::unconfirmed(io::Error::other("why")),

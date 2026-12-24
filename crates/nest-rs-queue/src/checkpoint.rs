@@ -159,7 +159,9 @@ where
     /// [`get`](Self::get) returns it, and so does the job's next attempt.
     ///
     /// Fails with [`QueueError::ClearSecret`] for a state holding a `Secret` in a
-    /// job that is not encrypted, with [`QueueError::Unanswered`] when the store
+    /// job that is not encrypted, with [`QueueError::TooLarge`] for one past
+    /// [`Jobs::MAX_JOB_LEN`](crate::Jobs::MAX_JOB_LEN), with
+    /// [`QueueError::Unanswered`] when the store
     /// does not answer within [`BACKEND_TIMEOUT`](crate::BACKEND_TIMEOUT), and with
     /// [`QueueError::Panicked`] when it panicked answering; returned with `?`,
     /// each fails the attempt, retryably, like any error the method returns.

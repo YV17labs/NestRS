@@ -36,9 +36,13 @@ use crate::{
 };
 
 /// The most jobs the port hands a backend's [`JobProducer::enqueue`] in one
-/// call. A push of more is filed in calls of this many, in order, each under
+/// call. A push of more is filed in calls of this many at most, in order, each under
 /// [`BACKEND_TIMEOUT`](crate::BACKEND_TIMEOUT).
 pub const ENQUEUE_BATCH: usize = 100;
+
+/// The text such a call holds at most, past the job that brings it there: a full batch
+/// of everyday jobs, and a few of those carrying files. A relay's pass has the same.
+pub(crate) const ENQUEUE_BYTES: usize = 16 * 1024 * 1024;
 
 /// What a queue backend implements to enqueue jobs. Its binding registers it
 /// as the port's [`Jobs`](crate::Jobs), which a feature injects and pushes
@@ -70,7 +74,8 @@ pub trait JobProducer: Send + Sync + 'static {
     /// backend let go of, its job ended, is filed again as a new job. Held by
     /// `nest_rs_testing::queue_kit!`.
     ///
-    /// `envelopes` holds [`ENQUEUE_BATCH`] at most, and the port waits
+    /// `envelopes` holds [`ENQUEUE_BATCH`] at most, and ends at the one bringing its
+    /// text to 16 MiB. The port waits
     /// [`BACKEND_TIMEOUT`](crate::BACKEND_TIMEOUT) for the answer before dropping the
     /// call: bound each round trip well inside it, and leave nothing a dropped call
     /// would have had to undo.
@@ -204,7 +209,14 @@ pub(crate) async fn push_values(
     let mut envelopes = envelopes.into_iter();
     let mut accepted = 0;
     loop {
-        let batch: Vec<Envelope> = envelopes.by_ref().take(ENQUEUE_BATCH).collect();
+        let (mut batch, mut text) = (Vec::new(), 0);
+        while batch.len() < ENQUEUE_BATCH && text < ENQUEUE_BYTES {
+            let Some(envelope) = envelopes.next() else {
+                break;
+            };
+            text += envelope.sealed().len();
+            batch.push(envelope);
+        }
         if batch.is_empty() {
             return Ok(receipts);
         }

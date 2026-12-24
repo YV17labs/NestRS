@@ -1,8 +1,10 @@
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::signer::MailSigner;
-use crate::{MailMessage, Mailbox, MessageId};
+use crate::stored_files::{self, StoredFiles};
+use crate::{MailError, MailMessage, Mailbox, MessageId};
 
 /// One attempt at a mail, as [`Mailer`](crate::Mailer) hands it to the
 /// transport: the mail, who sends it and the Message-ID it goes under.
@@ -38,8 +40,8 @@ impl MailDelivery {
     }
 
     /// The mail, its recipients the ones it goes to: where the mailer redirects its
-    /// mails, that one address. What it holds may be a secret: nothing of it is
-    /// logged.
+    /// mails, that one address. Each file it carries is read. What it holds may be a
+    /// secret: nothing of it is logged.
     pub fn message(&self) -> &MailMessage {
         self.redirected.as_ref().unwrap_or(&self.message)
     }
@@ -47,6 +49,20 @@ impl MailDelivery {
     /// The mail as the app wrote it, whoever it goes to.
     pub(crate) const fn as_written(&self) -> &MailMessage {
         &self.message
+    }
+
+    /// Read each file the mail names by its key where `stored` keeps it, within `wait`.
+    pub(crate) async fn read(
+        &mut self,
+        stored: Option<&dyn StoredFiles>,
+        wait: Duration,
+    ) -> Result<(), MailError> {
+        stored_files::read(self.message.attachments_mut(), stored, wait).await?;
+        if let Some(redirected) = &mut self.redirected {
+            let read = self.message.attachments();
+            redirected.attachments_mut().clone_from_slice(read);
+        }
+        Ok(())
     }
 
     /// What signs it where it leaves by SMTP: the mailer's own keys, whichever server
@@ -68,7 +84,7 @@ impl fmt::Debug for MailDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::addressed;
+    use crate::message::{MailParts, addressed};
 
     #[test]
     fn debug_prints_the_message_id_and_the_mails_type_alone() {
@@ -76,8 +92,11 @@ mod tests {
         let message = addressed(
             "WelcomeMail",
             "ada@home.test",
-            "Subject-marked".into(),
-            "Text-marked".into(),
+            MailParts {
+                subject: "Subject-marked".into(),
+                text: "Text-marked".into(),
+                ..MailParts::default()
+            },
         )
         .expect("a mail");
         let delivery = MailDelivery {

@@ -77,20 +77,26 @@ impl Discoverable for Storage {
                  factory opens it"
             ));
         };
-        builder
+        let builder = builder
             .provide(Self { config, store })
             .provide_meta(Budget::of::<Self>(
                 "the object store",
                 StorageConfig::OPERATION_TIMEOUT.var_or_field("storage"),
                 |storage| Some(storage.config.operation_timeout),
-            ))
+            ));
+        #[cfg(feature = "mail")]
+        let builder = crate::mail::bind(builder);
+        builder
     }
 
     fn __nestrs_register_overridden(builder: ContainerBuilder) -> ContainerBuilder {
-        nest_rs_core::__private::claim_own_override::<Self>(
+        let builder = nest_rs_core::__private::claim_own_override::<Self>(
             builder,
             nest_rs_core::ProviderScope::Singleton,
-        )
+        );
+        #[cfg(feature = "mail")]
+        let builder = crate::mail::bind(builder);
+        builder
     }
 }
 

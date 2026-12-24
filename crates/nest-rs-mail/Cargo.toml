@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject and its text checked against its fields, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, DKIM signatures, several mailers and a server taking over from another, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
+description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject, its text and its headers checked against its fields, the files it carries, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, DKIM signatures, several mailers and a server taking over from another, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
 keywords = ["framework", "nestrs", "mail", "smtp", "email"]
 categories = ["web-programming", "email"]
 

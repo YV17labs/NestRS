@@ -85,6 +85,7 @@ outside the caller's org answers `403`, an absent one `404`.
 | `ServeStaticModule.forRoot()` | `StaticFilesModule::for_root(...)`, a folder or `Embedded::of::<WebAssets>()` |
 | `@nestjs/resilience` | `#[resilient(...)]` ([carrying it over](#carrying-resilience-over)) |
 | `@nestjs/mail`: `mailer.send(WelcomeMail, { to, data })` | `#[mail]`, its struct pushed on `MailQueue` or sent by `Mailer` ([Mail](/mail/)) |
+| a mail's attachments, its headers | [a field holding a `MailAttachment`](/mail/#carrying-files), [`headers(…)`](/mail/#writing-headers) |
 | `InMemoryMailTransport` | [`mail_capture()`](/mail/#testing) |
 | `SmtpTransport`'s `dkim` | [`<PREFIX>_MAIL__DKIM_*`](/mail/deliverability/) |
 | `createCipheriv` from `node:crypto` | [`Encrypter`](/encryption/), and `encrypted` on a queue |

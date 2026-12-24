@@ -18,6 +18,7 @@ mod redirect;
 mod signer;
 #[path = "../harness/smtp_peer.rs"]
 mod smtp_peer;
+mod stored_files;
 #[path = "../harness/system_store.rs"]
 mod system_store;
 mod transports;

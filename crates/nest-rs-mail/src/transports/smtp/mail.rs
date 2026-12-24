@@ -1,10 +1,22 @@
 use std::time::SystemTime;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::Message;
 use lettre::address::Envelope;
-use lettre::message::SinglePart;
+use lettre::message::header::{
+    ContentTransferEncoding, ContentType, HeaderName, HeaderValue, Headers,
+};
+use lettre::message::{Attachment, Body, MessageBuilder, MultiPart, SinglePart};
 
-use crate::{MailDelivery, MailError, Mailbox};
+use crate::{MailAttachment, MailDelivery, MailError, MailMessage, headers};
+
+/// The most characters a line holds, its end left out (RFC 5322, 2.1.1).
+const LINE_MAX: usize = 998;
+
+/// The most bytes an encoded word holds: 60 characters of base64 between its marks, of
+/// the 75 it may take (RFC 2047, 2).
+const ENCODED: usize = 45;
 
 /// A mail as the server takes it: the envelope it is told, and the one text whose
 /// length is announced and which DATA hands over.
@@ -31,27 +43,25 @@ impl SmtpMail {
         )]
         let envelope = Envelope::new(Some(delivery.return_path().envelope().clone()), recipients)
             .map_err(|_| UNWRITABLE)?;
-        let mut message = Message::builder()
+        let mut headed = Message::builder()
             .from(delivery.from().header())
-            .to(mail.to().header())
-            .subject(mail.subject())
             .message_id(Some(delivery.message_id().to_string()))
             .date_now()
             .envelope(envelope.clone());
+        for to in mail.to() {
+            headed = headed.to(to.header());
+        }
         for copied in mail.cc() {
-            message = message.cc(copied.header());
+            headed = headed.cc(copied.header());
         }
-        if let Some(reply_to) = mail.reply_to().map(Mailbox::header) {
-            message = message.reply_to(reply_to);
+        for answered in mail.reply_to() {
+            headed = headed.reply_to(answered.header());
         }
-        #[expect(
-            clippy::map_err_ignore,
-            reason = "the builder's error may quote an address"
-        )]
-        let mut written = message
-            .singlepart(SinglePart::plain(mail.text().to_owned()))
-            .map_err(|_| UNWRITABLE)?
-            .formatted();
+        let subject = std::iter::once(("Subject", mail.subject()));
+        for (name, value) in subject.chain(mail.headers()) {
+            headed = headed.raw_header(header(name, value).ok_or(UNWRITABLE)?);
+        }
+        let mut written = message(headed, mail).ok_or(UNWRITABLE)?.formatted();
         if !written.ends_with(b"\r\n") {
             written.extend_from_slice(b"\r\n");
         }
@@ -60,4 +70,76 @@ impl SmtpMail {
         }
         Ok(Self { envelope, written })
     }
+}
+
+/// `mail` under the headers `headed` opens: its text alone, or followed by its files.
+fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
+    let text = SinglePart::plain(mail.text().to_owned());
+    let files = mail.attachments();
+    if files.is_empty() {
+        return headed.singlepart(text).ok();
+    }
+    let asking = files.iter().position(|file| file.calendar().is_some());
+    let mut whole = match asking {
+        Some(at) => {
+            let either = MultiPart::alternative().singlepart(text);
+            MultiPart::mixed().multipart(either.singlepart(calendar(&files[at])?))
+        }
+        None => MultiPart::mixed().singlepart(text),
+    };
+    for (at, attachment) in files.iter().enumerate() {
+        // Said to be a calendar again, it would ask twice.
+        let kind = match asking {
+            Some(shown) if shown == at => "application/ics",
+            _ => attachment.content_type(),
+        };
+        whole = whole.singlepart(file(attachment, kind)?);
+    }
+    headed.multipart(whole).ok()
+}
+
+/// The calendar `invitation` holds, which a reader able to answer it shows in the place of
+/// the text (RFC 6047, 2.4; RFC 2046, 5.1.4).
+fn calendar(invitation: &MailAttachment) -> Option<SinglePart> {
+    let kind = ContentType::parse(invitation.content_type()).ok()?;
+    let calendar = invitation.calendar()?.to_owned();
+    Some(SinglePart::builder().header(kind).body(calendar))
+}
+
+/// `attachment` as a part of its own, said to be of `kind`, in base64 whatever it holds: the
+/// one encoding no relay rewrites on the way (RFC 2049, 3).
+fn file(attachment: &MailAttachment, kind: &str) -> Option<SinglePart> {
+    let kind = ContentType::parse(kind).ok()?;
+    let content = attachment.content()?.to_vec();
+    let content = Body::new_with_encoding(content, ContentTransferEncoding::Base64).ok()?;
+    Some(Attachment::new(attachment.name().to_owned()).body(content, kind))
+}
+
+/// The header `name`: its value as written where it is ASCII, holds no `=?` and fits its
+/// lines, and encoded whole otherwise. Lettre encodes word by word, and a reader drops the
+/// spaces between two encoded words (RFC 2047, 6.2).
+fn header(name: &str, value: &str) -> Option<HeaderValue> {
+    let named = HeaderName::new_from_ascii(name.to_owned()).ok()?;
+    let written = HeaderValue::new(named.clone(), value.to_owned());
+    let mut alone = Headers::new();
+    alone.insert_raw(written.clone());
+    let fits = alone.to_string().lines().all(|line| line.len() <= LINE_MAX);
+    // Encoded, an identifier or a URL is none (RFC 2047, 5).
+    if headers::is_keyed(name) || (fits && value.is_ascii() && !value.contains("=?")) {
+        return Some(written);
+    }
+    let mut encoded = String::new();
+    let mut rest = value;
+    while !rest.is_empty() {
+        let (word, after) = rest.split_at(rest.floor_char_boundary(ENCODED));
+        encoded.push_str("\r\n =?utf-8?b?");
+        BASE64.encode_string(word, &mut encoded);
+        encoded.push_str("?=");
+        rest = after;
+    }
+    Some(HeaderValue::dangerous_new_pre_encoded(
+        named,
+        value.to_owned(),
+        encoded,
+    ))
 }

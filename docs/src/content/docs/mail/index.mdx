@@ -1,6 +1,6 @@
 ---
 title: Mail
-description: "A mail is a struct whose subject and text are checked against its fields, sent over verified TLS by SMTP from the transaction that decided it."
+description: "A mail is a struct whose subject, text and headers are checked against its fields, sent with its files over verified TLS from the transaction that decided it."
 sidebar:
   order: 1
 ---
@@ -11,7 +11,7 @@ A mail is a struct under [`#[mail]`](/decorators/#mail). Its `subject` and its
 `text` are format strings over its fields:
 
 ```rust title="crates/features/src/posts/mail.rs (from the demo)"
-use nest_rs::mail::mail;
+use nest_rs::mail::{MailAttachment, mail};
 
 #[mail(
     subject = "Your post is published",
@@ -20,10 +20,12 @@ use nest_rs::mail::mail;
 pub struct PostPublishedMail<'a> {
     pub author: &'a str,
     pub title: &'a str,
+    pub copy: MailAttachment,
 }
 ```
 
-A placeholder naming no field does not compile. The struct gains
+A placeholder naming no field does not compile, and a field no text writes is a
+[file the mail carries](#carrying-files). The struct gains
 `to(address)`, which writes the mail to a reader, and one push commits it with
 the transaction that decided it.
 
@@ -40,7 +42,8 @@ driver, implies the `queue` feature:
 cargo add nest-rs --features mail,redis-queue
 ```
 
-Two features add to it: `events`, to [hear what became of each
+Three features add to it: `storage`, to [attach a stored
+file](#attaching-a-stored-file), `events`, to [hear what became of each
 mail](#hearing-what-became-of-a-mail), and `oauth-client`, to
 [sign in with a token](#signing-in-with-a-token).
 
@@ -179,6 +182,7 @@ Push the mail on `MailQueue` with
 let mail = PostPublishedMail {
     author: &author.name,
     title: &post.title,
+    copy: MailAttachment::new("post.md", post.body.as_str()),
 };
 self.jobs.push(MailQueue, mail.to(&author.email)?).await?;
 ```
@@ -206,6 +210,7 @@ impl PostsService {
         let mail = PostPublishedMail {
             author: &author.name,
             title: &post.title,
+            copy: MailAttachment::new("post.md", post.body.as_str()),
         };
         self.mailer.send(mail.to(&author.email)?).await?;
         Ok(())
@@ -230,13 +235,16 @@ The mail `to` answers takes copies, a reply address and a sender of its own:
 let mail = PostPublishedMail {
     author: &author.name,
     title: &post.title,
+    copy: MailAttachment::new("post.md", post.body.as_str()),
 }
 .to(&author.email)?
 .with_bcc("archive@publish.example")?
 .with_reply_to("Publish's editors <editors@publish.example>")?;
 ```
 
-`with_cc` and `with_from` read the same way. An address is `ada@acme.test` or
+`with_to`, `with_cc` and `with_from` read the same way, and each call but `with_from`
+adds an address. A mail naming no reply address takes `<PREFIX>_MAIL__REPLY_TO`'s,
+where it is set. An address is `ada@acme.test` or
 `Ada <ada@acme.test>`, a [`Mailbox`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.Mailbox.html)
 that refuses a line break, so no value a client sends adds a header. An address
 written twice in one mail receives it once.
@@ -265,6 +273,194 @@ match mail.to(&author.email) {
 The post is published either way. The error says what the address does wrong and
 never quotes it.
 
+## Carrying files
+
+### Attaching a file the app made
+
+A field holding a [`MailAttachment`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailAttachment.html),
+or an `Option` or a `Vec` of them, is attached:
+
+```rust title="crates/features/src/invoices/mail.rs"
+#[mail(
+    subject = "Invoice {number}",
+    text = "Hello {name},\n\nYour invoice is attached, due in thirty days.\n"
+)]
+pub struct InvoiceMail<'a> {
+    pub number: u32,
+    pub name: &'a str,
+    pub invoice: MailAttachment,
+    pub terms: Option<MailAttachment>,
+}
+```
+
+`MailAttachment::new("invoice.pdf", pdf)` takes bytes or text. The type is read off the
+name's extension, and `with_content_type` says another.
+
+### Attaching a stored file
+
+A file [the storage](/storage/) holds is named by its key:
+
+```rust title="crates/features/src/invoices/service.rs"
+let mail = InvoiceMail {
+    number: invoice.number,
+    name: &customer.name,
+    invoice: MailAttachment::stored("invoice.pdf", &invoice.key),
+    terms: None,
+};
+self.jobs.push(MailQueue, mail.to(&customer.email)?).await?;
+```
+
+The queue holds the key alone, so a large file goes this way. Whoever sends the mail reads
+the file, so the worker imports `StorageModule` and opens the same store. What is there
+when the mail leaves is what is sent.
+
+**A key a caller sends is first checked to be theirs**: the worker reads any key of the
+store, and mails what it finds.
+
+### Sending an invitation
+
+An invitation is a calendar whose `METHOD` says what it asks, `REQUEST` or `CANCEL`:
+
+```rust title="crates/features/src/meetings/service.rs"
+let calendar = "BEGIN:VCALENDAR\r\n\
+    VERSION:2.0\r\n\
+    PRODID:-//Publish//Meetings//EN\r\n\
+    METHOD:REQUEST\r\n\
+    BEGIN:VEVENT\r\n\
+    UID:meeting-42@publish.example\r\n\
+    DTSTAMP:20270104T090000Z\r\n\
+    DTSTART:20270111T090000Z\r\n\
+    DTEND:20270111T093000Z\r\n\
+    SUMMARY:Editorial meeting\r\n\
+    ORGANIZER:mailto:editors@publish.example\r\n\
+    ATTENDEE;RSVP=TRUE:mailto:ada@acme.test\r\n\
+    END:VEVENT\r\n\
+    END:VCALENDAR\r\n";
+let mail = MeetingMail { invitation: MailAttachment::invitation(calendar) };
+```
+
+A reader that can answer it is offered to, and any other finds `invite.ics` among the
+files. Attach a calendar somebody else wrote with `new`: shown as an invitation, it would
+speak for your app.
+
+## Writing headers
+
+### Offering to unsubscribe
+
+A bulk mail lets its reader leave in one click. `unsubscribe` writes the link, `https`
+alone, in the two headers that take
+([RFC 8058](https://www.rfc-editor.org/rfc/rfc8058)):
+
+```rust title="crates/features/src/newsletter/mail.rs"
+#[mail(
+    subject = "{title}",
+    text = "{text}\n\nLeave this list: {leave}\n",
+    unsubscribe = "{leave}"
+)]
+pub struct IssueMail<'a> {
+    pub title: &'a str,
+    pub text: &'a str,
+    pub leave: String,
+}
+```
+
+The link names one reader, so each reader gets a mail of their own, never a shared one.
+
+### Serving the unsubscribe link
+
+Nobody is signed in where the link leads, so the link itself says who leaves.
+[Encrypt](/encryption/#naming-a-purpose) the reader's id in it:
+
+```rust title="crates/features/src/newsletter/service.rs"
+const LEAVE: Purpose = purpose!("newsletter:leave");
+
+// …
+let token = self.encrypter.encrypt(LEAVE, &[], &reader.id)?;
+let mail = IssueMail {
+    title: &issue.title,
+    text: &issue.text,
+    leave: format!("https://publish.example/newsletter/leave/{token}"),
+};
+self.mailer.send(mail.to(&reader.email)?).await?;
+```
+
+The `POST` removes the reader. The `GET` only shows a page with a button, since scanners
+open every link of a mail:
+
+```rust title="crates/features/src/newsletter/http/controller.rs"
+#[routes]
+impl NewsletterController {
+    #[post("/leave/{token}")]
+    #[public]
+    async fn leave(&self, Path(token): Path<String>) -> Result<()> {
+        self.svc.leave(&token).await?;
+        Ok(())
+    }
+
+    #[get("/leave/{token}")]
+    #[public]
+    async fn confirm(&self, Path(_token): Path<String>) -> Response {
+        Response::builder()
+            .content_type(HeaderValue::from_static("text/html; charset=utf-8"))
+            .body("<form method=\"post\"><button>Leave the list</button></form>")
+    }
+}
+```
+
+`leave` decrypts the token under the same purpose. A link lasts as long as its key: once
+[the key is retired](/encryption/#retiring-the-old-key), the links it wrote stop working.
+
+### Answering in a thread
+
+`in_reply_to` files a mail under the one it answers, in every reader's thread:
+
+```rust title="crates/features/src/tickets/mail.rs"
+#[mail(
+    subject = "Re: {subject}",
+    text = "{answer}\n",
+    in_reply_to = "{thread}"
+)]
+pub struct AnswerMail<'a> {
+    pub subject: &'a str,
+    pub answer: &'a str,
+    pub thread: &'a str,
+}
+```
+
+`thread` holds the Message-IDs of the conversation, each as `<id@domain>` and the one
+answered last. A blank one starts a thread.
+
+### Adding a header of your own
+
+`headers(…)` writes the others, each over the fields too:
+
+```rust title="crates/features/src/posts/mails/digest.rs"
+#[mail(
+    subject = "Your week",
+    text = "{count} posts this week.\n",
+    headers("X-PM-Tag" = "digest", "X-Reader" = "{reader}")
+)]
+pub struct DigestMail {
+    pub count: u32,
+    pub reader: Uuid,
+}
+```
+
+A value that is blank writes no header. The mail writes its own addresses, subject and
+types: naming one of those here does not compile.
+
+### Adding a header to every mail
+
+What a provider asks of every mail is the deployment's, a JSON object:
+
+```bash title=".env"
+NESTRS_MAIL__HEADERS='{"X-PM-Message-Stream":"outbound"}'
+```
+
+A mail writing the same header keeps its own. Each mail also says `Auto-Submitted:
+auto-generated`, which keeps an absent reader's autoresponder quiet, unless it writes that
+header or answers a thread.
+
 ## Mailing a secret
 
 ### Declaring the secret
@@ -289,7 +485,8 @@ pub struct PasswordResetMail<'a> {
 ```
 
 A `Secret` the text writes without naming it there does not compile, and no `Debug` of
-the mail prints what it holds. Its `to` answers a mail like any other, sent at once or
+the mail prints what it holds. An `unsubscribe` link may hold one on the same condition,
+and nothing else may. Its `to` answers a mail like any other, sent at once or
 pushed.
 
 ### Pushing it with its token
@@ -350,9 +547,11 @@ says what became of the mail:
 
 | Error | What happened | The queue | Who received it |
 |---|---|---|---|
+| `Invalid` | the mail holds what no mail can: a file nothing is stored of, or files past 25 MiB | a dead letter at once | nobody |
 | `Permanent` | the server refused the sender, a recipient or the message with a `5yz` code, or announced a size the mail is past | a dead letter at once | nobody |
 | `Transient` | it refused one of them with a `4yz` code | twenty retries over about an hour, then a dead letter | nobody |
 | `Unavailable` | it could not be used: unreachable, a certificate that does not verify, a connection or a sign-in refused with any code | the same retries | nobody |
+| `StorageUnavailable` | the storage of a file it carries could not be used, or the app imports none | the same retries | nobody |
 | `Unconfirmed` | the connection was lost while the server answered the message | the same retries, under the same Message-ID | perhaps everyone |
 | `Unanswered` | the wait ended first | the same retries, under the same Message-ID | perhaps everyone |
 
@@ -490,12 +689,13 @@ let _ = worker.mail().assert_sent::<PostPublishedMail>(&author);
 `assert_sent` finds the one `PostPublishedMail` sent to that address, a copy's
 reader included, and answers it. `sent::<M>()` lists them all, and
 `assert_not_sent::<M>(address)` holds the opposite. The mails of every
-[named mailer](/mail/several-mailers/) are kept there too.
+[named mailer](/mail/several-mailers/) are kept there too, and `assert_nothing_sent()`
+holds that there is none.
 
 ### Reading what the app pushed
 
-The app that pushes is captured the same way, and the test reads the text its
-reader would get:
+The app that pushes is captured the same way, and the test reads the text and the files
+its reader would get:
 
 ```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
 let app = boot_with(
@@ -511,10 +711,14 @@ assert_eq!(
     "Hello Author,\n\nYour post \"Launch\" is now published.\n",
     // …
 );
+let copy = &pushed.attachments()[0];
+assert_eq!(copy.name(), "post.md");
+assert_eq!(copy.content(), Some(b"Big news".as_slice()));
 ```
 
-A push is listed once its unit commits, and never on a rollback, so
-`assert_not_pushed` proves the rollback too. One cancelled since stays listed. A
+`header("List-Unsubscribe")` reads one header the same way. A push is listed once its unit
+commits, and never on a rollback, so `assert_not_pushed` and `assert_nothing_pushed()`
+prove the rollback too. One cancelled since stays listed. A
 mail sent at once in a unit is listed at once, whatever becomes of the unit.
 
 ### Failing the next mail
@@ -543,6 +747,8 @@ variables overlay, never a `.env` file's
 |---|---|---|
 | `<PREFIX>_MAIL__URL` | required | the mail server, and how the connection to it is encrypted |
 | `<PREFIX>_MAIL__FROM` | required | who a mail is from when it names no sender |
+| `<PREFIX>_MAIL__REPLY_TO` | the mail's sender | where a mail's answers go when it names no reply address |
+| `<PREFIX>_MAIL__HEADERS` | none | [the headers added to every mail](#adding-a-header-to-every-mail) |
 | `<PREFIX>_MAIL__USERNAME`, `PASSWORD` | none | the user, and the password it signs in with where no token does |
 | `<PREFIX>_MAIL__OAUTH_TOKEN_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | none | the endpoint a token is asked of, and the client asking |
 | `<PREFIX>_MAIL__OAUTH_SCOPES`, `OAUTH_REFRESH_TOKEN` | none | the scopes asked for, and the refresh token to ask with |
@@ -561,7 +767,15 @@ variables overlay, never a `.env` file's
 
 ## Limits
 
-- **A mail is plain text.** It carries no HTML part and no attachment.
+- **A mail's text is plain.** It carries no HTML part, and so no image among its words.
+- **A mail carries 25 MiB of files**, made and stored together. Your server may take less,
+  and refuses the mail for good.
+- **A pushed mail holds about 1.5 MiB of files it made**, since a job is bounded at
+  [2 MiB](/queue/#declaring-a-queue). Past it the push fails with `QueueError::TooLarge`:
+  attach what is large [by its key](#attaching-a-stored-file).
+- **Sending takes about four times the memory of the files**, once per mail sent at the
+  same time.
+- **One storage is read**, the app's `Storage`.
 - **No health check covers the mail server.** A readiness probe failing with it
   would stop an app whose other requests need no mail:
   [check it](#checking-the-server) from a task.
@@ -583,10 +797,19 @@ variables overlay, never a `.env` file's
 
 - A placeholder naming no field does not compile:
   `` #[mail] `text` writes `{autor}`, which is no field of `PostPublishedMail`: its fields are `author`, `title` ``.
-- A line break or any other control character among the words of a `subject`, or a
-  NUL among a `text`'s, does not compile.
+- A field no key writes, of another type than a file, does not compile:
+  `` `u32` is no file a mail carries, and no key of `#[mail]` writes this field ``.
+- A line break or any other control character among the words of a `subject`, an
+  `unsubscribe` or a header, or a NUL among a `text`'s, does not compile.
+- An `unsubscribe` writing no field, a header named twice, and one the mail, `unsubscribe`
+  or `in_reply_to` writes do not compile.
 - A `Secret` a mail writes without naming it in `secrets(…)` does not compile, and
-  neither does one named by the `subject`.
+  neither does one written anywhere but the `text` or the `unsubscribe`.
+- `to` refuses a file whose name shows a reader another one, or whose type is no file's, an
+  `unsubscribe` that is no `https` URL, and a thread that is no Message-ID. Each error says
+  what is wrong and quotes nothing.
+- A `<PREFIX>_MAIL__HEADERS` naming a header the mail writes itself fails the boot, which
+  names the variable.
 - Pushing a mail with no `<PREFIX>_ENCRYPTION__KEY` fails with
   [`no encryption key is set`](/encryption/#what-fails-if-you-get-it-wrong), nothing
   stored, and a worker with none fails its boot.

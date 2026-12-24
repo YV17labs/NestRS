@@ -700,7 +700,7 @@ async fn a_cancel_meeting_a_record_a_relay_holds_waits_for_its_settle_and_never_
         .expect("the binding keeps an outbox");
 
     let filed = committed_note(&app, &filing, None).await;
-    let claim = store.claim(10).await.expect("claimed");
+    let claim = store.claim(10, usize::MAX).await.expect("claimed");
     let seq = claim.records()[0].seq;
     let cancelled = a_cancel_meeting_a_claim(&app, &filing, filed.clone(), {
         let filing = Arc::clone(&filing);
@@ -721,7 +721,7 @@ async fn a_cancel_meeting_a_record_a_relay_holds_waits_for_its_settle_and_never_
     assert!(filing.held().is_empty(), "the job never runs");
 
     let left = committed_note(&app, &filing, None).await;
-    let claim = store.claim(10).await.expect("claimed");
+    let claim = store.claim(10, usize::MAX).await.expect("claimed");
     let cancelled = a_cancel_meeting_a_claim(&app, &filing, left, async move {
         drop(claim);
     })
@@ -1060,6 +1060,40 @@ async fn the_boot_refuses_naming_the_remedy_when_the_table_is_missing() {
 }
 
 #[tokio::test]
+async fn a_claim_ends_at_the_record_whose_text_fills_it() {
+    let filing = Arc::new(Filing::default());
+    let app = app_over(
+        &filing,
+        Pushing::then_answer(&filing, &Arc::default(), 1, StatusCode::OK),
+    )
+    .await;
+    let store = app
+        .container()
+        .get_dyn::<dyn OutboxStore>()
+        .expect("the binding keeps an outbox");
+    let mut written = Vec::new();
+    for _ in 0..3 {
+        written.push(committed_note(&app, &filing, None).await.id().to_string());
+    }
+
+    let claim = store.claim(10, usize::MAX).await.expect("claimed");
+    let first = claim.records()[0].record.sealed.len();
+    claim.settle(&[], &[]).await.expect("released");
+
+    for (bytes, held) in [(1, 1), (first, 1), (first + 1, 2), (usize::MAX, 3)] {
+        let claim = store.claim(10, bytes).await.expect("claimed");
+        let claimed: Vec<String> = claim
+            .records()
+            .iter()
+            .map(|held| held.record.id.to_string())
+            .collect();
+        assert_eq!(claimed, written[..held], "{bytes} bytes");
+        claim.settle(&[], &[]).await.expect("released");
+    }
+    app.close().await;
+}
+
+#[tokio::test]
 async fn a_relays_claim_is_recorded_from_its_begin_to_its_commit() {
     crate::statements::record_operations();
     let filing = Arc::new(Filing::default());
@@ -1075,7 +1109,7 @@ async fn a_relays_claim_is_recorded_from_its_begin_to_its_commit() {
     committed_note(&app, &filing, None).await;
     crate::statements::record_operations();
 
-    let claim = store.claim(10).await.expect("claimed");
+    let claim = store.claim(10, usize::MAX).await.expect("claimed");
     let seq = claim.records()[0].seq;
     claim.settle(&[seq], &[]).await.expect("settled");
 

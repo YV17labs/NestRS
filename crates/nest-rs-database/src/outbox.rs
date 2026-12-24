@@ -155,9 +155,14 @@ pub trait OutboxStore: Send + Sync + 'static {
     fn written(&self, sweep: Duration) -> BoxFuture<'_, ()>;
 
     /// Lock up to `limit` records that are due and that no other relay holds,
-    /// oldest first, until the claim settles; records written by a unit that
-    /// has not committed are not seen.
-    fn claim(&self, limit: usize) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>>;
+    /// oldest first, until the claim settles, and answer none past the one whose
+    /// `sealed` brings the claim's text to `bytes`: a longer one is claimed alone.
+    /// Records written by a unit that has not committed are not seen.
+    fn claim(
+        &self,
+        limit: usize,
+        bytes: usize,
+    ) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>>;
 }
 
 /// The records one relay pass holds locked, settled once. Dropped unsettled,

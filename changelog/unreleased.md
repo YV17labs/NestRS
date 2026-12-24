@@ -733,6 +733,13 @@ one that takes over when a server is down
 with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
 asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
 
+A field holding a `MailAttachment` is a file the mail carries: one the app made, one the
+storage holds, read when the mail leaves, or an invitation its reader answers
+([Carrying files](https://nestrs.dev/main/mail/#carrying-files)). `unsubscribe` lets a reader
+leave in one click, `in_reply_to` files a mail in its thread, `headers(…)` writes any other,
+and `<PREFIX>_MAIL__HEADERS` and `<PREFIX>_MAIL__REPLY_TO` say what every mail carries
+([Writing headers](https://nestrs.dev/main/mail/#writing-headers)).
+
 #### Encryption — what an app stores, under a key it holds
 
 `#[queue(name = "…", job = …, encrypted)]` stores every payload and every checkpoint
@@ -1259,6 +1266,14 @@ A developer runs it on their own machine, like every other provider
   newer release's does.
   ([Rolling deploys](https://nestrs.dev/main/queue/#rolling-deploys))
   **Breaking** for a use of either (upgrading, step 35).
+- **A job is at most 2 MiB of JSON**, its checkpoint too, on every queue:
+  `QueueError::TooLarge` refuses a longer one before anything is stored. One held several
+  times its size in every process that wrote, relayed or ran it.
+  ([Declaring a queue](https://nestrs.dev/main/queue/#declaring-a-queue))
+  **Breaking** for an app pushing a longer one (upgrading, step 38).
+- **An outbox's claim is bounded in text**: `OutboxStore::claim` takes `bytes` beside `limit`.
+  ([The outbox](https://nestrs.dev/main/database/writing-a-driver/#the-outbox))
+  **Breaking** for a database driver keeping an outbox (upgrading, step 38).
 - **The rate limiter on Valkey counts under the app's encryption key**, one secret fewer to
   make, hold and rotate: a bucket is the first 128 bits of its caller's keyed hash under
   `<PREFIX>_ENCRYPTION__KEY`, and `<PREFIX>_THROTTLER__PSEUDONYM_KEY` goes, with
@@ -1526,6 +1541,10 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
+  a hundred large ones took their whole size in memory several times over.
+- Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other
+  kinds under their own type, where a browser was told `application/octet-stream`.
 - Two `#[process]` methods of one name, in two modules of one worker or in two mailers
   (`MailQueueModule` beside `MailQueueModule<Newsletter>`), each drain the queue they
   declare over Redis: one queue was never drained, and jobs of the other ran on the wrong

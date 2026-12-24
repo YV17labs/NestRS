@@ -177,3 +177,18 @@ follows that answer, every method required:
 - **The pool a boundary hands on is its after-commit work's alone**: the first
   entry's "to a step out of its transaction" was `Executor::non_transactional`,
   which is gone.
+
+## 2026-12-24 — a job, a pass and a push of many are bounded in text
+
+A pass of 100 jobs of 1 MiB took 805 MiB: bounded in records alone, a relay's memory was
+whatever its app pushed. Security decided (OWASP API4:2023), and each bound is a constant.
+
+- **A job is at most 2 MiB of JSON**, its checkpoint too, refused before anything is stored
+  (`QueueError::TooLarge`): what is large rests in the storage or a table, and its key is
+  pushed. The port refuses, so every backend holds it.
+- **A claim ends at the record whose text brings it to 16 MiB**, which it holds: a longer one is
+  claimed alone, never left for good. A pass either bound filled is followed at once.
+- **A call of `push_many` ends the same way**, by the same constant (`ENQUEUE_BYTES`).
+
+**Limits:** a claim locks up to `limit` rows though it answers fewer; `push_many` seals every
+envelope before its first call; and a job stored before the bound still runs.

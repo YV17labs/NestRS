@@ -3,7 +3,8 @@
 //! A mail is a struct under `#[mail]`, addressed to a [`Mailbox`] and carried as
 //! a [`MailMessage`], values that refuse what no mail can hold, a header
 //! injection first; a failure is a [`MailError`], which says whether sending
-//! again could end otherwise.
+//! again could end otherwise. It carries its files as [`MailAttachment`]s, one the
+//! app made or one its storage holds, read when the mail leaves.
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,
@@ -27,6 +28,7 @@
 /// This crate's span target — each mail sent, and the server reached in plaintext.
 pub const TARGET: &str = "nest_rs::mail";
 
+mod attachment;
 mod backend;
 mod carrier;
 mod config;
@@ -35,6 +37,7 @@ mod dkim;
 mod error;
 #[cfg(feature = "events")]
 mod failed_event;
+mod headers;
 mod instance;
 mod mail;
 mod mailbox;
@@ -49,6 +52,7 @@ mod redirect;
 #[cfg(feature = "events")]
 mod sent_event;
 mod signer;
+mod stored_files;
 #[cfg(feature = "events")]
 mod telling;
 mod token;
@@ -56,6 +60,7 @@ mod token_source;
 mod transport;
 mod transports;
 
+pub use attachment::MailAttachment;
 pub use config::MailConfig;
 pub use delivery::MailDelivery;
 pub use dkim::MailDkim;
@@ -85,11 +90,13 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::attachment::{MailFiles, carried};
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
-    pub use crate::message::{NAME_MAX, addressed};
+    pub use crate::message::{MailParts, NAME_MAX, addressed};
+    pub use crate::stored_files::StoredFiles;
     pub use crate::transport::SeatedTransport;
 }
 

@@ -60,6 +60,11 @@ impl nest_rs_core::ProviderResidency for Jobs {
 }
 
 impl Jobs {
+    /// The most bytes of JSON a queue stores of one job: 2 MiB of its payload, and as
+    /// much of its checkpoint. Every job waits in memory in its backend, and is copied at
+    /// each step it takes.
+    pub const MAX_JOB_LEN: usize = 2 * 1024 * 1024;
+
     /// The handle over `producer`, a backend's, and the keys of the deployment:
     /// what its binding registers, and what a test seeds over a backend of its
     /// own. `Encrypter::default()` holds none, and fails a push on a queue
@@ -82,6 +87,7 @@ impl Jobs {
     ///
     /// Fails with [`QueueError::InvalidQueueName`] for a name no backend could
     /// file, [`QueueError::Serialize`] for a payload that does not serialize,
+    /// [`QueueError::TooLarge`] for one past [`MAX_JOB_LEN`](Self::MAX_JOB_LEN),
     /// [`QueueError::ClearSecret`] for one holding a `Secret` on a queue that is not
     /// declared `encrypted`, [`QueueError::Encryption`] on one that is while no key
     /// is set, and with whatever the backend returns otherwise.

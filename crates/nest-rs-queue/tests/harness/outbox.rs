@@ -171,16 +171,25 @@ impl OutboxStore for MemoryOutbox {
         })
     }
 
-    fn claim(&self, limit: usize) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
+    fn claim(
+        &self,
+        limit: usize,
+        bytes: usize,
+    ) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
         let now = Instant::now();
         let mut rows = self.rows();
         let mut records = Vec::new();
+        let mut text = 0;
         for (seq, row) in rows
             .by_seq
             .iter_mut()
             .filter(|(_, row)| !row.locked && row.next_attempt_at <= now)
             .take(limit)
         {
+            if text >= bytes {
+                break;
+            }
+            text += row.record.sealed.len();
             row.locked = true;
             let mut record = row.record.clone();
             record.delay = row.due_at.saturating_duration_since(now);

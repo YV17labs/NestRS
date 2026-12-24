@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
-each of steps 14 and 17, two each of steps 19, 26 and 29, and three each of steps
+each of steps 14, 17 and 38, two each of steps 19, 26 and 29, and three each of steps
 35 and 36 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
@@ -1969,6 +1969,46 @@ An `impl Config` on a struct without `#[config]` needs that same block, from
 
 **What to search for:** `impl ProviderResidency for`, `impl Config for`
 
+## 38. Keep a job under 2 MiB
+
+A payload or a checkpoint past 2 MiB of JSON is refused, on every queue and every backend:
+one large job held the memory of every process that read it.
+
+### Pushing the key of what is large
+
+Store the content and push where it is:
+
+```diff lang="rust" title="crates/features/src/reports/service.rs"
+-let command = RenderCommand { source: bytes };
++self.storage.put_bytes(&key, bytes, &Put::new("text/csv")).await?;
++let command = RenderCommand { source: key };
+ self.jobs.push(ReportsQueue, command).await?;
+```
+
+A push past the bound fails with `QueueError::TooLarge`, nothing stored. A job stored
+before the upgrade still runs, whatever its size.
+
+**What to search for:** `Vec<u8>` and `String` fields in your `commands/`, your `events/`
+and what you save as a checkpoint
+
+### Bounding a claim of the outbox
+
+A database driver of your own takes a second bound, the text one claim may hold:
+
+```diff lang="rust" title="crates/nestrs-<vendor>/src/outbox.rs"
+-fn claim(&self, limit: usize) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
++fn claim(
++    &self,
++    limit: usize,
++    bytes: usize,
++) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
+```
+
+End the claim at the record whose text brings it to `bytes`, that record included: a longer
+one is claimed alone, never left for good.
+
+**What to search for:** `impl OutboxStore for`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2015,6 +2055,8 @@ An `impl Config` on a struct without `#[config]` needs that same block, from
 | The boot warns that nothing reads `<PREFIX>_THROTTLER__PSEUDONYM_KEY` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
 | A sign-in begun before the deployment answers `401` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
 | The build says a field `would silently hold a Default` | [Step 37](#37-inject-what-the-container-provides) |
+| A push or a checkpoint's save answers `QueueError::TooLarge` | [Step 38](#38-keep-a-job-under-2-mib) |
+| The build says `claim` has 2 parameters and its trait 3 | [Step 38](#38-keep-a-job-under-2-mib) |
 
 ## Going further
 

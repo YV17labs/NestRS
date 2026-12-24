@@ -9,13 +9,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use bytes::Bytes;
+use nest_rs_core::__private::{is_html, media_type};
 use nest_rs_http::HeaderValue;
 
 use crate::asset::{Asset, AssetBody, Found};
 use crate::config::StaticFilesConfig;
 use crate::error::StaticFilesError;
 use crate::files::{Files, INDEX};
-use crate::media_type::{is_html, media_type};
 use crate::request_path::{RequestPath, hides};
 use crate::validators::Validators;
 

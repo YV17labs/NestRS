@@ -12,12 +12,12 @@ use crate::{Recorder, WELCOME, over, sending};
 const REDIRECTED: &str = "every mail goes to one address, whoever it is written to";
 const REAL: &str = "a staging deployment writes to its mails' real recipients";
 
-fn to_qa() -> MailRedirect {
+pub(crate) fn to_qa() -> MailRedirect {
     MailRedirect::To("QA <qa@acme.test>".parse().expect("an address"))
 }
 
 /// Run `test` in a process declaring `profile`, or none.
-fn under(profile: Option<&str>, test: impl AsyncFn()) {
+pub(crate) fn under(profile: Option<&str>, test: impl AsyncFn()) {
     #[expect(
         clippy::result_large_err,
         reason = "figment::Jail fixes the closure's error type"

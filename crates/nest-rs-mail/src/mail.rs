@@ -15,7 +15,8 @@ pub trait Mail {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be written in a mail",
     note = "a field a mail writes implements `Display`; one holding a `Secret` is named in the \
-            attribute, `secrets(field)`"
+            attribute, `secrets(field)`, and a `MailAttachment` is attached by its field alone, \
+            which no key writes"
 )]
 pub trait MailText: Display {}
 

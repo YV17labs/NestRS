@@ -1,5 +1,7 @@
 //! A [`Value`] in Postgres's binary formats, as a statement binds it and a row holds it.
 
+use std::net::IpAddr;
+
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::types::Oid;
@@ -23,6 +25,9 @@ const fn oids(sql: SqlType) -> (u32, u32) {
         SqlType::BigInt => (20, 1016),
         SqlType::Bool => (16, 1000),
         SqlType::Timestamp => (1184, 1185),
+        SqlType::Real => (700, 1021),
+        SqlType::Double => (701, 1022),
+        SqlType::Inet => (869, 1041),
     }
 }
 
@@ -100,6 +105,14 @@ fn put(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), BoxDynError> {
     Ok(())
 }
 
+/// That no column holds a value, `why` saying what it is: never the value.
+fn unwritable(why: &'static str) -> BoxDynError {
+    EngineError::met(ErrorClass::Unwritable, why).into()
+}
+
+const NAN: &str = "a number is a NaN, which Postgres finds equal to itself and Rust does not: \
+                   refuse it where it comes in";
+
 fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     match value {
         Value::Null(_) => return Ok(IsNull::Yes),
@@ -107,8 +120,9 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         Value::Text(held) => {
             put(held.as_bytes(), out)?;
             if held.contains('\0') {
-                let why = "a text holds a NUL, which no column does: refuse it where it comes in";
-                return Err(EngineError::met(ErrorClass::Unwritable, why).into());
+                return Err(unwritable(
+                    "a text holds a NUL, which no column does: refuse it where it comes in",
+                ));
             }
         }
         Value::SmallInt(held) => put(&held.to_be_bytes(), out)?,
@@ -117,6 +131,19 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
         Value::Bool(held) => put(&[u8::from(*held)], out)?,
         Value::Timestamp(held) => {
             put(&(held.as_microsecond() - FROM_1970).to_be_bytes(), out)?;
+        }
+        Value::Real(held) if held.is_nan() => return Err(unwritable(NAN)),
+        Value::Double(held) if held.is_nan() => return Err(unwritable(NAN)),
+        Value::Real(held) => put(&held.to_be_bytes(), out)?,
+        Value::Double(held) => put(&held.to_be_bytes(), out)?,
+        // The family, how many bits are said, no network, and the count of its octets.
+        Value::Inet(IpAddr::V4(held)) => {
+            put(&[2, 32, 0, 4], out)?;
+            put(&held.octets(), out)?;
+        }
+        Value::Inet(IpAddr::V6(held)) => {
+            put(&[3, 128, 0, 16], out)?;
+            put(&held.octets(), out)?;
         }
         Value::List(sql, held) => {
             // One dimension, no null said, the type, the count, and the first index.
@@ -178,6 +205,8 @@ const UNWRITTEN: &str = "what its type does not write";
 fn value(sql: SqlType, bytes: &[u8]) -> Result<Value, &'static str> {
     one(sql, bytes).ok_or(match sql {
         SqlType::Timestamp => "an instant outside the years 0 to 9999 in UTC",
+        SqlType::Real | SqlType::Double => "a NaN",
+        SqlType::Inet => "a network, not one address",
         _ => UNWRITTEN,
     })
 }
@@ -194,6 +223,19 @@ fn one(sql: SqlType, bytes: &[u8]) -> Option<Value> {
             let micros = i64::from_be_bytes(bytes.try_into().ok()?);
             Value::Timestamp(Timestamp::from_microsecond(micros.checked_add(FROM_1970)?)?)
         }
+        SqlType::Real => {
+            let held = f32::from_be_bytes(bytes.try_into().ok()?);
+            Value::Real(Some(held).filter(|held| !held.is_nan())?)
+        }
+        SqlType::Double => {
+            let held = f64::from_be_bytes(bytes.try_into().ok()?);
+            Value::Double(Some(held).filter(|held| !held.is_nan())?)
+        }
+        SqlType::Inet => Value::Inet(match bytes {
+            [2, 32, _, 4, octets @ ..] => <[u8; 4]>::try_from(octets).ok()?.into(),
+            [3, 128, _, 16, octets @ ..] => <[u8; 16]>::try_from(octets).ok()?.into(),
+            _ => return None,
+        }),
     })
 }
 
@@ -209,6 +251,18 @@ mod tests {
         assert_eq!(refused.class(), ErrorClass::TooLarge);
         let said = refused.to_string();
         assert!(said.contains("65536") && said.contains("65535"), "{said}");
+    }
+
+    #[test]
+    fn a_nan_is_never_sent() {
+        for value in [
+            Value::Real(f32::NAN),
+            Value::Double(f64::NAN),
+            Value::List(SqlType::Double, vec![Value::Double(f64::NAN)]),
+        ] {
+            let refused = arguments(&[value]).map(drop).expect_err("a NaN");
+            assert_eq!(refused.class(), ErrorClass::Unwritable);
+        }
     }
 
     #[test]

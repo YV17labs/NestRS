@@ -2,7 +2,9 @@
 //! the [`Value`] a statement binds or reads.
 
 use std::fmt;
+use std::net::IpAddr;
 
+use nest_rs_core::__private::short_type_name;
 use nest_rs_core::Secret;
 use uuid::Uuid;
 
@@ -27,6 +29,12 @@ pub enum SqlType {
     Bool,
     /// `timestamptz`.
     Timestamp,
+    /// `real`.
+    Real,
+    /// `double precision`.
+    Double,
+    /// `inet`.
+    Inet,
 }
 
 /// The database's word for it.
@@ -40,6 +48,9 @@ impl fmt::Display for SqlType {
             Self::BigInt => "bigint",
             Self::Bool => "boolean",
             Self::Timestamp => "timestamptz",
+            Self::Real => "real",
+            Self::Double => "double precision",
+            Self::Inet => "inet",
         })
     }
 }
@@ -65,6 +76,12 @@ pub enum Value {
     Bool(bool),
     /// A `timestamptz`.
     Timestamp(Timestamp),
+    /// A `real`.
+    Real(f32),
+    /// A `double precision`.
+    Double(f64),
+    /// An `inet` of one address.
+    Inet(IpAddr),
     /// One array of values of the type, none a null.
     List(SqlType, Vec<Value>),
 }
@@ -81,6 +98,9 @@ impl Value {
             Self::BigInt(_) => SqlType::BigInt,
             Self::Bool(_) => SqlType::Bool,
             Self::Timestamp(_) => SqlType::Timestamp,
+            Self::Real(_) => SqlType::Real,
+            Self::Double(_) => SqlType::Double,
+            Self::Inet(_) => SqlType::Inet,
         }
     }
 
@@ -103,7 +123,6 @@ impl fmt::Debug for Value {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
     note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
 )]
 pub trait Scalar: Sized + Clone + Send + Sync + 'static {
@@ -131,7 +150,7 @@ pub trait Ordered: Scalar {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",
     label = "nothing says how it is stored",
-    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `bool`, `i8`, `i16`, `i32`, `i64`, `f32`, `f64`, `Timestamp`, `IpAddr`, or an `Option` of one",
     note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
 )]
 pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
@@ -179,7 +198,30 @@ scalars! {
     i64 => BigInt,
     bool => Bool,
     Timestamp => Timestamp,
+    f32 => Real,
+    f64 => Double,
+    IpAddr => Inet,
 }
+
+/// That a column holds a value of its type which is no `T`: never the value.
+pub(crate) fn is_no<T>() -> String {
+    format!("one that is no `{}`", short_type_name::<T>())
+}
+
+impl Scalar for i8 {
+    const SQL: SqlType = SqlType::SmallInt;
+
+    fn into_value(self) -> Value {
+        Value::SmallInt(self.into())
+    }
+
+    fn from_value(value: Value) -> Result<Self, String> {
+        let held = <i16 as Scalar>::from_value(value)?;
+        Self::try_from(held).ok().ok_or_else(is_no::<Self>)
+    }
+}
+
+impl Ordered for i8 {}
 
 impl Scalar for Secret<String> {
     const SQL: SqlType = SqlType::Text;

@@ -1,6 +1,8 @@
 //! Covers `src/select.rs` and `src/engines/postgres_value.rs`: the rows a real server
 //! answers, read into their entity or refused.
 
+use std::net::IpAddr;
+
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{Condition, Entity, ErrorClass, Lease, Select, Timestamp};
@@ -21,6 +23,11 @@ struct Kinds {
     large: i64,
     paid: bool,
     at: Timestamp,
+    tiny: i8,
+    real: f32,
+    double: f64,
+    ip: IpAddr,
+    ip6: IpAddr,
     no_id: Option<Uuid>,
     no_name: Option<String>,
     no_token: Option<Secret<String>>,
@@ -29,6 +36,10 @@ struct Kinds {
     no_large: Option<i64>,
     no_paid: Option<bool>,
     no_at: Option<Timestamp>,
+}
+
+fn ip(text: &str) -> IpAddr {
+    text.parse().expect("an address")
 }
 
 #[tokio::test]
@@ -40,13 +51,16 @@ async fn each_type_and_its_null_are_read_as_written() {
          CREATE TABLE billing.every_kind (
              id uuid PRIMARY KEY, name varchar(20) NOT NULL, token text NOT NULL,
              small smallint NOT NULL, medium integer NOT NULL, large bigint NOT NULL,
-             paid boolean NOT NULL, at timestamptz NOT NULL, no_id uuid, no_name text,
+             paid boolean NOT NULL, at timestamptz NOT NULL, tiny smallint NOT NULL,
+             real real NOT NULL, double double precision NOT NULL, ip inet NOT NULL,
+             ip6 inet NOT NULL, no_id uuid, no_name text,
              no_token text, no_small smallint, no_medium integer, no_large bigint,
              no_paid boolean, no_at timestamptz
          );
          INSERT INTO billing.every_kind VALUES (
              'a1b2c3d4-0000-4000-8000-000000000007', 'Zoé', 'k3y', -7, -70000,
-             -7000000000, true, '1969-12-31T23:59:59.250001Z'
+             -7000000000, true, '1969-12-31T23:59:59.250001Z', -128, '-Infinity', -0.1,
+             '192.0.2.1', '2001:db8::1'
          )",
     )
     .await;
@@ -62,6 +76,11 @@ async fn each_type_and_its_null_are_read_as_written() {
         large: -7_000_000_000,
         paid: true,
         at: "1969-12-31T23:59:59.250001Z".parse().expect("an instant"),
+        tiny: -128,
+        real: f32::NEG_INFINITY,
+        double: -0.1,
+        ip: ip("192.0.2.1"),
+        ip6: ip("2001:db8::1"),
         no_id: None,
         no_name: None,
         no_token: None,
@@ -98,6 +117,9 @@ misread! {
     Priced { #[column(name = "amt")] price: i64 }
     Mailed { email: String }
     Located { country: String }
+    Graded { grade: i8 }
+    Weighed { weight: f64 }
+    Routed { net: IpAddr }
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
@@ -118,10 +140,11 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
         "CREATE EXTENSION citext;
          CREATE TABLE reading (
              id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
-             email citext, country char(3)
+             email citext, country char(3), grade smallint, weight double precision, net inet
          );
          INSERT INTO reading VALUES
-             (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR')",
+             (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR', 300,
+              'NaN', '10.71.0.0/16')",
     )
     .await;
     let logs = LogCapture::install();
@@ -136,6 +159,9 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             refused::<Priced>(lease).await,
             refused::<Mailed>(lease).await,
             refused::<Located>(lease).await,
+            refused::<Graded>(lease).await,
+            refused::<Weighed>(lease).await,
+            refused::<Routed>(lease).await,
         ],
         [
             "`Titled.title` reads text, and its column holds null",
@@ -144,11 +170,14 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
             "`Priced.price` reads bigint, and its column holds numeric",
             "`Mailed.email` reads text, and its column holds citext",
             "`Located.country` reads text, and its column holds char",
+            "`Graded.grade` reads smallint, and its column holds one that is no `i8`",
+            "`Weighed.weight` reads double precision, and its column holds a NaN",
+            "`Routed.net` reads inet, and its column holds a network, not one address",
         ]
     );
     let lines = logs.find(ORM, "statement");
     let met = lines.iter().filter(|line| line.field("error").is_some());
-    assert_eq!(met.count(), 5, "all but the null: {lines:#?}");
+    assert_eq!(met.count(), 7, "all but the null and the `i8`: {lines:#?}");
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 }
 
@@ -192,6 +221,8 @@ struct Item {
     medium: i32,
     paid: bool,
     at: Timestamp,
+    weight: f64,
+    ip: IpAddr,
     #[column(generated)]
     total: i64,
 }
@@ -205,15 +236,16 @@ async fn items() -> nest_rs_testing::EphemeralDatabase {
              id bigint PRIMARY KEY, code uuid NOT NULL, name text NOT NULL, nick text,
              token text NOT NULL, small smallint NOT NULL, medium integer NOT NULL,
              paid boolean NOT NULL, at timestamptz NOT NULL,
+             weight double precision NOT NULL, ip inet NOT NULL,
              total bigint NOT NULL GENERATED ALWAYS AS (id * medium) STORED
          );
          INSERT INTO item VALUES
              (1, '00000000-0000-0000-0000-000000000001', '100%', 'Ann', 'a', 1, 10, true,
-              '2026-01-01T00:00:00Z'),
+              '2026-01-01T00:00:00Z', 0, '10.0.0.9'),
              (2, '00000000-0000-0000-0000-000000000002', '100 euros', 'ann', 'b', 2, 20, false,
-              '2026-01-02T00:00:00.000001Z'),
+              '2026-01-02T00:00:00.000001Z', -1.5, '10.0.0.10'),
              (3, '00000000-0000-0000-0000-000000000003', 'Straße', NULL, 'c', 3, 0, false,
-              '1969-12-31T23:59:59Z')",
+              '1969-12-31T23:59:59Z', 'Infinity', '::1')",
     )
     .await;
     database
@@ -246,6 +278,9 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::at.eq(second), &[2]),
         (Item::at.is_in([second]), &[2]),
         (Item::at.within(..second), &[1, 3]),
+        (Item::weight.eq(-0.0), &[1]),
+        (Item::weight.gt(1e300), &[3]),
+        (Item::ip.lt(ip("10.0.0.10")), &[1]),
         (Item::id.is_in(none), &[]),
         (Item::nick.not_in(Vec::<String>::new()), &[1, 2, 3]),
         (Item::id.not_in([1]), &[2, 3]),

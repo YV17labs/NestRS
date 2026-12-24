@@ -8,10 +8,11 @@
 //! signal as its [`StopCause`]: a boot stops at its next await, naming the step
 //! it waited on, and a serving app winds down. A signal before any app began
 //! its boot exits at once (130 / 143) after one `error` line, on stderr while
-//! no subscriber can take it. One received once the way down has begun — a
-//! second signal, or a first after a transport failed — exits at once after
-//! one `error` line naming what it abandons. An app run outside
-//! `#[nest_rs::main]`, as a `#[tokio::test]` runs it, installs the same
+//! no subscriber can take it, unless a command `main` runs in place of an app
+//! took it with [`stop_signal`] and ends by itself. One received once the way
+//! down has begun — a second signal, or a first after a transport failed —
+//! exits at once after one `error` line naming what it abandons. An app run
+//! outside `#[nest_rs::main]`, as a `#[tokio::test]` runs it, installs the same
 //! handlers for its own run.
 //!
 //! Dropping a tokio runtime waits for every blocking task still running, so
@@ -24,8 +25,10 @@
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 use crate::app::BootStep;
 use crate::app_lifecycle::{AppLifecycle, StopCause};
@@ -41,6 +44,8 @@ static WAY_DOWN: Mutex<Step> = Mutex::new(Step::Main);
 enum Step {
     /// `main`, before any app began its boot.
     Main,
+    /// A command `main` runs in place of an app.
+    Command(&'static str),
     /// An app's boot, waiting on this step; `None` between two.
     Boot(Option<BootStep>),
     /// The transports, which these have not returned from yet.
@@ -100,7 +105,7 @@ pub(crate) fn exit() {
 
 /// Exit now, after one `error` naming what the process abandons.
 fn exit_at_once(signal: Received) -> ! {
-    let code = signal.exit_code();
+    let code = i32::from(signal.exit_code());
     let signal = signal.name();
     macro_rules! abandoning {
         ($($field:tt)*) => {
@@ -118,6 +123,7 @@ fn exit_at_once(signal: Received) -> ! {
         let step = locked(&WAY_DOWN);
         match &*step {
             Step::Main => before_any_app(signal, code),
+            Step::Command(command) => abandoning!(step = *command),
             Step::Boot(None) => abandoning!(step = "boot"),
             Step::Boot(Some(BootStep::Factory { type_name } | BootStep::Read { type_name })) => {
                 abandoning!(step = "boot", type_name = shorten(type_name))
@@ -170,7 +176,7 @@ pub(crate) fn under_main() -> bool {
 }
 
 /// Write what the console still queues, within its bound.
-fn flush_console() {
+pub fn flush_console() {
     #[cfg(feature = "logging")]
     crate::logging::flush_console();
 }
@@ -195,14 +201,18 @@ fn before_any_app(signal: &'static str, code: i32) {
 }
 
 /// One of the two signals that ask a process to stop.
-#[derive(Clone, Copy)]
-enum Received {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Received {
+    /// `SIGINT`, or Ctrl-C on Windows.
     Interrupt,
+    /// `SIGTERM`.
     Terminate,
 }
 
 impl Received {
-    fn name(self) -> &'static str {
+    /// The signal's name, as an operator writes it.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Interrupt => "SIGINT",
             Self::Terminate => "SIGTERM",
@@ -211,7 +221,7 @@ impl Received {
 
     /// `128 + n`, the status a POSIX shell reports for a process killed by
     /// signal `n`.
-    fn exit_code(self) -> i32 {
+    pub fn exit_code(self) -> u8 {
         match self {
             Self::Interrupt => 130,
             Self::Terminate => 143,
@@ -294,18 +304,56 @@ impl Signals {
 struct Process {
     /// Every app whose boot began, while it lives.
     apps: Vec<Weak<AppLifecycle>>,
-    /// The first signal, once it reached an app: an app booting after it
-    /// starts draining.
-    asked: Option<StopCause>,
     /// Whether the watcher runs, so an app's run installs no handlers of its own.
     watched: bool,
 }
 
 static PROCESS: Mutex<Process> = Mutex::new(Process {
     apps: Vec::new(),
-    asked: None,
     watched: false,
 });
+
+/// The first signal, heard by a command while it runs and by whatever begins
+/// after it.
+static ASKED: LazyLock<watch::Sender<Option<Received>>> =
+    LazyLock::new(|| watch::Sender::new(None));
+
+/// Take the process's first stop signal for `command`, which `main` runs in
+/// place of an app: while one [`StopSignal`] is held, that signal no longer
+/// exits the process, and the next one still does. A signal already received
+/// is heard at once; outside `#[nest_rs::main]` none ever comes.
+#[must_use = "the first signal exits at once when nothing holds it"]
+pub fn stop_signal(command: &'static str) -> StopSignal {
+    set(Step::Command(command));
+    StopSignal(ASKED.subscribe())
+}
+
+/// The process's first stop signal, held by the command [`stop_signal`] gave
+/// it to.
+#[derive(Clone, Debug)]
+pub struct StopSignal(watch::Receiver<Option<Received>>);
+
+impl StopSignal {
+    /// The signal, once one came.
+    pub fn received(&self) -> Option<Received> {
+        *self.0.borrow()
+    }
+
+    /// Wait for the signal. Cancel safe.
+    pub async fn wait(&self) -> Received {
+        let mut signal = self.0.clone();
+        let heard = signal
+            .wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|heard| *heard);
+        match heard {
+            Some(received) => received,
+            // Its sender lives as long as the process.
+            None => std::future::pending().await,
+        }
+    }
+}
 
 /// An app's boot begins: the process's signals now reach it.
 pub(crate) fn booting(lifecycle: &Arc<AppLifecycle>) {
@@ -314,10 +362,10 @@ pub(crate) fn booting(lifecycle: &Arc<AppLifecycle>) {
         let mut process = locked(&PROCESS);
         process.apps.retain(|app| app.strong_count() > 0);
         process.apps.push(Arc::downgrade(lifecycle));
-        process.asked
+        *ASKED.borrow()
     };
-    if let Some(cause) = asked {
-        lifecycle.drain(cause);
+    if let Some(signal) = asked {
+        lifecycle.drain(signal.cause());
     }
 }
 
@@ -335,26 +383,25 @@ impl Drop for Watching {
     }
 }
 
-/// Watch the process's signals for every app it boots: the first drains them
-/// — or exits at once when none was left to drain — and the next exits at once.
+/// Watch the process's signals for every app it boots and every command it
+/// runs: the first drains the apps and is handed to the commands — or exits at
+/// once when neither was left to hear it — and the next exits at once.
 fn watch_process() -> Option<Watching> {
     let mut signals = Signals::install()?;
     locked(&PROCESS).watched = true;
     tokio::spawn(async move {
         let first = signals.next().await;
+        // Counted first: a command may be done the moment it hears.
+        let mut heard = ASKED.receiver_count() > 0;
         let apps: Vec<Arc<AppLifecycle>> = {
-            let mut process = locked(&PROCESS);
-            let apps: Vec<_> = process.apps.iter().filter_map(Weak::upgrade).collect();
-            if !apps.is_empty() {
-                process.asked = Some(first.cause());
-            }
-            apps
+            let process = locked(&PROCESS);
+            ASKED.send_replace(Some(first));
+            process.apps.iter().filter_map(Weak::upgrade).collect()
         };
-        let mut drained = false;
         for app in &apps {
-            drained |= app.drain(first.cause());
+            heard |= app.drain(first.cause());
         }
-        if !drained {
+        if !heard {
             exit_at_once(first);
         }
         let second = signals.next().await;

@@ -304,6 +304,7 @@ pub mod __private {
         report_unresolved, resolve_global_layers, resolve_scoped,
     };
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
+    pub use crate::line_safe::LineSafe;
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{
         BRIDGED_TARGET, ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat,
@@ -355,7 +356,7 @@ pub mod __private {
         carries, new_unit_context, pending_of, take_pending, withhold_from_reads,
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
-    pub use crate::way_down::{MainCrate, main};
+    pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
 
     pub use schemars;
     pub use serde;
@@ -419,7 +420,8 @@ pub use nest_rs_core_macros::hooks;
 ///
 /// Before `main` runs it installs the `SIGINT` / `SIGTERM` handlers, so the
 /// first signal stops the boot at its next await or drains the serving app,
-/// and one received before any app exists exits at once with 130 / 143.
+/// and one received before any app exists exits at once with 130 / 143, unless
+/// a command `main` runs in place of an app took it.
 ///
 /// It records the directory of the crate it expands in: a development
 /// artifact's relative path — GraphQL's and OpenAPI's `emit_path` — lands

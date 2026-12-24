@@ -77,6 +77,7 @@ mod layers;
 mod mail;
 mod mcp;
 mod meta;
+mod migration;
 mod mount;
 mod on_event;
 mod pair;
@@ -91,6 +92,7 @@ mod route_path;
 mod row_probe;
 mod site;
 mod specs;
+mod sql;
 mod time_zone;
 mod trusted_proxy;
 mod ty;
@@ -159,6 +161,7 @@ pub mod __private {
         HandlerDeclaration, HandlerSite, HostMeta, SitePosture, declared_handler, handler_const,
         handler_ref, host_meta_fn, reject_meta_on_operations, site_const_ident, take_meta,
     };
+    pub use crate::migration::{MigrationDown, MigrationFile, MigrationPart};
     pub use crate::mount::{MountPath, reject_path};
     pub use crate::on_event::{ON_EVENT_GRAMMAR, OnEventArgs, parse_on_event_args};
     pub use crate::pair::{
@@ -182,6 +185,7 @@ pub mod __private {
     pub use crate::specs::{
         exception_filter_specs, force_guard_typeids, interceptor_specs, scoped_specs,
     };
+    pub use crate::sql::{SqlComment, SqlStatement, read_sql};
     pub use crate::time_zone::invalid_time_zone;
     pub use crate::trusted_proxy::trusted_proxy_entry;
     pub use crate::ty::{

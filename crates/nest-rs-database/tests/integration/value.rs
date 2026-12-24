@@ -41,7 +41,7 @@ struct Ticket {
 
 #[test]
 fn an_enum_is_its_labels_and_crosses_as_a_text() {
-    const STATUS: SqlType = SqlType::Enum("desk.status");
+    const STATUS: SqlType = SqlType::Enum("desk.status", &["open", "in-review", "closed"]);
     let label = |label| Value::Label(STATUS, label);
     let conditions: [(Condition<Ticket>, &str, Value); 5] = [
         (

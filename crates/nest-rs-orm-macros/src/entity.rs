@@ -606,6 +606,14 @@ impl Column {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
         let (generated, granted) = (self.generated.is_some(), self.granted.is_some());
+        let filled = if self.id {
+            quote_spanned! {at=> ::nest_rs_database::__private::counted(
+                <#ty as ::nest_rs_database::__private::Field>::MEMBERS
+            )}
+        } else {
+            let by_default = matches!(self.default, Some((_, None)));
+            (generated || by_default).to_token_stream()
+        };
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
@@ -614,6 +622,7 @@ impl Column {
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
                 granted: #granted,
+                filled: #filled,
             }
         }
     }

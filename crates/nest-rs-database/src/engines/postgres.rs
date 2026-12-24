@@ -297,7 +297,9 @@ fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
         entity.columns.iter().position(held)
     };
     let places: Option<Vec<usize>> = names.split(", ").map(field).collect();
-    let fields = places?.into_iter().map(|place| entity.field(place));
+    let fields = places?
+        .into_iter()
+        .map(|place| format!("`{}`", entity.field(place)));
     let said = format!(
         ": another row holds the same {}",
         fields.collect::<Vec<_>>().join(" and ")

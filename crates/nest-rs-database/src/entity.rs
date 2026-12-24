@@ -93,15 +93,16 @@ impl EntityInfo {
         let (field, sql) = (self.field(place), self.columns[place].sql);
         EngineError::met(
             ErrorClass::Unreadable,
-            format!("{field} reads {sql}, and its column holds {holds}"),
+            format!("`{field}` reads {sql}, and its column holds {holds}"),
         )
     }
 
-    /// The field the column at `place` is read into, alone or with the rest of its group.
+    /// The field the column at `place` is read into, alone or with the rest of its group:
+    /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {
         let ColumnInfo { field, name, .. } = &self.columns[place];
         let member = name.member.map(|member| format!(".{member}"));
-        format!("`{}.{field}{}`", self.name, member.unwrap_or_default())
+        format!("{}.{field}{}", self.name, member.unwrap_or_default())
     }
 
     /// Whether no two live rows hold the columns `names` alike, as the key or an index says.
@@ -139,6 +140,8 @@ pub struct ColumnInfo {
     pub generated: bool,
     /// Whether what its caller is granted fills it, so that no upsert overwrites it unasked.
     pub granted: bool,
+    /// Whether an insert leaves it to the database.
+    pub filled: bool,
 }
 
 /// The place of the column of the field at `field`, once it is known to hold when its row

@@ -1,6 +1,7 @@
 //! [`BelongsTo`] — the row of another entity a column points to, and what deleting that
 //! row does.
 
+use std::fmt;
 use std::marker::PhantomData;
 
 use crate::entity::{Entity, EntityInfo};
@@ -51,6 +52,17 @@ pub enum OnDelete {
     SetNull,
     /// It is refused while one points to it.
     Restrict,
+}
+
+/// The database's words for it.
+impl fmt::Display for OnDelete {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cascade => "cascade",
+            Self::SetNull => "set null",
+            Self::Restrict => "restrict",
+        })
+    }
 }
 
 /// [`OnDelete::SetNull`], once a key of type `K` is known to be one that may be null.

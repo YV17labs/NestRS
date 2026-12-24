@@ -2,8 +2,9 @@
 
 use uuid::Uuid;
 
+use crate::field::MemberInfo;
 use crate::stored_as::StoredAs;
-use crate::value::{Scalar, Value};
+use crate::value::{Scalar, SqlType, Value};
 
 /// A key nobody writes by hand: a [`Uuid`] is minted as its row is inserted, and an integer is
 /// the database's to give.
@@ -37,6 +38,12 @@ macro_rules! given_by_the_database {
 }
 
 given_by_the_database!(i16, i32, i64);
+
+/// Whether the key `id` of these `members` is the database's to give.
+pub const fn counted(members: &[MemberInfo]) -> bool {
+    use SqlType::{BigInt, Int, SmallInt};
+    matches!(members[0].sql, SmallInt | Int | BigInt)
+}
 
 const REFUSED: &str = "a UUID v7 is minted for the key `id`, and its own type refuses it: mark it \
                        `#[column(key)]`, and the insert gives it";

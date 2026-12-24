@@ -257,7 +257,8 @@ impl OwnField {
 }
 
 /// The one refusal of a field left to a `Default` the container provides, with
-/// the two lines to write for the `held` type.
+/// the line to write for the `held` type: never the `Option` one, which holds
+/// `None` for good where the type's name hides an `Arc` or an edge's host.
 fn held_by_default(name: &Ident, held: &Type) -> String {
     let held = held
         .to_token_stream()
@@ -268,9 +269,8 @@ fn held_by_default(name: &Ident, held: &Type) -> String {
         .replace(" ,", ",");
     format!(
         "`{name}` would silently hold a `Default` (an empty config, a guard with an empty list), \
-         never what the container provides — write `#[inject]` over `{name}: Arc<{held}>`, or over \
-         `{name}: Option<Arc<{held}>>` where the app may not provide it; what the struct makes \
-         itself goes in a type of its own"
+         never what the container provides — write `#[inject]` over `{name}: Arc<{held}>`; what \
+         the struct makes itself, wrap it in a struct of your own"
     )
 }
 

@@ -1984,3 +1984,66 @@ mod standalone {
         crate::forget(queue).await;
     }
 }
+
+#[queue(name = "nestrs-e2e-encrypted-unread", job = PayslipCommand, encrypted)]
+struct UnreadPayslipsQueue;
+
+#[injectable]
+#[derive(Default)]
+struct UnreadPayslipsProcessor;
+
+#[processor]
+impl UnreadPayslipsProcessor {
+    #[process(queue = UnreadPayslipsQueue, transactional = false)]
+    async fn issue(&self, job: PayslipCommand) -> anyhow::Result<()> {
+        anyhow::bail!("payslip {} was read under a key its worker lacks", job.run)
+    }
+}
+
+/// A worker holding none of the keys its queue's jobs were encrypted under.
+#[module(
+    imports = [
+        RedisModule::for_root(crate::redis_config()), RedisQueueModule, nest_rs_queue::QueueModule,
+        EncryptionModule::for_root(ring(3, &[])),
+    ],
+    providers = [UnreadPayslipsProcessor],
+)]
+struct UnreadPayslipsModule;
+
+/// A job handed back unread waits as the push stored it, byte for byte: a worker
+/// holding its key reads what was pushed, its attempt unspent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_handed_back_unread_is_kept_as_it_was_pushed() {
+    let queue = <UnreadPayslipsQueue as nest_rs_queue::Queue>::NAME;
+    crate::forget(queue).await;
+    let _forgetting = crate::forgetting(queue);
+    let pushing = nest_rs_queue::Jobs::new(
+        std::sync::Arc::new(nest_rs_redis::RedisQueueProducer::new(
+            crate::connect().await,
+        )),
+        nest_rs_encryption::Encrypter::new(&ring(1, &[])),
+    );
+    let payslip = PayslipCommand {
+        run: crate::this_run(),
+        name: "marked".to_owned(),
+    };
+    let pushed = pushing
+        .push(UnreadPayslipsQueue, payslip)
+        .await
+        .expect("enqueue");
+    let job = pushed.id().to_string();
+    let filed = crate::entries_of(queue, "jobs").await;
+    let stored = &filed[0].1;
+
+    let replica = crate::patient_replica::<UnreadPayslipsModule>().await;
+    let kept = async || crate::field_of(queue, "delayed", &job).await;
+    crate::wait_for(Duration::from_secs(10), async || kept().await.is_some()).await;
+    replica.worker.shutdown().await.expect("clean shutdown");
+
+    let kept = kept().await.expect("the job is held back");
+    assert!(
+        stored.iter().any(|(_, value)| *value == kept),
+        "kept as {kept}, pushed as {stored:?}"
+    );
+    assert_eq!(crate::filed(queue).await, 0, "and off its stream");
+}

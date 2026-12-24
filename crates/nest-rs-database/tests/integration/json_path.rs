@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use nest_rs_core::Secret;
 use nest_rs_database::__private::{Condition, Json, Select, Value};
-use nest_rs_orm_macros::{condition, entity};
+use nest_rs_orm_macros::{column_type, condition, entity};
 use serde::{Deserialize, Serialize};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -149,5 +150,89 @@ fn a_nan_and_an_infinity_have_no_json_form_wherever_they_stand() {
             panic!("condition {place} binds no document");
         };
         assert_eq!(written.is_ok(), has_one, "condition {place}: {written:?}");
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Webhook {
+    url: String,
+    key: Option<Secret<String>>,
+}
+
+#[column_type(Json<Webhook>)]
+struct Hook(Json<Webhook>);
+
+impl From<Json<Webhook>> for Hook {
+    fn from(webhook: Json<Webhook>) -> Self {
+        Self(webhook)
+    }
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Account {
+    id: i64,
+    hook: Hook,
+}
+
+#[test]
+fn a_type_stored_as_a_document_is_asked_through_its_paths() {
+    let conditions: [(Condition<Account>, &str, Value); 2] = [
+        (
+            Account::hook.path("url").eq("x"),
+            r#"(t1."hook" @> ($1::jsonb))"#,
+            Value::Json(Ok(r#"{"url":"x"}"#.into())),
+        ),
+        (
+            Account::hook.has_key("url"),
+            r#"(t1."hook" ? ($1::text) AND jsonb_typeof(t1."hook") = 'object')"#,
+            Value::Text("url".into()),
+        ),
+    ];
+    for (condition, operand, value) in conditions {
+        let statement = Select::unscoped().filter(condition).statement();
+        let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        assert_eq!((written, statement.values()), (operand, &[value][..]));
+    }
+}
+
+#[test]
+fn a_secret_is_refused_whichever_way_its_document_is_bound() {
+    let bound = |key: Option<&str>| {
+        let url = "x".into();
+        let key = key.map(Secret::from);
+        let document = Json(Webhook { url, key });
+        let hook = Hook::from(document.clone());
+        let some_document = Some(document.clone());
+        let some_hook = Some(hook.clone());
+        let conditions: [(&str, Condition<Account>); 4] = [
+            ("a document", condition!("{Account::hook} @> {document}")),
+            (
+                "a type stored as one",
+                condition!("{Account::hook} @> {hook}"),
+            ),
+            (
+                "an `Option` of a document",
+                condition!("{Account::hook} @> {some_document}"),
+            ),
+            (
+                "an `Option` of a type stored as one",
+                condition!("{Account::hook} @> {some_hook}"),
+            ),
+        ];
+        conditions.map(|(way, condition)| {
+            let statement = Select::unscoped().filter(condition).statement();
+            let [Value::Json(written)] = statement.values() else {
+                panic!("{way} binds no document");
+            };
+            (way, written.clone())
+        })
+    };
+    for (way, written) in bound(Some("k3y")) {
+        let refused = written.expect_err(way);
+        assert!(refused.contains("holds a `Secret`"), "{way}: {refused}");
+    }
+    for (way, written) in bound(None) {
+        assert_eq!(written, Ok(r#"{"url":"x","key":null}"#.into()), "{way}");
     }
 }

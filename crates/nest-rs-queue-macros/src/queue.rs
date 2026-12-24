@@ -5,14 +5,14 @@
 //! on its surface crate.
 
 use nest_rs_codegen::__private::{
-    invalid_queue_name, is_valid_queue_name, item_shape, missing_argument, site, takes_value,
+    invalid_queue_name, is_valid_queue_name, item_shape, missing_argument, takes_value,
 };
 use nest_rs_codegen::Grammar;
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Item, LitStr, Token, Type, parse_macro_input};
+use syn::{Item, LitStr, Type, parse_macro_input};
 
 /// Every key `#[queue]` takes, in the order its unknown-key refusal lists them.
 const QUEUE: Grammar = Grammar::new("queue", &["name", "job", "encrypted"]);
@@ -118,17 +118,6 @@ impl Parse for QueueArgs {
                     )
                 })?);
             } else if arg.key() == "encrypted" {
-                let rest = arg.input();
-                if rest.peek(Token![=]) || rest.peek(syn::token::Paren) {
-                    return Err(syn::Error::new(
-                        arg.ident().span(),
-                        format!(
-                            "{} takes no value — it is a flag, and what it declares is its \
-                             presence: every payload of the queue is encrypted before it is stored",
-                            site("queue", Some("encrypted")),
-                        ),
-                    ));
-                }
                 encrypted = true;
             } else {
                 let literal = arg.str_lit("emails")?;

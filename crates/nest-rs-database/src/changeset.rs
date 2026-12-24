@@ -8,7 +8,7 @@ use crate::field::Field;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
 use crate::timestamp::Timestamp;
-use crate::value::{ColumnType, Scalar, Value};
+use crate::value::{ColumnType, Scalar, SqlType, Value};
 
 /// The columns one write sets, and what each becomes: a value, or what the database computes
 /// from the row. Every write is written from one, so what holds a caller to the columns it may
@@ -21,19 +21,39 @@ pub struct Changeset {
 #[derive(Clone)]
 pub(crate) struct Change {
     column: ColumnName,
+    /// The keys leading to the place set in a document; none for the column whole.
+    pub(crate) keys: Vec<&'static str>,
     pub(crate) to: Expr,
 }
+
+const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
 
 impl Changeset {
     /// `column` becomes `to`, whatever was said of it before.
     pub(crate) fn put(&mut self, column: ColumnName, to: Expr) {
         self.changes.retain(|change| change.column != column);
-        self.changes.push(Change { column, to });
+        self.changes.push(Change {
+            column,
+            keys: Vec::new(),
+            to,
+        });
+    }
+
+    /// What stands at `keys` in the document of `column` becomes `to`, the rest of it kept.
+    pub(crate) fn put_at(&mut self, column: ColumnName, keys: Vec<&'static str>, to: Value) {
+        let whole = |change: &Change| change.column == column && change.keys.is_empty();
+        let to = if self.changes.iter().any(whole) {
+            Value::Refused(SqlType::Json, TWICE)
+        } else {
+            to
+        };
+        let to = Expr::Value(to);
+        self.changes.push(Change { column, keys, to });
     }
 
     /// Every column `others` sets becomes what it says.
     pub(crate) fn put_all(&mut self, others: Self) {
-        for Change { column, to } in others.changes {
+        for Change { column, to, .. } in others.changes {
             self.put(column, to);
         }
     }
@@ -84,6 +104,10 @@ impl Changeset {
         if let Some(minted) = T::minted() {
             self.put(key.name, Expr::Value(Scalar::into_value(minted)));
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
     }
 
     /// All it says of `column`, taken out in the order it was said.

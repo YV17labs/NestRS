@@ -8,6 +8,7 @@ use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::sql::{ROW, Sql, quoted};
 use crate::statement::{Kind, Statement};
+use crate::value::Value;
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
 #[derive(Debug)]
@@ -24,6 +25,7 @@ struct Texts {
     /// The rows read.
     from: String,
     insert: String,
+    update: String,
     /// What keeps to the live rows.
     live: String,
 }
@@ -60,6 +62,7 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
                 "INSERT INTO {table} AS {ROW} ({}) VALUES (",
                 names.join(", ")
             ),
+            update: format!("UPDATE {table} AS {ROW} SET "),
             live: entity.deleted_at.map_or_else(String::new, live),
         }
     })
@@ -102,9 +105,44 @@ pub(crate) fn insert(entity: &'static EntityInfo, mut row: Changeset) -> Stateme
         }
         joint = ", ";
     }
-    sql.push(") RETURNING ");
-    sql.reads(&texts.columns);
-    Statement::of(Kind::Write, "INSERT", sql)
+    sql.push(")");
+    answered(entity, "INSERT", sql)
+}
+
+/// The statement setting `changes` on the live rows of `entity` that meet each of
+/// `conditions`.
+pub(crate) fn update(
+    entity: &'static EntityInfo,
+    mut changes: Changeset,
+    conditions: Vec<Node>,
+) -> Statement {
+    let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
+    let mut joint = "";
+    for (place, column) in entity.columns.iter().enumerate() {
+        for change in changes.take(column.name) {
+            sql.push(joint);
+            sql.writes(Some(place));
+            sql.name(column.name);
+            for key in change.keys {
+                sql.push("[");
+                sql.bind(Value::Text(key.to_owned()));
+                sql.push("]");
+            }
+            sql.push(" = ");
+            change.to.write(&mut sql);
+            joint = ", ";
+        }
+    }
+    sql.writes(None);
+    live(entity, conditions, &mut sql);
+    answered(entity, "UPDATE", sql)
+}
+
+/// The write `sql` is, answering each row it wrote as the database keeps it.
+fn answered(entity: &'static EntityInfo, operation: &'static str, mut sql: Sql) -> Statement {
+    sql.push(" RETURNING ");
+    sql.reads(&texts(entity).columns);
+    Statement::of(Kind::Write, operation, sql)
 }
 
 /// What a statement reads `column` by. A native enum's is matched with its type as the

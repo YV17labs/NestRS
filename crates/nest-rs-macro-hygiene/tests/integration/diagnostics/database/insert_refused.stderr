@@ -1,8 +1,8 @@
-error[E0063]: missing field `body` in initializer of `NewPost`
+error[E0063]: missing field `preferences` in initializer of `NewPost`
   --> tests/integration/diagnostics/database/insert_refused.rs:24:13
    |
 24 |     let _ = NewPost { title: "A".into() };
-   |             ^^^^^^^ missing `body`
+   |             ^^^^^^^ missing `preferences`
 
 error[E0277]: `Post` is no row to insert
   --> tests/integration/diagnostics/database/insert_refused.rs:25:30
@@ -35,17 +35,42 @@ note: required by a bound in `nest_rs::database::__private::Insert::<E>::unscope
    |                               ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Insert::<E>::unscoped`
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `nest_rs::database::__private::Column<Post, i64>`
-  --> tests/integration/diagnostics/database/insert_refused.rs:26:35
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `nest_rs::database::__private::Expression<Post, i64>`
+  --> tests/integration/diagnostics/database/insert_refused.rs:27:17
    |
-26 |     let _ = Insert::unscoped(new).set(Post::views, Post::views);
-   |                                   ^^^ ----------- `nest_rs::database::__private::Column<Post, i64>` doesn't satisfy the trait bound
-   |                                   |
-   |                                   no such write
+27 |     let _ = new.set(Post::views, Post::views + 1);
+   |                 ^^^ ----------- `nest_rs::database::__private::Column<Post, i64>` doesn't satisfy the trait bound
+   |                 |
+   |                 no such write
    |
-   = help: the trait `nest_rs::database::__private::Settable<Post, (), nest_rs::database::__private::Column<Post, i64>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
+   = help: the trait `nest_rs::database::__private::Settable<Post, (), nest_rs::database::__private::Expression<Post, i64>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
    = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Insert::<E>::set`
+  --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
+   |
+   | impl<E: Entity> Insert<E> {
+...
+   |     pub fn set<V, S>(self, what: impl Settable<E, (), V, S>, value: V) -> Self {
+   |                                       ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Insert::<E>::set`
+
+error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>` to a `_`
+  --> tests/integration/diagnostics/database/insert_refused.rs:31:39
+   |
+31 |     let _ = Insert::unscoped(new).set(Post::preferences.path("a"), "b");
+   |                                   --- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such write
+   |                                   |
+   |                                   required by a bound introduced by this call
+   |
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+help: the trait `Settable<Post, (), _, _>` is not implemented for `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>`
+      but trait `Settable<Post, Post, _, _>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
+   |
+   | impl<E, T, V: Serialize> Settable<E, E, V, V> for JsonPath<E, Column<E, T>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Post`, found `()`
 note: required by a bound in `nest_rs::database::__private::Insert::<E>::set`
   --> $WORKSPACE/crates/nest-rs-database/src/insert.rs
    |

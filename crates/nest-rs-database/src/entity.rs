@@ -4,7 +4,9 @@ use std::fmt;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
+use crate::condition::{Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
 use crate::relation::RelationInfo;
 use crate::row_reader::RowReader;
@@ -49,6 +51,16 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// Set in `row` what an insert is not asked for: the key `id`, and each default the entity
     /// says.
     fn fill(row: &mut Changeset);
+}
+
+/// That a row of `E` is the one whose key is `id`.
+pub(crate) fn keyed<E: Entity>(id: E::Key) -> Vec<Node> {
+    let entity = E::info();
+    let held = |(place, value): (&usize, Value)| {
+        let column = Expr::Column(entity.columns[*place].name);
+        Node::compare(column, Op::Eq, Expr::Value(value))
+    };
+    entity.key.iter().zip(id.into_values()).map(held).collect()
 }
 
 /// All an entity says of its table.

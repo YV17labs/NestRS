@@ -378,6 +378,15 @@ macro_rules! comparisons {
             pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
                 Expression::new(Expr::Written(&["cardinality(", ")"], vec![self.into()]))
             }
+
+            /// It with `item` past its last one, a null array being an empty one.
+            pub fn append(
+                self,
+                item: impl Given<<T::Scalar as Array>::Item>,
+            ) -> Expression<E, T> {
+                let slots = vec![self.into(), value(item)];
+                Expression::new(Expr::Written(&["array_append(", ", ", ")"], slots))
+            }
         }
 
         impl<E, T: ColumnType> $of<E, T> {

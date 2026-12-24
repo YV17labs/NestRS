@@ -2,9 +2,9 @@
 
 use std::marker::PhantomData;
 
-use crate::condition::{Condition, Node, Op};
+use crate::condition::{Condition, Node};
 use crate::engine_error::EngineError;
-use crate::entity::{Entity, EntityInfo, KeyValue as _};
+use crate::entity::{Entity, EntityInfo, keyed};
 use crate::expression::Expr;
 use crate::lease::Lease;
 use crate::order::{NullsSaid, Order, OrderBy};
@@ -117,12 +117,7 @@ impl<E: Entity> Select<E> {
         id: E::Key,
         lease: &mut Lease,
     ) -> Result<Option<E>, EngineError> {
-        let entity = E::info();
-        for (place, value) in entity.key.iter().zip(id.into_values()) {
-            let column = Expr::Column(entity.columns[*place].name);
-            let held = Node::compare(column, Op::Eq, Expr::Value(value));
-            self.conditions.push(held);
-        }
+        self.conditions.extend(keyed::<E>(id));
         self.one(lease).await
     }
 }

@@ -245,6 +245,19 @@ pub trait Ordered: Listed {}
 )]
 pub trait Ranked: Ordered {}
 
+/// A number, which the database adds to, takes from and multiplies.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is not computed with",
+    note = "`+`, `-` and `*` take a number: write anything else with `expression!`"
+)]
+pub trait Numeric: Ranked {}
+
+macro_rules! numbers {
+    ($($rust:ty),+) => {$(impl Numeric for $rust {})+};
+}
+
+numbers!(i8, i16, i32, i64, f32, f64, Decimal);
+
 /// What one column holds: a scalar, or an `Option` of one where it may be null.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not the type of one column",

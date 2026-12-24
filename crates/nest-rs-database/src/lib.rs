@@ -67,6 +67,8 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+#[cfg(feature = "postgres")]
+mod arithmetic;
 mod atomic;
 #[cfg(feature = "postgres")]
 mod changeset;
@@ -155,6 +157,8 @@ mod time;
 mod timestamp;
 mod unit;
 #[cfg(feature = "postgres")]
+mod update;
+#[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
@@ -225,10 +229,11 @@ pub mod __private {
         text::TextError,
         time::Time,
         timestamp::Timestamp,
+        update::{Set, Unset, Update},
         url::DatabaseUrl,
         value::{
-            Array, ColumnType, Equal, Listed, Ordered, Ranked, Scalar, SqlType, Textual, Value,
-            Whole, is_no,
+            Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
+            Value, Whole, is_no,
         },
     };
 

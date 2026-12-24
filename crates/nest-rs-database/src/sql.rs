@@ -66,6 +66,11 @@ impl Sql {
         self.text.push_str(&format!("{ROW}.\"{name}\""));
     }
 
+    /// Write `name` alone, as the column a write sets is said.
+    pub(crate) fn name(&mut self, name: ColumnName) {
+        self.text.push_str(&format!("\"{name}\""));
+    }
+
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a
     /// prepared statement by its text alone (`.claude/upstream/sqlx.md`).
     pub(crate) fn bind(&mut self, value: Value) {

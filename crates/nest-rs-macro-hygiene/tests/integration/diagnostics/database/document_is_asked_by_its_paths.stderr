@@ -139,13 +139,13 @@ help: the trait `nest_rs::database::__private::InDocument` is not implemented fo
              i16
              i32
            and $N others
-note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::eq`
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E, D>::eq`
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
    |
-   | impl<E> JsonPath<E> {
+   | impl<E, D: Into<Expr>> JsonPath<E, D> {
 ...
    |     pub fn eq(self, value: impl InDocument) -> Condition<E> {
-   |                                 ^^^^^^^^^^ required by this bound in `JsonPath::<E>::eq`
+   |                                 ^^^^^^^^^^ required by this bound in `JsonPath::<E, D>::eq`
 
 error[E0277]: a path is past or before a number, and this is a `&str`
   --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:27:49
@@ -163,13 +163,13 @@ error[E0277]: a path is past or before a number, and this is a `&str`
              i32
              i64
              i8
-note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::gt`
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E, D>::gt`
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
    |
-   | impl<E> JsonPath<E> {
+   | impl<E, D: Into<Expr>> JsonPath<E, D> {
 ...
    |     pub fn gt(self, value: impl NumberInDocument) -> Condition<E> {
-   |                                 ^^^^^^^^^^^^^^^^ required by this bound in `JsonPath::<E>::gt`
+   |                                 ^^^^^^^^^^^^^^^^ required by this bound in `JsonPath::<E, D>::gt`
 
 error[E0277]: a group and a path of a document have no `ne`
   --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:28:45
@@ -177,16 +177,16 @@ error[E0277]: a group and a path of a document have no `ne`
 28 |     let _ = User::preferences.path("theme").ne("dark");
    |                                             ^^ write `!x.eq(...)`, which keeps every row holding anything else, or nothing
    |
-   = help: the trait `nest_rs::database::__private::Unequal<User>` is not implemented for `nest_rs::database::__private::JsonPath<User>`
-note: required by a bound in `nest_rs::database::__private::JsonPath::<E>::ne`
+   = help: the trait `nest_rs::database::__private::Unequal<User>` is not implemented for `nest_rs::database::__private::JsonPath<User, nest_rs::database::__private::Column<User, nest_rs::database::__private::Json<JsonValue>>>`
+note: required by a bound in `nest_rs::database::__private::JsonPath::<E, D>::ne`
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs
    |
-   | impl<E> JsonPath<E> {
+   | impl<E, D: Into<Expr>> JsonPath<E, D> {
 ...
    |     pub fn ne<V>(self, _: V) -> Condition<E>
    |     where
    |         Self: Unequal<E>,
-   |               ^^^^^^^^^^ required by this bound in `JsonPath::<E>::ne`
+   |               ^^^^^^^^^^ required by this bound in `JsonPath::<E, D>::ne`
 
 error[E0277]: `std::string::String` is no path
   --> tests/integration/diagnostics/database/document_is_asked_by_its_paths.rs:29:36
@@ -207,7 +207,7 @@ note: required by a bound in `nest_rs::queue::__private::nest_rs_database::json_
    |
    |         impl<E, T: ColumnType<Scalar: Document>> $of<E, T> {
 ...
-   |             pub fn path(self, keys: impl JsonKeys) -> JsonPath<E> {
+   |             pub fn path(self, keys: impl JsonKeys) -> JsonPath<E, Self> {
    |                                          ^^^^^^^^ required by this bound in `nest_rs::queue::__private::nest_rs_database::json_path::<impl Column<E, T>>::path`
 ...
    | documents!(Column, Expression);

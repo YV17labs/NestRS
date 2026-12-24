@@ -2910,6 +2910,7 @@ dependencies = [
  "figment",
  "futures-util",
  "jiff 1.1.1",
+ "jiff-tzdb",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",

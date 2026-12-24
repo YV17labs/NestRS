@@ -22,6 +22,20 @@ pub struct Said;
 /// descending, which no one asked for.
 pub struct Unsaid;
 
+/// Whether a column's nulls have their place, and so what an expression made of it answers.
+pub trait Nulls {
+    /// A `T`, or an `Option` of what it holds where the column may be null.
+    type Of<T: ColumnType>: ColumnType<Scalar = T::Scalar>;
+}
+
+impl Nulls for Said {
+    type Of<T: ColumnType> = T;
+}
+
+impl Nulls for Unsaid {
+    type Of<T: ColumnType> = Option<T::Scalar>;
+}
+
 /// What an order says before a select takes it.
 #[diagnostic::on_unimplemented(
     message = "the column may be null — say `.nulls_first()` or `.nulls_last()`",

@@ -45,14 +45,30 @@ const NO_INSTANT: TextError = TextError(
 
 impl Timestamp {
     /// `0000-01-01T00:00:00Z`, in microseconds from 1970.
-    const FIRST: Self = Self(-62_167_219_200_000_000);
+    pub(crate) const FIRST: Self = Self(-62_167_219_200_000_000);
     /// `9999-12-31T23:59:59.999999Z`.
-    const LAST: Self = Self(253_402_300_799_999_999);
+    pub(crate) const LAST: Self = Self(253_402_300_799_999_999);
 
     /// The instant it is.
     pub fn now() -> Self {
-        let now = jiff1::Timestamp::now().as_microsecond();
-        Self(now).clamp(Self::FIRST, Self::LAST)
+        Self::clamped(jiff1::Timestamp::now().as_microsecond())
+    }
+
+    /// The instant `micros` after 1970, or the nearest there is.
+    pub(crate) fn clamped(micros: i64) -> Self {
+        Self(micros).clamp(Self::FIRST, Self::LAST)
+    }
+
+    /// The instant a clock in UTC shows `there` at, or the nearest there is.
+    pub(crate) fn from_civil(there: DateTime) -> Self {
+        let since = there.duration_since(EPOCH);
+        Self::clamped(since.as_secs() * 1_000_000 + i64::from(since.subsec_micros()))
+    }
+
+    /// What a clock in UTC shows at it, to the second: jiff adds a fraction in 128 bits.
+    pub(crate) fn civil(self) -> DateTime {
+        let seconds = SignedDuration::from_secs(self.0.div_euclid(1_000_000));
+        EPOCH.saturating_add(seconds)
     }
 
     /// The instant `micros` after 1970, where there is one.
@@ -155,9 +171,7 @@ impl Sub<Duration> for Timestamp {
 
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Whole seconds alone: jiff adds a fraction in 128 bits.
-        let seconds = SignedDuration::from_secs(self.0.div_euclid(1_000_000));
-        let there = EPOCH.saturating_add(seconds);
+        let there = self.civil();
         match self.0.rem_euclid(1_000_000) {
             0 => write!(f, "{there}Z"),
             micros if micros % 1_000 == 0 => write!(f, "{there}.{:03}Z", micros / 1_000),

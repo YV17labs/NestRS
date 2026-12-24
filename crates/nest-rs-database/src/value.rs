@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::date::Date;
 use crate::decimal::Decimal;
 use crate::local_date_time::LocalDateTime;
-use crate::order::{Said, Unsaid};
+use crate::order::{Nulls, Said, Unsaid};
 use crate::time::Time;
 use crate::timestamp::Timestamp;
 
@@ -187,7 +187,7 @@ pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
     /// Whether the column may be null.
     const NULLABLE: bool;
     /// Whether an order of it needs to say where its nulls go.
-    type Nulls;
+    type Nulls: Nulls;
 
     /// The value a statement binds.
     fn into_value(self) -> Value;

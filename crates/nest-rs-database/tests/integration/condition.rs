@@ -1,7 +1,7 @@
 //! What each condition writes, always one operand, and the values bound beside it.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Entity, Select, SqlType, Timestamp, Value};
+use nest_rs_database::__private::{Condition, Date, Entity, Select, SqlType, Timestamp, Value};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -21,6 +21,7 @@ struct Post {
 #[entity]
 struct Comment {
     id: i64,
+    written_at: Timestamp,
     deleted_at: Option<Timestamp>,
 }
 
@@ -205,6 +206,22 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
     ] {
         assert_eq!(written([condition]), (format!(" WHERE {operand}"), values));
     }
+}
+
+#[test]
+fn an_instant_falls_on_a_day_of_a_zone() {
+    let date: Date = "2026-12-24".parse().expect("a date");
+    let (text, values) = written([Comment::written_at.date_in("Europe/Paris").eq(date)]);
+    assert_eq!(
+        text,
+        r#" AND ((t1."written_at" AT TIME ZONE ($1::text))::date) = $2::date"#
+    );
+    assert_eq!(values, [self::text("Europe/Paris"), Value::Date(date)]);
+    let (text, _) = written([Comment::deleted_at.date_in("UTC").is_null()]);
+    assert_eq!(
+        text,
+        r#" AND ((t1."deleted_at" AT TIME ZONE ($1::text))::date) IS NULL"#
+    );
 }
 
 #[test]

@@ -4,7 +4,10 @@ use std::ops::{Bound, Range, RangeBounds, RangeFrom, RangeInclusive, RangeTo, Ra
 
 use crate::column::Column;
 use crate::condition::{Condition, Node, Op};
+use crate::date::Date;
 use crate::expression::{Expr, Expression};
+use crate::order::Nulls;
+use crate::timestamp::Timestamp;
 use crate::value::{ColumnType, Ordered, Scalar, Value};
 
 /// A value of the type `T` a column holds, owned or borrowed, or what reads as one. A
@@ -240,6 +243,20 @@ macro_rules! comparisons {
             /// It is not null.
             pub fn is_not_null(self) -> Condition<E> {
                 Condition::new(Node::Null(self.into(), false))
+            }
+        }
+
+        impl<E, T: ColumnType<Scalar = Timestamp>> $of<E, T> {
+            /// The day it falls on in `zone`, one the database's own list of zones holds; null
+            /// where it is null.
+            pub fn date_in(
+                self,
+                zone: impl Given<String>,
+            ) -> Expression<E, <T::Nulls as Nulls>::Of<Date>> {
+                Expression::new(Expr::Written(
+                    &["(", " AT TIME ZONE ", ")::date"],
+                    vec![self.into(), value(zone)],
+                ))
             }
         }
 

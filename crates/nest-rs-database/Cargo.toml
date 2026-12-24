@@ -23,6 +23,7 @@ all-features = true
 # reached through `__private` alone.
 postgres = [
     "dep:anyhow",
+    "dep:jiff-tzdb",
     "dep:jiff1",
     "dep:nest-rs-config",
     "dep:rust_decimal",
@@ -64,6 +65,9 @@ url = { workspace = true, optional = true }
 # Behind `postgres`: the instant a row holds, its text in a body and that text's schema;
 # jiff is in no signature.
 jiff1 = { workspace = true, optional = true }
+# Behind `postgres`: the zones a day is lived in, read from the binary and never from the
+# host, whose database another feature of jiff would consult first.
+jiff-tzdb = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 # Behind `postgres`: the digits of a decimal, in no signature either.
 rust_decimal = { workspace = true, optional = true }

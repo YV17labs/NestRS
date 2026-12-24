@@ -298,6 +298,8 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
     let second: Timestamp = read("2026-01-02T00:00:00.000001Z");
+    let new_year = read::<Date>("2026-01-01").in_zone("Europe/Paris");
+    let new_year = new_year.expect("a zone").instants();
     let secret = || Secret::from("b");
     let of = Uuid::from_u128;
     let none: [i64; 0] = [];
@@ -319,6 +321,13 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::at.eq(second), &[2]),
         (Item::at.is_in([second]), &[2]),
         (Item::at.within(..second), &[1, 3]),
+        (Item::at.within(new_year), &[1]),
+        (
+            Item::at
+                .date_in("Europe/Paris")
+                .eq(read::<Date>("1970-01-01")),
+            &[3],
+        ),
         (Item::weight.eq(-0.0), &[1]),
         (Item::weight.gt(1e300), &[3]),
         (Item::ip.lt(read::<IpAddr>("10.0.0.10")), &[1]),

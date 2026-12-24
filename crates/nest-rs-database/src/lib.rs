@@ -81,6 +81,8 @@ mod connection;
 #[cfg(feature = "postgres")]
 mod date;
 #[cfg(feature = "postgres")]
+mod day;
+#[cfg(feature = "postgres")]
 mod decimal;
 #[cfg(feature = "postgres")]
 mod dialer;
@@ -167,6 +169,7 @@ pub mod __private {
         condition::Condition,
         config::{DatabaseConfig, Pooler},
         date::Date,
+        day::Day,
         decimal::Decimal,
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
@@ -176,7 +179,7 @@ pub mod __private {
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
         module::{DatabaseModule, DatabaseSetup},
-        order::{NullsSaid, OrderBy, Said, Unsaid},
+        order::{Nulls, NullsSaid, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         relation::{
             BelongsTo, Emptied, FoundBy, OnDelete, Pointing, RelationInfo, set_null, target,

@@ -1293,6 +1293,12 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for an app with an OAuth client or a configured social provider: its boot is
   refused without the key, and a sign-in begun before the deployment starts again
   (upgrading, step 36).
+- **An empty storage key is refused.** `Storage` took it for the bucket's own address:
+  `get_bytes("")` answered the listing of its objects, and `presign_get("")` signed a URL
+  giving it to whoever holds the URL. Every call naming one object now refuses a key that is
+  empty, or slashes alone, with `StorageError::InvalidArgument`, before anything is sent;
+  `list("")` still lists everything.
+  ([Storage](https://nestrs.dev/main/storage/#listing-and-deleting))
 - **A field holding what the container provides is refused without `#[inject]`.** Held by
   value, bare or in an `Option`, a provider, a `#[config]` or a type a framework module
   provides was filled with its `Default` in silence: a config blind to its environment, a

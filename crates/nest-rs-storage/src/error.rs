@@ -93,8 +93,8 @@ pub enum StorageError {
     /// refused before anything is sent, naming the argument and never its value.
     #[error("refusing the call: `{argument}` {reason}")]
     InvalidArgument {
-        /// The argument refused (`"Put::content_type"`, `"Put::user_metadata"`,
-        /// `"expires"`).
+        /// The argument refused (`"key"`, `"Put::content_type"`,
+        /// `"Put::user_metadata"`, `"expires"`).
         argument: &'static str,
         /// Why it is refused, and what the call takes instead.
         reason: &'static str,

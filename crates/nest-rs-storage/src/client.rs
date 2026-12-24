@@ -38,7 +38,8 @@ const PRESIGN_LIFETIME: std::ops::RangeInclusive<Duration> =
 ///
 /// Every call waits on the store within [`StorageConfig::operation_timeout`],
 /// and a download, while it is read, for its next bytes within
-/// [`StorageConfig::read_timeout`].
+/// [`StorageConfig::read_timeout`]. One given an empty key, the bucket's own address, is
+/// refused with [`StorageError::InvalidArgument`].
 pub struct Storage {
     config: Arc<StorageConfig>,
     store: Arc<Store>,
@@ -125,6 +126,7 @@ impl Storage {
         headers: &[(HeaderName, HeaderValue, &str)],
         expires: Duration,
     ) -> Result<PresignedRequest> {
+        let object = object(key)?;
         if !PRESIGN_LIFETIME.contains(&expires) {
             return Err(StorageError::InvalidArgument {
                 argument: "expires",
@@ -144,7 +146,7 @@ impl Storage {
             .answered(async {
                 let (url, lapses) = signing::lapsing(signer.signed_url_opts(
                     method.clone(),
-                    &self.store.rooted(key),
+                    &self.store.rooted(&object),
                     expires,
                     &options,
                 ))
@@ -208,7 +210,7 @@ impl Storage {
     pub async fn head(&self, key: &str) -> Result<Option<ObjectMetadata>> {
         let head = GetOptions::new().with_head(true);
         match self
-            .answered(self.store.objects.get_opts(&Path::from(key), head))
+            .answered(self.store.objects.get_opts(&object(key)?, head))
             .await
         {
             Ok(found) => Ok(Some(ObjectMetadata {
@@ -275,7 +277,7 @@ impl Storage {
         u64,
         impl futures_util::Stream<Item = Result<Bytes>> + Send + 'static + use<>,
     )> {
-        let path = Path::from(key);
+        let path = object(key)?;
         let first = self
             .answered(self.store.objects.get(&path))
             .await
@@ -356,7 +358,7 @@ impl Storage {
         self.answered(
             self.store
                 .objects
-                .put_opts(&Path::from(key), bytes.into().into(), opts),
+                .put_opts(&object(key)?, bytes.into().into(), opts),
         )
         .await
         .map_err(|e| self.put_failed(e))?;
@@ -384,13 +386,9 @@ impl Storage {
             ..Default::default()
         };
         let mut upload = UploadGuard::new(
-            self.answered(
-                self.store
-                    .objects
-                    .put_multipart_opts(&Path::from(key), opts),
-            )
-            .await
-            .map_err(|e| self.put_failed(e))?,
+            self.answered(self.store.objects.put_multipart_opts(&object(key)?, opts))
+                .await
+                .map_err(|e| self.put_failed(e))?,
             Arc::clone(&self.store),
             self.config.operation_timeout,
         );
@@ -441,7 +439,7 @@ impl Storage {
     /// failed-upload cleanup are idempotent.
     pub async fn delete(&self, key: &str) -> Result<()> {
         match self
-            .answered(self.store.objects.delete(&Path::from(key)))
+            .answered(self.store.objects.delete(&object(key)?))
             .await
         {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
@@ -469,6 +467,19 @@ impl Storage {
             .await
             .and_then(|answer| answer)
     }
+}
+
+/// The object `key` names. An empty key is the bucket's own address, where a read answers
+/// the listing of its objects.
+fn object(key: &str) -> Result<Path> {
+    let path = Path::from(key);
+    if path.as_ref().is_empty() {
+        return Err(StorageError::InvalidArgument {
+            argument: "key",
+            reason: "is empty and names no object",
+        });
+    }
+    Ok(path)
 }
 
 /// `call`'s output, or once `budget` elapses an error of the `backend` store
@@ -1027,6 +1038,32 @@ mod tests {
         );
         assert_eq!(signed.method, Method::GET);
         assert!(signed.headers.is_empty(), "{:?}", signed.headers);
+    }
+
+    #[tokio::test]
+    async fn no_call_reaches_the_bucket_itself_by_an_empty_key() {
+        let storage = Storage::unproved(s3_at("https://s3.example", Surface::Closed));
+        let (put, quarter) = (Put::new("image/png"), Duration::from_secs(900));
+        for key in ["", "/", "//"] {
+            let nothing = futures_util::stream::empty();
+            for refused in [
+                storage.presign_put(key, &put, quarter).await.map(drop),
+                storage.presign_get(key, quarter).await.map(drop),
+                storage.head(key).await.map(drop),
+                storage.get_bytes(key).await.map(drop),
+                storage.get_stream(key).await.map(drop),
+                storage.put_bytes(key, "", &put).await,
+                storage.put_stream(key, &put, nothing).await,
+                storage.delete(key).await,
+            ] {
+                let refused = refused.expect_err("the bucket is no object");
+                assert_eq!(
+                    refused.to_string(),
+                    "refusing the call: `key` is empty and names no object",
+                    "{key:?}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

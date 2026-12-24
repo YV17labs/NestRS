@@ -125,11 +125,11 @@ struct Transaction {
     exp: u64,
 }
 
-/// Seconds since the Unix epoch, as `exp` counts them.
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(u64::MAX, |since| since.as_secs())
+/// Seconds since the Unix epoch, as `exp` counts them; `None` where the host's
+/// clock reads before it.
+fn now() -> Option<u64> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
 }
 
 /// The redirect URI's query as §4.1.2 and §4.1.2.1 name its parameters; any
@@ -746,6 +746,7 @@ impl OAuthClient {
     ) -> Result<AuthorizationRedirect, SignError> {
         let client = Self::basic_client(&self.config)
             .map_err(|error| SignError::because("the provider's URLs do not build", error))?;
+        let now = now().ok_or_else(|| SignError::new("the host's clock reads before 1970"))?;
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let mut request = client.authorize_url(CsrfToken::new_random);
         for scope in &self.config.scopes {
@@ -761,7 +762,7 @@ impl OAuthClient {
             csrf: Secret::new(csrf.into_secret()),
             pkce: Secret::new(verifier.into_secret()),
             resource: resource.map(str::to_owned),
-            exp: now().saturating_add(Self::TRANSACTION_TTL_SECS),
+            exp: now + Self::TRANSACTION_TTL_SECS,
         };
         let transaction = self
             .encrypter
@@ -775,7 +776,7 @@ impl OAuthClient {
     /// Read the redirect URI's `query` — RFC 6749 §4.1.2's response, or
     /// §4.1.2.1's error response — against the transaction that began the
     /// flow, before anything else in it is read: `transaction` must decrypt,
-    /// have [`TRANSACTION_TTL_SECS`](Self::TRANSACTION_TTL_SECS) left to run,
+    /// not be past its [`TRANSACTION_TTL_SECS`](Self::TRANSACTION_TTL_SECS),
     /// belong to `provider`, have begun under this client's `redirect_url`, so no
     /// app ends a flow another on the same keys began, and carry the response's
     /// `state`, compared in constant time. A response no transaction matches is
@@ -817,7 +818,7 @@ impl OAuthClient {
                     AuthError::failed_because("the OAuth transaction cookie cannot be read", error);
                 rejected(REASON_INVALID_TRANSACTION, error)
             })?;
-        if tx.exp <= now() {
+        if now().is_none_or(|now| tx.exp <= now) {
             return Err(rejected(REASON_EXPIRED, AuthError::Expired));
         }
         // Provider binding first: a transaction replayed on another provider's
@@ -999,6 +1000,10 @@ mod tests {
         OAuthClient::new(valid_config(), ring()).expect("new accepts a valid config")
     }
 
+    fn clock() -> u64 {
+        now().expect("the host's clock reads past 1970")
+    }
+
     /// The cookie of a flow begun at `provider` under `csrf`, expiring at `exp`.
     fn transaction_until(exp: u64, provider: &str, csrf: &str) -> String {
         let transaction = Transaction {
@@ -1015,7 +1020,7 @@ mod tests {
     }
 
     fn transaction(provider: &str, csrf: &str) -> String {
-        transaction_until(now() + 60, provider, csrf)
+        transaction_until(clock() + 60, provider, csrf)
     }
 
     /// A config its caller composed — a social provider's — was read under
@@ -1244,7 +1249,7 @@ mod tests {
     fn a_transaction_past_its_ten_minutes_is_expired_with_no_leeway() {
         let query = "code=the-code&state=agreed-state";
         let logs = nest_rs_testing::LogCapture::install();
-        let past = transaction_until(now(), "acme", "agreed-state");
+        let past = transaction_until(clock(), "acme", "agreed-state");
 
         let refused = client()
             .callback("acme", &past, query)
@@ -1254,7 +1259,7 @@ mod tests {
         let line = logs.expect_one(crate::TARGET, CALLBACK_REJECTED);
         assert_eq!(line.level, "warn");
         assert_eq!(line.field("reason").as_deref(), Some("expired"));
-        let live = transaction_until(now() + 60, "acme", "agreed-state");
+        let live = transaction_until(clock() + 60, "acme", "agreed-state");
         assert!(client().callback("acme", &live, query).is_ok());
     }
 
@@ -1312,7 +1317,7 @@ mod tests {
             let kept: Transaction = ring()
                 .decrypt(TRANSACTION, &[], transaction)
                 .expect("decrypts");
-            assert!(kept.exp <= now() + OAuthClient::TRANSACTION_TTL_SECS);
+            assert!(kept.exp <= clock() + OAuthClient::TRANSACTION_TTL_SECS);
             assert_eq!(response.code().expose_secret(), "the-code");
             assert!(!format!("{response:?}").contains("the-code"));
         }

@@ -2,7 +2,7 @@
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{Column, Insert, Statement, Timestamp, Value};
-use nest_rs_orm_macros::{column_enum, column_group, entity};
+use nest_rs_orm_macros::{column_enum, column_group, column_type, entity};
 use uuid::Uuid;
 
 #[column_enum(type = "post_status")]
@@ -166,6 +166,60 @@ fn a_key_is_the_insert_s_or_the_database_s_and_one_marked_is_the_app_s() {
 
     let counted = Insert::unscoped(NewCounter {}).statement();
     assert!(counted.text().contains("VALUES (DEFAULT, DEFAULT)"));
+}
+
+/// Under this name `#[column_type]` leaves to the app which one is an id.
+type AnyId = Uuid;
+
+#[column_type(AnyId)]
+struct TicketId(Uuid);
+
+impl TryFrom<AnyId> for TicketId {
+    type Error = &'static str;
+
+    fn try_from(id: AnyId) -> Result<Self, Self::Error> {
+        match id.get_version_num() {
+            4 => Ok(Self(id)),
+            _ => Err("a ticket's id tells nothing of its order"),
+        }
+    }
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Ticket {
+    id: TicketId,
+}
+
+#[test]
+fn a_key_whose_type_refuses_the_one_minted_is_not_left_to_the_database() {
+    let ticket = Insert::unscoped(NewTicket {}).statement();
+    assert!(matches!(ticket.values(), [Value::Refused(_, why)] if why.contains("column(key)")));
+    let id = TicketId::try_from(Uuid::from_u128(4 << 76)).expect("a v4");
+    let given = Insert::unscoped(NewTicket {}).set(Ticket::id, id);
+    assert!(matches!(given.statement().values(), [Value::Uuid(_)]));
+}
+
+/// An entity a macro writes, whose tokens are of two places.
+macro_rules! tally {
+    ($name:ident, $votes:tt) => {
+        #[expect(dead_code, reason = "its statement is read, never a row")]
+        #[entity]
+        struct $name {
+            id: i64,
+            #[column(default = $votes)]
+            votes: i32,
+        }
+    };
+}
+
+const SEVEN: i32 = 7;
+tally!(Tally, SEVEN);
+
+#[test]
+fn a_default_a_macro_is_handed_fills_its_column() {
+    let tally = Insert::unscoped(NewTally {}).statement();
+    assert_eq!(tally.values(), [Value::Int(7)]);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::field::Field;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
 use crate::timestamp::Timestamp;
-use crate::value::{ColumnType, Scalar, SqlType, Value};
+use crate::value::{ColumnType, SqlType, Value};
 
 /// The columns one write sets, and what each becomes: a value, or what the database computes
 /// from the row. Every write is written from one, so what holds a caller to the columns it may
@@ -107,7 +107,7 @@ impl Changeset {
     /// `key` becomes one nobody has, where the database does not give it.
     pub fn mint<E, T: Minted>(&mut self, key: Column<E, Kept<T>>) {
         if let Some(minted) = T::minted() {
-            self.put(key.name, Expr::Value(Scalar::into_value(minted)));
+            self.put(key.name, Expr::Value(minted));
         }
     }
 

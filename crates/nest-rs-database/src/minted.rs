@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use crate::stored_as::StoredAs;
-use crate::value::Scalar;
+use crate::value::{Scalar, Value};
 
 /// A key nobody writes by hand: a [`Uuid`] is minted as its row is inserted, and an integer is
 /// the database's to give.
@@ -16,20 +16,20 @@ use crate::value::Scalar;
     note = "a `Uuid` is minted, and an `i16`, an `i32` or an `i64` is the database's to give: a key of any other type is marked `#[column(key)]`, and the insert holds it"
 )]
 pub trait Minted: Scalar {
-    /// A new one, or `None` where the database gives it.
-    fn minted() -> Option<Self>;
+    /// A new one as its column holds it, or `None` where the database gives it.
+    fn minted() -> Option<Value>;
 }
 
 impl Minted for Uuid {
-    fn minted() -> Option<Self> {
-        Some(Self::now_v7())
+    fn minted() -> Option<Value> {
+        Some(Value::Uuid(Self::now_v7()))
     }
 }
 
 macro_rules! given_by_the_database {
     ($($rust:ty),+) => {$(
         impl Minted for $rust {
-            fn minted() -> Option<Self> {
+            fn minted() -> Option<Value> {
                 None
             }
         }
@@ -38,9 +38,14 @@ macro_rules! given_by_the_database {
 
 given_by_the_database!(i16, i32, i64);
 
+const REFUSED: &str = "a UUID v7 is minted for the key `id`, and its own type refuses it: mark it \
+                       `#[column(key)]`, and the insert gives it";
+
 #[diagnostic::do_not_recommend]
 impl<S: StoredAs<As: Minted>> Minted for S {
-    fn minted() -> Option<Self> {
-        S::As::minted().and_then(S::parse)
+    fn minted() -> Option<Value> {
+        let minted = S::As::minted()?;
+        let read = S::from_value(minted.clone());
+        Some(read.map_or(Value::Refused(S::SQL, REFUSED), |_| minted))
     }
 }

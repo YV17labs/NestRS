@@ -543,10 +543,12 @@ impl Column {
             constant.set_span(at);
             return Some(quote_spanned!(at=> row.mint(Self::#constant);));
         }
-        // Of one span, so that a value of another type is refused where it is written.
+        // Of one span, so that a value of another type is refused where it is written, but the
+        // one name macro hygiene reads: a macro may hand the value over from elsewhere.
         let value = self.default.as_ref()?.1.as_ref()?;
         constant.set_span(value.span());
-        Some(quote_spanned!(value.span()=> row.set(Self::#constant, #value);))
+        let row = quiet(&format_ident!("row", span = value.span()));
+        Some(quote_spanned!(value.span()=> #row.set(Self::#constant, #value);))
     }
 
     /// Refuse that `by` writes this column, where the database computes it.

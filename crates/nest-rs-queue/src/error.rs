@@ -153,8 +153,7 @@ pub enum QueueError {
     /// [`Jobs::MAX_JOB_LEN`].
     #[error(
         "the value takes {bytes} bytes of JSON, and queue `{queue}` stores {max} of one job at \
-         most: keep what is large in the storage or a table, and push what its handler reads it \
-         with",
+         most: keep what is large in the storage or a table, and push its key",
         max = Jobs::MAX_JOB_LEN,
     )]
     TooLarge {

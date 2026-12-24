@@ -173,7 +173,7 @@ fn take_reader(attrs: &mut Vec<syn::Attribute>) -> syn::Result<Reader> {
                             other,
                             "#[config] `with` takes the path of a \
                              `fn(&ConfigService, Field, T) -> Result<T>`, e.g. \
-                             `with = pseudonym_key`",
+                             `with = pem_text`",
                         ));
                     }
                 },

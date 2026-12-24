@@ -69,8 +69,8 @@ nest_rs_core::inventory::submit! {
         GoogleSocialProvider::KEY,
         <GoogleSocialConfig as nest_rs_config::Namespaced>::NAMESPACE,
         |container| {
-            resolve_provider::<GoogleSocialProvider, GoogleSocialConfig>(container, |config| {
-                let client = OAuthClient::new(config.oauth2_config()?)
+            resolve_provider::<GoogleSocialProvider, GoogleSocialConfig>(container, |config, encrypter| {
+                let client = OAuthClient::new(config.oauth2_config()?, encrypter)
                     .map_err(|e| anyhow::Error::new(e).context("invalid Google OAuth2 client config"))?;
                 Ok(GoogleSocialProvider::new(client))
             })

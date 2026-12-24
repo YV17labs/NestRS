@@ -51,3 +51,11 @@ compiled and reached that line.
   answer is its one exit.
 - **Refused: a setter appending to the URL.** No provider in the framework appends,
   and a validating one is additive when a provider asks.
+
+## 2026-12-24 — a flow's transaction is encrypted, and signed by nothing
+
+`OAuthClient::authorize` takes no `JwtService` any more: its transaction is encrypted under the
+deployment's keys (`one-ring-encrypts-what-is-stored.md`). It still answers `SignError`, the
+opaque `500`, for a transaction that did not encrypt, which a client refused at boot without its
+key leaves to the cipher alone. `callback` is a method, so no caller hands it a service that
+cannot read what another wrote, and what it cannot decrypt is the caller's `401`.

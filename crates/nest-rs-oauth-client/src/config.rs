@@ -311,7 +311,15 @@ mod tests {
     use super::*;
     use crate::OAuthClient;
     use nest_rs_config::Namespaced;
+    use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
     use validator::Validate;
+
+    fn ring() -> Encrypter {
+        Encrypter::new(&EncryptionConfig {
+            key: Some(EncryptionKey::new([7; 32])),
+            ..EncryptionConfig::default()
+        })
+    }
 
     fn complete() -> OAuthClientConfig {
         OAuthClientConfig {
@@ -698,7 +706,7 @@ mod tests {
                 .collect();
             assert_eq!(codes, ["not_a_scope_token"], "{scope:?}");
 
-            let Err(refused) = OAuthClient::from_variables(config) else {
+            let Err(refused) = OAuthClient::from_variables(config, ring()) else {
                 panic!("{scope:?} boots");
             };
             let said = nest_rs_core::error_message(&refused);
@@ -769,7 +777,7 @@ mod tests {
                 ..complete()
             };
             assert!(
-                OAuthClient::from_variables(composed).is_err(),
+                OAuthClient::from_variables(composed, ring()).is_err(),
                 "{owned}: a client is built to send it"
             );
         }

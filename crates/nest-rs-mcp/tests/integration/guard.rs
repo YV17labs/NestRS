@@ -36,7 +36,6 @@ fn one_per_minute() -> ThrottlerConfig {
     ThrottlerConfig {
         limit: 1,
         window: std::time::Duration::from_secs(60),
-        pseudonym_key: None,
     }
 }
 

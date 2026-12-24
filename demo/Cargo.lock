@@ -2995,10 +2995,10 @@ name = "nest-rs-oauth-client"
 version = "7.0.0"
 dependencies = [
  "anyhow",
- "aws-lc-rs",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-guards",
  "nest-rs-http",
  "nest-rs-reqwest",
@@ -3031,7 +3031,6 @@ name = "nest-rs-oauth-server"
 version = "7.0.0"
 dependencies = [
  "anyhow",
- "aws-lc-rs",
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
@@ -3287,6 +3286,7 @@ dependencies = [
  "nest-rs-authn",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-http",
  "nest-rs-oauth-client",
  "serde",
@@ -3361,6 +3361,7 @@ dependencies = [
  "aws-lc-rs",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-guards",
  "nest-rs-http",
  "parking_lot 0.13.0",

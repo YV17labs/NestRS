@@ -5,23 +5,21 @@
 
 use std::sync::Arc;
 
-use nest_rs_authn::{AuthnConfig, AuthnModule, JwtService};
 use nest_rs_core::{Discovery, module};
+use nest_rs_encryption::EncryptionModule;
 use nest_rs_http::{
     HttpControllerMeta, HttpModule, Opaque, Path, Result, StatusCode, controller, header, routes,
 };
 use nest_rs_oauth_client::OAuthClient;
-use nest_rs_social::{SocialModule, SocialRedirect, SocialRegistry};
+use nest_rs_social::{SocialModule, SocialProvider as _, SocialRedirect, SocialRegistry};
 use nest_rs_testing::TestApp;
 
-use crate::{CODE, KEY, MCP, SECRET, StubSocialModule};
+use crate::{CODE, KEY, MCP, StubSocialModule, ring, stub_provider};
 
 #[controller(path = "/social")]
 struct AuthorizeController {
     #[inject]
     providers: Arc<SocialRegistry>,
-    #[inject]
-    jwt: Arc<JwtService>,
 }
 
 #[routes]
@@ -29,21 +27,14 @@ impl AuthorizeController {
     #[get("/{provider}/authorize")]
     #[public]
     async fn authorize(&self, Path(provider): Path<String>) -> Result<SocialRedirect> {
-        self.providers
-            .authorize(&provider, &self.jwt, Some(MCP))
-            .opaque()
+        self.providers.authorize(&provider, Some(MCP)).opaque()
     }
 }
 
 #[module(
     imports = [
         HttpModule,
-        AuthnModule::for_root(AuthnConfig {
-            secret: Some(SECRET.into()),
-            issuer: Some(crate::APP.into()),
-            audience: Some(crate::APP.into()),
-            ..AuthnConfig::default()
-        }),
+        EncryptionModule::for_root(ring()),
         SocialModule,
         StubSocialModule,
     ],
@@ -83,17 +74,10 @@ async fn a_registered_provider_is_redirected_to_with_the_transaction_its_callbac
     let cookie = set_cookie.split(';').next().expect("the cookie's pair");
     let transaction =
         OAuthClient::transaction_from([cookie]).expect("the callback reads the transaction back");
-    let jwt = app
-        .container()
-        .get::<JwtService>()
-        .expect("AuthnModule provides the JwtService");
-    let matched = OAuthClient::callback(
-        &jwt,
-        KEY,
-        transaction,
-        &format!("code={CODE}&state={state}"),
-    )
-    .expect("the callback matches the transaction the redirect set");
+    let matched = stub_provider()
+        .client()
+        .callback(KEY, transaction, &format!("code={CODE}&state={state}"))
+        .expect("the callback matches the transaction the redirect set");
     assert_eq!(matched.resource(), Some(MCP));
 }
 

@@ -210,7 +210,7 @@ NESTRS_AUTHN__ISSUER=https://auth.example.com
 
 The issuer mints each access token for the resource it was asked for, with
 `JwtService::sign_for(resource, &claims)` — never with its own audience, which
-is for the tokens it mints for itself, its OAuth transaction cookie among them.
+is for the tokens it mints for itself.
 A machine client names the resource in the `resource` parameter of its token
 request, and gets a token only for a resource it is registered for
 (`AuthenticatedClient::audience_for`, which refuses anything else as RFC 8707's

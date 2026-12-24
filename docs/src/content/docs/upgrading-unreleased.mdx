@@ -11,8 +11,8 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
-each of steps 14 and 17, two each of steps 19, 26 and 29 and three of step 35 change
-behaviour alone, so no compiler sends you there.
+each of steps 14 and 17, two each of steps 19, 26 and 29, and three each of steps
+35 and 36 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -1681,7 +1681,8 @@ fails to build ([Leaving a state](/authz/#leaving-a-state)).
 ## 35. Take the queue that can store a job encrypted
 
 A queue declared [`encrypted`](/queue/#encrypting-a-queue) stores no payload in clear. No
-queue of yours is until you declare it, and an app encrypting nothing sets no key.
+queue of yours is until you declare it, and an app encrypting nothing sets no key but
+for [step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in).
 
 ### Encrypting a queue once every worker is upgraded
 
@@ -1718,7 +1719,8 @@ Or push an id its handler reads the secret with.
 
 ### Renaming an `encryption` namespace of your own
 
-Every app with a queue reads the namespace `encryption`:
+Every app with a queue, the rate limiter, an OAuth client or a social provider reads the
+namespace `encryption`:
 
 ```diff lang="rust" title="crates/features/src/vault/config.rs"
 -#[config(namespace = "encryption")]
@@ -1833,14 +1835,103 @@ Their values are the same, a day and a minute.
 
 **What to search for:** `NEWER_RELEASE_`
 
-## 36. Inject what the container provides
+## 36. Set the encryption key where you rate limit or sign in
+
+The rate limiter on Valkey had a key of its own, and a sign-in's cookie was signed with
+the key that signs your tokens. Both now go under
+[the app's encryption key](/encryption/#making-a-key).
+
+### Counting under the encryption key
+
+An app importing `RedisThrottlerModule`, or a store of a community's, trades one variable
+for the other, in every process:
+
+```diff lang="bash"
+-NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key
++NESTRS_ENCRYPTION__KEY_FILE=/run/secrets/encryption.key   # openssl rand -base64 32
+```
+
+`ThrottlerConfig::pseudonym_key` goes with it, and the boot is refused without the new
+key. The counters start again once, so while the deployment rolls a caller may spend two
+budgets for a window.
+
+**What to search for:** `PSEUDONYM_KEY`, `pseudonym_key`
+
+### Setting the key before a sign-in
+
+An app with `OAuthClientModule`, or a social provider whose credentials are set, sets the
+same variable, or its boot is refused:
+
+```diff lang="bash"
+ NESTRS_SOCIAL__GITHUB__CLIENT_ID=…
++NESTRS_ENCRYPTION__KEY_FILE=/run/secrets/encryption.key
+```
+
+A sign-in begun on one release and ended on the other answers `401`, and the user starts
+again. The 7.x line keeps the signed cookie, since no patch of it can ask for a new key.
+
+**What to search for:** `OAuthClientModule`, `GithubSocialModule`, `GoogleSocialModule`
+
+### Dropping the `JwtService` from a flow
+
+The client holds what encrypts, so neither leg is handed a key, and `callback` is a
+method:
+
+```diff lang="rust" title="crates/features/src/sign_in/http/controller.rs"
+-self.client.authorize(&self.jwt, "github", None)?
++self.client.authorize("github", None)?
+-let response = OAuthClient::callback(&self.jwt, "github", transaction, query)?;
++let response = self.client.callback("github", transaction, query)?;
+```
+
+`SocialProvider::authorize`, `SocialRegistry::authorize` and `SocialStrategy::new` lose the
+same argument.
+
+**What to search for:** `.authorize(`, `OAuthClient::callback(`, `SocialStrategy::new(`
+
+### Building a client in your own code
+
+A client takes the `Encrypter`, which `resolve_provider` hands a provider of your own:
+
+```diff lang="rust" title="crates/features/src/acme_social/provider.rs"
+-resolve_provider::<AcmeProvider, AcmeSocialConfig>(container, |config| {
+-    let client = OAuthClient::new(config.oauth2_config()?)
++resolve_provider::<AcmeProvider, AcmeSocialConfig>(container, |config, encrypter| {
++    let client = OAuthClient::new(config.oauth2_config()?, encrypter)
+```
+
+A test makes one [from a config](/encryption/#proving-where-a-value-is-read).
+
+**What to search for:** `OAuthClient::new(`, `resolve_provider`
+
+### Reading a refused callback in a log
+
+The line has one set of fields whatever was refused, `error` holding the whole chain:
+
+```diff lang="text"
+-OAuth callback rejected reason="invalid_transaction" token_reason="expired" provider="github"
++OAuth callback rejected reason="expired" provider="github" error="token expired"
+-OAuth callback rejected reason="provider_mismatch" expected="google"
++OAuth callback rejected reason="provider_mismatch" provider="google" error="authentication failed: OAuth provider mismatch"
+```
+
+A cookie that does not decrypt files `reason="failed"` on the guard's own line, where a
+forged one said `invalid_signature` or `invalid_token`: move an alert to
+`reason="invalid_transaction"` on `nest_rs::oauth::client`.
+
+**What to search for:** `token_reason`, `expected`, in your dashboards on
+`nest_rs::oauth::client`; `invalid_signature`, `invalid_token`, in your alerts on
+`nest_rs::authn`
+
+## 37. Inject what the container provides
 
 A field with no `#[inject]` held its type's `Default`, whatever its type. One the container
 provides is now refused, on every struct a decorator builds.
 
 ### Injecting a field held by value
 
-A provider, a `#[config]` or a type a framework module provides takes both lines:
+A provider, a `#[config]` or a type a framework module provides is injected, as an `Option`
+where [the app may not provide it](/fundamentals/providers/#making-a-dependency-optional):
 
 ```diff lang="rust" title="crates/features/src/payments/service.rs"
  #[injectable]
@@ -1856,14 +1947,16 @@ A provider, a `#[config]` or a type a framework module provides takes both lines
 
 The old `config` never read its environment and the old `audit` was `None` for good, so
 expect the service to behave as configured from this release on. The compiler names each
-field. One your `impl Default` filled on purpose goes in a type of your own, or is provided:
-a test seeds it with `TestApp::builder().provide(…)`.
+field. On a host generic over the field's type, `cargo build` alone does, so an editor
+running `cargo check` shows nothing. One your `impl Default` filled on purpose goes in a
+struct of your own, or is provided: a test seeds it with `TestApp::builder().provide(…)`.
 
 **What to search for:** `would silently hold a`, in what the build prints
 
-### Dropping a config's hand-written residency
+### Moving a config's residency to where the config is written
 
-`#[config]` states its residency itself, so a config hosts `#[hooks]` with no line of yours:
+`#[config]` states what the container holds of it, so a config hosts `#[hooks]` with no line
+of yours. A line you had is `E0119`, two implementations of one trait:
 
 ```diff lang="rust" title="crates/features/src/payments/config.rs"
 -impl ProviderResidency for PaymentsConfig {
@@ -1871,9 +1964,10 @@ a test seeds it with `TestApp::builder().provide(…)`.
 -}
 ```
 
-Left in place, it is `E0119`, two implementations of one trait.
+An `impl Config` on a struct without `#[config]` needs that same block, from
+`nest_rs::core`: `Config` now asks for it. `#[config(from_env = "manual")]` has it already.
 
-**What to search for:** `impl ProviderResidency for`
+**What to search for:** `impl ProviderResidency for`, `impl Config for`
 
 ## What fails if you get it wrong
 
@@ -1917,7 +2011,10 @@ Left in place, it is `E0119`, two implementations of one trait.
 | The boot refuses the namespace `encryption`, declared twice, or `<PREFIX>_ENCRYPTION__KEY` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
 | A push or a checkpoint's save says the value holds a `Secret` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
 | `queue_kit!` fails `a_job_left_unread_is_given_a_day_from_its_first_hand_back` | [Step 35](#35-take-the-queue-that-can-store-a-job-encrypted) |
-| The build says a field `would silently hold a Default` | [Step 36](#36-inject-what-the-container-provides) |
+| The boot says no encryption key is set, naming the rate limiter's store or the OAuth client | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
+| The boot warns that nothing reads `<PREFIX>_THROTTLER__PSEUDONYM_KEY` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
+| A sign-in begun before the deployment answers `401` | [Step 36](#36-set-the-encryption-key-where-you-rate-limit-or-sign-in) |
+| The build says a field `would silently hold a Default` | [Step 37](#37-inject-what-the-container-provides) |
 
 ## Going further
 

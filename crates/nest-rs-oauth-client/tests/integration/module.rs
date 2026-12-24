@@ -22,6 +22,7 @@ struct PinnedOAuthClientHost;
 #[tokio::test]
 async fn for_root_pins_the_config_and_provides_a_client_built_from_it() {
     let app = App::builder()
+        .provide(crate::ring())
         .module::<PinnedOAuthClientHost>()
         .build()
         .await
@@ -38,8 +39,7 @@ async fn for_root_pins_the_config_and_provides_a_client_built_from_it() {
         .container()
         .get()
         .expect("for_root queues the OAuthClient factory");
-    let jwt = crate::jwt();
-    let authorization = client.authorize(&jwt, "acme", None).expect("authorize");
+    let authorization = client.authorize("acme", None).expect("authorize");
     assert!(
         authorization
             .url()
@@ -53,6 +53,25 @@ async fn for_root_pins_the_config_and_provides_a_client_built_from_it() {
             .contains("client_id=pinned-through-for-root"),
         "got {}",
         authorization.url(),
+    );
+}
+
+/// A client keeps each flow in an encrypted cookie, so it is no client without
+/// the key.
+#[tokio::test]
+async fn a_client_with_no_encryption_key_refuses_the_boot_naming_the_variable() {
+    let Err(refused) = App::builder()
+        .module::<PinnedOAuthClientHost>()
+        .build()
+        .await
+    else {
+        panic!("a client that can keep no flow must not boot");
+    };
+    let said = format!("{refused:#}");
+    assert!(
+        said.contains("the OAuth client keeps a flow's state and PKCE verifier")
+            && said.contains(&nest_rs_config::var_name("encryption", "KEY")),
+        "{said}"
     );
 }
 

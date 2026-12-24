@@ -117,9 +117,7 @@ impl SignInService {
         resource: Option<&str>,
     ) -> Result<SocialRedirect, TokenError> {
         self.sign_in_audience(resource)?;
-        Ok(self
-            .providers
-            .authorize(provider, &self.jwt_svc, resource)?)
+        Ok(self.providers.authorize(provider, resource)?)
     }
 
     fn sign_in_audience(&self, resource: Option<&str>) -> Result<&str, TokenError> {

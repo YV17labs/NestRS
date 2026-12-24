@@ -5,16 +5,15 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_authn::{
-    AuthError, AuthnConfig, AuthnGuard, AuthnModule, JwtService, PrincipalIdentity,
-};
+use nest_rs_authn::{AuthError, AuthnGuard, PrincipalIdentity};
 use nest_rs_core::{Ambient, AmbientValue, async_trait, injectable, module};
+use nest_rs_encryption::EncryptionModule;
 use nest_rs_http::{HttpModule, IntoResponse as _, Json, StatusCode, controller, header, routes};
 use nest_rs_oauth_client::TokenSet;
 use nest_rs_social::{SocialModule, SocialProfile, SocialProvider, SocialSignIn, SocialStrategy};
 use nest_rs_testing::{TestApp, TestResponse};
 
-use crate::{CODE, KEY, MCP, SECRET, StubSocialModule, stub_provider};
+use crate::{CODE, KEY, MCP, StubSocialModule, ring, stub_provider};
 
 #[derive(Clone)]
 struct Member {
@@ -77,15 +76,11 @@ impl CallbackController {
     }
 }
 
+/// An app verifying no token at all: it holds no JWT key and imports no authn.
 #[module(
     imports = [
         HttpModule,
-        AuthnModule::for_root(AuthnConfig {
-            secret: Some(SECRET.into()),
-            issuer: Some(crate::APP.into()),
-            audience: Some(crate::APP.into()),
-            ..AuthnConfig::default()
-        }),
+        EncryptionModule::for_root(ring()),
         SocialModule,
         StubSocialModule,
     ],
@@ -95,13 +90,9 @@ struct SignInApp;
 
 /// The flow begun at the provider, as the authorize route begins it: the
 /// `Cookie` a browser sends back at the callback, and the response's `state`.
-fn begun(app: &TestApp, resource: Option<&str>) -> (String, String) {
-    let jwt = app
-        .container()
-        .get::<JwtService>()
-        .expect("AuthnModule provides the JwtService");
+fn begun(resource: Option<&str>) -> (String, String) {
     let redirect = stub_provider()
-        .authorize(&jwt, resource)
+        .authorize(resource)
         .expect("the flow begins");
     let state = redirect
         .url()
@@ -140,7 +131,7 @@ async fn a_matched_response_signs_the_profile_in_for_the_resource_the_flow_asked
     let app = TestApp::for_module::<SignInApp>().await.expect("boots");
 
     for resource in [Some(MCP), None] {
-        let (cookie, state) = begun(&app, resource);
+        let (cookie, state) = begun(resource);
         let response = callback(
             &app,
             &format!("code={CODE}&state={state}"),
@@ -164,7 +155,7 @@ async fn a_matched_response_signs_the_profile_in_for_the_resource_the_flow_asked
 #[tokio::test]
 async fn a_provider_refusal_is_refused_as_it_says_and_signs_no_one_in() {
     let app = TestApp::for_module::<SignInApp>().await.expect("boots");
-    let (cookie, state) = begun(&app, None);
+    let (cookie, state) = begun(None);
 
     for (error, status) in [
         ("access_denied", StatusCode::UNAUTHORIZED),
@@ -183,7 +174,7 @@ async fn a_provider_refusal_is_refused_as_it_says_and_signs_no_one_in() {
 #[tokio::test]
 async fn a_response_no_transaction_matches_is_refused_before_any_exchange() {
     let app = TestApp::for_module::<SignInApp>().await.expect("boots");
-    let (cookie, state) = begun(&app, None);
+    let (cookie, state) = begun(None);
 
     for (query, cookie) in [
         (format!("code={CODE}&state={state}"), None),
@@ -206,7 +197,7 @@ async fn a_response_no_transaction_matches_is_refused_before_any_exchange() {
 #[tokio::test]
 async fn an_error_response_no_transaction_matches_is_refused_and_files_no_outage() {
     let app = TestApp::for_module::<SignInApp>().await.expect("boots");
-    let (cookie, _) = begun(&app, None);
+    let (cookie, _) = begun(None);
 
     for (query, cookie) in [
         ("error=temporarily_unavailable&state=any-state", None),
@@ -231,7 +222,7 @@ async fn an_error_response_no_transaction_matches_is_refused_and_files_no_outage
 #[tokio::test]
 async fn a_provider_no_imported_module_registers_is_refused() {
     let app = TestApp::for_module::<SignInApp>().await.expect("boots");
-    let (cookie, state) = begun(&app, None);
+    let (cookie, state) = begun(None);
 
     app.http()
         .get(format!("/social/github/callback?code={CODE}&state={state}"))

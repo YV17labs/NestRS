@@ -401,7 +401,10 @@ imported_twice!(
 
 imported_twice!(
     oauth_client,
-    seeds = |app| app.provide(pinned_oauth_client()),
+    seeds = |app| {
+        app.provide(pinned_oauth_client())
+            .provide(pinned_encryption())
+    },
     bare = [OAuthClientModule],
     pinned = [OAuthClientModule::for_root(pinned_oauth_client())],
 );

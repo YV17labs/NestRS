@@ -1,8 +1,6 @@
 //! The OAuth2 `client_credentials` grant: authenticating a registered machine
 //! client against a static registry, in constant time.
 
-use aws_lc_rs::constant_time::verify_slices_are_equal;
-
 use nest_rs_authn::AuthError;
 use nest_rs_authn::PrincipalIdentity;
 use nest_rs_core::{AmbientValue, Secret};
@@ -171,7 +169,7 @@ impl<P> PrincipalIdentity for AuthenticatedClient<P> {
 
 /// Authenticate a `client_id` + `client_secret` pair against a static registry,
 /// returning the matching principal. Both comparisons run in **constant time**
-/// (AWS-LC's `CRYPTO_memcmp`) and every entry is visited, so neither a valid `client_id` nor a
+/// ([`Secret`]'s `==`) and every entry is visited, so neither a valid `client_id` nor a
 /// secret prefix is observable through a timing side-channel. Returns
 /// [`AuthError::Failed`] with an opaque message when no entry matches.
 pub fn authenticate_against_registry<P: Clone>(
@@ -181,13 +179,9 @@ pub fn authenticate_against_registry<P: Clone>(
 ) -> Result<AuthenticatedClient<P>, AuthError> {
     let mut matched: Option<&RegisteredClient<P>> = None;
     for client in clients {
-        let id_ok =
-            verify_slices_are_equal(client.client_id.as_bytes(), client_id.as_bytes()).is_ok();
-        let secret_ok = verify_slices_are_equal(
-            client.client_secret.expose_secret().as_bytes(),
-            client_secret.as_bytes(),
-        )
-        .is_ok();
+        let id_ok = Secret::new(client.client_id.as_str()) == Secret::new(client_id);
+        let secret_ok = Secret::new(client.client_secret.expose_secret().as_str())
+            == Secret::new(client_secret);
         if id_ok & secret_ok && matched.is_none() {
             matched = Some(client);
         }

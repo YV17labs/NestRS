@@ -114,9 +114,10 @@ impl ThrottlerStore for InMemoryThrottlerStore {
 ```
 
 It is handed each subject as it is. A store whose counters leave the process
-is handed each bucket's subject as a pseudonym, an HMAC under
-`<PREFIX>_THROTTLER__PSEUDONYM_KEY`, and the boot refuses it without that key,
-so a client's address or identity never reaches your storage. Who a hit belongs
+is handed each bucket's subject as a pseudonym, its hash under
+[the app's encryption key](/redis-throttler/#setting-the-encryption-key), and the
+boot refuses it without that key, so a client's address or identity never reaches
+your storage. Your driver writes nothing for it. Who a hit belongs
 to is the transport's answer (`<PREFIX>_HTTP__TRUSTED_PROXIES` among it), never
 the store's, so the trait carries no proxy setting.
 
@@ -235,7 +236,7 @@ impl<S: ThrottlerStore + Default> Module for StoreModule<S> {
 Run your store the same way under the guard: `tests/integration/guard.rs`'s
 `a_store_that_fails_is_refused_for_the_window_and_said_once` and its
 neighbours for a panic and a silence, and `tests/integration/module.rs`'s
-`a_store_outside_the_process_boots_only_with_a_key`. Against your live
+`a_store_outside_the_process_boots_only_with_the_encryption_key`. Against your live
 backend, prove two hits from two app instances share one bucket, and that a
 window resets when its time is up. No behaviour kit ships for stores yet, so
 these cases are yours to write.

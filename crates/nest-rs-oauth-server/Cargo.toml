@@ -37,9 +37,6 @@ serde_json.workspace = true
 # every other wire type in the framework routes through.
 schemars.workspace = true
 thiserror.workspace = true
-# Constant-time secret comparison for the registry — a client id that exists and
-# one that does not must be indistinguishable by timing.
-aws-lc-rs.workspace = true
 # `TokenError::Server` keeps the real cause attached for tracing while `Display`
 # stays the opaque `server_error`.
 anyhow.workspace = true

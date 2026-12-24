@@ -129,9 +129,9 @@ deployment, and they are not part of the framework's surface.
 - **CSRF.** The framework's posture is **bearer tokens**, which are immune to CSRF
   by construction (the browser does not auto-attach an `Authorization` header). No
   nestrs credential rides a cookie, so the framework ships no CSRF middleware. The
-  one cookie it writes is the OAuth transaction, read on the provider's `GET`
-  callback and held by the `state` comparison (RFC 6749 §10.12), PKCE and its
-  binding to one provider; its `__Host-` prefix keeps a sibling subdomain from
+  one cookie it writes is the OAuth transaction, encrypted for your app alone, read on
+  the provider's `GET` callback and held by the `state` comparison (RFC 6749 §10.12),
+  PKCE and its binding to one provider; its `__Host-` prefix keeps a sibling subdomain from
   planting it.
 
   Cookie-based sessions are not supported as a first-party credential. If you
@@ -142,7 +142,8 @@ deployment, and they are not part of the framework's surface.
   public key — see [Split deployment](/security/split-deployment/). Rotation, HSM
   integration, and secret-store wiring are not the framework's job. Treat
   `<PREFIX>_AUTHN__PRIVATE_KEY` as you would treat any production secret: load it
-  from a real secret store, never commit it, rotate on a schedule.
+  from a real secret store, never commit it, rotate on a schedule. What a leaked
+  `<PREFIX>_ENCRYPTION__KEY` opens is on [Encryption](/encryption/#limits).
 
   Against an external issuer's JWK Set (`<PREFIX>_AUTHN__JWKS_URI`), rotation is
   the issuer's: a token signed by a new key earns one refetch of the set, and a

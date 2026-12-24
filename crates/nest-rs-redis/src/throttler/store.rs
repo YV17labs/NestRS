@@ -26,7 +26,7 @@ pub(crate) const BUCKETS: &str = "nestrs:throttler:buckets";
 
 /// The key `subject`'s window is counted in. The subject is the port's: this
 /// store keeps its counters outside the process, so it is handed the subject's
-/// pseudonym — hex digits, never the client's address or identity — and a `:`
+/// pseudonym — 32 hex digits, never the client's address or identity — and a `:`
 /// never reaches it.
 fn bucket(subject: &str) -> String {
     format!("{BUCKETS}:{subject}")

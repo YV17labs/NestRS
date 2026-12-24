@@ -27,5 +27,6 @@ Refused with it:
 
 A field holding what the container provides without `#[inject]` is refused at compile time,
 never filled with its `Default` in silence: an `Arc` by its spelling, any other type by the
-`ProviderResidency` it states, bare or in an `Option`. The refusal gives the two lines to
-write, and any other field is its host's own state.
+`ProviderResidency` it states, bare or in an `Option`. The refusal gives the line to
+write, and any other field is its host's own state. A foreign type an app seeds
+(`reqwest::Client`, sea-orm's `DatabaseConnection`) can state no residency and is not refused.

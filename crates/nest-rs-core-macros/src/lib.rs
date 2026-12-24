@@ -20,8 +20,8 @@ mod wire_enum;
 /// Declares a struct as a provider: `#[inject]` fields resolve via
 /// `container.get()` (or `get_dyn` for `Arc<dyn Trait>`), other fields are the
 /// struct's own state and hold their `Default::default()`; with no `#[inject]`
-/// field, the struct's own `Default` impl builds it, and a struct with no field
-/// at all is built as written, with no `Default`.
+/// field written, whatever its `#[cfg]`, the struct's own `Default` impl builds
+/// it, and a struct with no field at all is built as written, with no `Default`.
 ///
 /// A field the container provides is refused without `#[inject]`, never filled
 /// with a `Default`: an `Arc<…>`, or a type stating `ProviderResidency` (a

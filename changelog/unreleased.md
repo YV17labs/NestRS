@@ -1687,3 +1687,6 @@ A developer runs it on their own machine, like every other provider
   ([Picking text or JSON](https://nestrs.dev/main/logging/#picking-text-or-json))
 - `LogCapture` reads an error value as its line says it, its causes included, and a
   record of the `log` crate under the target its line names.
+- An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
+  false: its initialiser and its entries in the access graph stayed, naming a field no
+  longer there.

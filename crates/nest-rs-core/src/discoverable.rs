@@ -132,7 +132,8 @@ pub trait Discoverable {
 ///
 /// Every decorator that builds a provider writes this impl, `true` or `false`,
 /// so contradicting it is a coherence error. A provider registered by hand with
-/// [`ContainerBuilder::provide`] writes its own:
+/// [`ContainerBuilder::provide`] writes its own, which also refuses the type as a
+/// decorated struct's field held by value, where its `Default` would stand in:
 ///
 /// ```
 /// # use nest_rs_core::{Container, ProviderResidency};

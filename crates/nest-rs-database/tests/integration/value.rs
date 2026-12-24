@@ -20,12 +20,22 @@ enum Kind {
     BugReport,
 }
 
+/// The two decorators the other way.
+#[wire_enum]
+#[column_enum]
+enum Origin {
+    Web,
+    #[column(name = "e-mail")]
+    Email,
+}
+
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
 struct Ticket {
     id: i64,
     status: Status,
     kind: Kind,
+    origin: Origin,
     past: Vec<Status>,
 }
 
@@ -33,7 +43,7 @@ struct Ticket {
 fn an_enum_is_its_labels_and_crosses_as_a_text() {
     const STATUS: SqlType = SqlType::Enum("desk.status");
     let label = |label| Value::Label(STATUS, label);
-    let conditions: [(Condition<Ticket>, &str, Value); 4] = [
+    let conditions: [(Condition<Ticket>, &str, Value); 5] = [
         (
             Ticket::status.eq(Status::InReview),
             r#"t1."status" = $1::text::"desk"."status""#,
@@ -50,6 +60,11 @@ fn an_enum_is_its_labels_and_crosses_as_a_text() {
             Value::Label(SqlType::Text, "bug_report"),
         ),
         (
+            Ticket::origin.ne(Origin::Email),
+            r#"t1."origin" <> $1::text"#,
+            Value::Label(SqlType::Text, "e-mail"),
+        ),
+        (
             Ticket::past.contains(Status::Open),
             r#"(t1."past" @> ($1::text[]::"desk"."status"[]))"#,
             Value::List(&STATUS, vec![label("open")]),
@@ -60,7 +75,7 @@ fn an_enum_is_its_labels_and_crosses_as_a_text() {
         let (head, written) = statement.text().split_once(" WHERE ").expect("a filter");
         assert_eq!(
             head,
-            r#"SELECT t1."id", COALESCE(t1."status", NULL::"desk"."status")::text, t1."kind", COALESCE(t1."past", NULL::"desk"."status"[])::text[] FROM "ticket" AS t1"#
+            r#"SELECT t1."id", COALESCE(t1."status", NULL::"desk"."status")::text, t1."kind", t1."origin", COALESCE(t1."past", NULL::"desk"."status"[])::text[] FROM "ticket" AS t1"#
         );
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }

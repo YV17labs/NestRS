@@ -108,7 +108,7 @@ pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
 /// Status::Closed])`.
 ///
 /// The enum gets `Clone`, `Copy`, `Debug`, `PartialEq` and `Eq`. One said in a body too takes
-/// `#[wire_enum]`, which stands under this one.
+/// `#[wire_enum]`, above this one or under it.
 #[proc_macro_attribute]
 pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(column_enum::column_enum(args.into(), input.into())).into()

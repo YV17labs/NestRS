@@ -259,6 +259,9 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
         "the refused publish's mail rolled back with its transaction, and the republish was \
          refused before pushing",
     );
+    let copy = &pushed.attachments()[0];
+    assert_eq!(copy.name(), "post.md");
+    assert_eq!(copy.content(), Some(b"Big news".as_slice()));
     wait_until(Duration::from_secs(20), || {
         worker
             .mail()

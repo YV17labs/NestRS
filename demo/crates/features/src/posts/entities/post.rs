@@ -31,9 +31,9 @@ pub struct Model {
     pub org_id: Uuid,
     #[expose]
     pub author_id: Uuid,
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), validate(length(min = 1, max = 200)))]
     pub title: String,
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), validate(length(min = 1, max = 100_000)))]
     #[sea_orm(column_type = "Text")]
     pub body: String,
     #[expose(default = PostStatus::Draft)]

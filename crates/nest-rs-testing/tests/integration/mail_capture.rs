@@ -275,6 +275,10 @@ async fn a_failed_assertion_names_the_mails_by_type_and_no_address_but_its_own()
         unexpected,
         "expected no `PostPublishedMail` sent to ada@acme.test, found 2"
     );
+    assert_eq!(
+        said(|| app.mail().assert_nothing_sent()),
+        "expected no mail sent — sent so far: `PostPublishedMail` 2, `WelcomeMail` 1"
+    );
 }
 
 #[tokio::test]
@@ -303,6 +307,7 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
         .await;
     rolled_back.expect_err("rolled back");
     app.mail().assert_not_pushed::<PostPublishedMail>(ADA);
+    app.mail().assert_nothing_pushed();
 
     app.system_unit(|| async {
         jobs.push(MailQueue, published()).await?;
@@ -315,6 +320,7 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     assert_eq!(mail.text(), "Hello Ada");
     assert_eq!(app.mail().pushed::<PostPublishedMail>().len(), 1);
     app.mail().assert_not_sent::<PostPublishedMail>(ADA);
+    app.mail().assert_nothing_sent();
 
     let to_a_named_one = WelcomeMail.to("bob@acme.test").expect("a mail");
     jobs.push(MailQueue::of(Newsletter), to_a_named_one)
@@ -334,6 +340,10 @@ async fn a_mail_pushed_in_a_unit_is_read_back_once_it_committed() {
     assert_eq!(
         unexpected,
         "expected no `PostPublishedMail` pushed to ada@acme.test, found 1"
+    );
+    assert_eq!(
+        said(|| app.mail().assert_nothing_pushed()),
+        "expected no mail pushed — pushed so far: `PostPublishedMail` 1, `WelcomeMail` 1"
     );
 }
 

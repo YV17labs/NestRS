@@ -249,8 +249,9 @@ health = [
     "nest-rs-storage?/health",
 ]
 # HTTP only: `ThrottlerGuard` checks every edge through one `check`, and
-# declares it once for every view, so no edge's feature reaches it.
-throttler = ["dep:nest-rs-throttler", "http"]
+# declares it once for every view, so no edge's feature reaches it. A store shared
+# between replicas counts under a hash made with the `encryption` key.
+throttler = ["dep:nest-rs-throttler", "encryption", "http"]
 server-timing = ["dep:nest-rs-server-timing", "http"]
 # Mounts as the HTTP router's fallback; `#[derive(Embed)]` resolves through
 # `nest_rs::static_files::rust_embed`, so an embedded source needs no line of its own.

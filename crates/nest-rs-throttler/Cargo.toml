@@ -18,6 +18,9 @@ thiserror.workspace = true
 # `ThrottlerModule` owns its `#[config]` (`ThrottlerConfig`, namespace `throttler`),
 # loaded from `<PREFIX>_THROTTLER__*`.
 nest-rs-config.workspace = true
+# A store outside this process is handed each bucket's subject as a hash under
+# the deployment's encryption key.
+nest-rs-encryption.workspace = true
 # `ThrottlerGuard` plugs into the Layer System (RateLimit category).
 nest-rs-guards.workspace = true
 # The guard's HTTP entry reads the request through the edge's view: the client
@@ -31,9 +34,8 @@ parking_lot.workspace = true
 # `ThrottlerModule::for_root` provides the throttler through the factory phase,
 # whose error channel is anyhow (the container's `Result`).
 anyhow.workspace = true
-# HMAC-SHA256 of each bucket's subject before a store outside the process sees
-# it, and the random id of a boot whose connections' buckets carry it — already
-# in every build through rustls.
+# The random id of a boot whose connections' buckets carry it — already in every
+# build through rustls.
 aws-lc-rs.workspace = true
 
 

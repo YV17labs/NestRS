@@ -272,10 +272,13 @@ mod store_the_app_binds {
     }
 }
 
-mod pseudonym_key {
+mod pseudonym {
     use std::sync::Arc;
 
+    use nest_rs_config::unclaimed::UNREAD_CONFIG_VARIABLE;
     use nest_rs_core::{App, Collecting, ContainerBuilder, Module, Registering, module};
+    use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
+    use nest_rs_testing::LogCapture;
     use nest_rs_throttler::{
         BACKEND_REMEDY, Decision, Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule,
         ThrottlerStore,
@@ -313,28 +316,24 @@ mod pseudonym_key {
     #[module(imports = [ThrottlerModule, ElsewhereModule])]
     struct KeylessModule;
 
-    #[module(imports = [
-        ThrottlerModule::for_root(ThrottlerConfig {
-            pseudonym_key: Some("thirty-two bytes, exactly enough".into()),
-            ..ThrottlerConfig::default()
-        }),
-        ElsewhereModule,
-    ])]
-    struct KeyedModule;
-
     #[tokio::test]
-    async fn a_store_outside_the_process_boots_only_with_a_key() {
+    async fn a_store_outside_the_process_boots_only_with_the_encryption_key() {
         let Err(refused) = App::builder().module::<KeylessModule>().build().await else {
-            panic!("a store outside the process must not boot without a pseudonym key");
+            panic!("a store outside the process must not boot with no key to hash under");
         };
         let said = format!("{refused:#}");
         assert!(
-            said.contains(&nest_rs_config::var_name("throttler", "PSEUDONYM_KEY"))
-                && said.contains("Elsewhere"),
+            said.contains(&nest_rs_config::var_name("encryption", "KEY"))
+                && said.contains("Elsewhere")
+                && said.contains("never the client's address or identity"),
             "{said}"
         );
         let app = App::builder()
-            .module::<KeyedModule>()
+            .provide(EncryptionConfig {
+                key: Some(EncryptionKey::new([7; 32])),
+                ..EncryptionConfig::default()
+            })
+            .module::<KeylessModule>()
             .build()
             .await
             .expect("the same store boots with the key");
@@ -350,36 +349,42 @@ mod pseudonym_key {
     ])]
     struct PinnedLimitModule;
 
-    /// A pin takes the key off the `.env` files with the rest of its
-    /// namespace: the bare import boots on the key a file holds, and the pinned
-    /// policy is refused as keyless beside the same file.
+    /// The key is no part of the policy: pinning one leaves the other to
+    /// whatever sets it, a `.env` file here. The variable the policy used to
+    /// name its own key by is read by nothing, and said.
     #[test]
     #[expect(
         clippy::result_large_err,
         reason = "figment::Jail fixes the closure's error type"
     )]
-    fn a_key_a_dotenv_file_alone_names_is_read_bare_and_never_under_a_pin() {
-        let key = nest_rs_config::var_name("throttler", "PSEUDONYM_KEY");
+    fn a_pinned_policy_counts_under_the_key_a_dotenv_file_sets() {
+        let key = nest_rs_config::var_name("encryption", "KEY");
+        let retired = nest_rs_config::var_name("throttler", "PSEUDONYM_KEY");
         figment::Jail::expect_with(|jail| {
             jail.create_file(
                 ".env",
-                &format!("{key}=api-test-throttler-pseudonym-key-0001\n"),
+                &format!("{key}=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=\n"),
             )?;
+            jail.set_env(&retired, "a key of an older release's");
+            let logs = LogCapture::install();
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("a runtime")
                 .block_on(async {
-                    if let Err(refused) = App::builder().module::<KeylessModule>().build().await {
-                        panic!("the bare import reads the file's key: {refused:#}");
+                    if let Err(refused) = App::builder().module::<PinnedLimitModule>().build().await
+                    {
+                        panic!("the file's key is read beside a pinned policy: {refused:#}");
                     }
-                    let Err(refused) = App::builder().module::<PinnedLimitModule>().build().await
-                    else {
-                        panic!("a pinned policy must not read the file's key");
-                    };
-                    let said = format!("{refused:#}");
-                    assert!(said.contains(&key) && said.contains("Elsewhere"), "{said}");
                 });
+            assert!(
+                logs.events()
+                    .iter()
+                    .any(|line| line.message == UNREAD_CONFIG_VARIABLE
+                        && line.field("variable").as_deref() == Some(retired.as_str())),
+                "{:#?}",
+                logs.events()
+            );
             Ok(())
         });
     }

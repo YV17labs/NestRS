@@ -163,16 +163,12 @@ mod module {
 
     use crate::{redis_config, unique_key};
 
-    /// The key the suite's apps count under — a fixture, never a secret.
-    const PSEUDONYM_KEY: &str = "nest-rs-redis e2e throttler pseudonym key";
-
     /// A limit no default could produce, so the assertion below can only pass by
     /// way of this call.
     fn pinned_policy() -> ThrottlerSetup {
         ThrottlerModule::for_root(ThrottlerConfig {
             limit: 2,
             window: std::time::Duration::from_secs(30),
-            pseudonym_key: Some(PSEUDONYM_KEY.into()),
         })
     }
 
@@ -184,6 +180,7 @@ mod module {
     async fn boot() -> App {
         App::builder()
             .provide(redis_config())
+            .provide(crate::harness::ring())
             .module::<RedisThrottlerHost>()
             .build()
             .await
@@ -234,17 +231,17 @@ mod module {
     struct KeylessThrottlerHost;
 
     #[tokio::test]
-    async fn the_redis_store_without_a_pseudonym_key_fails_the_boot() {
+    async fn the_redis_store_without_a_key_fails_the_boot() {
         let Err(refused) = App::builder()
             .module::<KeylessThrottlerHost>()
             .build()
             .await
         else {
-            panic!("a Redis-backed throttler must not boot without a pseudonym key");
+            panic!("a Redis-backed throttler must not boot without a key");
         };
         let said = format!("{refused:#}");
         assert!(
-            said.contains(&nest_rs_config::var_name("throttler", "PSEUDONYM_KEY"))
+            said.contains(&nest_rs_config::var_name("encryption", "KEY"))
                 && said.contains("RedisThrottlerStore"),
             "{said}"
         );

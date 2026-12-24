@@ -9,6 +9,7 @@ use nest_rs_config::{ConfigModule, ConfigSetup};
 use nest_rs_core::{
     Collecting, ContainerBuilder, MissingDependencyError, Module, Registering, Unnamed,
 };
+use nest_rs_encryption::{Encrypter, EncryptionConfig};
 
 use crate::config::ThrottlerConfig;
 use crate::guard::{CountingStore, ThrottlerGuard};
@@ -64,6 +65,7 @@ pub type ThrottlerSetup = ConfigSetup<ThrottlerModule, ThrottlerConfig>;
 impl Module for ThrottlerModule {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         let builder = ConfigModule::provide_feature::<Unnamed, ThrottlerConfig>(builder);
+        let builder = ConfigModule::provide_feature::<Unnamed, EncryptionConfig>(builder);
         // An *ordinary* factory, so a vendor binding's declared one supersedes it
         // wherever the two fall in `imports`.
         let builder = builder.provide_factory::<Arc<dyn ThrottlerStore>, _, _>(|_| async {
@@ -80,7 +82,7 @@ impl Module for ThrottlerModule {
         // After the store, whose vendor factory may wait on a connection of its own.
         builder.provide_factory_after::<
             ThrottlerGuard,
-            (Arc<dyn ThrottlerStore>, Throttle, ThrottlerConfig),
+            (Arc<dyn ThrottlerStore>, Throttle, EncryptionConfig),
             _,
             _,
         >(|container| async move {
@@ -95,12 +97,7 @@ impl Module for ThrottlerModule {
                      `ThrottlerModule` binds the in-process default"
                 )
             })?;
-            let config = ConfigModule::resolved::<ThrottlerConfig>(&container)?;
-            let pseudonym_key = config
-                .pseudonym_key
-                .as_ref()
-                .map(|key| key.expose_secret().as_str());
-            ThrottlerGuard::new(store, *default, pseudonym_key)
+            ThrottlerGuard::new(store, *default, Encrypter::of(&container)?)
         })
     }
 

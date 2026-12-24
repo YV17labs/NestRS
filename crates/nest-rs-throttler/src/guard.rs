@@ -12,6 +12,7 @@ use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
     injectable, within,
 };
+use nest_rs_encryption::Encrypter;
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::__private::answers_every_method;
 use nest_rs_http::{ClientOrigin, HttpView, Method};
@@ -185,16 +186,16 @@ fn boot_id(
 impl ThrottlerGuard {
     /// Build the guard over a store, with the default limit for routes that pin
     /// none, counting under pseudonyms when the store's counters leave this
-    /// process ([`PseudonymStore::wrap`] — refused without `pseudonym_key`).
+    /// process ([`PseudonymStore::wrap`] — refused where `encrypter` holds no key).
     pub(crate) fn new(
         throttler: Arc<dyn ThrottlerStore>,
         default: Throttle,
-        pseudonym_key: Option<&str>,
+        encrypter: Encrypter,
     ) -> anyhow::Result<Self> {
         Ok(Self {
             default: Arc::new(default),
             throttler: Arc::new(CountingStore {
-                store: PseudonymStore::wrap(throttler, pseudonym_key)?,
+                store: PseudonymStore::wrap(throttler, encrypter)?,
                 boot: boot_id(aws_lc_rs::rand::fill)?,
             }),
         })
@@ -527,6 +528,7 @@ mod tests {
 
     use nest_rs_core::__private::{HandlerDeclaration, MetaLevels, declare_handler};
     use nest_rs_core::Peer;
+    use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
     use nest_rs_http::__private::check_request;
     use nest_rs_http::Request;
 
@@ -567,7 +569,13 @@ mod tests {
         Request::builder().peer_addr(socket).finish()
     }
 
-    const KEY: &str = "a pseudonym key of at least 32 bytes, for tests";
+    /// The deployment's keys, the one of `byte` alone.
+    fn ring(byte: u8) -> Encrypter {
+        Encrypter::new(&EncryptionConfig {
+            key: Some(EncryptionKey::new([byte; 32])),
+            ..EncryptionConfig::default()
+        })
+    }
 
     /// A store keeping its counters in this process, recording each raw key.
     #[derive(Default)]
@@ -724,8 +732,8 @@ mod tests {
     /// A guard over an in-process store recording every key it is handed.
     fn recorded() -> (Arc<InProcess>, ThrottlerGuard) {
         let store = Arc::new(InProcess::default());
-        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
-            .expect("an in-process store needs no pseudonym key");
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Encrypter::default())
+            .expect("an in-process store needs no key");
         (store, guard)
     }
 
@@ -860,8 +868,8 @@ mod tests {
     async fn a_connection_of_another_boot_is_another_bucket() {
         let store = Arc::new(InProcess::default());
         let boot = || {
-            ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
-                .expect("an in-process store needs no pseudonym key")
+            ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Encrypter::default())
+                .expect("an in-process store needs no key")
         };
         let (one, other) = (boot(), boot());
         let message = Some(ServedAddress::event("tick").at("/chat"));
@@ -904,9 +912,9 @@ mod tests {
         let guard = ThrottlerGuard::new(
             Arc::new(crate::InMemoryThrottlerStore::new()),
             once_an_hour,
-            None,
+            Encrypter::default(),
         )
-        .expect("an in-process store needs no pseudonym key");
+        .expect("an in-process store needs no key");
         let message = Some(ServedAddress::event("tick").at("/chat"));
 
         assert!(login_from(&guard, "203.0.113.9").await.is_ok());
@@ -982,8 +990,8 @@ mod tests {
     #[tokio::test]
     async fn a_connection_s_hit_is_handed_to_the_store_apart_and_no_other_caller_s_is() {
         let store = Arc::new(ByEntry::default());
-        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, None)
-            .expect("an in-process store needs no pseudonym key");
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Encrypter::default())
+            .expect("an in-process store needs no key");
         let message = Some(ServedAddress::event("tick").at("/chat"));
         let seven = Some(Peer::new(None, Some(7)));
         let field = Some(ServedAddress::field("query", "tick"));
@@ -1004,7 +1012,7 @@ mod tests {
     #[tokio::test]
     async fn a_connection_s_hit_reaches_a_store_outside_the_process_under_its_pseudonym() {
         let store = Arc::new(Recording::default());
-        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Some(KEY))
+        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, ring(7))
             .expect("a store outside the process boots with a key");
         let message = Some(ServedAddress::event("tick").at("/chat"));
         let seven = Some(Peer::new(None, Some(7)));
@@ -1193,9 +1201,14 @@ mod tests {
     #[tokio::test]
     async fn a_client_address_never_reaches_a_store_outside_the_process() {
         let store = Arc::new(Recording::default());
-        let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, Some(KEY))
-            .expect("a store outside the process boots with a key");
-        for peer in ["203.0.113.7", "203.0.113.7", "203.0.113.8"] {
+        for (peer, key) in [
+            ("203.0.113.7", 7),
+            ("203.0.113.7", 7),
+            ("203.0.113.8", 7),
+            ("203.0.113.7", 8),
+        ] {
+            let guard = ThrottlerGuard::new(store.clone(), DEFAULT_THROTTLE, ring(key))
+                .expect("a store outside the process boots with a key");
             check_request(
                 &LOGIN,
                 [("ThrottlerGuard", &guard as &dyn Guard)],
@@ -1205,14 +1218,18 @@ mod tests {
             .unwrap_or_else(|denial| panic!("a hit under the limit is allowed: {denial:?}"));
         }
         let keys = store.0.lock();
-        assert_eq!(keys.len(), 3, "{keys:?}");
+        assert_eq!(keys.len(), 4, "{keys:?}");
         assert!(
             keys.iter()
                 .all(|key| !key.contains("203.0.113") && !key.contains('/')),
             "{keys:?}"
         );
-        assert_eq!(keys[0], keys[1], "one client, one bucket");
+        assert_eq!(keys[0], keys[1], "one client, one bucket on every replica");
         assert_ne!(keys[0], keys[2], "two clients, two buckets");
+        assert_ne!(
+            keys[0], keys[3],
+            "one client counts apart under another key"
+        );
     }
 
     /// A store keeping its counters in this process, past its limit at once.
@@ -1238,8 +1255,9 @@ mod tests {
     /// guard declares.
     #[tokio::test]
     async fn it_declares_the_rate_limit_it_refuses_with_on_every_route() {
-        let guard = ThrottlerGuard::new(Arc::new(Exhausted), DEFAULT_THROTTLE, None)
-            .expect("an in-process store needs no pseudonym key");
+        let guard =
+            ThrottlerGuard::new(Arc::new(Exhausted), DEFAULT_THROTTLE, Encrypter::default())
+                .expect("an in-process store needs no key");
         assert_eq!(guard.denial_statuses(true), [429]);
         assert_eq!(guard.denial_statuses(false), [429]);
 
@@ -1258,8 +1276,9 @@ mod tests {
     #[tokio::test]
     async fn a_refusal_names_no_path_the_router_did_not_match() {
         let logs = nest_rs_testing::LogCapture::install();
-        let guard = ThrottlerGuard::new(Arc::new(Exhausted), DEFAULT_THROTTLE, None)
-            .expect("an in-process store needs no pseudonym key");
+        let guard =
+            ThrottlerGuard::new(Arc::new(Exhausted), DEFAULT_THROTTLE, Encrypter::default())
+                .expect("an in-process store needs no key");
         let mut request = Request::builder()
             .uri(nest_rs_http::Uri::from_static("/marked/path"))
             .finish();
@@ -1297,14 +1316,16 @@ mod tests {
 
     #[test]
     fn a_store_outside_the_process_without_a_key_is_refused() {
-        let Err(refused) =
-            ThrottlerGuard::new(Arc::new(Recording::default()), DEFAULT_THROTTLE, None)
-        else {
-            panic!("a store outside the process must not run without a pseudonym key");
+        let Err(refused) = ThrottlerGuard::new(
+            Arc::new(Recording::default()),
+            DEFAULT_THROTTLE,
+            Encrypter::default(),
+        ) else {
+            panic!("a store outside the process must not run without a key");
         };
-        let said = refused.to_string();
+        let said = format!("{refused:#}");
         assert!(
-            said.contains(&nest_rs_config::var_name("throttler", "PSEUDONYM_KEY"))
+            said.contains(&nest_rs_config::var_name("encryption", "KEY"))
                 && said.contains("Recording"),
             "{said}"
         );

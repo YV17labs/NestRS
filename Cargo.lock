@@ -3780,6 +3780,7 @@ dependencies = [
  "figment",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-encryption",
  "nest-rs-graphql",
  "nest-rs-guards",
  "nest-rs-http",

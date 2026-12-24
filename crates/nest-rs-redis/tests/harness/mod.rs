@@ -7,7 +7,16 @@
 pub(crate) mod connection;
 pub(crate) mod tls;
 
+use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_testing::LogCapture;
+
+/// The key a rate limiter counting on Redis hashes its callers under.
+pub(crate) fn ring() -> EncryptionConfig {
+    EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    }
+}
 
 /// What the boot says before each retry of an attempt that may clear.
 const RETRYING: &str = "redis unreachable — retrying within the connect budget";

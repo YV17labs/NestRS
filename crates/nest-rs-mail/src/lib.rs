@@ -27,6 +27,7 @@
 /// This crate's span target — each mail sent, and the server reached in plaintext.
 pub const TARGET: &str = "nest_rs::mail";
 
+mod attachment;
 mod backend;
 mod carrier;
 mod config;
@@ -50,6 +51,7 @@ mod redirect;
 #[cfg(feature = "events")]
 mod sent_event;
 mod signer;
+mod stored_files;
 #[cfg(feature = "events")]
 mod telling;
 mod token;
@@ -57,6 +59,7 @@ mod token_source;
 mod transport;
 mod transports;
 
+pub use attachment::MailAttachment;
 pub use config::MailConfig;
 pub use delivery::MailDelivery;
 pub use dkim::MailDkim;
@@ -86,11 +89,13 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::attachment::{MailFiles, carried};
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
     pub use crate::message::{MailParts, NAME_MAX, addressed};
+    pub use crate::stored_files::StoredFiles;
     pub use crate::transport::SeatedTransport;
 }
 

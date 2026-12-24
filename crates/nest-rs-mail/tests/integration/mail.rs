@@ -1,7 +1,7 @@
 use std::fmt::{self, Display};
 
 use nest_rs_core::Secret;
-use nest_rs_mail::{Mail, MailError, Mailbox, mail};
+use nest_rs_mail::{Mail, MailAttachment, MailError, Mailbox, mail};
 
 #[mail(
     subject = "Your post \"{title}\" is published",
@@ -293,4 +293,51 @@ fn what_no_header_holds_is_refused_without_being_quoted() {
     }
     let own_machine = leaving("http://localhost:3000/leave?who=1").to("ada@acme.test");
     assert!(own_machine.is_ok(), "{own_machine:?}");
+}
+
+#[mail(subject = "Invoice {number}", text = "It is due in thirty days.")]
+struct InvoiceMail {
+    invoice: MailAttachment,
+    number: u32,
+    terms: Option<MailAttachment>,
+    receipts: Vec<MailAttachment>,
+}
+
+#[test]
+fn each_field_no_key_writes_is_a_file_the_mail_carries() {
+    let mail = |terms, receipts| InvoiceMail {
+        invoice: MailAttachment::new("invoice.pdf", "one"),
+        number: 42,
+        terms,
+        receipts,
+    };
+    let carried = |mail: InvoiceMail| {
+        let mail = mail.to("ada@acme.test").expect("a mail");
+        let names = mail.attachments().iter().map(|file| file.name().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(carried(mail(None, Vec::new())), ["invoice.pdf"]);
+    let receipts = ["a.png", "b.png"].map(|name| MailAttachment::new(name, "two"));
+    let terms = MailAttachment::new("terms.txt", "three");
+    assert_eq!(
+        carried(mail(Some(terms), receipts.to_vec())),
+        ["invoice.pdf", "terms.txt", "a.png", "b.png"]
+    );
+    let refused = mail(None, vec![MailAttachment::new("marked/evil", "")])
+        .to("ada@acme.test")
+        .expect_err("no file is so named");
+    assert!(!nest_rs_testing::printed(&refused).contains("marked"));
+}
+
+/// A mail whose only file this build compiles out.
+#[mail(subject = "Your draft", text = "It is kept.")]
+struct DraftMail {
+    #[cfg(not(test))]
+    copy: MailAttachment,
+}
+
+#[test]
+fn a_file_compiled_out_leaves_its_mail_without_it() {
+    let mail = DraftMail {}.to("ada@acme.test").expect("a mail");
+    assert!(mail.attachments().is_empty());
 }

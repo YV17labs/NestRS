@@ -5,7 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
-use nest_rs_mail::{MailConfig, mail};
+use nest_rs_mail::{MailAttachment, MailConfig, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
@@ -261,6 +261,77 @@ async fn a_long_header_its_provider_reads_is_folded_and_never_encoded() {
     );
     let added = added(&data);
     assert!(added.contains(&format!("X-Note: {read}")), "{added:?}");
+}
+
+#[mail(subject = "Files", text = "{text}")]
+struct FilesMail {
+    text: &'static str,
+    files: Vec<MailAttachment>,
+}
+
+/// The parts of the multipart `entity`, each its headers, unfolded, and its body.
+fn parts(entity: &str) -> Vec<(String, String)> {
+    let (head, body) = entity.split_once("\r\n\r\n").expect("a body");
+    let (_, rest) = head.split_once("boundary=\"").expect("a boundary");
+    let line = format!("--{}", rest.split('"').next().unwrap_or_default());
+    let (parts, _) = body.split_once(&format!("\r\n{line}--")).expect("an end");
+    let parts = parts.strip_prefix(&format!("{line}\r\n")).expect("a start");
+    parts
+        .split(&format!("\r\n{line}\r\n"))
+        .map(|part| {
+            let (head, body) = part.split_once("\r\n\r\n").expect("a part");
+            (head.replace("\r\n ", " "), body.to_owned())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_mail_s_files_arrive_byte_for_byte_after_its_text() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let whole: Vec<u8> = (0..=255).cycle().take(1000).collect();
+    // A text lettre would write in quoted-printable.
+    let lines = b"date,total\n2026-12-24,42\r\n2026-12-25,43\rend".to_vec();
+    let mail = FilesMail {
+        text: "Two files",
+        files: vec![
+            MailAttachment::new("\u{e9}t\u{e9} \"1\"; a=b.pdf", whole.clone()),
+            MailAttachment::new("lines", lines.clone()).with_content_type("text/csv"),
+        ],
+    };
+    let mail = mail.to("ada@home.test").expect("a mail");
+    mailer.send(mail).await.expect("accepted");
+    let data = peer.messages().remove(0).data;
+    assert!(data.lines().all(|line| line.len() <= 76), "{data}");
+    assert!(
+        headers(&data).contains("Content-Type: multipart/mixed;"),
+        "{data}"
+    );
+    let [text, first, second] = &parts(&data)[..] else {
+        panic!("three parts: {data}");
+    };
+    assert!(text.0.contains("Content-Type: text/plain; charset=utf-8"));
+    assert_eq!(text.1, "Two files");
+    for ((head, body), disposition, kind, content) in [
+        (
+            first,
+            "attachment; filename*0*=utf-8''%C3%A9t%C3%A9%20%221%22%3B%20a%3Db.pdf",
+            "application/pdf",
+            whole,
+        ),
+        (second, "attachment; filename=\"lines\"", "text/csv", lines),
+    ] {
+        for line in [
+            format!("Content-Disposition: {disposition}"),
+            format!("Content-Type: {kind}"),
+            "Content-Transfer-Encoding: base64".to_owned(),
+        ] {
+            assert!(head.lines().any(|read| read == line), "{line}: {head}");
+        }
+        let read = BASE64.decode(body.replace("\r\n", "")).expect("base64");
+        assert_eq!(read, content);
+    }
 }
 
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]

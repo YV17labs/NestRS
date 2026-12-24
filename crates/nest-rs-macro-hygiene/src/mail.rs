@@ -1,8 +1,8 @@
 //! `#[mail]` on each shape it takes: named fields, a generic struct, a unit
-//! struct, one revealing a `Secret`, and one writing every key.
+//! struct, one revealing a `Secret`, and one writing every key and carrying files.
 
 use nest_rs::core::Secret;
-use nest_rs::mail::{MailError, MailMessage, mail};
+use nest_rs::mail::{MailAttachment, MailError, MailMessage, mail};
 
 #[mail(
     subject = "Your post is published",
@@ -37,6 +37,9 @@ pub struct HygieneAnswerMail<'a> {
     pub topic: &'a str,
     pub reader: u32,
     pub question: String,
+    pub invoice: MailAttachment,
+    pub terms: Option<MailAttachment>,
+    pub photos: Vec<MailAttachment>,
 }
 
 /// What each `to` answers, by type.
@@ -51,6 +54,9 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 5], MailError> {
         topic: "Engines",
         reader: 1,
         question: "<1@acme.test>".into(),
+        invoice: MailAttachment::new("invoice.pdf", "%PDF"),
+        terms: None,
+        photos: Vec::new(),
     };
     Ok([
         published.to(address)?,

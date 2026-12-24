@@ -12,7 +12,7 @@ use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::mailbox::refuse_control;
-use crate::{MailError, Mailbox, headers};
+use crate::{MailAttachment, MailError, Mailbox, headers};
 
 /// The format this release writes and reads whole. A later one only adds keys
 /// and raises it.
@@ -53,6 +53,8 @@ pub struct MailMessage {
     text: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     headers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<MailAttachment>,
     #[serde(skip_serializing_if = "is_told", serialize_with = "marked_untold")]
     untold: bool,
 }
@@ -75,6 +77,8 @@ struct Stored {
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default)]
+    attachments: Vec<MailAttachment>,
+    #[serde(default)]
     untold: bool,
 }
 
@@ -87,6 +91,7 @@ pub struct MailParts {
     pub unsubscribe: Option<String>,
     pub in_reply_to: Option<String>,
     pub headers: Vec<(&'static str, String)>,
+    pub attachments: Vec<MailAttachment>,
 }
 
 /// The mail `name` declares, written to `address`.
@@ -118,6 +123,7 @@ pub fn addressed(
         subject: parts.subject,
         text: parts.text,
         headers,
+        attachments: parts.attachments,
         untold: false,
     }
     .try_into()
@@ -153,6 +159,7 @@ impl TryFrom<Stored> for MailMessage {
             subject,
             text,
             headers,
+            attachments,
             untold,
         } = stored;
         let named = (1..=NAME_MAX).contains(&mail.chars().count())
@@ -169,6 +176,9 @@ impl TryFrom<Stored> for MailMessage {
         refuse_control("subject", &subject)?;
         for (name, value) in &headers {
             headers::check(name, value)?;
+        }
+        for attachment in &attachments {
+            attachment.check()?;
         }
         if text.contains('\0') {
             return Err(MailError::invalid("text", "holds a NUL"));
@@ -189,6 +199,7 @@ impl TryFrom<Stored> for MailMessage {
             subject,
             text,
             headers,
+            attachments,
             untold: !is_told(&untold),
         })
     }
@@ -294,6 +305,15 @@ impl MailMessage {
         self.headers
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
+    /// The files it carries, in the order of its declaration's fields.
+    pub fn attachments(&self) -> &[MailAttachment] {
+        &self.attachments
+    }
+
+    pub(crate) fn attachments_mut(&mut self) -> &mut [MailAttachment] {
+        &mut self.attachments
     }
 
     /// This mail with what it leaves unsaid: where its answers go and each header, as
@@ -599,6 +619,8 @@ mod tests {
             json!({ "headers": { "X-Order": "42\r\nBcc: eve@evil.test" } }),
             json!({ "headers": { "Bcc": "eve@evil.test" } }),
             json!({ "headers": { "X-Order: 42\r\nBcc": "eve@evil.test" } }),
+            json!({ "attachments": [{ "name": "../a", "type": "text/plain", "content": "" }] }),
+            json!({ "attachments": [{ "name": "a", "type": "text/plain" }] }),
         ] {
             let error = stored(refused.clone()).expect_err(&refused.to_string());
             assert!(!error.to_string().contains("eve"), "{error}");

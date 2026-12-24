@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::carrier::MailCarrier;
 use crate::signer::MailSigner;
+use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
 use crate::{
@@ -58,6 +59,8 @@ pub struct Mailer<I = Unnamed> {
     headers: BTreeMap<String, String>,
     redirect: Option<Mailbox>,
     signer: Option<Arc<MailSigner>>,
+    /// What the storage of the app is bound as, set once by the boot's wiring.
+    files: OnceLock<Arc<dyn StoredFiles>>,
     send_timeout: Duration,
     #[cfg(feature = "events")]
     telling: Arc<MailTelling>,
@@ -153,7 +156,8 @@ impl<I: Instance> MailTokenSource for OwnSource<I> {
 }
 
 /// Give `I`'s mailer what exists only once every provider does: the token source it
-/// signs in by, the bus its events go on, and the servers its `FALLBACK` leads to.
+/// signs in by, the storage its files are read from, the bus its events go on, and the
+/// servers its `FALLBACK` leads to.
 pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let Some(mailer) = container.get::<Mailer<I>>() else {
         return Ok(());
@@ -161,6 +165,9 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     if let Some(smtp) = mailer.own.smtp() {
         let source = container.get_dyn::<dyn MailTokenSource<I>>();
         smtp.signs_in_by(source.map(|source| Arc::new(OwnSource(source)) as _))?;
+    }
+    if let Some(files) = container.get_dyn() {
+        mailer.files.get_or_init(|| files);
     }
     #[cfg(feature = "events")]
     if let Some(bus) = container.get() {
@@ -193,6 +200,7 @@ impl<I> Mailer<I> {
             headers: config.headers.clone(),
             redirect,
             signer,
+            files: OnceLock::new(),
             send_timeout,
             #[cfg(feature = "events")]
             telling: Arc::default(),
@@ -212,8 +220,8 @@ impl<I> Mailer<I> {
     /// [`MailFailedEvent`](crate::MailFailedEvent) is told, and its listeners are not
     /// waited for.
     pub async fn send(&self, mail: MailMessage) -> Result<MessageId, MailError> {
-        let delivery = self.delivery(Uuid::now_v7(), mail, false);
-        let sent = self.hand_over(&delivery, self.send_timeout).await;
+        let mut delivery = self.delivery(Uuid::now_v7(), mail, false);
+        let sent = self.hand_over(&mut delivery, self.send_timeout).await;
         #[cfg(feature = "events")]
         self.telling.tell(&delivery, &sent);
         sent.map(|()| delivery.message_id)
@@ -238,8 +246,8 @@ impl<I> Mailer<I> {
         mail: MailMessage,
         wait: Duration,
     ) -> Result<(), MailError> {
-        let delivery = self.delivery(attempt.job_id(), mail, true);
-        let sent = self.hand_over(&delivery, wait).await;
+        let mut delivery = self.delivery(attempt.job_id(), mail, true);
+        let sent = self.hand_over(&mut delivery, wait).await;
         #[cfg(feature = "events")]
         if attempt.number() > crate::queue::RETRIES
             || sent.as_ref().err().is_none_or(MailError::is_permanent)
@@ -265,8 +273,13 @@ impl<I> Mailer<I> {
         }
     }
 
-    /// Hand `delivery` over within `wait`, where this mailer may send it.
-    async fn hand_over(&self, delivery: &MailDelivery, wait: Duration) -> Result<(), MailError> {
+    /// Hand `delivery` over within `wait`, its files read, where this mailer may send it.
+    async fn hand_over(
+        &self,
+        delivery: &mut MailDelivery,
+        wait: Duration,
+    ) -> Result<(), MailError> {
+        let cut = Instant::now() + wait;
         if delivery.as_written().is_newer() {
             return Err(MailError::NewerFormat);
         }
@@ -280,7 +293,9 @@ impl<I> Mailer<I> {
                 "stands outside the domain its mails are signed for",
             ));
         }
-        let carrier = self.carry(delivery, wait).await?;
+        let stored = self.files.get().map(AsRef::as_ref);
+        delivery.read(stored, wait).await?;
+        let carrier = self.carry(delivery, cut, wait).await?;
         let message = delivery.message();
         tracing::debug!(
             target: TARGET,
@@ -296,15 +311,15 @@ impl<I> Mailer<I> {
     }
 
     /// Hand `delivery` to the mailer's own server, then to each one its `FALLBACK`
-    /// leads to for as long as none can have taken it, all within `wait`: the server
-    /// that took it, or what the mailer's own answered. A fallback's refusal never decides
-    /// for the mail.
+    /// leads to for as long as none can have taken it, all until `cut`, `wait` after the
+    /// send began: the server that took it, or what the mailer's own answered. A fallback's
+    /// refusal never decides for the mail.
     async fn carry(
         &self,
         delivery: &MailDelivery,
+        cut: Instant,
         wait: Duration,
     ) -> Result<&Arc<MailCarrier>, MailError> {
-        let cut = Instant::now() + wait;
         let mut left: Vec<&Arc<MailCarrier>> = std::iter::once(&self.own)
             .chain(self.fallbacks.get().into_iter().flatten())
             .collect();

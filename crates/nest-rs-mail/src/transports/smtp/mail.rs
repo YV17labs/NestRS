@@ -4,10 +4,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::Message;
 use lettre::address::Envelope;
-use lettre::message::SinglePart;
-use lettre::message::header::{HeaderName, HeaderValue, Headers};
+use lettre::message::header::{
+    ContentTransferEncoding, ContentType, HeaderName, HeaderValue, Headers,
+};
+use lettre::message::{Attachment, Body, MessageBuilder, MultiPart, SinglePart};
 
-use crate::{MailDelivery, MailError, headers};
+use crate::{MailAttachment, MailDelivery, MailError, MailMessage, headers};
 
 /// The most characters a line holds, its end left out (RFC 5322, 2.1.1).
 const LINE_MAX: usize = 998;
@@ -59,14 +61,7 @@ impl SmtpMail {
         for (name, value) in subject.chain(mail.headers()) {
             headed = headed.raw_header(header(name, value).ok_or(UNWRITABLE)?);
         }
-        #[expect(
-            clippy::map_err_ignore,
-            reason = "the builder's error may quote an address"
-        )]
-        let mut written = headed
-            .singlepart(SinglePart::plain(mail.text().to_owned()))
-            .map_err(|_| UNWRITABLE)?
-            .formatted();
+        let mut written = message(headed, mail).ok_or(UNWRITABLE)?.formatted();
         if !written.ends_with(b"\r\n") {
             written.extend_from_slice(b"\r\n");
         }
@@ -75,6 +70,28 @@ impl SmtpMail {
         }
         Ok(Self { envelope, written })
     }
+}
+
+/// `mail` under the headers `headed` opens: its text alone, or followed by its files.
+fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
+    let text = SinglePart::plain(mail.text().to_owned());
+    if mail.attachments().is_empty() {
+        return headed.singlepart(text).ok();
+    }
+    let mut whole = MultiPart::mixed().singlepart(text);
+    for attachment in mail.attachments() {
+        whole = whole.singlepart(file(attachment)?);
+    }
+    headed.multipart(whole).ok()
+}
+
+/// `attachment` as a part of its own, in base64 whatever it holds: the one encoding no relay
+/// rewrites on the way (RFC 2049, 3).
+fn file(attachment: &MailAttachment) -> Option<SinglePart> {
+    let kind = ContentType::parse(attachment.content_type()).ok()?;
+    let content = attachment.content()?.to_vec();
+    let content = Body::new_with_encoding(content, ContentTransferEncoding::Base64).ok()?;
+    Some(Attachment::new(attachment.name().to_owned()).body(content, kind))
 }
 
 /// The header `name`, its value as lettre writes it but where a reader would not read what

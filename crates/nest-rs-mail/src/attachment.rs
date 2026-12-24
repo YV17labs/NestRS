@@ -1,0 +1,329 @@
+use std::fmt;
+use std::sync::Arc;
+
+use lettre::message::header::ContentType;
+use nest_rs_core::__private::media_type;
+use serde::{Deserialize, Serialize};
+
+use crate::MailError;
+use crate::headers::{WORD_MAX, looks_encoded};
+use crate::mailbox::refuse_control;
+
+/// The most bytes a file's name takes, as a file system bounds it.
+const NAME_MAX: usize = 255;
+
+/// A file a mail carries: what its reader saves it as, its type and what it holds, which
+/// is written here or read from the storage when the mail leaves.
+///
+/// A field of a `#[mail]` holding one attaches it, and so does an `Option` or a `Vec` of
+/// them. Its type is read off its name's extension unless
+/// [`with_content_type`](Self::with_content_type) says it. `Debug` prints nothing of it.
+///
+/// ```
+/// use nest_rs_mail::{MailAttachment, mail};
+///
+/// #[mail(subject = "Invoice {number}", text = "It is due in thirty days.")]
+/// pub struct InvoiceMail {
+///     pub number: u32,
+///     pub invoice: MailAttachment,
+/// }
+///
+/// let pdf: Vec<u8> = b"%PDF-1.7".to_vec();
+/// let mail = InvoiceMail {
+///     number: 42,
+///     invoice: MailAttachment::new("invoice-42.pdf", pdf),
+/// };
+/// let mail = mail.to("ada@acme.test")?;
+/// assert_eq!(mail.attachments()[0].content_type(), "application/pdf");
+/// # Ok::<(), nest_rs_mail::MailError>(())
+/// ```
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MailAttachment {
+    name: String,
+    #[serde(rename = "type")]
+    content_type: String,
+    #[serde(flatten)]
+    held: Held,
+}
+
+/// What a file holds, or where it is.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Held {
+    #[serde(with = "base64")]
+    Content(Arc<Vec<u8>>),
+    Key(String),
+}
+
+impl MailAttachment {
+    /// The file `name`, holding `content`: a `Vec<u8>`, `Bytes`, a `String` or what
+    /// `include_bytes!` reads.
+    pub fn new(name: impl Into<String>, content: impl Into<Vec<u8>>) -> Self {
+        Self::held(name.into(), Held::Content(Arc::new(content.into())))
+    }
+
+    /// The file `name`, whose content the storage holds at `key`: the mail carries the key
+    /// alone, and what is stored there when it leaves.
+    ///
+    /// Whoever sends the mail reads it, the worker for a queued one, with the storage its
+    /// app imports. A `key` nothing is stored at fails the mail for good, and one taken
+    /// from a caller is first checked to be theirs.
+    pub fn stored(name: impl Into<String>, key: impl Into<String>) -> Self {
+        Self::held(name.into(), Held::Key(key.into()))
+    }
+
+    fn held(name: String, held: Held) -> Self {
+        Self {
+            content_type: media_type(&name).to_owned(),
+            name,
+            held,
+        }
+    }
+
+    /// This file, said to be of `content_type`, `image/webp`, whatever its name ends with.
+    pub fn with_content_type(self, content_type: impl Into<String>) -> Self {
+        Self {
+            content_type: content_type.into(),
+            ..self
+        }
+    }
+
+    /// What its reader saves it as.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its media type, its parameters included.
+    pub fn content_type(&self) -> &str {
+        &self.content_type
+    }
+
+    /// What it holds: `None` for a stored file, until its mail is handed to a transport.
+    pub fn content(&self) -> Option<&[u8]> {
+        match &self.held {
+            Held::Content(content) => Some(content),
+            Held::Key(_) => None,
+        }
+    }
+
+    /// Where it is stored, until it is read.
+    pub fn key(&self) -> Option<&str> {
+        match &self.held {
+            Held::Content(_) => None,
+            Held::Key(key) => Some(key),
+        }
+    }
+
+    /// Hold `content`, read at its key.
+    pub(crate) fn hold(&mut self, content: Vec<u8>) {
+        self.held = Held::Content(Arc::new(content));
+    }
+
+    /// Refuse a name or a type no mail holds, or one a reader would be fooled by.
+    pub(crate) fn check(&self) -> Result<(), MailError> {
+        const PART: &str = "attachment";
+        refuse_control(PART, &self.name)?;
+        if !(1..=NAME_MAX).contains(&self.name.len()) || self.name.contains(['/', '\\']) {
+            return Err(MailError::invalid(
+                PART,
+                "is not named by 1 to 255 bytes without a `/` or a `\\`",
+            ));
+        }
+        // They show `gpj.exe` as `exe.jpg` (UAX #9, 2.1 to 2.5), and some readers decode a
+        // file's name, though none should (RFC 2047, 5).
+        let turns = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if self.name.contains(turns) || looks_encoded(&self.name) {
+            return Err(MailError::invalid(
+                PART,
+                "is named so that a reader sees another name: it holds an encoded word or a \
+                 character turning text around",
+            ));
+        }
+        let kind = self.content_type.to_ascii_lowercase();
+        // A part of a mail, or a whole one, is no file: neither takes base64 (RFC 2046,
+        // 5.1 and 5.2.1).
+        let composite = kind.starts_with("multipart/") || kind.starts_with("message/");
+        let writable = kind.len() <= WORD_MAX && kind.is_ascii() && !kind.contains('*');
+        if composite || !writable || ContentType::parse(&kind).is_err() {
+            return Err(MailError::invalid(
+                PART,
+                "has no type a file is: write one as `application/pdf`",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for MailAttachment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MailAttachment").finish_non_exhaustive()
+    }
+}
+
+/// What a field no key writes holds: the files its mail carries.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no file a mail carries, and no key of `#[mail]` writes this field",
+    note = "write the field in a key, `text = \"{{field}}\"`, or make it a `MailAttachment`, or an \
+            `Option` or a `Vec` of them"
+)]
+pub trait MailFiles {
+    /// Each file, in order.
+    fn files(&self) -> &[MailAttachment];
+}
+
+impl MailFiles for MailAttachment {
+    fn files(&self) -> &[MailAttachment] {
+        std::slice::from_ref(self)
+    }
+}
+
+impl MailFiles for Option<MailAttachment> {
+    fn files(&self) -> &[MailAttachment] {
+        self.as_slice()
+    }
+}
+
+impl MailFiles for Vec<MailAttachment> {
+    fn files(&self) -> &[MailAttachment] {
+        self
+    }
+}
+
+/// The files `field` holds, once its type is known to hold files.
+pub fn carried<T: MailFiles>(field: &T) -> &[MailAttachment] {
+    field.files()
+}
+
+/// Bytes as the text a stored mail holds.
+mod base64 {
+    use std::sync::Arc;
+
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::de::Error as _;
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        content: &Arc<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(content.as_slice()))
+    }
+
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "the decoder's error quotes a byte of what the file holds"
+    )]
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<Vec<u8>>, D::Error> {
+        let text = std::borrow::Cow::<str>::deserialize(deserializer)?;
+        let content = STANDARD
+            .decode(text.as_bytes())
+            .map_err(|_| D::Error::custom("is no base64"))?;
+        Ok(Arc::new(content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nest_rs_testing::printed;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_file_s_type_is_its_name_s_unless_it_is_said() {
+        let file = MailAttachment::new("Rapport d'\u{e9}t\u{e9}.PDF", "%PDF");
+        assert_eq!(file.name(), "Rapport d'\u{e9}t\u{e9}.PDF");
+        assert_eq!(file.content_type(), "application/pdf");
+        assert_eq!(file.content(), Some(b"%PDF".as_slice()));
+        file.check().expect("a file");
+        let said = file.with_content_type("image/webp");
+        assert_eq!(said.content_type(), "image/webp");
+        assert_eq!(said.content(), Some(b"%PDF".as_slice()));
+        said.check().expect("a file");
+    }
+
+    #[test]
+    fn what_no_file_is_named_or_typed_is_refused_without_being_quoted() {
+        const NAME: &str =
+            "the mail's attachment is not named by 1 to 255 bytes without a `/` or a `\\`";
+        const TYPE: &str =
+            "the mail's attachment has no type a file is: write one as `application/pdf`";
+        const CONTROL: &str = "the mail's attachment holds a control character";
+        const SHOWN: &str = "the mail's attachment is named so that a reader sees another name: \
+                             it holds an encoded word or a character turning text around";
+        let long = "marked".repeat(43);
+        for (name, said) in [
+            ("", NAME),
+            (long.as_str(), NAME),
+            ("../marked.pdf", NAME),
+            ("C:\\marked.pdf", NAME),
+            ("marked.pdf\r\nBcc: eve@evil.test", CONTROL),
+            ("marked\0.pdf", CONTROL),
+            ("marked\u{202e}fdp.exe", SHOWN),
+            ("marked\u{2067}fdp.exe", SHOWN),
+            ("=?utf-8?q?marked=2Eexe?=", SHOWN),
+        ] {
+            let refused = MailAttachment::new(name, "").check().expect_err(name);
+            assert_eq!(refused.to_string(), said, "{name:?}");
+            assert!(!printed(&refused).contains("marked"), "{refused:?}");
+        }
+        let endless = format!("image/{}", "marked".repeat(150));
+        for kind in [
+            "",
+            "marked",
+            endless.as_str(),
+            "marked/*",
+            "*/*",
+            "text/plain\r\nBcc: marked@evil.test",
+            "text/plain; name=\"\u{e9}marked\"",
+            "multipart/mixed; boundary=marked",
+            "Message/RFC822",
+        ] {
+            let file = MailAttachment::new("a.pdf", "").with_content_type(kind);
+            let refused = file.check().expect_err(kind);
+            assert_eq!(refused.to_string(), TYPE, "{kind:?}");
+            assert!(!printed(&refused).contains("marked"), "{refused:?}");
+        }
+        MailAttachment::new("a".repeat(255), "")
+            .check()
+            .expect("as long as a file system takes");
+    }
+
+    #[test]
+    fn a_queued_mail_s_file_is_read_back_byte_for_byte_or_by_its_key() {
+        let content: Vec<u8> = (0..=255).collect();
+        let file = MailAttachment::new("a.bin", content.clone());
+        let stored = serde_json::to_value(&file).expect("written");
+        assert_eq!(stored["name"], "a.bin");
+        assert_eq!(stored["type"], "application/octet-stream");
+        assert_eq!(stored["content"].as_str().map(str::len), Some(344));
+        let read: MailAttachment = serde_json::from_value(stored).expect("read back");
+        assert_eq!(read.content(), Some(content.as_slice()));
+        assert_eq!(read.key(), None);
+
+        let file = MailAttachment::stored("a.pdf", "invoices/42.pdf");
+        let stored = serde_json::to_value(&file).expect("written");
+        assert_eq!(
+            stored,
+            json!({ "name": "a.pdf", "type": "application/pdf", "key": "invoices/42.pdf" })
+        );
+        let read: MailAttachment = serde_json::from_value(stored).expect("read back");
+        assert_eq!(
+            (read.key(), read.content()),
+            (Some("invoices/42.pdf"), None)
+        );
+
+        let broken = json!({ "name": "a.bin", "type": "text/plain", "content": "marked!" });
+        let refused = serde_json::from_value::<MailAttachment>(broken).expect_err("no base64");
+        assert_eq!(refused.to_string(), "is no base64");
+    }
+
+    #[test]
+    fn debug_prints_neither_a_name_nor_a_type_nor_a_content() {
+        let file = MailAttachment::new("marked.pdf", "marked");
+        assert_eq!(format!("{file:?}"), "MailAttachment { .. }");
+    }
+}

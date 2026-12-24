@@ -61,6 +61,10 @@ fn parts(format: &str) -> (String, Vec<&str>) {
             continue;
         }
         let Some(close) = after.find('}') else {
+            // The field it names is written, whatever `format_args!` refuses of it.
+            let end = after.find(|c: char| c != '_' && !c.is_alphanumeric());
+            let name = &after[..end.unwrap_or(after.len())];
+            found.extend((!name.is_empty()).then_some(name));
             return (words, found);
         };
         found.push(&after[..close]);
@@ -103,7 +107,9 @@ mod tests {
             ("{{{title}}}", &["title"]),
             ("{ title :?}", &["title"]),
             ("{title:$>8}{author:*^8}", &["title", "author"]),
-            ("{title} {author", &["title"]),
+            ("{title} {author", &["title", "author"]),
+            ("{author:>8, {title}", &["author"]),
+            ("{title} {", &["title"]),
         ] {
             assert_eq!(
                 read(format),

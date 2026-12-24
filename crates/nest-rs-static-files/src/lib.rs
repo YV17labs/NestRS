@@ -30,7 +30,6 @@ mod embedded;
 mod endpoint;
 mod error;
 mod files;
-mod media_type;
 mod module;
 mod request_path;
 mod validators;

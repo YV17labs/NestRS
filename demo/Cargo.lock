@@ -3308,6 +3308,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-health",
+ "nest-rs-mail",
  "object_store",
  "reqwest",
  "serde",

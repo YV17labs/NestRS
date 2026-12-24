@@ -2,7 +2,7 @@
 //! against the fields of the struct declaring it.
 
 use nest_rs_codegen::__private::{
-    invalid_mail_line, invalid_mail_name, invalid_mail_text, is_valid_mail_line,
+    cfg_attrs, invalid_mail_line, invalid_mail_name, invalid_mail_text, is_valid_mail_line,
     is_valid_mail_name, is_valid_mail_text, item_shape, mail_header_refusal, missing_argument,
     takes_value,
 };
@@ -12,6 +12,7 @@ use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
+use syn::spanned::Spanned as _;
 use syn::{Fields, Item, ItemStruct, LitStr, Token};
 
 use crate::placeholder;
@@ -261,6 +262,19 @@ impl MailArgs {
         let secrets = self.secrets(&known, &written, &mut refusals);
         refusals.finish()?;
 
+        // Read under its type's own place, where one that is no file is refused.
+        let mut files = Vec::new();
+        for field in &item.fields {
+            let Some(name) = &field.ident else { continue };
+            if written.iter().any(|it| it.fields.contains(&name)) {
+                continue;
+            }
+            let cfgs = cfg_attrs(&field.attrs);
+            let at = Span::call_site().located_at(field.ty.span());
+            let file = quote_spanned!(at=> ::nest_rs_mail::__private::carried(&self.#name));
+            files.push(quote!(#(#cfgs)* #file));
+        }
+        let files = quote!(<[&[::nest_rs_mail::MailAttachment]]>::concat(&[#(#files),*]));
         let part = |key| {
             let part = written.iter().find(|it| it.key == key);
             part.map(|it| it.rendered(key, &secrets))
@@ -283,6 +297,7 @@ impl MailArgs {
                 unsubscribe: #unsubscribe,
                 in_reply_to: #in_reply_to,
                 headers: ::std::vec![#((#names, #values)),*],
+                attachments: #files,
             }
         })
     }

@@ -12,7 +12,7 @@ _default:
 fmt:
     cargo fmt --all
 
-# Formatting, the workflows' hardening, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, the licence every published crate carries, the line every crate README links nestrs.dev under, and the docs pages and redirect tables the CLI's package holds
+# Formatting, the workflows' hardening, the names and paths `nestrs lint` holds, read by the CLI of this tree, clippy (nest-rs-resilience's in release too, which compiles what its debug build leaves out), each capability alone, every crate's targets without its default features, the dependency policy, the licence every published crate carries, the line every crate README links nestrs.dev under, and the docs pages and redirect tables the CLI's package holds
 lint:
     cargo fmt --all --check
     cargo deny check bans licenses sources
@@ -21,6 +21,7 @@ lint:
     listed=$(cargo package -p nest-rs-cli --list --allow-dirty); for file in docs/getting-started.mdx docs-redirects/rate-limiting.json; do printf '%s\n' "$listed" | grep -qx "$file" || { echo "nest-rs-cli's package holds no $file: crates/nest-rs-cli/docs links docs/src/content/docs, and docs-redirects links docs/src/redirects"; exit 1; }; done
     actionlint
     zizmor --offline --quiet .github
+    cargo run --quiet -p nest-rs-cli -- lint
     cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings
     cargo clippy -p nest-rs-resilience --release --all-targets --all-features -- -D warnings
     cargo hack check -p nest-rs -p nest-rs-macro-hygiene --each-feature --exclude-all-features --keep-going "{{deny_warnings}}"

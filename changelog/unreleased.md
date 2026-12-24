@@ -690,7 +690,9 @@ and says which type holds that name where another does.
 four of the names the published generators wrote are refused (upgrading, step 31).
 
 A test's code answers for neither its names nor its paths: what `#[cfg(test)]` or
-`#[cfg(all(test, …))]` gates, and a file only such a `mod` leads to.
+`#[cfg(all(test, …))]` gates, and a file only such a `mod` leads to. A `proc-macro` crate
+answers for its paths alone, and a workspace inside another for itself. A stem named for
+an alias, or for a type handed to a macro such as `pin_project!`, reaches it.
 
 #### `nestrs lint` refuses a path climbing more than one level
 

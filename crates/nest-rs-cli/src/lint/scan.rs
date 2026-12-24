@@ -5,6 +5,7 @@ use super::evidence::Source;
 use super::modules::{Modules, canonical};
 use super::role::{Package, Place, Role, judge, readings};
 use super::{Breach, Finding};
+use crate::context::opens_a_workspace;
 use crate::error::CliResult;
 use crate::naming::{reserved_category, to_kebab};
 
@@ -34,11 +35,11 @@ pub struct Scan {
 
 /// Walk every `src/` file under `root` and read each type's name against the
 /// file it stands in, and each path against the module it stands in. A
-/// workspace's root manifest that does not read fails it. A file only a `#[cfg(test)]`
-/// leads to answers for neither.
+/// manifest that does not read fails it. A file only a `#[cfg(test)]` leads to answers for
+/// neither, and a workspace inside the one read answers for itself.
 pub fn scan(root: &Path) -> CliResult<Scan> {
     let mut walked = Walked::default();
-    walk(root, None, &mut walked)?;
+    walk(root, None, false, &mut walked)?;
     let Walked {
         files,
         modules,
@@ -104,8 +105,13 @@ enum Unjudged {
 }
 
 /// `package` is carried down from the innermost `src/` entered: only source is judged, and a
-/// `tests/` tree names its files for the `src/` concern they cover.
-fn walk(dir: &Path, package: Option<&Package>, out: &mut Walked) -> CliResult<()> {
+/// `tests/` tree names its files for the `src/` concern they cover. `inside` says a folder
+/// above, from the scan's root, opens a workspace.
+fn walk(dir: &Path, package: Option<&Package>, inside: bool, out: &mut Walked) -> CliResult<()> {
+    let opens = opens_a_workspace(dir)?;
+    if opens && inside {
+        return Ok(());
+    }
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -130,7 +136,7 @@ fn walk(dir: &Path, package: Option<&Package>, out: &mut Walked) -> CliResult<()
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if !SKIPPED.contains(&name) && !name.starts_with('.') {
                 let entered = (name == "src").then(|| Package::of(&path)).transpose()?;
-                walk(&path, entered.as_ref().or(package), out)?;
+                walk(&path, entered.as_ref().or(package), inside || opens, out)?;
             }
         } else if let Some(package) = package
             && name.ends_with(".rs")
@@ -203,8 +209,8 @@ fn is_a_slot(path: &Path, stem: &str, source: &Source) -> bool {
     if folder != "src" {
         subject.extend(folders.iter().flat_map(|folder| folder.split('_')));
     }
-    let paired = source.vocabulary.iter().any(|ty| {
-        words_of(ty)
+    let paired = source.types.iter().any(|ty| {
+        words_of(&ty.name)
             .iter()
             .any(|word| subject.iter().any(|stem_word| reach(stem_word, word)))
     });
@@ -711,6 +717,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let scan = scan_one(dir.path(), "connection.rs", "pub struct RedisConnection;");
         assert!(scan.findings.is_empty());
+    }
+
+    #[test]
+    fn a_stem_an_alias_reaches_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "pub type Outcome = Result<Settled, Failure>;\npub struct Settled(());";
+        let scan = scan_one(dir.path(), "outcome.rs", body);
+        assert!(scan.findings.is_empty(), "{:?}", scan.findings);
+    }
+
+    /// `pin_project!` takes the type it projects as an item, which is the file's like any
+    /// other: one its stem reaches, and one that leads to no other file.
+    #[test]
+    fn a_type_declared_in_a_macro_s_items_is_the_file_s() {
+        let body = "pin_project! {\n    pub struct GuardedBody<B> { #[pin] inner: B }\n    \
+                    impl<B> PinnedDrop for GuardedBody<B> { fn drop(this: Pin<&mut Self>) {} }\n\
+                    }\nstruct Signal;";
+        for (file, refused) in [("body.rs", 0), ("principal.rs", 1)] {
+            let dir = tempfile::tempdir().unwrap();
+            let scan = scan_one(dir.path(), file, body);
+            assert_eq!(scan.findings.len(), refused, "{file}: {:?}", scan.findings);
+        }
+    }
+
+    /// The crate of an edge declares what a host of it implements in the host's own file.
+    #[test]
+    fn a_host_s_file_holds_the_trait_a_host_implements() {
+        for (file, declared, refused) in [
+            ("controller.rs", "ControllerHost", 0),
+            ("resolver.rs", "ResolverHost", 0),
+            ("controller.rs", "ResolverHost", 1),
+            ("controller.rs", "UsersControllerHost", 1),
+            ("guard.rs", "GuardHost", 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let scan = scan_one(dir.path(), file, &format!("pub trait {declared} {{}}"));
+            assert_eq!(scan.findings.len(), refused, "{file} {declared}");
+        }
     }
 
     #[test]
@@ -1404,6 +1448,70 @@ mod tests {
                 "{manifest:?}: {:?}",
                 scan.findings
             );
+        }
+    }
+
+    /// A crate whose files are named for what they expand or witness answers for its paths
+    /// alone: a `proc-macro` one, and one its workspace keeps from publishing beside one it
+    /// publishes. No app is: where every crate is kept, none is kept apart.
+    #[test]
+    fn a_crate_that_expands_or_witnesses_answers_for_its_paths_alone() {
+        const PLAIN: &str = "[package]\nname = \"probe\"\n";
+        const EXPANDS: &str = "[package]\nname = \"probe\"\n[lib]\nproc-macro = true\n";
+        const KEPT: &str = "[package]\nname = \"probe\"\npublish = false\n";
+        const LIBRARY: &str = "[workspace]\nmembers = [\"crates/*\"]\n";
+        for (root, beside, own, names) in [
+            (Some(LIBRARY), PLAIN, PLAIN, 1),
+            (Some(LIBRARY), PLAIN, EXPANDS, 0),
+            (Some(WORKSPACE), PLAIN, EXPANDS, 0),
+            (Some(LIBRARY), PLAIN, KEPT, 0),
+            (Some(LIBRARY), KEPT, KEPT, 1),
+            (Some(WORKSPACE), PLAIN, KEPT, 1),
+            // Its neighbour is another project's.
+            (None, PLAIN, KEPT, 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write(
+                dir.path(),
+                &[
+                    ("crates/beside/Cargo.toml", beside),
+                    ("crates/probe/Cargo.toml", own),
+                    (
+                        "crates/probe/src/resolver.rs",
+                        "pub struct Written;\nmod a { mod b { use super::super::Above; } }",
+                    ),
+                ],
+            );
+            if let Some(root) = root {
+                write(dir.path(), &[("Cargo.toml", root)]);
+            }
+            let scan = scan(dir.path()).unwrap();
+            let (paths, refused): (Vec<_>, Vec<_>) = scan
+                .findings
+                .iter()
+                .partition(|finding| matches!(finding.breach, Breach::Climb { .. }));
+            assert_eq!(paths.len(), 1, "{root:?} {own}");
+            assert_eq!(refused.len(), names, "{root:?} {own}: {refused:?}");
+            assert_eq!(scan.checked, names, "{root:?} {own}");
+        }
+    }
+
+    /// A workspace answers for itself: one inside another is read from its own root, and one
+    /// inside none from any folder above it.
+    #[test]
+    fn a_scan_stops_at_a_workspace_inside_another() {
+        for (above, read) in [(None, 1), (Some("[workspace]\n"), 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), &[("demo/Cargo.toml", WORKSPACE)]);
+            write(
+                dir.path(),
+                &[("demo/crates/features/src/principal.rs", "pub struct Desk;")],
+            );
+            if let Some(manifest) = above {
+                write(dir.path(), &[("Cargo.toml", manifest)]);
+            }
+            assert_eq!(scan(dir.path()).unwrap().checked, read, "{above:?}");
+            assert_eq!(scan(&dir.path().join("demo")).unwrap().checked, 1);
         }
     }
 

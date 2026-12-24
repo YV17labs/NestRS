@@ -23,7 +23,7 @@ use nest_rs_pipes::{ArgumentKind, GlobalPipe};
 
 use crate::envelope::{Rendered, WsError, WsReply, chain_rendered, problem_rendered};
 use crate::gateway::Gateway;
-use crate::guard::denial_to_ws_error;
+use crate::guard_stage::denial_to_ws_error;
 use crate::server::{ConnId, WsClient};
 use crate::view::WsView;
 

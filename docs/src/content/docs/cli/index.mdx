@@ -524,7 +524,7 @@ error: 2 names break the naming law in 2 of the 44 files checked
 ```
 
 It exits non-zero on a refusal, on a source that does not parse, named by line and
-column, and on a root `Cargo.toml` that does not. The scaffold's `lint` recipe runs it.
+column, and on a `Cargo.toml` that does not. The scaffold's `lint` recipe runs it.
 
 A struct under `#[mail]` ends in `Mail` and stands in `mail.rs` at the port, or in `mails/`
 under a word of its own: `mails/password_reset.rs` is `PasswordResetMail`.
@@ -536,6 +536,12 @@ manifest names `crates/*` and `apps/*`, as `nestrs new` writes it.
 It passes over `src/bin/`, whose layout is Cargo's, and over tests: a `tests/` folder,
 a `tests.rs`, a `testing.rs`, what `#[cfg(test)]` or `#[cfg(all(test, …))]` gates, and a
 file only such a `mod` leads to.
+
+It reads one workspace: another inside it, with a root manifest of its own, is read from
+its own root. Two kinds of crate answer for their paths alone, since their files are named
+for something else than their types: a `proc-macro = true` crate, whose file is the
+decorator it expands, and a library's fixture, `publish = false` beside a crate the same
+workspace publishes. No crate of a project `nestrs new` wrote is read as a fixture.
 
 A guard, an interceptor or an exception filter whose own word ends in an edge's is read as
 that edge's: `PrintQueueGuard` in `posts/guard.rs` is refused. Put it in the role's plural

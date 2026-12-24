@@ -611,8 +611,7 @@ Ours are held to semver from their first release: each design is settled before 
   - guards written the same way on every edge, and the modules every app copies kept by the framework;
   - `#[throttle]` in place of `#[meta(Throttle::…)]`, `replicas = one` without quotes, a one-call `main`;
   - an error nobody described answered opaquely through `?` alone, and a log line that names no target;
-  - an interceptor or an exception filter bound on an edge it does not serve refused at compile time;
-  - `nestrs lint` run over the framework's own crates.
+  - an interceptor or an exception filter bound on an edge it does not serve refused at compile time.
 - **To build with item 11**: an entity under the name the app writes, a relation loaded by one call, an authorized row
   and its answer each said once, a tenant said once in a policy, one spelling for an action.
 - **Constraints**: exposure stays explicit, rows stay filtered, an authorization stays declared in sight, and no compile

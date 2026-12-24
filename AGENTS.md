@@ -79,7 +79,7 @@ lists.
   before proposing a capability, and start none it lists without the owner's yes.
 
 ```bash
-just lint   # fmt, workflows, clippy, each capability alone, dependency policy
+just lint   # fmt, workflows, names and paths, clippy, each capability alone, dependency policy
 just test   # every test (nextest) + doctests, against Postgres, Redis and S3
 just doc    # rustdoc, private items included, warnings denied
 just ci     # every check CI runs: lint, docs and tests

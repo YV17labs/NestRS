@@ -12,7 +12,7 @@ use nest_rs_opentelemetry::{OpenTelemetry, OpenTelemetryConfig, OpenTelemetryErr
 
 use crate::{console_vars, init_under, refused_under};
 
-const CHILD_TEST: &str = "init::init_child_process";
+const CHILD_TEST: &str = "open_telemetry::init_child_process";
 
 /// A value whose text panics as the subscriber writes it.
 struct Unwritable;

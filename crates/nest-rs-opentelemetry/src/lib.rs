@@ -38,7 +38,6 @@ mod durations;
 mod error;
 #[cfg(feature = "otlp")]
 mod id_generator;
-mod init;
 #[cfg(feature = "otlp")]
 mod instruments;
 #[cfg(feature = "otlp")]
@@ -47,6 +46,7 @@ mod linker;
 mod metrics;
 #[cfg(feature = "otlp")]
 mod module;
+mod open_telemetry;
 #[cfg(feature = "otlp")]
 mod otlp;
 #[cfg(feature = "otlp")]
@@ -54,8 +54,6 @@ mod process_metrics;
 mod propagators;
 #[cfg(feature = "otlp")]
 mod said_errors;
-#[cfg(feature = "otlp")]
-mod sampler;
 mod signal;
 #[cfg(test)]
 mod testing;
@@ -67,15 +65,17 @@ mod unit_durations;
 mod unit_records;
 #[cfg(feature = "otlp")]
 mod unit_spans;
+#[cfg(feature = "otlp")]
+mod unsampled_starts;
 
 #[cfg(feature = "otlp")]
 pub use attribute::{Attribute, AttributeValue};
 pub use config::{DEFAULT_METRIC_INTERVAL, OpenTelemetryConfig};
 pub use error::OpenTelemetryError;
-pub use init::{FLUSH_TIMEOUT, OpenTelemetry};
 #[cfg(feature = "otlp")]
 pub use instruments::{Counter, Gauge, Histogram, UpDownCounter};
 #[cfg(feature = "otlp")]
 pub use metrics::{Describe, Metrics};
 #[cfg(feature = "otlp")]
 pub use module::OpenTelemetryModule;
+pub use open_telemetry::{FLUSH_TIMEOUT, OpenTelemetry};

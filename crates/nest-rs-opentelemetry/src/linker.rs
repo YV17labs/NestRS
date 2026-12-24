@@ -14,7 +14,7 @@ use opentelemetry::trace::{SpanContext, SpanId, SpanKind, TraceContextExt, Trace
 use opentelemetry_sdk::trace::{Sampler, SamplingDecision, ShouldSample};
 use tracing_opentelemetry::{OpenTelemetrySpanExt, SetParentError};
 
-use crate::sampler::AdoptUnsampledStarts;
+use crate::unsampled_starts::AdoptUnsampledStarts;
 
 use nest_rs_core::Correlation;
 use nest_rs_core::operation_log::Unit;

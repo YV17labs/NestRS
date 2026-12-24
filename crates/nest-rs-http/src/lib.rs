@@ -63,6 +63,7 @@ mod probe;
 mod problem;
 mod query;
 mod raw_body;
+mod rejected_credential;
 mod request;
 mod response;
 mod response_body;
@@ -255,7 +256,6 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
-    pub use crate::ambient::RejectedCredential;
     pub use crate::canonical_host::CanonicalHost;
     pub use crate::controller::{
         ControllerHost, HttpRouteParts, http_controller_meta, http_route_meta, route_denials,
@@ -287,6 +287,7 @@ pub mod __private {
     pub use crate::pipe::piped;
     pub use crate::probe::ProbeHost;
     pub use crate::problem::{framework_sentence, method_not_allowed};
+    pub use crate::rejected_credential::RejectedCredential;
     pub use crate::request::answers_every_method;
     pub use crate::response::{IntoResult, RouteReturn, RouteReturnFallback};
     pub use crate::route_site::{

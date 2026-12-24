@@ -8,7 +8,7 @@ use nest_rs_queue::{CheckpointStore, QueueError};
 use serde_json::Value;
 
 use super::consumer::Lease;
-use super::error::CheckpointFenced;
+use super::error::CheckpointFencedError;
 use super::layout::{GROUP, QueueKeys};
 use super::scripts::SCRIPTS;
 use crate::RedisConnection;
@@ -76,6 +76,6 @@ impl<I: Instance> CheckpointStore for RedisCheckpoint<I> {
             )
             .await
             .map_err(QueueError::backend)?;
-        (written == 1).ok_or_else(|| QueueError::backend(CheckpointFenced))
+        (written == 1).ok_or_else(|| QueueError::backend(CheckpointFencedError))
     }
 }

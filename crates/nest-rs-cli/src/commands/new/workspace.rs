@@ -8,7 +8,7 @@ use crate::port::next_http_port;
 use crate::scaffold::{Renderer, Scaffold, ensure_lines, rustfmt};
 use crate::templates::{hello, shared, workspace};
 
-use super::command::with_env_prefix;
+use super::run::with_env_prefix;
 use super::{queue_agent_files, queue_env_files};
 
 const HELLO_APP_PORT: u16 = 3000;

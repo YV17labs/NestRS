@@ -134,7 +134,8 @@ law's, and taken leaves that type nothing to refuse, but where the refusal says
 which other type of the file holds the name (`lint/role.rs`,
 `decisions/a-name-finds-its-file.md`). It refuses a path climbing two levels or more in
 every source but a test's, and `g entity` writes a moved file's paths from the crate's
-root (`decisions/a-path-climbs-one-level.md`).
+root (`decisions/a-path-climbs-one-level.md`). `just lint` runs it over the framework's own
+crates, built from the tree under test.
 
 **A generator wires what it wrote into the app that serves it**, from
 anywhere in the workspace, writing in one edit every import its code needs

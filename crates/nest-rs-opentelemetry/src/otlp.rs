@@ -228,7 +228,7 @@ pub(crate) struct Exporters {
     pub tracer_provider: SdkTracerProvider,
     /// The sampler the provider was built with, which the linker asks where a
     /// unit's span holds no SDK span.
-    pub unit_sampler: crate::sampler::AdoptUnsampledStarts<Sampler>,
+    pub unit_sampler: crate::unsampled_starts::AdoptUnsampledStarts<Sampler>,
     /// Whether the traces export.
     pub traces_export: bool,
     /// `Some` only when the metrics export.
@@ -389,7 +389,7 @@ fn build_reading(
         .get(&Key::new(SERVICE_NAME))
         .map_or_default(|name| name.to_string());
 
-    let unit_sampler = crate::sampler::AdoptUnsampledStarts(sampler.clone());
+    let unit_sampler = crate::unsampled_starts::AdoptUnsampledStarts(sampler.clone());
     let mut tracer_builder = tracer_provider(resource.clone(), sampler, span_limits);
     if let (Some(export), Some(client)) = (&traces, traces_client) {
         let span_exporter = export
@@ -473,7 +473,7 @@ fn tracer_provider(
         // The SDK adopts the framework's ids rather than minting a second pair; see
         // `id_generator`.
         .with_id_generator(crate::id_generator::AdoptFrameworkIds::default())
-        .with_sampler(crate::sampler::AdoptUnsampledStarts(sampler))
+        .with_sampler(crate::unsampled_starts::AdoptUnsampledStarts(sampler))
         .with_span_limits(span_limits)
 }
 

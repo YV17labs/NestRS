@@ -16,7 +16,7 @@ use crate::naming::Transport;
 pub(super) struct Source {
     /// Every top-level type, trait and alias, in source order.
     pub(super) types: Vec<Declared>,
-    /// Those a vocabulary file's stem is read against: no alias, no union.
+    /// Those a vocabulary file is judged by: no alias, no union.
     pub(super) vocabulary: Vec<String>,
     /// Each name the file's imports bind, a glob's aside, with the path it stands for.
     pub(super) imported: BTreeMap<String, Vec<String>>,
@@ -30,7 +30,11 @@ impl Source {
         if file.attrs.iter().any(is_cfg_test) {
             return source;
         }
-        let items = || file.items.iter().filter(|item| !is_test_only(item));
+        let written: Vec<Item> = file.items.iter().filter_map(items_of).flatten().collect();
+        let items = || {
+            let own = file.items.iter().chain(&written);
+            own.filter(|item| !is_test_only(item))
+        };
 
         let mut imports = Imports::default();
         for item in items() {
@@ -238,6 +242,19 @@ pub(super) fn paired(decorator: &str) -> Option<Role> {
         .into_iter()
         .find(|transport| transport.host_decorator() == decorator)
         .map(Role::Host)
+}
+
+/// The items a macro in item position is given, which `pin_project!` declares as written;
+/// `None` for one that takes anything else.
+fn items_of(item: &Item) -> Option<Vec<Item>> {
+    let Item::Macro(call) = item else {
+        return None;
+    };
+    if is_test_only(item) {
+        return None;
+    }
+    let given: syn::File = call.mac.parse_body().ok()?;
+    Some(given.items)
 }
 
 fn is_framework(root: &str) -> bool {

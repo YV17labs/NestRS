@@ -3,106 +3,10 @@
 
 use std::any::TypeId;
 
-use http::{Extensions, StatusCode};
+use http::StatusCode;
 use nest_rs_core::{Ambient, AmbientValue};
-use nest_rs_guards::{BearerErrorCode, Denial};
 
-use crate::problem::ProblemDetails;
-use crate::response::{IntoResponse, Response};
-
-/// Recorded on a request when an authentication guard evaluated a presented
-/// credential, rejected it, and admitted the request anyway because the route
-/// is `#[public]`.
-///
-/// An [`Ambient`] of the `principal` type then answers the deferred `401`
-/// instead of a `500`; any other missing context stays a wiring bug.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub struct RejectedCredential {
-    /// The principal type the rejected credential would have produced.
-    pub principal: TypeId,
-    /// The client-safe message the guard would have denied with.
-    pub client_message: String,
-    /// The RFC 6750 §3.1 error code this rejection reports on the
-    /// `WWW-Authenticate` challenge, or `None` when §3 says to report none —
-    /// which is the case for a request that carried no credentials at all.
-    pub bearer_error: Option<BearerErrorCode>,
-}
-
-/// The reason a guard's refusal names when it answers a credential a `#[public]`
-/// route set aside: the line filed when it was set aside says why.
-const REJECTED_CREDENTIAL: &str = "rejected_credential";
-
-/// Why no guard's value is there to read.
-enum Absent<'a> {
-    /// A `#[public]` route admitted a credential it refused: the deferred `401`.
-    Deferred(&'a RejectedCredential),
-    /// The guard that attaches the value never ran: a wiring `500`.
-    Unwired,
-}
-
-impl RejectedCredential {
-    /// A credential rejected on its way to a `P` principal, the guard's
-    /// client-safe message and its RFC 6750 §3.1 error code beside it.
-    pub fn of<P: 'static>(
-        client_message: impl Into<String>,
-        bearer_error: Option<BearerErrorCode>,
-    ) -> Self {
-        Self {
-            principal: TypeId::of::<P>(),
-            client_message: client_message.into(),
-            bearer_error,
-        }
-    }
-
-    /// The deferred `401` as a guard answers it, reading the principal it requires
-    /// on the route ([`Self::deferred`]'s words and challenge).
-    pub(crate) fn denial(&self) -> Denial {
-        let message = self.client_message.clone();
-        match self.bearer_error {
-            Some(code) => Denial::invalid_credential(message, code),
-            None => Denial::unauthorized(message),
-        }
-        .with_reason(REJECTED_CREDENTIAL)
-    }
-
-    /// The deferred `401`: the guard's client-safe message, and the RFC 6750
-    /// challenge it would have stamped.
-    fn deferred(&self) -> Response {
-        let mut response = ProblemDetails::unauthorized()
-            .with_detail(self.client_message.clone())
-            .into_response();
-        if let Some(code) = self.bearer_error {
-            crate::challenge::stamp_bearer_error_on(response.headers_mut(), code);
-        }
-        response
-    }
-}
-
-/// What a guard attached, or why it is absent.
-fn read<T: AmbientValue + Clone>(extensions: &Extensions) -> Result<Ambient<T>, Absent<'_>> {
-    if let Ok(attached) = nest_rs_core::__private::attached::<T>() {
-        return Ok(attached);
-    }
-    if let Some(rejected) = extensions
-        .get::<RejectedCredential>()
-        .filter(|r| r.principal == TypeId::of::<T>())
-    {
-        tracing::debug!(
-            target: crate::target::HTTP,
-            context_type = nest_rs_core::__private::short_type_name::<T>(),
-            "public route needs the principal a rejected credential never produced — answering the deferred 401",
-        );
-        return Err(Absent::Deferred(rejected));
-    }
-    // The type name belongs in the log, never the response body.
-    tracing::error!(
-        target: crate::target::HTTP,
-        context_type = nest_rs_core::__private::short_type_name::<T>(),
-        "missing request context — the guard that attaches it did not run on this route",
-    );
-    Err(Absent::Unwired)
-}
+use crate::rejected_credential::RejectedCredential;
 
 /// Reads the `T` a guard attached with `UnitContext::attach` — ambient for the
 /// rest of the request once the guards passed.
@@ -115,17 +19,39 @@ impl<'a, T: AmbientValue + Clone> crate::FromRequest<'a> for Ambient<T> {
         req: &'a crate::Request,
         _body: &mut crate::RequestBody,
     ) -> crate::Result<Self> {
-        read(req.extensions()).map_err(|absent| match absent {
-            Absent::Deferred(rejected) => crate::HttpError::from_response(rejected.deferred()),
-            Absent::Unwired => crate::HttpError::from_status(StatusCode::INTERNAL_SERVER_ERROR),
-        })
+        if let Ok(attached) = nest_rs_core::__private::attached::<T>() {
+            return Ok(attached);
+        }
+        if let Some(rejected) = req
+            .extensions()
+            .get::<RejectedCredential>()
+            .filter(|r| r.principal == TypeId::of::<T>())
+        {
+            tracing::debug!(
+                target: crate::target::HTTP,
+                context_type = nest_rs_core::__private::short_type_name::<T>(),
+                "public route needs the principal a rejected credential never produced — answering the deferred 401",
+            );
+            return Err(crate::HttpError::from_response(rejected.deferred()));
+        }
+        // The type name belongs in the log, never the response body.
+        tracing::error!(
+            target: crate::target::HTTP,
+            context_type = nest_rs_core::__private::short_type_name::<T>(),
+            "missing request context — the guard that attaches it did not run on this route",
+        );
+        Err(crate::HttpError::from_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_guards::BearerErrorCode;
+
     use super::*;
-    use crate::{FromRequest, Request, Result};
+    use crate::{FromRequest, Request, Response, Result};
 
     #[derive(Clone)]
     struct Principal(&'static str);

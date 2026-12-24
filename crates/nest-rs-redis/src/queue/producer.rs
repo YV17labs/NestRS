@@ -28,7 +28,7 @@ use nest_rs_queue::{
 };
 
 use super::backend::BACKEND;
-use super::error::UnexpectedReply;
+use super::error::UnexpectedReplyError;
 use super::layout::{GROUP, QueueKeys};
 use super::scripts::SCRIPTS;
 use crate::RedisConnection;
@@ -188,7 +188,7 @@ impl<I: Instance> JobProducer for RedisQueueProducer<I> {
                     .filter(|(at, _)| *at < pushed)
                     .map(|(_, holder)| holder);
                 let Some(holder) = held else {
-                    return Err(QueueError::backend(UnexpectedReply {
+                    return Err(QueueError::backend(UnexpectedReplyError {
                         call: "the push",
                         expected: "the position of a job pushed, and a job id",
                     }));
@@ -198,7 +198,7 @@ impl<I: Instance> JobProducer for RedisQueueProducer<I> {
                     holder: JobId::parse(&holder)?,
                 })
             }
-            _ => Err(QueueError::backend(UnexpectedReply {
+            _ => Err(QueueError::backend(UnexpectedReplyError {
                 call: "the push",
                 expected: "0, or a position and a job id",
             })),

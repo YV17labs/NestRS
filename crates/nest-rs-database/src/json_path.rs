@@ -59,6 +59,8 @@ in_document!(bool, i32, i64, f64, &str, String, &String);
 /// value of another type, answers no comparison.
 pub struct JsonPath<E> {
     document: Expr,
+    /// Whether it may be null.
+    nullable: bool,
     /// Each as a document writes it, between its quotes.
     keys: Vec<String>,
     of: PhantomData<fn() -> E>,
@@ -112,22 +114,24 @@ impl<E> JsonPath<E> {
     fn holds(self, value: Result<String, &'static str>) -> Condition<E> {
         let keys = self.keys.iter().rev();
         let held = value.map(|value| keys.fold(value, |held, key| format!("{{{key}:{held}}}")));
-        let slots = vec![self.document, Expr::Value(Value::Json(held))];
-        Condition::written(&["", " @> ", ""], slots)
+        let slots = vec![self.document.clone(), Expr::Value(Value::Json(held))];
+        let holds = Condition::written(&["", " @> ", ""], slots);
+        holds.false_of_a_null(self.document, self.nullable)
     }
 
     /// Strict, or an array standing there would answer by any of its items.
     fn ordered(self, op: &str, value: &impl InDocument) -> Condition<E> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.keys.join("."));
         let vars = written(value).map(|value| format!(r#"{{"v":{value}}}"#));
-        Condition::written(
+        let past = Condition::written(
             &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
-                self.document,
+                self.document.clone(),
                 Expr::Value(Value::Text(path)),
                 Expr::Value(Value::Json(vars)),
             ],
-        )
+        );
+        past.false_of_a_null(self.document, self.nullable)
     }
 }
 
@@ -140,6 +144,7 @@ macro_rules! documents {
                 let keys = keys.keys().into_iter();
                 JsonPath {
                     document: self.into(),
+                    nullable: T::NULLABLE,
                     keys: keys.map(|key| serde_json::Value::from(key).to_string()).collect(),
                     of: PhantomData,
                 }
@@ -148,7 +153,9 @@ macro_rules! documents {
             /// It holds `key`, whatever stands there.
             pub fn has_key(self, key: impl Given<String>) -> Condition<E> {
                 let key = Expr::Value(Scalar::into_value(key.given()));
-                Condition::written(&["", " ? ", ""], vec![self.into(), key])
+                let document: Expr = self.into();
+                let has = Condition::written(&["", " ? ", ""], vec![document.clone(), key]);
+                has.false_of_a_null(document, T::NULLABLE)
             }
         }
     )+};

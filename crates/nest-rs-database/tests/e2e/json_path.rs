@@ -9,7 +9,7 @@ use crate::harness::{empty, execute, pool};
 #[entity]
 struct Account {
     id: i64,
-    preferences: Json<serde_json::Value>,
+    preferences: Option<Json<serde_json::Value>>,
 }
 
 #[tokio::test]
@@ -17,12 +17,13 @@ async fn a_path_asks_a_document_and_another_shape_answers_nothing() {
     let database = empty().await;
     execute(
         &database,
-        r#"CREATE TABLE account (id bigint PRIMARY KEY, preferences jsonb NOT NULL);
+        r#"CREATE TABLE account (id bigint PRIMARY KEY, preferences jsonb);
          INSERT INTO account VALUES
              (1, '{"theme":"dark","retries":4,"languages":["fr","en"],"notifications":{"email":true}}'),
              (2, '{"theme":"light","retries":10.0,"languages":[]}'),
              (3, '{"theme":["dark"],"retries":[9],"languages":"fr"}'),
-             (4, '{}')"#,
+             (4, '{}'),
+             (5, NULL)"#,
     )
     .await;
     let pool = pool(database.url());
@@ -39,8 +40,13 @@ async fn a_path_asks_a_document_and_another_shape_answers_nothing() {
         (path("languages").contains("fr"), &[1]),
         (path("languages").len().eq(0), &[2]),
         (path("languages").len().gt(1), &[1]),
-        (path("languages").len().is_null(), &[3, 4]),
+        (path("languages").len().is_null(), &[3, 4, 5]),
         (Account::preferences.has_key("theme"), &[1, 2, 3]),
+        // A null document holds nothing, which is an answer.
+        (!path("theme").eq("dark"), &[2, 3, 4, 5]),
+        (!path("retries").gt(4), &[1, 3, 4, 5]),
+        (!path("languages").contains("fr"), &[2, 3, 4, 5]),
+        (!Account::preferences.has_key("theme"), &[4, 5]),
     ];
     for (place, (condition, ids)) in conditions.into_iter().enumerate() {
         let kept = Select::unscoped().filter(condition);

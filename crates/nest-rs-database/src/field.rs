@@ -253,16 +253,11 @@ where
     T: ColumnType<Scalar = C::Scalar>,
 {
     let held = Expr::from(column);
-    let node = match value.into_value() {
-        Value::Null(_) => Node::Null(held, true),
+    match value.into_value() {
+        Value::Null(_) => Condition::new(Node::Null(held, true)),
         value => {
             let is = Node::compare(held.clone(), Op::Eq, Expr::Value(value));
-            if C::NULLABLE {
-                Node::All(vec![is, Node::Null(held, false)])
-            } else {
-                is
-            }
+            Condition::new(is).false_of_a_null(held, C::NULLABLE)
         }
-    };
-    Condition::new(node)
+    }
 }

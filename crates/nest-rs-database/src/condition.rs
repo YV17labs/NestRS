@@ -112,6 +112,15 @@ impl<E> Condition<E> {
         Self::new(Node::Holds(Expr::Written(texts, slots)))
     }
 
+    /// The same, and false where `held` is null, of which SQL answers nothing: `!` before it
+    /// then keeps the row.
+    pub(crate) fn false_of_a_null(self, held: Expr, nullable: bool) -> Self {
+        if !nullable {
+            return self;
+        }
+        Self::new(Node::All(vec![self.node, Node::Null(held, false)]))
+    }
+
     /// The one every row meets.
     pub fn always() -> Self {
         Self::new(Node::All(Vec::new()))

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 struct User {
     id: i64,
     preferences: Json<serde_json::Value>,
+    settings: Option<Json<serde_json::Value>>,
 }
 
 #[test]
@@ -21,7 +22,7 @@ fn a_path_is_bound_and_never_written() {
     let past = r#"(jsonb_path_exists(t1."preferences", ($1::text)::jsonpath, ($2::jsonb)))"#;
     let len = r#"(jsonb_path_query_first(t1."preferences", ($1::text)::jsonpath, '{}', true)::integer) > $2::integer"#;
     let path = |keys| User::preferences.path(keys);
-    let conditions: [(Condition<User>, &str, Vec<Value>); 8] = [
+    let conditions: [(Condition<User>, &str, Vec<Value>); 11] = [
         (
             path("theme").eq("dark"),
             holds,
@@ -63,6 +64,21 @@ fn a_path_is_bound_and_never_written() {
         (
             User::preferences.has_key("theme"),
             r#"(t1."preferences" ? ($1::text))"#,
+            vec![text("theme")],
+        ),
+        (
+            User::settings.path("theme").eq("dark"),
+            r#"((t1."settings" @> ($1::jsonb)) AND t1."settings" IS NOT NULL)"#,
+            vec![json(r#"{"theme":"dark"}"#)],
+        ),
+        (
+            User::settings.path("retries").gt(3),
+            r#"((jsonb_path_exists(t1."settings", ($1::text)::jsonpath, ($2::jsonb))) AND t1."settings" IS NOT NULL)"#,
+            vec![text(r#"strict $ ? (@."retries" > $v)"#), json(r#"{"v":3}"#)],
+        ),
+        (
+            User::settings.has_key("theme"),
+            r#"((t1."settings" ? ($1::text)) AND t1."settings" IS NOT NULL)"#,
             vec![text("theme")],
         ),
     ];

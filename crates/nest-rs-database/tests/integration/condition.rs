@@ -1,0 +1,266 @@
+//! What each condition writes, always one operand, and the values bound beside it.
+
+use nest_rs_core::Secret;
+use nest_rs_database::__private::{Condition, Entity, Select, SqlType, Timestamp, Value};
+use nest_rs_orm_macros::entity;
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Post {
+    id: i64,
+    title: String,
+    slug: Option<String>,
+    votes: i64,
+    likes: Option<i64>,
+    token: Secret<String>,
+    #[column(generated)]
+    score: i64,
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity(soft_delete)]
+struct Comment {
+    id: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.into())
+}
+
+fn texts(values: &[&str]) -> Value {
+    Value::List(
+        SqlType::Text,
+        values.iter().map(|value| text(value)).collect(),
+    )
+}
+
+/// What a select filtered by each of `conditions` writes past its live rows.
+fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (String, Vec<Value>) {
+    let all = Select::<E>::unscoped();
+    let select = conditions.into_iter().fold(all, Select::filter);
+    let statement = select.statement();
+    let head = Select::<E>::unscoped().statement();
+    let past = statement.text().strip_prefix(head.text());
+    let past = past.expect("the select of its live rows");
+    (past.to_owned(), statement.values().to_vec())
+}
+
+#[test]
+fn a_condition_is_one_operand_and_every_value_is_bound() {
+    let one = Value::BigInt(1);
+    let two = Value::BigInt(2);
+    let ones = Value::List(SqlType::BigInt, vec![one.clone()]);
+    for (condition, operand, values) in [
+        (
+            Post::votes.eq(1),
+            r#"t1."votes" = $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::votes.ne(1),
+            r#"t1."votes" <> $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::votes.gt(1),
+            r#"t1."votes" > $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::votes.gte(1),
+            r#"t1."votes" >= $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::votes.lt(1),
+            r#"t1."votes" < $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::likes.lte(1),
+            r#"t1."likes" <= $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::likes.is_distinct_from(1),
+            r#"t1."likes" IS DISTINCT FROM $1::bigint"#,
+            vec![one.clone()],
+        ),
+        (
+            Post::title.eq("a"),
+            r#"t1."title" = $1::text"#,
+            vec![text("a")],
+        ),
+        (
+            Post::slug.eq(String::from("a")),
+            r#"t1."slug" = $1::text"#,
+            vec![text("a")],
+        ),
+        (
+            Post::token.eq(Secret::from("a")),
+            r#"t1."token" = $1::text"#,
+            vec![text("a")],
+        ),
+        (
+            Post::votes.gt(Post::likes),
+            r#"t1."votes" > t1."likes""#,
+            vec![],
+        ),
+        (
+            Post::score.gt(Post::votes),
+            r#"t1."score" > t1."votes""#,
+            vec![],
+        ),
+        (
+            Post::votes.lt(Post::score),
+            r#"t1."votes" < t1."score""#,
+            vec![],
+        ),
+        (Post::slug.is_null(), r#"t1."slug" IS NULL"#, vec![]),
+        (Post::slug.is_not_null(), r#"t1."slug" IS NOT NULL"#, vec![]),
+        (
+            Post::votes.is_in([1]),
+            r#"t1."votes" = ANY($1::bigint[])"#,
+            vec![ones.clone()],
+        ),
+        (
+            Post::votes.not_in(vec![1]),
+            r#"t1."votes" <> ALL($1::bigint[])"#,
+            vec![ones],
+        ),
+        (
+            Post::votes.within(1..2),
+            r#"(t1."votes" >= $1::bigint AND t1."votes" < $2::bigint)"#,
+            vec![one.clone(), two.clone()],
+        ),
+        (
+            Post::votes.within(..=2),
+            r#"t1."votes" <= $1::bigint"#,
+            vec![two.clone()],
+        ),
+        (
+            Post::title.contains("100%_\\"),
+            r#"t1."title" LIKE $1::text"#,
+            vec![text(r"%100\%\_\\%")],
+        ),
+        (
+            Post::slug.starts_with("a_"),
+            r#"t1."slug" LIKE $1::text"#,
+            vec![text(r"a\_%")],
+        ),
+        (
+            Post::title.ends_with("a"),
+            r#"t1."title" LIKE $1::text"#,
+            vec![text("%a")],
+        ),
+        (
+            Post::title.like("a_%"),
+            r#"t1."title" LIKE $1::text"#,
+            vec![text("a_%")],
+        ),
+        (
+            Post::title.ilike("a%"),
+            r#"t1."title" ILIKE $1::text"#,
+            vec![text("a%")],
+        ),
+        (
+            Post::title.ignore_case().eq("A"),
+            r#"lower(t1."title") = lower($1::text)"#,
+            vec![text("A")],
+        ),
+        (
+            Post::title.eq(Post::slug.ignore_case().ignore_case()),
+            r#"lower(t1."title") = lower(t1."slug")"#,
+            vec![],
+        ),
+        (
+            Post::title.ignore_case().is_in(["A", "b"]),
+            r#"lower(t1."title") = ANY(ARRAY(SELECT lower(v) FROM unnest($1::text[]) WITH ORDINALITY AS u(v, n) ORDER BY n))"#,
+            vec![texts(&["A", "b"])],
+        ),
+        (
+            Post::votes.eq(1) & Post::votes.eq(2) & Post::slug.is_null(),
+            r#"(t1."votes" = $1::bigint AND t1."votes" = $2::bigint AND t1."slug" IS NULL)"#,
+            vec![one.clone(), two.clone()],
+        ),
+        (
+            Post::votes.eq(1) | Post::votes.eq(2) & Post::slug.is_null() | Condition::never(),
+            r#"(t1."votes" = $1::bigint OR (t1."votes" = $2::bigint AND t1."slug" IS NULL))"#,
+            vec![one.clone(), two.clone()],
+        ),
+        (
+            !(Post::votes.eq(1) | Post::votes.eq(2)),
+            r#"NOT ((t1."votes" = $1::bigint OR t1."votes" = $2::bigint))"#,
+            vec![one, two],
+        ),
+        (!Post::slug.is_null(), r#"NOT (t1."slug" IS NULL)"#, vec![]),
+        (Condition::always(), "TRUE", vec![]),
+        (Condition::never(), "FALSE", vec![]),
+        (
+            Condition::always() & Post::slug.is_null(),
+            r#"t1."slug" IS NULL"#,
+            vec![],
+        ),
+    ] {
+        assert_eq!(written([condition]), (format!(" WHERE {operand}"), values));
+    }
+}
+
+#[test]
+fn several_filters_are_each_met_beside_the_live_rows() {
+    let of = |held: i64| Post::votes.eq(held) | Post::likes.eq(held);
+    let (text, values) = written([of(1), of(2)]);
+    assert_eq!(
+        text,
+        r#" WHERE (t1."votes" = $1::bigint OR t1."likes" = $2::bigint) AND (t1."votes" = $3::bigint OR t1."likes" = $4::bigint)"#
+    );
+    assert_eq!(values, [1, 1, 2, 2].map(Value::BigInt));
+
+    let live = Comment::id.eq(1) | Comment::id.eq(2);
+    let (text, _) = written([live, Condition::never()]);
+    assert_eq!(
+        text,
+        r#" AND (t1."id" = $1::bigint OR t1."id" = $2::bigint) AND FALSE"#
+    );
+}
+
+#[test]
+fn a_value_is_given_owned_or_borrowed() {
+    let typed = (
+        String::from("a"),
+        1_i64,
+        Secret::from("a"),
+        vec![String::from("a"), String::from("b")],
+    );
+    let (title, votes, token, titles) = &typed;
+    let words: &[&str] = &["a", "b"];
+    let word: &&str = &words[0];
+    let many: &[i64] = &[1, 2];
+    for (borrowed, owned) in [
+        (Post::title.eq(title), Post::title.eq("a")),
+        (Post::title.eq(word), Post::title.eq("a")),
+        (Post::votes.gt(votes), Post::votes.gt(1)),
+        (Post::token.eq(token), Post::token.eq(Secret::from("a"))),
+        (Post::title.contains(title), Post::title.contains("a")),
+        (Post::title.is_in(titles), Post::title.is_in(["a", "b"])),
+        (Post::title.is_in(words), Post::title.is_in(["a", "b"])),
+        (Post::votes.not_in(many), Post::votes.not_in([1, 2])),
+        (Post::votes.within(votes..), Post::votes.within(1..)),
+        (
+            Post::title.within(title..=title),
+            Post::title.within("a"..="a"),
+        ),
+        (Post::title.within(..word), Post::title.within(.."a")),
+        (
+            Post::title.within(..=String::from("a")),
+            Post::title.within(..=word),
+        ),
+        (
+            Post::title.within(title..&titles[1]),
+            Post::title.within("a".."b"),
+        ),
+    ] {
+        assert_eq!(written([borrowed]), written([owned]));
+    }
+}

@@ -170,6 +170,9 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-fat"]
 # The one zone database: `#[cron(tz)]` is checked against it and the scheduler
 # reads it, never the host's zoneinfo, so the two cannot disagree.
 jiff-tzdb = "1.0"
+# The instants of the framework's own ORM, private to nest-rs-database. The key takes
+# jiff's name back when croner leaves 0.2.
+jiff1 = { package = "jiff", version = "1.1", default-features = false, features = ["std"] }
 
 # Public. `=`: nest-rs-redis opens each Cluster node through
 # `ClusterClient::get_async_generic_connection`, which is `#[doc(hidden)]`.

@@ -13,10 +13,12 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::connection::Connection;
 use crate::dialer::{Dialer, retried};
+use crate::engine::Answer;
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::pool::Shared;
 use crate::statement::{Kind, Statement};
 use crate::target::ORM;
+use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -64,24 +66,64 @@ impl Lease {
     /// Dropped before it answers, it closes the connection it ran on: what the server
     /// was doing goes on there until its own bound.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
+        self.read(statement).await.map(|(rows, _)| rows)
+    }
+
+    /// How many rows `statement` reads or writes, and the values it reads, row by row.
+    ///
+    /// Behind a pooler, outside a transaction, one with values runs in one of its own: sqlx
+    /// prepares in one exchange and runs in the next, which the pooler may give another of
+    /// its connections (`.claude/upstream/sqlx.md`).
+    pub(crate) async fn read(
+        &mut self,
+        statement: &Statement,
+    ) -> Result<(u64, Vec<Value>), EngineError> {
+        let alone = self.pool.dialer.config.pooler.is_some()
+            && statement.bound.is_some()
+            && self.transaction == Transaction::Closed;
+        if alone {
+            self.answer(&Statement::begin()).await?;
+        }
+        let answer = self.answer(statement).await;
+        let read = answer.and_then(|answer| Ok((answer.rows, answer.values?)));
+        if !alone {
+            return read;
+        }
+        let end = if read.is_ok() {
+            Statement::commit()
+        } else {
+            Statement::rollback()
+        };
+        let ended = self.answer(&end).await;
+        let read = read?;
+        ended?;
+        Ok(read)
+    }
+
+    /// What the server answers `statement`, said in its one line and recorded once.
+    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
-        let answer = self.sent(*statement).await;
+        let answer = self.sent(statement).await;
         let answer = self.settled(statement.kind, answer);
+        let met = match &answer {
+            Ok(answer) => answer.values.as_ref().err(),
+            Err(met) => Some(met),
+        };
         tracing::debug!(
             target: ORM,
             summary = %statement,
-            rows = answer.as_ref().ok(),
-            error = answer.as_ref().err().map(|met| nest_rs_core::error_message(met)),
+            rows = answer.as_ref().ok().map(|answer| answer.rows),
+            error = met.map(|met| nest_rs_core::error_message(met)),
             duration_ms = duration_ms(started),
-            text = statement.text,
+            text = statement.text(),
             "statement",
         );
         operation.ended_with(answer.as_ref().map(drop).map_err(failure));
         answer
     }
 
-    async fn sent(&mut self, statement: Statement) -> Result<u64, EngineError> {
+    async fn sent(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
         let config = &self.pool.dialer.config;
         let (wait, began) = (config.statement_wait(), tokio::time::Instant::now());
         let left = || wait.saturating_sub(began.elapsed());
@@ -99,16 +141,14 @@ impl Lease {
     }
 
     /// `answer`, once the transaction stands where it leaves it.
-    fn settled(
-        &mut self,
-        kind: Kind,
-        answer: Result<u64, EngineError>,
-    ) -> Result<u64, EngineError> {
+    fn settled<T>(&mut self, kind: Kind, answer: Result<T, EngineError>) -> Result<T, EngineError> {
         let was = self.transaction;
         self.transaction = match (kind, &answer) {
             (Kind::Begin, Ok(_)) => Transaction::Open,
             // A `COMMIT` the server refuses ends its transaction all the same.
             (Kind::Commit, _) | (Kind::Rollback, Ok(_)) => Transaction::Closed,
+            // Never sent, so the server's transaction stands.
+            (_, Err(met)) if met.class() == ErrorClass::Unwritable => was,
             (_, Err(_)) if was == Transaction::Open => Transaction::Aborted,
             _ => was,
         };

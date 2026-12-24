@@ -30,7 +30,7 @@ async fn a_statement_given_up_leaves_the_server_soon_after() {
 
     let calling = pool(database.url());
     let sleep = write("SELECT pg_sleep(60)");
-    let calls = [lock, sleep, sleep].map(|statement| {
+    let calls = [lock, sleep.clone(), sleep].map(|statement| {
         let pool = calling.clone();
         tokio::spawn(async move { pool.lease().await.expect("a place").run(&statement).await })
     });

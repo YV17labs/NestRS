@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, Unanswered, contained_panic, within};
 use tokio::time::Instant;
 
-use crate::engine::Session;
+use crate::engine::{Answer, Session};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::statement::Statement;
 use crate::target::DATABASE;
@@ -58,12 +58,12 @@ impl Connection {
         self.exchange(wait, |session| session.bound()).await
     }
 
-    /// Run `statement`, for `wait` at most, and answer how many rows it read or wrote.
+    /// Run `statement`, for `wait` at most.
     pub(crate) async fn run(
         &mut self,
-        statement: Statement,
+        statement: &Statement,
         wait: Duration,
-    ) -> Result<u64, EngineError> {
+    ) -> Result<Answer, EngineError> {
         self.exchange(wait, |session| session.run(statement)).await
     }
 
@@ -99,7 +99,8 @@ impl Connection {
         let lost = |met: &EngineError| {
             matches!(
                 met.class(),
-                ErrorClass::ConnectionLost | ErrorClass::Unanswered
+                // Never sent, so a later `COMMIT` would keep a transaction it is missing from.
+                ErrorClass::TooLarge | ErrorClass::ConnectionLost | ErrorClass::Unanswered
             )
         };
         if !answer.as_ref().is_err_and(lost) {

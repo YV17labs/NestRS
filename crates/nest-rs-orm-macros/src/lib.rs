@@ -1,4 +1,4 @@
-//! The macros of `nest-rs-orm`, which re-exports them.
+//! The macros of NestRS's own ORM.
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
@@ -6,7 +6,89 @@ use std::path::Path;
 
 use proc_macro::TokenStream;
 
+mod entity;
+mod index;
+mod literal;
 mod migrations;
+mod relation;
+
+/// Declares a table by the struct its rows are read into: each field is a column, and
+/// its type says what the column holds, an `Option` where it may be null.
+///
+/// A column is read strictly: a `String` holds a `text` or a `varchar`. No field reads a
+/// `citext` or a `char(n)`, whose values the database finds equal where Rust does not:
+/// make the column a `text`, and compare with `.ignore_case()`.
+///
+/// Keys:
+///
+/// - `table = "billing.invoice"` — the table, after its schema and a dot where it has
+///   one; the struct's name in snake case when unsaid.
+/// - `soft_delete` — a deleted row stays, its field `deleted_at: Option<Timestamp>`
+///   saying since when, and no select reads it.
+/// - `unique(org_id, slug)`, `index(org_id, votes)` — two columns or more, in this order,
+///   that no two live rows hold alike, or that rows are found fast by. Each may be
+///   written again; a column alone says it itself.
+///
+/// On a field, `#[column(…)]` takes:
+///
+/// - `name = "ref"` — the column's name; the field's when unsaid.
+/// - `key` — the field is the key, or one of the two to four that make it, in the
+///   struct's order. When no field says it, the key is the field `id`. None is an `Option`
+///   nor a `Secret`: a row is found by its key, which closes every order.
+/// - `generated` — the database computes the column: it is read, never written, so it is
+///   none a delete writes (`deleted_at` under `soft_delete`, the key of a relation saying
+///   `set_null`).
+/// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
+///
+/// No field carries a `#[cfg]`: a table has the same columns in every build.
+///
+/// A field whose type is written `BelongsTo<User>`, never an `Option` of it, is no column of
+/// the row: it says that a column points to a row of `User`, and that column is indexed
+/// without being asked. Its key says that it may point to no row, by being an `Option`. Its
+/// `#[relation(…)]` takes:
+///
+/// - `key = author_id` — the column, of the type of the key it points to, or an `Option` of
+///   it; the field's name and `_id` when unsaid.
+/// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
+///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
+///
+/// The entity gets `Clone` and `Debug`, and one constant per column, under the field's
+/// name and visibility: a method of the entity cannot take a column's name. Any other derive
+/// stands under `#[entity]`: above it, it would read the relations, which are taken off.
+#[proc_macro_attribute]
+pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()
+}
+
+/// Writes a condition in SQL, where no comparison of a column says it.
+///
+/// It takes one literal, which stands between parentheses of its own. Between braces a
+/// slot holds a column or an expression of the entity the select reads, or a value, owned
+/// or borrowed, which is bound and never written:
+/// `condition!("similarity({Post::title}, {typed}) > 0.3")`. A `Vec` or a slice of
+/// what `is_in` takes is one array: `{Post::id} = ANY({ids})`. A column holding a `Secret`
+/// is taken too, and what the text then tells of it is its author's to answer for. A column
+/// always goes in a slot: its bare name reads as another table's once one is joined.
+///
+/// A text that would read a table (`SELECT`, `TABLE`, `VALUES`, `WITH`, a function known
+/// to run a query it is given as a text), close a parenthesis it did not open, or hold a
+/// comment, a second statement, a placeholder or a backslash is a compile error. A
+/// function of the app's own that reads a table is not known here.
+#[proc_macro]
+pub fn condition(input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(literal::condition(input.into())).into()
+}
+
+/// Writes a value the database computes for each row in SQL, with the type it answers,
+/// one a column holds: `expression!("length({Post::title})" as i32)`.
+///
+/// Its text is held to what `condition!` holds one to. A function that answers several rows,
+/// such as `generate_series`, has no place in it: each row read would be answered once per
+/// row of the function's.
+#[proc_macro]
+pub fn expression(input: TokenStream) -> TokenStream {
+    ::nest_rs_codegen::reroot(literal::expression(input.into())).into()
+}
 
 /// `migrations!["20260101_000000_create_post", …]` — the list of an app's
 /// migrations, each read from the crate's `sql/<name>.sql` and compiled into the

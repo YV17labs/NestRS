@@ -75,6 +75,8 @@ mod connection;
 #[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
+mod direct_dialer;
+#[cfg(feature = "postgres")]
 mod engine;
 #[cfg(feature = "postgres")]
 mod engine_error;
@@ -123,6 +125,7 @@ pub mod __private {
     #[cfg(feature = "postgres")]
     pub use crate::{
         config::{DatabaseConfig, Pooler},
+        direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},
         lease::Lease,
         module::{DatabaseModule, DatabaseSetup},

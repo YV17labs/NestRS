@@ -9,7 +9,7 @@ use std::fmt::{self, Write as _};
 ///
 /// It guarantees one line per event, not unambiguous fields: a value can still
 /// read as `x trace_id=…`; JSON is the output a machine parses.
-pub(crate) struct LineSafe<'a, T: ?Sized>(pub(crate) &'a T);
+pub struct LineSafe<'a, T: ?Sized>(pub &'a T);
 
 impl<T: fmt::Debug + ?Sized> fmt::Debug for LineSafe<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

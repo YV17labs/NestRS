@@ -9,6 +9,7 @@
 )]
 
 mod dialer;
+mod direct_dialer;
 mod engines;
 mod harness;
 mod lease;

@@ -114,6 +114,9 @@
   > `PGOPTIONS`, `PGHOSTADDR`, `PGSSLCERT` and `PGSSLKEY` cannot be cleared. Would a
   > constructor reading no variable be welcome?
 
+- **2026-12-24** — `signed_in`, in the same file, is what sets them again now, for the
+  pool's connections and for a command's session.
+
 ## A statement refused with `26000` is sent again
 
 - **Seen** — 0.9.1: outside a transaction, `run` sends a statement once more when the
@@ -122,6 +125,7 @@
   prepared nothing included.
 - **Effect** — none for a statement the server undoes whole. One that commits part of its
   work before it raises that code (`CALL`, a `DO` holding a `COMMIT`) does it twice.
+  A migration outside a transaction whose first answer is that code is sent again too.
 - **Our side** — `Statement::write` in `crates/nest-rs-database/src/statement.rs` says it
   takes neither.
 - **Canary** — none.
@@ -134,3 +138,67 @@
   > `check_stale_plan` retries on `26000` whether or not the statement was a prepared
   > one. For `raw_sql`, which prepares nothing, the retry can only repeat it: a procedure
   > that commits and then raises `26000` commits twice.
+
+## The key Postgres gives a client to cancel with is private
+
+- **Seen** — 0.9.1: a connection keeps its `process_id` and `secret_key`
+  (`sqlx-postgres/src/connection/mod.rs:51`, `:56`, read in `establish.rs:118-119`), both
+  private, and sends no `CancelRequest`.
+- **Effect** — a statement is cancelled by a second session, which signs in. A role with
+  no connection left, or a password renewed since, cannot: the connection is cut, and the
+  server ends the statement by itself.
+- **Our side** — `DirectDialer::cancel` in `crates/nest-rs-database/src/direct_dialer.rs`:
+  `pg_cancel_backend` on the session's pid, asked only of the server that began when the
+  session's did, since after a failover that pid is another's.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — `cancel` sends the request with the key, and signs in no more. `holds`
+  still needs the pid. Half a day.
+- **Ticket** —
+
+  > **Cancel a running Postgres query**
+  >
+  > `PgConnection` holds the process id and the secret key of `BackendKeyData`, and gives
+  > no access to them. A program that has to stop a long statement must open a second
+  > session and call `pg_cancel_backend`, which needs a free connection and a password
+  > still valid. Would a cancel token, usable from another task as libpq's `PQcancel` is,
+  > be welcome?
+
+## `close` does not wait for the server
+
+- **Seen** — 0.9.1: Postgres's `close` sends `Terminate`, then shuts the socket
+  (`sqlx-postgres/src/connection/mod.rs:187-197`). The server says that a statement failed
+  before it has undone it.
+- **Effect** — a process that closes and exits may be gone while the server still undoes
+  its work and holds its locks.
+- **Our side** — `Session::close` in `crates/nest-rs-orm/src/migrations/session.rs` pings
+  first, for five seconds at most: the answer comes once nothing runs any more.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — the ping goes. Minutes.
+- **Ticket** — none: libpq's `PQfinish` does the same. This entry says why the ping is
+  there.
+
+## A connection's socket has no keepalive, and no way to set one
+
+- **Seen** — 0.9.1: `connect_tcp` sets `TCP_NODELAY` alone
+  (`sqlx-core/src/net/socket/mod.rs:184-200`). `PgConnectOptions` has no option for the
+  rest, and `PgConnection` gives no access to its socket.
+- **Effect** — a statement with no bound of its own waits for ever for a server that
+  vanished without closing the socket: a failover, a node lost.
+- **Our side** — `DirectDialer::holds` in `crates/nest-rs-database/src/direct_dialer.rs`
+  asks through a second connection whether the server still holds the session, and
+  `Stop::gone` in `crates/nest-rs-orm/src/migrations/session.rs` asks it every minute.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — the keepalives are set where `signed_in` builds the options, and `gone`,
+  `holds` and `Waits::answer` go. Half a day.
+- **Ticket** —
+
+  > **TCP keepalive options on `PgConnectOptions`**
+  >
+  > A `CREATE INDEX` can run for hours, so no timeout can bound it. When its server fails
+  > over meanwhile, the client's socket is never closed and the query future never
+  > resolves: sqlx sets no keepalive, and offers no way to set one. libpq has
+  > `keepalives_idle`, `keepalives_interval`, `keepalives_count` and `tcp_user_timeout`.
+  > Would the same options be welcome?

@@ -40,7 +40,7 @@ impl Environment {
 
     /// [`from_env`](Self::from_env) and [`declared`](Self::declared) off one
     /// read of the variable, so the two cannot disagree.
-    pub(crate) fn read_declared() -> (Self, Option<Self>) {
+    fn read_declared() -> (Self, Option<Self>) {
         let var = Self::var_name();
         let raw = real_env_var(&var);
         (
@@ -107,6 +107,22 @@ impl Environment {
             Self::Development | Self::Test => false,
         }
     }
+}
+
+/// The environment this process begins in. One that declares none runs as
+/// [`Production`](Environment::Production), said here at `info`: by a boot, and by a
+/// command that begins without one.
+pub fn boot_environment() -> Environment {
+    let (environment, declared) = Environment::read_declared();
+    if declared.is_none() {
+        tracing::info!(
+            target: crate::TARGET,
+            environment = environment.as_str(),
+            declared = false,
+            "no environment declared; running as production",
+        );
+    }
+    environment
 }
 
 /// Whether the process runs a deployed profile, for the kernel's console,

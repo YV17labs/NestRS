@@ -180,7 +180,8 @@ pub fn instance(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// It installs the `SIGINT` / `SIGTERM` handlers before the body runs, so the
 /// first signal stops the boot at its next await or drains the serving app,
-/// and one received before any app exists exits at once with 130 / 143.
+/// and one received before any app exists exits at once with 130 / 143, unless
+/// a command the body runs in place of an app took it.
 ///
 /// It captures the binary's name, version and description from its package's
 /// manifest as the process's `AppIdentity`, before the body runs.

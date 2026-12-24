@@ -4,7 +4,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::ensure;
-use nest_rs_config::{Config as _, ConfigError, Namespaced as _};
+use nest_rs_config::{__private::is_loopback, Config as _, ConfigError, Namespaced as _, Surface};
 use nest_rs_core::{Attempt, Backoff, Proving, Unproved, process_seed, prove};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -19,7 +19,7 @@ use crate::url::Address;
 /// refuses together asks for it.
 const READ_EVERY: Duration = Duration::from_secs(1);
 
-/// What every connection of one pool is opened with.
+/// What every connection of one pool, or of one command, is opened with.
 pub(crate) struct Dialer {
     pub(crate) config: DatabaseConfig,
     /// Its user and its password change with the file the URL is read from.
@@ -30,10 +30,24 @@ pub(crate) struct Dialer {
 
 impl Dialer {
     /// It dials nothing.
+    ///
+    /// A database reached in plaintext off this machine, which only a written
+    /// `sslmode=disable` asks for, is said once at `warn` in a deployed profile.
     pub(crate) fn new(config: &DatabaseConfig) -> Result<Self, ConfigError> {
         config.check()?;
         let address = config.url.address()?;
         address.engine.check()?;
+        let plaintext =
+            address.tls.is_none() && !address.is_socket() && !is_loopback(&address.host);
+        if plaintext && let Some(environment) = Surface::Open.opened_in_deployment() {
+            tracing::warn!(
+                target: DATABASE,
+                environment = environment.as_str(),
+                endpoint = address.endpoint(),
+                "The database is reached in plaintext outside a dev profile: its queries and \
+                 their results travel unencrypted",
+            );
+        }
         Ok(Self {
             address: RwLock::new(Arc::new(address)),
             config: config.clone(),
@@ -134,10 +148,30 @@ impl Dialer {
     pub(crate) async fn boot(&self) -> anyhow::Result<Connection> {
         let address = self.address();
         let endpoint = &*address.endpoint();
-        let config = &self.config;
         tracing::info!(target: DATABASE, endpoint, "connecting to database");
+        let proved = self.dialled(endpoint, || self.proved(&address)).await;
+        let connection = proved.map_err(|met| self.said(&address, met))?;
+        tracing::info!(
+            target: DATABASE,
+            endpoint,
+            max_connections = self.config.max_connections,
+            "database connected",
+        );
+        Ok(connection)
+    }
+
+    /// What `once` opens at `endpoint`, dialled again within the connect timeout while
+    /// what it meets may clear, each time said.
+    pub(crate) async fn dialled<T, F>(
+        &self,
+        endpoint: &str,
+        mut once: impl FnMut() -> F,
+    ) -> Result<T, EngineError>
+    where
+        F: Future<Output = Result<T, EngineError>>,
+    {
         let proved = prove(
-            config.connect_timeout,
+            self.config.connect_timeout,
             Backoff::RECONNECT,
             process_seed(),
             |proving| {
@@ -151,23 +185,21 @@ impl Dialer {
                     );
                 }
             },
-            async |_left| self.proved(&address).await.map_err(attempt),
+            |_left| {
+                let once = once();
+                async { once.await.map_err(attempt) }
+            },
         );
-        let connection = proved.await.map_err(|unproved| {
-            let met = last(unproved);
-            let sentence = self.sentence(&address, &met);
-            anyhow::Error::new(met).context(sentence)
-        })?;
-        tracing::info!(
-            target: DATABASE,
-            endpoint,
-            max_connections = config.max_connections,
-            "database connected",
-        );
-        Ok(connection)
+        proved.await.map_err(last)
     }
 
-    /// What to change after what the boot `met`.
+    /// What was `met`, under one sentence on what to change.
+    pub(crate) fn said(&self, address: &Address, met: EngineError) -> anyhow::Error {
+        let sentence = self.sentence(address, &met);
+        anyhow::Error::new(met).context(sentence)
+    }
+
+    /// What to change after what the first connection `met`.
     fn sentence(&self, address: &Address, met: &EngineError) -> String {
         let of = DatabaseConfig::NAMESPACE;
         let (url, endpoint) = (self.config.url.variable(), address.endpoint());

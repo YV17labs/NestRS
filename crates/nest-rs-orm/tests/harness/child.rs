@@ -1,0 +1,198 @@
+//! `migrate` as a deployment runs it: a process of its own, over a folder of `.sql`
+//! files, with its output, its signals and its exit code.
+
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use nest_rs_codegen::__private::{MigrationDown, MigrationFile, MigrationPart};
+use nest_rs_config::{Environment, var_name};
+use nest_rs_core::EnvPrefix;
+use nest_rs_orm::__private::{Down, Migration, Part, Waits, run};
+
+/// What the child reads: the folder, then the words and the waits.
+const FOLDER: &str = "NEST_RS_ORM_CHILD_FOLDER";
+const WORDS: &str = "NEST_RS_ORM_CHILD_WORDS";
+pub(crate) const WAITS: &str = "NEST_RS_ORM_CHILD_WAITS";
+
+/// libtest writes on the child's first line: what it printed itself follows this one.
+const MARKER: &str = "NEST-RS-ORM-CHILD";
+
+/// The app's `sql/`, written by the test.
+pub(crate) struct Folder(tempfile::TempDir);
+
+impl Folder {
+    pub(crate) fn new(files: &[(&str, &str)]) -> Self {
+        let folder = Self(tempfile::tempdir().expect("a folder"));
+        for (name, text) in files {
+            folder.write(name, text);
+        }
+        folder
+    }
+
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.file(name), text).expect("a file");
+    }
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.0.path().join(format!("{name}.sql"))
+    }
+
+    /// `migrate` over this folder on the database at `url`, in development, writing text.
+    pub(crate) fn on(&self, url: &str) -> Migrate {
+        let set = |name: String, value: &str| (name, value.to_owned());
+        Migrate(vec![
+            set(FOLDER.to_owned(), &self.0.path().to_string_lossy()),
+            set("RUST_LOG".to_owned(), "info"),
+            set(Environment::var_name(), "development"),
+            set(EnvPrefix::var("LOG_FORMAT"), "text"),
+            set(var_name("database", "URL"), url),
+        ])
+    }
+}
+
+/// The variables a run starts with; the last one set under a name counts.
+#[derive(Clone)]
+pub(crate) struct Migrate(Vec<(String, String)>);
+
+impl Migrate {
+    pub(crate) fn var(mut self, name: String, value: &str) -> Self {
+        self.0.push((name, value.to_owned()));
+        self
+    }
+
+    pub(crate) fn start(&self, words: &str) -> Running {
+        let child = Command::new(std::env::current_exe().expect("the test binary"))
+            .args(["--exact", "child::the_command", "--nocapture"])
+            .envs(self.0.iter().map(|(name, value)| (name, value)))
+            .env(WORDS, words)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the child starts");
+        Running(child)
+    }
+
+    /// What it printed, once it exited with `code`.
+    #[track_caller]
+    pub(crate) fn run(&self, words: &str, code: i32) -> String {
+        self.start(words).exits(code)
+    }
+}
+
+pub(crate) struct Running(pub(crate) Child);
+
+impl Running {
+    /// Its code, none where a signal killed it, and what it printed.
+    pub(crate) fn end(mut self) -> (Option<i32>, String) {
+        let mut printed = String::new();
+        let mut stdout = self.0.stdout.take().expect("its output");
+        stdout.read_to_string(&mut printed).expect("UTF-8");
+        let code = self.0.wait().expect("its status").code();
+        let (_, printed) = printed
+            .split_once(&format!("{MARKER}\n"))
+            .unwrap_or_else(|| panic!("the child ran no command: {printed}"));
+        (code, printed.to_owned())
+    }
+
+    #[track_caller]
+    pub(crate) fn exits(self, code: i32) -> String {
+        let (exited, printed) = self.end();
+        assert_eq!(exited, Some(code), "{printed}");
+        printed
+    }
+
+    pub(crate) fn signal(&self, name: &str) {
+        let sent = Command::new("kill")
+            .args([format!("-{name}"), self.0.id().to_string()])
+            .status()
+            .expect("`kill` runs");
+        assert!(sent.success(), "SIG{name} was delivered");
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the parent test hands the child what to run through the environment"
+)]
+fn given(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+#[test]
+fn the_command() {
+    if let Some(folder) = given(FOLDER) {
+        let words = given(WORDS).unwrap_or_default();
+        let words = words.split_whitespace().map(str::to_owned).collect();
+        std::process::exit(command(folder, words, given_waits()).into());
+    }
+}
+
+fn given_waits() -> Waits {
+    let Some(given) = given(WAITS) else {
+        return Waits::default();
+    };
+    let mut millis = given
+        .split(' ')
+        .map(|millis| Duration::from_millis(millis.parse().expect("a wait")));
+    let mut next = || millis.next().expect("each wait");
+    Waits {
+        lock: next(),
+        say: next(),
+        table: next(),
+        stop: next(),
+        answer: next(),
+    }
+}
+
+#[nest_rs_core::main]
+async fn command(folder: String, words: Vec<String>, waits: Waits) -> u8 {
+    println!("\n{MARKER}");
+    run(compiled(&folder), &words, waits).await
+}
+
+/// What `migrations!` compiles, read from `folder` by the same reader.
+fn compiled(folder: &str) -> &'static [Migration] {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .expect("the folder")
+        .map(|entry| entry.expect("a file").path())
+        .collect();
+    files.sort();
+    let migrations: Vec<Migration> = files
+        .iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(path).expect("a file");
+            let file = MigrationFile::read(&text).expect("a migration");
+            Migration {
+                name: leaked(path.file_stem().expect("a name").to_string_lossy()),
+                outside: file.outside,
+                up: part(file.up),
+                down: match file.down {
+                    MigrationDown::Sql(down) => Down::Sql(part(down)),
+                    MigrationDown::Never { why } => Down::Never { why: leaked(why) },
+                },
+            }
+        })
+        .collect();
+    migrations.leak()
+}
+
+fn part(part: MigrationPart) -> Part {
+    Part {
+        sql: leaked(part.sql),
+        line: part.line,
+        statements: part.statements.leak(),
+    }
+}
+
+fn leaked(text: impl Into<String>) -> &'static str {
+    text.into().leak()
+}

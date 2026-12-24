@@ -151,6 +151,7 @@ pub mod __private {
     pub use crate::endpoint::{
         carries_userinfo, endpoint_shown_as_written, is_loopback, value_carries_userinfo,
     };
+    pub use crate::environment::boot_environment;
     pub use crate::field::overlay_json;
     pub use crate::module::{ConfigFeatureSetup, check_feature, feature, queue_feature};
     pub use crate::namespace::ConfigNamespace;

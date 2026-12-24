@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use nest_rs_config::{__private::is_loopback, ConfigError, Surface};
+use nest_rs_config::ConfigError;
 use nest_rs_core::connection_pool::{self, ConnectionPool, PoolConnections};
 use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, within};
 use tokio::runtime::Handle;
@@ -149,28 +149,13 @@ impl ConnectionPool for Shared {
 impl DatabasePool {
     /// The pool `config` describes. It opens no connection, and refuses at once what
     /// no server would take.
-    ///
-    /// A database reached in plaintext off this machine, which only a written
-    /// `sslmode=disable` asks for, is said once at `warn` in a deployed profile.
     pub fn new(config: &DatabaseConfig) -> Result<Self, ConfigError> {
         let dialer = Dialer::new(config)?;
         let address = dialer.address();
-        let endpoint = address.endpoint();
-        let plaintext =
-            address.tls.is_none() && !address.is_socket() && !is_loopback(&address.host);
-        if plaintext && let Some(environment) = Surface::Open.opened_in_deployment() {
-            tracing::warn!(
-                target: DATABASE,
-                environment = environment.as_str(),
-                endpoint,
-                "The database is reached in plaintext outside a dev profile: its queries and \
-                 their results travel unencrypted",
-            );
-        }
         let most = usize::try_from(config.max_connections).unwrap_or(Semaphore::MAX_PERMITS);
         let shared = Arc::new(Shared {
             dialer,
-            name: format!("{endpoint}/{}", address.database),
+            name: format!("{}/{}", address.endpoint(), address.database),
             places: Arc::new(Semaphore::new(most)),
             idle: Mutex::default(),
             closing: CancellationToken::new(),

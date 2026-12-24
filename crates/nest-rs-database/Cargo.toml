@@ -80,6 +80,8 @@ nest-rs-seaorm = { path = "../nest-rs-seaorm" }
 # The e2e suite's own database, created and migrated.
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+# The statements a suite runs on the session `DirectDialer` opens.
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
 # The authority's certificate, in a file the URL names.
 tempfile.workspace = true
 

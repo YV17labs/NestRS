@@ -5,6 +5,10 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "logging")]
+use nest_rs_core::__private::stop_signal;
+#[cfg(feature = "logging")]
+use nest_rs_core::logging::{LogSettings, install_console};
 use nest_rs_core::{
     App, AppLifecycle, BootInterruptedError, Collecting, Container, ContainerBuilder, Module,
     Registering, Transport, hooks, injectable, module,
@@ -129,6 +133,12 @@ mod returns {
 /// Long past every bound a test waits: a step still waiting then was never
 /// stopped.
 const WAITS_FOR: Duration = Duration::from_secs(30);
+
+/// The signal a command heard, then what the next one already holds.
+#[cfg(feature = "logging")]
+const HEARD: &str = "WAY-DOWN-CHILD HEARD";
+#[cfg(feature = "logging")]
+const ALREADY: &str = "WAY-DOWN-CHILD ALREADY";
 
 /// What `main` printed of the error the boot returned.
 const BOOT_FAILED: &str = "WAY-DOWN-CHILD BOOT FAILED";
@@ -428,6 +438,39 @@ async fn run_child(role: String) -> anyhow::Result<()> {
                 .run()
                 .await
         }
+        #[cfg(feature = "logging")]
+        "command" => {
+            install_console(&LogSettings::default());
+            let first = stop_signal("migrate");
+            println!("{READY}");
+            let heard = first.wait().await;
+            println!("{HEARD} {} {}", heard.name(), heard.exit_code());
+            let second = stop_signal("seed");
+            println!(
+                "{ALREADY} {}",
+                second.received().map_or("nothing", |it| it.name())
+            );
+            tokio::time::sleep(WAITS_FOR).await;
+            Ok(())
+        }
+        #[cfg(feature = "logging")]
+        "command-done" => {
+            install_console(&LogSettings::default());
+            let signal = stop_signal("migrate");
+            println!("{READY}");
+            signal.wait().await;
+            drop(signal);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(())
+        }
+        #[cfg(feature = "logging")]
+        "command-ended" => {
+            install_console(&LogSettings::default());
+            drop(stop_signal("migrate"));
+            println!("{READY}");
+            tokio::time::sleep(WAITS_FOR).await;
+            Ok(())
+        }
         other => anyhow::bail!("no child role `{other}`"),
     }
 }
@@ -504,6 +547,63 @@ fn a_second_signal_while_a_transport_will_not_stop_exits_at_once_naming_it() {
         .unwrap_or_else(|| panic!("the line naming what it abandons: {printed:#?}"));
     assert!(line.contains("NeverStops"), "{line}");
     assert!(line.contains("SIGTERM"), "{line}");
+}
+
+/// The one line saying what a signal exiting at once abandons.
+#[cfg(all(unix, feature = "logging"))]
+fn exiting(printed: &[String]) -> &String {
+    let mut lines = printed.iter().filter(|line| line.contains(EXITING));
+    let line = lines
+        .next()
+        .unwrap_or_else(|| panic!("the line naming what it abandons: {printed:#?}"));
+    assert!(lines.next().is_none(), "one line: {printed:#?}");
+    line
+}
+
+#[cfg(all(unix, feature = "logging"))]
+#[test]
+fn a_command_hears_the_first_signal_and_the_second_exits_at_once_naming_the_command() {
+    let mut child = ChildProcess::spawn(CHILD_TEST, "command");
+    child.expect_line(READY);
+    child.signal("TERM");
+    child.expect_line(&format!("{HEARD} SIGTERM 143"));
+    child.expect_line(&format!("{ALREADY} SIGTERM"));
+    child.signal("INT");
+
+    let (code, printed) = child.exit_within(Duration::from_secs(2));
+
+    assert_eq!(code, Some(130), "SIGINT's code: {printed:#?}");
+    let line = exiting(&printed);
+    assert!(line.contains("seed"), "{line}");
+    assert!(line.contains("SIGINT"), "{line}");
+}
+
+#[cfg(all(unix, feature = "logging"))]
+#[test]
+fn a_command_done_the_moment_it_hears_the_signal_ends_by_itself() {
+    // Several, since the two threads race.
+    for _ in 0..20 {
+        let mut child = ChildProcess::spawn(CHILD_TEST, "command-done");
+        child.expect_line(READY);
+        child.signal("TERM");
+
+        let (code, printed) = child.exit_within(Duration::from_secs(2));
+
+        assert_eq!(code, Some(0), "its own code: {printed:#?}");
+    }
+}
+
+#[cfg(all(unix, feature = "logging"))]
+#[test]
+fn a_command_that_let_go_of_the_signal_leaves_it_to_exit_at_once() {
+    let mut child = ChildProcess::spawn(CHILD_TEST, "command-ended");
+    child.expect_line(READY);
+    child.signal("TERM");
+
+    let (code, printed) = child.exit_within(Duration::from_secs(1));
+
+    assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
+    assert!(exiting(&printed).contains("migrate"), "{printed:#?}");
 }
 
 #[cfg(unix)]

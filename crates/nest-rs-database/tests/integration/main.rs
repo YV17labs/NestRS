@@ -10,6 +10,7 @@
 )]
 
 mod dialer;
+mod direct_dialer;
 mod engines;
 mod lease;
 mod module;

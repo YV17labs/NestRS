@@ -13,9 +13,9 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::access::{
-    Composition, LinkedDeclarations, ModuleDescriptor, ProviderOrder, ReachableProviders,
-    dependency_order, provider_order, reachable_descriptors, reachable_provider_ids, scoped_cycle,
-    singleton_cycle, validate_access_graph,
+    Composition, LinkedDeclarations, ModuleDescriptor, ModuleFolders, ProviderOrder,
+    ReachableProviders, dependency_order, provider_order, reachable_descriptors,
+    reachable_provider_ids, scoped_cycle, singleton_cycle, validate_access_graph,
 };
 use crate::app_identity::AppIdentity;
 use crate::app_lifecycle::{AppLifecycle, StopCause};
@@ -981,7 +981,8 @@ async fn assemble(
     let roots: Vec<(TypeId, &'static str)> = modules.iter().map(|h| (h.type_id, h.name)).collect();
     let ids: Vec<TypeId> = roots.iter().map(|(id, _)| *id).collect();
     let reached = reachable_descriptors(&descriptors, &ids);
-    *slot = crate::injected_factory::queue_injected(builder, &reached);
+    *slot = crate::injected_factory::queue_injected(builder, &reached)
+        .provide(ModuleFolders::from_descriptors(&descriptors, &reached));
     check_contested_declarations(slot)?;
     // Refused as soon as the resource exists, before a later factory's I/O
     // fails on something else first.

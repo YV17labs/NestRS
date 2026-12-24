@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use nest_rs_core::__private::ModuleFolders;
 use nest_rs_core::{
     AccessGraphError, App, CarriesRemedy, ContainerBuilder, Discoverable, DynamicModule, Instance,
     MissingDependencyError, Module, ProviderCycleError, ProviderScope, ReachableProviders,
@@ -1270,4 +1271,51 @@ async fn a_handler_resolving_a_request_scoped_provider_it_reaches_boots() {
         .build()
         .await
         .expect("a handler reaches request-scoped providers through its parameters");
+}
+
+/// A feature as an app lays it out: its module in `module.rs`, the rest beside it.
+mod orders {
+    pub(super) const ENTITY: &str = module_path!();
+
+    pub(super) mod module {
+        #[nest_rs_core::module(imports = [super::http::module::OrdersHttpModule])]
+        pub(crate) struct OrdersModule;
+    }
+
+    pub(super) mod entities {
+        pub(crate) const ENTITY: &str = module_path!();
+    }
+
+    pub(super) mod http {
+        pub(super) mod module {
+            #[nest_rs_core::module(providers = [])]
+            pub(crate) struct OrdersHttpModule;
+        }
+    }
+
+    pub(super) mod refunds {
+        pub(crate) const ENTITY: &str = module_path!();
+
+        pub(super) mod module {
+            #[nest_rs_core::module(providers = [])]
+            pub(crate) struct RefundsModule;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_no_module_lists_belongs_to_the_one_whose_folder_holds_it() {
+    let app = App::builder()
+        .module::<orders::module::OrdersModule>()
+        .build()
+        .await
+        .expect("the module boots");
+    let folders = ModuleFolders::of(app.container(), "test").expect("a boot provided them");
+    assert_eq!(folders.imports(orders::ENTITY), Some(true));
+    assert_eq!(folders.imports(orders::entities::ENTITY), Some(true));
+    assert_eq!(
+        folders.imports(orders::refunds::ENTITY),
+        Some(false),
+        "the innermost folder decides, and no app imports its module"
+    );
 }

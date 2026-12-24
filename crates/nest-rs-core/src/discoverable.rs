@@ -492,12 +492,14 @@ mod tests {
                 ModuleDescriptor {
                     module: || TypeId::of::<AppModule>(),
                     name: "AppModule",
+                    origin: module_path!(),
                     imports: &[|| TypeId::of::<BoundModule>()],
                     providers: &[],
                 },
                 ModuleDescriptor {
                     module: || TypeId::of::<BoundModule>(),
                     name: "BoundModule",
+                    origin: module_path!(),
                     imports: &[],
                     providers: &[ProviderDescriptor {
                         name: "dyn Port",
@@ -515,6 +517,7 @@ mod tests {
                 ModuleDescriptor {
                     module: || TypeId::of::<WorkerTasksModule>(),
                     name: "WorkerTasksModule",
+                    origin: module_path!(),
                     imports: &[],
                     providers: &[ProviderDescriptor {
                         name: "Tasks",

@@ -628,7 +628,10 @@ mod holds {
 
     holds!(
         oauth_client,
-        seeds = |app| app.provide(pinned_oauth_client()),
+        seeds = |app| {
+            app.provide(pinned_oauth_client())
+                .provide(pinned_encryption())
+        },
         import = [OAuthClientModule],
         types = [OAuthClient],
     );

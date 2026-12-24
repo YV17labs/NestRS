@@ -167,6 +167,7 @@ async fn a_process_method_the_worker_serves_is_mounted_naming_its_host_and_metho
         mounted.field("queue").as_deref(),
         Some("nestrs-module-reindex")
     );
+    assert_eq!(mounted.field("encrypted"), None, "its queue is clear");
 
     // Every other `#[processor]` this suite links is one this app does not reach.
     let skipped: Vec<_> = logs

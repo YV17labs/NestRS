@@ -68,8 +68,12 @@ kind of token.
 - **`nestrs:throttler:subject` is a `keyed_hash` cut to 128 bits**, made in the port: a
   driver changes nothing, and a store in this process needs no key.
 - **`nestrs:oauth:transaction` is encrypted, and `OAuthClient` holds the `Encrypter`**
-  (elegance): neither leg takes a key. The provider stays in the value, not in the context, so
-  `provider_mismatch` keeps its own reason.
+  (elegance): neither leg takes a key.
+- **The value holds the provider and the redirect URL the flow began under, both compared at the
+  callback** (security, RFC 9700 §4.4.2.2). Two apps on one ring, registered at one provider,
+  read each other's cookies, and one would mint for a resource only the other allows; the signed
+  token's `aud` told them apart. Both stay out of the context, so `provider_mismatch` keeps its
+  own reason.
 - **Its expiry is checked with no leeway**: the deployment that wrote it reads it.
 - **An OAuth client, and a social provider whose credentials are set, refuse the boot with no
   key; a provider without credentials stays inert** and asks for none.

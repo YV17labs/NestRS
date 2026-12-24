@@ -207,6 +207,36 @@ fn a_transaction_this_app_did_not_write_is_refused_and_said_once() {
     }
 }
 
+/// Two apps on one ring, each registered at the provider under a callback of its
+/// own: neither ends a flow the other began, so a resource one allows never
+/// reaches the other's token.
+#[test]
+fn a_flow_begun_at_another_app_on_the_same_keys_is_refused() {
+    let elsewhere = OAuthClientConfig {
+        redirect_url: "https://admin.example/callback".into(),
+        ..valid_config()
+    };
+    let elsewhere = OAuthClient::new(elsewhere, crate::encrypter()).expect("client builds");
+    let begun = elsewhere
+        .authorize("acme", Some("https://admin.example/api"))
+        .expect("authorize");
+    let query = format!("code={CODE}&state={}", state_of(&begun));
+    let transaction = transaction_of(begun);
+    let logs = LogCapture::install();
+
+    let Err(refused) = client().callback("acme", &transaction, &query) else {
+        panic!("a flow another app began ended here");
+    };
+
+    assert!(matches!(refused, AuthError::Failed { .. }), "{refused}");
+    let line = logs.expect_one(TARGET, "OAuth callback rejected");
+    assert_eq!(line.field("reason").as_deref(), Some("provider_mismatch"));
+    let ended = elsewhere
+        .callback("acme", &transaction, &query)
+        .expect("the app that began the flow ends it");
+    assert_eq!(ended.resource(), Some("https://admin.example/api"));
+}
+
 /// Secrets a failed call must never repeat.
 const CLIENT_SECRET: &str = "client-secret-never-quoted";
 const CODE: &str = "authorization-code-never-quoted";

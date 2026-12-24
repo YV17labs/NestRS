@@ -108,14 +108,17 @@ impl AuthorizationResponse {
 
 const TRANSACTION: Purpose = purpose!("nestrs:oauth:transaction");
 
-/// What the transaction cookie holds, encrypted for this server alone.
+/// What the transaction cookie holds, encrypted under the deployment's keys.
 /// `provider` binds it to the flow that minted it: one cookie name serves
 /// every provider, and PKCE alone would not stop a cross-provider replay.
+/// `redirect_url` binds it to the app that began it (RFC 9700 §4.4.2.2), which
+/// the keys do not tell from another holding them.
 /// `resource` is the one the flow's own access token is asked for, so the
 /// callback mints for what the authorize leg asked.
 #[derive(Serialize, Deserialize)]
 struct Transaction {
     provider: String,
+    redirect_url: String,
     csrf: Secret<String>,
     pkce: Secret<String>,
     resource: Option<String>,
@@ -754,6 +757,7 @@ impl OAuthClient {
         let (url, csrf) = request.set_pkce_challenge(challenge).url();
         let transaction = Transaction {
             provider: provider.to_owned(),
+            redirect_url: self.config.redirect_url.clone(),
             csrf: Secret::new(csrf.into_secret()),
             pkce: Secret::new(verifier.into_secret()),
             resource: resource.map(str::to_owned),
@@ -772,10 +776,12 @@ impl OAuthClient {
     /// §4.1.2.1's error response — against the transaction that began the
     /// flow, before anything else in it is read: `transaction` must decrypt,
     /// have [`TRANSACTION_TTL_SECS`](Self::TRANSACTION_TTL_SECS) left to run,
-    /// belong to `provider` and carry the response's `state`, compared in
-    /// constant time. A response no transaction matches is refused as the
-    /// transaction's failure whatever it says — never as the outage it may
-    /// claim — and files one `warn` naming its reason, never a value.
+    /// belong to `provider`, have begun under this client's `redirect_url`, so no
+    /// app ends a flow another on the same keys began, and carry the response's
+    /// `state`, compared in constant time. A response no transaction matches is
+    /// refused as the transaction's failure whatever it says — never as the
+    /// outage it may claim — and files one `warn` naming its reason, never a
+    /// value.
     ///
     /// A matched error response is the provider's refusal: `server_error` and
     /// `temporarily_unavailable` are [`AuthError::Unavailable`], every other
@@ -815,8 +821,9 @@ impl OAuthClient {
             return Err(rejected(REASON_EXPIRED, AuthError::Expired));
         }
         // Provider binding first: a transaction replayed on another provider's
-        // callback is rejected before its CSRF value is ever compared.
-        if tx.provider != provider {
+        // callback, or another app's, is rejected before its CSRF value is ever
+        // compared.
+        if tx.provider != provider || tx.redirect_url != self.config.redirect_url {
             let error = AuthError::failed("OAuth provider mismatch");
             return Err(rejected(REASON_PROVIDER_MISMATCH, error));
         }
@@ -996,6 +1003,7 @@ mod tests {
     fn transaction_until(exp: u64, provider: &str, csrf: &str) -> String {
         let transaction = Transaction {
             provider: provider.into(),
+            redirect_url: valid_config().redirect_url,
             csrf: csrf.into(),
             pkce: "verifier".into(),
             resource: None,

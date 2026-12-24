@@ -428,8 +428,9 @@ framework, since a public client cannot protect a secret.
   is not `https`, userinfo in `AUTH_URL` or `REDIRECT_URL`, a scope outside RFC 6749 §3.3's grammar or an authorization
   parameter the client sends itself fails the boot naming the variable, never its
   value.
-- **A callback for another provider.** `AuthError::Failed`, its detail `OAuth
-  provider mismatch`, before the CSRF compare.
+- **A callback for another provider**, or for a flow another app began under its own
+  `REDIRECT_URL`. `AuthError::Failed`, its detail `OAuth provider mismatch`, before the
+  CSRF compare.
 - **A forged state.** `AuthError::Failed`, its detail `OAuth state mismatch`; a
   missing cookie is `OAuth transaction cookie missing`, and one altered or encrypted
   under a key you no longer hold `the OAuth transaction cookie cannot be read`.

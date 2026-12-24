@@ -56,5 +56,5 @@ Limits of the move: it sees no path another macro builds (`include_str!(concat!(
 capitals.
 
 Held by the unit tests of `crates/nest-rs-cli/src/lint/`, by the scaffold suite, which lints
-every tree the generators write, and by `nestrs lint` over the demo. Over the framework's own
-crates review holds it, until `ROADMAP.md` item 21 runs the lint there.
+every tree the generators write, and by `nestrs lint` over the demo and, in `just lint`, over the
+framework's own crates.

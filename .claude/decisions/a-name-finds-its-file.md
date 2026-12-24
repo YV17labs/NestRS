@@ -49,12 +49,26 @@ the module a file is; it reads no decorator under a `cfg_attr`, no layer trait i
 in another file than its type, no name a glob import brings in, and no irregular plural
 (`people`, `Person`). Each lets a name pass. One refuses a right name:
 a layer at the port whose own word ends in an edge's (a guard about a print queue) reads as
-naming that edge, and passes in the role's plural folder. The lint does
-not run over the framework's own crates.
+naming that edge, and passes in the role's plural folder.
 
 Held by the unit tests of `crates/nest-rs-cli/src/lint/`, by the scaffold suite, which
-lints every tree the generators write, and by `nestrs lint` over the demo.
+lints every tree the generators write, and by `nestrs lint` over the demo and, in `just lint`,
+over the framework.
 
 2026-12-23: the lint reads a mail, a struct under `#[mail]`, whose last word is `Mail`: it
 stands in `mail.rs`, or in `mails/` under a word of its own, `mails/password_reset.rs`. It
 stands at the port, never under an edge, since any edge may decide one and none sends it.
+
+2026-12-24: the lint runs over the framework's own crates, and three readings follow.
+
+- **A `proc-macro` crate and a fixture answer for their paths alone**, told by their manifest:
+  a decorator's file is named for the decorator (`rules/macros.md`), a witness's for what it
+  witnesses. A fixture is `publish = false` beside a crate its workspace publishes, and never in
+  an app's workspace: `publish = false` alone would leave a hand-laid project of private crates
+  unread. Refused: a list of crates, a key in the manifest, a comment.
+- **A workspace inside another answers for itself**, from its own root.
+- **What a file declares is read whole**: an alias its stem names (`Outcome`), an item handed to a
+  macro (`pin_project!`), and in a host's file the trait a host implements (`ControllerHost`).
+
+An error type stays `…Error` where it is crate-private too, so five were renamed and `error.rs`
+gained no exception. A crate-private one beside another that ends in `Error` still passes unread.

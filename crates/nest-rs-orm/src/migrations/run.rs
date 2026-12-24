@@ -111,13 +111,51 @@ pub async fn run(list: &'static [Migration], words: &[String], waits: Waits) -> 
     let settings = read.as_ref().ok().cloned().unwrap_or_default();
     let text = install_console(&settings) && !settings.format.writes_json();
     let ran = match read {
-        Ok(_) => Run::whole(list, words, waits, signal.clone()).await,
+        Ok(_) => asked(list, words, waits, signal.clone()).await,
         Err(refused) => Err(Ended::refused(error_message(&refused))),
     };
     let code = ran.map_or_else(|ended| ended.say(text), |()| 0);
     // Held to the end, or the first signal would exit at once.
     drop(signal);
     code
+}
+
+/// What `words` ask, on the database the environment names.
+async fn asked(
+    list: &'static [Migration],
+    words: &[String],
+    waits: Waits,
+    signal: StopSignal,
+) -> Result<(), Ended> {
+    let command = Command::read(words).map_err(Ended::refused)?;
+    let refused = |met| Ended::refused(error_message(&met));
+    let config = DatabaseConfig::load().map_err(refused)?;
+    let dialer = DirectDialer::new(&config, "nestrs migrate").map_err(refused)?;
+    // A dry run and `status` print their answer, and nothing else.
+    let process = match command {
+        Command::Change(_) => boot_environment(),
+        _ => Environment::from_env(),
+    };
+    Run::whole(list, command, dialer, process, waits, signal).await
+}
+
+/// Apply `list` on the database `dialer` opens, a test's.
+#[cfg(feature = "test-support")]
+pub(crate) async fn apply_all(
+    list: &'static [Migration],
+    dialer: DirectDialer,
+) -> Result<(), Ended> {
+    let up = Command::Change(Change::Up { to: None });
+    let signal = stop_signal("migrate");
+    Run::whole(
+        list,
+        up,
+        dialer,
+        Environment::Test,
+        Waits::default(),
+        signal,
+    )
+    .await
 }
 
 /// What `work` answers, unless a signal comes before it: nothing was run then.
@@ -150,20 +188,13 @@ pub(crate) struct Run {
 impl Run {
     async fn whole(
         list: &'static [Migration],
-        words: &[String],
+        command: Command,
+        dialer: DirectDialer,
+        process: Environment,
         waits: Waits,
         signal: StopSignal,
     ) -> Result<(), Ended> {
         let began = Instant::now();
-        let command = Command::read(words).map_err(Ended::refused)?;
-        let refused = |met| Ended::refused(error_message(&met));
-        let config = DatabaseConfig::load().map_err(refused)?;
-        let dialer = DirectDialer::new(&config, "nestrs migrate").map_err(refused)?;
-        // A dry run and `status` print their answer, and nothing else.
-        let process = match command {
-            Command::Change(_) => boot_environment(),
-            _ => Environment::from_env(),
-        };
         let mut opened = unless(&signal, dialer.open()).await?;
         let missing = opened.as_ref().is_err_and(|met| {
             met.downcast_ref::<EngineError>()

@@ -1,0 +1,300 @@
+//! [`TestDatabase`] — a database of a test's own, holding what a list of migrations makes, and
+//! [`TestAppBuilderExt`], the boot of a test app on one.
+
+use std::convert::Infallible;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use aws_lc_rs::digest::{SHA256, digest};
+use nest_rs_config::Config as _;
+use nest_rs_core::__private::hex;
+use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
+use nest_rs_testing::__private::on_database;
+use nest_rs_testing::{TestAppBuilder, url_on};
+use sqlx::postgres::PgConnection;
+use sqlx::{AssertSqlSafe, Executor as _};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+use crate::migrations::{CREATE, Migration, Waits, apply_all};
+
+/// What the server shows a test's sessions as.
+const NAME: &str = "nestrs test";
+
+/// How long a drop is given, past the five seconds the server gives a session to end.
+const GOODBYE: Duration = Duration::from_secs(30);
+
+/// The day, and a number no other clone has.
+const DAY_AND_NUMBER: &str = "\
+SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD'),
+       left(replace(gen_random_uuid()::text, '-', ''), 16)";
+
+/// Each database of ours that no other session holds, held from here on: the clones, the
+/// half-made templates, and another day's.
+const LEFT: &str = "\
+SELECT datname::text FROM pg_database
+WHERE datname ~ '^nestrs_test_[0-9]{8}_[0-9a-f]{16}(_making|_[0-9a-f]{16})?$'
+  AND datname !~ ('^nestrs_test_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD') || '_[0-9a-f]{16}$')
+  AND pg_try_advisory_lock(hashtextextended(datname::text, 0))";
+
+/// The boot of a test app on a database of its own.
+pub trait TestAppBuilderExt {
+    /// Boot on a database of the test's own, holding what `list` makes, on the server
+    /// `<PREFIX>_DATABASE__URL` names. `DatabaseModule` opens it whatever the app pins, and it
+    /// is dropped once the app is.
+    #[must_use]
+    fn database(self, list: &'static [Migration]) -> Self;
+}
+
+impl TestAppBuilderExt for TestAppBuilder {
+    fn database(self, list: &'static [Migration]) -> Self {
+        on_database(self, move |app| async move {
+            let database = TestDatabase::create(DatabaseConfig::load()?, list).await?;
+            Ok((app.provide(database.config.clone()), database))
+        })
+    }
+}
+
+/// A database of a test's own, dropped with this.
+///
+/// It is cloned from its list's template, which the first test of the day to ask for that
+/// list makes, whatever its process.
+pub struct TestDatabase {
+    config: DatabaseConfig,
+    /// Dropped to say that the test is done.
+    in_use: Option<oneshot::Sender<Infallible>>,
+    keeper: Option<JoinHandle<()>>,
+}
+
+impl TestDatabase {
+    /// One holding what `list` makes, on the server `server` names, whatever database it says.
+    pub async fn create(server: DatabaseConfig, list: &'static [Migration]) -> Result<Self> {
+        // One session holds the database from its first to its last, on a runtime of its own:
+        // a test stops its clock, or drops this past its runtime.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (lent, config) = oneshot::channel();
+        let (in_use, done) = oneshot::channel();
+        let keeper = std::thread::spawn(move || {
+            // Whichever test makes the template, none hears the runner.
+            let _silent = tracing::dispatcher::set_default(&tracing::Dispatch::none());
+            runtime.block_on(keep(server, list, lent, done));
+        });
+        let config = config.await.context("no thread keeps the database")??;
+        Ok(Self {
+            config,
+            in_use: Some(in_use),
+            keeper: Some(keeper),
+        })
+    }
+
+    /// Its URL, the server's password included.
+    pub fn url(&self) -> &str {
+        self.config.url.expose_secret()
+    }
+}
+
+impl Drop for TestDatabase {
+    fn drop(&mut self) {
+        drop(self.in_use.take());
+        drop(self.keeper.take().map(JoinHandle::join));
+    }
+}
+
+/// Lend a database holding what `list` makes, until the test is `done` with it.
+async fn keep(
+    server: DatabaseConfig,
+    list: &'static [Migration],
+    lent: oneshot::Sender<Result<DatabaseConfig>>,
+    done: oneshot::Receiver<Infallible>,
+) {
+    let wait = Waits::default().lock;
+    let cloned = timeout(wait, cloned(&server, list))
+        .await
+        .with_context(|| format!("still not made after {wait:?}, here or in another test"))
+        .flatten()
+        .context("no database of the test's own");
+    // Where the channel refuses, the test is gone: `done` says so too.
+    match cloned {
+        Err(met) => drop(lent.send(Err(met))),
+        Ok((mut session, database)) => {
+            drop(lent.send(Ok(database)));
+            drop(done.await);
+            // What still stands is the next one's to drop.
+            drop(timeout(GOODBYE, sweep(&mut session)).await);
+        }
+    }
+}
+
+/// A database holding what `list` makes, and the session that holds its name.
+///
+/// A template bears its name once it is whole, so a clone is asked for without looking. Every
+/// test's session is on the server's `postgres`, where locks meet, and end with their holder.
+async fn cloned(
+    server: &DatabaseConfig,
+    list: &'static [Migration],
+) -> Result<(PgConnection, DatabaseConfig)> {
+    // First: `on` panics on a URL this refuses.
+    let owner = DirectDialer::new(server, NAME)?.user();
+    let postgres = DirectDialer::new(&on(server, "postgres"), NAME)?;
+    let (mut session, _) = postgres.open().await?;
+    let (day, number): (String, String) = sqlx::query_as(DAY_AND_NUMBER)
+        .fetch_one(&mut session)
+        .await?;
+    let template = template(&day, &owner, list);
+    let clone = format!("{template}_{number}");
+    lock(&mut session, &clone).await?;
+    if !copied(&mut session, &template, &clone).await? {
+        let making = format!("{template}_making");
+        lock(&mut session, &making).await?;
+        // Another test may have made it meanwhile.
+        while !copied(&mut session, &template, &clone).await? {
+            make(&mut session, server, list, &making, &template).await?;
+        }
+        let unlock = format!("SELECT pg_advisory_unlock(hashtextextended('{making}', 0))");
+        run(&mut session, unlock).await?;
+    }
+    Ok((session, on(server, &clone)))
+}
+
+/// Make `template`, under the name `making` until it is whole.
+async fn make(
+    session: &mut PgConnection,
+    server: &DatabaseConfig,
+    list: &'static [Migration],
+    making: &str,
+    template: &str,
+) -> Result<()> {
+    // One whose maker was killed.
+    drop_database(session, making).await?;
+    run(session, format!("CREATE DATABASE {making}")).await?;
+    let dialer = DirectDialer::new(&on(server, making), NAME)?;
+    if !list.is_empty()
+        && let Err(refused) = apply_all(list, dialer).await
+    {
+        drop(drop_database(session, making).await);
+        return Err(refused.into());
+    }
+    let whole = format!(
+        "ALTER DATABASE {making} ALLOW_CONNECTIONS false; \
+         ALTER DATABASE {making} RENAME TO {template}"
+    );
+    Ok(run(session, whole).await?)
+}
+
+/// The template of `list` that serves on `day`, named for all that makes it: the record's own
+/// table, its owner, since another role may not clone it, and what each migration applies.
+fn template(day: &str, owner: &str, list: &[Migration]) -> String {
+    let mut made_of = vec![CREATE, owner];
+    for migration in list {
+        let outside = if migration.outside { "outside" } else { "" };
+        made_of.extend([migration.name, outside, migration.up.sql]);
+    }
+    let of = digest(&SHA256, made_of.join("\0").as_bytes());
+    format!("nestrs_test_{day}_{}", hex(&of.as_ref()[..8], &mut [0; 16]))
+}
+
+/// Whether `clone` was copied from `template`: not where there is no such template.
+async fn copied(session: &mut PgConnection, template: &str, clone: &str) -> sqlx::Result<bool> {
+    let copy = format!("CREATE DATABASE {clone} TEMPLATE {template}");
+    match run(session, copy).await {
+        Err(sqlx::Error::Database(met)) if met.code().as_deref() == Some("3D000") => Ok(false),
+        ran => ran.map(|()| true),
+    }
+}
+
+/// Drop each database of ours that no other session holds, this test's among them.
+async fn sweep(session: &mut PgConnection) -> sqlx::Result<()> {
+    let left: Vec<String> = sqlx::query_scalar(LEFT).fetch_all(&mut *session).await?;
+    for name in left {
+        // One that stays, another role's say, holds up no other.
+        drop(drop_database(session, &name).await);
+    }
+    Ok(())
+}
+
+/// Drop the database `name`, where there is one, and end every session on it.
+async fn drop_database(session: &mut PgConnection, name: &str) -> sqlx::Result<()> {
+    let gone = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+    run(session, gone).await
+}
+
+/// Hold `name` until the session ends, or lets go of it. A test that waits here stops no
+/// making: `CREATE INDEX CONCURRENTLY` waits for the sessions of its own database alone.
+async fn lock(session: &mut PgConnection, name: &str) -> sqlx::Result<()> {
+    let lock = format!("SELECT pg_advisory_lock(hashtextextended('{name}', 0))");
+    run(session, lock).await
+}
+
+/// Run `statement`, whose every word is ours.
+async fn run(session: &mut PgConnection, statement: String) -> sqlx::Result<()> {
+    let statement = sqlx::raw_sql(AssertSqlSafe(statement));
+    session.execute(statement).await.map(drop)
+}
+
+/// `server`, on its database `name`.
+fn on(server: &DatabaseConfig, name: &str) -> DatabaseConfig {
+    DatabaseConfig {
+        url: url_on(server.url.expose_secret(), name).into(),
+        ..server.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::migrations::{Down, Part};
+
+    const fn part(sql: &'static str) -> Part {
+        Part {
+            sql,
+            line: 1,
+            statements: &[],
+        }
+    }
+
+    const POST: Migration = Migration {
+        name: "1_post",
+        outside: false,
+        up: part("CREATE TABLE post ()"),
+        down: Down::Sql(part("DROP TABLE post")),
+    };
+
+    #[test]
+    fn a_template_is_named_for_all_that_makes_it() {
+        let named = |migration| template("20260101", "app", &[migration]);
+        let name = named(POST);
+        let corrected = Down::Never {
+            why: "it holds the posts",
+        };
+        assert_eq!(
+            named(Migration {
+                down: corrected,
+                ..POST
+            }),
+            name
+        );
+        for other in [
+            named(Migration {
+                name: "2_post",
+                ..POST
+            }),
+            named(Migration {
+                outside: true,
+                ..POST
+            }),
+            named(Migration {
+                up: part("CREATE TABLE posts ()"),
+                ..POST
+            }),
+            template("20260101", "app", &[]),
+            template("20260101", "app", &[POST, POST]),
+            template("20260101", "other", &[POST]),
+            template("20260102", "app", &[POST]),
+        ] {
+            assert_ne!(other, name);
+        }
+    }
+}

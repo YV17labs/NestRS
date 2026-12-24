@@ -3330,16 +3330,16 @@ dependencies = [
 name = "nest-rs-orm"
 version = "7.0.0"
 dependencies = [
+ "anyhow",
  "aws-lc-rs",
  "futures-util",
  "nest-rs-codegen",
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-testing",
- "sea-orm",
- "sea-orm-migration",
  "serde_json",
  "sqlx",
  "tempfile",

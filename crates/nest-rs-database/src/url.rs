@@ -19,6 +19,11 @@ pub struct DatabaseUrl {
 }
 
 impl DatabaseUrl {
+    /// The whole of it, its password included.
+    pub fn expose_secret(&self) -> &str {
+        self.text.expose_secret()
+    }
+
     /// The variable that gives it, `_FILE` where that names a file.
     pub(crate) fn variable(&self) -> String {
         self.file.as_ref().map_or_else(

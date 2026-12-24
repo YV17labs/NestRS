@@ -1,6 +1,7 @@
 //! [`Ended`] — the end of a run that did not do everything asked: its last line, and
 //! the code it exits with.
 
+use std::fmt;
 use std::io::Write as _;
 
 use nest_rs_core::__private::{LineSafe, Received, flush_console};
@@ -94,7 +95,7 @@ impl Ended {
         let mut out = std::io::stdout().lock();
         let printed = text
             && out
-                .write_all(self.block().as_bytes())
+                .write_all(format!("ERROR {self}\n").as_bytes())
                 .and_then(|()| out.flush())
                 .is_ok();
         drop(out);
@@ -103,16 +104,21 @@ impl Ended {
         }
         self.code
     }
+}
 
-    fn block(&self) -> String {
-        let mut block = format!("ERROR {}\n", self.message);
+/// What it says, then a line per field.
+impl fmt::Display for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message)?;
         for (name, value) in &self.fields {
             let name = name.replace('_', " ");
-            block += &format!("      {name:<10} {}\n", LineSafe(value));
+            write!(f, "\n      {name:<10} {}", LineSafe(value))?;
         }
-        block
+        Ok(())
     }
 }
+
+impl std::error::Error for Ended {}
 
 #[cfg(test)]
 mod tests {
@@ -141,8 +147,8 @@ mod tests {
     fn a_block_gives_a_field_a_line_and_no_value_forges_one() {
         let ended = Ended::refused("one\nline").with("waited_ms", 3);
         assert_eq!(
-            ended.block(),
-            "ERROR nothing was run\n      why        one\\nline\n      waited ms  3\n"
+            ended.to_string(),
+            "nothing was run\n      why        one\\nline\n      waited ms  3"
         );
     }
 }

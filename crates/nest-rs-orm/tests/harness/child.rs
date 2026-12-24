@@ -2,7 +2,7 @@
 //! files, with its output, its signals and its exit code.
 
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -35,15 +35,19 @@ impl Folder {
         std::fs::write(self.file(name), text).expect("a file");
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        self.0.path()
+    }
+
     pub(crate) fn file(&self, name: &str) -> PathBuf {
-        self.0.path().join(format!("{name}.sql"))
+        self.path().join(format!("{name}.sql"))
     }
 
     /// `migrate` over this folder on the database at `url`, in development, writing text.
     pub(crate) fn on(&self, url: &str) -> Migrate {
         let set = |name: String, value: &str| (name, value.to_owned());
         Migrate(vec![
-            set(FOLDER.to_owned(), &self.0.path().to_string_lossy()),
+            set(FOLDER.to_owned(), &self.path().to_string_lossy()),
             set("RUST_LOG".to_owned(), "info"),
             set(Environment::var_name(), "development"),
             set(EnvPrefix::var("LOG_FORMAT"), "text"),
@@ -63,11 +67,16 @@ impl Migrate {
     }
 
     pub(crate) fn start(&self, words: &str) -> Running {
+        let given = self.clone().var(WORDS.to_owned(), words);
+        given.start_test("child::the_command")
+    }
+
+    /// `test`, of this binary, in a process of its own.
+    pub(crate) fn start_test(&self, test: &str) -> Running {
         let child = Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["--exact", "child::the_command", "--nocapture"])
+            .args(["--exact", test, "--nocapture"])
             .envs(self.0.iter().map(|(name, value)| (name, value)))
-            .env(WORDS, words)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .expect("the child starts");
@@ -129,11 +138,16 @@ fn given(name: &str) -> Option<String> {
 
 #[test]
 fn the_command() {
-    if let Some(folder) = given(FOLDER) {
+    if let Some(list) = given_list() {
         let words = given(WORDS).unwrap_or_default();
         let words = words.split_whitespace().map(str::to_owned).collect();
-        std::process::exit(command(folder, words, given_waits()).into());
+        std::process::exit(command(list, words, given_waits()).into());
     }
+}
+
+/// The list a parent test hands this process, where one does.
+pub(crate) fn given_list() -> Option<&'static [Migration]> {
+    given(FOLDER).map(|folder| compiled(Path::new(&folder)))
 }
 
 fn given_waits() -> Waits {
@@ -154,13 +168,13 @@ fn given_waits() -> Waits {
 }
 
 #[nest_rs_core::main]
-async fn command(folder: String, words: Vec<String>, waits: Waits) -> u8 {
+async fn command(list: &'static [Migration], words: Vec<String>, waits: Waits) -> u8 {
     println!("\n{MARKER}");
-    run(compiled(&folder), &words, waits).await
+    run(list, &words, waits).await
 }
 
 /// What `migrations!` compiles, read from `folder` by the same reader.
-fn compiled(folder: &str) -> &'static [Migration] {
+pub(crate) fn compiled(folder: &Path) -> &'static [Migration] {
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .expect("the folder")
         .map(|entry| entry.expect("a file").path())

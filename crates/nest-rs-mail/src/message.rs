@@ -6,7 +6,9 @@ use std::fmt;
 use std::marker::PhantomData;
 
 #[cfg(feature = "queue")]
-use nest_rs_core::Instance;
+use nest_rs_core::{DecodeError, Instance};
+#[cfg(feature = "queue")]
+use nest_rs_queue::__private::{decode, serde_json::Value};
 #[cfg(feature = "queue")]
 use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
 use serde::{Deserialize, Serialize, Serializer};
@@ -30,10 +32,10 @@ pub const NAME_MAX: usize = 128;
 /// its line endings as LF. `Debug` prints the type that declared it and none of its
 /// values.
 ///
-/// Stored, it is a JSON object carrying its format, `v`: decoding runs every
-/// refusal again and ignores a key it does not know, a later format adds keys
-/// and raises `v`, and `Mailer` refuses a mail of a format it would send without
-/// a part of it.
+/// Stored, it is a JSON object carrying its format, `v`: decoding refuses again an
+/// address, a name, a type or a control character no mail holds, and ignores a key
+/// it does not know. A later format adds keys and raises `v`, and `Mailer` refuses a
+/// mail of a format it would send without a part of it.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(try_from = "Stored")]
 #[must_use = "a mail leaves once it is sent or pushed"]
@@ -203,6 +205,19 @@ impl TryFrom<Stored> for MailMessage {
             untold: !is_told(&untold),
         })
     }
+}
+
+/// The mail `payload` stores. One of a newer format is read without its files and its
+/// headers, which this release may not know how to read: its mailer refuses it.
+#[cfg(feature = "queue")]
+pub(crate) fn stored(payload: &Value) -> Result<MailMessage, DecodeError> {
+    let is_newer = payload["v"].as_u64().is_some_and(|v| v > FORMAT.into());
+    let Some(parts) = payload.as_object().filter(|_| is_newer) else {
+        return decode(payload);
+    };
+    let mut parts = parts.clone();
+    parts.retain(|key, _| !matches!(key.as_str(), "attachments" | "headers"));
+    decode(&parts.into())
 }
 
 impl MailMessage {

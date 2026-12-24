@@ -40,7 +40,7 @@ use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule};
 use nest_rs_server_timing::{ServerTimingConfig, ServerTimingModule};
 use nest_rs_static_files::{Embedded, StaticFilesConfig, StaticFilesModule};
 use nest_rs_storage::{Storage, StorageConfig, StorageModule};
-use nest_rs_testing::{HeadlessApp, TestAppBuilder};
+use nest_rs_testing::{HeadlessApp, MailCapture, TestAppBuilder};
 use nest_rs_throttler::{Throttle, ThrottlerConfig, ThrottlerModule};
 use nest_rs_ws::{WsConfig, WsModule, WsServer};
 
@@ -651,6 +651,7 @@ const _: () = {
     assert!(<McpIdentity as ProviderResidency>::SINGLETON);
     assert!(<Embedded as ProviderResidency>::SINGLETON);
     assert!(<WsServer<Cache> as ProviderResidency>::SINGLETON);
+    assert!(<MailCapture as ProviderResidency>::SINGLETON);
 };
 
 /// The boot of `M`, refused by its declarations before any factory opens a

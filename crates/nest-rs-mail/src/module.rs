@@ -132,8 +132,8 @@ impl<I: Instance> Module for MailModule<I> {
                 let fallback = config.fallback.clone();
                 Ok(Mailer::new(
                     MailCarrier::new(instance, Arc::clone(transport), fallback),
+                    config,
                     from,
-                    config.return_path.clone(),
                     redirect,
                     signer,
                     send_timeout,

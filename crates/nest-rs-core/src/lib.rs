@@ -149,6 +149,7 @@ mod lifecycle;
 mod line_safe;
 #[cfg(feature = "logging")]
 pub mod logging;
+mod media_type;
 mod meter_seat;
 mod millis;
 mod module;
@@ -313,6 +314,7 @@ pub mod __private {
         BRIDGED_TARGET, ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat,
         filter_dispatch, install_global_subscriber, is_bridged, log_filter,
     };
+    pub use crate::media_type::{is_html, media_type};
     pub use crate::meter_seat::__private::{meter_provider_seated, meter_providers_seated};
     pub use crate::millis::millis;
     pub use crate::module::__private::{ForRootValue, dynamic_import_module, module_registered};

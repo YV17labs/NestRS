@@ -131,13 +131,23 @@ async fn a_mail_refused_for_good_is_dead_at_its_first_attempt_and_any_other_is_t
 async fn a_mail_of_a_newer_format_waits_for_a_newer_worker() {
     let transport = Arc::new(Recorder::default());
     let app = worker(transport.clone()).await;
-    let mut newer = welcome();
-    newer["v"] = json!(2);
-    let outcome = attempt(&app, &mut delivered(MailQueue::NAME, newer)).await;
-    assert!(
-        matches!(outcome, AttemptOutcome::Retry { .. }),
-        "{outcome:?}"
-    );
+    for (part, held) in [
+        ("html", json!("<p>Hello</p>")),
+        (
+            "attachments",
+            json!([{ "name": "a", "type": "text/plain", "at": "s3://a" }]),
+        ),
+        ("headers", json!({ "Sender": "ada@acme.test" })),
+    ] {
+        let mut newer = welcome();
+        newer["v"] = json!(2);
+        newer[part] = held;
+        let outcome = attempt(&app, &mut delivered(MailQueue::NAME, newer)).await;
+        assert!(
+            matches!(outcome, AttemptOutcome::Retry { .. }),
+            "{part}: {outcome:?}"
+        );
+    }
     assert!(transport.accepted().is_empty());
 }
 
@@ -203,7 +213,7 @@ impl WritingListener {
     #[on_event]
     async fn on_sent(&self, _: MailSentEvent) {
         let kept: MailMessage = serde_json::from_value(json!({
-            "v": 1, "mail": "WelcomeMail", "to": { "address": "ada@home.test" },
+            "v": 1, "mail": "WelcomeMail", "to": [{ "address": "ada@home.test" }],
             "subject": "Hello", "text": "Hello",
         }))
         .expect("a mail");

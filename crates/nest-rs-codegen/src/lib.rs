@@ -154,8 +154,8 @@ pub mod __private {
         transactional_value, unread_job_key,
     };
     pub use crate::mail::{
-        invalid_mail_name, invalid_mail_subject, invalid_mail_text, is_valid_mail_name,
-        is_valid_mail_subject, is_valid_mail_text,
+        invalid_mail_line, invalid_mail_name, invalid_mail_text, is_valid_mail_line,
+        is_valid_mail_name, is_valid_mail_text, mail_header_refusal,
     };
     pub use crate::mcp::{MCP_GRAMMAR, mcp_answers};
     pub use crate::meta::{

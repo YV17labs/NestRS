@@ -35,17 +35,26 @@ const REMEDY: &str = "run `nestrs g migration nestrs_outbox`, then `nestrs run d
 /// Postgres's 65535.
 const ROWS_PER_INSERT: usize = 1000;
 
-/// The relay's claim: due records no other relay holds, oldest first, each
-/// with what is left of its delay and how long ago it was written, on the
-/// database's clock.
-const CLAIM: &str = "SELECT seq, queue, job_id, sealed, unique_key, attempts, \
+/// The relay's claim: due records no other relay holds, oldest first, up to the
+/// one whose text fills it, each with what is left of its delay and how long ago
+/// it was written, on the database's clock. What it reads last takes the table's
+/// name, the one the statement is recorded under.
+const CLAIM: &str = "WITH due AS (\
+         SELECT * FROM nestrs_outbox \
+         WHERE next_attempt_at <= now() \
+         ORDER BY seq \
+         LIMIT $1 \
+         FOR UPDATE SKIP LOCKED\
+     ), nestrs_outbox AS (\
+         SELECT *, sum(octet_length(sealed)) OVER (ORDER BY seq) - octet_length(sealed) AS ahead \
+         FROM due\
+     ) \
+     SELECT seq, queue, job_id, sealed, unique_key, attempts, \
      (EXTRACT(EPOCH FROM GREATEST(due_at - now(), interval '0')) * 1000)::bigint AS due_in_ms, \
      (EXTRACT(EPOCH FROM GREATEST(now() - written_at, interval '0')) * 1000)::bigint AS waited_ms \
      FROM nestrs_outbox \
-     WHERE next_attempt_at <= now() \
-     ORDER BY seq \
-     LIMIT $1 \
-     FOR UPDATE SKIP LOCKED";
+     WHERE ahead < $2 \
+     ORDER BY seq";
 
 /// The outbox a SeaORM unit of work writes its jobs into, and the store the
 /// queue port's relay drains: bound as `Arc<dyn OutboxStore>` by
@@ -139,19 +148,23 @@ impl OutboxStore for SeaOrmOutbox {
         })
     }
 
-    fn claim(&self, limit: usize) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
+    fn claim(
+        &self,
+        limit: usize,
+        bytes: usize,
+    ) -> BoxFuture<'_, Result<Box<dyn OutboxClaim>, OutboxError>> {
         Box::pin(async move {
             let statements = Statements::of(&self.db);
             let txn = statements
                 .sent("BEGIN", self.db.begin())
                 .await
                 .map_err(database)?;
-            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            let most = |bound| Value::from(i64::try_from(bound).unwrap_or(i64::MAX));
             let rows = txn
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     CLAIM,
-                    [Value::from(limit)],
+                    [most(limit), most(bytes)],
                 ))
                 .await
                 .map_err(database)?;
@@ -444,6 +457,12 @@ pub(crate) mod tests {
             "the outbox table `nestrs_outbox` is missing: run `nestrs g migration nestrs_outbox`, \
              then `nestrs run db up`",
         );
+    }
+
+    #[test]
+    fn a_claim_is_recorded_under_the_table_it_reads() {
+        let summary = crate::query_summary::QuerySummary::of(CLAIM).expect("a statement");
+        assert_eq!(summary.text(), "SELECT nestrs_outbox");
     }
 
     #[test]

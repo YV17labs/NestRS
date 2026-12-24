@@ -268,8 +268,9 @@ testing = ["dep:nest-rs-testing", "nest-rs-testing/tls"]
 guards = ["dep:nest-rs-guards"]
 pipes = ["dep:nest-rs-pipes"]
 storage = ["dep:nest-rs-storage"]
-# Beside `testing`, the harness reads back the mails an app sends.
-mail = ["dep:nest-rs-mail", "nest-rs-testing?/mail"]
+# Beside `testing`, the harness reads back the mails an app sends; beside `storage`, a
+# mail carries a file it holds.
+mail = ["dep:nest-rs-mail", "nest-rs-storage?/mail", "nest-rs-testing?/mail"]
 encryption = ["dep:nest-rs-encryption"]
 
 [dependencies]

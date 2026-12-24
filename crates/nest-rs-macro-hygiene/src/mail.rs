@@ -1,8 +1,8 @@
 //! `#[mail]` on each shape it takes: named fields, a generic struct, a unit
-//! struct, and one revealing a `Secret`.
+//! struct, one revealing a `Secret`, and one writing every key and carrying files.
 
 use nest_rs::core::Secret;
-use nest_rs::mail::{MailError, MailMessage, mail};
+use nest_rs::mail::{MailAttachment, MailError, MailMessage, mail};
 
 #[mail(
     subject = "Your post is published",
@@ -26,18 +26,43 @@ pub struct HygieneResetMail {
     pub token: Secret<String>,
 }
 
+#[mail(
+    subject = "Re: {topic}",
+    text = "{topic}",
+    unsubscribe = "https://acme.test/leave/{reader}",
+    in_reply_to = "{question}",
+    headers("X-Topic" = "{topic}", "X-Priority" = "1")
+)]
+pub struct HygieneAnswerMail<'a> {
+    pub topic: &'a str,
+    pub reader: u32,
+    pub question: String,
+    pub invoice: MailAttachment,
+    pub terms: Option<MailAttachment>,
+    pub photos: Vec<MailAttachment>,
+}
+
 /// What each `to` answers, by type.
-pub fn addressed(address: &str) -> Result<[MailMessage; 4], MailError> {
+pub fn addressed(address: &str) -> Result<[MailMessage; 5], MailError> {
     let published = HygienePublishedMail {
         author: "Ada",
         title: "Engines".into(),
     };
     let order = HygieneOrderMail { total: 1 };
     let reset = HygieneResetMail { token: "t".into() };
+    let answer = HygieneAnswerMail {
+        topic: "Engines",
+        reader: 1,
+        question: "<1@acme.test>".into(),
+        invoice: MailAttachment::new("invoice.pdf", "%PDF"),
+        terms: None,
+        photos: Vec::new(),
+    };
     Ok([
         published.to(address)?,
         order.to(address)?,
         HygieneNoticeMail.to(address)?,
         reset.to(address)?,
+        answer.to(address)?,
     ])
 }

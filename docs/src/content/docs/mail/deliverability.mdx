@@ -99,6 +99,20 @@ To change a key without a gap, publish the new record, sign with both, then move
 new key to the first place. Leave the old record up for a few days: a mail still on its
 way is verified by it.
 
+### Knowing what is signed
+
+The signature covers the text, the files and the headers a reader or their provider acts
+on:
+
+```text
+From  To  Cc  Subject  Date  Reply-To  Message-ID  In-Reply-To  References
+MIME-Version  Content-Type  Content-Transfer-Encoding
+List-Unsubscribe  List-Unsubscribe-Post
+```
+
+One of these changed or added on the way breaks it. [A header of your
+own](/mail/#adding-a-header-of-your-own) is left unsigned, since a provider removes those it reads, a tag for instance.
+
 ### Leaving the signature to your provider
 
 <Aside type="caution">

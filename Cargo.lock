@@ -3702,6 +3702,7 @@ dependencies = [
  "nest-rs-core",
  "nest-rs-health",
  "nest-rs-http",
+ "nest-rs-mail",
  "nest-rs-storage",
  "nest-rs-testing",
  "object_store",

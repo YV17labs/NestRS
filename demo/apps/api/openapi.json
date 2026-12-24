@@ -16,10 +16,12 @@
       "CreatePost": {
         "properties": {
           "body": {
+            "maxLength": 100000,
             "minLength": 1,
             "type": "string"
           },
           "title": {
+            "maxLength": 200,
             "minLength": 1,
             "type": "string"
           }
@@ -330,10 +332,12 @@
       "UpdatePost": {
         "properties": {
           "body": {
+            "maxLength": 100000,
             "minLength": 1,
             "type": "string"
           },
           "title": {
+            "maxLength": 200,
             "minLength": 1,
             "type": "string"
           }

@@ -100,6 +100,11 @@
 //! refusal files the boot's `warn`. A store rejecting the key reads down, and
 //! so does a credential fetch that fails.
 //!
+//! ## Mail
+//!
+//! Under the `mail` feature, a mailer of the app reads from [`Storage`] each file a mail
+//! names by its key, when the mail leaves.
+//!
 //! ## How long a call waits
 //!
 //! A call waits for the store's answer within
@@ -134,6 +139,8 @@ mod credentials;
 mod error;
 #[cfg(feature = "health")]
 mod health;
+#[cfg(feature = "mail")]
+mod mail;
 mod module;
 mod put;
 mod signing;

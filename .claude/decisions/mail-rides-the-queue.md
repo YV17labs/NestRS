@@ -119,3 +119,51 @@ mail, and one written wrong stored the link in clear.
 
 **Limit:** an app's own clear queue carrying a `MailMessage` is no longer refused by type; the
 page says to declare it `encrypted`.
+
+## 2026-12-24 — a mail carries files, headers, and a link to leave by
+
+- **What a mail says is a key of `#[mail]`, what it carries is a field.** A field no key
+  writes is a file, held by its type, so an attached file takes no line of its own.
+- **`MailAttachment` is made, stored or an invitation.** A stored one is its key: the process
+  that sends the mail reads it at each attempt, before any server is asked, by the app's own
+  storage and no user's identity. What is there then is sent. An app that must send the bytes
+  it decided on attaches them, or writes a key it never rewrites.
+- **The storage binds itself to the mail**, by its feature `mail`, which the umbrella turns on
+  where both are. Mail depending on storage linked it twice in the gate's own selection.
+- **Two bounds, both constants.** 25 MiB of files a mail, what large servers take once in
+  base64; 2 MiB of JSON a job, on every queue (OWASP API4:2023), about 1.5 MiB of files. A
+  setting for either is a knob whose right value is the one written.
+- **An invitation is asked for by a constructor**, never read off a calendar: one somebody
+  else wrote would be shown as the app's own.
+- **`unsubscribe` takes an `https` URL and writes the pair RFC 8058 asks**, both signed. The
+  token is the app's, `Encrypter::encrypt` under its own purpose: unforgeable, no table.
+- **A name a reader would see as another is refused**: Unicode's `Bidi_Control`, an encoded
+  word, which some readers decode there against RFC 2047 §5, and a `name` or `filename` among
+  the type's parameters, which some save the file under.
+- **`Auto-Submitted: auto-generated` goes on every mail but an answer** (RFC 3834 §5).
+- **A worker reads a stored mail's format before its files and headers**, so one a newer
+  release wrote waits for a newer worker, whatever it holds.
+
+**Refused:**
+
+- **An `attach` key, or `with_attachment`**: a second way to say what the field says.
+- **A stream or a URL as a file**: a retry cannot read a stream again, and fetching a URL is
+  a server-side request forgery to guard. The app fetches, and attaches the bytes.
+- **`mime_guess`** for a file's type: its last release is past the freshness bar, and
+  `nest-rs-core` holds the table static files already used.
+- **Refusing several recipients on a mail with an unsubscribe link**: the page says one mail a
+  reader, since the framework cannot tell whom a link names.
+
+**Limits:**
+
+- **The invitation was never seen in a real reader.** Its form follows RFC 5546 and RFC 6047
+  and is held by our own suite alone; no public provider was sent any of this. Closing it is
+  sending each kind to real inboxes.
+- A pushed mail past about 1.5 MiB of files needs a storage, or `Mailer::send`; a stored
+  invitation, the app reading it first; a second named store, an instance on `stored`.
+- S/MIME signs no invitation, `unsubscribe` takes no `mailto:` beside its URL, and it writes a
+  value as it is, never percent-encoded.
+- Writing 25 MiB takes about 100 ms on the runtime's own thread, and dead letters are bounded
+  in count, not in bytes.
+- A `MailMessage` an app embeds in a job of its own is decoded whole: only the mail queue
+  reads its format first.

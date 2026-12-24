@@ -10,11 +10,11 @@ use nest_rs_core::__private::{
 };
 use nest_rs_core::{Instance, Posture};
 use nest_rs_queue::__private::nest_rs_database::TransactionPolicy;
-use nest_rs_queue::__private::{HandlerContext, decode, process_method, serde_json, undecodable};
+use nest_rs_queue::__private::{HandlerContext, process_method, serde_json, undecodable};
 use nest_rs_queue::{JobError, ProcessMethod, ProcessOptions, unit};
 
-use crate::message::queue_of;
-use crate::{MailMessage, Mailer};
+use crate::Mailer;
+use crate::message::{queue_of, stored};
 
 /// The time RFC 5321 (4.5.3.2.6) gives a server to answer a message it was handed:
 /// one cut sooner may have been accepted, and would be sent again.
@@ -77,8 +77,7 @@ fn deliver<I: Instance>(
     context: HandlerContext,
 ) -> Pin<Box<dyn Future<Output = Result<(), JobError>> + Send + '_>> {
     Box::pin(async move {
-        let mail: MailMessage =
-            decode(payload).map_err(|error| undecodable(&queue_of::<I>(), &error))?;
+        let mail = stored(payload).map_err(|error| undecodable(&queue_of::<I>(), &error))?;
         let mailer = context
             .container
             .get::<Mailer<I>>()

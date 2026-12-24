@@ -1,4 +1,4 @@
-use nest_rs::mail::mail;
+use nest_rs::mail::{MailAttachment, mail};
 
 #[mail(
     subject = "Your post is published",
@@ -7,4 +7,5 @@ use nest_rs::mail::mail;
 pub struct PostPublishedMail<'a> {
     pub author: &'a str,
     pub title: &'a str,
+    pub copy: MailAttachment,
 }

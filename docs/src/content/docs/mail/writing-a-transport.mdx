@@ -84,9 +84,18 @@ reported, and `message_id()`, the same on every attempt at one queued mail. Hand
 identifier to your vendor as its idempotency key: a mail is delivered
 [at least once](/mail/#recognizing-a-mail-sent-twice).
 
-`message()` names whom the mail goes to: under
-[`REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), the one
-address. Your vendor signs the mail, or your transport does: the port's DKIM keys sign
+`message()` holds the rest, and all of it is yours to pass on:
+
+| Call | What it holds |
+|---|---|
+| `to()`, `cc()`, `bcc()` | everyone the mail goes to: under [`REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), the one address |
+| `reply_to()` | where its answers go, the deployment's address included |
+| `subject()`, `text()` | what it says |
+| `headers()` | every other header, the deployment's and the unsubscribe link included |
+| `attachments()` | its files, each already read: `content()` is always there |
+
+One your vendor cannot carry is refused with `permanent`, never dropped in silence. Your
+vendor signs the mail, or your transport does: the port's DKIM keys sign
 what leaves by SMTP.
 
 `check` reaches the vendor and proves the credentials without sending, for

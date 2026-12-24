@@ -129,6 +129,16 @@ impl MailCapture {
         none::<M>(&self.kept().sent, to, "sent");
     }
 
+    /// No mail was sent, to anyone.
+    ///
+    /// # Panics
+    ///
+    /// Where one was.
+    #[track_caller]
+    pub fn assert_nothing_sent(&self) {
+        nothing(&self.kept().sent, "sent");
+    }
+
     /// Fail the next mail with `error`, or the one after those already asked to
     /// fail. A mail that fails was not sent.
     pub fn fail_next(&self, error: MailError) {
@@ -202,6 +212,16 @@ impl MailCapture {
     #[track_caller]
     pub fn assert_not_pushed<M: Mail>(&self, to: impl TryInto<Mailbox, Error: Into<MailError>>) {
         none::<M>(&self.pushed_mails(), to, "pushed");
+    }
+
+    /// No mail was pushed, to anyone.
+    ///
+    /// # Panics
+    ///
+    /// Where one was, and as [`pushed`](Self::pushed) does.
+    #[track_caller]
+    pub fn assert_nothing_pushed(&self) {
+        nothing(&self.pushed_mails(), "pushed");
     }
 
     #[track_caller]
@@ -281,7 +301,8 @@ fn of<M: Mail>(mails: &[MailMessage]) -> Vec<MailMessage> {
 fn received<M: Mail>(mails: &[MailMessage], to: &Mailbox) -> Vec<MailMessage> {
     let mut received = of::<M>(mails);
     received.retain(|mail| {
-        std::iter::once(mail.to())
+        mail.to()
+            .iter()
             .chain(mail.cc())
             .chain(mail.bcc())
             .any(|recipient| recipient.address() == to.address())
@@ -322,6 +343,15 @@ fn none<M: Mail>(
         "expected no `{}` {how} to {}, found {count}",
         M::NAME,
         to.address(),
+    );
+}
+
+#[track_caller]
+fn nothing(mails: &[MailMessage], how: &str) {
+    assert!(
+        mails.is_empty(),
+        "expected no mail {how} — {}",
+        so_far(mails, how),
     );
 }
 

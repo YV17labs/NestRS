@@ -135,7 +135,10 @@ fn verifies(data: &str, key: &Looked) -> bool {
 
 #[mail(
     subject = "Your report",
-    text = "  Hello  {name},\n\tzo\u{e9}\n\n.\nBye \n\n\n"
+    text = "  Hello  {name},\n\tzo\u{e9}\n\n.\nBye \n\n\n",
+    unsubscribe = "https://acme.test/leave/{name}",
+    in_reply_to = "<1@acme.test>",
+    headers("X-Stream" = "{name}")
 )]
 struct ReportMail {
     name: &'static str,
@@ -176,10 +179,20 @@ async fn a_mail_carries_a_signature_a_key_that_any_reader_verifies() {
             format!("Subject: Pay me\r\n{data}"),
             data.replacen("From: ", "From: eve@evil.test\r\nFrom: ", 1),
             data.replacen("Subject: ", "Subject: Re: ", 1),
+            data.replacen("In-Reply-To: <1", "In-Reply-To: <2", 1),
+            data.replacen("References: <1", "References: <2", 1),
+            data.replacen("/leave/", "/evil/", 1),
+            data.replacen("List-Unsubscribe=One-Click", "Other=One-Click", 1),
             format!("{data}Pay me\r\n"),
         ] {
+            assert_ne!(changed, data);
             assert!(!verifies(&changed, key), "{}: {changed}", key.selector);
         }
+        // What its provider reads and takes off, and what a server adds.
+        let relayed = data.replacen("X-Stream: Ada\r\n", "", 1);
+        assert_ne!(relayed, data);
+        let relayed = format!("X-Spam-Status: No\r\n{relayed}");
+        assert!(verifies(&relayed, key), "{}: {relayed}", key.selector);
     }
 
     let said: Vec<_> = logs

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, UNIX_EPOCH};
 
 use bytes::Bytes;
+use nest_rs_core::__private::{is_html, media_type};
 use nest_rs_http::HeaderValue;
 use rust_embed::{EmbeddedFile, RustEmbed};
 
@@ -13,7 +14,6 @@ use crate::asset::{Asset, AssetBody, Found};
 use crate::config::StaticFilesConfig;
 use crate::error::StaticFilesError;
 use crate::files::{Files, INDEX};
-use crate::media_type::{is_html, media_type};
 use crate::request_path::RequestPath;
 use crate::validators::Validators;
 

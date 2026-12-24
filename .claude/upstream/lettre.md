@@ -186,3 +186,46 @@ lettre's own connection would cost us, more than what a user meets.
   > server announced it will not take, and `Mechanism` lacks `OAUTHBEARER` (RFC 7628), the
   > standard successor of `XOAUTH2`. Could `Extension` hold the size, and `Mechanism` gain
   > the variant?
+
+## A look-alike of an encoded word is left as written, and a run of spaces is lost
+
+- **Seen** — 0.11.26: `HeaderValueEncoder` (`src/message/header/mod.rs:333-389`) encodes the
+  words that are not ASCII and writes the others as they are, `=?…?=` among them, which their
+  reader decodes. Two spaces in a row are an ASCII word of their own, so `Zoé  Élan` is two
+  encoded words with only spaces between, which RFC 2047 §6.2 has a reader drop.
+- **Effect** — none on a nestrs user. By lettre's encoder, a subject quoting an encoded word
+  shows what it decodes to, and `Zoé  Élan` reads `ZoéÉlan`.
+- **Our side** — `header` in `crates/nest-rs-mail/src/transports/smtp/mail.rs` encodes such a
+  value whole.
+- **Canary** — none: every value lettre would misread goes past its encoder.
+- **Upstream** — not filed.
+- **When fixed** — `header` keeps its bound on a long word alone.
+- **Ticket** —
+
+  > **Encoded words: a look-alike is not encoded, and two spaces between two words are lost**
+  >
+  > A subject whose text is `=?utf-8?b?SGk=?=` is written verbatim, so its reader shows `Hi`.
+  > And `Zoé  Élan`, two spaces between, is written as two encoded words: the empty word
+  > between them passes `allowed_str` and flushes the buffer, and RFC 2047 §6.2 has a reader
+  > drop whitespace alone between two encoded words. Could a word holding `=?` be encoded, and
+  > a blank word join the words being encoded?
+
+## A word past 998 characters is written on one line
+
+- **Seen** — 0.11.26: the same encoder folds at spaces alone, so an unbroken value of
+  1,200 characters is one line of about 1,210.
+- **Effect** — none on a nestrs user. By lettre's encoder, a server may refuse the mail or cut
+  the line: RFC 5322 §2.1.1 stops one at 998 characters.
+- **Our side** — the same `header`, which encodes a value holding such a word in words of 45
+  bytes, each on a line, and the bounds on a name, a type and a keyed header.
+- **Canary** — none.
+- **Upstream** — not filed.
+- **When fixed** — `header` keeps the look-alike alone.
+- **Ticket** —
+
+  > **A header line can pass 998 characters**
+  >
+  > `HeaderValueEncoder` folds at whitespace only. A value with a word longer than a line,
+  > such as a JSON header without spaces, a long file name or a long display name, is written
+  > on one line past the 998 characters RFC 5322 §2.1.1 allows. Could such a word be split
+  > in encoded words where the header is unstructured, or the value be refused?

@@ -1,11 +1,23 @@
 error: #[mail] `subject`: the mail's subject holds a control character
- --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:6:18
+ --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:7:15
   |
-6 | #[mail(subject = "Your order\nhas shipped", text = "Hello {name}\0")]
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+7 |     subject = "Your order\nhas shipped",
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: #[mail] `text`: the mail's text holds a NUL
- --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:6:52
+ --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:8:12
   |
-6 | #[mail(subject = "Your order\nhas shipped", text = "Hello {name}\0")]
-  |                                                    ^^^^^^^^^^^^^^^^
+8 |     text = "Hello {name}\0",
+  |            ^^^^^^^^^^^^^^^^
+
+error: #[mail] `unsubscribe`: the mail's unsubscribe holds a control character
+ --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:9:19
+  |
+9 |     unsubscribe = "https://acme.test/{name}\n",
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[mail] `headers`: the mail's header holds a control character
+  --> tests/integration/diagnostics/mail/mail_words_cannot_be_sent.rs:10:25
+   |
+10 |     headers("X-Order" = "42\t")
+   |                         ^^^^^^

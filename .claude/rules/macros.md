@@ -299,8 +299,8 @@ named by site.
 
 **A rule both a decorator and the runtime check is written twice and pinned
 once.** A surface crate cannot depend on its own macros, so a queue name, a job
-key, a mail's name or the words of its subject and text, checked on a literal at
-compile time and on a value at runtime, is two functions. That is the one allowed
+key, a mail's name, its headers' names or the words its keys write, checked on a
+literal at compile time and on a value at runtime, is two functions. That is the one allowed
 duplication, and it owes: one test in the surface crate running both over one
 corpus, its bounds read from the runtime's constants; one fact in both sentences —
 the compile error is the runtime's sentence with the site in front.

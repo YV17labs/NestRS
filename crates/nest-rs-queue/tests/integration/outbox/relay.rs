@@ -283,6 +283,32 @@ async fn a_job_a_committed_unit_wrote_is_filed_once_under_its_receipt_and_its_re
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pass_holds_a_few_large_records_and_the_next_follows_it_at_once() {
+    let store = MemoryOutbox::new();
+    let producer = Arc::new(Filing::default());
+    let large = "x".repeat(Jobs::MAX_JOB_LEN - 100);
+    let mut records = Vec::new();
+    for _ in 0..9 {
+        records.extend(one_transcode(&large, PushOptions::default()).await.0);
+    }
+    store.commit(records);
+    let swept = Duration::from_secs(50);
+    let config = QueueOutboxConfig {
+        sweep_interval: swept,
+        ..QueueOutboxConfig::default()
+    };
+    let relay = Serving::start(&container(&store, &producer, config)).await;
+    let began = tokio::time::Instant::now();
+
+    wait_until(PATIENCE, || store.kept().is_empty()).await;
+    let calls = producer.calls();
+    let sizes: Vec<usize> = calls.iter().map(|(_, ids, _)| ids.len()).collect();
+    assert_eq!(sizes, [8, 1], "the record filling a pass is its last");
+    assert!(began.elapsed() < swept, "no sweep between the two");
+    relay.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn records_share_a_call_per_queue_and_delay_and_a_keyed_one_has_its_own() {
     let store = MemoryOutbox::new();
     let producer = Arc::new(Filing::default());

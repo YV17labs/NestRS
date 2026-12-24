@@ -90,6 +90,9 @@ before the body: a post the caller may not update answers `403`.
 | `Storage::disk()` | [`Storage`](/storage/) |
 | a mailable | [`#[mail]`](/mail/), its subject and its text written over its fields |
 | `Mail::to(…)->queue()`, `->send()` | [a push on `MailQueue`](/mail/#sending-from-a-unit), [`Mailer::send`](/mail/#sending-at-once) |
+| a mailable's `attachments()`, `Attachment::fromStorage()` | [a field holding a `MailAttachment`](/mail/#carrying-files), `MailAttachment::stored` |
+| a mailable's `headers()` | [`headers(…)`, `in_reply_to`](/mail/#writing-headers), and `unsubscribe` |
+| `reply_to` in `config/mail.php` | [`<PREFIX>_MAIL__REPLY_TO`](/mail/#adding-copies-and-a-reply-address) |
 | `Mail::fake()` | [`mail_capture()`](/mail/#testing) |
 | `Mail::mailer('postmark')` | [`Mailer<Newsletter>`](/mail/several-mailers/), a marker naming it |
 | the `failover` transport | [`<PREFIX>_MAIL__FALLBACK`](/mail/several-mailers/#naming-a-fallback) |
@@ -107,8 +110,8 @@ before the body: a post the caller may not update answers `403`.
 | `Log::info()` | [`tracing::info!`](/logging/) |
 | an exception's `render()` | [`ToProblem`](/http/#errors) |
 
-The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has the first
-three, a mailable, a queued send and a fake (both read on 2026-12-23). The encryption
+The mail rows name Laravel 13.x's documentation. Laravel Rust 0.5.0 has a
+mailable, its files and headers, a queued send and a fake (both read on 2026-12-23). The encryption
 rows name Laravel 13.x's, read on 2026-12-24.
 
 ## Serving a request
@@ -187,7 +190,7 @@ One struct declares the table, the inputs and the wire type:
 #[sea_orm(table_name = "post")]
 pub struct Model {
     // …
-    #[expose(input(create, update), validate(length(min = 1)))]
+    #[expose(input(create, update), validate(length(min = 1, max = 200)))]
     pub title: String,
     // …
     pub deleted_at: Option<DateTimeWithTimeZone>,
@@ -492,8 +495,8 @@ Push a job, then read what it wrote.
 
 A cache, sessions, views and translations have no module here. Each is a
 provider of your own over the crate you choose, opened and closed with the app
-([Extending](/extending/)). A mail has no view either: [it is plain
-text](/mail/#limits).
+([Extending](/extending/)). A mail has no view either: [its text is
+plain](/mail/#limits).
 
 ## What fails if you get it wrong
 

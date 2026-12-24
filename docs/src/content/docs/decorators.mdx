@@ -285,12 +285,21 @@ impl AudioProcessor {
 pub struct PostPublishedMail<'a> {
     pub author: &'a str,
     pub title: &'a str,
+    pub copy: MailAttachment,
 }
 ```
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[mail]` | struct | Writes a mail's `subject` and `text` from its fields; `secrets(…)` names those the text reveals | [Mail](/mail/) |
+| `#[mail]` | struct | Writes a mail's `subject`, `text` and headers from its fields, and attaches the files the others hold | [Mail](/mail/) |
+
+| Key | What it writes |
+|---|---|
+| `subject`, `text` | what the mail says, both required |
+| `unsubscribe` | [the link its reader leaves by](/mail/#offering-to-unsubscribe) in one click |
+| `in_reply_to` | [the thread it answers in](/mail/#answering-in-a-thread) |
+| `headers("Name" = "…")` | [any other header](/mail/#adding-a-header-of-your-own) |
+| `secrets(…)` | nothing: it names [each `Secret`](/mail/#declaring-the-secret) the `text` or the `unsubscribe` reveals |
 
 A mail's name is stored with it, so it holds 1 to 128 letters, digits and `_`. Any other does
 not compile: `` #[mail]: the mail's type is not named by 1 to 128 letters, digits and `_` ``.

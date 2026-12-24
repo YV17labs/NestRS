@@ -1,0 +1,40 @@
+error: function `unread` is never used
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:27:4
+   |
+27 | fn unread() {}
+   |    ^^^^^^
+   |
+note: the lint level is defined here
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:5:49
+   |
+ 5 | #![forbid(missing_docs, non_upper_case_globals, dead_code)]
+   |                                                 ^^^^^^^^^
+
+error: missing documentation for a struct
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:23:1
+   |
+23 | pub struct Undocumented;
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:5:11
+   |
+ 5 | #![forbid(missing_docs, non_upper_case_globals, dead_code)]
+   |           ^^^^^^^^^^^^
+
+error: constant `lower` should have an upper case name
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:25:7
+   |
+25 | const lower: i64 = 1;
+   |       ^^^^^
+   |
+note: the lint level is defined here
+  --> tests/integration/diagnostics/database/entity_under_forbidden_lints.rs:5:25
+   |
+ 5 | #![forbid(missing_docs, non_upper_case_globals, dead_code)]
+   |                         ^^^^^^^^^^^^^^^^^^^^^^
+help: convert the identifier to upper case
+   |
+25 - const lower: i64 = 1;
+25 + const LOWER: i64 = 1;
+   |

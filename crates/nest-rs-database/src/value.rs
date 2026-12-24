@@ -1,0 +1,217 @@
+//! What a column holds: the types a field may have, the database's word for each, and
+//! the [`Value`] a statement binds or reads.
+
+use std::fmt;
+
+use nest_rs_core::Secret;
+use uuid::Uuid;
+
+use crate::order::{Said, Unsaid};
+use crate::timestamp::Timestamp;
+
+/// A column's type in the database.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlType {
+    /// `uuid`.
+    Uuid,
+    /// `text`.
+    Text,
+    /// `smallint`.
+    SmallInt,
+    /// `integer`.
+    Int,
+    /// `bigint`.
+    BigInt,
+    /// `boolean`.
+    Bool,
+    /// `timestamptz`.
+    Timestamp,
+}
+
+impl SqlType {
+    /// The database's word for it.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Uuid => "uuid",
+            Self::Text => "text",
+            Self::SmallInt => "smallint",
+            Self::Int => "integer",
+            Self::BigInt => "bigint",
+            Self::Bool => "boolean",
+            Self::Timestamp => "timestamptz",
+        }
+    }
+}
+
+/// What a statement binds beside its text, or a row holds. Its `Debug` says its type
+/// alone.
+#[non_exhaustive]
+#[derive(Clone, PartialEq)]
+pub enum Value {
+    /// A null of the type.
+    Null(SqlType),
+    /// A `uuid`.
+    Uuid(Uuid),
+    /// A `text`.
+    Text(String),
+    /// A `smallint`.
+    SmallInt(i16),
+    /// An `integer`.
+    Int(i32),
+    /// A `bigint`.
+    BigInt(i64),
+    /// A `boolean`.
+    Bool(bool),
+    /// A `timestamptz`.
+    Timestamp(Timestamp),
+    /// One array of values of the type, none a null.
+    List(SqlType, Vec<Value>),
+}
+
+impl Value {
+    /// Its type, a list's being its values'.
+    pub(crate) fn sql(&self) -> SqlType {
+        match self {
+            Self::Null(sql) | Self::List(sql, _) => *sql,
+            Self::Uuid(_) => SqlType::Uuid,
+            Self::Text(_) => SqlType::Text,
+            Self::SmallInt(_) => SqlType::SmallInt,
+            Self::Int(_) => SqlType::Int,
+            Self::BigInt(_) => SqlType::BigInt,
+            Self::Bool(_) => SqlType::Bool,
+            Self::Timestamp(_) => SqlType::Timestamp,
+        }
+    }
+}
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.sql().word())
+    }
+}
+
+/// A value one column holds, never null.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no column type",
+    label = "nothing says how it is stored",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
+    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+)]
+pub trait Scalar: Sized + Clone + Send + Sync + 'static {
+    /// Its type in the database.
+    const SQL: SqlType;
+
+    /// The value a statement binds.
+    fn into_value(self) -> Value;
+
+    /// The value read, given back where it is of another type.
+    fn from_value(value: Value) -> Result<Self, Value>;
+}
+
+/// A value an order may tell: every one but a `Secret`.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` is compared for equality alone",
+    label = "an order of it would tell it letter by letter",
+    note = "ask `.eq(...)`, `.is_in(...)` or `.is_null()`"
+)]
+pub trait Ordered: Scalar {}
+
+/// What a field of an entity holds: a scalar, or an `Option` of one where its column
+/// may be null.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no column type",
+    label = "nothing says how it is stored",
+    note = "a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one",
+    note = "Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`"
+)]
+pub trait ColumnType: Sized + Clone + Send + Sync + 'static {
+    /// The value, where it is not null.
+    type Scalar: Scalar;
+    /// Whether the column may be null.
+    const NULLABLE: bool;
+    /// Whether an order of it needs to say where its nulls go.
+    type Nulls;
+
+    /// The value a statement binds.
+    fn into_value(self) -> Value;
+
+    /// The value read, given back where the field does not hold it.
+    fn from_value(value: Value) -> Result<Self, Value>;
+}
+
+macro_rules! scalars {
+    ($($rust:ty => $sql:ident),* $(,)?) => {$(
+        impl Scalar for $rust {
+            const SQL: SqlType = SqlType::$sql;
+
+            fn into_value(self) -> Value {
+                Value::$sql(self)
+            }
+
+            fn from_value(value: Value) -> Result<Self, Value> {
+                match value {
+                    Value::$sql(held) => Ok(held),
+                    other => Err(other),
+                }
+            }
+        }
+
+        impl Ordered for $rust {}
+    )*};
+}
+
+scalars! {
+    Uuid => Uuid,
+    String => Text,
+    i16 => SmallInt,
+    i32 => Int,
+    i64 => BigInt,
+    bool => Bool,
+    Timestamp => Timestamp,
+}
+
+impl Scalar for Secret<String> {
+    const SQL: SqlType = SqlType::Text;
+
+    fn into_value(self) -> Value {
+        Value::Text(self.expose_secret().clone())
+    }
+
+    fn from_value(value: Value) -> Result<Self, Value> {
+        <String as Scalar>::from_value(value).map(Self::new)
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar> ColumnType for T {
+    type Scalar = T;
+    const NULLABLE: bool = false;
+    type Nulls = Said;
+
+    fn into_value(self) -> Value {
+        Scalar::into_value(self)
+    }
+
+    fn from_value(value: Value) -> Result<Self, Value> {
+        Scalar::from_value(value)
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: Scalar> ColumnType for Option<T> {
+    type Scalar = T;
+    const NULLABLE: bool = true;
+    type Nulls = Unsaid;
+
+    fn into_value(self) -> Value {
+        self.map_or(Value::Null(T::SQL), Scalar::into_value)
+    }
+
+    fn from_value(value: Value) -> Result<Self, Value> {
+        match value {
+            Value::Null(sql) if sql == T::SQL => Ok(None),
+            held => <T as Scalar>::from_value(held).map(Some),
+        }
+    }
+}

@@ -30,6 +30,12 @@ pub enum ErrorClass {
     Unanswered,
     /// An earlier refusal undid the transaction, which keeps nothing.
     TransactionAborted,
+    /// A column holds what its field does not read.
+    Unreadable,
+    /// A value is one no column holds, and its statement was never sent.
+    Unwritable,
+    /// The statement holds more than the server takes at once, and was never sent.
+    TooLarge,
     /// The server refused it, and its code says why.
     Refused,
 }

@@ -1,0 +1,11 @@
+error: #[column] `generated`: #[entity] `soft_delete` writes `deleted_at`, and a generated column is read, never written — take one of the two off
+ --> tests/integration/diagnostics/database/generated_column_a_delete_writes.rs:8:14
+  |
+8 |     #[column(generated)]
+  |              ^^^^^^^^^
+
+error: #[column] `generated`: #[relation] `on_delete = set_null` writes `author_id`, and a generated column is read, never written — take one of the two off
+  --> tests/integration/diagnostics/database/generated_column_a_delete_writes.rs:10:14
+   |
+10 |     #[column(generated)]
+   |              ^^^^^^^^^

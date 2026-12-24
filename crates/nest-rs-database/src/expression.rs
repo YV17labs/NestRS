@@ -1,0 +1,139 @@
+//! [`Expression`] — a value the database computes for each row, and [`Expr`], what a
+//! condition and an order are written over.
+
+use std::marker::PhantomData;
+
+use crate::column::Column;
+use crate::sql::Sql;
+use crate::value::Value;
+
+/// A value of one row, as a statement writes it.
+#[derive(Clone)]
+pub enum Expr {
+    /// One a caller holds, bound.
+    Value(Value),
+    /// A column of the row read.
+    Column(&'static str),
+    /// A text, or a list of them, in lower case.
+    Caseless(Box<Expr>),
+    /// The place in a list of what a row holds, null where it is not there.
+    Position(Box<Expr>, Box<Expr>),
+    /// Texts written in the source, and what stands between one and the next.
+    Written(&'static [&'static str], Vec<Expr>),
+}
+
+impl Expr {
+    pub(crate) fn caseless(self) -> Self {
+        match self {
+            Self::Caseless(_) => self,
+            cased => Self::Caseless(Box::new(cased)),
+        }
+    }
+
+    pub(crate) fn write(self, sql: &mut Sql) {
+        match self {
+            Self::Value(value) => sql.bind(value),
+            Self::Column(name) => sql.column(name),
+            Self::Caseless(held) => {
+                let (before, after) = if matches!(*held, Self::Value(Value::List(..))) {
+                    (
+                        "ARRAY(SELECT lower(v) FROM unnest(",
+                        ") WITH ORDINALITY AS u(v, n) ORDER BY n)",
+                    )
+                } else {
+                    ("lower(", ")")
+                };
+                sql.push(before);
+                held.write(sql);
+                sql.push(after);
+            }
+            Self::Position(list, held) => {
+                sql.push("array_position(");
+                list.write(sql);
+                sql.push(", ");
+                held.write(sql);
+                sql.push(")");
+            }
+            // The one writer of a literal, always between parentheses of its own.
+            Self::Written(texts, slots) => {
+                let mut slots = slots.into_iter();
+                sql.push("(");
+                for text in texts {
+                    sql.push(text);
+                    match slots.next() {
+                        // A `[1]` written past it would otherwise be read as part of its type.
+                        Some(Self::Value(value)) => {
+                            sql.push("(");
+                            sql.bind(value);
+                            sql.push(")");
+                        }
+                        Some(slot) => slot.write(sql),
+                        None => {}
+                    }
+                }
+                sql.push(")");
+            }
+        }
+    }
+}
+
+/// A value of type `T` the database computes for each row of `E`: a generated column,
+/// or what `expression!` writes in SQL, which goes wherever a column does.
+///
+/// ```
+/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm_macros::{entity, expression};
+///
+/// #[entity]
+/// struct Post {
+///     id: i64,
+///     author_id: i64,
+///     votes: i64,
+/// }
+///
+/// let rank = expression!(
+///     "rank() OVER (PARTITION BY {Post::author_id} ORDER BY {Post::votes} DESC)" as i64
+/// );
+/// let posts = Select::<Post>::unscoped().order_by(rank.asc()).statement();
+/// assert!(posts.text().contains(r#"(PARTITION BY t1."author_id" ORDER BY t1."votes" DESC)"#));
+/// ```
+pub struct Expression<E, T> {
+    expr: Expr,
+    of: PhantomData<fn() -> (E, T)>,
+}
+
+impl<E, T> Expression<E, T> {
+    pub(crate) fn new(expr: Expr) -> Self {
+        Self {
+            expr,
+            of: PhantomData,
+        }
+    }
+}
+
+/// The column `name` the database computes, which `#[entity]` alone writes, having
+/// checked it.
+pub const fn generated<E, T>(name: &'static str) -> Expression<E, T> {
+    Expression {
+        expr: Expr::Column(name),
+        of: PhantomData,
+    }
+}
+
+impl<E, T> Clone for Expression<E, T> {
+    fn clone(&self) -> Self {
+        Self::new(self.expr.clone())
+    }
+}
+
+impl<E, T> From<Column<E, T>> for Expr {
+    fn from(column: Column<E, T>) -> Self {
+        Self::Column(column.name)
+    }
+}
+
+impl<E, T> From<Expression<E, T>> for Expr {
+    fn from(expression: Expression<E, T>) -> Self {
+        expression.expr
+    }
+}

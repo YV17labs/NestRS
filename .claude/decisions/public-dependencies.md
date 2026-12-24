@@ -325,3 +325,9 @@ every rmcp JSON-RPC error does, but without the `INVALID_ARGUMENT` class.
 - **The requirement moves to `3.12`**, a minor of a public dependency: under
   3.11 the refusal would be read by nothing, and the client answered the `415`'s
   problem document. Correctness decided it, the floor being what the code reads.
+
+## 2026-12-24 — two jiffs, both private
+
+croner evaluates a pattern over jiff 0.2, so the scheduler stays there, and storage with it.
+The ORM's instants are read and written by jiff 1.1, and no signature names it. 0.2 leaves
+the tree when croner does.

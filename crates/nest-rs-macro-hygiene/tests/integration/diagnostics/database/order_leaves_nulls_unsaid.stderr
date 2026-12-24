@@ -1,0 +1,16 @@
+error[E0277]: the column may be null — say `.nulls_first()` or `.nulls_last()`
+  --> tests/integration/diagnostics/database/order_leaves_nulls_unsaid.rs:13:41
+   |
+13 |     let _ = Select::unscoped().order_by(Post::votes.desc());
+   |                                -------- ^^^^^^^^^^^^^^^^^^ nothing says where its nulls go
+   |                                |
+   |                                required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs::database::__private::NullsSaid` is not implemented for `nest_rs::database::__private::Unsaid`
+note: required by a bound in `nest_rs::database::__private::Select::<E>::order_by`
+  --> $WORKSPACE/crates/nest-rs-database/src/select.rs
+   |
+   | impl<E: Entity> Select<E> {
+...
+   |     pub fn order_by<N: NullsSaid>(mut self, order: OrderBy<E, N>) -> Self {
+   |                        ^^^^^^^^^ required by this bound in `Select::<E>::order_by`

@@ -1,0 +1,29 @@
+error[E0277]: `u64` is no column type
+ --> tests/integration/diagnostics/database/entity_field_of_no_column_type.rs:8:15
+  |
+8 |     pub hits: u64,
+  |               ^^^ nothing says how it is stored
+  |
+  = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `u64`
+  = note: a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one
+  = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+note: required by a bound in `nest_rs::database::__private::held`
+ --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+  |
+  | pub const fn held<T: ColumnType>() -> Held<T> {
+  |                      ^^^^^^^^^^ required by this bound in `held`
+
+error[E0277]: `Duration` is no column type
+ --> tests/integration/diagnostics/database/entity_field_of_no_column_type.rs:9:18
+  |
+9 |     pub timeout: std::time::Duration,
+  |                  ^^^^^^^^^^^^^^^^^^^ nothing says how it is stored
+  |
+  = help: the trait `nest_rs::database::__private::ColumnType` is not implemented for `Duration`
+  = note: a column is a `Uuid`, `String`, `Secret<String>`, `i16`, `i32`, `i64`, `bool`, `Timestamp`, or an `Option` of one
+  = note: Postgres has no unsigned integer: store an `i64`; a duration is its milliseconds, in an `i64` named for them, `timeout_ms`
+note: required by a bound in `nest_rs::database::__private::held`
+ --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+  |
+  | pub const fn held<T: ColumnType>() -> Held<T> {
+  |                      ^^^^^^^^^^ required by this bound in `held`

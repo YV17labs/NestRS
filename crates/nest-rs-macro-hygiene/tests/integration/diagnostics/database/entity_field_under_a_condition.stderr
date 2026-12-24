@@ -1,0 +1,17 @@
+error: #[entity] takes no condition on a field: a table has the same columns in every build — take it off, or put it on a second entity of the same `table`
+ --> tests/integration/diagnostics/database/entity_field_under_a_condition.rs:8:5
+  |
+8 |     #[cfg(windows)]
+  |     ^^^^^^^^^^^^^^^
+
+error: #[entity] takes no condition on a field: a table has the same columns in every build — take it off, or put it on a second entity of the same `table`
+  --> tests/integration/diagnostics/database/entity_field_under_a_condition.rs:11:5
+   |
+11 |     #[cfg(windows)]
+   |     ^^^^^^^^^^^^^^^
+
+error: #[entity] takes no condition on a field: a table has the same columns in every build — take it off, or put it on a second entity of the same `table`
+  --> tests/integration/diagnostics/database/entity_field_under_a_condition.rs:13:5
+   |
+13 |     #[cfg_attr(windows, column(name = "ref"))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

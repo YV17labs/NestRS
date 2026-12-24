@@ -459,8 +459,8 @@ Ours are held to semver from their first release: each design is settled before 
   `nest-rs-storage` does (`architecture.md`). `nest-rs-orm` holds entities, queries, relations, `Repo` and migrations,
   and `nest-rs-orm-macros` its decorators. `nest-rs-database`, the port, gains the connection and the engines, so its
   variable is read off its stem, `<PREFIX>_DATABASE__URL`, in place of today's `<PREFIX>_SEAORM__URL`.
-- **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres; its `.claude/decisions/`
-  entry comes with the first change:
+- **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres. The pool, the entities,
+  the conditions and the reads are built, and no app reaches them yet (`the-orm-types-its-entities.md`):
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;
@@ -473,7 +473,9 @@ Ours are held to semver from their first release: each design is settled before 
     with it, and `migrate` runs in a container of its own, its exit code and its answer to a signal telling the truth;
   - an instant is a type of ours over jiff, spelled on the wire as today;
   - a job, a tick and a hook read across tenants through `unscoped` alone, never by naming nothing;
-  - a unit keeps its one transaction, committed on success and rolled back whole on a failure.
+  - a unit keeps its one transaction, committed on success and rolled back whole on a failure;
+  - no other ORM can be plugged in once ours replaces SeaORM (the owner, 2026-12-24): `nest-rs-database`'s extension
+    contract leaves the public API in that same change, with the page and the rules that describe it.
 - **Constraints**:
   - a major: `nest-rs-seaorm` and sea-orm leave whole in one change, with no alias, an upgrading entry that rewrites an
     entity and a migration, and the demo, `nestrs g` and the docs' `Data` pages moved in the same change;

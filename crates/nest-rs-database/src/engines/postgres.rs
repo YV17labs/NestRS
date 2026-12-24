@@ -2,16 +2,20 @@
 
 use std::time::Duration;
 
-use futures_util::FutureExt as _;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
+use futures_util::{FutureExt as _, TryStreamExt as _};
 use nest_rs_config::{ClientTls, ConfigError};
 use nest_rs_core::{AppIdentity, error_message};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgDatabaseError, PgSeverity, PgSslMode};
-use sqlx::{ConnectOptions as _, Connection as _, Error as SqlxError, Executor as _, Row as _};
+use sqlx::{
+    AssertSqlSafe, ConnectOptions as _, Connection as _, Either, Error as SqlxError, Executor as _,
+    Postgres, Row as _,
+};
 
 use crate::config::{DatabaseConfig, Pooler};
-use crate::engine::{Engine, Session};
+use crate::engine::{Answer, Engine, Session};
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::engines::postgres_value;
 use crate::statement::Statement;
 use crate::url::Address;
 
@@ -57,7 +61,10 @@ impl Engine for PostgresEngine {
         async {
             let opened = options(address, config).connect().await;
             let session = opened.map_err(|met| refused_at_opening(&met, config))?;
-            Ok(Box::new(PostgresSession(session)) as Box<dyn Session>)
+            Ok(Box::new(PostgresSession {
+                connection: session,
+                persistent: config.pooler.is_none(),
+            }) as Box<dyn Session>)
         }
         .boxed()
     }
@@ -112,14 +119,19 @@ fn options(address: &Address, config: &DatabaseConfig) -> PgConnectOptions {
     }
 }
 
-struct PostgresSession(PgConnection);
+struct PostgresSession {
+    connection: PgConnection,
+    /// Whether a prepared statement is kept: behind a pooler, the next run may reach a
+    /// connection that does not hold it.
+    persistent: bool,
+}
 
 impl Session for PostgresSession {
     fn bound(&mut self) -> BoxFuture<'_, Result<Option<Duration>, EngineError>> {
         async {
             // In milliseconds, where `SHOW` picks a unit; `0` is off.
             let row = self
-                .0
+                .connection
                 .fetch_one(sqlx::raw_sql(
                     "SELECT setting::int8 FROM pg_settings WHERE name = 'statement_timeout'",
                 ))
@@ -133,21 +145,55 @@ impl Session for PostgresSession {
     }
 
     fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>> {
-        let asked = self.0.ping();
+        let asked = self.connection.ping();
         asked.map(|met| met.map_err(|met| refused(&met))).boxed()
     }
 
-    fn run(&mut self, statement: Statement) -> BoxFuture<'_, Result<u64, EngineError>> {
-        let ran = self.0.execute(sqlx::raw_sql(statement.text));
-        ran.map(|answer| match answer {
-            Ok(done) => Ok(done.rows_affected()),
-            Err(met) => Err(refused(&met)),
-        })
+    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>> {
+        let text = AssertSqlSafe(statement.text.clone());
+        let Some((entity, ref values)) = statement.bound else {
+            let ran = self.connection.execute(sqlx::raw_sql(text));
+            return ran
+                .map(|answer| match answer {
+                    Ok(done) => Ok(Answer {
+                        rows: done.rows_affected(),
+                        values: Ok(Vec::new()),
+                    }),
+                    Err(met) => Err(refused(&met)),
+                })
+                .boxed();
+        };
+        let arguments = match postgres_value::arguments(values) {
+            Ok(arguments) => arguments,
+            Err(met) => return ready(Err(met)).boxed(),
+        };
+        let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
+        let mut answers = self.connection.fetch_many(query);
+        async move {
+            let mut answer = Answer {
+                rows: 0,
+                values: Ok(Vec::new()),
+            };
+            // To its end, whatever a row holds: the connection is then the next caller's.
+            while let Some(next) = answers.try_next().await.map_err(|met| refused(&met))? {
+                match next {
+                    Either::Left(done) => answer.rows = done.rows_affected(),
+                    Either::Right(row) => {
+                        if let Ok(values) = &mut answer.values
+                            && let Err(met) = postgres_value::read(&row, entity, values)
+                        {
+                            answer.values = Err(met);
+                        }
+                    }
+                }
+            }
+            Ok(answer)
+        }
         .boxed()
     }
 
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
-        let said = self.0.close();
+        let said = self.connection.close();
         said.map(|met| met.map_err(|met| refused(&met))).boxed()
     }
 }

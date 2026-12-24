@@ -1,0 +1,41 @@
+error: #[entity] `table`: `x y` is not a table's name — letters, digits and `_`, after its schema and a dot where it has one, 63 bytes at most each
+ --> tests/integration/diagnostics/database/entity_names_refused.rs:6:18
+  |
+6 | #[entity(table = "x y")]
+  |                  ^^^^^
+
+error: #[column] `name`: `x y` is not a column's name — letters, digits and `_`, 63 bytes at most
+ --> tests/integration/diagnostics/database/entity_names_refused.rs:9:21
+  |
+9 |     #[column(name = "x y")]
+  |                     ^^^^^
+
+error: #[column] `name`: `` is not a column's name — letters, digits and `_`, 63 bytes at most
+  --> tests/integration/diagnostics/database/entity_names_refused.rs:11:21
+   |
+11 |     #[column(name = "")]
+   |                     ^^
+
+error: #[entity] `table`: `app.billing.invoice` is not a table's name — letters, digits and `_`, after its schema and a dot where it has one, 63 bytes at most each
+  --> tests/integration/diagnostics/database/entity_names_refused.rs:15:18
+   |
+15 | #[entity(table = "app.billing.invoice")]
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+
+error: #[column] `name`: `an_amount_owed_by_the_customer_once_every_credit_note_is_deducted` is not a column's name — letters, digits and `_`, 63 bytes at most
+  --> tests/integration/diagnostics/database/entity_names_refused.rs:18:9
+   |
+18 |     pub an_amount_owed_by_the_customer_once_every_credit_note_is_deducted: i64,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: #[entity] `table`: `an_amount_owed_by_the_customer_once_every_credit_note_is_deducted_from_it` is not a table's name — letters, digits and `_`, after its schema and a dot where it has one, 63 bytes at most each
+  --> tests/integration/diagnostics/database/entity_names_refused.rs:22:12
+   |
+22 | pub struct AnAmountOwedByTheCustomerOnceEveryCreditNoteIsDeductedFromIt {
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `Headline`'s fields `title` and `headline` are both the column `title`
+  --> tests/integration/diagnostics/database/entity_names_refused.rs:30:21
+   |
+30 |     #[column(name = "title")]
+   |                     ^^^^^^^

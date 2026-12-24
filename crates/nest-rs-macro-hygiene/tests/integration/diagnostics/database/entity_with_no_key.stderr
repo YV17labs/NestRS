@@ -1,0 +1,11 @@
+error: `Report` has no key — name a field `id`, or mark one `#[column(key)]`
+ --> tests/integration/diagnostics/database/entity_with_no_key.rs:6:12
+  |
+6 | pub struct Report {
+  |            ^^^^^^
+
+error: `Reading` has 5 key columns, and a key has four at most
+  --> tests/integration/diagnostics/database/entity_with_no_key.rs:21:9
+   |
+21 |     pub probe: i64,
+   |         ^^^^^

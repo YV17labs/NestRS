@@ -123,3 +123,10 @@ The read-back is said exactly: an id reads back as its column's `Uuid`, which
 resolver's borrowed parent gives it up as `Uuid::from(parent.id)`; an instant
 reads back as `DateTimeWithTimeZone` (`DateTime<FixedOffset>`), whatever zone
 its column holds, where the entry above said "its column's type".
+
+## 2026-12-24 — the framework's own ORM has its instant type
+
+The refusal of a public instant type stands for SeaORM's entities, whose columns hold
+chrono's. The entities of the framework's own ORM hold a `Timestamp` of ours: it cuts to the
+microsecond a row keeps, so a row read equals the one written, it has one spelling on every
+edge, and it names no library in a signature (`the-orm-types-its-entities.md`).

@@ -1,0 +1,123 @@
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:47
+   |
+17 |     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+   |                                        ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<Comment>`
+   |                                        |
+   |                                        arguments to this method are incorrect
+   |
+   = note: expected struct `Condition<Post>`
+              found struct `Condition<Comment>`
+note: method defined here
+  --> $WORKSPACE/crates/nest-rs-database/src/select.rs
+   |
+   |     pub fn filter(mut self, condition: Condition<E>) -> Self {
+   |            ^^^^^^
+note: the `filter` call is resolved to the method in `nest_rs::database::__private::Select<E>`, shadowing the method of the same name on trait `std::iter::Iterator`
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:17:40
+   |
+17 |     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+   |                                        ^^^^^^ refers to `nest_rs::database::__private::Select::<E>::filter`
+   = note: additionally, there are 4 other available methods that aren't in scope
+help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
+   |
+17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as std::iter::Iterator>::filter::<_>(Select::<Post>::unscoped().filter(, );
+   |
+17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as nest_rs::http::futures_util::StreamExt>::filter::<_, _>(Select::<Post>::unscoped().filter(, );
+   |
+17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as nest_rs::seaorm::sea_orm::QueryFilter>::filter::<_>(Select::<Post>::unscoped().filter(, );
+   |
+17 -     let _ = Select::<Post>::unscoped().filter(condition!("{Comment::id} > 1"));
+17 +     let _ = <_ as futures_lite::stream::StreamExt>::filter::<_>(Select::<Post>::unscoped().filter(, );
+   |
+   = and 1 other candidate
+
+error[E0277]: `nest_rs::database::__private::Column<Comment, i64>` is neither a column of `Post` nor a value a statement binds
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:18:13
+   |
+18 |     let _ = condition!("{Post::id} = {Comment::id}");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `nest_rs::database::__private::Slot<Post, nest_rs::database::__private::Column<Comment, i64>>` is not implemented for `nest_rs::database::__private::Column<Comment, i64>`
+   = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
+help: the following other types implement trait `nest_rs::database::__private::Slot<E, T>`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   |   impl<E, T: Scalar, I: Given<T>> Slot<E, Vec<T>> for Vec<I> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<I>`
+...
+   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l Vec<I>
+   | | where
+   | |     &'l I: Given<T>,
+   | |____________________^ `&'l Vec<I>`
+...
+   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
+   | | where
+   | |     &'l I: Given<T>,
+   | |____________________^ `&'l [I]`
+note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   | impl<E> Literal<E> {
+...
+   |     pub fn slot<T>(mut self, slot: impl Slot<E, T>) -> Self {
+   |                                         ^^^^^^^^^^ required by this bound in `Literal::<E>::slot`
+   = note: this error originates in the macro `condition` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `{float}` is neither a column of `_` nor a value a statement binds
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:19:47
+   |
+19 |     let _ = Select::<Post>::unscoped().filter(condition!("now() > {1.5}"));
+   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<_, {float}>` is not implemented for `{float}`
+   |
+   = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
+help: the following other types implement trait `nest_rs::database::__private::Slot<E, T>`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   |   impl<E, T: Scalar, I: Given<T>> Slot<E, Vec<T>> for Vec<I> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<I>`
+...
+   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l Vec<I>
+   | | where
+   | |     &'l I: Given<T>,
+   | |____________________^ `&'l Vec<I>`
+...
+   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
+   | | where
+   | |     &'l I: Given<T>,
+   | |____________________^ `&'l [I]`
+note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   | impl<E> Literal<E> {
+...
+   |     pub fn slot<T>(mut self, slot: impl Slot<E, T>) -> Self {
+   |                                         ^^^^^^^^^^ required by this bound in `Literal::<E>::slot`
+   = note: this error originates in the macro `condition` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `[i64; 2]` is neither a column of `Post` nor a value a statement binds
+  --> tests/integration/diagnostics/database/slot_of_another_entity.rs:20:13
+   |
+20 |     let _ = condition!("{Post::id} = ANY({[1_i64, 2]})");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `nest_rs::database::__private::Slot<Post, [i64; 2]>` is not implemented for `[i64; 2]`
+   |
+   = note: a slot holds a column, a value of a column's type, or a `Vec` or a slice of them
+help: the trait `Slot<Post, [i64; 2]>` is not implemented for `[i64; 2]`
+      but trait `Slot<Post, Vec<_>>` is implemented for `&[_]`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   | / impl<'l, E, T: Scalar, I> Slot<E, Vec<T>> for &'l [I]
+   | | where
+   | |     &'l I: Given<T>,
+   | |____________________^
+note: required by a bound in `nest_rs::database::__private::Literal::<E>::slot`
+  --> $WORKSPACE/crates/nest-rs-database/src/literal.rs
+   |
+   | impl<E> Literal<E> {
+...
+   |     pub fn slot<T>(mut self, slot: impl Slot<E, T>) -> Self {
+   |                                         ^^^^^^^^^^ required by this bound in `Literal::<E>::slot`
+   = note: this error originates in the macro `condition` (in Nightly builds, run with -Z macro-backtrace for more info)

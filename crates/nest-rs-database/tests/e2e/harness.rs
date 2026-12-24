@@ -17,11 +17,16 @@ impl MigratorTrait for NoMigrations {
     }
 }
 
+/// A database holding nothing.
+pub(crate) async fn empty() -> EphemeralDatabase {
+    EphemeralDatabase::create::<NoMigrations>()
+        .await
+        .expect("a database of the test's own")
+}
+
 /// A database holding one table, `notes`, whose `id` defaults to the next one.
 pub(crate) async fn notes() -> EphemeralDatabase {
-    let database = EphemeralDatabase::create::<NoMigrations>()
-        .await
-        .expect("a database of the test's own");
+    let database = empty().await;
     execute(
         &database,
         "CREATE TABLE notes (

@@ -39,6 +39,7 @@ fn every_decorator_refuses_in_the_words_pinned() {
     t.compile_fail("tests/integration/diagnostics/authz/*.rs");
     t.compile_fail("tests/integration/diagnostics/config/*.rs");
     t.compile_fail("tests/integration/diagnostics/core/*.rs");
+    t.compile_fail("tests/integration/diagnostics/database/*.rs");
     t.compile_fail("tests/integration/diagnostics/events/*.rs");
     t.compile_fail("tests/integration/diagnostics/graphql/*.rs");
     t.compile_fail("tests/integration/diagnostics/health/*.rs");

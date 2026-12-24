@@ -1,0 +1,83 @@
+error: #[relation] applies to a `BelongsTo<Entity>`, and `owner_id` is a column
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:17:9
+   |
+17 |     pub owner_id: i64,
+   |         ^^^^^^^^
+
+error: `Post` has no column `author_id` for its relation `author` — add it, or name another with `#[relation(key = ...)]`
+ --> tests/integration/diagnostics/database/relation_arguments_refused.rs:9:9
+  |
+9 |     pub author: BelongsTo<User>,
+  |         ^^^^^^
+
+error: `Post` has no column `checker_id` for its relation `reviewer` — add it, or name another with `#[relation(key = ...)]`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:10:22
+   |
+10 |     #[relation(key = checker_id)]
+   |                      ^^^^^^^^^^
+
+error: #[column] applies to a column, and `editor` is a relation — what a relation says goes in `#[relation(...)]`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:15:9
+   |
+15 |     pub editor: BelongsTo<User>,
+   |         ^^^^^^
+
+error: unknown #[relation] on_delete `delete`; expected `cascade`, `set_null` or `restrict`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:14:28
+   |
+14 |     #[relation(on_delete = delete)]
+   |                            ^^^^^^
+
+error: unknown #[relation] argument `on_destroy`; expected `key` or `on_delete`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:18:16
+   |
+18 |     #[relation(on_destroy = cascade)]
+   |                ^^^^^^^^^^
+
+error: relation `sponsor` is written `BelongsTo<User>` — its key says that it may point to no row, by being an `Option`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:22:18
+   |
+22 |     pub sponsor: Option<BelongsTo<User>>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unknown #[relation] on_delete `delete`; expected `cascade`, `set_null` or `restrict`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:24:28
+   |
+24 |     #[relation(on_delete = delete, key = checked_by)]
+   |                            ^^^^^^
+
+error: #[relation] `key` takes a column's name — write `key = author_id`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:26:22
+   |
+26 |     #[relation(key = 5)]
+   |                      ^
+
+error: unknown #[relation] on_delete `set`; expected `cascade`, `set_null` or `restrict`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:28:28
+   |
+28 |     #[relation(on_delete = set null, key = checked_by)]
+   |                            ^^^
+
+error: #[relation] `key` takes a column's name — write `key = author_id`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:30:22
+   |
+30 |     #[relation(key = "checked_by")]
+   |                      ^^^^^^^^^^^^
+
+error: #[relation] `key` takes a column's name — write `key = author_id`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:32:22
+   |
+32 |     #[relation(key = Post::checked_by)]
+   |                      ^^^^^^^^^^^^^^^^
+
+error: #[relation] `key` takes a column's name — write `key = author_id`
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:34:21
+   |
+34 |     #[relation(key =)]
+   |                     ^
+
+error: relation `author` points through `user_id`, as `user` does — a key has one relation: take one off, or give it a key of its own
+  --> tests/integration/diagnostics/database/relation_arguments_refused.rs:45:9
+   |
+45 |     pub author: BelongsTo<User>,
+   |         ^^^^^^

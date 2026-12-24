@@ -1,0 +1,390 @@
+//! Covers `src/select.rs` and `src/engines/postgres_value.rs`: the rows a real server
+//! answers, read into their entity or refused.
+
+use nest_rs_core::Secret;
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{Condition, Entity, ErrorClass, Lease, Select, Timestamp};
+use nest_rs_orm_macros::{condition, entity, expression};
+use nest_rs_testing::LogCapture;
+use uuid::Uuid;
+
+use crate::harness::{empty, execute, pool};
+
+#[entity(table = "billing.every_kind")]
+#[derive(PartialEq)]
+struct Kinds {
+    id: Uuid,
+    name: String,
+    token: Secret<String>,
+    small: i16,
+    medium: i32,
+    large: i64,
+    paid: bool,
+    at: Timestamp,
+    no_id: Option<Uuid>,
+    no_name: Option<String>,
+    no_token: Option<Secret<String>>,
+    no_small: Option<i16>,
+    no_medium: Option<i32>,
+    no_large: Option<i64>,
+    no_paid: Option<bool>,
+    no_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn each_type_and_its_null_are_read_as_written() {
+    let database = empty().await;
+    execute(
+        &database,
+        "CREATE SCHEMA billing;
+         CREATE TABLE billing.every_kind (
+             id uuid PRIMARY KEY, name varchar(20) NOT NULL, token text NOT NULL,
+             small smallint NOT NULL, medium integer NOT NULL, large bigint NOT NULL,
+             paid boolean NOT NULL, at timestamptz NOT NULL, no_id uuid, no_name text,
+             no_token text, no_small smallint, no_medium integer, no_large bigint,
+             no_paid boolean, no_at timestamptz
+         );
+         INSERT INTO billing.every_kind VALUES (
+             'a1b2c3d4-0000-4000-8000-000000000007', 'Zoé', 'k3y', -7, -70000,
+             -7000000000, true, '1969-12-31T23:59:59.250001Z'
+         )",
+    )
+    .await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let rows = Select::<Kinds>::unscoped().all(&mut lease).await;
+    let written = Kinds {
+        id: Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_000000000007),
+        name: "Zoé".into(),
+        token: "k3y".into(),
+        small: -7,
+        medium: -70_000,
+        large: -7_000_000_000,
+        paid: true,
+        at: "1969-12-31T23:59:59.250001Z".parse().expect("an instant"),
+        no_id: None,
+        no_name: None,
+        no_token: None,
+        no_small: None,
+        no_medium: None,
+        no_large: None,
+        no_paid: None,
+        no_at: None,
+    };
+    assert_eq!(rows.expect("it reads"), [written]);
+}
+
+#[entity(table = "reading")]
+struct Reading {
+    id: i64,
+}
+
+macro_rules! misread {
+    ($($entity:ident { $(#[$name:meta])? $column:ident: $rust:ty })*) => {$(
+        #[expect(dead_code, reason = "it is refused, so no field of it is read")]
+        #[entity(table = "reading")]
+        struct $entity {
+            id: i64,
+            $(#[$name])?
+            $column: $rust,
+        }
+    )*};
+}
+
+misread! {
+    Titled { title: String }
+    Voted { votes: i64 }
+    Seen { seen_at: Timestamp }
+    Priced { #[column(name = "amt")] price: i64 }
+    Mailed { email: String }
+    Located { country: String }
+}
+
+async fn refused<E: Entity>(lease: &mut Lease) -> String {
+    let read = Select::<E>::unscoped().all(lease).await;
+    let refused = read.map(drop).expect_err("its field does not read it");
+    assert_eq!(refused.class(), ErrorClass::Unreadable);
+    let reading = Select::<Reading>::unscoped().one(lease).await;
+    let reading = reading.expect("the lease goes on").expect("the one there");
+    assert_eq!(reading.id, 1);
+    refused.to_string()
+}
+
+#[tokio::test]
+async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value() {
+    let database = empty().await;
+    execute(
+        &database,
+        "CREATE EXTENSION citext;
+         CREATE TABLE reading (
+             id bigint PRIMARY KEY, title text, votes integer, seen_at timestamptz, amt numeric,
+             email citext, country char(3)
+         );
+         INSERT INTO reading VALUES
+             (1, NULL, 71077, 'infinity', 71077, 'Zoe71077@Example.com', 'FR')",
+    )
+    .await;
+    let logs = LogCapture::install();
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let lease = &mut lease;
+    assert_eq!(
+        [
+            refused::<Titled>(lease).await,
+            refused::<Voted>(lease).await,
+            refused::<Seen>(lease).await,
+            refused::<Priced>(lease).await,
+            refused::<Mailed>(lease).await,
+            refused::<Located>(lease).await,
+        ],
+        [
+            "`Titled.title` reads text, and its column holds null",
+            "`Voted.votes` reads bigint, and its column holds integer",
+            "`Seen.seen_at` reads timestamptz: column \"seen_at\" holds an instant outside the years 0 to 9999 in UTC",
+            "`Priced.price` reads bigint: column \"amt\" is a numeric, which no field of an entity reads",
+            "`Mailed.email` reads text: column \"email\" is a citext, which no field of an entity reads",
+            "`Located.country` reads text: column \"country\" is a char, which no field of an entity reads",
+        ]
+    );
+    let lines = logs.find(ORM, "statement");
+    let met = lines.iter().filter(|line| line.field("error").is_some());
+    assert_eq!(met.count(), 4, "what no field at all reads: {lines:#?}");
+    assert!(!logs.quotes("71077"), "{:#?}", logs.events());
+}
+
+#[entity(soft_delete)]
+struct Post {
+    id: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn a_deleted_row_is_never_read() {
+    let database = empty().await;
+    execute(
+        &database,
+        "CREATE TABLE post (id bigint PRIMARY KEY, deleted_at timestamptz);
+         INSERT INTO post VALUES (1, now()), (2, NULL)",
+    )
+    .await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let none = Select::<Post>::unscoped().limit(0).one(&mut lease).await;
+    assert!(none.expect("it reads").is_none(), "none was asked for");
+    let posts = Select::<Post>::unscoped().all(&mut lease).await;
+    let posts = posts.expect("it reads");
+    let posts = posts.iter().map(|post| (post.id, post.deleted_at));
+    assert_eq!(posts.collect::<Vec<_>>(), [(2, None)]);
+    execute(&database, "UPDATE post SET deleted_at = now()").await;
+    let post = Select::<Post>::unscoped().one(&mut lease).await;
+    assert!(post.expect("it reads").is_none());
+}
+
+#[expect(dead_code, reason = "its rows are told apart by their id")]
+#[entity]
+struct Item {
+    id: i64,
+    code: Uuid,
+    name: String,
+    nick: Option<String>,
+    token: Secret<String>,
+    small: i16,
+    medium: i32,
+    paid: bool,
+    at: Timestamp,
+    #[column(generated)]
+    total: i64,
+}
+
+/// Three items, `1` and `2` with a nick and `3` with none.
+async fn items() -> nest_rs_testing::EphemeralDatabase {
+    let database = empty().await;
+    execute(
+        &database,
+        "CREATE TABLE item (
+             id bigint PRIMARY KEY, code uuid NOT NULL, name text NOT NULL, nick text,
+             token text NOT NULL, small smallint NOT NULL, medium integer NOT NULL,
+             paid boolean NOT NULL, at timestamptz NOT NULL,
+             total bigint NOT NULL GENERATED ALWAYS AS (id * medium) STORED
+         );
+         INSERT INTO item VALUES
+             (1, '00000000-0000-0000-0000-000000000001', '100%', 'Ann', 'a', 1, 10, true,
+              '2026-01-01T00:00:00Z'),
+             (2, '00000000-0000-0000-0000-000000000002', '100 euros', 'ann', 'b', 2, 20, false,
+              '2026-01-02T00:00:00.000001Z'),
+             (3, '00000000-0000-0000-0000-000000000003', 'Straße', NULL, 'c', 3, 0, false,
+              '1969-12-31T23:59:59Z')",
+    )
+    .await;
+    database
+}
+
+#[tokio::test]
+async fn a_condition_keeps_the_rows_that_meet_it() {
+    let database = items().await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let second: Timestamp = "2026-01-02T00:00:00.000001Z".parse().expect("an instant");
+    let secret = || Secret::from("b");
+    let of = Uuid::from_u128;
+    let none: [i64; 0] = [];
+    let conditions: Vec<(Condition<Item>, &[i64])> = vec![
+        (Item::code.eq(of(2)), &[2]),
+        (Item::code.is_in([of(2), of(3)]), &[2, 3]),
+        (Item::name.eq("100%"), &[1]),
+        (Item::name.is_in(["100%", "Straße"]), &[1, 3]),
+        (Item::token.eq(secret()), &[2]),
+        (Item::token.is_in([secret()]), &[2]),
+        (Item::small.eq(2), &[2]),
+        (Item::small.is_in([2, 3]), &[2, 3]),
+        (Item::medium.eq(20), &[2]),
+        (Item::medium.is_in([0, 20]), &[2, 3]),
+        (Item::id.eq(2), &[2]),
+        (Item::id.is_in([1, 2]), &[1, 2]),
+        (Item::paid.eq(true), &[1]),
+        (Item::paid.is_in([true]), &[1]),
+        (Item::at.eq(second), &[2]),
+        (Item::at.is_in([second]), &[2]),
+        (Item::at.within(..second), &[1, 3]),
+        (Item::id.is_in(none), &[]),
+        (Item::nick.not_in(Vec::<String>::new()), &[1, 2, 3]),
+        (Item::id.not_in([1]), &[2, 3]),
+        (Item::name.contains("0%"), &[1]),
+        (Item::name.like("100%"), &[1, 2]),
+        (Item::nick.ignore_case().eq("ANN"), &[1, 2]),
+        (Item::nick.ignore_case().is_in(["ANN"]), &[1, 2]),
+        (Item::nick.ne("Ann"), &[2]),
+        (Item::nick.is_distinct_from("Ann"), &[2, 3]),
+        (Item::nick.is_null(), &[3]),
+        (Item::total.gt(Item::id), &[1, 2]),
+        (Item::small.within(2..=3) & !Item::paid.eq(true), &[2, 3]),
+    ];
+    for (place, (condition, ids)) in conditions.into_iter().enumerate() {
+        let items = Select::unscoped().filter(condition).all(&mut lease).await;
+        let mut kept: Vec<i64> = items
+            .expect("it reads")
+            .iter()
+            .map(|item| item.id)
+            .collect();
+        kept.sort_unstable();
+        assert_eq!(kept, ids, "condition {place}");
+    }
+}
+
+#[tokio::test]
+async fn a_value_of_another_type_is_another_statement() {
+    let database = items().await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let (few, many) = (10_i32, 10_i64);
+    let conditions: [Condition<Item>; 4] = [
+        condition!("{Item::id} * {few} = 20"),
+        condition!("{Item::id} * {many} = 20"),
+        expression!("length({Item::name})" as i32).eq(9),
+        expression!("length({Item::name})" as i64).eq(9),
+    ];
+    for (place, condition) in conditions.into_iter().enumerate() {
+        let items = Select::unscoped().filter(condition).all(&mut lease).await;
+        let items = items.expect("it reads");
+        let kept: Vec<i64> = items.iter().map(|item| item.id).collect();
+        assert_eq!(kept, [2], "condition {place}");
+    }
+}
+
+#[expect(dead_code, reason = "a row is told by its pin")]
+#[entity]
+struct PostTag {
+    #[column(key)]
+    post_id: i64,
+    #[column(key)]
+    tag: String,
+    pinned: bool,
+}
+
+#[tokio::test]
+async fn a_row_is_found_by_every_column_of_its_key() {
+    let database = empty().await;
+    execute(
+        &database,
+        "CREATE TABLE post_tag (
+             post_id bigint, tag text, pinned boolean NOT NULL, PRIMARY KEY (post_id, tag)
+         );
+         INSERT INTO post_tag VALUES (1, 'rust', false), (1, 'sql', true), (2, 'sql', false)",
+    )
+    .await;
+    let logs = LogCapture::install();
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let tags = Select::<PostTag>::unscoped;
+    let found = tags().find_by_id((1, "sql".into()), &mut lease).await;
+    assert!(found.expect("it reads").expect("the one there").pinned);
+    let line = logs.expect_one(ORM, "statement");
+    let text = line.field("text").expect("its text");
+    assert!(
+        text.ends_with(
+            r#" WHERE t1."post_id" = $1::bigint AND t1."tag" = $2::text LIMIT $3::bigint"#
+        ),
+        "{text}"
+    );
+    let filtered = tags().filter(PostTag::pinned.eq(false));
+    let found = filtered.find_by_id((1, "sql".into()), &mut lease).await;
+    assert!(found.expect("it reads").is_none());
+}
+
+#[tokio::test]
+async fn an_order_answers_its_nulls_where_it_says_and_its_ties_by_the_key() {
+    let database = items().await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let items = Select::<Item>::unscoped;
+    // Two rows hold one nick, whatever its case.
+    let nick = || Item::nick.ignore_case();
+    let selects: Vec<(Select<Item>, [i64; 3])> = vec![
+        (items().order_by(nick().asc().nulls_first()), [3, 1, 2]),
+        (items().order_by(nick().desc().nulls_last()), [2, 1, 3]),
+        (items().order_by(Item::paid.asc()), [2, 3, 1]),
+        (items().order_by(Item::paid.desc()), [1, 3, 2]),
+        (items().order_by(Item::small.in_order_of([3, 2])), [3, 2, 1]),
+        (items().order_by(nick().in_order_of(["ANN"])), [1, 2, 3]),
+        (items().order_by(Item::nick.in_order_of(["ann"])), [2, 1, 3]),
+    ];
+    for (place, (select, ids)) in selects.into_iter().enumerate() {
+        let items = select.all(&mut lease).await.expect("it reads");
+        let answered: Vec<i64> = items.iter().map(|item| item.id).collect();
+        assert_eq!(answered, ids, "select {place}");
+    }
+}
+
+#[tokio::test]
+async fn a_literal_is_read_by_the_server_and_reveals_no_deleted_row() {
+    let database = items().await;
+    execute(
+        &database,
+        "CREATE TABLE post (id bigint PRIMARY KEY, deleted_at timestamptz);
+         INSERT INTO post VALUES (1, now()), (2, NULL), (3, NULL)",
+    )
+    .await;
+    let pool = pool(database.url());
+    let mut lease = pool.lease().await.expect("a connection");
+    let ids = vec![1_i64, 3];
+    let filters: Vec<(Condition<Post>, &[i64])> = vec![
+        (condition!("true OR true"), &[2, 3]),
+        (condition!("{Post::id} = ANY({ids})"), &[3]),
+    ];
+    for (filter, live) in filters {
+        let posts = Select::unscoped().filter(filter).order_by(Post::id.asc());
+        let posts = posts.all(&mut lease).await.expect("it reads");
+        assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), live);
+    }
+    let rank = expression!("rank() OVER (PARTITION BY {Item::paid} ORDER BY {Item::id})" as i64);
+    let items = Select::unscoped()
+        .order_by(rank.desc())
+        .all(&mut lease)
+        .await;
+    let items = items.expect("it reads");
+    // `3` is the second of the unpaid; the key closes the tie of the other two.
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        [3, 2, 1]
+    );
+}

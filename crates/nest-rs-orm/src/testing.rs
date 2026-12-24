@@ -160,6 +160,8 @@ async fn clone_template(
     let owner = DirectDialer::new(server, NAME)?.user();
     let postgres = DirectDialer::new(&on(server, "postgres"), NAME)?;
     let (mut session, _) = postgres.open().await?;
+    // Another role may have left there what a text of ours would call (CVE-2018-1058).
+    run(&mut session, "SET search_path = pg_catalog".to_owned()).await?;
     let opening = sqlx::query_as(OPENING).fetch_one(&mut session).await?;
     let (day, number, may): (String, String, bool) = opening;
     let url = server.url.variable();

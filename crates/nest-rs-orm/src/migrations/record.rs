@@ -1,5 +1,11 @@
 //! [`Record`] — a row of `nestrs_migrations`, one per migration the database holds, and
 //! the statements that keep it. The table is found on the session's own search path.
+//!
+//! Another role may create on that path, and what it left there runs as this one where it is
+//! nearer than the server's own to what a text gives it (CVE-2018-1058). So a text of ours
+//! gives a function or an operator the very types the server's own takes, and `format`, which
+//! takes any, says its schema. The path itself stays: a trigger of the app's own, on a table
+//! dropped or a right revoked, runs on it.
 
 use nest_rs_config::Environment;
 use sqlx::postgres::{PgArguments, PgRow, Postgres};
@@ -64,9 +70,9 @@ BEGIN
         WHERE c.oid IN ('nestrs_migrations'::regclass, pg_get_serial_sequence('nestrs_migrations', 'place')::regclass)
           AND g.grantee <> c.relowner AND g.privilege_type <> 'SELECT'
     LOOP
-        EXECUTE format('REVOKE %s ON %s %s FROM %s', one.privilege_type,
+        EXECUTE pg_catalog.format('REVOKE %s ON %s %s FROM %s', one.privilege_type,
             CASE one.relkind WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, one.object,
-            CASE one.grantee WHEN 0 THEN 'PUBLIC' ELSE one.grantee::regrole::text END);
+            CASE one.grantee WHEN 0::oid THEN 'PUBLIC' ELSE one.grantee::regrole::text END);
     END LOOP;
 END $create$";
 
@@ -75,10 +81,10 @@ END $create$";
 pub(crate) const HELD: &str = "\
 SELECT EXISTS (
     SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relkind IN ('r', 'p', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+    WHERE c.relkind IN ('r', 'p', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname::text NOT LIKE 'pg\\_%'
       AND c.relname <> 'nestrs_migrations'
       AND NOT EXISTS (SELECT FROM pg_depend d
-                      WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+                      WHERE d.classid = 'pg_class'::regclass::oid AND d.objid = c.oid AND d.deptype = 'e')
 )";
 
 /// Whether another schema than the session's holds a record, which `fresh` would drop unread.
@@ -86,7 +92,7 @@ pub(crate) const OTHER_RECORD: &str = "\
 SELECT EXISTS (
     SELECT FROM pg_class
     WHERE relkind IN ('r', 'p') AND relname = 'nestrs_migrations'
-      AND oid IS DISTINCT FROM to_regclass('nestrs_migrations')
+      AND oid IS DISTINCT FROM to_regclass('nestrs_migrations')::oid
 )";
 
 pub(crate) type Statement = Query<'static, Postgres, PgArguments>;

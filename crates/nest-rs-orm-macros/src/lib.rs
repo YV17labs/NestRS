@@ -68,7 +68,8 @@ pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
 /// Stores a type of the app's in a column of another type: `#[column_type(String)] pub
 /// struct Email(String);`, a tuple struct of one field.
 ///
-/// It then goes wherever that type does: a field of an entity, a value to compare, an item
+/// The field is what the column holds, or a type that converts into it by `From`. It then
+/// goes wherever that type does: a field of an entity, a value to compare, an item
 /// of a `Vec`, a key and the key of a relation, each operator of a text or an array
 /// included.
 ///
@@ -83,8 +84,10 @@ pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
 /// a `Uuid` converts into and from, a ULID's. `Uuid` is read by its spelling: under an
 /// alias, the compiler asks for the `TryFrom`.
 ///
-/// The type gets `Clone`, `Debug`, `Serialize` and `Deserialize`, the last two as the type
-/// it is stored as.
+/// The type gets `Clone`, and `Debug`, `Serialize` and `Deserialize` as the type it is stored
+/// as: one stored as a `Secret<String>` is printed and said as `<redacted>`. It has the
+/// `JsonSchema` of that type too, which a `Secret` has none of: a field of a body holding one
+/// takes `#[schemars(with = "String")]`.
 #[proc_macro_attribute]
 pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(column_type::column_type(args.into(), input.into())).into()
@@ -95,7 +98,9 @@ pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
 /// dot where it has one.
 ///
 /// A variant's label is its name in snake case, `InReview` being `in_review`, or the one
-/// `#[column(name = "in-review")]` gives. A row holding another is refused when it is read.
+/// `#[column(name = "in-review")]` gives. A row holding another is refused when it is read,
+/// and a column of another type than `type` names as the select is parsed, by its field's
+/// name.
 ///
 /// No `<` compares it and no `asc()` orders it: the database orders its own type as that
 /// type lists it and a text by its letters, neither being the order the enum is written in.

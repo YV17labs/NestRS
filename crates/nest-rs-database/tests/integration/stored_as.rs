@@ -1,8 +1,9 @@
 //! A type of the app's in a column: compared as what it is stored as, and parsed wherever
 //! it is read.
 
+use nest_rs_core::Secret;
 use nest_rs_database::__private::{BelongsTo, Condition, Entity, Select, SqlType, Value};
-use nest_rs_orm_macros::{column_type, entity};
+use nest_rs_orm_macros::{column_group, column_type, entity};
 use uuid::Uuid;
 
 #[derive(PartialEq)]
@@ -122,4 +123,54 @@ fn it_is_parsed_in_a_body_and_its_refusal_repeats_nothing() {
     assert!(read.expect("an email") == email("a@b.c"));
     let refused = serde_json::from_str::<Email>(r#""71077""#).expect_err("no email");
     assert_eq!(refused.to_string(), "this is no `Email`");
+}
+
+#[column_type(Secret<String>)]
+struct ApiKey(String);
+
+impl From<Secret<String>> for ApiKey {
+    fn from(key: Secret<String>) -> Self {
+        Self(key.expose_secret().clone())
+    }
+}
+
+impl From<ApiKey> for Secret<String> {
+    fn from(key: ApiKey) -> Self {
+        Self::new(key.0)
+    }
+}
+
+#[expect(dead_code, reason = "it is printed, and no field of it read alone")]
+#[column_group]
+struct Access {
+    key: ApiKey,
+}
+
+#[expect(dead_code, reason = "it is printed, and no field of it read alone")]
+#[entity]
+struct Client {
+    id: i64,
+    key: ApiKey,
+    past: Vec<ApiKey>,
+    access: Access,
+}
+
+#[test]
+fn one_stored_as_a_secret_is_printed_and_said_as_one() {
+    let key = || ApiKey("k3y".into());
+    let client = Client {
+        id: 1,
+        key: key(),
+        past: vec![key()],
+        access: Access { key: key() },
+    };
+    let printed = format!("{client:?}");
+    assert_eq!(
+        printed.matches("ApiKey(<redacted>)").count(),
+        3,
+        "{printed}"
+    );
+    assert!(!printed.contains("k3y"), "{printed}");
+    let said = serde_json::to_string(&key()).expect("a text");
+    assert_eq!(said, r#""<redacted>""#);
 }

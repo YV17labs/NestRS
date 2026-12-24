@@ -4,6 +4,7 @@ use nest_rs_codegen::__private::{item_shape, last_segment_ident, takes_value, un
 use nest_rs_codegen::Refusals;
 use proc_macro2::{Span, TokenStream};
 use quote::{quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned as _;
 use syn::{Fields, Item, ItemStruct, Type};
 
@@ -25,6 +26,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     refusals.finish()?;
 
     let ident = &item.ident;
+    let name = ident.unraw().to_string();
     let at = Span::call_site().located_at(ident.span());
     let parsed = quote_spanned! {at=>
         <Self as ::nest_rs_database::__private::ParsedFrom<#stored>>::parsed(stored)
@@ -51,8 +53,18 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     // has no schema.
     let said = quote!(<&#stored as #schemars::JsonSchema>);
     Ok(quote! {
-        #[derive(::core::clone::Clone, ::core::fmt::Debug)]
+        #[derive(::core::clone::Clone)]
         #item
+
+        // As what is stored, never as the field, which may be the text a `Secret` hides.
+        impl ::core::fmt::Debug for #ident {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                let stored = <Self as ::nest_rs_database::__private::StoredAs>::store(
+                    ::core::clone::Clone::clone(self),
+                );
+                f.debug_tuple(#name).field(&stored).finish()
+            }
+        }
 
         #from
 

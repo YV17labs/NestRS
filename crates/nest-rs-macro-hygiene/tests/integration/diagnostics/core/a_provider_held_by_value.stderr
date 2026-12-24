@@ -41,3 +41,25 @@ error[E0080]: evaluation panicked: `audit` would silently hold a `Default` (an e
    |            ^^^^^ evaluation of `InvoicesService::__nestrs_from_container::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `allowed` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `allowed: Arc<AllowList>`; what the struct makes itself, wrap it in a struct of your own
+  --> tests/integration/diagnostics/core/a_provider_held_by_value.rs:38:14
+   |
+36 | #[injectable(scope = request)]
+   | ------------------------------ in this attribute macro expansion
+37 | struct Basket {
+38 |     allowed: AllowList,
+   |              ^^^^^^^^^ evaluation of `Basket::__nestrs_from_scope::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `allowed` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `allowed: Arc<AllowList>`; what the struct makes itself, wrap it in a struct of your own
+  --> tests/integration/diagnostics/core/a_provider_held_by_value.rs:45:14
+   |
+41 | #[injectable(scope = transient)]
+   | -------------------------------- in this attribute macro expansion
+...
+45 |     allowed: AllowList,
+   |              ^^^^^^^^^ evaluation of `Draft::__nestrs_from_scope::_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `injectable` (in Nightly builds, run with -Z macro-backtrace for more info)

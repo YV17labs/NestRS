@@ -16,4 +16,9 @@ struct PaymentsService {
     mailer: Option<Arc<dyn Mailer>>,
 }
 
+#[injectable(scope = request)]
+struct Basket {
+    config: Arc<StripeConfig>,
+}
+
 fn main() {}

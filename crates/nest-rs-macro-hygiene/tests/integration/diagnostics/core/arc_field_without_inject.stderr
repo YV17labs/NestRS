@@ -9,3 +9,9 @@ error: `mailer` would silently hold a `Default` (an empty config, a guard with a
    |
 16 |     mailer: Option<Arc<dyn Mailer>>,
    |             ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `config` would silently hold a `Default` (an empty config, a guard with an empty list), never what the container provides — write `#[inject]` over `config: Arc<StripeConfig>`; what the struct makes itself, wrap it in a struct of your own
+  --> tests/integration/diagnostics/core/arc_field_without_inject.rs:21:13
+   |
+21 |     config: Arc<StripeConfig>,
+   |             ^^^^^^^^^^^^^^^^^

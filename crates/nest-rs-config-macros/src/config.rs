@@ -1,4 +1,3 @@
-use nest_rs_codegen::__private::{Residency, provider_residency};
 use nest_rs_codegen::Grammar;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -49,8 +48,6 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
         }
     });
 
-    let residency = provider_residency(name, &item.generics, Residency::Singleton);
-
     // The literal and the declaration, not the type: a generic config files one entry.
     let declaration = quote! {
         ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#name))
@@ -64,7 +61,11 @@ pub(crate) fn config(args: TokenStream, input: TokenStream) -> TokenStream {
             const __DECLARATION: &'static str = #declaration;
         }
 
-        #residency
+        impl #impl_generics ::nest_rs_config::__private::ProviderResidency for #name #ty_generics
+            #where_clause
+        {
+            const SINGLETON: bool = true;
+        }
 
         ::nest_rs_config::__private::inventory::submit! {
             ::nest_rs_config::__private::ConfigNamespace::new(#namespace_lit, #declaration)

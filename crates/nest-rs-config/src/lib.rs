@@ -164,6 +164,7 @@ pub mod __private {
     pub use crate::unclaimed::__private::{RetiredKey, RetiredKeys};
 
     pub use nest_rs_core::__private::InjectedFactory;
+    pub use nest_rs_core::ProviderResidency;
     pub use nest_rs_core::inventory;
     pub use validator;
 }

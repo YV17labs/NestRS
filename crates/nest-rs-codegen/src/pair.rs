@@ -482,8 +482,8 @@ pub enum Residency {
     Transient,
 }
 
-/// The `impl ProviderResidency` a decorator emits for what the container holds:
-/// `#[injectable]` (from its scope), `#[config]`, and the four edge hosts
+/// The `impl ProviderResidency` a provider-building decorator emits:
+/// `#[injectable]` (from its scope) and the four edge hosts
 /// ([`Residency::EdgeHost`], through [`DecoratorPair::host_residency`]).
 pub fn provider_residency(
     name: &syn::Ident,

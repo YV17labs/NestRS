@@ -64,20 +64,11 @@ pub(crate) fn check(name: &str, value: &str) -> Result<(), MailError> {
 /// Refuse `headers`, those a deployment adds to every mail, saying what one of them does
 /// wrong.
 pub(crate) fn check_added(headers: &BTreeMap<String, String>) -> Result<(), String> {
-    let mut known: Vec<&str> = Vec::new();
     for (name, value) in headers {
         check(name, value).map_err(|refused| refused.reason())?;
-        let why = if is_among(&KEYED, name) {
-            "is written by `unsubscribe` or `in_reply_to` alone"
-        } else if is_among(&known, name) {
-            "stands twice"
-        } else if value.trim().is_empty() {
-            "has no value"
-        } else {
-            known.push(name);
-            continue;
-        };
-        return Err(why.to_owned());
+        if is_keyed(name) {
+            return Err("is written by `unsubscribe` or `in_reply_to` alone".to_owned());
+        }
     }
     Ok(())
 }

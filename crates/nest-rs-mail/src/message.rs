@@ -345,7 +345,8 @@ impl MailMessage {
         let automatic = (!answers).then_some(("Auto-Submitted", "auto-generated"));
         let set = headers
             .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()));
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .filter(|(_, value)| !value.trim().is_empty());
         for (name, value) in set.chain(automatic) {
             if self.header(name).is_none() {
                 self.headers.insert(name.to_owned(), value.to_owned());
@@ -613,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn decoding_runs_every_refusal_again_and_keeps_a_newer_format() {
+    fn decoding_refuses_again_what_no_mail_holds_and_keeps_a_newer_format() {
         let stored = |changed: serde_json::Value| {
             let mut stored = json!({
                 "v": 1, "mail": "WelcomeMail", "to": [{ "address": "ada@acme.test" }],

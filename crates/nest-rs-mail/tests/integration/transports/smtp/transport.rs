@@ -143,7 +143,7 @@ async fn a_mail_leaves_with_its_own_headers_and_its_deployment_s_where_it_writes
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let config = MailConfig {
         reply_to: "Help <help@acme.test>".parse().ok(),
-        headers: [("X-Stream", "receipts"), ("x-order", "0")]
+        headers: [("X-Blank", " "), ("X-Stream", "receipts"), ("x-order", "0")]
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .into(),
         ..dialling(&peer, &authority)

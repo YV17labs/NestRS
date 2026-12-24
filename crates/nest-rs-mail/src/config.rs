@@ -772,8 +772,6 @@ mod tests {
                 "a header is written by `unsubscribe` or `in_reply_to` alone",
             ),
             (r#"{"s3cr3t:":"a"}"#, "a header is not named by 1 to 76"),
-            (r#"{"X-A":"s3cr3t","x-a":"b"}"#, "a header stands twice"),
-            (r#"{"s3cr3t":" "}"#, "a header has no value"),
             (
                 r#"{"X-A":"s3cr3t\nBcc: b@b.test"}"#,
                 "a header holds a control character",

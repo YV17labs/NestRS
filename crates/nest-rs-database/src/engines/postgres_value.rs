@@ -12,7 +12,7 @@ use sqlx::{
 
 use crate::date::Date;
 use crate::decimal::Decimal;
-use crate::engine_error::{EngineError, ErrorClass};
+use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::local_date_time::LocalDateTime;
 use crate::time::Time;
@@ -79,9 +79,10 @@ pub(super) fn arguments(values: &[Value]) -> Result<PgArguments, EngineError> {
         );
         EngineError::met(ErrorClass::TooLarge, said)
     };
-    for value in values {
+    for (at, value) in values.iter().enumerate() {
         let added = arguments.add(Bound(value));
-        added.map_err(|met| met.downcast().map_or_else(too_long, |met| *met))?;
+        let unwritable = |met: Box<EngineError>| met.pointing(At::Value(at));
+        added.map_err(|met| met.downcast().map_or_else(too_long, unwritable))?;
     }
     Ok(arguments)
 }

@@ -140,7 +140,6 @@ impl From<ApiKey> for Secret<String> {
     }
 }
 
-#[expect(dead_code, reason = "it is printed, and no field of it read alone")]
 #[column_group]
 struct Access {
     key: ApiKey,

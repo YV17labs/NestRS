@@ -35,7 +35,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
     // No type of an app's is named as a parameter here is, or a member's would be read as it.
     let (mut members, mut named, mut infos) = (vec![], vec![], vec![]);
-    let (mut reads, mut columns_of, mut held) = (vec![], vec![], vec![]);
+    let (mut reads, mut writes, mut columns_of, mut held) = (vec![], vec![], vec![], vec![]);
     for field in &item.fields {
         let Some(ident) = &field.ident else {
             continue;
@@ -49,11 +49,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             )
         });
         reads.push(quote_spanned!(at=> #member: row.read::<#ty>()?));
+        writes.push(quote_spanned!(at=> changes.member::<#ty>(column, #name, self.#member)));
         named.push(quote!(#member: ::nest_rs_database::__private::member(group, #name)));
         let column = quote_spanned! {at=>
             ::nest_rs_database::__private::Column<
                 __E,
-                <__N as ::nest_rs_database::__private::Nulls>::Of<#ty>,
+                <__N as ::nest_rs_database::__private::Nulls>::Member<#ty>,
             >
         };
         // Asked by each item below, which takes it as given: said once, at the type.
@@ -68,6 +69,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     }
 
     let (group, vis) = (&item.ident, &item.vis);
+    let any = members.first();
     let columns = quiet(&format_ident!("{group}Columns"));
     let doc = format!("The columns of a `{}`.", group.unraw());
     Ok(quote! {
@@ -85,6 +87,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 row: &mut ::nest_rs_database::__private::RowReader<'_>,
             ) -> ::core::result::Result<Self, ::nest_rs_database::__private::EngineError> {
                 ::core::result::Result::Ok(Self { #(#reads),* })
+            }
+
+            fn write(
+                self,
+                column: &'static str,
+                changes: &mut ::nest_rs_database::__private::Changeset,
+            ) {
+                #(#writes;)*
             }
         }
 
@@ -141,6 +151,34 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 Self: ::nest_rs_database::__private::Unequal<__E>,
             {
                 ::nest_rs_database::__private::Unequal::unequal(self)
+            }
+        }
+
+        #[diagnostic::do_not_recommend]
+        impl<__E, __R, __N> ::nest_rs_database::__private::Settable<__E, __R, #group, ()>
+            for #columns<__E, __N>
+        where
+            __N: ::nest_rs_database::__private::Nulls,
+            #(#held),*
+        {
+            fn set(self, value: #group, changes: &mut ::nest_rs_database::__private::Changeset) {
+                changes.group(self.#any, value);
+            }
+        }
+
+        #[diagnostic::do_not_recommend]
+        impl<__E, __R>
+            ::nest_rs_database::__private::Settable<__E, __R, ::core::option::Option<#group>, ()>
+            for #columns<__E, ::nest_rs_database::__private::Unsaid>
+        where
+            #(#held),*
+        {
+            fn set(
+                self,
+                value: ::core::option::Option<#group>,
+                changes: &mut ::nest_rs_database::__private::Changeset,
+            ) {
+                changes.group(self.#any, value);
             }
         }
 

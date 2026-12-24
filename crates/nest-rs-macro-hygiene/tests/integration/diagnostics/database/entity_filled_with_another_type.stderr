@@ -1,0 +1,79 @@
+error[E0277]: nothing gives a `std::string::String` to the key `id`
+ --> tests/integration/diagnostics/database/entity_filled_with_another_type.rs:8:13
+  |
+6 | #[entity]
+  | --------- in this attribute macro expansion
+7 | pub struct Country {
+8 |     pub id: String,
+  |             ^^^^^^ an insert would lack it
+  |
+  = help: the trait `nest_rs::database::__private::Minted` is not implemented for `std::string::String`
+  = note: a `Uuid` is minted, and an `i16`, an `i32` or an `i64` is the database's to give: a key of any other type is marked `#[column(key)]`, and the insert holds it
+help: the following other types implement trait `nest_rs::database::__private::Minted`
+ --> $WORKSPACE/crates/nest-rs-database/src/minted.rs
+  |
+  | impl Minted for Uuid {
+  | ^^^^^^^^^^^^^^^^^^^^ `nest_rs::seaorm::sea_orm::sea_query::prelude::uuid::Uuid`
+...
+  |         impl Minted for $rust {
+  |         ^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         `i16`
+  |         `i32`
+  |         `i64`
+...
+  | given_by_the_database!(i16, i32, i64);
+  | ------------------------------------- in this macro invocation
+note: required by a bound in `nest_rs::database::__private::Changeset::mint`
+ --> $WORKSPACE/crates/nest-rs-database/src/changeset.rs
+  |
+  | impl Changeset {
+...
+  |     pub fn mint<E, T: Minted>(&mut self, key: Column<E, Kept<T>>) {
+  |                       ^^^^^^ required by this bound in `Changeset::mint`
+  = note: this error originates in the attribute macro `entity` which comes from the expansion of the macro `given_by_the_database` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a write of `Country` does not set a `nest_rs::database::__private::Column<Country, std::string::String>` to a `{integer}`
+ --> tests/integration/diagnostics/database/entity_filled_with_another_type.rs:9:24
+  |
+9 |     #[column(default = 3)]
+  |                        ^ no such write
+  |
+  = help: the trait `nest_rs::database::__private::Settable<Country, (), {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Country, std::string::String>`
+  = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+  = note: an update sets neither the key nor `created_at`, `updated_at` or `deleted_at`; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs::database::__private::Changeset::set`
+ --> $WORKSPACE/crates/nest-rs-database/src/changeset.rs
+  |
+  | impl Changeset {
+...
+  |     pub fn set<E, V, S>(&mut self, what: impl Settable<E, (), V, S>, value: V) {
+  |                                               ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Changeset::set`
+
+error[E0277]: `created_at` and `updated_at` say when a row is written, in a `Timestamp`, and this is a `nest_rs::database::__private::Date`
+  --> tests/integration/diagnostics/database/entity_filled_with_another_type.rs:16:21
+   |
+16 |     pub created_at: Date,
+   |                     ^^^^ no instant
+   |
+   = help: the trait `nest_rs::database::__private::WrittenAt` is not implemented for `nest_rs::database::__private::Date`
+   = note: a column that says something else keeps its name under another field: `#[column(name = "updated_at")]`
+note: required by a bound in `nest_rs::database::__private::written_at`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn written_at<T: WrittenAt>(fields: &[FieldInfo], field: usize) -> usize {
+   |                            ^^^^^^^^^ required by this bound in `written_at`
+
+error[E0277]: `created_at` and `updated_at` say when a row is written, in a `Timestamp`, and this is a `std::option::Option<nest_rs::database::__private::Timestamp>`
+  --> tests/integration/diagnostics/database/entity_filled_with_another_type.rs:17:21
+   |
+17 |     pub updated_at: Option<Timestamp>,
+   |                     ^^^^^^^^^^^^^^^^^ no instant
+   |
+   = help: the trait `nest_rs::database::__private::WrittenAt` is not implemented for `std::option::Option<nest_rs::database::__private::Timestamp>`
+   = note: a column that says something else keeps its name under another field: `#[column(name = "updated_at")]`
+note: required by a bound in `nest_rs::database::__private::written_at`
+  --> $WORKSPACE/crates/nest-rs-database/src/entity.rs
+   |
+   | pub const fn written_at<T: WrittenAt>(fields: &[FieldInfo], field: usize) -> usize {
+   |                            ^^^^^^^^^ required by this bound in `written_at`

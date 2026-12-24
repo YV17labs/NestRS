@@ -2,9 +2,20 @@
 
 use std::vec;
 
+use crate::engine::Answer;
 use crate::engine_error::EngineError;
-use crate::entity::EntityInfo;
+use crate::entity::{Entity, EntityInfo};
 use crate::value::{ColumnType, Value};
+
+/// Every row of `E` that `answer` holds.
+pub(crate) fn rows<E: Entity>(answer: Answer) -> Result<Vec<E>, EngineError> {
+    let mut values = answer.values?.into_iter();
+    let mut rows = Vec::new();
+    while values.len() > 0 {
+        rows.push(E::read(&mut RowReader::new(E::info(), &mut values))?);
+    }
+    Ok(rows)
+}
 
 /// The columns of one row left to read, in the order of the entity's fields.
 pub struct RowReader<'r> {
@@ -16,7 +27,7 @@ pub struct RowReader<'r> {
 
 impl<'r> RowReader<'r> {
     /// The next row of `entity` among `values`.
-    pub(crate) fn new(entity: &'static EntityInfo, values: &'r mut vec::IntoIter<Value>) -> Self {
+    fn new(entity: &'static EntityInfo, values: &'r mut vec::IntoIter<Value>) -> Self {
         Self {
             entity,
             place: 0,

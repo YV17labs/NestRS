@@ -62,6 +62,18 @@ pub struct EngineError {
     class: ErrorClass,
     code: Option<Box<str>>,
     said: Cow<'static, str>,
+    pub(crate) at: Option<At>,
+}
+
+/// Where in a statement a refusal points, which [`Statement::located`] makes a field.
+///
+/// [`Statement::located`]: crate::statement::Statement::located
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum At {
+    /// So many characters into its text, the first being 1.
+    Text(usize),
+    /// At the value bound there, the first being 0.
+    Value(usize),
 }
 
 impl EngineError {
@@ -71,6 +83,7 @@ impl EngineError {
             class,
             code: None,
             said: said.into(),
+            at: None,
         }
     }
 
@@ -81,13 +94,22 @@ impl EngineError {
             class,
             code: Some(code.into()),
             said: said.into(),
+            at: None,
         }
     }
 
-    /// The same, which the server refused under `code`.
-    pub(crate) fn under(self, code: &str) -> Self {
+    /// The same, pointing `at` a part of its statement.
+    pub(crate) fn pointing(self, at: At) -> Self {
         Self {
-            code: Some(code.into()),
+            at: Some(at),
+            ..self
+        }
+    }
+
+    /// `self`, under the server's code of `met`.
+    pub(crate) fn under(self, met: Self) -> Self {
+        Self {
+            code: met.code,
             ..self
         }
     }

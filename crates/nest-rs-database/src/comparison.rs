@@ -7,7 +7,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
-use crate::order::Nulls;
+use crate::order::{Nullable, Nulls, Said};
 use crate::text::TextError;
 use crate::timestamp::Timestamp;
 use crate::value::{
@@ -58,12 +58,17 @@ impl Given<String> for &&str {
     note = "a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`"
 )]
 pub trait Compared<E, T> {
+    /// Whether it may be null.
+    type Nulls: Nulls;
+
     /// The other side of the comparison.
     fn compared(self) -> Expr;
 }
 
 #[diagnostic::do_not_recommend]
 impl<E, T: Whole> Compared<E, T> for T {
+    type Nulls = T::Nulls;
+
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self))
     }
@@ -71,12 +76,16 @@ impl<E, T: Whole> Compared<E, T> for T {
 
 #[diagnostic::do_not_recommend]
 impl<E, T: Whole> Compared<E, T> for &T {
+    type Nulls = T::Nulls;
+
     fn compared(self) -> Expr {
         Expr::Value(ColumnType::into_value(self.clone()))
     }
 }
 
 impl<E> Compared<E, String> for &str {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         Expr::Value(Value::Text(self.to_owned()))
     }
@@ -85,6 +94,8 @@ impl<E> Compared<E, String> for &str {
 /// An item of a borrowed list of texts.
 #[diagnostic::do_not_recommend]
 impl<E> Compared<E, String> for &&str {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         Expr::Value(Value::Text((*self).to_owned()))
     }
@@ -105,6 +116,8 @@ impl Given<Vec<u8>> for &[u8] {
 }
 
 impl<E> Compared<E, Vec<u8>> for &[u8] {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         Expr::Value(Value::Bytes(self.to_vec()))
     }
@@ -112,6 +125,8 @@ impl<E> Compared<E, Vec<u8>> for &[u8] {
 
 /// One array, whatever its length: `{Post::id} = ANY({ids})`.
 impl<E, T: Listed, I: Given<T>> Compared<E, Vec<T>> for Vec<I> {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         list::<T>(self)
     }
@@ -121,6 +136,8 @@ impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l Vec<I>
 where
     &'l I: Given<T>,
 {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         list::<T>(self)
     }
@@ -130,18 +147,24 @@ impl<'l, E, T: Listed, I> Compared<E, Vec<T>> for &'l [I]
 where
     &'l I: Given<T>,
 {
+    type Nulls = Said;
+
     fn compared(self) -> Expr {
         list::<T>(self)
     }
 }
 
 impl<E, C: ColumnType> Compared<E, C::Scalar> for Column<E, C> {
+    type Nulls = C::Nulls;
+
     fn compared(self) -> Expr {
         self.into()
     }
 }
 
 impl<E, C: ColumnType> Compared<E, C::Scalar> for Expression<E, C> {
+    type Nulls = C::Nulls;
+
     fn compared(self) -> Expr {
         self.into()
     }
@@ -357,14 +380,20 @@ macro_rules! comparisons {
             }
         }
 
-        impl<E, T: Scalar> $of<E, Option<T>> {
+        impl<E, T: ColumnType> $of<E, T> {
             /// It is null.
-            pub fn is_null(self) -> Condition<E> {
+            pub fn is_null(self) -> Condition<E>
+            where
+                T::Nulls: Nullable,
+            {
                 Condition::new(Node::Null(self.into(), true))
             }
 
             /// It is not null.
-            pub fn is_not_null(self) -> Condition<E> {
+            pub fn is_not_null(self) -> Condition<E>
+            where
+                T::Nulls: Nullable,
+            {
                 Condition::new(Node::Null(self.into(), false))
             }
         }

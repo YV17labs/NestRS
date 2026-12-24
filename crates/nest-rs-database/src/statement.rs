@@ -3,8 +3,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::engine_error::{At, EngineError};
 use crate::entity::EntityInfo;
 use crate::sql::Sql;
+use crate::table;
 use crate::value::Value;
 
 /// One statement: its text, and the operation and the table its line and its metrics
@@ -32,9 +34,31 @@ pub struct Statement {
     pub(crate) operation: &'static str,
     pub(crate) collection: Option<&'static str>,
     pub(crate) text: Cow<'static, str>,
-    /// The entity its rows are read into, and what is bound to `$1` and on; `None` for a
-    /// text sent as it stands, its rows counted.
-    pub(crate) bound: Option<(&'static EntityInfo, Vec<Value>)>,
+    /// What an entity's statement holds beside its text; `None` for one sent as it stands,
+    /// its rows counted.
+    pub(crate) bound: Option<Binding>,
+}
+
+/// What stands beside the text of a statement on an entity's table.
+#[derive(Clone, Debug)]
+pub(crate) struct Binding {
+    /// The entity its rows are read into.
+    pub(crate) entity: &'static EntityInfo,
+    /// What is bound to `$1` and on.
+    pub(crate) values: Vec<Value>,
+    /// Where the text and the values of each column it writes start, in their order.
+    pub(crate) written: Vec<Mark>,
+    /// Where the columns it reads start.
+    pub(crate) read: usize,
+}
+
+/// That what follows, in a text and in its values, is written into the column at `place`, or
+/// into none.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    pub(crate) place: Option<usize>,
+    pub(crate) text: usize,
+    pub(crate) values: usize,
 }
 
 /// What a statement does to the transaction it runs in.
@@ -64,15 +88,49 @@ impl Statement {
         }
     }
 
-    /// The one a select built.
+    /// The select `sql` holds.
     pub(crate) fn select(sql: Sql) -> Self {
-        let (entity, collection, text, values) = sql.into_parts();
+        Self::of(Kind::Read, "SELECT", sql)
+    }
+
+    /// The one `sql` holds.
+    pub(crate) fn of(kind: Kind, operation: &'static str, sql: Sql) -> Self {
         Self {
-            kind: Kind::Read,
-            operation: "SELECT",
-            collection: Some(collection),
-            text: Cow::Owned(text),
-            bound: Some((entity, values)),
+            kind,
+            operation,
+            collection: Some(sql.collection),
+            text: Cow::Owned(sql.text),
+            bound: Some(sql.bound),
+        }
+    }
+
+    /// `met`, naming the field of the column it points at.
+    pub(crate) fn located(&self, met: EngineError) -> EngineError {
+        let Some((bound, at)) = self.bound.as_ref().zip(met.at) else {
+            return met;
+        };
+        let written = |stands: &dyn Fn(&&Mark) -> bool| bound.written.iter().rfind(stands)?.place;
+        match at {
+            At::Value(at) => match written(&|mark| mark.values <= at) {
+                Some(place) => {
+                    let said = format!("{} is not written: {met}", bound.entity.field(place));
+                    EngineError::met(met.class(), said)
+                }
+                None => met,
+            },
+            At::Text(at) => {
+                let byte = self.text.char_indices().nth(at.saturating_sub(1));
+                let at = byte.map_or(self.text.len(), |(byte, _)| byte);
+                let place = match at.checked_sub(bound.read) {
+                    Some(at) => table::column_at(bound.entity, at),
+                    None => written(&|mark| mark.text <= at),
+                };
+                let unreadable = place.map(|place| bound.entity.unreadable(place, "another type"));
+                match unreadable {
+                    Some(unreadable) => unreadable.under(met),
+                    None => met,
+                }
+            }
         }
     }
 
@@ -127,7 +185,7 @@ impl Statement {
 
     /// The values bound, in the order of the text.
     pub fn values(&self) -> &[Value] {
-        self.bound.as_ref().map_or(&[], |(_, values)| values)
+        self.bound.as_ref().map_or(&[], |bound| &bound.values)
     }
 }
 

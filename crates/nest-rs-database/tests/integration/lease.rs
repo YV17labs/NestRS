@@ -9,7 +9,7 @@ use std::time::Duration;
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
 use nest_rs_database::__private::{
-    Condition, DatabaseConfig, DatabasePool, ErrorClass, Lease, Select, Statement,
+    Condition, DatabaseConfig, DatabasePool, ErrorClass, Insert, Lease, Select, Statement,
 };
 use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
@@ -183,6 +183,8 @@ enum Step {
     Write,
     /// A read never sent.
     Crowded,
+    /// A write never sent.
+    Unwritable,
 }
 
 impl Step {
@@ -198,6 +200,13 @@ impl Step {
                 assert!(!refused.may_clear());
                 return;
             }
+            Self::Unwritable => {
+                let new = NewPost { title: "\0".into() };
+                let refused = Insert::unscoped(new).run(lease).await.map(drop);
+                let said = refused.expect_err("no text holds it").to_string();
+                assert!(said.starts_with("`Post.title` is not written"), "{said}");
+                return;
+            }
         };
         lease.run(&sent).await.expect("the transaction goes on");
     }
@@ -205,12 +214,13 @@ impl Step {
 
 #[tokio::test]
 async fn a_transaction_that_writes_is_never_committed_without_one_of_its_statements() {
-    use Step::{Begin, Crowded, Read, Write};
+    use Step::{Begin, Crowded, Read, Unwritable, Write};
     for (steps, kept) in [
         (&[Write, Read][..], true),
         (&[Crowded, Read], true),
         (&[Crowded, Begin, Write], false),
         (&[Write, Crowded, Read], false),
+        (&[Unwritable, Read], false),
     ] {
         let peer = PostgresPeer::start().await;
         let pool = peer.pool();
@@ -230,6 +240,15 @@ async fn a_transaction_that_writes_is_never_committed_without_one_of_its_stateme
         assert_eq!(peer.accepted(), 1);
         assert!(!prepared(&peer), "what holds a value was never sent");
     }
+}
+
+#[tokio::test]
+async fn a_write_outside_a_transaction_runs_in_one_of_its_own() {
+    let peer = PostgresPeer::start().await;
+    let mut lease = idle(&peer.pool()).await;
+    let asked = peer.heard()[0].queries.len();
+    Step::Unwritable.take(&mut lease).await;
+    assert_eq!(peer.heard()[0].queries[asked..], ["BEGIN", "ROLLBACK"]);
 }
 
 #[tokio::test]

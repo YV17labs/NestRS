@@ -2,10 +2,11 @@
 
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
+use crate::statement::{Binding, Mark};
 use crate::value::Value;
 
-/// What a select calls the row it reads: never its table's own name, which another
-/// column may bear.
+/// What a statement calls the row it reads or writes: never its table's own name, which
+/// another column may bear.
 pub(crate) const ROW: &str = "t1";
 
 /// `name` as a statement writes it, after its schema where it has one.
@@ -16,10 +17,9 @@ pub(crate) fn quoted(name: &str) -> String {
 /// A text made of texts of the source and of `$n::type`, each value bound beside it:
 /// nothing here takes a text a caller built.
 pub(crate) struct Sql {
-    entity: &'static EntityInfo,
-    collection: &'static str,
-    text: String,
-    values: Vec<Value>,
+    pub(crate) collection: &'static str,
+    pub(crate) text: String,
+    pub(crate) bound: Binding,
 }
 
 impl Sql {
@@ -31,10 +31,14 @@ impl Sql {
         head: &'static str,
     ) -> Self {
         Self {
-            entity,
             collection,
             text: head.to_owned(),
-            values: Vec::new(),
+            bound: Binding {
+                entity,
+                values: Vec::new(),
+                written: Vec::new(),
+                read: 0,
+            },
         }
     }
 
@@ -42,7 +46,22 @@ impl Sql {
         self.text.push_str(text);
     }
 
-    /// Write the column `name` of the row read.
+    /// Write `columns`, the ones each row it answers holds.
+    pub(crate) fn reads(&mut self, columns: &'static str) {
+        self.bound.read = self.text.len();
+        self.push(columns);
+    }
+
+    /// Say that what follows is written into the column at `place`, or into none.
+    pub(crate) fn writes(&mut self, place: Option<usize>) {
+        self.bound.written.push(Mark {
+            place,
+            text: self.text.len(),
+            values: self.bound.values.len(),
+        });
+    }
+
+    /// Write the column `name` of the row read or written.
     pub(crate) fn column(&mut self, name: ColumnName) {
         self.text.push_str(&format!("{ROW}.\"{name}\""));
     }
@@ -51,14 +70,9 @@ impl Sql {
     /// prepared statement by its text alone (`.claude/upstream/sqlx.md`).
     pub(crate) fn bind(&mut self, value: Value) {
         let sql = value.sql();
-        self.values.push(value);
-        let place = self.values.len();
+        self.bound.values.push(value);
+        let place = self.bound.values.len();
         self.text
             .push_str(&format!("${place}{}::{sql}", sql.cast()));
-    }
-
-    /// The entity, its table, the text and the values bound to it.
-    pub(crate) fn into_parts(self) -> (&'static EntityInfo, &'static str, String, Vec<Value>) {
-        (self.entity, self.collection, self.text, self.values)
     }
 }

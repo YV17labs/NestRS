@@ -15,10 +15,11 @@ use crate::connection::Connection;
 use crate::dialer::{Dialer, retried};
 use crate::engine::Answer;
 use crate::engine_error::{EngineError, ErrorClass};
+use crate::entity::Entity;
 use crate::pool::Shared;
+use crate::row_reader;
 use crate::statement::{Kind, Statement};
 use crate::target::ORM;
-use crate::value::Value;
 
 /// One connection of the pool, lent until it is dropped.
 pub struct Lease {
@@ -37,7 +38,7 @@ enum Transaction {
     Closed,
     Open {
         writes: bool,
-        /// Whether a statement of it was never sent.
+        /// Whether a statement of it was never sent, or was a write whose answer no field reads.
         missing: bool,
     },
     /// A refusal undid it, and the server takes nothing more of it but its end.
@@ -56,8 +57,8 @@ impl Transaction {
                 writes: true,
                 missing: true,
             } => Some(
-                "the transaction writes, and misses a statement refused before it was sent, so \
-                 it was rolled back",
+                "the transaction writes, and misses a statement refused before it was sent or a \
+                 row no read would answer, so it was rolled back",
             ),
             _ => None,
         }
@@ -90,26 +91,60 @@ impl Lease {
     /// Dropped before it answers, it closes the connection it ran on: what the server
     /// was doing goes on there until its own bound.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
-        self.read(statement).await.map(|(rows, _)| rows)
+        let counted = |answer: Answer| answer.values.map(|_| answer.rows);
+        self.read(statement, counted).await
     }
 
-    /// How many rows `statement` reads or writes, and the values it reads, row by row.
-    ///
-    /// Behind a pooler, outside a transaction, one with values runs in one of its own: sqlx
-    /// prepares in one exchange and runs in the next, which the pooler may give another of
-    /// its connections (`.claude/upstream/sqlx.md`).
-    pub(crate) async fn read(
+    /// The rows of `E` that `statement` answers.
+    pub(crate) async fn rows<E: Entity>(
         &mut self,
         statement: &Statement,
-    ) -> Result<(u64, Vec<Value>), EngineError> {
-        let alone = self.pool.dialer.config.pooler.is_some()
+    ) -> Result<Vec<E>, EngineError> {
+        self.read(statement, row_reader::rows).await
+    }
+
+    /// The one row of `E` that `statement` inserts.
+    pub(crate) async fn row<E: Entity>(&mut self, statement: &Statement) -> Result<E, EngineError> {
+        let none = || {
+            let said = format!(
+                "a trigger of its table kept the row of `{}` out",
+                E::info().name
+            );
+            EngineError::met(ErrorClass::Refused, said)
+        };
+        let read = |answer| row_reader::rows(answer)?.pop().ok_or_else(none);
+        self.read(statement, read).await
+    }
+
+    /// What `read` makes of the answer to `statement`.
+    ///
+    /// Outside a transaction, a write of an entity's runs in one of its own, so that a row no
+    /// field reads is not kept. So does any statement of one behind a pooler: sqlx prepares in
+    /// one exchange and runs in the next, which the pooler may give another of its connections
+    /// (`.claude/upstream/sqlx.md`).
+    async fn read<T>(
+        &mut self,
+        statement: &Statement,
+        read: impl FnOnce(Answer) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        let writes = statement.kind == Kind::Write;
+        let alone = (writes || self.pool.dialer.config.pooler.is_some())
             && statement.bound.is_some()
             && self.transaction == Transaction::Closed;
         if alone {
             self.answer(&Statement::begin()).await?;
         }
-        let answer = self.answer(statement).await;
-        let read = answer.and_then(|answer| Ok((answer.rows, answer.values?)));
+        let answered = self.answer(statement).await;
+        let read = answered.and_then(|answer| match read(answer) {
+            Err(met) if writes => {
+                if let Transaction::Open { missing, .. } = &mut self.transaction {
+                    *missing = true;
+                }
+                let said = format!("{met}, so the write is not kept");
+                Err(EngineError::met(met.class(), said))
+            }
+            read => read,
+        });
         if !alone {
             return read;
         }
@@ -140,6 +175,7 @@ impl Lease {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
         let answer = self.sent(statement).await;
+        let answer = answer.map_err(|met| statement.located(met));
         self.settle(statement.kind, answer.as_ref().err());
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),

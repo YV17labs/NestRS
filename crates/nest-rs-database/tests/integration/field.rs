@@ -101,7 +101,6 @@ mod named_as_a_parameter {
         North,
     }
 
-    #[expect(dead_code, reason = "its columns are read, never a value of it")]
     #[column_group]
     pub(super) struct T {
         pub(super) east: E,

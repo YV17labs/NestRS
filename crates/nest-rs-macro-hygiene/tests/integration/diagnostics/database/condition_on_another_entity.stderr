@@ -35,7 +35,7 @@ help: you might have meant to call one of the other methods; you can use the ful
    |
    = and 1 other candidate
 
-error[E0277]: `nest_rs::database::__private::Column<Post, i64>` does not compare with a `i64`
+error[E0277]: `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` does not compare with a `i64`
   --> tests/integration/diagnostics/database/condition_on_another_entity.rs:20:33
    |
 20 |     let _ = Comment::post_id.eq(Post::id);
@@ -44,7 +44,7 @@ error[E0277]: `nest_rs::database::__private::Column<Post, i64>` does not compare
    |                              required by a bound introduced by this call
    |
    = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
-help: the trait `Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
+help: the trait `Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
       but trait `Compared<Post, i64>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |

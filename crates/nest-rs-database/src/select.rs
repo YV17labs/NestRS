@@ -8,7 +8,6 @@ use crate::entity::{Entity, EntityInfo, KeyValue as _};
 use crate::expression::Expr;
 use crate::lease::Lease;
 use crate::order::{NullsSaid, Order, OrderBy};
-use crate::row_reader::RowReader;
 use crate::sql::Sql;
 use crate::statement::Statement;
 use crate::table;
@@ -103,13 +102,7 @@ impl<E: Entity> Select<E> {
 
     /// Every row it reads.
     pub async fn all(self, lease: &mut Lease) -> Result<Vec<E>, EngineError> {
-        let (_, values) = lease.read(&self.statement()).await?;
-        let mut values = values.into_iter();
-        let mut rows = Vec::new();
-        while values.len() > 0 {
-            rows.push(E::read(&mut RowReader::new(E::info(), &mut values))?);
-        }
-        Ok(rows)
+        lease.rows(&self.statement()).await
     }
 
     /// The first row it reads.

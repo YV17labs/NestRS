@@ -13,6 +13,7 @@ mod direct_dialer;
 mod engines;
 mod field;
 mod harness;
+mod insert;
 mod json_path;
 mod lease;
 mod module;

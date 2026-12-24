@@ -1,18 +1,31 @@
-//! [`Table`] — the table an entity's rows stand in, and the one text that reads them.
+//! [`Table`] — the table an entity's rows stand in, and the texts that read and write them.
 
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::changeset::Changeset;
 use crate::condition::Node;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::sql::{ROW, Sql, quoted};
+use crate::statement::{Kind, Statement};
 
-/// An entity's table, which no statement names but the one reading its rows.
+/// An entity's table, which no statement names but the ones reading and writing its rows.
 #[derive(Debug)]
 pub struct Table {
     name: &'static str,
-    /// The columns, the table and its live rows, written once.
-    head: OnceLock<String>,
+    texts: OnceLock<Texts>,
+}
+
+/// The texts every statement of a table is made of, written once.
+#[derive(Debug)]
+struct Texts {
+    /// The columns, as they are read.
+    columns: String,
+    /// The rows read.
+    from: String,
+    insert: String,
+    /// What keeps to the live rows.
+    live: String,
 }
 
 impl Table {
@@ -20,7 +33,7 @@ impl Table {
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
-            head: OnceLock::new(),
+            texts: OnceLock::new(),
         }
     }
 }
@@ -32,31 +45,69 @@ impl fmt::Display for Table {
     }
 }
 
+fn texts(entity: &'static EntityInfo) -> &'static Texts {
+    entity.table.texts.get_or_init(|| {
+        let columns: Vec<String> = entity.columns.iter().map(selected).collect();
+        let names = entity.columns.iter().map(|column| column.name);
+        let names: Vec<String> = names.map(|name| format!("\"{name}\"")).collect();
+        let table = quoted(entity.table.name);
+        let live =
+            |place: usize| format!(" WHERE {ROW}.\"{}\" IS NULL", entity.columns[place].name);
+        Texts {
+            columns: columns.join(", "),
+            from: format!(" FROM {table} AS {ROW}"),
+            insert: format!(
+                "INSERT INTO {table} AS {ROW} ({}) VALUES (",
+                names.join(", ")
+            ),
+            live: entity.deleted_at.map_or_else(String::new, live),
+        }
+    })
+}
+
 /// The statement reading the live rows of `entity` that meet each of `conditions`.
 pub(crate) fn rows(entity: &'static EntityInfo, conditions: Vec<Node>) -> Sql {
-    let table = &entity.table;
-    let mut sql = Sql::starting(entity, table.name, table.head.get_or_init(|| head(entity)));
-    let mut joint = entity.deleted_at.map_or(" WHERE ", |_| " AND ");
-    for condition in conditions {
-        sql.push(joint);
-        condition.write(&mut sql);
-        joint = " AND ";
-    }
+    let texts = texts(entity);
+    let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+    sql.reads(&texts.columns);
+    sql.push(&texts.from);
+    live(entity, conditions, &mut sql);
     sql
 }
 
-/// The table and the condition of its live rows are written together, so that nothing
-/// can name the first and leave out the second.
-fn head(entity: &EntityInfo) -> String {
-    let columns: Vec<String> = entity.columns.iter().map(selected).collect();
-    let table = quoted(entity.table.name);
-    let live = entity.deleted_at.map_or_else(String::new, |place| {
-        format!(" WHERE {} IS NULL", columns[place])
-    });
-    format!("SELECT {} FROM {table} AS {ROW}{live}", columns.join(", "))
+/// Keep to the live rows that meet each of `conditions`: every statement naming the table and
+/// finding rows in it goes through here.
+fn live(entity: &'static EntityInfo, conditions: Vec<Node>, sql: &mut Sql) {
+    sql.push(&texts(entity).live);
+    let mut joint = entity.deleted_at.map_or(" WHERE ", |_| " AND ");
+    for condition in conditions {
+        sql.push(joint);
+        condition.write(sql);
+        joint = " AND ";
+    }
 }
 
-/// What a select reads `column` by. A native enum's is matched with its type as the
+/// The statement inserting `row` in `entity`'s table, a column it does not set being the
+/// database's to give.
+pub(crate) fn insert(entity: &'static EntityInfo, mut row: Changeset) -> Statement {
+    let texts = texts(entity);
+    let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
+    let mut joint = "";
+    for (place, column) in entity.columns.iter().enumerate() {
+        sql.push(joint);
+        sql.writes(Some(place));
+        match row.take(column.name).next() {
+            Some(change) => change.to.write(&mut sql),
+            None => sql.push("DEFAULT"),
+        }
+        joint = ", ";
+    }
+    sql.push(") RETURNING ");
+    sql.reads(&texts.columns);
+    Statement::of(Kind::Write, "INSERT", sql)
+}
+
+/// What a statement reads `column` by. A native enum's is matched with its type as the
 /// statement is parsed, which its cast alone would hide: Postgres drops the null.
 fn selected(column: &ColumnInfo) -> String {
     let ColumnInfo { name, sql, .. } = column;
@@ -66,12 +117,11 @@ fn selected(column: &ColumnInfo) -> String {
     }
 }
 
-/// The place of the column a refusal of the select reading `entity` points at, `at`
-/// characters into its text, the first being 1: none past the columns.
+/// The place of the column standing `at` bytes into the ones a statement reads: none past them.
 pub(crate) fn column_at(entity: &EntityInfo, at: usize) -> Option<usize> {
-    let mut end = "SELECT ".len();
+    let mut end = 0;
     entity.columns.iter().position(|column| {
-        end += selected(column).chars().count() + ", ".len();
-        at <= end
+        end += selected(column).len() + ", ".len();
+        at < end
     })
 }

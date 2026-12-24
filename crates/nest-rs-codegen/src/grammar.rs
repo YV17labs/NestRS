@@ -4,7 +4,8 @@
 //! twice ([`duplicate_argument`]) before the closure handed to
 //! [`Grammar::parse`] sees a key. The closure reads the value through [`Arg`],
 //! which refuses a key written bare ([`needs_a_value`]) when the closure asks
-//! for its value; a key that takes none is read through [`Arg::input`].
+//! for its value. A key whose value the closure leaves unread takes none, and is
+//! refused where it is given one.
 //!
 //! The root `clippy.toml` refuses `syn::meta::parser`,
 //! `syn::Attribute::parse_nested_meta` and `syn::MetaList::parse_nested_meta`
@@ -12,18 +13,20 @@
 
 use proc_macro2::{TokenStream, TokenTree};
 use syn::ext::IdentExt;
+use syn::parse::discouraged::Speculative as _;
 use syn::parse::{ParseStream, Parser};
 use syn::{Expr, Ident, LitStr, Token};
 
-use crate::args::{duplicate_argument, needs_a_value, require_str_lit, unknown_argument};
+use crate::args::{duplicate_argument, needs_a_value, require_str_lit, site, unknown_argument};
+use crate::refusals::Refusals;
 
 /// One decorator's argument grammar: its name and the keys it takes, in the
 /// order its refusals list them.
 ///
 /// A key it does not take and a key written twice are refused before the
 /// closure handed to [`parse`](Self::parse) sees a key; a key written bare is
-/// refused when the closure reads its value through [`Arg`], and a key that
-/// takes no value is read through [`Arg::input`]. Each refusal is the
+/// refused when the closure reads its value through [`Arg`], and one given a
+/// value the closure does not read as taking none. Each refusal is the
 /// sentence every framework decorator words it with.
 ///
 /// ```
@@ -67,6 +70,73 @@ pub struct Grammar {
     /// The sentence for a key written bare, given the decorator and the key as
     /// spelled.
     bare: fn(&str, &str) -> String,
+    /// The keys that may be written again.
+    repeated: &'static [&'static str],
+}
+
+/// `grammar`, each of `keys` one it lets be written again.
+pub const fn repeating(grammar: Grammar, keys: &'static [&'static str]) -> Grammar {
+    Grammar {
+        repeated: keys,
+        ..grammar
+    }
+}
+
+/// [`Grammar::parse`], a refused key ending nothing: the reading goes on at the next one,
+/// and every refusal is in the error. `whole` is `false` once it cannot: a key that may
+/// stand in what is left is unread, never absent.
+pub fn parse_each(
+    grammar: &Grammar,
+    input: ParseStream<'_>,
+    whole: &mut bool,
+    mut each: impl FnMut(Arg<'_>) -> syn::Result<()>,
+) -> syn::Result<()> {
+    let (mut written, mut refusals) = (Vec::new(), Refusals::default());
+    while !input.is_empty() {
+        let ahead = input.fork();
+        let read = grammar.argument(input, &mut written, &mut each);
+        if refusals.handle(read).is_some() {
+            continue;
+        }
+        // From the key itself, wherever in its value the reading stopped.
+        if ahead.parse::<TokenTree>().is_err() || !resumes(&ahead) {
+            *whole = false;
+            break;
+        }
+        input.advance_to(&ahead);
+    }
+    refusals.finish()
+}
+
+/// Whether the list reads on past the key just refused, `input` then standing
+/// at the next one: over what is written there as a key's value, when a comma
+/// or the list's end follows it. A value that reads as no expression, and
+/// anything else before that comma, ends the reading.
+///
+/// The next comma is no boundary by itself: `pick::<A, B>` holds one outside
+/// every group, and a key read from `B` would be refused though no one wrote it.
+pub fn resumes(input: ParseStream<'_>) -> bool {
+    let ahead = input.fork();
+    if !skip_value(&ahead) || !(ahead.is_empty() || ahead.parse::<Token![,]>().is_ok()) {
+        return false;
+    }
+    input.advance_to(&ahead);
+    true
+}
+
+/// Reads past what follows a key's name as its value, `= expression` or
+/// `(…)`, or nothing: whether what is there reads as one.
+pub fn skip_value(input: ParseStream<'_>) -> bool {
+    if input.peek(Token![=]) {
+        input
+            .parse::<Token![=]>()
+            .and_then(|_| input.parse::<Expr>())
+            .is_ok()
+    } else if input.peek(syn::token::Paren) {
+        input.parse::<TokenTree>().is_ok()
+    } else {
+        true
+    }
 }
 
 /// No key is known elsewhere.
@@ -84,6 +154,7 @@ impl Grammar {
             remedies: &[],
             elsewhere: nowhere,
             bare: needs_a_value,
+            repeated: &[],
         }
     }
 
@@ -121,10 +192,11 @@ impl Grammar {
     }
 
     /// Read `key [= value | (list)], …` off `input` to its end, handing each key
-    /// to `each` after refusing it if it is unknown or written before.
+    /// to `each` after refusing it if it is unknown, or written before where the grammar
+    /// does not let it repeat.
     ///
-    /// After `each` returns, the next token must be a `,` or the end, so a value
-    /// `each` left unread is refused rather than skipped.
+    /// After `each` returns, the next token must be a `,` or the end: a value `each` left
+    /// unread is refused, the key taking none.
     pub fn parse(
         &self,
         input: ParseStream<'_>,
@@ -132,17 +204,33 @@ impl Grammar {
     ) -> syn::Result<()> {
         let mut written: Vec<&'static str> = Vec::new();
         while !input.is_empty() {
-            let ident = self.key_at(input)?;
-            let key = self.take(&mut written, &ident)?;
-            each(Arg {
-                grammar: *self,
-                key,
-                ident,
-                input,
-            })?;
-            if input.is_empty() {
-                break;
-            }
+            self.argument(input, &mut written, &mut each)?;
+        }
+        Ok(())
+    }
+
+    /// One key, what `each` reads of it, and the comma after it.
+    fn argument(
+        &self,
+        input: ParseStream<'_>,
+        written: &mut Vec<&'static str>,
+        each: &mut impl FnMut(Arg<'_>) -> syn::Result<()>,
+    ) -> syn::Result<()> {
+        let ident = self.key_at(input)?;
+        let key = self.take(written, &ident)?;
+        let (at, value) = (ident.span(), input.cursor());
+        each(Arg {
+            grammar: *self,
+            key,
+            ident,
+            input,
+        })?;
+        let given = input.peek(Token![=]) || input.peek(syn::token::Paren);
+        if given && input.cursor() == value {
+            let site = site(self.attr, Some(&self.spelled(key)));
+            return Err(syn::Error::new(at, format!("{site} takes no value")));
+        }
+        if !input.is_empty() {
             input.parse::<Token![,]>()?;
         }
         Ok(())
@@ -203,7 +291,7 @@ impl Grammar {
                 .unwrap_or_else(|| unknown_argument(self.attr, &spelled, self.keys));
             return Err(syn::Error::new_spanned(ident, refusal));
         };
-        if written.contains(&key) {
+        if written.contains(&key) && !self.repeated.contains(&key) {
             let sentence = duplicate_argument(self.attr, &spelled);
             let sentence = match self.remedies.iter().find(|(remedied, _)| *remedied == key) {
                 Some((_, remedy)) => format!("{sentence} — {remedy}"),
@@ -357,6 +445,69 @@ mod tests {
     }
 
     #[test]
+    fn a_key_its_grammar_lets_repeat_is_handed_over_each_time() {
+        let grammar = repeating(PROBE, &["version"]);
+        assert_eq!(
+            read(grammar, quote!(version = 1, version = 2)),
+            Ok(vec![
+                ("version", "1".to_owned()),
+                ("version", "2".to_owned())
+            ]),
+        );
+        assert_eq!(
+            read(grammar, quote!(path = 1, path = 2)),
+            Err("#[probe] takes at most one `path`".to_owned()),
+        );
+    }
+
+    #[test]
+    fn every_refusal_of_one_list_is_said_and_what_stands_beside_it_read() {
+        let (mut read, mut whole) = (Vec::new(), true);
+        let list = quote!(
+            pth = "/a",
+            path,
+            version = "1",
+            version = "2",
+            "/b",
+            path = "/c"
+        );
+        let refused = (|input: ParseStream<'_>| {
+            parse_each(&PROBE, input, &mut whole, |arg| {
+                let value = arg.expr()?;
+                read.push((arg.key(), quote!(#value).to_string()));
+                Ok(())
+            })
+        })
+        .parse2(list);
+        assert!(whole);
+        let refused = refused.expect_err("five of them are refused").into_iter();
+        let refused: Vec<String> = refused.map(|refusal| refusal.to_string()).collect();
+        assert_eq!(read, [("version", "\"1\"".to_owned())]);
+        assert_eq!(
+            refused,
+            [
+                "unknown #[probe] argument `pth`; expected `path` or `version`",
+                "#[probe] `path` needs a value — write `path = ...`",
+                "#[probe] takes at most one `version` — write one list",
+                "unknown #[probe] argument `\"/b\"`; expected `path` or `version`",
+                "#[probe] takes at most one `path`",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_that_reads_as_none_past_a_refusal_ends_there_and_says_so() {
+        let mut whole = true;
+        let list = quote!(path = pick::<A, B> or, version = "1");
+        let refused = (|input: ParseStream<'_>| {
+            parse_each(&PROBE, input, &mut whole, |arg| arg.expr().map(drop))
+        })
+        .parse2(list);
+        assert_eq!(refused.expect_err("no value").into_iter().count(), 1);
+        assert!(!whole);
+    }
+
+    #[test]
     fn a_bare_key_needs_a_value() {
         assert_eq!(
             read(PROBE, quote!(path)),
@@ -414,11 +565,29 @@ mod tests {
     }
 
     #[test]
-    fn a_value_left_unread_is_refused_rather_than_skipped() {
-        let refusal = PROBE
-            .parse2(quote!(path = "/", version = "1"), |_| Ok(()))
-            .map_err(|refusal| refusal.to_string());
-        assert_eq!(refusal, Err("expected `,`".to_owned()));
+    fn a_key_that_takes_no_value_says_so_where_one_is_given() {
+        let nested = PROBE.under("asked");
+        for (grammar, list, refused) in [
+            (PROBE, quote!(path = "/"), "#[probe] `path` takes no value"),
+            (PROBE, quote!(path("/")), "#[probe] `path` takes no value"),
+            (
+                nested,
+                quote!(path = 1),
+                "#[probe] `asked(path)` takes no value",
+            ),
+            (PROBE, quote!(path "/"), "expected `,`"),
+        ] {
+            let refusal = grammar.parse2(list, |_| Ok(())).expect_err(refused);
+            assert_eq!(refusal.to_string(), refused);
+        }
+    }
+
+    #[test]
+    fn what_a_value_leaves_unread_is_refused_rather_than_skipped() {
+        let refusal = PROBE.parse2(quote!(path = pick::<A, B> = 1), |arg| {
+            arg.value()?.parse::<Ident>().map(drop)
+        });
+        assert_eq!(refusal.expect_err("unread").to_string(), "expected `,`");
     }
 
     #[test]

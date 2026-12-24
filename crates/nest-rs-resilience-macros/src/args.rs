@@ -3,10 +3,10 @@
 
 use nest_rs_codegen::__private::{
     RESILIENT, RETRIES, TIMEOUT, needs_a_value, resilient_policy_setting, resilient_retries,
-    resilient_timeout, site, takes_value, ungrouped_expr,
+    resilient_timeout, resumes, site, skip_value, takes_value, ungrouped_expr,
 };
 use nest_rs_codegen::{Arg, Grammar, Refusals};
-use proc_macro2::{Span, TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::parse::discouraged::Speculative;
@@ -473,37 +473,6 @@ fn fallback(value: &Expr) -> syn::Result<Ident> {
         _ => "",
     };
     name(value, FALLBACK, &format!("{WHAT}{why}"))
-}
-
-/// Whether the list reads on past the key just refused, `input` then standing
-/// at the next one: over what is written there as a key's value, when a comma
-/// or the list's end follows it. A value that reads as no expression, and
-/// anything else before that comma, ends the reading.
-///
-/// The next comma is no boundary by itself: `pick::<A, B>` holds one outside
-/// every group, and a key read from `B` would be refused though no one wrote it.
-fn resumes(input: ParseStream<'_>) -> bool {
-    let ahead = input.fork();
-    if !skip_value(&ahead) || !(ahead.is_empty() || ahead.parse::<Token![,]>().is_ok()) {
-        return false;
-    }
-    input.advance_to(&ahead);
-    true
-}
-
-/// Reads past what follows a key's name as its value, `= expression` or
-/// `(…)`, or nothing: whether what is there reads as one.
-fn skip_value(input: ParseStream<'_>) -> bool {
-    if input.peek(Token![=]) {
-        input
-            .parse::<Token![=]>()
-            .and_then(|_| input.parse::<Expr>())
-            .is_ok()
-    } else if input.peek(syn::token::Paren) {
-        input.parse::<TokenTree>().is_ok()
-    } else {
-        true
-    }
 }
 
 /// The field: the list's first entry, a name written alone, whatever that name

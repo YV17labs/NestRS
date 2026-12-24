@@ -45,6 +45,8 @@ mod provider;
 mod redirect;
 mod registry;
 mod strategy;
+#[cfg(test)]
+mod testing;
 
 mod providers;
 

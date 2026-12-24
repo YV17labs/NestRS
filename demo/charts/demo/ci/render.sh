@@ -212,7 +212,7 @@ if renders "the install line renders" "${install[@]}"; then
   secrets_are demo-api demo-assistant demo-auth demo-live demo-worker
   holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   holds demo-assistant SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
-  holds demo-auth SEAORM__URL AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS
+  holds demo-auth SEAORM__URL ENCRYPTION__KEY AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS
   holds demo-live SEAORM__URL AUTHN__PUBLIC_KEY
   holds demo-worker SEAORM__URL "${jobs[@]}" "${store[@]}"
   for app in api assistant auth live worker; do reads "Deployment/demo-$app" "demo-$app"; done
@@ -304,7 +304,7 @@ for entry in \
   "REDIS__TRANSCODES__URL:api assistant worker" \
   "STORAGE__ACCESS_KEY:api assistant worker" \
   "STORAGE__SECRET_KEY:api assistant worker" \
-  "ENCRYPTION__KEY:api assistant worker" \
+  "ENCRYPTION__KEY:api assistant auth worker" \
   "AUTHN__PRIVATE_KEY:auth" \
   "AUTHN__PUBLIC_KEY:api assistant auth live" \
   "OAUTH__SERVER__CLIENTS:auth"; do
@@ -403,7 +403,7 @@ refuses "the chart-wide existingSecret is refused naming its place" "defaults.ex
 # --- a social provider is whole or absent -----------------------------------------
 if renders "a provider named whole is on" "${install[@]}" \
   --set secrets.SOCIAL__GITHUB__CLIENT_ID=id --set secrets.SOCIAL__GITHUB__CLIENT_SECRET=stand-in; then
-  holds demo-auth SEAORM__URL AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS \
+  holds demo-auth SEAORM__URL ENCRYPTION__KEY AUTHN__PRIVATE_KEY AUTHN__PUBLIC_KEY OAUTH__SERVER__CLIENTS \
     SOCIAL__GITHUB__CLIENT_ID SOCIAL__GITHUB__CLIENT_SECRET
   holds demo-api SEAORM__URL "${jobs[@]}" "${store[@]}" AUTHN__PUBLIC_KEY
   [ "$(configmap SOCIAL__GITHUB__REDIRECT_URL)" = https://auth.example.com/social/github/callback ] \

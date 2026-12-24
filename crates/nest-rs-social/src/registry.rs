@@ -13,9 +13,10 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use nest_rs_authn::{JwtService, SignError};
+use nest_rs_authn::SignError;
 use nest_rs_config::{Config, ConfigService};
 use nest_rs_core::{Composition, Container, Module, injectable, inventory};
+use nest_rs_encryption::Encrypter;
 
 use crate::provider::SocialProvider;
 use crate::redirect::SocialRedirect;
@@ -101,10 +102,11 @@ impl SocialProviderEntry {
 
 /// The standard build a [`SocialProviderEntry`] takes: a provider in the container wins,
 /// then a config in the container, then the provider's own environment. `make`
-/// turns a validated config into the concrete provider.
+/// turns a validated config into the concrete provider, over the [`Encrypter`]
+/// its [`OAuthClient`](nest_rs_oauth_client::OAuthClient) keeps each flow with.
 pub fn resolve_provider<P, C>(
     container: &Container,
-    make: fn(C) -> anyhow::Result<P>,
+    make: fn(C, Encrypter) -> anyhow::Result<P>,
 ) -> anyhow::Result<BuiltProvider>
 where
     P: SocialProvider + 'static,
@@ -132,7 +134,7 @@ where
         }
     };
     config.check()?;
-    Ok(Some(Arc::new(make(config)?)))
+    Ok(Some(Arc::new(make(config, Encrypter::of(container)?)?)))
 }
 
 ::nest_rs_core::inventory::collect!(SocialProviderEntry);
@@ -213,18 +215,17 @@ impl SocialRegistry {
 
     /// Begin the sign-in flow at the provider registered under `key`, for
     /// `resource` (RFC 8707), the one this app's own token is asked for: the
-    /// [`SocialRedirect`] a handler returns, its transaction signed by `jwt`.
-    /// A key no imported module registers answers the `404` a route that does
-    /// not exist does; a transaction `jwt` cannot sign is a [`SignError`]. Which
-    /// resources a sign-in may name is the product's to check first.
+    /// [`SocialRedirect`] a handler returns. A key no imported module registers
+    /// answers the `404` a route that does not exist does; a flow that could not
+    /// begin is a [`SignError`]. Which resources a sign-in may name is the
+    /// product's to check first.
     pub fn authorize(
         &self,
         key: &str,
-        jwt: &JwtService,
         resource: Option<&str>,
     ) -> Result<SocialRedirect, SignError> {
         match self.get(key) {
-            Some(provider) => provider.authorize(jwt, resource).map(SocialRedirect::to),
+            Some(provider) => provider.authorize(resource).map(SocialRedirect::to),
             None => Ok(SocialRedirect::unknown()),
         }
     }
@@ -432,7 +433,7 @@ mod tests {
         }
     }
 
-    fn build_stub(config: StubConfig) -> anyhow::Result<BuiltStub> {
+    fn build_stub(config: StubConfig, _: Encrypter) -> anyhow::Result<BuiltStub> {
         assert!(!config.client_id.is_empty(), "only a valid config builds");
         Ok(BuiltStub { key: "stub" })
     }
@@ -503,6 +504,7 @@ mod tests {
     #[test]
     fn a_container_config_builds_the_provider() {
         let container = Container::builder()
+            .provide(crate::testing::ring())
             .provide(StubConfig {
                 client_id: "id".into(),
                 client_secret: "secret".into(),

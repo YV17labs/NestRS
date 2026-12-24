@@ -38,20 +38,22 @@ between them.
 
 ## Wire it in
 
-### Setting the pseudonym key
+### Setting the encryption key
 
 A bucket's subject, the route and the client's address or the field and the
 actor, is personal data, and Valkey keeps what it counts where a replica, a
-backup or a `SCAN` reads it. So the store counts under an HMAC of the subject,
-keyed by a secret every replica shares:
+backup or a `SCAN` reads it. So the store counts under a
+[keyed hash](/encryption/#looking-a-value-up) of the subject, made with
+[the app's encryption key](/encryption/#making-a-key):
 
 ```bash
-NESTRS_THROTTLER__PSEUDONYM_KEY_FILE=/run/secrets/throttler-pseudonym-key   # openssl rand -base64 32
+NESTRS_ENCRYPTION__KEY_FILE=/run/secrets/encryption.key   # openssl rand -base64 32
 ```
 
-The key is the same 32 bytes or more on every replica: replicas keyed apart
-would each count their own buckets in the shared store. A bucket is then the
-first 128 bits of HMAC-SHA256 of its subject, in hex.
+An app sending mail or draining an encrypted queue already sets it. Every replica
+holds the same one: replicas keyed apart would each count their own buckets in
+the shared store. An app that encrypts nothing else takes
+[a key of its own](/encryption/#limits).
 
 ### Counting on a named instance
 
@@ -83,8 +85,8 @@ prefix:
 nestrs:throttler:buckets:<32 hex digits>
 ```
 
-The hex digits are the pseudonym, so no client's address or identity is a key,
-and a `:` never reaches the tail.
+The hex digits are the first 128 bits of the hash, so no client's address or
+identity is a key, and a `:` never reaches the tail.
 
 ### Granting the rate limiter its rule
 
@@ -138,13 +140,13 @@ refusal's reasons are on [Writing a rate-limit store](/throttler/writing-a-store
 
 ## Testing
 
-### Giving the suite a pseudonym key
+### Giving the suite a key
 
-A suite booting the app's module needs the key too, as a fixture of the test
-profile:
+A suite booting the app's module needs the key too, and `nestrs new` wrote one for
+the test profile:
 
-```bash title="apps/api/.env.test"
-NESTRS_THROTTLER__PSEUDONYM_KEY=api-test-throttler-pseudonym-key-0001
+```bash title=".env.test"
+NESTRS_ENCRYPTION__KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
 ```
 
 The suite then boots `main`'s module
@@ -152,25 +154,19 @@ The suite then boots `main`'s module
 database ([pointing the suites at their own database](/redis/#testing)). Without
 the line, its boot fails as a deployment's would.
 
-Under a root pinning the policy the line is not read: unless the pin names
-`pseudonym_key` itself, the boot fails the same way, so export the key in the
-suite's process
-([pinning the default in code](/throttler/#pinning-the-default-in-code)).
-
 ## Limits
 
 - **The server runs `maxmemory-policy noeviction`.** A window carries an expiry,
   so a `volatile-*` or `allkeys-*` policy may evict a full one, and the client it
   denied gets through; the boot cannot read the policy
   ([eviction](/redis/#eviction)).
-- **Changing the key starts every bucket afresh**, which costs a window at most.
+- **[Rotating the key](/encryption/#rotating-a-key) starts every bucket afresh**,
+  which costs a window at most.
 
 ## What fails if you get it wrong
 
-- No `<PREFIX>_THROTTLER__PSEUDONYM_KEY` fails the boot, naming the store and
-  the variable.
-- A key under 32 bytes is refused, without being repeated: HMAC-SHA256's key is
-  as strong as its length up to the hash's size (RFC 2104 §3).
+- No `<PREFIX>_ENCRYPTION__KEY` fails the boot, naming the store and the
+  variable.
 - A second vendor binding beside it fails the boot, naming both.
 - A `<PREFIX>_REDIS__CONNECT_TIMEOUT_SECS` at or past the guard's net, 18
   seconds, fails the boot.

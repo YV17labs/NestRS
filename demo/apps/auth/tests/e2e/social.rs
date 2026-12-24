@@ -89,7 +89,7 @@ async fn the_social_callback_reads_the_transaction_cookie_the_redirect_set() {
     assert_eq!(
         rejected.field("reason").as_deref(),
         Some("csrf_state_mismatch"),
-        "the transaction was read and verified; only the forged state stopped it"
+        "the transaction was decrypted; only the forged state stopped it"
     );
 }
 

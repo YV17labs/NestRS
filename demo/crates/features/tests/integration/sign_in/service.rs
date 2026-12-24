@@ -6,7 +6,7 @@ use features::sign_in::{ClientPayload, SignInConfig, SignInModule, SignInService
 use nest_rs::authn::{AuthnConfig, AuthnModule, JwtOptions, JwtService};
 use nest_rs::config::{Namespaced, var_name};
 use nest_rs::core::module;
-use nest_rs::http::StatusCode;
+use nest_rs::encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs::oauth::server::{OAuthServerConfig, RegisteredClient, TokenError};
 use nest_rs::seaorm::{SeaOrmConfig, SeaOrmDatabaseModule};
 use nest_rs::social::{GithubSocialConfig, GithubSocialModule, SocialRegistry};
@@ -125,6 +125,10 @@ fn sign_in_app_serving(
             ..SignInConfig::default()
         })
         .provide(OAuthServerConfig { clients })
+        .provide(EncryptionConfig {
+            key: Some(EncryptionKey::new([7; 32])),
+            ..EncryptionConfig::default()
+        })
         .provide(GithubSocialConfig {
             client_id: "github-client".into(),
             client_secret: "github-secret".into(),
@@ -178,32 +182,4 @@ async fn a_sign_in_naming_no_resource_refuses_the_boot_with_its_code() {
         refused.contains(&format!("resources ({resources}): at_least_one_resource")),
         "{refused}"
     );
-}
-
-#[tokio::test]
-async fn a_social_redirect_that_cannot_be_signed_is_this_servers_own_failure() {
-    let app = sign_in_app(vec![registered("ci-runner", &[POSTS_READ.as_str()])])
-        .override_value(
-            JwtService::new(named(JwtOptions::eddsa_verify(
-                "-----BEGIN PUBLIC KEY-----\n\
-                 MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n\
-                 -----END PUBLIC KEY-----\n",
-            )))
-            .expect("a verify-only jwt service"),
-        )
-        .build_headless()
-        .await
-        .expect("boots");
-    app.init().await.expect("within the policy");
-    let svc = app
-        .container()
-        .get::<SignInService>()
-        .expect("SignInModule lists it");
-
-    let Err(refused) = svc.authorize("github", None) else {
-        panic!("a transaction no key signs is refused");
-    };
-
-    assert!(matches!(refused, TokenError::Sign(_)), "{refused:?}");
-    assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }

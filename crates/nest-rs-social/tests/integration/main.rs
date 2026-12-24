@@ -20,6 +20,7 @@ mod strategy;
 use std::sync::Arc;
 
 use nest_rs_core::AppBuilder;
+use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_oauth_client::{AuthorizationResponse, OAuthClient, OAuthClientConfig, TokenSet};
 use nest_rs_social::{
     GithubSocialConfig, GoogleSocialConfig, ProfileFuture, SocialProfile, SocialProvider,
@@ -27,12 +28,21 @@ use nest_rs_social::{
 };
 
 const KEY: &str = "callback-stub";
-const SECRET: &str = "social-strategy-secret-padded-32b";
-/// The issuer and the audience of the app signing users in, which its
-/// `JwtService` requires.
-const APP: &str = "https://app.example";
 const CODE: &str = "the-code-never-logged";
 const MCP: &str = "https://mcp.example.com/mcp";
+
+/// The keys the suite's apps keep a flow under.
+fn ring() -> EncryptionConfig {
+    EncryptionConfig {
+        key: Some(EncryptionKey::new([7; 32])),
+        ..EncryptionConfig::default()
+    }
+}
+
+/// A client over `config`, as a provider's own build makes it.
+fn client(config: OAuthClientConfig) -> OAuthClient {
+    OAuthClient::new(config, Encrypter::new(&ring())).expect("a valid client")
+}
 
 /// A provider whose exchange and profile answer in process: what the strategy
 /// hands it, it checks.
@@ -66,7 +76,7 @@ impl SocialProvider for StubProvider {
 
 fn stub_provider() -> StubProvider {
     StubProvider {
-        client: OAuthClient::new(OAuthClientConfig {
+        client: client(OAuthClientConfig {
             client_id: "id".into(),
             client_secret: "secret".into(),
             auth_url: "https://provider.example/authorize".into(),
@@ -76,8 +86,7 @@ fn stub_provider() -> StubProvider {
             scopes: vec!["read".into()],
             authorization_parameters: Default::default(),
             tls: nest_rs_config::ClientTls::default(),
-        })
-        .expect("a valid client"),
+        }),
     }
 }
 
@@ -120,7 +129,7 @@ fn seeded_google_config() -> GoogleSocialConfig {
 }
 
 async fn registry_keys(app: AppBuilder) -> Vec<&'static str> {
-    let app = app.build().await.expect("boots");
+    let app = app.provide(ring()).build().await.expect("boots");
     app.container()
         .get::<SocialRegistry>()
         .expect("SocialModule provides the registry")

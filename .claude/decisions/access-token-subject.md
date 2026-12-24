@@ -70,8 +70,8 @@ which covers this public API break:
   its own. **The claims type names who and for whom**: `sub` and
   `client_id`. `JwtService::expiry()` is gone.
 - **A handshake names its own lifetime**: `sign_handshake` stamps no `exp`
-  and refuses claims carrying none, so a flow's token (the OAuth
-  transaction's ten minutes, `expiry_in(secs)`) never inherits the
+  and refuses claims carrying none, so a flow's token (`expiry_in(secs)`; the
+  OAuth transaction was one until 2026-12-24) never inherits the
   access-token lifetime — one hour by default, up to thirty days — by
   omission. A handshake without `exp` failed closed before this entry, at
   verification, which requires the claim; it now fails at signing, naming

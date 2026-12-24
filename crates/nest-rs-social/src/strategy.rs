@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use nest_rs_authn::{AuthError, JwtService, PrincipalIdentity, Strategy};
+use nest_rs_authn::{AuthError, PrincipalIdentity, Strategy};
 use nest_rs_core::{AmbientValue, async_trait, injectable};
 use nest_rs_http::{Request, header};
 use nest_rs_oauth_client::{OAuthClient, TokenSet};
@@ -64,7 +64,7 @@ pub trait SocialSignIn: Send + Sync + 'static {
     /// entry) — for a product calling the provider on the user's behalf to keep.
     /// `resource` is the one (RFC 8707) the flow's own access token was asked
     /// for when it began ([`SocialProvider::authorize`](crate::SocialProvider::authorize)),
-    /// carried across the provider in the signed transaction; `None` when it
+    /// carried across the provider in the encrypted transaction; `None` when it
     /// named none.
     async fn sign_in(
         &self,
@@ -93,19 +93,13 @@ pub struct SocialStrategy<S: SocialSignIn> {
     #[inject]
     providers: Arc<SocialRegistry>,
     #[inject]
-    jwt: Arc<JwtService>,
-    #[inject]
     sign_in: Arc<S>,
 }
 
 impl<S: SocialSignIn> SocialStrategy<S> {
     /// Construct over already-resolved parts (container or tests).
-    pub fn new(providers: Arc<SocialRegistry>, jwt: Arc<JwtService>, sign_in: Arc<S>) -> Self {
-        Self {
-            providers,
-            jwt,
-            sign_in,
-        }
+    pub fn new(providers: Arc<SocialRegistry>, sign_in: Arc<S>) -> Self {
+        Self { providers, sign_in }
     }
 }
 
@@ -129,8 +123,7 @@ impl<S: SocialSignIn> Strategy for SocialStrategy<S> {
         )
         .ok_or_else(|| AuthError::failed("social transaction cookie missing"))?;
 
-        let response = OAuthClient::callback(
-            &self.jwt,
+        let response = provider.client().callback(
             provider.key(),
             transaction,
             req.uri().query().unwrap_or_default(),

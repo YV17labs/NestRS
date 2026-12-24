@@ -52,8 +52,14 @@ pub enum Differing {
     UnknownDeletedAt(String, bool),
     /// No index does what this one says.
     NoIndex(IndexShape),
+    /// The one index that does what this one says holds the live rows alone, which the entity
+    /// does not tell from the others.
+    LiveIndex(IndexShape),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
+    /// The foreign key does the first where the row it points to is deleted, and the relation
+    /// says the second.
+    OnDelete(String, String),
 }
 
 /// Each difference between `entities` and their tables, `held` being what the database holds
@@ -145,20 +151,37 @@ fn compared(
             met.push((None, Differing::UnknownRequired(name)));
         }
     }
-    for index in &said.indexes {
-        if !held.indexes.iter().any(|held| held.serves(index)) {
-            let alone = match &*index.columns {
-                [Some(column)] => place(column),
-                _ => None,
-            };
-            met.push((alone, Differing::NoIndex(index.clone())));
+    let live_alone = |held: &IndexShape| held.live.as_deref().is_some_and(|by| place(by).is_none());
+    for (at, index) in said.indexes.iter().enumerate() {
+        let serving = held.indexes.iter().filter(|held| held.serves(index));
+        let (live, whole): (Vec<_>, Vec<_>) = serving.partition(|held| live_alone(held));
+        if whole
+            .iter()
+            .any(|held| !index.unique || held.live == index.live)
+        {
+            continue;
         }
+        let alone = match &*index.columns {
+            [Some(column)] => place(column),
+            _ => None,
+        };
+        // The first is the key, which finds the one row a statement names.
+        let what = if at == 0 || live.is_empty() {
+            Differing::NoIndex(index.clone())
+        } else {
+            Differing::LiveIndex(index.clone())
+        };
+        met.push((alone, what));
     }
     for key in &said.foreign_keys {
-        if !held.foreign_keys.iter().any(|held| held.serves(key)) {
-            let what = Differing::NoForeignKey(key.clone());
-            met.push((place(&key.columns[0].0), what));
-        }
+        let serving = held.foreign_keys.iter().filter(|held| held.serves(key));
+        let ways: Vec<_> = serving.map(|held| &held.on_delete).collect();
+        let what = match ways.first() {
+            _ if ways.contains(&&key.on_delete) => continue,
+            Some(way) => Differing::OnDelete((*way).clone(), key.on_delete.clone()),
+            None => Differing::NoForeignKey(key.clone()),
+        };
+        met.push((place(&key.columns[0].0), what));
     }
     met
 }
@@ -172,7 +195,7 @@ pub(crate) fn looked_in(schemas: &str) -> String {
 }
 
 impl IndexShape {
-    /// Whether it does what `said` says: the same rows held unique by the same columns, or
+    /// Whether it does what `said` says for the rows it holds: unique by the same columns, or
     /// its columns found first.
     fn serves(&self, said: &Self) -> bool {
         if !said.unique {
@@ -180,22 +203,23 @@ impl IndexShape {
         }
         let holds = |column| self.columns.contains(column);
         let same = self.columns.len() == said.columns.len() && said.columns.iter().all(holds);
-        self.unique && self.live == said.live && same
+        self.unique && same
     }
 }
 
 impl ForeignKeyShape {
-    /// Whether it does what `said` says, whatever column it holds besides.
+    /// Whether it points where `said` does, whatever column it holds besides.
     fn serves(&self, said: &Self) -> bool {
         said.columns.iter().all(|pair| self.columns.contains(pair))
             && said.tables.iter().any(|table| self.tables.contains(table))
-            && self.on_delete == said.on_delete
     }
 }
 
 impl Difference {
-    /// Whether the app does not start on it. It does on what a deployment may mean, a right
-    /// withheld or a migration in two releases, where each row still reads as its entity says.
+    /// Whether the app does not start on it. It starts on what a deployment may mean: a right
+    /// withheld, a migration in two releases, one rolled back under an app that worked. There
+    /// a write may be refused, and a row whose label no variant reads, each at its statement;
+    /// a search may be slow, a deleted row read, and a deletion may do what the table says.
     pub fn refuses(&self) -> bool {
         !matches!(
             self.what,
@@ -205,6 +229,8 @@ impl Difference {
                 | Differing::UnknownRequired(_)
                 | Differing::UnknownDeletedAt(_, false)
                 | Differing::NoIndex(IndexShape { unique: false, .. })
+                | Differing::LiveIndex(_)
+                | Differing::OnDelete(..)
         )
     }
 }
@@ -270,7 +296,14 @@ impl fmt::Display for Difference {
                 write!(f, "no field is {name:?}: it reads the deleted rows too")
             }
             Differing::NoIndex(index) => write!(f, "no {index}"),
+            Differing::LiveIndex(index) => {
+                write!(f, "the {index} leaves the deleted rows out")
+            }
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
+            Differing::OnDelete(held, said) => write!(
+                f,
+                "the foreign key is on delete {held}, and the relation says {said}"
+            ),
         }
     }
 }

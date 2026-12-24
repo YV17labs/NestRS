@@ -136,21 +136,18 @@ ORDER BY asked.place"#;
 /// The text asking what stands under the table of each of `entities`: a name the macro took
 /// holds no quote.
 pub(super) fn text(entities: &[&'static EntityInfo]) -> String {
-    let quoted = |name: Option<&str>| name.map_or("NULL".into(), |name| format!("'{name}'"));
     let asked = entities.iter().enumerate().map(|(place, entity)| {
         let table = entity.table.to_string();
         let (schema, name) = match table.split_once('.') {
             Some((schema, name)) => (Some(schema), name),
             None => (None, &*table),
         };
-        let live = entity
-            .deleted_at
-            .map(|at| entity.columns[at].name.to_string());
-        let (schema, live) = (quoted(schema), quoted(live.as_deref()));
-        let columns = entity.columns.iter().map(|column| column.name.to_string());
-        let columns: Vec<_> = columns.map(|name| format!("'{name}'")).collect();
-        let columns = columns.join(", ");
-        format!("({place}, {schema}, '{name}', {live}, ARRAY[{columns}])")
+        let schema = schema.map_or("NULL".into(), |schema| format!("'{schema}'"));
+        let names = entity.columns.iter().map(|column| column.name.to_string());
+        let names: Vec<_> = names.collect();
+        let live = entity.deleted_at.map_or("deleted_at", |at| &names[at]);
+        let columns = names.join("', '");
+        format!("({place}, {schema}, '{name}', '{live}', ARRAY['{columns}'])")
     });
     let asked: Vec<_> = asked.collect();
     CATALOG

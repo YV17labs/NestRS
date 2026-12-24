@@ -68,7 +68,7 @@ mod blog {
     pub(super) struct Invoice {
         #[column(key, generated)]
         number: i64,
-        #[column(name = "ref")]
+        #[column(name = "ref", unique)]
         reference: String,
         #[column(generated)]
         letters: i32,
@@ -95,6 +95,7 @@ const TABLES: &str = "
         number bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, ref text NOT NULL,
         letters int NOT NULL GENERATED ALWAYS AS (length(ref)) STORED
     );
+    CREATE UNIQUE INDEX ON billing.invoice (ref);
     CREATE TABLE billing.post (id int);
 ";
 
@@ -232,7 +233,10 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
         ALTER TABLE post ADD note text, ADD seq int GENERATED ALWAYS AS IDENTITY,
             ADD legacy text NOT NULL;
         ALTER TABLE billing.invoice ADD deleted_at timestamptz;
-        DROP INDEX post_author_id_idx;
+        DROP INDEX billing.invoice_ref_idx, post_author_id_idx;
+        CREATE UNIQUE INDEX ON billing.invoice (ref) WHERE deleted_at IS NULL;
+        ALTER TABLE post DROP CONSTRAINT post_author_id_fkey,
+            ADD FOREIGN KEY (author_id) REFERENCES \"user\" (id);
     ";
     let database = holding(&format!("{TABLES}{changes}")).await;
     let logs = LogCapture::install();
@@ -240,9 +244,11 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
     app.expect("it boots").close().await;
     let lines = [
         r#"Invoice: no field is "deleted_at": it reads the deleted rows too"#,
+        "Invoice.reference: the unique index on (ref) leaves the deleted rows out",
         r#"Post.status: "post_status" has a label no variant reads, "archived""#,
         r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
         "Post.author_id: no index on (author_id)",
+        "Post.author_id: the foreign key is on delete restrict, and the relation says cascade",
     ];
     assert_eq!(differences(&logs), lines);
 }

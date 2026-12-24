@@ -68,6 +68,17 @@ struct Invoice {
     id: Uuid,
 }
 
+/// It knows nothing of a row that is deleted.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Badge {
+    id: Uuid,
+    #[column(unique)]
+    code: String,
+    #[column(index)]
+    rank: i32,
+}
+
 /// It reads the rows of [`Post`], and leaves out what says that one is deleted.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
@@ -106,7 +117,7 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 27] = [
+    let cases: [Case; 29] = [
         (|_| {}, &[]),
         (
             |post| post.view = true,
@@ -256,12 +267,21 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             &[("Post: no index on (org_id, title)", false)],
         ),
         (|post| post.indexes[3].columns.push(None), &[]),
+        (|post| post.indexes[2].live = Some("deleted_at".into()), &[]),
         (
             |post| post.foreign_keys[0].on_delete = "restrict".into(),
             &[(
-                r#"Post.author_id: no foreign key to "user" (id) on delete cascade"#,
-                true,
+                "Post.author_id: the foreign key is on delete restrict, and the relation says cascade",
+                false,
             )],
+        ),
+        (
+            |post| {
+                let mut other = post.foreign_keys[0].clone();
+                other.on_delete = "restrict".into();
+                post.foreign_keys.insert(0, other);
+            },
+            &[],
         ),
         (
             |post| post.foreign_keys[0].tables = vec!["public.member".into(), "member".into()],
@@ -339,4 +359,38 @@ fn an_entity_leaving_out_what_says_a_row_is_deleted_is_refused_beside_one_that_s
     assert_eq!(of(beside), Some((line.to_owned(), true)));
     let alone = met(&[Card::info()], &[table()]);
     assert_eq!(of(alone), Some((line.to_owned(), false)));
+}
+
+#[test]
+fn an_index_over_the_live_rows_does_half_of_what_an_entity_that_reads_them_all_says() {
+    let table = |change: fn(&mut TableShape)| {
+        let mut table = TableShape::from(Badge::info());
+        change(&mut table);
+        let live = Some("deleted_at".to_owned());
+        table
+            .indexes
+            .iter_mut()
+            .for_each(|index| index.live = live.clone());
+        met(&[Badge::info()], &[Some(table)])
+    };
+    let line = |line: &str, refuses| (line.to_owned(), refuses);
+    let lines = [
+        line("Badge.id: no unique index on (id)", true),
+        line(
+            "Badge.code: the unique index on (code) leaves the deleted rows out",
+            false,
+        ),
+        line(
+            "Badge.rank: the index on (rank) leaves the deleted rows out",
+            false,
+        ),
+    ];
+    assert_eq!(table(|_| {}), lines);
+    let [key, _, rank] = lines;
+    let lines = [
+        key,
+        line("Badge.code: no unique index on (code)", true),
+        rank,
+    ];
+    assert_eq!(table(|table| table.indexes[1].unique = false), lines);
 }

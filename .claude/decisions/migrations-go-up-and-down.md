@@ -1,0 +1,83 @@
+# A migration is one SQL file that goes up and down, and one session runs them all
+
+2026-12-24. The framework's own ORM has its migrations: `migrations!` compiles an app's
+SQL files into its binary, and `migrate` applies and undoes them. Correctness decided
+what follows, then security, since the command holds the right to drop everything.
+`migrate`'s rustdoc holds the commands and the exit codes, `migrations!`'s the lines of a
+file.
+
+**What the runner guarantees** (`nest-rs-orm/src/migrations/`,
+`nest-rs-codegen/src/migration.rs`, `nest-rs-database/src/direct_dialer.rs`):
+
+- A file says how it is undone, or why it cannot be. One that could never run, or that
+  would end the transaction it shares with its record, does not compile. Nothing is read
+  from disk nor parsed when the command runs.
+- One session holds the lock and does the work, so neither outlives the other. It opens
+  with the pool's URL, TLS and refusals. No timeout of the server ends it, and a pooler,
+  which lends no session, is refused.
+- A migration and its record commit together. One outside a transaction is recorded
+  first, and stays interrupted until it is done: the next run undoes what was left, passes
+  over what is not there, saying so at `warn`, and starts it again.
+- The whole plan is read before anything is touched: a migration changed since it was
+  applied, or one that cannot be undone, refuses the run.
+- What destroys names the highest environment there is to lose (`--in production`). Rows
+  with no record are production's, and a deployed `up` takes for its own what development
+  applied. Only `fresh` lowers what a record says.
+- What a file leaves in the session is gone before the next one.
+- A table in use is waited for five seconds, five times, since everyone behind the
+  migration waits too. What runs outside a transaction has no such bound.
+- A signal cancels the statement on the server. The run exits once the server has stopped
+  it, or five seconds later, and says what was undone. `COMMIT` is never cancelled.
+- A server that vanished is noticed: a second connection asks every minute whether the
+  session is still held, and ten minutes with no answer end the run.
+- A failure says the file and its line, the code, the objects and the remedy, never the
+  file's text nor a row's value. Postgres's own sentence is withheld where it may quote a
+  row, a text the file quotes, or what follows `PASSWORD`.
+
+**Why it cancels the statement itself**, where the pool lets the server watch its client
+(`the-orm-opens-its-own-pool.md`): whoever stops a migration reads what became of it, and
+the lock is free once the process is gone. The server watching its client is what is left
+for a `SIGKILL`.
+
+**Refused:**
+
+- **Two files per migration.** The two halves drift, and one gets forgotten.
+- **Computing the way down from the way up.** SQL that drops a column does not say what
+  was in it: the developer writes it, or says why not.
+- **Waiting for the lock in the server.** A waiting session holds a snapshot, and the other
+  run's `CREATE INDEX CONCURRENTLY` waits for it for ever. It is asked for in a loop.
+- **A second connection for the lock.** One could die and leave the other working.
+- **Keeping the way down in the database.** Whoever writes that table would choose what the
+  schema's owner runs.
+- **`DISCARD ALL` between two files.** It drops the lock. The rest of what it runs is sent.
+- **Undoing an interrupted migration inside a transaction**, once its file moved there. It
+  took savepoints, a reset and `DO` blocks for a file edited at the wrong time. The plan
+  refuses it in one sentence, with the way out.
+- **Repeating the statement in a failure.** Hiding its passwords took a map of every quoted
+  text. The file and the line lead to it.
+- **A command that relabels a database, or a table for its environment.** Each is a second
+  answer to whose database this is, beside the records'.
+- **A flag for every `down` in production.** One typed each time protects nothing. `--in` is
+  asked for where a higher environment than the process's applied what is undone.
+- **A bound on a statement.** An index may take hours; a server that vanished is what has
+  to be noticed.
+
+**Known limits:**
+
+- What belongs to no schema stays after `fresh`: a publication, an event trigger, a
+  foreign server, a cast.
+- `CREATE SCHEMA` of the schema the session works in, the one named after its role, makes a
+  later `fresh` fail: that schema is emptied, never dropped. Write `IF NOT EXISTS`.
+- A secret written without quotes after another word than `PASSWORD` may be repeated by
+  Postgres's sentence. A dry run prints the file's SQL, its passwords included.
+- No migration chooses its isolation level: its record is written first.
+- A server older than PostgreSQL 17 refuses the session, not knowing `transaction_timeout`.
+- A password renewed during a run refuses the second connection: a stopped statement ends
+  with its connection, and a vanished server is not noticed.
+- A file that takes a session's advisory lock holds it to the end of the run. One that calls
+  `pg_advisory_unlock_all()` or `DISCARD ALL` drops the run's own.
+- A statement naming several objects is passed over whole when one is absent.
+- Two search paths hold two records.
+- A server whose messages are not in English gives a `DO` block's first line, not the line
+  inside it.
+- A second signal's line names `migrate`, not the migration. Windows has Ctrl-C alone.

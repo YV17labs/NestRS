@@ -78,3 +78,11 @@ own — and leaves the pool's `connect`, so each opening built says it once. A c
 building options it never connects with reads the line too: the deployment wrote
 plaintext, and that is what the line states. **Refused:** a public opening function
 beside `connect_options`, a second way to open what the constructor already builds.
+
+## 2026-12-24 — the framework's own Postgres says it once for its pool and its commands
+
+`nest-rs-database` says the line in `Dialer::new`, the one constructor of the pool and of
+the session a command opens for itself. So `migrate` says it too, `status` and the dry
+runs included, though their standard output is then more than their answer: the opening is
+the same whatever is asked. A URL refused for its pooler says nothing, since nothing is
+opened. Security decided.

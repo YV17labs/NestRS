@@ -549,8 +549,9 @@ edge timer wrapping a unit is armed that net past the deadline, and answers in
 doubt, never a retryable timeout — written once for the units no edge
 deadline bounds, `run_unit_bounded`. **A command whose
 answer is the only record of what it claimed is never cut** — a timeout does
-not undo it — so it waits on the socket's liveness
-instead (`queue.md`), or runs on a task of its own that no caller cuts, a mailer's token
+not undo it — so it waits for as long as the server says it holds the session,
+asked through a second connection, as a migration's statement does, or runs on
+a task of its own that no caller cuts, a mailer's token
 (`decisions/mail-token-asked-once.md`). **Every port method the framework awaits returns a
 `Result`, and the port, never the backend, decides the fail-closed answer**:
 a backend answers its error and logs nothing of its own. **Every such wait
@@ -706,7 +707,8 @@ and the teardown in `way_down.rs`'s `//!`:
 - **A signal received on the way down exits at once**, after one `error` naming
   what it abandons; the handlers are installed by `#[nest_rs::main]` before
   `main` runs, and a signal during the boot stops it at its next await, naming
-  the step.
+  the step. A command `main` runs in place of an app (`migrate`) takes the first
+  signal and ends by itself; the next one exits at once.
 - **The grace period holds the sum.** A test in `nest-rs-testing` sums every
   framework transport's `stop_bound`, the hooks' budget and both flushes under
   a Kubernetes pod's default grace, and fails the day one stops fitting.

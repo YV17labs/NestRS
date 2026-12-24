@@ -155,3 +155,10 @@ suite's process read, so a line added back to a file production reads fails it.
   entry, reviewed the same day. A process started in that directory reads the file as
   its root's, under every profile: `POST /token` as `demo-service` answered `200` under
   production.
+
+**2026-12-24 — `migrate` says it, though it boots no app.** `up`, `down`, `fresh`,
+`refresh` and `reset` say the boot's own line, from the same function
+(`nest_rs_config::__private::boot_environment`): what a migration is recorded in, and what
+may be destroyed, both follow from it. `status` and the dry runs do not say it: they
+change nothing, and their standard output is their answer. Elegance decided: one fact, one
+sentence.

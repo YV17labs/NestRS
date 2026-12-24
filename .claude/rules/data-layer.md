@@ -5,6 +5,8 @@ paths:
   - "**/entities/**/*.rs"
   - "crates/nest-rs-seaorm/**/*.rs"
   - "crates/nest-rs-database/**/*.rs"
+  - "crates/nest-rs-orm/**/*.rs"
+  - "crates/nest-rs-orm-macros/**/*.rs"
   - "crates/nest-rs-events/**/*.rs"
   - "crates/nest-rs-seaorm-macros/**/*.rs"
   - "demo/crates/migrations/**/*.rs"
@@ -72,6 +74,10 @@ callers must clear; the method's doc is the authority, not this list.
   framework's statements on its own table, `nestrs_schedule_claims`, on the
   pool and never in a caller's transaction, so a claim commits whatever the
   unit around it does. No developer row is read or written.
+- **The migration runner** (`migrate`) — the framework's statements on its own
+  table, `nestrs_migrations`, and on the catalog, and the files compiled into
+  it, on a session of its own. Its own statements read no value of a developer
+  row; a file's may.
 - **A job unit opened outside every unit** — `nest_rs::database::run_unit` is
   the edge port, so a unit opened on a task of its own takes the scope its
   spec declares: a job unit is an edge's (a queue attempt, a tick, a
@@ -531,4 +537,6 @@ refused). Three things a change to it keeps: a setting of a connection comes fro
 and from nowhere else; a session is spoken to through `Connection`, which closes it on
 any exchange that did not end; and an error, a line or a metric says a server's code and
 the names of the schema, its words only where a connection was opening and they quote
-nothing.
+nothing. A command that needs a session to itself opens it with `DirectDialer`, never from
+the pool and never through a pooler
+(`.claude/decisions/migrations-go-up-and-down.md`).

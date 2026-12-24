@@ -35,6 +35,7 @@ use nest_rs_core::{
     error_message, process_seed, within,
 };
 use nest_rs_database::UnitOfWork;
+use nest_rs_encryption::Encrypter;
 use serde_json::Value;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
@@ -107,6 +108,7 @@ struct Ready {
     methods: Vec<(&'static ProcessMethod, QueueName)>,
     container: Container,
     prepared: Prepared,
+    encrypter: Encrypter,
 }
 
 impl QueueWorker {
@@ -140,6 +142,7 @@ impl Transport for QueueWorker {
             return Ok(());
         };
         let backend = consumer.backend();
+        let encrypter = consume::encrypter(container);
         let methods = consume::check(reachable, backend)?;
         if let Some(jobs) = container.get::<Jobs>()
             && jobs.backend().name() != backend.name()
@@ -197,6 +200,7 @@ impl Transport for QueueWorker {
             methods,
             container: container.clone(),
             prepared,
+            encrypter,
         });
         Ok(())
     }
@@ -207,6 +211,7 @@ impl Transport for QueueWorker {
             methods,
             container,
             prepared,
+            encrypter,
         }) = self.ready
         else {
             // Nothing to run: idle until shutdown, so this transport does not
@@ -220,6 +225,7 @@ impl Transport for QueueWorker {
                 container,
                 window: self.config.shutdown_timeout,
                 prepared,
+                encrypter,
                 cancel,
             })
             .await;
@@ -239,6 +245,7 @@ pub(crate) struct Serving {
     container: Container,
     window: Duration,
     prepared: Prepared,
+    encrypter: Encrypter,
     cancel: CancellationToken,
 }
 
@@ -279,6 +286,8 @@ struct Shared<C: JobConsumer> {
     scopes: RequestScopes,
     /// The binding every attempt runs its unit of work through, resolved once.
     unit_of_work: Option<Arc<dyn UnitOfWork>>,
+    /// What reads the jobs whose payload is encrypted.
+    encrypter: Encrypter,
     /// How long one receive waits for a job.
     wait: Duration,
     /// Fired at the shutdown signal: no receive, no start, waits end.
@@ -301,6 +310,7 @@ async fn serve<C: JobConsumer>(consumer: Arc<C>, serving: Serving) {
         container,
         window,
         prepared,
+        encrypter,
         cancel,
     } = serving;
     let reserve = HAND_BACK_RESERVE.max(prepared.answer_bound).min(window / 2);
@@ -311,6 +321,7 @@ async fn serve<C: JobConsumer>(consumer: Arc<C>, serving: Serving) {
             .contains(Capability::DelayedPush),
         consumer,
         unit_of_work: container.get_dyn::<dyn UnitOfWork>(),
+        encrypter,
         scopes: RequestScopes::new(container),
         wait: RECEIVE_WAIT.min(window / 4),
         stop: CancellationToken::new(),
@@ -760,6 +771,7 @@ impl<C: JobConsumer> MethodRun<C> {
                     &mut state,
                     self.shared.scopes.open(),
                     self.shared.unit_of_work.clone(),
+                    &self.shared.encrypter,
                 ) => {
                     Ran::Answered(outcome)
                 }

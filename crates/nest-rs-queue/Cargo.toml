@@ -23,6 +23,8 @@ nest-rs-queue-macros.workspace = true
 # `QueueConfig`, the drain window of the port's own worker, read like every
 # other module's settings.
 nest-rs-config.workspace = true
+# What a queue declared `encrypted` stores, and the keys its workers read it with.
+nest-rs-encryption.workspace = true
 async-trait.workspace = true
 anyhow.workspace = true
 # Typed producer errors (`QueueError`) — the framework owns queue plumbing

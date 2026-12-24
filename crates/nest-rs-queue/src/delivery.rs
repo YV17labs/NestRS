@@ -62,10 +62,10 @@ impl<L> Delivery<L> {
         self
     }
 
-    /// How long ago the backend first filed this job back unread for a newer
-    /// release ([`Disposition::Defer`](crate::Disposition::Defer)), for a
-    /// backend that keeps that instant per job: the port's patience with a
-    /// newer release's job counts from it, not from the push.
+    /// How long ago the backend first filed this job back unread
+    /// ([`Disposition::Defer`](crate::Disposition::Defer)), for a backend that keeps
+    /// that instant per job: the port's patience with a job it cannot read counts
+    /// from it, not from the push.
     #[must_use]
     pub fn with_deferred_for(mut self, waited: Duration) -> Self {
         self.deferred_for = Some(waited);

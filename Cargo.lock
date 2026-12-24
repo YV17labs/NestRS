@@ -3392,6 +3392,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-http",
  "nest-rs-pipes",
  "nest-rs-queue-macros",

@@ -30,7 +30,8 @@ pub enum Disposition<'a> {
         /// The record of the next attempt.
         record: &'a [u8],
     },
-    /// A newer release sealed the job and this one cannot read it: file `record`
+    /// This consumer cannot read the job, which a newer release sealed, or which is
+    /// encrypted with a key its process does not hold: file `record`
     /// — as it was stored — due once `after` has passed, keeping the instant of
     /// the first such hand-back when the backend keeps one
     /// ([`Delivery::with_deferred_for`](crate::Delivery::with_deferred_for)).

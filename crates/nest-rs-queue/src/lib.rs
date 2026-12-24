@@ -97,6 +97,7 @@ mod envelope;
 mod error;
 mod inventory;
 mod job;
+mod job_cipher;
 mod job_id;
 mod jobs;
 mod module;
@@ -124,7 +125,7 @@ pub use consumer::{Ask, BoundConsumer, JobConsumer, LeaseHold, Prepared, Receive
 pub use delivery::Delivery;
 pub use destination::Destination;
 pub use disposition::Disposition;
-pub use envelope::{Envelope, WIRE_FORMAT_VERSION};
+pub use envelope::{ENCRYPTED_WIRE_FORMAT_VERSION, Envelope, WIRE_FORMAT_VERSION};
 pub use error::{JobError, QueueError};
 pub use inventory::ProcessMethod;
 pub use job::Job;
@@ -159,6 +160,7 @@ pub mod __private {
         HandlerContext, JobHandler, attach_process_method, decode, process_method,
         required_capabilities,
     };
+    pub use crate::job_cipher::{CHECKPOINT, PAYLOAD};
     pub use crate::jobs::__private::producer_of;
     pub use crate::module::RUNTIME;
     pub use crate::outbox::arm_outbox;

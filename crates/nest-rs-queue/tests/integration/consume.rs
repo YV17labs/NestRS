@@ -18,8 +18,9 @@ use nest_rs_queue::__private::{
     HandlerContext, attach_process_method, nest_rs_database, process_method,
 };
 use nest_rs_queue::{
-    JobError, JobId, NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT, ProcessMethod, ProcessOptions,
-    QueueBackend, QueueName, Throttle, WIRE_FORMAT_VERSION, processor, queue,
+    ENCRYPTED_WIRE_FORMAT_VERSION, JobError, JobId, NEWER_RELEASE_PATIENCE, NEWER_RELEASE_WAIT,
+    ProcessMethod, ProcessOptions, QueueBackend, QueueName, Throttle, WIRE_FORMAT_VERSION,
+    processor, queue,
 };
 use serde_json::json;
 
@@ -1442,7 +1443,7 @@ const NEWER_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba
 /// What a newer release's push stored: an envelope of the next version, under
 /// `id`, carrying the producer's trace.
 fn sealed_by_a_newer_release(id: &str) -> serde_json::Value {
-    let newer = u64::from(WIRE_FORMAT_VERSION) + 1;
+    let newer = u64::from(ENCRYPTED_WIRE_FORMAT_VERSION) + 1;
     json!({
         "v": newer,
         "id": id,
@@ -1528,11 +1529,11 @@ async fn a_job_a_newer_release_sealed_is_handed_back_unread_within_the_patience(
     assert_eq!(warned.field("job_id").as_deref(), Some(JOB_ID));
     assert_eq!(
         warned.field("version"),
-        Some((u64::from(WIRE_FORMAT_VERSION) + 1).to_string())
+        Some((u64::from(ENCRYPTED_WIRE_FORMAT_VERSION) + 1).to_string())
     );
     assert_eq!(
         warned.field("supported"),
-        Some(WIRE_FORMAT_VERSION.to_string())
+        Some(ENCRYPTED_WIRE_FORMAT_VERSION.to_string())
     );
     assert_eq!(warned.field("waited_ms").as_deref(), Some("3600000"));
     assert_eq!(
@@ -1567,11 +1568,11 @@ async fn a_job_a_newer_release_sealed_is_dead_lettered_once_it_waited_unread_pas
     };
     assert_eq!(FLAKY_RUNS.load(Ordering::SeqCst), runs, "nothing ran");
     assert!(!error.retryable);
-    let newer = (u64::from(WIRE_FORMAT_VERSION) + 1).to_string();
+    let newer = (u64::from(ENCRYPTED_WIRE_FORMAT_VERSION) + 1).to_string();
     let sentence = error.to_string();
     for named in [
         format!("wire-format version {newer}"),
-        format!("(version {WIRE_FORMAT_VERSION})"),
+        format!("(version {ENCRYPTED_WIRE_FORMAT_VERSION})"),
         "kept with the dead letters".to_owned(),
     ] {
         assert!(sentence.contains(&named), "{named:?} in {sentence}");

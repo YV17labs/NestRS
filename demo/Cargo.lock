@@ -2586,6 +2586,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-events",
  "nest-rs-graphql",
  "nest-rs-guards",
@@ -2761,6 +2762,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "nest-rs-encryption"
+version = "7.0.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "nest-rs-config",
+ "nest-rs-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3087,6 +3102,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-encryption",
  "nest-rs-pipes",
  "nest-rs-queue-macros",
  "serde",

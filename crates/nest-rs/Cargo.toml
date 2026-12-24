@@ -146,6 +146,7 @@ mcp = [
 # `testing` compiles no harness.
 queue = [
     "dep:nest-rs-queue",
+    "encryption",
     "pipes",
     "nest-rs-testing?/queue",
     # Beside `seaorm`, the database binding keeps the outbox a push inside a

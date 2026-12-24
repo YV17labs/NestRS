@@ -8,7 +8,7 @@
 //! The backend lets a job's checkpoint go in the step that ends the job
 //! ([`Disposition`](crate::Disposition)); a retry keeps it.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::backend::bounded;
+use crate::job_cipher::{CHECKPOINT, JobCipher};
 use crate::{JobError, QueueError, QueueName};
 
 /// Where a backend keeps one job's checkpoint — keyed by the job's
@@ -43,6 +44,8 @@ pub struct CheckpointCell {
     store: Arc<dyn CheckpointStore>,
     /// The job's queue, which a store silent past the net is reported on.
     queue: QueueName,
+    /// What an encrypted job's state is stored under; empty for a clear job.
+    cipher: OnceLock<JobCipher>,
     /// `None` until the store was read; then the latest state, saved or loaded.
     latest: Mutex<Option<Option<Value>>>,
 }
@@ -52,8 +55,14 @@ impl CheckpointCell {
         Self {
             store,
             queue,
+            cipher: OnceLock::new(),
             latest: Mutex::new(None),
         }
+    }
+
+    /// Store the state as the job's payload is stored, under `cipher`.
+    pub(crate) fn encrypt_with(&self, cipher: JobCipher) {
+        self.cipher.get_or_init(|| cipher);
     }
 
     async fn load(&self) -> Result<Option<Value>, QueueError> {
@@ -65,17 +74,24 @@ impl CheckpointCell {
         if let Some(latest) = cached {
             return Ok(latest);
         }
-        let loaded = bounded(&self.queue, "CheckpointStore::load", async {
+        let mut loaded = bounded(&self.queue, "CheckpointStore::load", async {
             self.store.load().await
         })
         .await?;
+        if let (Some(cipher), Some(stored)) = (self.cipher.get(), &loaded) {
+            loaded = Some(cipher.decrypt(CHECKPOINT, stored)?);
+        }
         *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(loaded.clone());
         Ok(loaded)
     }
 
     async fn save(&self, state: Value) -> Result<(), QueueError> {
+        let stored = match self.cipher.get() {
+            Some(cipher) => cipher.encrypt(CHECKPOINT, &state)?,
+            None => state.clone(),
+        };
         bounded(&self.queue, "CheckpointStore::save", async {
-            self.store.save(state.clone()).await
+            self.store.save(stored).await
         })
         .await?;
         *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Some(state));
@@ -122,7 +138,8 @@ impl CheckpointCell {
 /// replica holding the job died, and is cleared when the job completes,
 /// dead-letters or is cancelled. The method must declare
 /// `transactional = false`: a checkpoint is saved at once, so a rolled-back
-/// attempt's retry would resume past work that was undone.
+/// attempt's retry would resume past work that was undone. An encrypted job's is
+/// stored encrypted, under the key its payload names.
 pub struct Checkpoint<S> {
     cell: Arc<CheckpointCell>,
     state: Option<S>,
@@ -157,8 +174,8 @@ where
 /// decorator, which runs it before the method.
 ///
 /// A backend that could not be read is retryable, like any transient fault; a
-/// saved state that no longer decodes as `S` is not, since every attempt would
-/// read the same bytes.
+/// saved state that does not decrypt, or no longer decodes as `S`, is not, since
+/// every attempt would read the same bytes.
 pub async fn open_checkpoint<S>(
     cell: Option<&Arc<CheckpointCell>>,
     queue: &str,
@@ -181,6 +198,7 @@ where
             ))
         })?),
         Ok(None) => None,
+        Err(error @ QueueError::Encryption { .. }) => return Err(JobError::abort(error)),
         Err(error) => return Err(JobError::retry(error)),
     };
     Ok(Checkpoint {

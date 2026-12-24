@@ -24,7 +24,7 @@ async fn neither_waits_for_the_lock_nor_writes_anything() {
     });
     let printed = migrate.run("status", 0);
     let (first, rest) = printed.split_once('\n').expect(&printed);
-    assert!(first.contains(" on postgres:5432, as nestrs"), "{printed}");
+    assert_eq!(first, format!("{}, as nestrs", lab.named()));
     assert_eq!(
         rest,
         "  pending     1_post\n  pending     2_index  outside a transaction\n2 pending\n"

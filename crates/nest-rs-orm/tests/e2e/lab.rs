@@ -9,7 +9,7 @@ use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
 use nest_rs_orm::__private::Waits;
 use nest_rs_testing::{EphemeralDatabase, url_as, wait_for};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
-use sqlx::postgres::{PgConnection, PgRow};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Executor as _, FromRow};
 
 use crate::child::{Folder, Migrate, WAITS};
@@ -70,6 +70,13 @@ impl Lab {
 
     pub(crate) fn url(&self) -> &str {
         self.database.url()
+    }
+
+    /// It as a run names it, on whichever server this suite was given.
+    pub(crate) fn named(&self) -> String {
+        let at: PgConnectOptions = self.url().parse().expect("a Postgres URL");
+        let database = at.get_database().expect("the database it names");
+        format!("{database} on {}:{}", at.get_host(), at.get_port())
     }
 
     /// Another session on it.

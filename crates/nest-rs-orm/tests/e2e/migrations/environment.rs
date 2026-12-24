@@ -66,8 +66,7 @@ async fn productions_database_is_destroyed_from_a_developers_shell_by_naming_it_
         "its migrations were applied in production, and this process is in development"
     );
     assert_eq!(end["to_go_on"], "migrate fresh --in production");
-    let database = end["database"].as_str().expect("the database");
-    assert!(database.ends_with(" on postgres:5432"), "{database}");
+    assert_eq!(end["database"], lab.named());
     let end = last_event(&migrate.clone().json().run("down", 1));
     assert_eq!(end["why"], "down undoes 1_post");
     assert_eq!(end["to_go_on"], "migrate down --in production");

@@ -14,9 +14,9 @@ const PROPERTIES: &str = "background background-color background-image backgroun
      border-radius border-right border-spacing border-style border-top border-width box-shadow color \
      direction display font font-family font-size font-style font-weight height letter-spacing \
      line-height list-style list-style-type margin margin-bottom margin-left margin-right margin-top \
-     max-height max-width min-width opacity overflow overflow-wrap padding padding-bottom \
+     max-height max-width min-width opacity overflow padding padding-bottom \
      padding-left padding-right padding-top table-layout text-align text-decoration text-indent \
-     text-transform vertical-align -webkit-text-size-adjust white-space width word-break";
+     text-transform vertical-align -webkit-text-size-adjust white-space width word-break word-wrap";
 
 /// What no style on an element can say, and stays in the mail's head.
 const STATES: [&str; 5] = [":active", ":focus", ":hover", ":link", ":visited"];
@@ -163,21 +163,17 @@ impl<'a> Sheet<'a> {
                     .map(|it| (it.is_important, weight(&rule.names), it))
             })
             .collect();
-        // Said as a style too, or one of the sheet's would win over it.
+        // The sheet's would win over what a cell says itself, whose `align` alone centres the
+        // block or the table it holds.
         let is_cell = matches!(element.name.as_str(), "td" | "th");
-        let align = element
-            .attributes
-            .iter()
-            .find(|it| is_cell && it.name == "align");
-        let align = align.map(|align| Declaration {
-            property: "text-align".to_owned(),
-            value: align.at.said().to_owned(),
-            is_important: false,
-            at: align.at.clone(),
-        });
+        for (name, property) in [("align", "text-align"), ("valign", "vertical-align")] {
+            if is_cell && element.attributes.iter().any(|it| it.name == name) {
+                says.retain(|(_, _, it)| it.property != property);
+            }
+        }
         let own = element.take("style");
         let own = own.map(|own| declarations(&own.at, false, self.refusals));
-        let own = align.iter().chain(own.iter().flatten());
+        let own = own.iter().flatten();
         says.extend(own.map(|it| (it.is_important, [usize::MAX; 3], it)));
         says.sort_by_key(|(is_important, weight, _)| (*is_important, *weight));
         for (_, _, it) in says {

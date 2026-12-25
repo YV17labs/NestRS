@@ -671,6 +671,11 @@ mod tests {
                 "1:11",
             ),
             (
+                "<p style=\"overflow-wrap: anywhere\">x</p>",
+                "Gmail, Outlook or Yahoo reads no `overflow-wrap`",
+                "1:11",
+            ),
+            (
                 "<style>p { background: url( 'bg.png') }</style>",
                 "a mail stands on no site",
                 "1:12",
@@ -850,10 +855,19 @@ mod tests {
                 "<b style=\"font-family: &quot;A &amp; B&quot;; color: red\">x</b>",
                 "<b style=\"font-family:'A &amp; B';color:red\">",
             ),
-            // An `align` is no weaker than the sheet.
             (
-                "<table class=\"table\"><tr><th align=\"right\">x</th></tr></table>",
-                "text-align:right\">x</th>",
+                "<address style=\"word-wrap: break-word\">x</address>",
+                "<address style=\"word-wrap:break-word\">",
+            ),
+            // What a cell says itself is left to it, and stands over the sheet.
+            (
+                "<table class=\"table\"><tr><th align=\"center\">x</th></tr></table>",
+                "<th align=\"center\" style=\"font-family:'Segoe UI', Roboto, Helvetica, Arial, \
+                 sans-serif;line-height:1.5;vertical-align:top;padding:8px;",
+            ),
+            (
+                "<table><tr><td valign=\"middle\">x</td></tr></table>",
+                "line-height:1.5;color:#3f3f46\">x</td>",
             ),
             (
                 "<table><tr><th align=\"right\" style=\"text-align: left\">x</th></tr></table>",

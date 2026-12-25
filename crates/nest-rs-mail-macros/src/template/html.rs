@@ -51,7 +51,7 @@ pub(crate) enum Piece {
 const VOID: &str = "br col hr img link meta wbr";
 
 /// What a mail is written with: what every large client shows (caniemail.com).
-const ELEMENTS: &str = "a abbr b blockquote br caption cite code col colgroup dd del div dl dt em \
+const ELEMENTS: &str = "a abbr address b blockquote br caption cite code col colgroup dd del div dl dt em \
                         h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s small span strong \
                         style sub sup table tbody td tfoot th thead time tr u ul var wbr";
 

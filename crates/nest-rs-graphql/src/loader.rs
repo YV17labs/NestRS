@@ -16,10 +16,10 @@
 use std::any::TypeId;
 use std::cell::RefCell;
 use std::mem::DropGuard;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_graphql::dataloader::DataLoader;
-use async_graphql::{Context, ContextBase, Data, Request};
+use async_graphql::{Context, Data, Request};
 use futures_util::future::Either;
 use nest_rs_core::__private::AnswerContext;
 use nest_rs_core::{
@@ -100,15 +100,26 @@ pub struct GraphqlRootLoaderRegistration {
 
 inventory::collect!(GraphqlRootLoaderRegistration);
 
-/// The request's `L` loader for the field `ctx` resolves. Its absence fails the
-/// field, never panics: the schema build refuses a field whose loader's owner
-/// the app does not reach, so only a schema no `GraphqlModule` built gets here,
-/// and the type goes on the operator's line, never to the client.
+/// The `L` loader of the field `ctx` resolves: the request's, or, where the field runs under
+/// what its request does not hold, an ability its own guards attached, the one every field of
+/// the operation under the very same shares. Its absence fails the field, never panics: the
+/// schema build refuses a field whose loader's owner the app does not reach, so only a schema
+/// no `GraphqlModule` built gets here, and the type goes on the operator's line, never to the
+/// client.
 pub fn seeded_loader<'c, L>(ctx: &Context<'c>) -> Result<&'c DataLoader<L>, FieldFailure>
 where
     L: Send + Sync + 'static,
 {
-    ctx.data_opt::<DataLoader<L>>().ok_or_else(|| {
+    let judged_by = AnswerContext::capture();
+    let own = match judged_by.is_empty() {
+        true => None,
+        false => ctx.data_opt::<JudgedLoaders>(),
+    };
+    let loader = match own {
+        Some(own) => held_by(own.under(&judged_by, ctx)),
+        None => ctx.data_opt(),
+    };
+    loader.ok_or_else(|| {
         FieldFailure::unanswered(Failure::from(UnseededLoader {
             field: field_name(ctx).to_owned(),
             loader: std::any::type_name::<L>(),
@@ -116,29 +127,36 @@ where
     })
 }
 
-/// The loaders a query's or a mutation's own `&DataLoader<L>` parameters read:
-/// the request's, or, where the field's unit holds what its request does not —
-/// an ability its own guards attached — loaders of the field's own, whose
-/// batches judge under it ([`batch_spawner`]).
-pub struct UnitLoaders(Option<Data>);
+/// The loaders of one operation's fields that run under what its request does not hold: a set
+/// for each judgement, since a batch runs under one, so no field's keys join another's.
+pub(crate) struct JudgedLoaders {
+    seeds: Arc<LoaderSeeds>,
+    first: OnceLock<Box<JudgedSet>>,
+}
 
-impl UnitLoaders {
-    /// The loaders of the root field `ctx` resolves, read inside its unit.
-    pub fn of(ctx: &Context<'_>) -> Self {
-        if AnswerContext::capture().is_empty() {
-            return Self(None);
-        }
-        Self(LoaderSeeds::seed_own(ctx))
-    }
+/// The loaders whose batches one judgement runs, and the next judgement's.
+struct JudgedSet {
+    judged_by: AnswerContext,
+    loaders: Data,
+    next: OnceLock<Box<JudgedSet>>,
+}
 
-    /// The `L` loader the field reads, failing as [`seeded_loader`] does.
-    pub fn get<'a, L>(&'a self, ctx: &Context<'a>) -> Result<&'a DataLoader<L>, FieldFailure>
-    where
-        L: Send + Sync + 'static,
-    {
-        match self.0.as_ref().and_then(held_by::<DataLoader<L>>) {
-            Some(own) => Ok(own),
-            None => seeded_loader(ctx),
+impl JudgedLoaders {
+    /// The set `judged_by` runs under, seeded where it is first asked for.
+    fn under(&self, judged_by: &AnswerContext, ctx: &Context<'_>) -> &Data {
+        let mut slot = &self.first;
+        loop {
+            let set = slot.get_or_init(|| {
+                Box::new(JudgedSet {
+                    judged_by: judged_by.clone(),
+                    loaders: self.seeds.seed_beside(ctx),
+                    next: OnceLock::new(),
+                })
+            });
+            if set.judged_by.alike(judged_by) {
+                return &set.loaders;
+            }
+            slot = &set.next;
         }
     }
 }
@@ -153,12 +171,9 @@ impl UnitLoaders {
 /// it. Built where the request seeds its loaders, before any field runs, it
 /// holds the span of the unit whose identity the batch carries — the request's,
 /// outside the operation's own — so the export files a batch where its lines
-/// do. A field whose unit holds what its request does not — an ability a root
-/// field's own guards attached — carries that too, merged over the request's
-/// ([`AnswerContext`]): a query's or a mutation's root field reads through
-/// loaders of its own there ([`UnitLoaders`], `LoaderSeeds::seed_own`), so no
-/// other root field's keys join its batches, and a subscription's operation
-/// holds one root field, another refused before it opens (`operation_units`).
+/// do. A field whose unit holds what its request does not, an ability its own guards
+/// attached, carries that too, merged over the request's ([`AnswerContext`]), and reads
+/// through loaders no other judgement's fields share ([`seeded_loader`]).
 pub fn batch_spawner(
     batches: &DetachedWork,
 ) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
@@ -212,6 +227,16 @@ pub(crate) struct LoaderSeeds {
 /// What the loader registry holds, as a refusal to read it ungated names it.
 const LOADERS: &str = "#[dataloader] method";
 
+impl JudgedLoaders {
+    /// None yet, of the owners `seeds` reaches.
+    pub(crate) fn new(seeds: Arc<LoaderSeeds>) -> Self {
+        Self {
+            seeds,
+            first: OnceLock::new(),
+        }
+    }
+}
+
 impl LoaderSeeds {
     /// The loaders the app reaches, or a refusal of a container no app sealed.
     pub(crate) fn new(
@@ -226,18 +251,14 @@ impl LoaderSeeds {
         })
     }
 
-    /// A loader of each owner the app reaches, of the root field `ctx` resolves
-    /// alone, its batches in the span its request's run in: a request's loaders
-    /// are shared by every field reading through them, so a batch of theirs would
-    /// join the keys of root fields whose units hold different abilities. `None`
-    /// in a schema no `GraphqlModule` built, which seeds none.
-    pub(crate) fn seed_own<T>(ctx: &ContextBase<'_, T>) -> Option<Data> {
-        let seeds = ctx.data_opt::<Arc<Self>>()?;
+    /// A loader of each owner the app reaches, beside the ones the operation `ctx` runs in
+    /// was seeded with, its batches in the span those run in.
+    fn seed_beside(&self, ctx: &Context<'_>) -> Data {
         let mut request = Request::new("");
         if let Some(span) = ctx.data_opt::<BatchSpan>() {
             request = request.data(BatchSpan(span.0.clone()));
         }
-        Some(seeds.seed(request).data)
+        self.seed(request).data
     }
 
     /// `request`, holding a loader of each owner the app reaches.

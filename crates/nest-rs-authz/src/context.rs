@@ -1,6 +1,7 @@
 //! The caller's [`Ability`] as a value of the ambient context: the ability
 //! guard attaches it for the unit, `nest-rs-seaorm`'s `Repo` reads it back.
 
+use std::any::TypeId;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -13,18 +14,27 @@ use crate::Ability;
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
-/// wider one there. `None` where [`with_ability`] had nothing to narrow.
-pub struct AmbientAbility(Option<Arc<Ability>>);
+/// wider one there.
+pub struct AmbientAbility {
+    /// `None` where [`with_ability`] had nothing to narrow.
+    pub(crate) held: Option<Arc<Ability>>,
+    /// The policy whose guard built it; `None` for one a test or [`with_ability`] installs.
+    pub(crate) policy: Option<TypeId>,
+}
 
 impl AmbientAbility {
-    /// `ability`, held as the ability guard attaches the caller's.
+    /// `ability`, held as a guard attaches the caller's, whatever policy an ability guard
+    /// reading it decides under.
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
-        Self(Some(ability.into()))
+        Self {
+            held: Some(ability.into()),
+            policy: None,
+        }
     }
 
     /// The ability held, or `None` where nothing was narrowed.
     pub fn ability(&self) -> Option<Arc<Ability>> {
-        self.0.clone()
+        self.held.clone()
     }
 }
 
@@ -47,7 +57,10 @@ impl AmbientValue for AmbientAbility {
         };
         match current_ability() {
             Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
-            Some(held) => Some(Arc::new(Self::new(held.intersection(&captured)))),
+            Some(held) => Some(Arc::new(Self {
+                held: Some(Arc::new(held.intersection(&captured))),
+                policy: self.policy,
+            })),
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
     }
@@ -62,7 +75,7 @@ pub(crate) fn installed() -> Option<Arc<Ability>> {
 /// a wire row checks it at every column it writes.
 pub(crate) fn installed_id() -> Option<u64> {
     nest_rs_core::ambient::<AmbientAbility>()?
-        .0
+        .held
         .as_deref()
         .map(Ability::id)
 }
@@ -127,7 +140,12 @@ impl AmbientValue for VisitorReadNamed {}
 /// ```
 pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
-        move || Arc::new(AmbientAbility(narrowed(ability))),
+        move || {
+            Arc::new(AmbientAbility {
+                held: narrowed(ability),
+                policy: None,
+            })
+        },
         fut,
     )
 }

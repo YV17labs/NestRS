@@ -691,7 +691,8 @@ impl ProfilesResolver {
   it behind a [loader](/seaorm/#writing-a-custom-loader).
 - It runs its resolver's and its own guards, listed in `GlobalGuards` or not, and
   only the interceptors and exception filters declared on it. A guard `GlobalGuards`
-  alone lists decided at the root field, never here: bind it on the resolver.
+  alone lists decided at the root field, never here: bind it on the resolver, where
+  it reads the resolver's `#[meta]`.
 - Its parent is the wire row judged for the caller, a withheld column reading
   `None`. A row it answers is
   [judged where it is built](/authz/#every-shape-holds-only-what-the-row-holds);
@@ -1610,8 +1611,9 @@ impl GuardFor<HttpView> for ApiKeyGuard {}
   holds no request, and one reading it answers `INTERNAL` to every caller. One
   admitting an anonymous request reads `Posture::Gated` in `check` to refuse both
   fields.
-- A pooled guard runs once per `_entities` operation. Where an `#[entity]` or its
-  resolver declares `#[meta]`, the pool runs again per reference to read it.
+- A pooled guard runs once per `_entities` operation, and again per reference where
+  it may read a `#[meta]` the `#[entity]` or its resolver declares. `ThrottlerGuard`
+  reads a `Throttle` alone, `AuthnGuard` and `AuthzGuard` none, one of yours any.
 - `max_representations` bounds one operation to 100 references, across its
   `_entities` fields. Each operation of an HTTP batch counts its own, so a request
   resolves up to `max_batch_size` times as many.

@@ -6,6 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{DenialDocument, Layer, Posture, UnitContext, UnitView};
 
 use crate::denial::Denial;
@@ -189,6 +190,13 @@ pub trait Guard: Layer {
         self.__attaches_ability()
     }
 
+    /// Whether this guard may read a `#[meta]` of `declared`, what one level of a site
+    /// declares. An app's own may read any; the framework's say which they read.
+    #[doc(hidden)]
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        !declared.is_empty()
+    }
+
     /// The statuses [`check_http`](Self::check_http) can refuse a request
     /// with on a route that is `#[public]` (`public`) or not, each one a
     /// [`Denial::http_status`] or the status of the error a refusing guard
@@ -245,11 +253,11 @@ pub trait Guard: Layer {
 /// decorator emits for the guards bound at its site.
 ///
 /// `V` is an edge's view: the HTTP edge's for a `#[controller]`, a `#[routes]`
-/// verb and a `#[gateway]` (whose guards run on the upgrade, an HTTP `GET`),
-/// GraphQL's for a `#[resolver]`, WebSocket's for a `#[subscribe_message]`,
-/// MCP's for an `#[mcp]` host or an operation `#[tools]` declares. A crate
-/// whose guard serves several edges declares each one behind that edge's
-/// feature, one line each.
+/// verb and a `#[gateway]` (whose guards decide the upgrade, an HTTP `GET`),
+/// GraphQL's for a `#[resolver]`, WebSocket's for a `#[subscribe_message]` and
+/// for a gateway's guard that decides its messages too, MCP's for an `#[mcp]`
+/// host or an operation `#[tools]` declares. A crate whose guard serves several
+/// edges declares each one behind that edge's feature, one line each.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not declare that it checks `{V}` units",
     label = "bound at a site whose units are `{V}`",
@@ -302,6 +310,10 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
     fn __attaches_ability_to(&self, posture: Posture) -> bool {
         (**self).__attaches_ability_to(posture)
+    }
+
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        (**self).__may_read_meta(declared)
     }
 
     fn denial_statuses(&self, public: bool) -> &'static [u16] {

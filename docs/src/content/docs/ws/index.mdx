@@ -1,6 +1,6 @@
 ---
 title: WebSockets
-description: "Real-time gateways: a #[gateway] struct on the HTTP port, one JSON envelope, a method per event, and the upgrade's guards run once per socket."
+description: "Real-time gateways: a #[gateway] struct on the HTTP port, one JSON envelope, a method per event, and guards that decide the upgrade, then each message."
 sidebar:
   order: 1
 ---
@@ -57,8 +57,8 @@ impl ChatGateway {
 ```
 
 The gateway mounts on the HTTP transport: same port, same CORS, same TLS, no
-second server. Its guards authenticate the upgrade once, and the principal and
-the ability they attach reach every message on the socket. Each frame's
+second server. Its guards decide the upgrade, then each message, and the principal
+and the ability they attach at the upgrade reach every message. Each frame's
 envelope is decoded into `SendMessageDto`, the stored message is pushed to every
 socket of this gateway, and `history`'s return is the reply, sent on the event it
 answers.
@@ -388,12 +388,12 @@ impl ChatGateway {
 A message runs the [pipeline](/fundamentals/interceptors/) a route runs, each
 layer once: the unit stage, the guard stage, the exception filters, the
 handler-stage interceptors, then its pipes and the call. The guards bound on the
-struct run at the upgrade, never per message:
+struct [decide the upgrade, then each message](#guards-and-posture):
 
 ```text frame="none"
 ConnUpgrade ── check_http ── on_connect
                                   │
-                                  ├── Envelope ── check (global ∪ message, dedup) ── gate ── layers ── handler
+                                  ├── Envelope ── check (global ∪ gateway ∪ message, dedup) ── gate ── layers ── handler
                                   └── Envelope ── check (...) ── gate ── layers ── handler
                                   └── on_disconnect ── close
 ```
@@ -562,21 +562,52 @@ and no unit of work run.
 
 ## Guards and posture
 
-A guard is bound where it decides, and the place picks the entry it runs:
+A guard on a gateway decides the connection, then each of its messages, as a
+controller's decides each route:
 
-| Where it is bound | Entry run | A refusal answers |
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, RolesGuard)]
+pub struct ChatGateway;
+
+#[messages]
+impl ChatGateway {
+    #[subscribe_message("say")]
+    async fn say(&self) -> &'static str { "said" }
+
+    #[subscribe_message("kick")]
+    #[meta(Roles(&["admin"]))]
+    async fn kick(&self) -> &'static str { "kicked" }
+}
+```
+
+[`RolesGuard`](/fundamentals/execution-context/#reading-what-the-site-declared)
+reads the role beside `kick`: a member sending it is answered `FORBIDDEN`, and the
+socket stays open. It decides messages because it declares `GuardFor<WsView>`.
+`AuthnGuard` declares the request alone, so it decides the connection alone: a
+message carries no credential.
+
+| Where it is bound | What it decides | A refusal answers |
 |---|---|---|
-| the `#[gateway]` struct | `check_http`, once, on the upgrade | an HTTP response: no socket opens, no `#[on_connect]` runs |
-| beside a `#[subscribe_message]` | `check`, on each envelope, through `WsView` | an error frame on that event; the socket stays open |
-| the app's pool | `check_http` at every upgrade, and `check` on every message | either, by where it refused |
+| the `#[gateway]` struct | the upgrade, in `check_http`; then each message, in `check`, where it declares `GuardFor<WsView>` | an HTTP response at the upgrade, and no socket opens; an error frame on the event after it |
+| beside a `#[subscribe_message]` | that message, in `check` | an error frame on that event |
+| the app's pool | every upgrade, in `check_http`, and every message, in `check` | either, by where it refused |
 
-A guard listed in both the pool and a message runs once per message. A message
-refusal files one `guard denied the message` on the guard's target, naming the
-guard, the gateway's path, the event and the status, never the guard's text.
+A guard bound in several places runs once per message, or at each of them under
+`#[force_guards]`, as on a route.
+
+The boot refuses a message whose `#[meta]` a guard on its gateway may read and
+no guard deciding the message may. It knows what the framework's guards read, and
+takes yours to read any: where another guard of yours decides the message, it says
+nothing.
+
+A message refusal files one `guard denied the message` on the guard's target,
+naming the guard, the gateway's path, the event and the status, never the guard's
+text.
 
 ### Guarding the upgrade
 
-The upgrade is an HTTP `GET`, so the guards on the struct are HTTP guards:
+The upgrade is an HTTP `GET`, where the guards on the struct read the request:
 
 ```rust title="crates/features/src/chat/ws/gateway.rs (from the demo, abridged)"
 #[gateway(path = "/ws")]
@@ -589,8 +620,9 @@ pub struct ChatGateway {
 
 `AuthnGuard` verifies the token the strategy reads, and a failed check answers
 the `401` or `403` a route would, before any socket opens. What the guards attach
-— the principal, the ability, the tenant — is captured with the connection and
-carried into every message, each run as a unit of work of its own.
+there — the principal, the ability, the tenant — is captured with the connection
+and carried into every message, each run as a unit of work of its own, where
+`AuthzGuard` reads that ability.
 
 The upgrade's `Origin` is checked first (RFC 6455 §10.2), since a browser sends
 a page's cookies with any upgrade and never consults CORS. With no CORS policy,
@@ -742,9 +774,9 @@ impl GuardFor<WsView> for ChatMutedWsGuard {}
 The boot refuses a gateway whose upgrade attaches no `Claims`, which the guard
 declares it expects, and the edge files its refusal on `features::chat` with
 `reason = "muted"`. A guard on the struct declares `GuardFor<HttpView>`, and
-one declaring both, as `AuthzGuard` does, serves at the upgrade and beside a
-message. A denial short-circuits the chain: later guards, the gate,
-the filters and the handler do not run.
+`GuardFor<WsView>` too where it decides messages, as `AuthzGuard` does. A denial
+short-circuits the chain: later guards, the gate, the filters and the handler do
+not run.
 
 ## Rooms and pushes
 
@@ -1299,6 +1331,9 @@ namespace's home on the [environment reference](/configuration/env-reference/):
 - A non-WebSocket guard beside a message does not compile:
   `` error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare that it checks `WsView` units ``.
   It almost certainly belongs on the `#[gateway]` struct.
+- A message whose `#[meta]` only a guard deciding the upgrade alone may read fails
+  the boot, naming the guard and the line to add:
+  `` declare `impl GuardFor<WsView> for RolesGuard {}` ``.
 - A message no guard identifying a caller covers, and no `#[public]`, fails the
   boot, naming every such message and each remedy; a rate limit covers nothing.
 - A gateway running no guard identifying a caller at its upgrade, with no

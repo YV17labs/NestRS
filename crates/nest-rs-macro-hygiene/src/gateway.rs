@@ -12,7 +12,7 @@ use nest_rs::pipes::GlobalPipe;
 use nest_rs::ws::{WsClient, WsView, gateway, messages};
 
 /// Bound on the gateway struct, so it runs on the upgrade and owes
-/// `GuardFor<HttpView>`.
+/// `GuardFor<HttpView>`, deciding no message without `GuardFor<WsView>`.
 ///
 /// It overrides `check_http`: an empty `impl Guard` beside the declaration is
 /// the lying one this crate's trybuild snapshots refuse.

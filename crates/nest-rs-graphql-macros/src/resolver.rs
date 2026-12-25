@@ -585,7 +585,7 @@ fn ensure_ctx_param(sig: &Signature) -> (Signature, Ident) {
 enum ChainSite {
     /// A root field: the app-wide pool folds in.
     Operation,
-    /// An `#[entity]`: the federation site in front of `_entities` runs the pool.
+    /// An `#[entity]`: the federation site at `_entities` ran the pool.
     Entity,
     /// A `#[field_resolver]`: the root field it resolves under ran the pool.
     Field,

@@ -689,8 +689,9 @@ impl ProfilesResolver {
 
 - It runs once per parent row, so one database call per parent is an N+1: move
   it behind a [loader](/seaorm/#writing-a-custom-loader).
-- It runs its resolver's and its own guards, and only the interceptors and
-  exception filters declared on it.
+- It runs its resolver's and its own guards, listed in `GlobalGuards` or not, and
+  only the interceptors and exception filters declared on it. A guard `GlobalGuards`
+  alone lists decided at the root field, never here: bind it on the resolver.
 - Its parent is the wire row judged for the caller, a withheld column reading
   `None`. A row it answers is
   [judged where it is built](/authz/#every-shape-holds-only-what-the-row-holds);
@@ -1601,15 +1602,17 @@ impl GuardFor<HttpView> for ApiKeyGuard {}
 
 - The pool is the whole chain on `_entities`: a pooled `AuthnGuard` refuses an
   anonymous caller `UNAUTHENTICATED`, and an `AuthzGuard` alone refuses it too.
-  Each `#[entity]`'s own guards and posture run in its body, per reference.
+  Each `#[entity]`'s posture, its own guards and its resolver's run in its body, per
+  reference, listed in the pool or not.
 - `EndpointGuards` alone leave `_entities` to each entity's posture; `_service`
   has none, and refuses.
 - A guard reading the request decides in `check_http`: its `check` on `_service`
   holds no request, and one reading it answers `INTERNAL` to every caller. One
   admitting an anonymous request reads `Posture::Gated` in `check` to refuse both
   fields.
-- A pooled guard runs once per `_entities` operation, never per representation,
-  and `max_representations` bounds one operation to 100 references, across its
+- A pooled guard runs once per `_entities` operation. Where an `#[entity]` or its
+  resolver declares `#[meta]`, the pool runs again per reference to read it.
+- `max_representations` bounds one operation to 100 references, across its
   `_entities` fields. Each operation of an HTTP batch counts its own, so a request
   resolves up to `max_batch_size` times as many.
 

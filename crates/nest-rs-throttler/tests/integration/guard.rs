@@ -1126,13 +1126,19 @@ mod graphql {
         use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
         use nest_rs_guards::GlobalGuards;
         use nest_rs_testing::TestApp;
-        use nest_rs_throttler::{ThrottlerGuard, ThrottlerModule};
+        use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
         use serde_json::json;
 
         use crate::guard::{RecordedKeys, generous, recorded};
 
         #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
         struct Widget {
+            id: i32,
+        }
+
+        /// Its `#[entity]` pins a budget, where `Widget`'s pins none.
+        #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+        struct Gauge {
             id: i32,
         }
 
@@ -1151,6 +1157,13 @@ mod graphql {
             #[public]
             async fn find_widget_by_id(&self, id: i32) -> Widget {
                 Widget { id }
+            }
+
+            #[entity]
+            #[public]
+            #[meta(Throttle::per_minute(1))]
+            async fn find_gauge_by_id(&self, id: i32) -> Gauge {
+                Gauge { id }
             }
         }
 
@@ -1205,6 +1218,33 @@ mod graphql {
                 json!({ "query": REFERENCE, "variables": { "reps": reps } }),
             )
             .await
+        }
+
+        #[tokio::test]
+        async fn a_pooled_guard_holds_an_entity_to_the_budget_it_pins() {
+            let app = TestApp::for_module::<ThrottledSubgraphApp>()
+                .await
+                .expect("a subgraph under a pooled ThrottlerGuard boots");
+            let reference = async |entity: &str| {
+                let representation = format!(r#"{{ __typename: "{entity}", id: 1 }}"#);
+                let selection = format!("... on {entity} {{ id }}");
+                super::document(
+                    &app,
+                    &format!(
+                        "{{ _entities(representations: [{representation}]) {{ {selection} }} }}"
+                    ),
+                )
+                .await
+            };
+
+            for _ in 0..2 {
+                let widget = reference("Widget").await;
+                assert!(widget.contains("\"id\":1"), "under the default: {widget}");
+            }
+            let gauge = reference("Gauge").await;
+            assert!(gauge.contains("\"id\":1"), "{gauge}");
+            let again = reference("Gauge").await;
+            assert!(again.contains("Too Many Requests"), "{again}");
         }
 
         #[tokio::test]

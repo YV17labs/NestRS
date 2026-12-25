@@ -25,15 +25,17 @@ pub struct SiteChainSources {
 
 /// Whether a site composes the app-wide guard pool into its chain.
 ///
-/// Every site does, bar the ones a site in front of them already ran it for —
-/// see [`compose_site_chain`].
+/// An operation's does. One beneath a site that already ran it does only where it
+/// declares what the pool has yet to read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GlobalBucket {
     /// Fold the pool in, deduped against the narrower scopes.
     Fold,
-    /// Leave it out: a site in front of this one already ran it.
-    Skip,
+    /// Compose as if the app listed none: the site in front of this one ran it, deciding
+    /// about that site, so what the provider or the operation binds decides here, the pool
+    /// listing it or not.
+    Ignore,
 }
 
 /// Resolve, dedup and order one site's chain — an in-band operation's or a
@@ -41,24 +43,21 @@ pub enum GlobalBucket {
 ///
 /// The app-wide pool is folded in: this site runs each guard's
 /// [`check`](Guard::check), which the endpoint request's `check_http` never
-/// stands in for. Skipping it ([`GlobalBucket::Skip`]) composes and then drops
-/// the global entries, never composes without them — the pool is what
-/// `compose_chain`'s dedup collapses a narrower declaration against.
+/// stands in for, unless `bucket` leaves it out ([`GlobalBucket::Ignore`]).
 pub fn compose_site_chain(
     container: &Container,
     route_label: &str,
     sources: SiteChainSources,
     bucket: GlobalBucket,
 ) -> Result<Vec<ResolvedLayer<dyn Guard>>, UnresolvedLayerError> {
-    let global = dedup_bucket(resolve_global_guards(container));
+    let global = match bucket {
+        GlobalBucket::Ignore => Vec::new(),
+        GlobalBucket::Fold => dedup_bucket(resolve_global_guards(container)),
+    };
     let provider = resolve_scoped(container, &sources.provider, LayerSite::Host, route_label)?;
     let method = resolve_scoped(container, &sources.method, LayerSite::Method, route_label)?;
 
-    let mut chain =
-        compose_chain::<dyn Guard>(global, provider, method, &sources.force, route_label);
-    if bucket == GlobalBucket::Skip {
-        chain.retain(|entry| entry.source != LayerSite::Global);
-    }
+    let chain = compose_chain::<dyn Guard>(global, provider, method, &sources.force, route_label);
     log_effective_chain(route_label, "guards", &chain);
     Ok(chain)
 }

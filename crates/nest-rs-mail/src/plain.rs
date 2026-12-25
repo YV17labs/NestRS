@@ -20,6 +20,18 @@ const VOID: &str = "area base br col embed hr img input link meta source track w
 /// The elements whose words are for no reader.
 const UNSAID: &str = "script style template title";
 
+/// The elements an author may leave open, which the next one of a kind closes (WHATWG HTML
+/// 13.1.2.4).
+const LEFT_OPEN: [&str; 5] = ["dd dt", "li", "p", "td th", "tr"];
+
+/// Those holding lists, rows or lines of their own.
+const NESTS: &str = "blockquote dl ol table ul";
+
+/// How many elements deep a page is followed, as in browsers, and how many marks a line
+/// opens with, so a page nobody closed is said in no more than a multiple of its length.
+const DEPTH: usize = 512;
+const MARKS: usize = 16;
+
 /// What `html` says.
 pub(crate) fn text(html: &str) -> String {
     let mut plain = Plain::default();
@@ -90,8 +102,11 @@ fn attribute(tag: &Tag, name: &str) -> Option<String> {
 }
 
 fn is_unsaid(tag: &Tag) -> bool {
-    let style = attribute(tag, "style").unwrap_or_default().replace(' ', "");
-    let is_hidden = attribute(tag, "hidden").is_some() || style.contains("display:none");
+    let style = attribute(tag, "style").unwrap_or_default();
+    let style = style.replace(' ', "").to_lowercase();
+    let is_hidden = attribute(tag, "hidden").is_some()
+        || style.contains("display:none")
+        || style.contains("visibility:hidden");
     is_hidden || is_among(UNSAID, &said(&tag.name))
 }
 
@@ -120,7 +135,7 @@ struct Open {
     mark: Option<String>,
     /// What each line in it starts with, the marked one aside.
     each: String,
-    /// The number of its next item, where it numbers them.
+    /// The number of its next item, or cell, where they count.
     number: Option<usize>,
     /// Where it goes.
     address: Option<String>,
@@ -129,6 +144,10 @@ struct Open {
 impl Plain {
     fn open(&mut self, tag: &Tag) {
         let name = said(&tag.name);
+        let kind = LEFT_OPEN.into_iter().find(|kind| is_among(kind, &name));
+        if let Some(at) = kind.and_then(|kind| self.nearest(kind)) {
+            self.close_from(at);
+        }
         self.apart(&name);
         let start = self.text.len();
         let mut open = Open {
@@ -137,7 +156,16 @@ impl Plain {
         };
         match name.as_str() {
             "br" => self.lines += 1,
-            "td" | "th" => self.between = "\t",
+            "table" => {
+                let is_layout =
+                    attribute(tag, "role").is_some_and(|role| is_among("none presentation", &role));
+                open.number = (!is_layout).then_some(0);
+            }
+            "tr" => {
+                let table = self.open.iter().rfind(|open| open.name == "table");
+                open.number = table.and_then(|table| table.number);
+            }
+            "td" | "th" => self.cell(),
             "img" => self.words(attribute(tag, "alt").unwrap_or_default().as_bytes()),
             "hr" => {
                 self.words(b"---");
@@ -164,24 +192,54 @@ impl Plain {
             }
             _ => {}
         }
-        if !is_among(VOID, &name) {
+        if !is_among(VOID, &name) && self.open.len() < DEPTH {
             self.open.push(Open { name, ..open });
         }
     }
 
-    fn close(&mut self, name: &str) {
-        self.apart(name);
-        let Some(at) = self.open.iter().rposition(|open| open.name == name) else {
+    /// Start a cell: a tab stands before each but the first of its row, an empty one's too,
+    /// and between the words alone in a table that only lays out.
+    fn cell(&mut self) {
+        let row = self.nearest("tr").map(|at| &mut self.open[at]);
+        let Some(number) = row.and_then(|row| row.number.as_mut()) else {
+            self.between = "\t";
             return;
         };
-        for open in self.open.split_off(at) {
+        *number += 1;
+        if *number > 1 {
+            self.between = "";
+            self.say('\t');
+        }
+    }
+
+    /// The innermost open element among `names`, in the innermost list, table or quote.
+    fn nearest(&self, names: &str) -> Option<usize> {
+        let nest = |open: &Open| is_among(NESTS, &open.name);
+        let from = self.open.iter().rposition(nest).map_or(0, |at| at + 1);
+        let named = |open: &Open| is_among(names, &open.name);
+        Some(from + self.open[from..].iter().rposition(named)?)
+    }
+
+    fn close(&mut self, name: &str) {
+        if let Some(at) = self.open.iter().rposition(|open| open.name == name) {
+            self.close_from(at);
+        }
+        self.apart(name);
+    }
+
+    /// Close the element at `at` and what it holds, saying where each link goes.
+    fn close_from(&mut self, at: usize) {
+        while self.open.len() > at {
+            let Some(open) = self.open.pop() else { return };
             let Some((scheme, bare)) = open.address.as_deref().and_then(|it| it.split_once(':'))
             else {
                 continue;
             };
             let words = self.text[open.start..].trim_end_matches('/');
-            let is_said = words.trim().is_empty() || words.ends_with(bare.trim_matches('/'));
-            if !is_said {
+            if words.trim().is_empty() {
+                // An image without words, or none.
+                self.words(format!("{scheme}:{bare}").as_bytes());
+            } else if !words.ends_with(bare.trim_matches('/')) {
                 // Between the marks a client reads an address in (RFC 3986, appendix C).
                 self.text += &format!(" <{scheme}:{bare}>");
             }
@@ -225,7 +283,8 @@ impl Plain {
         if self.lines > 0 || self.text.is_empty() {
             let lines = if self.text.is_empty() { 0 } else { self.lines };
             self.text.extend(std::iter::repeat_n('\n', lines));
-            for open in &mut self.open {
+            let marked = self.open.iter_mut().filter(|open| !open.each.is_empty());
+            for open in marked.take(MARKS) {
                 self.text += open.mark.take().as_ref().unwrap_or(&open.each);
             }
         } else {
@@ -260,6 +319,10 @@ mod tests {
                 "Hello",
             ),
             ("<img src=x style=\"display:none\" alt=pixel>Hello", "Hello"),
+            (
+                "<b style=\"DISPLAY: None\">boo</b><b style=\"visibility:hidden\">boo</b>Hello",
+                "Hello",
+            ),
             // Characters.
             (
                 "caf&eacute; &amp; cr&egrave;me &mdash; 5&nbsp;&euro; &#128640;",
@@ -296,6 +359,28 @@ mod tests {
                 "<table><tr><th>Item</th><th>Price</th></tr>\n<tr> <td>Tea</td> <td>3 €</td> </tr></table>",
                 "Item\tPrice\nTea\t3 €",
             ),
+            // One tab a cell, an empty one too, but in a table that only lays out.
+            (
+                "<table><tr><td></td><td>b</td><td></td><td>d</td></tr><tr><td>a</td><td></td></tr></table>x",
+                "\tb\t\td\na\t\n\nx",
+            ),
+            (
+                "<table role=\"presentation\"><tr><td></td><td>b</td><td></td><td>d</td></tr></table>",
+                "b\td",
+            ),
+            // What HTML lets its author leave open.
+            (
+                "<ul><li>One<li>Two<ul><li>In<li>there</ul><li>Three</ul>end",
+                "- One\n- Two\n  - In\n  - there\n- Three\n\nend",
+            ),
+            (
+                "<blockquote><p>One<p>two</blockquote><dl><dt>a<dd>b<dt>c<dd>d</dl>",
+                "> One\n\n> two\n\na\nb\nc\nd",
+            ),
+            (
+                "<table><tr><td>a<td>b<tr><td><ul><li>c</ul><td>d</table>",
+                "a\tb\n\n- c\n\n\td",
+            ),
             // Links and images.
             (
                 "<a href=\"https://acme.test/a?b=1&amp;c=2\">Read<br>it</a>.",
@@ -310,8 +395,8 @@ mod tests {
                 "Write to ada@acme.test or us <tel:+33>",
             ),
             (
-                "<a href=\"https://acme.test/\"><img src=x alt=\"Acme\"></a> <img src=y alt=\"\"><a href=\"https://acme.test/\"><img src=z></a>end",
-                "Acme <https://acme.test/> end",
+                "<a href=\"https://acme.test/\"><img src=x alt=\"Acme\"></a> <img src=y alt=\"\"><a href=\"https://acme.test/\"><img src=z></a> end",
+                "Acme <https://acme.test/> https://acme.test/ end",
             ),
             ("<a href=\"#top\">Top</a> <a>none</a>", "Top none"),
             ("One<hr>two", "One\n\n---\n\ntwo"),
@@ -324,6 +409,27 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(text(html), said, "{html}");
+        }
+    }
+
+    /// `{{ body|safe }}` may hold a page somebody else wrote.
+    #[test]
+    fn a_page_is_said_in_no_more_than_it_holds() {
+        for (opens, repeated) in [
+            ("<ul>", "<li>word"),
+            ("<ol>", "<li>word"),
+            ("<blockquote>", "<p>word"),
+            ("<table>", "<tr><td>word<td>word"),
+            ("<dl>", "<dt>word<dd>word"),
+            ("", "<ul><li>word"),
+            ("", "<blockquote>word"),
+            ("", "<b><i><u>word<br>"),
+            ("", "<a href=\"https://acme.test/\">word<p>"),
+        ] {
+            let html = format!("{opens}{}", repeated.repeat(20_000));
+            let said = text(&html);
+            assert!(said.matches("word").count() >= 20_000, "{repeated}");
+            assert!(said.len() < 4 * html.len(), "{repeated}: {}", said.len());
         }
     }
 

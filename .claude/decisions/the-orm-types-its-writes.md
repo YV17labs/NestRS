@@ -92,3 +92,34 @@ over the live rows at least, what an entity says is unique, nor where its role m
 a violation is left unnamed on a partition and on an index over an expression alone. It does not
 start either where nothing fills what an insert leaves to the database, a `#[column(default)]`
 or an integer key. A column that rounds passes: no entity says a size.
+
+## 2026-12-25 — an upsert is one statement, on PostgreSQL 18
+
+`Repo` now stands between an app and every write, and holds it to its caller
+(`the-orm-holds-every-row-to-its-caller.md`). `RepoInsert::row` is the one place that fills the
+columns nobody says.
+
+**It moves:**
+
+- The refusal of `ON CONFLICT DO UPDATE` is withdrawn. PostgreSQL 18 is the floor, and its
+  `RETURNING old` tells the row inserted from the one met, on a partition too. `.or_update` sends
+  that one statement; given nothing to change, it reads the row it met.
+- A row deleted between two statements of an upsert is met no more, there being one. `.or_existing`
+  still sends two, and asks both once more where the row met is gone by the read. Gone again, it
+  answers `SerializationFailure`, which another run may clear, and never a violation of the key it
+  was asked to meet.
+- A column marked `granted` or `tenant` is the only one a grant fills.
+- On an engine that answers no row to an update, the row is read locked, written, then read, in one
+  transaction.
+- A key no `unique` of the entity names is refused unsent, by its column.
+
+**Known limits:**
+
+- Where a trigger, or an index of every row, keeps a row out for good while no live one holds its
+  key, `.or_existing` answers that same retryable conflict: nothing the rows say tells the two
+  apart. Its sentence names the causes.
+- Under `REPEATABLE READ`, a key let go of by another session once the snapshot was taken reads two
+  rows, the one the snapshot still holds and the one just inserted, and is refused as a key several
+  rows hold.
+- A `BEFORE UPDATE` trigger that answers null under `.or_update` leaves no row to answer, so the
+  plain insert is sent and answers the unique violation.

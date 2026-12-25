@@ -63,3 +63,54 @@ health indicator: the change that opens it to apps brings one.
 pooler, a read that binds a value runs in a transaction of its own unless one is open.
 sqlx prepares it in one exchange and runs it in the next, and the pooler may give the two to
 different connections (`upstream/sqlx.md`).
+
+## 2026-12-25 — a unit of work runs on this pool
+
+`DatabaseUnitOfWork` runs what every edge opens, under the port's own contract. Correctness decided
+what follows, then performance.
+
+**What it guarantees** (`src/unit_of_work.rs`, `src/unit_transaction.rs`, `src/unit_pool.rs`,
+`src/unit_turn.rs`):
+
+- A unit sends nothing before its first statement, which opens its transaction: one that never asks
+  the database costs it nothing. A level of it is a savepoint only where the app writes `atomic`.
+- It commits where its body succeeds, no statement of it failed, no write of it was refused or
+  dropped before its answer, and no handle on it outlives it. A body that reports a success over one
+  of these gets the unit's failure. A read given up on is heard to its end: one that fails undoes
+  what it ran in, as any other does.
+- A failure in an `atomic` block undoes that block alone. One dropped open, or that the server does
+  not settle, leaves what is around it able only to roll back; where the connection was lost there,
+  the unit is worth another run.
+- A transaction ends on a task of the pool's that no caller cuts, which then runs what was held for
+  the commit, and the pool waits for it as it closes. A unit whose handle escaped is answered at
+  once, and rolled back as its turn comes.
+- A `COMMIT` nothing answers is in doubt: said once, never sent again, and never worth another run.
+  So is one whose caller stopped waiting, where the unit then fails. It is one answer for a unit, for
+  a block in a transaction of its own and for a lone write on the pool, and the marker is in the
+  error's chain, where the queue looks for it.
+- A `COMMIT` the server refuses under a code did not land, and its class says whether to run again.
+  Behind a pooler it stays in doubt: the pooler gives that code for a server it lost.
+- A `COMMIT` of a transaction that failed is answered by an undo, with no error
+  (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
+  the savepoint is refused if the transaction failed. It costs no round trip.
+- Under `TransactionPolicy::Pool` each write, and each `atomic` block, has a transaction of its own.
+- Statements of a unit run one at a time, and every wait is bounded: a statement whose turn does not
+  come within what one may take is refused, unsent, and undoes nothing.
+
+**Refused:** a net of the driver's own around a settle. Every wait of it is bounded, and
+`settle_net`, two statements' waits and a second, stands past their sum, so an edge never says in
+doubt what the driver then answers.
+
+**Known limits:**
+
+- A job pushed inside a unit on this pool is filed at once, whether or not the unit commits: it
+  keeps no outbox yet. No app is handed the pool before it does.
+- What holds a turn past its bound costs the statements after it theirs: one sent on the unit from
+  inside its own block, one kept without being awaited, or the unit's first while it waits for a
+  connection. Refused two blocks deep, a statement leaves the block it never opened able only to roll
+  back.
+- A statement kept by a task that outlives its unit holds the unit's connection, and its locks,
+  until the task lets go. The unit's line is said then, after its answer.
+- The pool's close waits for work held for a commit as long as it runs: the app's shutdown budget
+  bounds it.
+- A lone write on the pool takes three round trips, a `BEGIN` and a `COMMIT` around it.

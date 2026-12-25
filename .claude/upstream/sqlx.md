@@ -204,6 +204,30 @@
   > binds eight bytes to a parameter prepared as `int4`. Could the key hold the arguments'
   > types, or a statement whose types differ be prepared again?
 
+## What the server answers a `COMMIT` is not handed on
+
+- **Seen** — 0.9.1: PostgreSQL answers the `COMMIT` of a transaction that failed by undoing it, with
+  the tag `ROLLBACK` and no error. Of a tag, `CommandComplete` hands out the count alone
+  (`sqlx-postgres/src/message/command_complete.rs:23-33`), which is all `PgQueryResult` holds, and
+  `commit` answers `Ok` (`sqlx-postgres/src/transaction.rs`).
+- **Effect** — a caller that missed a failure, a statement it gave up on, is told that its writes
+  were kept when none was.
+- **Our side** — `Statement::commit` in `crates/nest-rs-database/src/statement.rs` sends
+  `SAVEPOINT nestrs_commit; COMMIT` in one message: the savepoint is refused (`25P02`) where the
+  transaction failed, and the `COMMIT` is then not run.
+- **Canary** — none: `a_commit_the_server_does_not_make_is_never_told_made`, in
+  `crates/nest-rs-database/tests/e2e/lease.rs`, holds our side and passes with the fix too.
+- **Upstream** — not filed.
+- **When fixed** — the text is `COMMIT` again, and its tag is read. An hour.
+- **Ticket** —
+
+  > **`Transaction::commit` answers `Ok` when the server rolled back**
+  >
+  > PostgreSQL answers `COMMIT` with the command tag `ROLLBACK`, and no error, when an earlier
+  > statement aborted the transaction. sqlx parses the tag for its row count and drops the rest, so
+  > `commit()` answers `Ok(())` for a transaction that kept nothing, and no caller can tell. Could
+  > `commit()` fail there, or `PgQueryResult` give access to the tag?
+
 ## The key Postgres gives a client to cancel with is private
 
 - **Seen** — 0.9.1: a connection keeps its `process_id` and `secret_key`

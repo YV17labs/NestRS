@@ -112,3 +112,15 @@ names any of it until apps are handed the ORM.
   `NOT NULL` said by the inner one alone is not seen: the column reads as one that may be null.
 - It was not run behind PgBouncer. The statements go in one message, prepare nothing and set
   nothing past their own transaction, so one connection of the server runs both.
+
+## 2026-12-25 — what `Repo` asks of the entities of one table
+
+Two disagreements more refuse the boot, each naming both entities, since a row would answer to one
+and escape the other: an entity that marks no tenant on a table where another marks one, and two
+that say a different `on_delete` for one key. One thing more is said at `warn`: a relation's key
+whose only index holds the live rows alone, since emptying it, erasing and restoring look among the
+deleted ones.
+
+The limit on the app's search path narrows to what the app writes itself, its own texts and its
+triggers: a statement of the ORM names the schema of each operator and function it calls
+(`the-orm-holds-every-row-to-its-caller.md`).

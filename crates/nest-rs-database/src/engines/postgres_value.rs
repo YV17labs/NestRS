@@ -13,8 +13,8 @@ use sqlx::{
 use crate::date::Date;
 use crate::decimal::Decimal;
 use crate::engine_error::{At, EngineError, ErrorClass};
-use crate::entity::EntityInfo;
 use crate::local_date_time::LocalDateTime;
+use crate::statement::Binding;
 use crate::time::Time;
 use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
@@ -237,28 +237,27 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
     Ok(IsNull::No)
 }
 
-/// The values of `row`, one of `entity`'s, after `values`, or why one is read by no field:
-/// never the value.
+/// The values of `row`, which a statement holding `bound` answers, after `values`, or why one
+/// is read by no field: never the value.
 pub(super) fn read(
     row: &PgRow,
-    entity: &EntityInfo,
+    bound: &Binding,
     values: &mut Vec<Value>,
 ) -> Result<(), EngineError> {
-    let columns = row.columns().iter().zip(entity.columns).enumerate();
-    for (place, (holds, column)) in columns {
+    for (place, (holds, sql)) in row.columns().iter().zip(bound.answers()).enumerate() {
         let info = holds.type_info();
-        if !is(info, column.sql) {
-            return Err(entity.unreadable(place, info.name().to_lowercase()));
+        if !is(info, sql) {
+            return Err(bound.unreadable(place, info.name().to_lowercase()));
         }
         let held = row.try_get_raw(place);
         if held.as_ref().is_ok_and(|held| held.is_null()) {
-            values.push(Value::Null(column.sql));
+            values.push(Value::Null(sql));
             continue;
         }
         let bytes = held.ok().and_then(|held| held.as_bytes().ok());
         let bytes = bytes.ok_or(UNWRITTEN);
-        let read = bytes.and_then(|bytes| value(column.sql, bytes));
-        values.push(read.map_err(|holds| entity.unreadable(place, holds))?);
+        let read = bytes.and_then(|bytes| value(sql, bytes));
+        values.push(read.map_err(|holds| bound.unreadable(place, holds))?);
     }
     Ok(())
 }

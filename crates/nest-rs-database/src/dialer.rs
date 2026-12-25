@@ -250,6 +250,9 @@ impl Dialer {
                 DatabaseConfig::STATEMENT_TIMEOUT.var(of),
                 self.config.statement_timeout.as_secs(),
             ),
+            ErrorClass::TooOld => {
+                format!("The database at {endpoint} is older than the ORM runs on: upgrade it")
+            }
             class if class.may_clear() => format!(
                 "The database at {endpoint} did not answer within the {:?} of {}: check that it \
                  runs and that {url} names it",

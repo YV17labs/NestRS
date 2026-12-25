@@ -111,6 +111,8 @@ pub(crate) struct Script {
     /// Whether it answers `S` to a client asking for TLS.
     pub(crate) encrypts: bool,
     pub(crate) login: Login,
+    /// The version it says it is, as a client is let in.
+    pub(crate) version: &'static str,
     /// What it says its `statement_timeout` is, in milliseconds.
     pub(crate) bound: &'static str,
     /// Whether it answers a `Sync`, which asks whether it still answers.
@@ -177,6 +179,7 @@ impl PostgresPeer {
             script: Mutex::new(Script {
                 encrypts: true,
                 login: Login::Taken,
+                version: "18.6",
                 bound: "15000",
                 answers_sync: true,
                 replies: Vec::new(),
@@ -414,7 +417,12 @@ impl Shared {
         };
         let answer = match &refusal {
             Some(refusal) => refusal.encoded(),
-            None => [message(b'R', &0_u32.to_be_bytes()), ready()].concat(),
+            None => {
+                let version = locked(&self.script).version;
+                let version = ["server_version\0", version, "\0"].concat();
+                let version = message(b'S', version.as_bytes());
+                [message(b'R', &0_u32.to_be_bytes()), version, ready()].concat()
+            }
         };
         client.write_all(&answer).await?;
         client.flush().await?;

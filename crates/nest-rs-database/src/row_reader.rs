@@ -3,16 +3,20 @@
 use std::vec;
 
 use crate::engine::Answer;
-use crate::engine_error::EngineError;
-use crate::entity::{Entity, EntityInfo};
+use crate::engine_error::{EngineError, ErrorClass};
+use crate::entity::EntityInfo;
 use crate::value::{ColumnType, Value};
 
-/// Every row of `E` that `answer` holds.
-pub(crate) fn rows<E: Entity>(answer: Answer) -> Result<Vec<E>, EngineError> {
+/// What `read` makes of each row of `entity` that `answer` holds.
+pub(crate) fn rows<T>(
+    answer: Answer,
+    entity: &'static EntityInfo,
+    mut read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+) -> Result<Vec<T>, EngineError> {
     let mut values = answer.values?.into_iter();
     let mut rows = Vec::new();
     while values.len() > 0 {
-        rows.push(E::read(&mut RowReader::new(E::info(), &mut values))?);
+        rows.push(read(&mut RowReader::new(entity, &mut values))?);
     }
     Ok(rows)
 }
@@ -42,6 +46,15 @@ impl<'r> RowReader<'r> {
         let value = self.values.next().ok_or_else(|| "nothing".to_owned());
         let read = value.and_then(T::from_value);
         read.map_err(|holds| self.entity.unreadable(place, holds))
+    }
+
+    /// What its statement computes beside its columns, read after them.
+    pub(crate) fn beside<T: ColumnType>(&mut self) -> Result<T, EngineError> {
+        let value = self.values.next().ok_or_else(|| "nothing".to_owned());
+        value.and_then(T::from_value).map_err(|holds| {
+            let said = format!("what a statement computes beside a row holds {holds}");
+            EngineError::met(ErrorClass::Unreadable, said)
+        })
     }
 
     /// Whether the next `count` columns are all null, read past where they are.

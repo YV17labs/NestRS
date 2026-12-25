@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 
 use crate::column::Column;
 use crate::column_name::ColumnName;
+use crate::order::Nulls;
 use crate::sql::Sql;
 use crate::value::{ColumnType, Value};
 
@@ -21,7 +22,7 @@ pub enum Expr {
     Position(Box<Expr>, Box<Expr>),
     /// Texts written in the source, and what stands between one and the next.
     Written(&'static [&'static str], Vec<Expr>),
-    /// What the insert an update stands for gives a column, never sent where none does.
+    /// What the insert of an upsert gives a column, never sent where there is none.
     Given(ColumnName),
 }
 
@@ -60,7 +61,7 @@ impl Expr {
                 held.write(sql);
                 sql.push(after);
             }
-            Self::Given(name) => sql.given.given(name).write(sql),
+            Self::Given(name) => sql.given(name),
             Self::Position(list, held) => {
                 sql.push("array_position(");
                 list.write(sql);
@@ -137,6 +138,13 @@ pub const fn generated<E, T: ColumnType>(name: &'static str) -> Expression<E, T>
 impl<E, T> Clone for Expression<E, T> {
     fn clone(&self) -> Self {
         Self::new(self.expr.clone())
+    }
+}
+
+impl<E, T: ColumnType> Column<E, T> {
+    /// What the insert gives it, in what an `.or_update` sets.
+    pub fn given(self) -> Expression<E, <T::Nulls as Nulls>::Of<T>> {
+        Expression::new(Expr::Given(self.name))
     }
 }
 

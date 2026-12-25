@@ -17,7 +17,7 @@ use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::{Entity, EntityInfo};
 use crate::pool::Shared;
-use crate::row_reader;
+use crate::row_reader::{self, RowReader};
 use crate::statement::{Kind, Statement};
 use crate::target::ORM;
 
@@ -107,19 +107,22 @@ impl Lease {
         &mut self,
         statement: Statement,
     ) -> Result<Vec<E>, EngineError> {
-        self.read(&Arc::new(statement), row_reader::rows).await
+        let read = |answer| row_reader::rows(answer, E::info(), E::read);
+        self.read(&Arc::new(statement), read).await
     }
 
-    /// The one row of `E` that `statement` finds by a key, where there is one. Where the table
-    /// lets several hold it, that is refused, and none is written.
-    pub(crate) async fn one<E: Entity>(
+    /// What `read` makes of the one row of `entity` that `statement` finds by a key, where there
+    /// is one. Where the table lets several hold it, that is refused, and none is written.
+    pub(crate) async fn one<T>(
         &mut self,
         statement: Statement,
-    ) -> Result<Option<E>, EngineError> {
+        entity: &'static EntityInfo,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<Option<T>, EngineError> {
         let read = |answer| {
-            let mut rows = row_reader::rows(answer)?;
+            let mut rows = row_reader::rows(answer, entity, read)?;
             if rows.len() > 1 {
-                let name = E::info().name;
+                let name = entity.name;
                 let said = format!("several rows of `{name}` hold the key it is found by");
                 return Err(EngineError::met(ErrorClass::Refused, said));
             }
@@ -128,16 +131,24 @@ impl Lease {
         self.read(&Arc::new(statement), read).await
     }
 
-    /// The one row of `E` that `statement` inserts.
-    pub(crate) async fn row<E: Entity>(&mut self, statement: Statement) -> Result<E, EngineError> {
+    /// What `read` makes of the one row of `entity` that `statement` inserts.
+    pub(crate) async fn inserted<T>(
+        &mut self,
+        statement: Statement,
+        entity: &'static EntityInfo,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
         let none = || {
             let said = format!(
                 "a trigger of its table kept the row of `{}` out",
-                E::info().name
+                entity.name
             );
             EngineError::met(ErrorClass::Refused, said)
         };
-        let read = |answer| row_reader::rows(answer)?.pop().ok_or_else(none);
+        let read = |answer| {
+            let mut rows = row_reader::rows(answer, entity, read)?;
+            rows.pop().ok_or_else(none)
+        };
         self.read(&Arc::new(statement), read).await
     }
 

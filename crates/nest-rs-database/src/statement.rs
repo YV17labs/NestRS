@@ -3,11 +3,11 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::engine_error::{At, EngineError};
+use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::sql::Sql;
 use crate::table;
-use crate::value::Value;
+use crate::value::{SqlType, Value};
 
 /// One statement: its text, and the operation and the table its line and its metrics
 /// name it by.
@@ -48,8 +48,28 @@ pub(crate) struct Binding {
     pub(crate) values: Vec<Value>,
     /// Where the text and the values of each column it writes start, in their order.
     pub(crate) written: Vec<Mark>,
-    /// Where the columns it reads start.
-    pub(crate) read: usize,
+    /// Where the entity's columns start, where each row it answers holds them.
+    pub(crate) read: Option<usize>,
+    /// What each row it answers holds after them.
+    pub(crate) beside: Vec<SqlType>,
+}
+
+impl Binding {
+    /// What each value of a row it answers is, in their order.
+    pub(crate) fn answers(&self) -> impl Iterator<Item = SqlType> {
+        let columns = self.read.map_or(&[][..], |_| self.entity.columns);
+        let columns = columns.iter().map(|column| column.sql);
+        columns.chain(self.beside.iter().copied())
+    }
+
+    /// That the value at `place` of a row it answers holds what nothing reads: never the value.
+    pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
+        if self.read.is_some() && place < self.entity.columns.len() {
+            return self.entity.unreadable(place, holds);
+        }
+        let said = format!("what a statement computes beside a row holds {holds}");
+        EngineError::met(ErrorClass::Unreadable, said)
+    }
 }
 
 /// That what follows, in a text and in its values, is written into the column at `place`, or
@@ -128,7 +148,7 @@ impl Statement {
             At::Text(at) => {
                 let byte = self.text.char_indices().nth(at.saturating_sub(1));
                 let at = byte.map_or(self.text.len(), |(byte, _)| byte);
-                let place = match at.checked_sub(bound.read) {
+                let place = match bound.read.and_then(|read| at.checked_sub(read)) {
                     Some(at) => table::column_at(bound.entity, at),
                     None => written(&|mark| mark.text <= at),
                 };
@@ -221,12 +241,6 @@ impl Statement {
     /// `$1::bigint`.
     pub fn text(&self) -> &str {
         &self.text
-    }
-
-    /// Whether a value of it is one never sent.
-    pub(crate) fn is_refused(&self) -> bool {
-        let mut values = self.values().iter();
-        values.any(|value| matches!(value, Value::Refused(..)))
     }
 
     /// The values bound, in the order of the text.

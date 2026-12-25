@@ -20,6 +20,8 @@ pub enum ErrorClass {
     Pooler,
     /// The server lets a statement run past the pool's bound.
     Unbounded,
+    /// The server is older than the oldest the framework runs on.
+    TooOld,
     /// No connection of the pool's came free in time.
     Exhausted,
     /// The pool is closed.

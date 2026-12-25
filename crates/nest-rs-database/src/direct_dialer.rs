@@ -6,13 +6,13 @@ use std::time::Duration;
 use anyhow::Context as _;
 use nest_rs_config::{ConfigError, Namespaced as _};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
-use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection as _, Executor as _, Row as _};
+use sqlx::{AssertSqlSafe, Connection as _, Executor as _, Row as _};
 
 use crate::config::DatabaseConfig;
 use crate::connection::answered;
 use crate::dialer::{Dialer, retried};
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::engines::{refused, refused_at_opening, signed_in};
+use crate::engines::{connected, refused, signed_in};
 use crate::target::DATABASE;
 use crate::url::Address;
 
@@ -204,8 +204,7 @@ impl DirectDialer {
     }
 
     async fn connect(&self, options: PgConnectOptions) -> Result<PgConnection, EngineError> {
-        let connected = options.connect().await;
-        connected.map_err(|met| refused_at_opening(&met, &self.dialer.config))
+        connected(options, &self.dialer.config).await
     }
 }
 

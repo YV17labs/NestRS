@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     ErrorClass, Insert, Insertion, Lease, Select, Statement, Timestamp, Update, Upsertion,
 };
@@ -49,12 +48,8 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     let Upsertion::Updated(updated) = met.expect("it runs") else {
         panic!("it was there");
     };
-    let texts = logs.find(ORM, "statement");
-    let mut texts = texts.iter().filter_map(|line| line.field("text"));
-    let update = texts.find(|text| text.starts_with("UPDATE"));
-    let update = update.expect("the row it met is written");
-    let (set, _) = update.split_once(" WHERE ").expect("the row it met");
-    assert!(!set.contains(r#""email""#), "{set}");
+    let sent = said(&logs, &mut 0);
+    assert_eq!(sent, ["BEGIN", "INSERT post", "COMMIT"]);
     assert!(updated.updated_at > row.updated_at);
     let expected = Post {
         title: "Again".into(),
@@ -135,16 +130,9 @@ async fn a_key_holding_a_null_meets_nothing() {
          CREATE UNIQUE INDEX post_email ON post (email) NULLS NOT DISTINCT WHERE deleted_at IS NULL",
     )
     .await;
-    let held = over().run(lease).await.map(drop);
-    let held = held.expect_err("the index says its null is held");
-    assert_eq!(held.class(), ErrorClass::UniqueViolation);
-    let rows = Select::<Post>::unscoped().all(lease).await;
-    let titles: Vec<String> = rows
-        .expect("it reads")
-        .into_iter()
-        .map(|row| row.title)
-        .collect();
-    assert_eq!(titles, ["First"]);
+    // Unless the index says that two nulls are one.
+    let met = over().run(lease).await.expect("it runs");
+    assert!(matches!(met, Upsertion::Updated(met) if met.slug == "a" && met.title == "Over"));
 }
 
 /// A trigger keeps the first insert out, as a row deleted right after it is met does.
@@ -162,17 +150,17 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
     )
     .await;
     let logs = LogCapture::install();
-    let mut past = 0;
-    let sent =
-        |read: &str| ["BEGIN", "INSERT post", read, "INSERT post", "COMMIT"].map(String::from);
-    let met = Insert::unscoped(new("a")).or_update(Post::email);
-    let met = met.run(lease).await.expect("it runs");
-    assert!(matches!(met, Upsertion::New(_)), "{met:?}");
-    assert_eq!(said(&logs, &mut past), sent("UPDATE post"));
     let met = Insert::unscoped(new("b")).or_existing(Post::email);
     let met = met.run(lease).await.expect("it runs");
     assert!(matches!(met, Insertion::New(_)), "{met:?}");
-    assert_eq!(said(&logs, &mut past), sent("SELECT post"));
+    let sent = [
+        "BEGIN",
+        "INSERT post",
+        "SELECT post",
+        "INSERT post",
+        "COMMIT",
+    ];
+    assert_eq!(said(&logs, &mut 0), sent);
 }
 
 /// Another reading of `post`, whose organisation is what its caller is granted.
@@ -223,7 +211,6 @@ struct Entry {
     votes: i32,
 }
 
-/// What a `DO UPDATE` tells a new row by, no partition answers.
 #[tokio::test]
 async fn a_partitioned_table_is_met_as_any_other() {
     let (_database, pool) = posts().await;
@@ -315,11 +302,13 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
          CREATE UNIQUE INDEX post_email ON post (email)",
     )
     .await;
-    let met = Insert::unscoped(new("a"))
-        .or_existing(Post::email)
-        .run(lease);
-    let met = met.await.expect_err("no index of the live rows is there");
-    assert_eq!(met.class(), ErrorClass::UniqueViolation);
+    let again = || Insert::unscoped(new("a"));
+    let read = again().or_existing(Post::email).run(lease).await.map(drop);
+    let changed = again().or_update(Post::email).set(Post::title, "Over");
+    for met in [read, changed.run(lease).await.map(drop)] {
+        let met = met.expect_err("no index of the live rows is there");
+        assert_eq!(met.class(), ErrorClass::UniqueViolation, "{met}");
+    }
     let live = Select::<Post>::unscoped().all(lease).await;
     assert_eq!(live.expect("it reads"), []);
 }

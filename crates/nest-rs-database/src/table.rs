@@ -26,6 +26,8 @@ struct Texts {
     /// The rows read.
     from: String,
     insert: String,
+    /// Whether an upsert inserted the row it answers.
+    inserted: String,
     update: String,
     /// What keeps to the live rows.
     live: String,
@@ -63,6 +65,7 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
                 "INSERT INTO {table} AS {ROW} ({}) VALUES (",
                 names.join(", ")
             ),
+            inserted: format!(", old.\"{}\" IS NULL", entity.columns[entity.key[0]].name),
             update: format!("UPDATE {table} AS {ROW} SET "),
             live: entity.deleted_at.map_or_else(String::new, live),
         }
@@ -97,20 +100,61 @@ const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the
 const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leaves it to the \
                          database: give it with `.set`";
 
-/// The statement inserting `row` in `entity`'s table, a column it does not set being the
-/// database's to give, and nothing where a live row holds what it gives `key`, if any is named.
-pub(crate) fn insert(
+const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
+                       insert it alone";
+
+/// The statement inserting `row` in `entity`'s table.
+pub(crate) fn insert(entity: &'static EntityInfo, row: Changeset) -> Statement {
+    answered(entity, "INSERT", inserting(entity, row, &[]))
+}
+
+/// The same, and nothing where a live row holds what it gives `key`.
+pub(crate) fn insert_unless_met(
     entity: &'static EntityInfo,
-    mut row: Changeset,
+    row: Changeset,
     key: &[ColumnName],
 ) -> Statement {
+    let mut sql = inserting(entity, row, key);
+    sql.push(" DO NOTHING");
+    answered(entity, "INSERT", sql)
+}
+
+/// The same, a live row holding what it gives `key` becoming what `changes` says, which is
+/// something. It answers whether the row was inserted beside it, `old` being then none, and
+/// nothing where the row met is a deleted one.
+pub(crate) fn insert_or_update(
+    entity: &'static EntityInfo,
+    row: Changeset,
+    key: &[ColumnName],
+    changes: Changeset,
+) -> Statement {
+    let mut sql = inserting(entity, row, key);
+    sql.gives();
+    sql.push(" DO UPDATE SET ");
+    sets(entity, changes, &mut sql);
+    // Of the live ones, though its index holds no other: one of every row may stand beside it.
+    live(entity, Vec::new(), &mut sql);
+    sql.push(" RETURNING ");
+    let texts = texts(entity);
+    sql.reads(&texts.columns);
+    sql.answers(SqlType::Bool, &texts.inserted);
+    Statement::of(Kind::Write, "INSERT", sql)
+}
+
+/// The insert of `row`, a column it does not set being the database's to give, up to what it
+/// does where a live row holds what it gives `key`, if any is named.
+fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]) -> Sql {
     let texts = texts(entity);
     let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
     let mut joint = "";
     for (place, column) in entity.columns.iter().enumerate() {
         sql.push(joint);
         sql.writes(Some(place));
+        let deleted = !key.is_empty() && entity.deleted_at == Some(place);
         match row.take(column.name).next() {
+            Some(change) if deleted && !change.is_null() => {
+                sql.bind(Value::Refused(SqlType::Text, DELETED));
+            }
             Some(change) => change.to.write(&mut sql),
             None if key.contains(&column.name) => {
                 sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
@@ -134,21 +178,25 @@ pub(crate) fn insert(
         }
         sql.push(")");
         live(entity, Vec::new(), &mut sql);
-        sql.push(" DO NOTHING");
     }
-    answered(entity, "INSERT", sql)
+    sql
 }
 
 /// The statement setting `changes` on the live rows of `entity` that meet each of
-/// `conditions`, `given` being what the insert it stands for gives.
+/// `conditions`.
 pub(crate) fn update(
     entity: &'static EntityInfo,
-    mut changes: Changeset,
-    given: Changeset,
+    changes: Changeset,
     conditions: Vec<Node>,
 ) -> Statement {
     let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
-    sql.given = given;
+    sets(entity, changes, &mut sql);
+    live(entity, conditions, &mut sql);
+    answered(entity, "UPDATE", sql)
+}
+
+/// Write what each column `changes` names becomes.
+fn sets(entity: &EntityInfo, mut changes: Changeset, sql: &mut Sql) {
     let mut joint = "";
     for (place, column) in entity.columns.iter().enumerate() {
         let parents = changes.parents(column.name);
@@ -162,13 +210,11 @@ pub(crate) fn update(
                 sql.push("]");
             }
             sql.push(" = ");
-            change.to.write(&mut sql);
+            change.to.write(sql);
             joint = ", ";
         }
     }
     sql.writes(None);
-    live(entity, conditions, &mut sql);
-    answered(entity, "UPDATE", sql)
 }
 
 /// The write `sql` is, answering each row it wrote as the database keeps it.

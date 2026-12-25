@@ -1,10 +1,9 @@
 //! [`Sql`] — a statement being written.
 
-use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::statement::{Binding, Mark};
-use crate::value::Value;
+use crate::value::{SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
 /// another column may bear.
@@ -21,9 +20,12 @@ pub(crate) struct Sql {
     pub(crate) collection: &'static str,
     pub(crate) text: String,
     pub(crate) bound: Binding,
-    /// What the insert an update stands for gives.
-    pub(crate) given: Changeset,
+    /// Whether an insert gives what `.given()` reads.
+    gives: bool,
 }
+
+const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
+                         write has none";
 
 impl Sql {
     /// The statement on `collection`, the table of `entity`, that `head` starts, which
@@ -40,9 +42,10 @@ impl Sql {
                 entity,
                 values: Vec::new(),
                 written: Vec::new(),
-                read: 0,
+                read: None,
+                beside: Vec::new(),
             },
-            given: Changeset::default(),
+            gives: false,
         }
     }
 
@@ -52,8 +55,14 @@ impl Sql {
 
     /// Write `columns`, the ones each row it answers holds.
     pub(crate) fn reads(&mut self, columns: &'static str) {
-        self.bound.read = self.text.len();
+        self.bound.read = Some(self.text.len());
         self.push(columns);
+    }
+
+    /// Write `value`, a `sql` each row it answers holds after its columns.
+    pub(crate) fn answers(&mut self, sql: SqlType, value: &'static str) {
+        self.bound.beside.push(sql);
+        self.push(value);
     }
 
     /// Say that what follows is written into the column at `place`, or into none.
@@ -68,6 +77,20 @@ impl Sql {
     /// Write the column `name` of the row read or written.
     pub(crate) fn column(&mut self, name: ColumnName) {
         self.text.push_str(&format!("{ROW}.\"{name}\""));
+    }
+
+    /// Say that an insert gives what `.given()` reads from here.
+    pub(crate) fn gives(&mut self) {
+        self.gives = true;
+    }
+
+    /// Write what the insert gives the column `name`, or refuse it where there is none.
+    pub(crate) fn given(&mut self, name: ColumnName) {
+        if self.gives {
+            self.text.push_str(&format!("excluded.\"{name}\""));
+        } else {
+            self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+        }
     }
 
     /// Write `name` alone, as the column a write sets is said.

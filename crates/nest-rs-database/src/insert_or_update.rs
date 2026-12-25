@@ -1,20 +1,19 @@
 //! [`InsertOrUpdate`] — an insert, or the live row it meets updated.
 
 use crate::changeset::Changeset;
-use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::engine_error::EngineError;
 use crate::entity::{Entity, EntityInfo};
-use crate::expression::{Expr, Expression};
+use crate::expression::Expr;
 use crate::insert::Insert;
 use crate::insertion::Insertion;
 use crate::lease::Lease;
-use crate::order::Nulls;
+use crate::row_reader::RowReader;
 use crate::settable::Settable;
 use crate::statement::Statement;
+use crate::table;
 use crate::unique_key::UniqueKey;
 use crate::upsertion::Upsertion;
-use crate::value::ColumnType;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
 /// ones it met it by, or what `.set` says alone once it says something. The key, the dates, what
@@ -57,11 +56,6 @@ impl<E: Entity> InsertOrUpdate<E> {
         }
     }
 
-    /// The statement that inserts it, sent first.
-    pub fn statement(self) -> Statement {
-        self.insert.unless(&self.key)
-    }
-
     /// `what` becomes `value` in the row it meets, as [`Update::set`] says.
     ///
     /// [`Update::set`]: crate::update::Update::set
@@ -76,17 +70,59 @@ impl<E: Entity> InsertOrUpdate<E> {
         self
     }
 
-    /// Insert it, or update the row it meets.
+    /// The statement that inserts it, or updates the live row it meets: the only one it sends,
+    /// where something is said of that row.
+    pub fn statement(self) -> Statement {
+        let (entity, mut changes) = (E::info(), self.changes());
+        if changes.is_empty() {
+            return table::insert_unless_met(entity, self.insert.row(), &self.key);
+        }
+        changes.stamp(entity, entity.updated_at);
+        table::insert_or_update(entity, self.insert.row(), &self.key, changes)
+    }
+
+    /// What the row it meets becomes.
+    fn changes(&self) -> Changeset {
+        if let Some(said) = &self.changes {
+            return said.clone();
+        }
+        let (kept, mut given) = (kept(E::info()), Changeset::default());
+        for column in self.insert.changes.columns() {
+            if !self.key.contains(&column) && !kept.contains(&column) {
+                given.put(column, Expr::Given(column));
+            }
+        }
+        given
+    }
+
+    /// Insert it, or update the row it meets, which is read where nothing is said of it.
     pub async fn run(self, lease: &mut Lease) -> Result<Upsertion<E>, EngineError> {
-        let Self { insert, key, .. } = self;
-        let changes = self.changes.unwrap_or_else(|| {
-            let given = insert.changes.clone();
-            given.without(&key).without(&kept(E::info()))
-        });
-        Ok(match insert.run_or(&key, changes, lease).await? {
-            Insertion::New(row) => Upsertion::New(row),
-            Insertion::Existing(row) => Upsertion::Updated(row),
-        })
+        if self.changes().is_empty() {
+            return Ok(match self.insert.run_or_read(&self.key, lease).await? {
+                Insertion::New(row) => Upsertion::New(row),
+                Insertion::Existing(row) => Upsertion::Updated(row),
+            });
+        }
+        let read = |row: &mut RowReader<'_>| {
+            let read = E::read(row)?;
+            let inserted = row.beside::<bool>()?;
+            Ok((if inserted {
+                Upsertion::New
+            } else {
+                Upsertion::Updated
+            })(read))
+        };
+        let (entity, plain) = (E::info(), table::insert(E::info(), self.insert.row()));
+        let upsert = self.statement();
+        let work = async |lease: &mut Lease| match lease.one(upsert, entity, read).await? {
+            Some(done) => Ok(done),
+            // The row it met is a deleted one: the plain insert says which key it broke.
+            None => lease
+                .inserted(plain, entity, E::read)
+                .await
+                .map(Upsertion::New),
+        };
+        lease.in_transaction(work).await
     }
 }
 
@@ -99,11 +135,4 @@ fn kept(entity: &EntityInfo) -> Vec<ColumnName> {
         column.granted || entity.key.contains(place) || dates.contains(&Some(*place))
     });
     kept.map(|(_, column)| column.name).collect()
-}
-
-impl<E, T: ColumnType> Column<E, T> {
-    /// What the insert gives it, in an update an `.or_update` sets.
-    pub fn given(self) -> Expression<E, <T::Nulls as Nulls>::Of<T>> {
-        Expression::new(Expr::Given(self.name))
-    }
 }

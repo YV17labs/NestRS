@@ -63,10 +63,9 @@ impl Engine for PostgresEngine {
         config: &'a DatabaseConfig,
     ) -> BoxFuture<'a, Result<Box<dyn Session>, EngineError>> {
         async {
-            let opened = options(address, config).connect().await;
-            let session = opened.map_err(|met| refused_at_opening(&met, config))?;
+            let connection = connected(options(address, config), config).await?;
             Ok(Box::new(PostgresSession {
-                connection: session,
+                connection,
                 persistent: config.pooler.is_none(),
             }) as Box<dyn Session>)
         }
@@ -153,7 +152,7 @@ impl PostgresSession {
                 Either::Left(done) => answer.rows = done.rows_affected(),
                 Either::Right(row) => {
                     if let Ok(values) = &mut answer.values
-                        && let Err(met) = postgres_value::read(&row, bound.entity, values)
+                        && let Err(met) = postgres_value::read(&row, bound, values)
                     {
                         answer.values = Err(met);
                     }
@@ -219,8 +218,31 @@ impl Session for PostgresSession {
     }
 }
 
+/// The oldest server there is `RETURNING old` on, which a write is judged by.
+const OLDEST: u32 = 18;
+
+/// The connection `options` open, to a server the framework runs on.
+pub(crate) async fn connected(
+    options: PgConnectOptions,
+    config: &DatabaseConfig,
+) -> Result<PgConnection, EngineError> {
+    let connected = options.connect().await;
+    let connection = connected.map_err(|met| refused_at_opening(&met, config))?;
+    // `180006` is 18.6. A pooler says the one of the server behind it.
+    let version = connection
+        .server_version_num()
+        .map(|version| version / 10_000);
+    match version {
+        Some(version) if version < OLDEST => Err(EngineError::met(
+            ErrorClass::TooOld,
+            format!("the server is PostgreSQL {version}, and {OLDEST} is the oldest it runs on"),
+        )),
+        _ => Ok(connection),
+    }
+}
+
 /// What a connection met as it opened.
-pub(crate) fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
+fn refused_at_opening(met: &SqlxError, config: &DatabaseConfig) -> EngineError {
     let server = match met {
         SqlxError::Tls(why) => return EngineError::met(ErrorClass::Tls, error_message(&**why)),
         SqlxError::Io(why) if ClientTls::negotiation_failed(why) => {

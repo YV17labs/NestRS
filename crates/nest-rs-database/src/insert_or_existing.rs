@@ -1,6 +1,5 @@
 //! [`InsertOrExisting`] — an insert, or the live row it meets.
 
-use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::engine_error::EngineError;
 use crate::entity::Entity;
@@ -8,6 +7,7 @@ use crate::insert::Insert;
 use crate::insertion::Insertion;
 use crate::lease::Lease;
 use crate::statement::Statement;
+use crate::table;
 use crate::unique_key::UniqueKey;
 
 /// An insert, or the live row it meets as it stands.
@@ -25,12 +25,11 @@ impl<E: Entity> InsertOrExisting<E> {
 
     /// The statement that inserts it, sent first.
     pub fn statement(self) -> Statement {
-        self.insert.unless(&self.key)
+        table::insert_unless_met(E::info(), self.insert.row(), &self.key)
     }
 
     /// Insert it, or read the row it meets.
     pub async fn run(self, lease: &mut Lease) -> Result<Insertion<E>, EngineError> {
-        let none = Changeset::default();
-        self.insert.run_or(&self.key, none, lease).await
+        self.insert.run_or_read(&self.key, lease).await
     }
 }

@@ -29,10 +29,14 @@ pub(crate) struct Change {
     pub(crate) to: Expr,
 }
 
-const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
+impl Change {
+    /// Whether it leaves its column null.
+    pub(crate) fn is_null(&self) -> bool {
+        matches!(self.to, Expr::Value(Value::Null(_)))
+    }
+}
 
-const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and none \
-                         gives this one: give it with `.set` on the insert";
+const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
 
 impl Changeset {
     /// `column` becomes `to`, whatever was said of it before.
@@ -116,14 +120,11 @@ impl Changeset {
         self.changes.is_empty()
     }
 
-    /// What it gives `column`, or a value never sent where it gives none.
-    pub(crate) fn given(&self, column: ColumnName) -> Expr {
-        let mut changes = self.changes.iter();
-        let given = changes.find(|change| change.column == column);
-        given.map_or(
-            Expr::Value(Value::Refused(SqlType::Text, NOT_GIVEN)),
-            |change| change.to.clone(),
-        )
+    /// What it sets each of `columns` to, whole, those it leaves to the database left out.
+    pub(crate) fn given(&self, columns: &[ColumnName]) -> impl Iterator<Item = (ColumnName, Expr)> {
+        let changes = self.changes.iter().filter(|change| change.keys.is_empty());
+        let named = changes.filter(|change| columns.contains(&change.column));
+        named.map(|change| (change.column, change.to.clone()))
     }
 
     /// All it says of `column`, taken out in the order it was said.
@@ -149,10 +150,14 @@ impl Changeset {
         })
     }
 
-    /// What it says of every column but `columns`.
-    pub(crate) fn without(mut self, columns: &[ColumnName]) -> Self {
-        self.changes
-            .retain(|change| !columns.contains(&change.column));
-        self
+    /// The columns it sets, each once.
+    pub(crate) fn columns(&self) -> Vec<ColumnName> {
+        let mut columns = Vec::new();
+        for Change { column, .. } in &self.changes {
+            if !columns.contains(column) {
+                columns.push(*column);
+            }
+        }
+        columns
     }
 }

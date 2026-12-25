@@ -53,8 +53,8 @@ fn the_index_named_is_the_one_of_the_live_rows() {
     const LIVE: &str = r#" WHERE t1."deleted_at" IS NULL DO NOTHING"#;
     let email = post().or_existing(Post::email).statement();
     assert_eq!(clause(&email), format!(r#" ("email"){LIVE}"#));
-    let given = || post().set(Post::org_id, 7);
-    let slug = given().or_update((Post::slug, Post::org_id)).statement();
+    let slug = post().set(Post::org_id, 7);
+    let slug = slug.or_existing((Post::slug, Post::org_id)).statement();
     assert_eq!(clause(&slug), format!(r#" ("slug", "org_id"){LIVE}"#));
     let country = NewCountry {
         code: "FR".into(),
@@ -63,6 +63,27 @@ fn the_index_named_is_the_one_of_the_live_rows() {
     let code = Insert::unscoped(country).or_existing(Country::code);
     assert_eq!(clause(&code.statement()), r#" ("code") DO NOTHING"#);
     assert_eq!(refused(&email).or(refused(&slug)), None);
+}
+
+/// `excluded` is the row the insert gives, its defaults the database's; `old`, none where it was
+/// inserted.
+#[test]
+fn an_upsert_is_one_statement_whatever_it_sets() {
+    const LIVE: &str = r#" ("email") WHERE t1."deleted_at" IS NULL DO "#;
+    // Another index, of every row, may find a deleted one.
+    const MET: &str = r#" WHERE t1."deleted_at" IS NULL"#;
+    let met = || post().set(Post::org_id, 7).or_update(Post::email);
+    let given = met().statement();
+    let set = r#"UPDATE SET "org_id" = excluded."org_id", "slug" = excluded."slug""#;
+    assert_eq!(clause(&given), format!("{LIVE}{set}{MET}"));
+    assert!(given.text().ends_with(r#", old."id" IS NULL"#));
+
+    let said = met().set(Post::ratio, Post::ratio + Post::ratio.given());
+    let set = r#"UPDATE SET "ratio" = (t1."ratio" + (excluded."ratio"))"#;
+    assert_eq!(clause(&said.statement()), format!("{LIVE}{set}{MET}"));
+
+    let nothing = met().set_if_some(Post::slug, None::<String>).statement();
+    assert_eq!(clause(&nothing), format!("{LIVE}NOTHING"));
 }
 
 #[test]
@@ -75,17 +96,29 @@ fn a_row_is_met_by_what_no_two_hold_alike_and_the_insert_gives() {
     assert!(why.contains("give it with `.set`"), "{why}");
 }
 
+/// No index of the live rows holds it: it would be inserted again at each call.
+#[test]
+fn a_row_inserted_deleted_meets_none() {
+    let deleted = |at: Option<Timestamp>| post().set(Post::deleted_at, at);
+    let since = || deleted(Some(Timestamp::now()));
+    for met in [
+        since().or_existing(Post::email).statement(),
+        since().or_update(Post::email).statement(),
+    ] {
+        let why = refused(&met).expect("it meets no row");
+        assert!(why.contains("insert it alone"), "{why}");
+    }
+    let live = deleted(None).or_existing(Post::email).statement();
+    assert_eq!(refused(&live).or(refused(&since().statement())), None);
+}
+
 /// Refused on the day a row is met, it would pass every test that meets none.
 #[tokio::test]
-async fn what_an_update_sets_is_refused_before_a_row_is_met() {
+async fn what_an_upsert_sets_is_refused_before_a_row_is_met() {
     let peer = PostgresPeer::start().await;
     let mut lease = peer.pool().lease().await.expect("a connection");
     let met = || post().or_update(Post::email);
     for (met, said) in [
-        (
-            met().set(Post::org_id, Post::org_id.given()),
-            "`Post.org_id` is not written: `.given()`",
-        ),
         (
             met().set(Post::slug, "a\0"),
             "`Post.slug` is not written: a text holds a NUL",

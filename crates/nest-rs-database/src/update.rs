@@ -38,8 +38,6 @@ use crate::table;
 pub struct Update<E, S = Unset> {
     found: Vec<Node>,
     changes: Changeset,
-    /// What the insert it stands for gives, which `.given()` reads.
-    given: Changeset,
     of: PhantomData<fn() -> (E, S)>,
 }
 
@@ -53,16 +51,15 @@ impl<E: Entity> Update<E> {
     /// The live row whose key is `id`, whoever asks: which rows a caller may update comes with
     /// `Repo`.
     pub fn unscoped(id: E::Key) -> Self {
-        Self::of(keyed::<E>(id), Changeset::default(), Changeset::default())
+        Self::of(keyed::<E>(id), Changeset::default())
     }
 }
 
 impl<E: Entity, S> Update<E, S> {
-    pub(crate) fn of(found: Vec<Node>, changes: Changeset, given: Changeset) -> Self {
+    fn of(found: Vec<Node>, changes: Changeset) -> Self {
         Self {
             found,
             changes,
-            given,
             of: PhantomData,
         }
     }
@@ -80,7 +77,7 @@ impl<E: Entity, S> Update<E, S> {
         value: Option<V>,
     ) -> Update<E, Set> {
         self.changes.set_if_some(what, value);
-        Update::of(self.found, self.changes, self.given)
+        Update::of(self.found, self.changes)
     }
 }
 
@@ -93,11 +90,11 @@ impl<E: Entity> Update<E, Set> {
             return Statement::select(table::rows(entity, self.found));
         }
         self.changes.stamp(entity, entity.updated_at);
-        table::update(entity, self.changes, self.given, self.found)
+        table::update(entity, self.changes, self.found)
     }
 
     /// Update it, and answer it as it then stands, or `None` where no live row is found.
     pub async fn run(self, lease: &mut Lease) -> Result<Option<E>, EngineError> {
-        lease.one(self.statement()).await
+        lease.one(self.statement(), E::info(), E::read).await
     }
 }

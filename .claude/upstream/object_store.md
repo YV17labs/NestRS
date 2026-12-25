@@ -37,11 +37,11 @@
   is sent.
 - **Effect** — `put_bytes` or `put_stream` handed such a type panicked the task
   on `s3://`, where `memory:///` stored it.
-- **Our side** — both refuse a type holding a control byte other than HTAB
+- **Our side** — both refuse a type holding a control byte other than HTAB, or a character outside ASCII (`http` 1.6)
   before any backend (`crates/nest-rs-storage/src/client.rs`,
   `upload_attributes`), so no header object_store builds can fail.
 - **Canary** — none: the refusal comes first, so object_store never meets such
-  a header; `an_upload_whose_type_holds_a_control_byte_is_refused_before_either_store`
+  a header; `an_upload_whose_type_no_header_carries_is_refused_before_either_store`
   holds that it never does.
 - **Upstream** — not filed.
 - **When fixed** — nothing changes: the refusal stays, CR or LF injecting a

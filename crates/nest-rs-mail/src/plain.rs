@@ -424,10 +424,14 @@ mod tests {
             ("", "<ul><li>word"),
             ("", "<blockquote>word"),
             ("", "<b><i><u>word<br>"),
-            ("", "<a href=\"https://acme.test/\">word<p>"),
+            ("<p>", "<a href=\"https://acme.test/\">word<p>"),
         ] {
-            let html = format!("{opens}{}", repeated.repeat(5_000));
+            let link = "<a href=\"https://acme.test/last\">Last</a>";
+            let html = format!("{opens}{}{link}", repeated.repeat(5_000));
             let said = text(&html);
+            // One left open for good is followed no deeper, and says no address there.
+            let is_followed = said.ends_with("Last <https://acme.test/last>");
+            assert_eq!(is_followed, !opens.is_empty(), "{repeated}");
             assert!(said.matches("word").count() >= 5_000, "{repeated}");
             assert!(said.len() < 4 * html.len(), "{repeated}: {}", said.len());
         }

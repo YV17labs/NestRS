@@ -571,6 +571,173 @@ mod request_decided {
     }
 }
 
+/// A gateway's guards at its messages. Each answer counts what was decided for its caller: the
+/// connection, then the message.
+mod at_each_message {
+    use nest_rs_core::{
+        Ambient, AmbientValue, Layer, UnitContext, async_trait, injectable, module,
+    };
+    use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase};
+    use nest_rs_http::HttpView;
+    use nest_rs_testing::TestApp;
+    use nest_rs_testing::ws::{WsApp, WsSocket};
+    use nest_rs_ws::{WsModule, WsView, gateway, messages};
+    use serde_json::{Value, json};
+
+    /// The role a unit asks of its caller, who holds none.
+    struct Needs(&'static str);
+
+    #[derive(Clone, Copy)]
+    struct Decided {
+        times: u8,
+    }
+
+    impl AmbientValue for Decided {}
+
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct RoleGuard;
+
+    #[async_trait]
+    impl Guard for RoleGuard {
+        fn phase(&self) -> GuardPhase {
+            GuardPhase::Authorization
+        }
+
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            if let Some(Needs(role)) = cx.reflector().get::<Needs>() {
+                return Err(Denial::forbidden(*role));
+            }
+            let decided = cx.ambient::<Decided>().map_or(0, |decided| decided.times);
+            cx.attach(Decided { times: decided + 1 });
+            Ok(())
+        }
+    }
+
+    impl GuardFor<HttpView> for RoleGuard {}
+    impl GuardFor<WsView> for RoleGuard {}
+
+    #[gateway(path = "/ws/roles")]
+    #[use_guards(RoleGuard)]
+    struct RolesGateway;
+
+    #[messages]
+    impl RolesGateway {
+        #[subscribe_message("say")]
+        async fn say(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+
+        #[subscribe_message("kick")]
+        #[meta(Needs("admin"))]
+        async fn kick(&self) -> &'static str {
+            "kicked"
+        }
+
+        #[subscribe_message("beside")]
+        #[use_guards(RoleGuard)]
+        async fn beside(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+
+        #[subscribe_message("forced")]
+        #[force_guards(RoleGuard)]
+        async fn forced(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+    }
+
+    #[module(imports = [WsModule], providers = [RoleGuard, RolesGateway])]
+    struct RolesModule;
+
+    #[module(imports = [RolesModule], providers = [GlobalGuards<(RoleGuard,)>])]
+    struct PooledRolesApp;
+
+    /// Admits a connection, and would refuse any message it was asked about.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct ConnectionGuard;
+
+    #[async_trait]
+    impl Guard for ConnectionGuard {
+        fn phase(&self) -> GuardPhase {
+            GuardPhase::Authentication
+        }
+
+        async fn check_http(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Ok(())
+        }
+
+        async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Err(Denial::forbidden("asked about a message"))
+        }
+    }
+
+    impl GuardFor<HttpView> for ConnectionGuard {}
+
+    #[gateway(path = "/ws/connection")]
+    #[use_guards(ConnectionGuard)]
+    struct ConnectionGateway;
+
+    #[messages]
+    impl ConnectionGateway {
+        #[subscribe_message("say")]
+        async fn say(&self) -> &'static str {
+            "said"
+        }
+    }
+
+    #[module(imports = [WsModule], providers = [ConnectionGuard, ConnectionGateway])]
+    struct ConnectionModule;
+
+    async fn connected<M: nest_rs_core::Module + 'static>(path: &str) -> (WsApp, WsSocket) {
+        let app = TestApp::builder()
+            .module::<M>()
+            .build_ws()
+            .await
+            .expect("the gateway boots");
+        let socket = app.socket(path).connect().await;
+        (app, socket)
+    }
+
+    async fn answer(socket: &mut WsSocket, event: &str) -> Value {
+        socket.send(event, Value::Null).await;
+        socket.next_envelope().await["data"].take()
+    }
+
+    #[tokio::test]
+    async fn a_guard_on_the_gateway_reads_the_meta_beside_a_message() {
+        let (_app, mut socket) = connected::<RolesModule>("/ws/roles").await;
+        assert_eq!(answer(&mut socket, "kick").await["code"], "FORBIDDEN");
+    }
+
+    #[tokio::test]
+    async fn a_guard_on_the_gateway_decides_each_message_once_wherever_else_it_is_bound() {
+        let (_app, mut socket) = connected::<RolesModule>("/ws/roles").await;
+        for event in ["say", "beside", "say"] {
+            assert_eq!(answer(&mut socket, event).await, json!(2), "{event}");
+        }
+        let (_app, mut socket) = connected::<PooledRolesApp>("/ws/roles").await;
+        assert_eq!(
+            answer(&mut socket, "say").await,
+            json!(2),
+            "in the pool too"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_guard_forced_on_a_message_runs_again_after_its_gateway_s() {
+        let (_app, mut socket) = connected::<RolesModule>("/ws/roles").await;
+        assert_eq!(answer(&mut socket, "forced").await, json!(3));
+    }
+
+    #[tokio::test]
+    async fn a_guard_declaring_the_request_alone_decides_the_connection_and_no_message() {
+        let (_app, mut socket) = connected::<ConnectionModule>("/ws/connection").await;
+        assert_eq!(answer(&mut socket, "say").await, json!("said"));
+    }
+}
+
 /// What the boot says of a gateway's posture: a message no guard covers, and a
 /// `#[public]` message no visitor could reach.
 mod posture {

@@ -204,7 +204,9 @@ pub mod __private {
         ReplyOutcome, ReplyValue, ReplyValueFallback, decode_payload, reply_at,
     };
     pub use crate::gateway::{GATEWAY_LABEL, gateway_endpoint, served_path, wire_gateway};
-    pub use crate::guard_stage::{MessageGuards, message_guard_stage, refused_origin};
+    pub use crate::guard_stage::{
+        GuardProbe, MessageGuards, UndeclaredGuard, message_guard_stage, refused_origin,
+    };
     pub use crate::message::{DeclaredMessage, MessageTable};
     pub use crate::module::RUNTIME;
     pub use crate::registries::WsRegistryEntry;

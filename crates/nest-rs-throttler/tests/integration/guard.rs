@@ -1724,6 +1724,34 @@ mod ws {
     )]
     struct TwoGatewaysModule;
 
+    /// A limit on the gateway, `tick` pinning a narrower one.
+    #[gateway(path = "/ws/rated-whole")]
+    #[use_guards(ThrottlerGuard)]
+    #[meta(Throttle::per_minute(2))]
+    struct WholeGateway;
+
+    #[messages]
+    impl WholeGateway {
+        #[subscribe_message("tick")]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        async fn tick(&self) -> &'static str {
+            "ok"
+        }
+
+        #[subscribe_message("tock")]
+        #[public]
+        async fn tock(&self) -> &'static str {
+            "ok"
+        }
+    }
+
+    #[module(
+        imports = [WsModule, ThrottlerModule::for_root(generous())],
+        providers = [WholeGateway],
+    )]
+    struct WholeGatewayModule;
+
     #[module(
         imports = [
             WsModule,
@@ -1821,6 +1849,38 @@ mod ws {
         other.send("tick", serde_json::Value::Null).await;
         let refused = other.next_envelope().await;
         assert_eq!(refused["data"]["error"], "Too Many Requests", "{refused}");
+
+        app.shutdown().await.expect("the transport stops cleanly");
+    }
+
+    #[tokio::test]
+    async fn a_limit_on_the_gateway_counts_its_connections_then_each_event_on_each() {
+        let app = TestApp::builder()
+            .module::<WholeGatewayModule>()
+            .build_ws()
+            .await
+            .expect("a gateway binding ThrottlerGuard boots on a real port");
+
+        for _ in 0..2 {
+            let mut socket = app.socket("/ws/rated-whole").connect().await;
+            for (event, answer) in [
+                ("tick", "ok"),
+                ("tick", "RATE_LIMITED"),
+                ("tock", "ok"),
+                ("tock", "ok"),
+                ("tock", "RATE_LIMITED"),
+            ] {
+                socket.send(event, serde_json::Value::Null).await;
+                let frame = socket.next_envelope().await;
+                let data = &frame["data"];
+                assert_eq!(data.get("code").unwrap_or(data), answer, "{event}: {frame}");
+            }
+        }
+        assert_eq!(
+            app.socket("/ws/rated-whole").expect_refused().await,
+            nest_rs_http::StatusCode::TOO_MANY_REQUESTS,
+            "the client's third connection inside the gateway's window",
+        );
 
         app.shutdown().await.expect("the transport stops cleanly");
     }

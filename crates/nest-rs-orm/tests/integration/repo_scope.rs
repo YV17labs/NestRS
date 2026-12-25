@@ -6,6 +6,7 @@ use nest_rs_authz::{AbilityBuilder, Delete, Manage, Read, Update};
 use nest_rs_database::__private::Value;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect, unqualified};
+use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
@@ -141,6 +142,44 @@ async fn what_a_row_can_fail_is_asked_of_those_its_caller_reads_alone() {
     let every = text(asked(For::Job, Repo::unscoped().filter(sum())).await);
     let bare = format!(r#"{LIVE} AND (t1."id" + ($1::bigint)) > $2::bigint"#);
     assert_eq!(every, bare);
+}
+
+/// The server computes a generated column as it reads it, unless its table stores it, which it does
+/// of a key.
+#[tokio::test]
+async fn a_generated_column_can_fail_and_a_generated_key_cannot() {
+    let asked = unserved(caller_of_lines(), async {
+        let lines = || Repo::<Line>::scoped(Read);
+        let by = lines().filter(Line::each.gt(1)).order_by(Line::each.asc());
+        let key = lines().filter(Line::id.eq(1)).order_by(Line::id.asc());
+        Ok([by.statement()?, key.statement()?])
+    });
+    let [by, key] = asked.await.expect("statements");
+    let shield = |org: u8, asked: &str| {
+        format!(r#"CASE WHEN t1."org_id" = ${org}::bigint THEN t1."each"{asked} END"#)
+    };
+    let (filter, order) = (shield(2, " > $3::bigint"), shield(4, ""));
+    let end = format!(r#" AND {filter} ORDER BY {order} ASC, t1."id" ASC"#);
+    let by = unqualified(by.text());
+    assert!(by.ends_with(&end), "{by}");
+    let key = unqualified(key.text());
+    let end = r#" AND t1."id" = $2::bigint ORDER BY t1."id" ASC"#;
+    assert!(key.ends_with(end), "{key}");
+}
+
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Line {
+    #[column(key, generated)]
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    #[column(generated)]
+    each: i64,
+}
+
+fn caller_of_lines() -> For {
+    For::Caller(ability(|rules| drop(rules.tenant(7).can(Read, Line))))
 }
 
 #[tokio::test]

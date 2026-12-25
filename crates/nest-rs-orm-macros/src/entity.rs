@@ -633,7 +633,8 @@ impl Column {
         let database = quote_spanned!(at=> ::nest_rs_database::__private);
         let (kind, named) = if self.generated.is_some() {
             let kind = quote_spanned!(at=> #database::Expression<#entity, #ty>);
-            (kind, quote_spanned!(at=> #database::generated(#name)))
+            let key = self.key;
+            (kind, quote_spanned!(at=> #database::generated(#name, #key)))
         } else {
             let kind = if self.key || self.named().is_some() {
                 quote_spanned!(at=> #database::Column<#entity, #database::Kept<#ty>>)

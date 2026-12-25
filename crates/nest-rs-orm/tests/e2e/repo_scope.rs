@@ -6,11 +6,11 @@ use std::ops::Range;
 
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Delete, Read, Update};
-use nest_rs_database::__private::{Condition, Entity, Statement, Value};
+use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
 use nest_rs_orm::__private::{
     Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, unqualified,
 };
-use nest_rs_orm_macros::{condition, expression};
+use nest_rs_orm_macros::{condition, entity, expression};
 
 use crate::BLOG;
 use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
@@ -365,6 +365,43 @@ async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
         ])
     });
     assert_eq!(write.await.expect("writes"), [4, 1, 4, 8, 8]);
+}
+
+/// Another reading of `post`, with what the server computes as it reads a row.
+#[expect(dead_code, reason = "a few of its fields are asked of")]
+#[entity(table = "post")]
+struct Weighed {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    author_id: Option<i64>,
+    author: BelongsTo<Author>,
+    title: String,
+    #[column(generated)]
+    weight: i64,
+    deleted_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn a_generated_column_that_fails_on_a_row_its_caller_may_not_reach_fails_nothing() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "ALTER TABLE post ADD weight bigint
+             GENERATED ALWAYS AS (1 / ((id - 130) * (id - 131))) VIRTUAL",
+    )
+    .await;
+    let own = For::Caller(ability(|rules| {
+        rules.can(Read, Author);
+        let own = Weighed::author.has(Author::org_id.eq(1));
+        rules.can((Read, Update), Weighed).when(own);
+    }));
+    let asked = unit(lab.pool(), own, async {
+        let light = || Weighed::weight.eq(0);
+        let posts = Repo::<Weighed>::scoped(Read).filter(light()).all().await?;
+        let changed = Repo::<Weighed>::update_many(light()).set(Weighed::title, "Own");
+        Ok((posts.len(), changed.limit(1).await?))
+    });
+    assert_eq!(asked.await.expect("answers"), (4, 1));
 }
 
 /// The server puts the rows of a table in an order before it joins them, where it finds that cheap.

@@ -16,6 +16,8 @@ pub enum Expr {
     Value(Value),
     /// A column of the row read.
     Column(ColumnName),
+    /// One the server computes as it reads it, unless its table stores it.
+    Generated(ColumnName),
     /// A text, or a list of them, in lower case.
     Caseless(Box<Expr>),
     /// The place in a list of what a row holds, null where it is not there.
@@ -37,27 +39,28 @@ impl Expr {
     /// Whether it is computed from the column `group`, or from a member of that group.
     pub(crate) fn reads(&self, group: &str) -> bool {
         match self {
-            Self::Column(read) => read.column == group,
+            Self::Column(read) | Self::Generated(read) => read.column == group,
             Self::Caseless(held) => held.reads(group),
             Self::Written(_, slots) => slots.iter().any(|slot| slot.reads(group)),
             _ => false,
         }
     }
 
-    /// Whether computing it of a row may fail: what a source writes may, and what it adds up.
+    /// Whether computing it of a row may fail: what a source writes may, what it adds up, and what
+    /// its table does.
     pub(crate) fn can_fail(&self) -> bool {
         match self {
             Self::Value(_) | Self::Column(_) | Self::Given(_) => false,
             Self::Caseless(held) => held.can_fail(),
             Self::Position(list, held) => list.can_fail() || held.can_fail(),
-            Self::Written(..) => true,
+            Self::Written(..) | Self::Generated(_) => true,
         }
     }
 
     /// Say in `columns` each one it is computed from.
     pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
         match self {
-            Self::Column(read) => columns.push(*read),
+            Self::Column(read) | Self::Generated(read) => columns.push(*read),
             Self::Caseless(held) => held.columns(columns),
             Self::Position(list, held) => {
                 list.columns(columns);
@@ -71,7 +74,7 @@ impl Expr {
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),
-            Self::Column(name) => sql.column(name),
+            Self::Column(name) | Self::Generated(name) => sql.column(name),
             Self::Caseless(held) => {
                 let (before, after) = if matches!(*held, Self::Value(Value::List(..))) {
                     (
@@ -151,10 +154,14 @@ impl<E, T> Expression<E, T> {
 }
 
 /// The column `name` the database computes, which `#[entity]` alone writes, having
-/// checked it.
-pub const fn generated<E, T: ColumnType>(name: &'static str) -> Expression<E, T> {
+/// checked it. Every table stores a `key`, which so never fails.
+pub const fn generated<E, T: ColumnType>(name: &'static str, key: bool) -> Expression<E, T> {
+    let name = ColumnName::new(name);
     Expression {
-        expr: Expr::Column(ColumnName::new(name)),
+        expr: match key {
+            true => Expr::Column(name),
+            false => Expr::Generated(name),
+        },
         of: PhantomData,
     }
 }

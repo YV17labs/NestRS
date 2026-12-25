@@ -1,0 +1,62 @@
+error: `pt_BR` is no language: one is named by its tag, `fr` or `pt-BR` (RFC 5646)
+ --> tests/integration/diagnostics/mail/mail_languages.rs:6:32
+  |
+6 | #[mail(subject("en" = "Hello", "pt_BR" = "Bom dia", "EN" = "Hi"), text = "Hello")]
+  |                                ^^^^^^^
+
+error: #[mail] `subject` names `EN` twice
+ --> tests/integration/diagnostics/mail/mail_languages.rs:6:53
+  |
+6 | #[mail(subject("en" = "Hello", "pt_BR" = "Bom dia", "EN" = "Hi"), text = "Hello")]
+  |                                                     ^^^^
+
+error: #[mail] `text` is written in each language `subject` is, and in no other
+ --> tests/integration/diagnostics/mail/mail_languages.rs:9:63
+  |
+9 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello"))]
+  |                                                               ^^^^^^^
+
+error: #[mail] `subject` is written in `en`, `fr`, and no field says which its reader reads: `language: String`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:14:23
+   |
+14 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello", "fr" = "Bonjour"))]
+   |                       ^^^^^^^
+
+error: `name` is no field of `UntranslatedMail`: its fields are `language`
+        --> tests/integration/diagnostics/mail/untranslated_part.html
+         |
+         | <p>Hello {{ name }}</p>
+         |             ^^^^
+  --> tests/integration/diagnostics/mail/mail_languages.rs:22:67
+   |
+22 | #[mail(subject("en" = "Hello", "fr" = "Bonjour", "de" = "Hallo"), html)]
+   |                                                                   ^^^^
+
+error: #[mail] `html`: `UntranslatedMail` is written in `$DIR/tests/integration/diagnostics/mail/untranslated.fr.html`: No such file or directory (os error 2)
+  --> tests/integration/diagnostics/mail/mail_languages.rs:22:67
+   |
+22 | #[mail(subject("en" = "Hello", "fr" = "Bonjour", "de" = "Hallo"), html)]
+   |                                                                   ^^^^
+
+error: #[mail] `subject` takes a list — write `subject("en" = "Your post is published")`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:27:8
+   |
+27 | #[mail(subject(en = "Hello"), html)]
+   |        ^^^^^^^
+
+error[E0277]: `u32` says no language
+  --> tests/integration/diagnostics/mail/mail_languages.rs:19:5
+   |
+17 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text("en" = "Hello", "fr" = "Bonjour"))]
+   | ------------------------------------------------------------------------------------------ in this attribute macro expansion
+18 | struct WrongTypeMail {
+19 |     language: u32,
+   |     ^^^^^^^^ the trait `nest_rs::mail::__private::MailLanguage` is not implemented for `u32`
+   |
+   = note: the field `language` of a mail written in several is a text, `fr` or `pt-BR`, or an `Option` of one
+note: required by a bound in `nest_rs::mail::__private::language`
+  --> $WORKSPACE/crates/nest-rs-mail/src/language.rs
+   |
+   | pub fn language<T: MailLanguage + ?Sized>(reader: &T, written: &[&str]) -> usize {
+   |                    ^^^^^^^^^^^^ required by this bound in `language`
+   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

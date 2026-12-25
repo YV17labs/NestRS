@@ -84,6 +84,16 @@ mod template;
 ///
 /// A template opening with `<!doctype html>` is a page of its own, written by another tool:
 /// nothing stands around it, and its styles stay where they are.
+///
+/// # In several languages
+///
+/// `subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}")` names each language the
+/// mail is written in by its tag (RFC 5646), its own first, and so does `text`. The field
+/// `language`, a text or an `Option` of one, says which its reader reads: that one, else the
+/// next wider, `pt` for `pt-BR`, else the first (RFC 4647, 3.4).
+///
+/// Each translation is a template beside the first, `welcome.fr.html`. Its layout and what it
+/// includes are read in its language where they are written in it, `layout.fr.html`.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

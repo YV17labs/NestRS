@@ -7,6 +7,7 @@ use syn::Ident;
 use super::file::{At, Read};
 
 /// `{{ total:.2 }}`, `{{ body|safe }}`.
+#[derive(Clone)]
 pub(crate) struct Value {
     pub(crate) path: Path,
     /// How `Display` writes it, `.2`.
@@ -16,6 +17,7 @@ pub(crate) struct Value {
 }
 
 /// A field, and what is read of it: `post.author.name`.
+#[derive(Clone)]
 pub(crate) struct Path {
     pub(crate) at: At,
     pub(crate) names: Vec<String>,

@@ -40,6 +40,7 @@ mod error;
 mod failed_event;
 mod headers;
 mod instance;
+mod language;
 mod mail;
 mod mailbox;
 mod mailer;
@@ -94,6 +95,7 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::attachment::{MailFiles, ReadField, carried};
+    pub use crate::language::{MailLanguage, language};
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]

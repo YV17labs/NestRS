@@ -9,7 +9,7 @@ use syn::Lifetime;
 
 use super::expression::{Asked, Path, Side, Value};
 use super::file::{At, File, Read, Refusals};
-use super::html::{ADDRESSES, Element, Node, Piece, Rows, decoded, is_among};
+use super::html::{ADDRESSES, Attribute, Element, Node, Piece, Rows, decoded, is_among};
 
 /// A name a template may read, and the code borrowing it.
 #[derive(Clone)]
@@ -20,13 +20,13 @@ pub(crate) struct Known {
     pub(crate) is_field: bool,
 }
 
-pub(crate) struct Writer {
+pub(crate) struct Writer<'a> {
     /// The word of the attribute an error is reported at.
     pub(crate) key: Span,
     /// The same place, in the macro's own code, of which no lint is told.
     pub(crate) span: Span,
     /// The fields the mail has, as a refusal lists them.
-    pub(crate) fields: String,
+    pub(crate) fields: &'a str,
     pub(crate) known: Vec<Known>,
     /// The fields read.
     pub(crate) read: Vec<String>,
@@ -37,10 +37,10 @@ pub(crate) struct Writer {
     pub(crate) raw: String,
     /// How many names the code gave out.
     pub(crate) named: usize,
-    pub(crate) refusals: Refusals,
+    pub(crate) refusals: &'a Refusals,
 }
 
-impl Writer {
+impl Writer<'_> {
     /// The code of each of `nodes`, without the ones refused.
     pub(crate) fn nodes(&mut self, nodes: &[Node]) -> TokenStream {
         let mut code = TokenStream::new();
@@ -65,6 +65,7 @@ impl Writer {
                 let raw = self.said();
                 quote_spanned!(self.span=> #raw page.#method(&#text);)
             }
+            Node::Attribute(attribute) => self.attribute(attribute)?,
             Node::Element(element) => self.element(element),
             Node::If(arms, otherwise) => {
                 let raw = self.said();
@@ -152,14 +153,8 @@ impl Writer {
         let mut code = TokenStream::new();
         self.raw += &format!("<{name}");
         for attribute in &element.attributes {
-            self.raw += &format!(" {}=\"", attribute.name);
-            let is_address = is_among(ADDRESSES, &attribute.name);
-            let read = match is_address {
-                true => self.address(&attribute.at, &attribute.value),
-                false => self.pieces(&attribute.value),
-            };
+            let read = self.attribute(attribute);
             code.extend(self.refusals.kept(read));
-            self.raw += "\"";
         }
         self.raw += &element.style.said();
         self.raw += ">";
@@ -168,6 +163,16 @@ impl Writer {
             self.raw += &format!("</{name}>");
         }
         code
+    }
+
+    fn attribute(&mut self, attribute: &Attribute) -> Read<TokenStream> {
+        self.raw += &format!(" {}=\"", attribute.name);
+        let code = match is_among(ADDRESSES, &attribute.name) {
+            true => self.address(&attribute.at, &attribute.value)?,
+            false => self.pieces(&attribute.value)?,
+        };
+        self.raw += "\"";
+        Ok(code)
     }
 
     fn pieces(&mut self, pieces: &[Piece]) -> Read<TokenStream> {

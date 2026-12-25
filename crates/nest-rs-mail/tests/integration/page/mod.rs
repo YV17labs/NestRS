@@ -215,6 +215,67 @@ fn a_template_shows_what_its_values_ask() {
     );
 }
 
+#[mail(
+    subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}"),
+    html
+)]
+struct WelcomeMail<'a> {
+    language: Option<&'a str>,
+    name: &'a str,
+}
+
+#[mail(
+    subject("en" = "Your code", "fr" = "Votre code"),
+    text("FR" = "Votre code : {code}", "en" = "Your code: {code}")
+)]
+struct CodeMail {
+    language: String,
+    code: u32,
+}
+
+#[test]
+fn a_mail_is_written_in_the_language_of_its_reader() {
+    for (language, subject, said) in [
+        (
+            Some("fr"),
+            "Bienvenue, Ada",
+            "Bonjour Ada, votre compte est prêt.\n\nL’équipe Acme",
+        ),
+        (
+            Some("fr_CA"),
+            "Bienvenue, Ada",
+            "Bonjour Ada, votre compte est prêt.\n\nL’équipe Acme",
+        ),
+        (
+            Some("de"),
+            "Welcome, Ada",
+            "Hello Ada, your account is ready.\n\nThe Acme team",
+        ),
+        (
+            None,
+            "Welcome, Ada",
+            "Hello Ada, your account is ready.\n\nThe Acme team",
+        ),
+    ] {
+        let mail = WelcomeMail {
+            language,
+            name: "Ada",
+        }
+        .to(TO)
+        .expect("a mail");
+        assert_eq!(
+            (mail.subject(), mail.text()),
+            (subject, said),
+            "{language:?}"
+        );
+    }
+    for (language, said) in [("fr", "Votre code : 42"), ("en-GB", "Your code: 42")] {
+        let language = language.to_owned();
+        let mail = CodeMail { language, code: 42 }.to(TO).expect("a mail");
+        assert_eq!(mail.text(), said);
+    }
+}
+
 #[mail(subject = "Exported", html)]
 struct ExportedMail {
     name: &'static str,

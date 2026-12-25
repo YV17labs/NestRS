@@ -37,8 +37,9 @@ pub(crate) type Read<T> = Result<T, Refused>;
 pub(crate) struct Refusals(RefCell<Vec<String>>);
 
 impl Refusals {
-    /// Keep `refused`, once: a style is read at each element it names.
-    pub(crate) fn say(&self, refused: &Refused) {
+    /// Keep `refused`, once: a style is read at each element it names, and a layout in each
+    /// language.
+    pub(crate) fn say(&self, refused: impl ToString) {
         let (refused, mut kept) = (refused.to_string(), self.0.borrow_mut());
         if !kept.contains(&refused) {
             kept.push(refused);
@@ -47,7 +48,7 @@ impl Refusals {
 
     /// What `read` holds, or nothing with its refusal kept.
     pub(crate) fn kept<T>(&self, read: Read<T>) -> Option<T> {
-        read.map_err(|refused| self.say(&refused)).ok()
+        read.map_err(|refused| self.say(refused)).ok()
     }
 
     pub(crate) fn take(&self) -> Vec<String> {

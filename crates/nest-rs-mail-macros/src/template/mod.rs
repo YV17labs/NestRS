@@ -23,9 +23,9 @@ use html::Reader;
 pub(crate) use write::Known;
 use write::Writer;
 
-/// The code of a mail's HTML, an expression, and the names of the fields it reads.
+/// The code of a mail's HTML, an expression a language, and the names of the fields it reads.
 pub(crate) struct Html {
-    pub(crate) code: TokenStream,
+    pub(crate) code: Vec<TokenStream>,
     pub(crate) read: Vec<String>,
 }
 
@@ -36,70 +36,88 @@ const DOCTYPE: &str = "<!doctype";
 const HEAD: &str = include_str!("head.html");
 
 /// The HTML of `mail`, whose `html` stands at `key`, over the fields it has, `known` and
-/// listed in `fields`.
+/// listed in `fields`: a page in each of `languages`, the first in the file naming none.
 pub(crate) fn html(
     mail: &Ident,
     key: Span,
-    known: Vec<Known>,
-    fields: String,
+    languages: &[&str],
+    known: &[Known],
+    fields: &str,
 ) -> syn::Result<Html> {
-    let refuse = |said: String| syn::Error::new(key, format!("#[mail] `html`: {said}"));
     let named = mail.to_string();
-    let name = snake_case(named.strip_suffix("Mail").unwrap_or(&named)) + ".html";
-    let templates = Templates {
-        root: root(),
-        read: RefCell::default(),
-    };
-    let beside = templates.beside(key, &name);
-    let file = templates.open(&beside).map_err(|error| {
-        let beside = beside.display();
-        refuse(format!("`{mail}` is written in `{beside}`: {error}"))
-    })?;
-
+    let stem = snake_case(named.strip_suffix("Mail").unwrap_or(&named));
     let span = Span::call_site().located_at(key);
-    let mut writer = Writer {
-        key,
-        span,
-        fields,
-        known,
+    let refusals = Refusals::default();
+    let mut html = Html {
+        code: Vec::new(),
         read: Vec::new(),
-        files: Vec::new(),
-        raw: String::new(),
-        named: 0,
-        refusals: Refusals::default(),
     };
-    // Nothing where it is refused.
-    let page = page(file, &templates, &mut writer);
-    let mut refusals = nest_rs_codegen::Refusals::default();
-    for said in writer.refusals.take() {
-        refusals.push(syn::Error::new(key, said));
-    }
-    refusals.finish()?;
-    let places = writer.places();
-    // Read by rustc too, so that a change to one builds the mail again.
-    let files = templates.read.take();
-    let files = files.iter().map(|path| path.display().to_string());
-    Ok(Html {
-        code: quote_spanned!(span=> {
+    for (at, language) in languages.iter().enumerate() {
+        let templates = Templates {
+            root: root(),
+            language,
+            read: RefCell::default(),
+        };
+        let name = match at {
+            0 => format!("{stem}.html"),
+            _ => format!("{stem}.{language}.html"),
+        };
+        let beside = templates.beside(key, &name);
+        let file = match templates.open(&beside) {
+            Ok(file) => file,
+            Err(error) => {
+                let beside = beside.display();
+                refusals.say(format!(
+                    "#[mail] `html`: `{mail}` is written in `{beside}`: {error}"
+                ));
+                continue;
+            }
+        };
+        let mut writer = Writer {
+            key,
+            span,
+            fields,
+            known: known.to_vec(),
+            read: Vec::new(),
+            files: Vec::new(),
+            raw: String::new(),
+            named: 0,
+            refusals: &refusals,
+        };
+        // Nothing where it is refused.
+        let page = page(file, &templates, &mut writer);
+        let places = writer.places();
+        // Read by rustc too, so that a change to one builds the mail again.
+        let files = templates.read.take();
+        let files = files.iter().map(|path| path.display().to_string());
+        html.code.push(quote_spanned!(span=> {
             #(const _: &[u8] = ::core::include_bytes!(#files);)*
             #places
             let mut page = ::nest_rs_mail::__private::MailPage::default();
             #page
             page
-        }),
-        read: writer.read,
-    })
+        }));
+        html.read.append(&mut writer.read);
+    }
+    let mut refused = nest_rs_codegen::Refusals::default();
+    for said in refusals.take() {
+        refused.push(syn::Error::new(key, said));
+    }
+    refused.finish()?;
+    Ok(html)
 }
 
 /// The templates on the disk.
-struct Templates {
+struct Templates<'a> {
     /// The crate they are of.
     root: PathBuf,
+    /// The one its mail is written in, or nothing.
+    language: &'a str,
     /// Each one read, by its whole path.
     read: RefCell<Vec<PathBuf>>,
 }
 
-impl Templates {
+impl Templates<'_> {
     fn open(&self, path: &Path) -> io::Result<Rc<File>> {
         let text = std::fs::read_to_string(path)?;
         let text = text.trim_start_matches('\u{feff}').to_owned();
@@ -114,14 +132,29 @@ impl Templates {
 
     /// The template `name`, one every mail of the crate reads.
     fn shared(&self, name: &str) -> io::Result<Rc<File>> {
-        self.open(&self.root.join("src/mails").join(name))
+        self.find(&self.root.join("src/mails"), name)
     }
 
-    /// The template `name` beside `file`, or a shared one.
-    fn find(&self, file: &File, name: &str) -> io::Result<Rc<File>> {
-        match self.open(&file.path.with_file_name(name)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => self.shared(name),
-            beside => beside,
+    /// The template `name` in `folder`, or a shared one: in the mail's language, then in
+    /// each wider one, `footer.pt-BR.html` and `footer.pt.html`, then in none
+    /// (RFC 4647, 3.4).
+    fn find(&self, folder: &Path, name: &str) -> io::Result<Rc<File>> {
+        let shared = self.root.join("src/mails");
+        let (stem, kind) = name.rsplit_once('.').unwrap_or((name, ""));
+        let mut language = self.language;
+        loop {
+            let name = match language {
+                "" => name.to_owned(),
+                language => format!("{stem}.{language}.{kind}"),
+            };
+            for folder in [folder, &shared] {
+                let is_last = language.is_empty() && folder == shared;
+                match self.open(&folder.join(&name)) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound && !is_last => {}
+                    found => return found,
+                }
+            }
+            language = language.rsplit_once('-').map_or("", |(wider, _)| wider);
         }
     }
 
@@ -170,12 +203,12 @@ fn ours(name: &str, text: &str) -> Rc<File> {
 }
 
 /// The code of a page, or nothing where one of its templates cannot be read to its end.
-fn page(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Option<TokenStream> {
-    let refusals = &writer.refusals;
+fn page(file: Rc<File>, templates: &Templates<'_>, writer: &mut Writer<'_>) -> Option<TokenStream> {
+    let refusals = writer.refusals;
     let is_page = file.is_free;
     let layout = match templates.shared("layout.html") {
         Ok(layout) if layout.is_free && !is_page => {
-            refusals.say(&At::start(&layout).refused(html::WHOLE));
+            refusals.say(At::start(&layout).refused(html::WHOLE));
             return None;
         }
         Ok(layout) => layout,
@@ -184,14 +217,17 @@ fn page(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Option<To
         }
         Err(error) => {
             let said = format!("the layout around it, `src/mails/layout.html`: {error}");
-            refusals.say(&At::start(&file).refused(said));
+            refusals.say(At::start(&file).refused(said));
             return None;
         }
     };
     let fields = writer.known.iter().filter(|known| known.is_field);
     let fields: Vec<String> = fields.flat_map(|known| known.names.clone()).collect();
     let mut reader = Reader {
-        find: &|file, name| templates.find(file, name),
+        find: &|file, name| {
+            let folder = file.path.parent().unwrap_or(&file.path);
+            templates.find(folder, name)
+        },
         inner: Vec::new(),
         styles: Vec::new(),
         files: Vec::new(),
@@ -207,11 +243,16 @@ fn page(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Option<To
         return Some(code);
     }
     reader.inner = vec![file, Rc::clone(&layout)];
-    let nodes = reader.read(ours("frame.html", include_str!("frame.html")));
-    let nodes = refusals.kept(nodes);
+    // Said of the column too: a client in a browser drops the `<html>`.
+    let lang = match templates.language {
+        "" => String::new(),
+        language => format!(" lang=\"{language}\""),
+    };
+    let frame = include_str!("frame.html").replace("<div", &format!("<div{lang}"));
+    let nodes = refusals.kept(reader.read(ours("frame.html", &frame)));
     if nodes.is_some() && !reader.inner.is_empty() {
         let said = "a layout writes `{{ content }}` once, where each mail stands";
-        refusals.say(&At::start(&layout).refused(said));
+        refusals.say(At::start(&layout).refused(said));
     }
     let mut sheet = Sheet::new(refusals);
     let base = At::whole(&ours("base.css", include_str!("base.css")));
@@ -225,8 +266,9 @@ fn page(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Option<To
     sheet.dress(&mut nodes, &mut Vec::new());
     outlook::tell(&mut nodes);
 
+    let head = HEAD.replace("<html", &format!("<html{lang}"));
     let mut code = quote_spanned!(writer.span=>
-        page.raw(#HEAD);
+        page.raw(#head);
         page.text(&subject);
     );
     let head = match sheet.head() {
@@ -247,8 +289,8 @@ mod tests {
 
     use super::*;
 
-    /// A crate of its own, `files` in it, its mail `src/posts/post.html`.
-    struct Crate(tempfile::TempDir);
+    /// A crate of its own, `files` in it, its mail `src/posts/post.html` in a language.
+    struct Crate(tempfile::TempDir, &'static str);
 
     impl Crate {
         fn holding(files: &[(&str, &str)]) -> Self {
@@ -258,20 +300,22 @@ mod tests {
                 std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
                 std::fs::write(path, text).expect("written");
             }
-            Self(root)
+            Self(root, "")
         }
 
         /// The HTML its mail says itself, or what it is refused for.
         fn written(&self) -> Result<String, String> {
             let templates = Templates {
                 root: self.0.path().to_owned(),
+                language: self.1,
                 read: RefCell::default(),
             };
             let span = Span::call_site();
+            let refusals = Refusals::default();
             let mut writer = Writer {
                 key: span,
                 span,
-                fields: "`PostMail`: its one field is `name`".to_owned(),
+                fields: "`PostMail`: its one field is `name`",
                 known: vec![Known {
                     names: vec!["name".to_owned()],
                     read: quote!(&mail.name),
@@ -281,11 +325,11 @@ mod tests {
                 files: Vec::new(),
                 raw: String::new(),
                 named: 0,
-                refusals: Refusals::default(),
+                refusals: &refusals,
             };
             let file = templates.open(&self.0.path().join("src/posts/post.html"));
             let page = page(file.expect("a template"), &templates, &mut writer);
-            let refused = writer.refusals.take().join("\n\n");
+            let refused = refusals.take().join("\n\n");
             if !refused.is_empty() {
                 let root = format!("{}/", self.0.path().display());
                 return Err(refused.replace(&root, ""));
@@ -617,6 +661,11 @@ mod tests {
                 "HTML's own word is `class`",
                 "1:4",
             ),
+            (
+                "{% trans %}Hello",
+                "a mail is written whole in each language",
+                "1:1",
+            ),
             ("Hi {name}", "`{name}` is sent as these words", "1:4"),
             (
                 "<a href=\"https://a.test/{ name:.2 }\">x</a>",
@@ -916,6 +965,11 @@ mod tests {
         assert!(page.contains(&panel), "{page}");
         let space = "mso-font-width:400%;mso-text-raise:18pt\" hidden>&#8202;&#8202;&#8202;</i><![endif]-->Go<!--[if mso]>";
         assert!(page.contains(space), "{page}");
+        // It says the way and the language its words are read in too, a value included.
+        let page = written("<div class=\"panel\" lang=\"ar\" dir=\"{{ name }}\">x</div>");
+        let page = page.expect("a page");
+        const READ: &str = " dir=\"\" lang=\"ar\" style=\"margin:0 0 16px\"><tr>";
+        assert!(page.contains(READ), "{page}");
         // What is no block of its own line is left as it is.
         let badge = "<div style=\"display:inline-block;padding:4px\">New</div>";
         let page = written(badge).expect("a page");
@@ -999,5 +1053,36 @@ mod tests {
             page.written().as_deref(),
             Ok(format!("<!doctype html>{part}").as_str())
         );
+    }
+
+    #[test]
+    fn what_a_mail_reads_is_read_in_its_language_or_the_next_wider() {
+        let mut held = Crate::holding(&[
+            (
+                "src/posts/post.html",
+                "{% include \"one.html\" %}{% include \"two.html\" %}{% include \"three.html\" %}",
+            ),
+            ("src/posts/one.html", "one, "),
+            ("src/mails/one.pt-BR.html", "um, "),
+            ("src/posts/two.html", "two, "),
+            ("src/mails/two.html", "every mail's, "),
+            ("src/posts/two.pt.html", "dois, "),
+            ("src/posts/three.html", "three"),
+            ("src/mails/layout.html", "en: {{ content }}"),
+            ("src/mails/layout.pt.html", "pt: {{ content }}"),
+        ]);
+        for (language, said) in [
+            ("", "en: one, two, three"),
+            ("fr", "en: one, two, three"),
+            ("pt", "pt: one, dois, three"),
+            ("pt-BR", "pt: um, dois, three"),
+        ] {
+            held.1 = language;
+            let page = held.written().expect(language);
+            assert!(page.contains(said), "{language}: {page}");
+            let says = format!(" lang=\"{language}\"");
+            let times = if language.is_empty() { 0 } else { 2 };
+            assert_eq!(page.matches(&says).count(), times, "{language}: {page}");
+        }
     }
 }

@@ -11,6 +11,8 @@ pub(crate) enum Node {
     /// HTML as the template writes it.
     Raw(String),
     Value(Value),
+    /// One of an element the framework writes beside the template's.
+    Attribute(Attribute),
     Element(Element),
     /// Each condition and what it shows, then what none of them does.
     If(Vec<(Asked, Vec<Self>)>, Vec<Self>),
@@ -34,6 +36,7 @@ pub(crate) struct Element {
     pub(crate) children: Option<Vec<Node>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Attribute {
     pub(crate) name: String,
     /// What stands between its quotes.
@@ -41,6 +44,7 @@ pub(crate) struct Attribute {
     pub(crate) value: Vec<Piece>,
 }
 
+#[derive(Clone)]
 pub(crate) enum Piece {
     /// As the template writes it.
     Raw(String),
@@ -85,8 +89,11 @@ const ELIF: &str = "another condition is written `{% elif count > 1 %}`";
 const LAYOUT: &str = "a mail stands in the layout, `src/mails/layout.html`, where it writes \
                       `{{ content }}`";
 
+const LANGUAGE: &str = "a mail is written whole in each language, `welcome.html` and \
+                        `welcome.fr.html`, which its `subject(…)` names";
+
 /// What other engines write, its spaces left out, and what is written here.
-const ELSEWHERE: [(&str, &str); 15] = [
+const ELSEWHERE: [(&str, &str); 20] = [
     ("{{{", HTML),
     ("{!!", HTML),
     ("{{#each", LOOP),
@@ -106,8 +113,13 @@ const ELSEWHERE: [(&str, &str); 15] = [
     ("{%else", ELIF),
     ("{%elsif", ELIF),
     ("{%extends", LAYOUT),
+    ("{%blocktrans", LANGUAGE),
+    ("{%endblocktrans", LANGUAGE),
     ("{%block", LAYOUT),
     ("{%endblock", LAYOUT),
+    ("{%trans", LANGUAGE),
+    ("{%endtrans", LANGUAGE),
+    ("@lang(", LANGUAGE),
     (
         "{%set",
         "what is worked out is another field of the mail, set in Rust",
@@ -204,7 +216,7 @@ impl Reader<'_> {
         let is_ours = !self.is_elsewhere(tag);
         if is_ours && inside(tag).said() != tag.part(2, tag.said().len() - 2).said() {
             let said = "a tag is written without a dash: HTML reads any spaces as one";
-            self.refusals.say(&tag.refused(said));
+            self.refusals.say(tag.refused(said));
         }
         is_ours
     }
@@ -216,7 +228,7 @@ impl Reader<'_> {
         let known = known.find(|(mark, _)| said.starts_with(mark));
         let known = known.filter(|_| !matches!(said.as_str(), "{%else%}" | "{%else-%}"));
         if let Some((_, here)) = known {
-            self.refusals.say(&at.refused(*here));
+            self.refusals.say(at.refused(*here));
         }
         known.is_some()
     }
@@ -231,7 +243,7 @@ impl Reader<'_> {
             match named {
                 Some((all, name)) if self.fields.iter().any(|field| field == name.trim()) => {
                     let at = words.part(open, open + all.len() + 2);
-                    self.refusals.say(&at.refused(format!(
+                    self.refusals.say(at.refused(format!(
                         "`{}` is sent as these words: a field is written `{{{{ {} }}}}`",
                         at.said(),
                         name.trim()
@@ -304,7 +316,7 @@ impl Reader<'_> {
         if !self.rest().starts_with("<!--") {
             let declared = self.until("<!", ">")?;
             if !self.file().is_free {
-                self.refusals.say(&declared.refused(FRAMED));
+                self.refusals.say(declared.refused(FRAMED));
             }
             return Ok(Some(Node::Raw(declared.said().to_owned())));
         }
@@ -315,7 +327,7 @@ impl Reader<'_> {
         }
         if ["{{", "{%", "{#"].iter().any(|open| said.contains(open)) {
             let said = "a comment Outlook reads holds no value, no tag and no note";
-            self.refusals.say(&comment.refused(said));
+            self.refusals.say(comment.refused(said));
         }
         Ok(Some(Node::Raw(said.to_owned())))
     }
@@ -403,7 +415,7 @@ impl Reader<'_> {
         let opened = self.take(1 + length);
         let name = opened.said()[1..].to_ascii_lowercase();
         if name.is_empty() {
-            self.refusals.say(&opened.refused(
+            self.refusals.say(opened.refused(
                 "`<` opens an element, whose name follows it and is no value's: the character is \
                  written `&lt;`",
             ));
@@ -423,7 +435,7 @@ impl Reader<'_> {
             )),
         };
         if let Some(said) = refused {
-            self.refusals.say(&opened.refused(said));
+            self.refusals.say(opened.refused(said));
         }
         let mut attributes: Vec<Attribute> = Vec::new();
         self.space();
@@ -436,7 +448,7 @@ impl Reader<'_> {
             let Some(attribute) = attribute else { continue };
             if attributes.iter().any(|it| it.name == attribute.name) {
                 let said = format!("`{}` says `{}` twice", opened.said(), attribute.name);
-                self.refusals.say(&attribute.at.refused(said));
+                self.refusals.say(attribute.at.refused(said));
                 continue;
             }
             attributes.push(attribute);
@@ -468,13 +480,13 @@ impl Reader<'_> {
             }
             if let Some(says) = attributes.iter().find(|it| it.name != "type") {
                 self.refusals.say(
-                    &says.at.refused(
+                    says.at.refused(
                         "a `<style>` says all it does between its tags, `@media` included",
                     ),
                 );
             }
             if self.is_branch {
-                self.refusals.say(&whole.refused(
+                self.refusals.say(whole.refused(
                     "a `<style>` holds for the whole mail: a class is chosen by an `{% if %}` \
                      around the element",
                 ));
@@ -521,7 +533,7 @@ impl Reader<'_> {
         };
         let is_refused = refused.is_some();
         if let Some(said) = refused {
-            self.refusals.say(&named.refused(said));
+            self.refusals.say(named.refused(said));
         }
         self.space();
         if !self.takes("=") {
@@ -534,7 +546,7 @@ impl Reader<'_> {
             Some(b'\'') => "'",
             _ => {
                 if !is_refused {
-                    self.refusals.say(&named.refused(format!(
+                    self.refusals.say(named.refused(format!(
                         "`{name}` is written between quotes, `{name}=\"…\"`"
                     )));
                 }
@@ -671,7 +683,7 @@ impl Node {
     /// Each run of nodes it holds.
     pub(crate) fn runs(&mut self) -> Vec<&mut Vec<Self>> {
         match self {
-            Self::Raw(_) | Self::Value(_) => Vec::new(),
+            Self::Raw(_) | Self::Value(_) | Self::Attribute(_) => Vec::new(),
             Self::Element(element) => element.children.iter_mut().collect(),
             Self::If(arms, otherwise) => {
                 let arms = arms.iter_mut().map(|(_, nodes)| nodes);

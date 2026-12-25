@@ -3,9 +3,12 @@
 
 use std::any::{Any, TypeId};
 use std::fmt;
+use std::marker::PhantomData;
 use std::net::IpAddr;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
+use ref_cast::RefCast;
 use tokio::time::Instant;
 
 use crate::ambient::{AmbientValue, Pending, ReadsWithheld, carries_ambient};
@@ -23,7 +26,21 @@ use crate::served_address::ServedAddress;
 /// The edge builds it on its stack for each unit; it is never boxed nor
 /// stored. It is `Send` and not `Sync`: what reads the view mutably takes it
 /// by `&mut`.
-pub struct UnitContext<'a> {
+///
+/// A layer written for one edge names its view, `UnitContext<'_, HttpView>`,
+/// and reads it through [`view`](UnitContext::view); one running on every edge
+/// names none.
+#[derive(RefCast)]
+#[repr(transparent)]
+pub struct UnitContext<'a, V: ?Sized = EveryEdge> {
+    unit: Dispatched<'a>,
+    seen_as: PhantomData<fn(&V)>,
+}
+
+/// The unit as its edge dispatched it, whichever view a layer reads it
+/// through: reached by no other crate, whose `UnitContext` is the edge's to
+/// build.
+pub struct Dispatched<'a> {
     handler: &'a Handler,
     view: &'a mut (dyn UnitView + 'static),
     peer: Option<Peer>,
@@ -35,10 +52,91 @@ pub struct UnitContext<'a> {
     failed_inner: Option<Failure>,
 }
 
+impl<V: ?Sized> UnitContext<'_, V> {
+    /// The edge's view of the unit.
+    pub fn view(&self) -> &V
+    where
+        Self: NamesAView<View = V>,
+    {
+        self.named_view()
+    }
+
+    /// The edge's view of the unit, mutably: to rewrite the answer, or give one
+    /// instead of the rest of the unit.
+    pub fn view_mut(&mut self) -> &mut V
+    where
+        Self: NamesAView<View = V>,
+    {
+        self.named_view_mut()
+    }
+}
+
+/// A context naming its edge's view. Asked by the two methods, never by their
+/// `impl`, so a context naming none is told what to write.
+#[diagnostic::on_unimplemented(
+    message = "this layer names no edge's view, so its context has none to read",
+    label = "this context names no edge's view",
+    note = "name the view in the `impl` and in the context: `impl Interceptor<HttpView> for …`, \
+            or `impl ExceptionFilter<HttpView> for …`, handed `cx: &mut UnitContext<'_, \
+            HttpView>`",
+    note = "a guard, or a layer running on several edges, reads `cx.switch_to::<HttpView>()`, \
+            `None` on another edge"
+)]
+pub trait NamesAView {
+    /// The view it names.
+    type View: ?Sized;
+
+    #[doc(hidden)]
+    fn named_view(&self) -> &Self::View;
+
+    #[doc(hidden)]
+    fn named_view_mut(&mut self) -> &mut Self::View;
+}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitView> NamesAView for UnitContext<'_, V> {
+    type View = V;
+
+    fn named_view(&self) -> &V {
+        match self.switch_to::<V>() {
+            Some(view) => view,
+            None => unreachable!("a context names the view of the unit it was made of"),
+        }
+    }
+
+    fn named_view_mut(&mut self) -> &mut V {
+        match self.switch_to_mut::<V>() {
+            Some(view) => view,
+            None => unreachable!("a context names the view of the unit it was made of"),
+        }
+    }
+}
+
+/// A layer written for one edge reads what every layer does.
+impl<'a, V: UnitView> Deref for UnitContext<'a, V> {
+    type Target = UnitContext<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        UnitContext::ref_cast(&self.unit)
+    }
+}
+
+impl<V: UnitView> DerefMut for UnitContext<'_, V> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        UnitContext::ref_cast_mut(&mut self.unit)
+    }
+}
+
 impl<'a> UnitContext<'a> {
+    /// This context naming the edge's view, when that view is a `V`.
+    pub(crate) fn naming<V: UnitView>(&mut self) -> Option<&mut UnitContext<'a, V>> {
+        self.switch_to::<V>()?;
+        Some(UnitContext::ref_cast_mut(&mut self.unit))
+    }
+
     /// The unit of work running.
     pub fn unit(&self) -> Unit {
-        self.handler.unit()
+        self.unit.handler.unit()
     }
 
     /// The framework edge dispatching the unit; `None` off the framework
@@ -49,31 +147,32 @@ impl<'a> UnitContext<'a> {
 
     /// The dispatch site the unit runs: its method and its host.
     pub fn handler(&self) -> &'a Handler {
-        self.handler
+        self.unit.handler
     }
 
     /// Reads what the site declared.
     pub fn reflector(&self) -> Reflector<'a> {
-        self.handler.reflector()
+        self.unit.handler.reflector()
     }
 
     /// Where the unit is served, as its edge's view states it.
     pub fn served_address(&self) -> Option<ServedAddress<'_>> {
-        self.view.served_address()
+        self.unit.view.served_address()
     }
 
     /// Who is on the other end, as far as the edge can tell.
     pub fn peer(&self) -> Option<Peer> {
-        self.peer
+        self.unit.peer
     }
 
     /// When the unit must end by, when its edge bounds it.
     pub fn deadline(&self) -> Option<Instant> {
-        self.deadline
+        self.unit.deadline
     }
 
     /// The edge's view of the unit, when it is a `V`; `None` for another
-    /// edge's view.
+    /// edge's view. A layer running on one edge alone names its view instead,
+    /// and reads it with [`view`](UnitContext::view).
     ///
     /// ```
     /// use nest_rs_core::{UnitContext, UnitView};
@@ -107,13 +206,13 @@ impl<'a> UnitContext<'a> {
     /// assert!(cx.switch_to::<JobView>().is_none());
     /// ```
     pub fn switch_to<V: UnitView>(&self) -> Option<&V> {
-        let view: &dyn Any = &*self.view;
+        let view: &dyn Any = &*self.unit.view;
         view.downcast_ref()
     }
 
     /// The edge's view of the unit, mutably, when it is a `V`.
     pub fn switch_to_mut<V: UnitView>(&mut self) -> Option<&mut V> {
-        let view: &mut dyn Any = &mut *self.view;
+        let view: &mut dyn Any = &mut *self.unit.view;
         view.downcast_mut()
     }
 
@@ -121,13 +220,14 @@ impl<'a> UnitContext<'a> {
     /// its type lets it cross: recorded now, installed once the running stage
     /// has passed, so a denied unit installs nothing.
     pub fn attach<T: AmbientValue>(&mut self, value: T) {
-        self.pending.attach(Arc::new(value));
+        self.unit.pending.attach(Arc::new(value));
     }
 
     /// The `T` this unit carries: attached earlier in this stage, else
     /// ambient.
     pub fn ambient<T: AmbientValue>(&self) -> Option<Arc<T>> {
-        self.pending
+        self.unit
+            .pending
             .get::<T>()
             .or_else(crate::ambient::ambient::<T>)
     }
@@ -148,22 +248,22 @@ impl<'a> UnitContext<'a> {
     /// Record what the rest of the unit came to, for the interceptor whose
     /// `next` ran it.
     pub(crate) fn set_failed_inner(&mut self, failed: Option<&Failure>) {
-        self.failed_inner = failed.map(Failure::shared);
+        self.unit.failed_inner = failed.map(Failure::shared);
     }
 
     /// The failure recorded since the last [`set_failed_inner`](Self::set_failed_inner).
     pub(crate) fn take_failed_inner(&mut self) -> Option<Failure> {
-        self.failed_inner.take()
+        self.unit.failed_inner.take()
     }
 }
 
-impl fmt::Debug for UnitContext<'_> {
+impl<V: ?Sized> fmt::Debug for UnitContext<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UnitContext")
-            .field("handler", self.handler)
-            .field("peer", &self.peer)
-            .field("deadline", &self.deadline)
-            .field("pending", &self.pending)
+            .field("handler", self.unit.handler)
+            .field("peer", &self.unit.peer)
+            .field("deadline", &self.unit.deadline)
+            .field("pending", &self.unit.pending)
             .finish_non_exhaustive()
     }
 }
@@ -177,6 +277,25 @@ pub trait UnitView: Any + Send {
     fn served_address(&self) -> Option<ServedAddress<'_>> {
         None
     }
+}
+
+/// The units of every edge: what a layer naming no view runs on, and what
+/// [`UnitContext<'_>`](UnitContext) reads a unit as.
+pub struct EveryEdge {
+    /// Unsized, so the compiler holds it apart from every edge's view and a
+    /// layer naming none is one of each.
+    _units: [()],
+}
+
+/// The view of the units one framework edge dispatches: what a layer written for
+/// that edge alone names.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an edge's view",
+    label = "expected an edge's view, such as `HttpView`"
+)]
+pub trait EdgeView: UnitView {
+    /// The edge whose units it is the view of.
+    const EDGE: Edge;
 }
 
 /// Who is on the other end of a unit, as far as its edge can tell.
@@ -211,39 +330,42 @@ pub fn new_unit_context<'a>(
     deadline: Option<Instant>,
 ) -> UnitContext<'a> {
     UnitContext {
-        handler,
-        view,
-        peer,
-        deadline,
-        pending: Pending::default(),
-        failed_inner: None,
+        unit: Dispatched {
+            handler,
+            view,
+            peer,
+            deadline,
+            pending: Pending::default(),
+            failed_inner: None,
+        },
+        seen_as: PhantomData,
     }
 }
 
 /// What the running stage attached, taken for its install once the stage has
 /// passed.
 pub fn take_pending(cx: &mut UnitContext<'_>) -> Pending {
-    std::mem::take(&mut cx.pending)
+    std::mem::take(&mut cx.unit.pending)
 }
 
 /// What the running stage attached so far, left for its install: what an
 /// edge's stage records for work its unit runs off its task.
 pub fn pending_of<'c>(cx: &'c UnitContext<'_>) -> &'c Pending {
-    &cx.pending
+    &cx.unit.pending
 }
 
 /// Whether the unit `cx` describes carries a value of the type `type_id` names,
 /// attached by its running stage or ambient: what an edge reads of a type a
 /// declaration named, with no `T` in hand.
 pub fn carries(cx: &UnitContext<'_>, type_id: TypeId) -> bool {
-    cx.pending.holds_type(type_id) || crate::ambient::carries(type_id)
+    cx.unit.pending.holds_type(type_id) || crate::ambient::carries(type_id)
 }
 
 /// Withhold from the reads of the unit `cx` describes what its guards attached
 /// and its request carried: its posture names nothing. With nothing attached
 /// and nothing carried it reads none anyway, and nothing is marked.
 pub fn withhold_from_reads(cx: &mut UnitContext<'_>) {
-    if !cx.pending.is_empty() || carries_ambient() {
+    if !cx.unit.pending.is_empty() || carries_ambient() {
         cx.attach(ReadsWithheld);
     }
 }
@@ -325,6 +447,25 @@ mod tests {
             Some("edited")
         );
         assert_eq!((cx.peer(), cx.deadline()), (None, None));
+    }
+
+    #[test]
+    fn a_context_naming_its_units_view_reads_it_and_what_every_layer_does() {
+        let mut view = SocketView { event: "send" };
+        let mut cx = new_unit_context(&SEND, &mut view, None, None);
+        assert!(cx.naming::<JobView>().is_none(), "another edge's view");
+
+        let named = cx.naming::<SocketView>().expect("the unit's own view");
+        assert_eq!(named.view().event, "send");
+        named.view_mut().event = "edited";
+        named.attach(Author("dave"));
+        assert_eq!(named.unit(), MESSAGE);
+        assert_eq!(
+            cx.ambient::<Author>().as_deref(),
+            Some(&Author("dave")),
+            "one unit, whichever view reads it",
+        );
+        assert_eq!(view.event, "edited");
     }
 
     #[derive(Debug, PartialEq)]

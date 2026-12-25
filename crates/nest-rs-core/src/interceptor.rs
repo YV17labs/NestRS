@@ -20,10 +20,15 @@ use crate::layer_chain::__private::{GlobalLayer, ResolvedLayer};
 use crate::layer_chain::LayerSpec;
 use crate::outcome::Outcome;
 use crate::site::UnitChains;
-use crate::unit_context::{UnitContext, take_pending};
+use crate::unit_context::{EdgeView, EveryEdge, UnitContext, take_pending};
+use crate::viewed::{UnitsOf, Viewed};
 
 /// Around one unit on any edge: before the rest of it, after it, or instead of
 /// it — answering through the edge's view when that view can hold a reply.
+///
+/// One written for a single edge names its view, `impl Interceptor<HttpView>`,
+/// and reads it with [`cx.view()`](UnitContext::view): bound on another edge, it
+/// does not compile. One naming none runs on every edge's units.
 ///
 /// An interceptor runs at the handler stage, after the guards and the
 /// posture's class gate, unless its module declares it at the unit stage
@@ -74,7 +79,7 @@ use crate::unit_context::{UnitContext, take_pending};
 /// #     declare_handler, declare_site, declare_unit, dispatch, exception_filter, interceptor,
 /// #     new_unit_context,
 /// # };
-/// # use nest_rs_core::{Handler, Posture, UnitView, operation_log::Kind};
+/// # use nest_rs_core::{EveryEdge, Handler, Posture, UnitView, operation_log::Kind};
 /// # struct Chat;
 /// # struct ChatView;
 /// # impl UnitView for ChatView {}
@@ -94,8 +99,8 @@ use crate::unit_context::{UnitContext, take_pending};
 /// # });
 /// # fn layers() -> SiteLayers {
 /// #     SiteLayers {
-/// #         method_interceptors: vec![interceptor::<AuditInterceptor>(), interceptor::<Arc<AuditInterceptor>>(), interceptor::<Arc<Arc<AuditInterceptor>>>()],
-/// #         method_exception_filters: vec![exception_filter::<OpaqueExceptionFilter>()],
+/// #         method_interceptors: vec![interceptor::<EveryEdge, AuditInterceptor>(), interceptor::<EveryEdge, Arc<AuditInterceptor>>(), interceptor::<EveryEdge, Arc<Arc<AuditInterceptor>>>()],
+/// #         method_exception_filters: vec![exception_filter::<EveryEdge, OpaqueExceptionFilter>()],
 /// #         ..SiteLayers::default()
 /// #     }
 /// # }
@@ -124,16 +129,39 @@ use crate::unit_context::{UnitContext, take_pending};
 /// # }
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not an interceptor",
-    label = "bound as an interceptor here",
-    note = "implement `Interceptor` for it — `async fn intercept(&self, cx: &mut \
-            UnitContext<'_>, next: Next<'_>) -> Outcome` — beside `Layer`"
+    message = "`{Self}` is not an interceptor of `{V}` units",
+    label = "bound at a site whose units are `{V}`",
+    note = "write `impl Interceptor<{V}> for {Self}`, or `impl Interceptor for {Self}` to run on \
+            every edge's units — `async fn intercept(&self, cx: &mut UnitContext<'_, {V}>, next: \
+            Next<'_>) -> Outcome` — beside `Layer`",
+    note = "one written for a single edge is bound to its units: on a host of that edge, in \
+            `GlobalInterceptors<(…), HttpView>`, or by `#[interceptor(stage = unit, view = \
+            HttpView)]`"
 )]
 #[async_trait]
-pub trait Interceptor: Layer {
+pub trait Interceptor<V: UnitsOf + ?Sized = EveryEdge>: Layer {
     /// Run around one unit: call `next.run(cx)` once to run the rest of it,
     /// or answer instead of it.
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome;
+    async fn intercept(&self, cx: &mut UnitContext<'_, V>, next: Next<'_>) -> Outcome;
+}
+
+/// An interceptor naming no view runs on every edge's units, so on each one's.
+#[diagnostic::do_not_recommend]
+impl<V: EdgeView, I: Interceptor> Interceptor<V> for I {
+    fn intercept<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        cx: &'life1 mut UnitContext<'life2, V>,
+        next: Next<'life3>,
+    ) -> Pin<Box<dyn Future<Output = Outcome> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        <I as Interceptor>::intercept(self, cx, next)
+    }
 }
 
 // Hand-written to match what `#[async_trait]` generates: the macro would box
@@ -275,17 +303,19 @@ impl fmt::Debug for InterceptorSpec {
     }
 }
 
-/// The [`InterceptorSpec`] of `I`, the provider of that type a module imports.
-pub fn interceptor<I: Interceptor>() -> InterceptorSpec {
-    InterceptorSpec(layer_spec::<I>())
+/// The [`InterceptorSpec`] of `I`, the provider of that type a module imports,
+/// bound at a site whose units' view is `V`.
+pub fn interceptor<V: UnitsOf + ?Sized, I: Interceptor<V>>() -> InterceptorSpec {
+    InterceptorSpec(layer_spec::<V, I>())
 }
 
-fn layer_spec<I: Interceptor>() -> LayerSpec<dyn Interceptor> {
+fn layer_spec<V: UnitsOf + ?Sized, I: Interceptor<V>>() -> LayerSpec<dyn Interceptor> {
     LayerSpec::new(TypeId::of::<I>(), type_name::<I>(), |container| {
         container
             .get::<I>()
-            .map(|interceptor| interceptor as Arc<dyn Interceptor>)
+            .map(|interceptor| Arc::new(Viewed::<V, I>::new(interceptor)) as Arc<dyn Interceptor>)
     })
+    .running_on(V::holds)
 }
 
 /// The interceptors every unit runs at the handler stage, after its guards and
@@ -299,6 +329,10 @@ fn layer_spec<I: Interceptor>() -> LayerSpec<dyn Interceptor> {
 /// An interceptor that must run around the guards — a timing, a challenge
 /// stamped on a refusal — is declared `#[interceptor(stage = unit)]` by its
 /// module instead.
+///
+/// It runs around every edge's units; one naming a view, `GlobalInterceptors<(…),
+/// HttpView>`, around that edge's alone and beside this one, in the order the
+/// root lists them.
 ///
 /// ```
 /// use nest_rs_core::{
@@ -326,11 +360,37 @@ fn layer_spec<I: Interceptor>() -> LayerSpec<dyn Interceptor> {
 /// # Ok(())
 /// # }
 /// ```
-pub struct GlobalInterceptors<I: GlobalInterceptorList>(PhantomData<fn() -> I>);
+pub struct GlobalInterceptors<I, V = EveryEdge>(PhantomData<fn(&V) -> I>)
+where
+    I: GlobalInterceptorList<V>,
+    V: UnitsOf + ?Sized;
+
+/// An interceptor of the units whose view is `V`, asked where it is declared for
+/// more than one host: in the app's list, or by its module.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an interceptor of the units it is declared for",
+    label = "declared for the units of the view named here, every edge's when none is",
+    note = "written for one edge, it is declared with that edge's view: in the app's list, \
+            `GlobalInterceptors<(…), HttpView>`; on the struct, `#[interceptor(stage = unit, \
+            view = HttpView)]`",
+    note = "written for every edge, it is `impl Interceptor for {Self}` — `async fn \
+            intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome` — beside \
+            `Layer`"
+)]
+pub trait DeclaredInterceptor<V: UnitsOf + ?Sized = EveryEdge>: Interceptor<V> {}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitsOf + ?Sized, I: Interceptor<V>> DeclaredInterceptor<V> for I {}
 
 /// A tuple of interceptors — `(AuditInterceptor,)` to eight of them — run in the order
 /// written. Sealed: only tuples are lists.
-pub trait GlobalInterceptorList: listed::Listed + 'static {
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of interceptors",
+    label = "expected a list, `(AuditInterceptor,)`",
+    note = "the list first, the view second: `GlobalInterceptors<(AuditInterceptor,), HttpView>`",
+    note = "a list is a tuple of one to eight interceptors, and one alone keeps its comma"
+)]
+pub trait GlobalInterceptorList<V: ?Sized = EveryEdge>: listed::Listed<V> + 'static {
     /// Each interceptor's spec, in order.
     #[doc(hidden)]
     fn __specs() -> Vec<LayerSpec<dyn Interceptor>>;
@@ -341,15 +401,16 @@ pub trait GlobalInterceptorList: listed::Listed + 'static {
 }
 
 mod listed {
-    pub trait Listed {}
+    pub trait Listed<V: ?Sized> {}
 }
 
 crate::__global_layer_pool! {
     pool: GlobalInterceptors,
-    list: GlobalInterceptorList,
-    sealed: listed::Listed,
+    view: V: UnitsOf,
+    list: GlobalInterceptorList<V>,
+    sealed: listed::Listed<V>,
     layer: dyn Interceptor,
-    each: Interceptor => layer_spec,
+    each: DeclaredInterceptor<V> => layer_spec,
 }
 
 impl GlobalLayer for dyn Interceptor {
@@ -360,9 +421,10 @@ impl GlobalLayer for dyn Interceptor {
 /// `interceptor` is private: its tier-2 items live here, reached only through
 /// the crate's `__private`.
 pub(crate) mod __private {
-    use super::{Interceptor, layer_spec};
+    use super::{DeclaredInterceptor, Interceptor, layer_spec};
     use crate::container::ContainerBuilder;
     use crate::layer_chain::LayerSpec;
+    use crate::viewed::UnitsOf;
 
     /// An interceptor a module brings around every unit it serves, attached to
     /// its provider so only an imported module's reaches a site.
@@ -370,10 +432,12 @@ pub(crate) mod __private {
         pub(crate) spec: LayerSpec<dyn Interceptor>,
     }
 
-    /// Register `I`, already provided, at the unit stage — what
-    /// `#[interceptor(stage = unit)]` expands to.
-    pub fn register_interceptor<I: Interceptor>(builder: ContainerBuilder) -> ContainerBuilder {
-        let spec = layer_spec::<I>();
+    /// Register `I`, already provided, at the unit stage of the units whose
+    /// view is `V` — what `#[interceptor(stage = unit)]` expands to.
+    pub fn register_interceptor<V: UnitsOf + ?Sized, I: DeclaredInterceptor<V>>(
+        builder: ContainerBuilder,
+    ) -> ContainerBuilder {
+        let spec = layer_spec::<V, I>();
         tracing::debug!(
             target: crate::target::LAYERS,
             layer = crate::type_name::shorten(spec.name),

@@ -22,14 +22,16 @@ pub fn scoped_specs(paths: &[Path], erased: TokenStream2) -> TokenStream2 {
     quote! { ::std::vec![#(#entries),*] }
 }
 
-/// `Vec<InterceptorSpec>` for a scope's `#[use_interceptors(...)]` paths.
-pub fn interceptor_specs(paths: &[Path]) -> TokenStream2 {
-    quote! { ::std::vec![#(::nest_rs_core::__private::interceptor::<#paths>()),*] }
+/// `Vec<InterceptorSpec>` for a scope's `#[use_interceptors(...)]` paths, each
+/// held to the units whose view is `view`.
+pub fn interceptor_specs(paths: &[Path], view: &TokenStream2) -> TokenStream2 {
+    quote! { ::std::vec![#(::nest_rs_core::__private::interceptor::<#view, #paths>()),*] }
 }
 
-/// `Vec<ExceptionFilterSpec>` for a scope's `#[use_exception_filters(...)]` paths.
-pub fn exception_filter_specs(paths: &[Path]) -> TokenStream2 {
-    quote! { ::std::vec![#(::nest_rs_core::__private::exception_filter::<#paths>()),*] }
+/// `Vec<ExceptionFilterSpec>` for a scope's `#[use_exception_filters(...)]`
+/// paths, each held to the units whose view is `view`.
+pub fn exception_filter_specs(paths: &[Path], view: &TokenStream2) -> TokenStream2 {
+    quote! { ::std::vec![#(::nest_rs_core::__private::exception_filter::<#view, #paths>()),*] }
 }
 
 /// `Vec<TypeId>` for `#[force_guards(...)]` — the Layer-System opt-in that lets

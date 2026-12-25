@@ -1,15 +1,16 @@
 //! [`HttpView`], the HTTP edge's view of the request it dispatches.
 
 use nest_rs_core::__private::new_unit_context;
-use nest_rs_core::{Handler, ServedAddress, Settled, UnitContext, UnitView};
+use nest_rs_core::{Edge, EdgeView, Handler, ServedAddress, Settled, UnitContext, UnitView};
 use nest_rs_guards::Denial;
 
 use crate::request::Request;
 use crate::response::Response;
 
-/// The HTTP edge's view of one request: what a guard reads through
-/// [`HttpView::of`] — the request, head and body — the route it matched, and,
-/// once the unit answered, the response a layer around it reads or rewrites.
+/// The HTTP edge's view of one request — the request, head and body — the
+/// route it matched, and, once the unit answered, the response a layer around
+/// it reads or rewrites: what a guard reads through [`HttpView::of`], and what
+/// an interceptor or an exception filter written for HTTP names.
 ///
 /// A guard that reads the body sets it back for the handler:
 ///
@@ -50,9 +51,9 @@ use crate::response::Response;
 /// struct MaintenanceInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for MaintenanceInterceptor {
-///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-///         let http = HttpView::of(cx)?;
+/// impl Interceptor<HttpView> for MaintenanceInterceptor {
+///     async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+///         let http = cx.view_mut();
 ///         if http.request().header("x-maintenance").is_some() {
 ///             let closed = Response::builder()
 ///                 .status(StatusCode::SERVICE_UNAVAILABLE)
@@ -60,7 +61,7 @@ use crate::response::Response;
 ///             return Ok(http.respond(closed));
 ///         }
 ///         let outcome = next.run(cx).await;
-///         if let Some(response) = HttpView::of(cx)?.response_mut() {
+///         if let Some(response) = cx.view_mut().response_mut() {
 ///             response
 ///                 .headers_mut()
 ///                 .insert("x-served-by", HeaderValue::from_static("api"));
@@ -72,6 +73,10 @@ use crate::response::Response;
 pub struct HttpView {
     request: Request,
     response: Option<Response>,
+}
+
+impl EdgeView for HttpView {
+    const EDGE: Edge = Edge::Http;
 }
 
 impl UnitView for HttpView {

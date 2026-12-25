@@ -15,9 +15,9 @@ help: the trait `Discoverable` is not implemented for `PaymentsConfig`
              AuthzGuard<F>
              DevelopmentOnlyGuard
              EndpointGuards<V, G>
-             GlobalExceptionFilters<L>
+             GlobalExceptionFilters<L, V>
              GlobalGuards<L>
-             GlobalInterceptors<L>
+             GlobalInterceptors<L, V>
              GlobalPipes<L>
            and $N others
 
@@ -38,9 +38,9 @@ help: the trait `Discoverable` is not implemented for `PaymentsConfig`
              AuthzGuard<F>
              DevelopmentOnlyGuard
              EndpointGuards<V, G>
-             GlobalExceptionFilters<L>
+             GlobalExceptionFilters<L, V>
              GlobalGuards<L>
-             GlobalInterceptors<L>
+             GlobalInterceptors<L, V>
              GlobalPipes<L>
            and $N others
 

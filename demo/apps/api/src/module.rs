@@ -1,5 +1,6 @@
 use nest_rs::core::{GlobalInterceptors, module};
 use nest_rs::health::HealthModule;
+use nest_rs::http::HttpView;
 use nest_rs::openapi::OpenApiModule;
 use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
 use nest_rs::seaorm::SeaOrmDatabaseModule;
@@ -31,6 +32,6 @@ use features::users::{UsersGraphqlModule, UsersHttpModule};
         AudioHttpModule,
         AudioScheduleModule,
     ],
-    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,), HttpView>],
 )]
 pub struct ApiModule;

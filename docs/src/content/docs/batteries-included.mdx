@@ -249,6 +249,7 @@ Listing a host brings its edge. A binding to a backend is imported at the root:
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 use nest_rs::core::{GlobalInterceptors, module};
 use nest_rs::health::HealthModule;
+use nest_rs::http::HttpView;
 // …
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 // …
@@ -265,7 +266,7 @@ use features::posts::{PostsGraphqlModule, PostsHttpModule};
         PostsGraphqlModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,), HttpView>],
 )]
 pub struct ApiModule;
 ```

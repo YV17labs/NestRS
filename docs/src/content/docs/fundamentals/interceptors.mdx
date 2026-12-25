@@ -8,19 +8,19 @@ sidebar:
 An interceptor wraps a unit. It sees it before the handler runs, holds the outcome
 after, and calls `next.run(cx)` in between:
 
-```rust title="crates/features/src/trace/interceptor.rs"
+```rust title="crates/features/src/trace/http/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
 use nest_rs::http::{HeaderValue, HttpView};
 
 #[injectable]
 #[derive(Layer)]
-pub struct TraceInterceptor;
+pub struct TraceHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for TraceInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for TraceHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        if let Some(resp) = HttpView::of(cx).ok().and_then(HttpView::response_mut) {
+        if let Some(resp) = cx.view_mut().response_mut() {
             resp.headers_mut().insert("x-trace", HeaderValue::from_static("hit"));
         }
         outcome
@@ -45,9 +45,9 @@ cargo add nest-rs
 
 | To | Write |
 |---|---|
-| decorate the reply, with a header for one | `HttpView::of(cx)?.response_mut()`, once `next.run(cx)` returned; the request is still beside it, all but its body |
+| decorate the reply, with a header for one | `cx.view_mut().response_mut()`, once `next.run(cx)` returned; the request is still beside it, all but its body |
 | time the unit | an `Instant` taken before `next.run(cx)`, read after |
-| answer instead, from a cache for one | `HttpView::of(cx)?.respond(..)`, returning its `Settled` without running the rest |
+| answer instead, from a cache for one | `cx.view_mut().respond(..)`, returning its `Settled` without running the rest |
 | audit the unit | the outcome `next.run(cx)` returned, as [the demo's posts controller](https://github.com/YV17labs/NestRS/blob/HEAD/demo/crates/features/src/posts/http/interceptor.rs) does |
 
 Correlation and request scope are not on that list: the edge installs them before any
@@ -55,12 +55,13 @@ layer runs ([Correlation](/fundamentals/correlation/)).
 
 ### Wrapping the handler
 
-An interceptor is a provider implementing one method, the same on every edge:
+An interceptor is a provider implementing one method, the same on every edge. `V` is the
+view of the edge it is written for:
 
 ```rust title="nest_rs::core::Interceptor"
 #[async_trait]
-pub trait Interceptor: Layer {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome;
+pub trait Interceptor<V = EveryEdge>: Layer {
+    async fn intercept(&self, cx: &mut UnitContext<'_, V>, next: Next<'_>) -> Outcome;
 }
 ```
 
@@ -72,6 +73,39 @@ doing neither does not compile. `next.run(cx)` consumes `next`, so the rest runs
 the interceptor ahead of its stage's others in one scope. Import `async_trait` from
 `nest_rs::core`: an `async fn` written without it does not match the trait (`E0195`).
 
+### Naming its edge
+
+An interceptor of one edge names that edge's view, in its `impl` and in its context. One
+of every edge names none:
+
+```rust title="nest_rs::core::Interceptor"
+impl Interceptor<HttpView> for AuditHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+        /* cx.view() is the HttpView */
+    }
+}
+
+impl Interceptor for TimingInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        /* runs on every edge: cx.unit() says which unit this is */
+    }
+}
+```
+
+Each edge has [its view](/fundamentals/execution-context/#switching-to-the-edges-view).
+Bound on another edge, the first one does not compile, and the error points at the
+attribute:
+
+```text
+error[E0277]: `AuditHttpInterceptor` is not an interceptor of `GraphqlView` units
+   |
+   | #[use_interceptors(AuditHttpInterceptor)]
+   |                    ^^^^^^^^^^^^^^^^^^^^ bound at a site whose units are `GraphqlView`
+```
+
+Name the view even when the interceptor reads nothing of it: one that names none compiles
+on every host.
+
 ### Adding a response header
 
 Reach the reply through the HTTP view, once the rest of the unit ran:
@@ -82,10 +116,10 @@ Reach the reply through the HTTP view, once the rest of the unit ran:
 pub struct NoIndexHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for NoIndexHttpInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for NoIndexHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        if let Some(resp) = HttpView::of(cx).ok().and_then(HttpView::response_mut) {
+        if let Some(resp) = cx.view_mut().response_mut() {
             resp.headers_mut()
                 .insert("x-robots-tag", HeaderValue::from_static("noindex"));
         }
@@ -104,9 +138,9 @@ A module's `providers` lists the interceptor, and one of three scopes binds it:
 
 | Scope | Binding | Runs around |
 |---|---|---|
-| **App** | `GlobalInterceptors<(TraceInterceptor,)>` in the providers of the module the app boots | every unit's handler, on every edge |
-| **Host** | `#[use_interceptors(TraceInterceptor)]` on the controller, resolver, gateway, MCP host or worker block | each of its handlers |
-| **Handler** | `#[use_interceptors(TraceInterceptor)]` beside a verb | that handler |
+| **App** | `GlobalInterceptors<(TraceHttpInterceptor,), HttpView>` in the providers of the module the app boots | every handler of HTTP; a list naming no view runs on every edge |
+| **Host** | `#[use_interceptors(TraceHttpInterceptor)]` on a controller; one of its own edge, or of every edge, on a resolver, gateway, MCP host or worker block | each of its handlers |
+| **Handler** | `#[use_interceptors(TraceHttpInterceptor)]` beside a verb | that handler |
 
 ### Binding to a controller or a route
 
@@ -115,7 +149,7 @@ beside a verb, around that route alone:
 
 ```rust title="crates/features/src/posts/http/controller.rs"
 #[controller(path = "/posts")]
-#[use_interceptors(TraceInterceptor)]
+#[use_interceptors(TraceHttpInterceptor)]
 pub struct PostsController {
     #[inject]
     svc: Arc<PostsService>,
@@ -140,29 +174,27 @@ once](/fundamentals/request-lifecycle/#one-pool-per-family).
 
 ### Binding to the whole app
 
-The demo's API audits every write it admits. The interceptor says which units it serves:
+The demo's API audits every write it admits. The interceptor names HTTP's view:
 
 ```rust title="crates/features/src/audit/http/interceptor.rs (from the demo, abridged)"
 #[injectable]
+#[derive(Layer)]
 pub struct AuditHttpInterceptor;
 
-impl Layer for AuditHttpInterceptor {
-    fn serves(&self, unit: Unit) -> bool {
-        unit.edge() == Some(Edge::Http)
-    }
-}
-
 #[async_trait]
-impl Interceptor for AuditHttpInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for AuditHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        // …
+        let view = cx.view();
+        if !view.request().method().is_safe() {
+            // …
+        }
         outcome
     }
 }
 ```
 
-The module the app boots lists it, the first listed outermost:
+The module the app boots lists it, and the list names the same view:
 
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 #[module(
@@ -171,19 +203,28 @@ The module the app boots lists it, the first listed outermost:
         AuditHttpModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,), HttpView>],
 )]
 pub struct ApiModule;
 ```
 
-`serves` is read once, as the list is composed for a site: another edge's unit never
-runs it. The list registers what it names, so the interceptor's own module may list it or
-not.
+An interceptor of every edge goes in a list of its own, naming no view:
+
+```rust title="apps/api/src/module.rs"
+providers = [
+    GlobalInterceptors<(TimingInterceptor,)>,
+    GlobalInterceptors<(AuditHttpInterceptor,), HttpView>,
+],
+```
+
+A route runs both, in the order the module lists them, the first outermost; a GraphQL
+field runs the first alone. The list registers what it names, so the interceptor's own
+module may list it or not.
 
 The boot fails, naming the interceptor, when the list cannot build it from the app
-module's imports or it is not a singleton. It fails too on a second list, or one that an
-imported module declares. A singleton of yours injecting the interceptor needs it in a
-module's `providers`.
+module's imports or it is not a singleton. It fails too on two lists of one view, or on
+one that an imported module declares. A singleton of yours injecting the interceptor needs
+it in a module's `providers`.
 
 ### Running at the unit stage
 
@@ -213,6 +254,9 @@ It observes what the guards refused and what the router answers itself, a `404` 
 - every WebSocket message, one no handler reads included;
 - every MCP operation, job attempt, tick and listener call.
 
+One written for one edge says so there too, `#[interceptor(stage = unit, view = HttpView)]`
+over its `impl Interceptor<HttpView>`.
+
 `Server-Timing` and the challenge an OAuth resource adds to a `401` sit there. Writing
 `stage = unit` is the line that opens it: a bare `#[interceptor]` does not compile, and a
 global interceptor never runs before the access decision.
@@ -228,22 +272,18 @@ which one runs:
 
 ```rust title="crates/features/src/timing/graphql/interceptor.rs"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
-use nest_rs::graphql::{GraphqlView, unit};
+use nest_rs::graphql::GraphqlView;
 
 #[injectable]
 #[derive(Layer)]
 pub struct TimingGraphqlInterceptor;
 
 #[async_trait]
-impl Interceptor for TimingGraphqlInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<GraphqlView> for TimingGraphqlInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, GraphqlView>, next: Next<'_>) -> Outcome {
         let started = std::time::Instant::now();
         let outcome = next.run(cx).await;
-        if cx.unit() == unit::FIELD
-            && let Some(view) = cx.switch_to::<GraphqlView>()
-        {
-            tracing::info!(field = view.field(), elapsed = ?started.elapsed(), "field timed");
-        }
+        tracing::info!(field = cx.view().field(), elapsed = ?started.elapsed(), "field timed");
         outcome
     }
 }

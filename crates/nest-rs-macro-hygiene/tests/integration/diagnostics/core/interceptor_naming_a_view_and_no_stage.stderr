@@ -1,0 +1,13 @@
+error: #[interceptor] declares what a module brings around the guards: write `#[interceptor(stage = unit, view = HttpView)]`. An app-wide interceptor at the handler stage is the root's: write `#[injectable]` on the struct and list it in `GlobalInterceptors<(…), HttpView>`, in the providers of the module the app boots
+ --> tests/integration/diagnostics/core/interceptor_naming_a_view_and_no_stage.rs:8:1
+  |
+8 | #[interceptor(view = HttpView)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `interceptor` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: #[interceptor] declares what a module brings around the guards: write `#[interceptor(stage = unit, view = HttpView)]`. An app-wide interceptor at the handler stage is the root's: write `#[injectable]` on the struct and list it in `GlobalInterceptors<(…), HttpView>`, in the providers of the module the app boots
+  --> tests/integration/diagnostics/core/interceptor_naming_a_view_and_no_stage.rs:12:23
+   |
+12 | #[interceptor(stage = handler, view = nest_rs::http::HttpView)]
+   |                       ^^^^^^^

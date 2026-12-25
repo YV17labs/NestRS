@@ -86,6 +86,8 @@ An app is the list of edges it serves:
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 use nest_rs::core::{GlobalInterceptors, module};
 // …
+use nest_rs::http::HttpView;
+// …
 use nest_rs::seaorm::SeaOrmDatabaseModule;
 // …
 use features::users::{UsersGraphqlModule, UsersHttpModule};
@@ -98,7 +100,7 @@ use features::users::{UsersGraphqlModule, UsersHttpModule};
         UsersGraphqlModule,
         // …
     ],
-    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
+    providers = [GlobalInterceptors<(AuditHttpInterceptor,), HttpView>],
 )]
 pub struct ApiModule;
 ```

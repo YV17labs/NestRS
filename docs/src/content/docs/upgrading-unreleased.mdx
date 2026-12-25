@@ -331,8 +331,8 @@ Undeclared, the reads are withheld and `current_ability()` answers `None`. Write
 -impl RouteResponseShaper for PostEnvelopeHttpInterceptor {
 -    fn capture(req: &Request) -> Option<Box<dyn ResponseShaping>> { … }
 +#[async_trait]
-+impl Interceptor for PostEnvelopeHttpInterceptor {
-+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome { … }
++impl Interceptor<HttpView> for PostEnvelopeHttpInterceptor {
++    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome { … }
  }
 ```
 
@@ -2009,6 +2009,61 @@ one is claimed alone, never left for good.
 
 **What to search for:** `impl OutboxStore for`
 
+## 39. Name the view of a layer written for one edge
+
+An interceptor or an exception filter of one edge [says so in its
+`impl`](/fundamentals/interceptors/#naming-its-edge), and the compiler refuses it on
+another.
+
+### Replacing `serves`
+
+`Layer::serves` is gone. Name the view in the `impl` and in its context, and read it with
+`cx.view()`:
+
+```diff lang="rust" title="crates/features/src/audit/http/interceptor.rs"
+ #[injectable]
++#[derive(Layer)]
+ pub struct AuditHttpInterceptor;
+
+-impl Layer for AuditHttpInterceptor {
+-    fn serves(&self, unit: Unit) -> bool {
+-        unit.edge() == Some(Edge::Http)
+-    }
+-}
+-
+ #[async_trait]
+-impl Interceptor for AuditHttpInterceptor {
+-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
++impl Interceptor<HttpView> for AuditHttpInterceptor {
++    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+         let outcome = next.run(cx).await;
+-        let status = HttpView::of(cx).ok().and_then(|view| view.response()).map(|resp| resp.status());
++        let status = cx.view().response().map(|resp| resp.status());
+```
+
+The old `fn serves` is `E0407`. A layer that wrote none still compiles and runs on every
+edge, as before. Name its view all the same: the edges it has nothing to do on then refuse
+it.
+
+**What to search for:** `fn serves`, then `HttpView::of(cx)` and `switch_to` in an
+`intercept` or a `catch`
+
+### Naming the view in the app's list
+
+The list holding a layer of one edge names that edge too:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-    providers = [GlobalInterceptors<(AuditHttpInterceptor,)>],
++    providers = [GlobalInterceptors<(AuditHttpInterceptor,), HttpView>],
+```
+
+Left as it was, it is `E0277`. An app may declare one list per edge, beside the one running
+on every edge. A module's own interceptor says it in its attribute,
+`#[interceptor(stage = unit, view = HttpView)]`.
+
+**What to search for:** `GlobalInterceptors<`, `GlobalExceptionFilters<`,
+`#[interceptor(stage = unit)]`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2057,6 +2112,8 @@ one is claimed alone, never left for good.
 | The build says a field `would silently hold a Default` | [Step 37](#37-inject-what-the-container-provides) |
 | A push or a checkpoint's save answers `QueueError::TooLarge` | [Step 38](#38-keep-a-job-under-2-mib) |
 | The build says `claim` has 2 parameters and its trait 3 | [Step 38](#38-keep-a-job-under-2-mib) |
+| The build says `serves` is not a member of trait `Layer` | [Step 39](#39-name-the-view-of-a-layer-written-for-one-edge) |
+| The build says a layer is not an interceptor, or not an exception filter, of the units it is declared for | [Step 39](#39-name-the-view-of-a-layer-written-for-one-edge) |
 
 ## Going further
 

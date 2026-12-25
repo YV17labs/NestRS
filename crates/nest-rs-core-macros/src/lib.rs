@@ -50,10 +50,14 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// every unit it serves: a singleton provider, built like an `#[injectable]`
 /// one, that each site composes from the container once.
 ///
-/// One key, required, `stage = unit`: it sees a denial too — an opening, written
+/// `stage = unit` is required: it sees a denial too — an opening, written
 /// in the source. An app-wide interceptor at the handler stage, after the guards
 /// and the class gate, is the root's `GlobalInterceptors<(…)>`, and bare, or
 /// `stage = handler`, is refused naming it.
+///
+/// One written for one edge's units names their view as its impl does,
+/// `#[interceptor(stage = unit, view = HttpView)]` beside
+/// `impl Interceptor<HttpView>`, and costs the other edges nothing.
 ///
 /// Its order within its stage is its `Layer::priority`, then module import
 /// order; a type the app also lists runs once.
@@ -68,8 +72,7 @@ pub fn interceptor(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// One optional helper attribute, `#[layer(priority = …)]`, an `i8` ordering
 /// the layer within one site of its stage (lower first, never ahead of a
-/// broader site's); without it, declaration order decides. A layer reading
-/// which units it serves (`Layer::serves`) writes its `impl Layer` by hand.
+/// broader site's); without it, declaration order decides.
 #[proc_macro_derive(Layer, attributes(layer))]
 pub fn derive_layer(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(layer::derive_layer(input).into()).into()

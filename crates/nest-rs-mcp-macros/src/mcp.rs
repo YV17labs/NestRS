@@ -107,8 +107,9 @@ fn mcp_struct(args: TokenStream, mut item: ItemStruct) -> TokenStream {
     let injected_optional_names = injected_optional_names_method(&opt_names);
     let injected_remedies = injected_remedies_fn(&remedies);
     let guard_specs = scoped_specs(&guards, quote!(dyn ::nest_rs_guards::Guard));
-    let interceptor_specs = interceptor_specs(&interceptors);
-    let exception_filter_specs = exception_filter_specs(&exception_filters);
+    let view = quote!(::nest_rs_mcp::McpView);
+    let interceptor_specs = interceptor_specs(&interceptors, &view);
+    let exception_filter_specs = exception_filter_specs(&exception_filters, &view);
 
     // Empty means "none declared": `nest-rs-mcp` owns the default path.
     let path = args.path.unwrap_or_else(|| LitStr::new("", name.span()));

@@ -17,7 +17,8 @@ use crate::layer_chain::__private::{GlobalLayer, ResolvedLayer};
 use crate::layer_chain::LayerSpec;
 use crate::outcome::{Failure, Outcome, Settled};
 use crate::problem::Problem;
-use crate::unit_context::UnitContext;
+use crate::unit_context::{EdgeView, EveryEdge, UnitContext};
+use crate::viewed::{UnitsOf, Viewed};
 
 /// Answers a unit that failed with its [`Exception`](Self::Exception), found
 /// anywhere in the failure's source chain — or declines it. The unit stays
@@ -26,6 +27,11 @@ use crate::unit_context::UnitContext;
 /// Filters run inside the guards: a denial reaches none. The method's filters
 /// are tried first, then the host's, then the app's; the first that answers
 /// wins.
+///
+/// One written for a single edge names its view, `impl
+/// ExceptionFilter<HttpView>`, and reads it with
+/// [`cx.view()`](UnitContext::view): bound on another edge, it does not compile.
+/// One naming none answers every edge's units.
 ///
 /// ```
 /// use nest_rs_core::{Caught, ExceptionFilter, Layer, Problem, UnitContext, async_trait, code};
@@ -47,14 +53,17 @@ use crate::unit_context::UnitContext;
 /// }
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is not an exception filter",
-    label = "bound as an exception filter here",
-    note = "implement `ExceptionFilter` for it — `type Exception`, the error it catches (`dyn \
-            Error + Send + Sync` for every one), and `async fn catch(&self, exception: \
-            &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — beside `Layer`"
+    message = "`{Self}` is not an exception filter of `{V}` units",
+    label = "bound at a site whose units are `{V}`",
+    note = "write `impl ExceptionFilter<{V}> for {Self}`, or `impl ExceptionFilter for {Self}` to \
+            answer every edge's units — `type Exception`, the error it catches (`dyn Error + Send \
+            + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: \
+            &mut UnitContext<'_, {V}>) -> Caught` — beside `Layer`",
+    note = "one written for a single edge is bound to its units: on a host of that edge, or in \
+            `GlobalExceptionFilters<(…), HttpView>`"
 )]
 #[async_trait]
-pub trait ExceptionFilter: Layer {
+pub trait ExceptionFilter<V: UnitsOf + ?Sized = EveryEdge>: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
     /// client's middlewares' failure under the umbrella's `reqwest` feature, a
@@ -63,7 +72,29 @@ pub trait ExceptionFilter: Layer {
     type Exception: Catch + ?Sized;
 
     /// Answer `exception`, or decline it for the next filter.
-    async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught;
+    async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_, V>) -> Caught;
+}
+
+/// An exception filter naming no view answers every edge's units, so each
+/// one's.
+#[diagnostic::do_not_recommend]
+impl<V: EdgeView, F: ExceptionFilter> ExceptionFilter<V> for F {
+    type Exception = <F as ExceptionFilter>::Exception;
+
+    fn catch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        exception: &'life1 Self::Exception,
+        cx: &'life2 mut UnitContext<'life3, V>,
+    ) -> BoxFuture<'async_trait, Caught>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        <F as ExceptionFilter>::catch(self, exception, cx)
+    }
 }
 
 /// What an [`ExceptionFilter`] made of a failure.
@@ -120,17 +151,19 @@ impl fmt::Debug for ExceptionFilterSpec {
 }
 
 /// The [`ExceptionFilterSpec`] of `F`, the provider of that type a module
-/// imports.
-pub fn exception_filter<F: ExceptionFilter>() -> ExceptionFilterSpec {
-    ExceptionFilterSpec(layer_spec::<F>())
+/// imports, bound at a site whose units' view is `V`.
+pub fn exception_filter<V: UnitsOf + ?Sized, F: ExceptionFilter<V>>() -> ExceptionFilterSpec {
+    ExceptionFilterSpec(layer_spec::<V, F>())
 }
 
-fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionFilter> {
+fn layer_spec<V: UnitsOf + ?Sized, F: ExceptionFilter<V>>()
+-> LayerSpec<dyn __private::ErasedExceptionFilter> {
     LayerSpec::new(TypeId::of::<F>(), type_name::<F>(), |container| {
-        container
-            .get::<F>()
-            .map(|filter| filter as Arc<dyn __private::ErasedExceptionFilter>)
+        container.get::<F>().map(|filter| {
+            Arc::new(Viewed::<V, F>::new(filter)) as Arc<dyn __private::ErasedExceptionFilter>
+        })
     })
+    .running_on(V::holds)
 }
 
 /// The exception filters every unit tries after its method's and its host's,
@@ -139,6 +172,9 @@ fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionF
 /// app imports listing it fails the boot, as does a second declaration. Each
 /// entry is a provider, registered here unless the app already registers it, so
 /// what it injects is held to the root's imports.
+///
+/// It answers every edge's units; one naming a view,
+/// `GlobalExceptionFilters<(…), HttpView>`, that edge's alone, beside this one.
 ///
 /// ```
 /// use std::error::Error;
@@ -170,11 +206,38 @@ fn layer_spec<F: ExceptionFilter>() -> LayerSpec<dyn __private::ErasedExceptionF
 /// # Ok(())
 /// # }
 /// ```
-pub struct GlobalExceptionFilters<F: GlobalExceptionFilterList>(PhantomData<fn() -> F>);
+pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
+where
+    F: GlobalExceptionFilterList<V>,
+    V: UnitsOf + ?Sized;
+
+/// An exception filter of the units whose view is `V`, asked where the app
+/// lists it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an exception filter of the units it is listed for",
+    label = "listed for the units of the view named here, every edge's when none is",
+    note = "written for one edge, it is listed with that edge's view: \
+            `GlobalExceptionFilters<(…), HttpView>`",
+    note = "written for every edge, it is `impl ExceptionFilter for {Self}` — `type Exception`, \
+            the error it catches (`dyn Error + Send + Sync` for every one), and `async fn \
+            catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — \
+            beside `Layer`"
+)]
+pub trait ListedExceptionFilter<V: UnitsOf + ?Sized = EveryEdge>: ExceptionFilter<V> {}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitsOf + ?Sized, F: ExceptionFilter<V>> ListedExceptionFilter<V> for F {}
 
 /// A tuple of exception filters — `(LoggedExceptionFilter,)` to eight of them — tried in the
 /// order written. Sealed: only tuples are lists.
-pub trait GlobalExceptionFilterList: listed::Listed + 'static {
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of exception filters",
+    label = "expected a list, `(DomainExceptionFilter,)`",
+    note = "the list first, the view second: `GlobalExceptionFilters<(DomainExceptionFilter,), \
+            HttpView>`",
+    note = "a list is a tuple of one to eight exception filters, and one alone keeps its comma"
+)]
+pub trait GlobalExceptionFilterList<V: ?Sized = EveryEdge>: listed::Listed<V> + 'static {
     /// Each filter's spec, in order.
     #[doc(hidden)]
     fn __specs() -> Vec<LayerSpec<dyn __private::ErasedExceptionFilter>>;
@@ -185,15 +248,16 @@ pub trait GlobalExceptionFilterList: listed::Listed + 'static {
 }
 
 mod listed {
-    pub trait Listed {}
+    pub trait Listed<V: ?Sized> {}
 }
 
 crate::__global_layer_pool! {
     pool: GlobalExceptionFilters,
-    list: GlobalExceptionFilterList,
-    sealed: listed::Listed,
+    view: V: UnitsOf,
+    list: GlobalExceptionFilterList<V>,
+    sealed: listed::Listed<V>,
     layer: dyn __private::ErasedExceptionFilter,
-    each: ExceptionFilter => layer_spec,
+    each: ListedExceptionFilter<V> => layer_spec,
 }
 
 impl GlobalLayer for dyn __private::ErasedExceptionFilter {
@@ -224,9 +288,10 @@ pub(crate) async fn catch(
 /// `exception_filter` is private: its tier-2 items live here, reached only
 /// through the crate's `__private`.
 pub(crate) mod __private {
-    use super::{BoxFuture, Catch, Caught, ExceptionFilter, Failure, Layer, UnitContext};
+    use super::{BoxFuture, Caught, Failure, Layer, UnitContext};
 
-    /// An [`ExceptionFilter`] behind its exception type, as a site holds it.
+    /// An [`ExceptionFilter`](super::ExceptionFilter) behind its exception type
+    /// and the view its impl names, as a site holds it.
     pub trait ErasedExceptionFilter: Layer {
         /// The filter's answer to `failure`, or `None`, costing nothing, when
         /// `failure` carries no exception of its type.
@@ -235,17 +300,6 @@ pub(crate) mod __private {
             failure: &'a Failure,
             cx: &'a mut UnitContext<'_>,
         ) -> Option<BoxFuture<'a, Caught>>;
-    }
-
-    impl<F: ExceptionFilter> ErasedExceptionFilter for F {
-        fn try_catch<'a>(
-            &'a self,
-            failure: &'a Failure,
-            cx: &'a mut UnitContext<'_>,
-        ) -> Option<BoxFuture<'a, Caught>> {
-            let exception = F::Exception::__find(failure)?;
-            Some(self.catch(exception, cx))
-        }
     }
 }
 
@@ -318,7 +372,7 @@ mod tests {
             type_id: TypeId::of::<F>(),
             name: type_name::<F>(),
             source: LayerSite::Method,
-            layer: Arc::new(filter),
+            layer: Arc::new(Viewed::<EveryEdge, F>::new(Arc::new(filter))),
         }
     }
 

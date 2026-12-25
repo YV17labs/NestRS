@@ -857,6 +857,7 @@ fn message_site(site: &MessageSite<'_>) -> TokenStream2 {
     site_items(&SiteItems {
         self_ty,
         method,
+        view: quote!(::nest_rs_ws::WsView),
         cfgs,
         host_interceptors: quote!(<#self_ty>::__nestrs_gateway_interceptor_specs()),
         host_exception_filters: quote!(<#self_ty>::__nestrs_gateway_exception_filter_specs()),

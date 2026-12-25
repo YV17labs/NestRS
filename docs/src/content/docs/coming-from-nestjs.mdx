@@ -71,7 +71,7 @@ outside the caller's org answers `403`, an absent one `404`.
 | `@UseInterceptors(...)` | `#[use_interceptors(...)]` |
 | `@UseFilters(...)`, `@Catch(T)` | `#[use_exception_filters(...)]`, `type Exception = T` |
 | `APP_GUARD` | `GlobalGuards<(...)>` in the module the app boots |
-| `APP_INTERCEPTOR` | `GlobalInterceptors<(...)>`, or `#[interceptor(stage = unit)]` around the guards |
+| `APP_INTERCEPTOR` | `GlobalInterceptors<(...)>`, `GlobalInterceptors<(...), HttpView>` for HTTP alone, or `#[interceptor(stage = unit)]` around the guards |
 | `APP_FILTER`, `APP_PIPE` | `GlobalExceptionFilters<(...)>`, `GlobalPipes<(...)>` |
 | `HttpException` with an error code | `nest_rs::core::Problem` and its `Code`, on every edge |
 | `AsyncLocalStorage`, `nestjs-cls` | the [ambient context](/fundamentals/execution-context/#what-a-unit-carries) |
@@ -234,7 +234,8 @@ others are on [Reading the request](/http/#reading-the-request).
 
 ### Wrapping a handler
 
-`intercept` is an `async fn` around the handler:
+`intercept` is an `async fn` around the handler. The `impl` names the edge it is for, and
+binding it on another does not compile:
 
 ```rust title="crates/features/src/posts/http/interceptor.rs (from the demo)"
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};
@@ -245,16 +246,12 @@ use nest_rs::http::HttpView;
 pub struct PostAuditHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for PostAuditHttpInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for PostAuditHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        let status = HttpView::of(cx)
-            .ok()
-            .and_then(|view| view.response())
-            .map(|resp| resp.status().as_u16());
         tracing::info!(
             target: crate::posts::TARGET,
-            status,
+            status = cx.view().response().map(|resp| resp.status().as_u16()),
             "post request audited",
         );
         outcome
@@ -303,8 +300,8 @@ Every layer reads one [`UnitContext`](/fundamentals/execution-context/):
 | NestJS | NestRS |
 |---|---|
 | `context.getType()` | `cx.edge()` |
-| `switchToHttp()` | `cx.switch_to::<HttpView>()`, or `HttpView::of(cx)?` |
-| `switchToWs()`, `GqlExecutionContext` | `cx.switch_to::<WsView>()`, `cx.switch_to::<GraphqlView>()` |
+| `switchToHttp()` | `cx.view()` in an interceptor or a filter of HTTP, `HttpView::of(cx)?` in a guard |
+| `switchToWs()`, `GqlExecutionContext` | the same `cx.view()`, or `cx.switch_to::<WsView>()` in a layer of several edges |
 | `getHandler()`, `getClass()` | `cx.handler()` |
 | `SetMetadata`, `Reflector.createDecorator` | `#[meta(value)]` |
 | `reflector.getAllAndOverride` | `cx.reflector().get::<M>()` |

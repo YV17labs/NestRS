@@ -1,0 +1,85 @@
+error[E0277]: `HttpView` is not a list of interceptors
+  --> tests/integration/diagnostics/core/global_layers_listing_the_view_first.rs:34:23
+   |
+34 | #[module(providers = [GlobalInterceptors<HttpView, (AuditInterceptor,)>])]
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a list, `(AuditInterceptor,)`
+   |
+   = help: the trait `GlobalInterceptorList<(AuditInterceptor,)>` is not implemented for `HttpView`
+   = note: the list first, the view second: `GlobalInterceptors<(AuditInterceptor,), HttpView>`
+   = note: a list is a tuple of one to eight interceptors, and one alone keeps its comma
+   = help: the following other types implement trait `GlobalInterceptorList<V>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 8
+note: required by a bound in `GlobalInterceptors`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   | pub struct GlobalInterceptors<I, V = EveryEdge>(PhantomData<fn(&V) -> I>)
+   | where
+   |     I: GlobalInterceptorList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalInterceptors`
+
+error[E0277]: `(AuditInterceptor,)` is not an edge's view
+  --> tests/integration/diagnostics/core/global_layers_listing_the_view_first.rs:34:23
+   |
+34 | #[module(providers = [GlobalInterceptors<HttpView, (AuditInterceptor,)>])]
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected an edge's view, such as `HttpView`
+   |
+   = help: the trait `EdgeView` is not implemented for `(AuditInterceptor,)`
+   = help: the following other types implement trait `EdgeView`:
+             EventsView
+             GraphqlView
+             HttpView
+             McpView
+             QueueView
+             ScheduleView
+             WsView
+   = note: required for `(AuditInterceptor,)` to implement `UnitsOf`
+note: required by a bound in `GlobalInterceptors`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   | pub struct GlobalInterceptors<I, V = EveryEdge>(PhantomData<fn(&V) -> I>)
+...
+   |     V: UnitsOf + ?Sized;
+   |        ^^^^^^^ required by this bound in `GlobalInterceptors`
+
+error[E0277]: `HttpView` is not a list of exception filters
+  --> tests/integration/diagnostics/core/global_layers_listing_the_view_first.rs:37:23
+   |
+37 | #[module(providers = [GlobalExceptionFilters<HttpView, (ConflictExceptionFilter,)>])]
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a list, `(DomainExceptionFilter,)`
+   |
+   = help: the trait `GlobalExceptionFilterList<(ConflictExceptionFilter,)>` is not implemented for `HttpView`
+   = note: the list first, the view second: `GlobalExceptionFilters<(DomainExceptionFilter,), HttpView>`
+   = note: a list is a tuple of one to eight exception filters, and one alone keeps its comma
+   = help: the following other types implement trait `GlobalExceptionFilterList<V>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 8
+note: required by a bound in `GlobalExceptionFilters`
+  --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
+   |
+   | pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
+   | where
+   |     F: GlobalExceptionFilterList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalExceptionFilters`
+
+error[E0277]: `(ConflictExceptionFilter,)` is not an edge's view
+  --> tests/integration/diagnostics/core/global_layers_listing_the_view_first.rs:37:23
+   |
+37 | #[module(providers = [GlobalExceptionFilters<HttpView, (ConflictExceptionFilter,)>])]
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected an edge's view, such as `HttpView`
+   |
+   = help: the trait `EdgeView` is not implemented for `(ConflictExceptionFilter,)`
+   = help: the following other types implement trait `EdgeView`:
+             EventsView
+             GraphqlView
+             HttpView
+             McpView
+             QueueView
+             ScheduleView
+             WsView
+   = note: required for `(ConflictExceptionFilter,)` to implement `UnitsOf`
+note: required by a bound in `GlobalExceptionFilters`
+  --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
+   |
+   | pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
+...
+   |     V: UnitsOf + ?Sized;
+   |        ^^^^^^^ required by this bound in `GlobalExceptionFilters`

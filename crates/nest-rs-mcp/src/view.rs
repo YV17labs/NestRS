@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nest_rs_core::{ServedAddress, UnitView};
+use nest_rs_core::{Edge, EdgeView, ServedAddress, UnitView};
 use nest_rs_http::CarriedView;
 
 use crate::operation::McpOperationKind;
@@ -99,6 +99,10 @@ pub struct McpView {
     /// The path the operation's endpoint is mounted at; `None` on a hand-built
     /// one.
     path: Option<Arc<str>>,
+}
+
+impl EdgeView for McpView {
+    const EDGE: Edge = Edge::Mcp;
 }
 
 impl UnitView for McpView {

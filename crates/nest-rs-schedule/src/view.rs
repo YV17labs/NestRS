@@ -5,14 +5,13 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-use nest_rs_core::{Settled, UnitView};
+use nest_rs_core::{Edge, EdgeView, Settled, UnitView};
 
 use crate::Replicas;
 use crate::scheduler::JobId;
 
-/// The schedule edge's view of one tick, reached through
-/// [`UnitContext::switch_to`](nest_rs_core::UnitContext::switch_to): the job it
-/// runs, the occurrence it claimed and how many replicas fire it.
+/// The schedule edge's view of one tick, which a layer written for ticks names:
+/// the job it runs, the occurrence it claimed and how many replicas fire it.
 ///
 /// A layer settles the tick without running it through [`skip`](Self::skip) —
 /// a maintenance window, a feature switched off:
@@ -29,12 +28,14 @@ use crate::scheduler::JobId;
 /// }
 ///
 /// #[async_trait]
-/// impl Interceptor for MaintenanceInterceptor {
-///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-///         if let Some(tick) = cx.switch_to_mut::<ScheduleView>()
-///             && self.on.load(Ordering::Relaxed)
-///         {
-///             return Ok(tick.skip());
+/// impl Interceptor<ScheduleView> for MaintenanceInterceptor {
+///     async fn intercept(
+///         &self,
+///         cx: &mut UnitContext<'_, ScheduleView>,
+///         next: Next<'_>,
+///     ) -> Outcome {
+///         if self.on.load(Ordering::Relaxed) {
+///             return Ok(cx.view_mut().skip());
 ///         }
 ///         next.run(cx).await
 ///     }
@@ -95,6 +96,10 @@ impl fmt::Debug for ScheduleView {
             .field("replicas", &self.replicas)
             .finish()
     }
+}
+
+impl EdgeView for ScheduleView {
+    const EDGE: Edge = Edge::Schedule;
 }
 
 impl UnitView for ScheduleView {}

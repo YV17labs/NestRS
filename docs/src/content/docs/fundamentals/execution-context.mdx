@@ -54,6 +54,7 @@ is in every build, under `nest_rs::core`. Each edge's view comes with its featur
 | `cx.handler()` | the site it reaches: `host_name()`, `method()`, `address()` — the route template, the field, the event, the tool, the queue — and `posture()` |
 | `cx.served_address()` | where its edge says it is served, as its `mounted` line does: `verb` and `path`, `kind` and `field`, the gateway's `path` and `event`, or the endpoint's `path` and the `tool`, `prompt` or `resource` |
 | `cx.reflector()` | what that site declared with `#[meta]`, and its posture |
+| `cx.view()`, `cx.view_mut()` | the edge's view of the unit, in an interceptor or an exception filter naming that edge |
 | `cx.switch_to::<V>()` | the edge's view of the unit, when the unit is that edge's |
 | `cx.attach(value)` | makes `value` ambient for the rest of the unit |
 | `cx.ambient::<T>()` | the `T` the unit carries |
@@ -64,8 +65,20 @@ A client's address is personal data: no line the framework writes holds it.
 
 ### Switching to the edge's view
 
-`switch_to::<V>()` answers `None` on any other edge, so one layer serves the edges it
-knows and lets the others pass:
+An interceptor or an exception filter of one edge [names its
+view](/fundamentals/interceptors/#naming-its-edge), and reads it with `cx.view()`:
+
+```rust title="crates/features/src/audit/http/interceptor.rs"
+impl Interceptor<HttpView> for AuditHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+        let method = cx.view().request().method().clone();
+        /* ... */
+    }
+}
+```
+
+One running on several edges asks for each: `switch_to::<V>()` answers `None` on any other
+edge.
 
 ```rust title="crates/features/src/timing/interceptor.rs"
 use nest_rs::graphql::GraphqlView;
@@ -90,9 +103,7 @@ let subject = if let Some(field) = cx.switch_to::<GraphqlView>() {
 | Schedule | `ScheduleView` | `job()`, `occurrence()`, `replicas()` | `skip()` |
 | Events | `EventsView` | `event()`, `listener()` | `skip()` |
 
-`HttpView::of(cx)` answers the view or a `Denial` a guard's `?` passes on. A layer that
-should never see another edge says so once, [with
-`Layer::serves`](/fundamentals/interceptors/#binding-to-the-whole-app).
+`HttpView::of(cx)` answers the view or a `Denial` a guard's `?` passes on.
 
 ### Reading what the site declared
 

@@ -1325,6 +1325,13 @@ A developer runs it on their own machine, like every other provider
   ([Naming its edge](https://nestrs.dev/main/fundamentals/interceptors/#naming-its-edge))
   **Breaking** for an `impl Layer` writing `serves`; a layer writing none compiles as it was
   (upgrading, step 39).
+- **A row is read by any UUID.** A route bound with `bind`, a `#[crud]` operation and an MCP
+  resource take an id of any version, where they took a v7 alone, so a table whose keys
+  another system drew is read by them too. GraphQL says `id must be a UUID` of what is none.
+  ([Binding a route to a row](https://nestrs.dev/main/authz/#binding-a-route-to-a-row))
+  **Breaking**: an id of another version answers its row, a `403` or a `404`, where it
+  answered `400`; `nest_rs::seaorm::graphql::parse_v7` is `parse_id`, and
+  `nest_rs::core::UUID_V7_REQUIRED` is gone (upgrading, step 41).
 
 ### Security
 

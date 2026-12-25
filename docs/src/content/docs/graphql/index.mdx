@@ -773,7 +773,7 @@ client branches on:
 | `RATE_LIMITED` | a limit is spent, `retryAfterSeconds` saying for how long |
 | `UNAVAILABLE` | a dependency is down: `"service unavailable"`, `retryAfterSeconds` when known |
 | `INTERNAL` | the guard failed: `"internal error"` |
-| `INVALID_ARGUMENT` | a `bind` id is no UUID v7: `"id must be a UUID v7"` |
+| `INVALID_ARGUMENT` | a `bind` id is no UUID: `"id must be a UUID"` |
 
 ### Returning an error the client reads
 
@@ -989,7 +989,7 @@ error:
 #[query]
 #[authorize(Read, UserEntity)]
 async fn user(&self, id: ID) -> Result<Option<User>> {
-    let id = parse_v7(&id)?;
+    let id = parse_id(&id)?;
     match self.svc.access(Action::Read, id).await.opaque()? {
         Access::Found(user) => Ok(Some(User::from(&user))),
         Access::Denied => Err(forbidden()),
@@ -1013,7 +1013,7 @@ A failed field answers `null`, and its siblings keep their answers:
 ```json
 {
     "data": { "users": [{ "id": "0192…" }], "bad": null },
-    "errors": [{ "message": "id must be a UUID v7", "path": ["bad"],
+    "errors": [{ "message": "id must be a UUID", "path": ["bad"],
                  "extensions": { "code": "INVALID_ARGUMENT" } }]
 }
 ```

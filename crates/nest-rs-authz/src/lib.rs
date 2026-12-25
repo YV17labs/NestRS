@@ -30,6 +30,14 @@ mod gate;
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
 mod guard;
 mod judged;
+#[cfg_attr(
+    not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
+    expect(
+        dead_code,
+        reason = "only an ability guard narrows, and it takes an edge"
+    )
+)]
+mod narrowing;
 mod predicate;
 mod subject;
 

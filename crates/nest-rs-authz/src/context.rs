@@ -3,7 +3,7 @@
 
 use std::any::TypeId;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nest_rs_core::__private::ReadsWithheld;
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
@@ -11,6 +11,7 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
+use crate::narrowing::Narrowing;
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
@@ -18,8 +19,18 @@ use crate::Ability;
 pub struct AmbientAbility {
     /// `None` where [`with_ability`] had nothing to narrow.
     pub(crate) held: Option<Arc<Ability>>,
-    /// The policy whose guard built it; `None` for one a test or [`with_ability`] installs.
-    pub(crate) policy: Option<TypeId>,
+    /// The policies whose rules it holds; none where none said so, as in a test.
+    pub(crate) policies: Vec<TypeId>,
+    /// What it is narrowed to under each further policy, kept so that every unit
+    /// one policy narrows holds one ability, and one set of loaders.
+    #[cfg_attr(
+        not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
+        expect(
+            dead_code,
+            reason = "only an ability guard narrows, and it takes an edge"
+        )
+    )]
+    pub(crate) narrowings: Mutex<Vec<Narrowing>>,
 }
 
 impl AmbientAbility {
@@ -28,7 +39,16 @@ impl AmbientAbility {
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
         Self {
             held: Some(ability.into()),
-            policy: None,
+            policies: Vec::new(),
+            narrowings: Mutex::default(),
+        }
+    }
+
+    /// `ability`, holding the rules of `policies`.
+    pub(crate) fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+        Self {
+            policies,
+            ..Self::new(ability)
         }
     }
 
@@ -57,10 +77,14 @@ impl AmbientValue for AmbientAbility {
         };
         match current_ability() {
             Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
-            Some(held) => Some(Arc::new(Self {
-                held: Some(Arc::new(held.intersection(&captured))),
-                policy: self.policy,
-            })),
+            Some(held) => {
+                let mut policies = self.policies.clone();
+                policies.extend(policies_held());
+                Some(Arc::new(Self::under(
+                    Arc::new(held.intersection(&captured)),
+                    policies,
+                )))
+            }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
     }
@@ -143,11 +167,19 @@ pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Out
         move || {
             Arc::new(AmbientAbility {
                 held: narrowed(ability),
-                policy: None,
+                policies: policies_held(),
+                narrowings: Mutex::default(),
             })
         },
         fut,
     )
+}
+
+/// The policies of the ability the running unit holds.
+fn policies_held() -> Vec<TypeId> {
+    nest_rs_core::ambient::<AmbientAbility>()
+        .map(|held| held.policies.clone())
+        .unwrap_or_default()
 }
 
 /// What [`with_ability`] installs where it runs: the intersection with the

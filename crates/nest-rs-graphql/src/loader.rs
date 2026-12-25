@@ -141,6 +141,16 @@ struct JudgedSet {
     next: OnceLock<Box<JudgedSet>>,
 }
 
+/// One after the other: dropped as it nests, a long operation's sets would overflow the stack.
+impl Drop for JudgedSet {
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut set) = next {
+            next = set.next.take();
+        }
+    }
+}
+
 impl JudgedLoaders {
     /// The set `judged_by` runs under, seeded where it is first asked for.
     fn under(&self, judged_by: &AnswerContext, ctx: &Context<'_>) -> &Data {
@@ -368,6 +378,19 @@ mod tests {
     use async_graphql::registry::Registry;
 
     use super::*;
+
+    #[test]
+    fn a_long_operation_s_loader_sets_are_dropped_without_overflowing_the_stack() {
+        let set = |next| JudgedSet {
+            judged_by: AnswerContext::default(),
+            loaders: Data::default(),
+            next,
+        };
+        let long = (0..200_000).fold(set(OnceLock::new()), |next, _| {
+            set(OnceLock::from(Box::new(next)))
+        });
+        drop(long);
+    }
 
     #[test]
     fn loaders_seeded_over_a_container_no_app_sealed_are_refused_naming_their_reader() {

@@ -124,6 +124,13 @@ impl<'a> UnitContext<'a> {
         self.pending.attach(Arc::new(value));
     }
 
+    /// [`attach`](Self::attach) of a value several units share: each captures the very same
+    /// one, so what one of them judged reads as judged by all.
+    #[doc(hidden)]
+    pub fn __attach_shared<T: AmbientValue>(&mut self, value: Arc<T>) {
+        self.pending.attach(value);
+    }
+
     /// The `T` this unit carries: attached earlier in this stage, else
     /// ambient.
     pub fn ambient<T: AmbientValue>(&self) -> Option<Arc<T>> {

@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::SaidFailure;
+use nest_rs_core::__private::{SaidFailure, find_in_chain};
 
 /// A successful unit its driver could not honour: what went wrong, and whether
 /// running the same unit again could end differently.
@@ -31,10 +31,10 @@ pub struct Unhonoured {
 
 impl Unhonoured {
     /// A unit whose commit did not answer within its driver's settle net
-    /// ([`UnitOfWork::settle_net`](crate::UnitOfWork::settle_net)): its writes
-    /// may have landed, so running it again could write them twice — never
-    /// retried, as a two-phase commit leaves an *in-doubt* transaction to an
-    /// operator.
+    /// ([`UnitOfWork::settle_net`](crate::UnitOfWork::settle_net)), or ended
+    /// without saying whether it was made: its writes may have landed, so
+    /// running it again could write them twice — never retried, as a two-phase
+    /// commit leaves an *in-doubt* transaction to an operator.
     pub const IN_DOUBT: Self = Self::deterministic(
         "the unit's commit did not answer within its bound; its writes may have landed",
     );
@@ -127,7 +127,9 @@ pub enum AtomicError {
     Unsupported,
     /// The database refused to settle the block — its `RELEASE` or
     /// `ROLLBACK TO`, or the `COMMIT` of a block that is a transaction of its
-    /// own — and nothing it wrote stands. Inside a unit of work, that unit is
+    /// own — and nothing it wrote stands, unless its chain holds
+    /// [`Unhonoured::IN_DOUBT`]: nothing says whether that `COMMIT` was made, and
+    /// what the block wrote may stand. Inside a unit of work, that unit is
     /// left unable to commit. A refused `SAVEPOINT` is not this: the block's
     /// first statement fails with the database's error. The driver's error stays
     /// for its own `match`, read as [`OutboxError::Database`]'s is.
@@ -173,11 +175,14 @@ impl fmt::Debug for AtomicError {
     }
 }
 
-// By hand, as `OutboxError`'s.
+// By hand, as `OutboxError`'s, but for what quotes nothing and an edge looks its chain for.
 impl Error for AtomicError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Database(source) => Some(SaidFailure::of(source)),
+            Self::Database(source) => match find_in_chain::<Unhonoured>(&**source) {
+                Some(why) => Some(why),
+                None => Some(SaidFailure::of(source)),
+            },
             Self::Unsupported | Self::Poisoned { .. } | Self::Escaped => None,
         }
     }
@@ -231,6 +236,22 @@ mod tests {
             OutboxError::Database(refused()),
             "the outbox store's database failed: duplicate key value: Key (email)=(zzqx@example.com) \
              already exists.",
+        );
+    }
+
+    /// A queue reads the doubt off the chain, and a line says it once.
+    #[test]
+    fn a_blocks_commit_in_doubt_is_found_below_its_error_and_said_once() {
+        let met = AtomicError::Database(Box::new(Unhonoured::IN_DOUBT));
+        assert_eq!(
+            find_in_chain::<Unhonoured>(&met),
+            Some(&Unhonoured::IN_DOUBT)
+        );
+        let said = nest_rs_core::error_message(&met);
+        assert_eq!(
+            said.matches(Unhonoured::IN_DOUBT.reason).count(),
+            1,
+            "{said}"
         );
     }
 }

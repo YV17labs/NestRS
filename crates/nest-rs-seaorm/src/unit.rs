@@ -53,7 +53,6 @@ pub struct SeaOrmUnitOfWork {
     /// The handle every pool unit installs, shared.
     pool: Arc<Installed>,
     observe_conflicts: bool,
-    settle_net: Duration,
     settles: Settles,
     /// The unique keys a conflict names, read at the binding's boot.
     #[cfg(any(feature = "http", feature = "graphql"))]
@@ -85,8 +84,7 @@ impl SeaOrmUnitOfWork {
             pool: Arc::new(Installed(SeaOrmExecutor::Pool(db.clone()))),
             db,
             observe_conflicts: config.observe_serialization_conflicts,
-            settle_net: settle_net(config),
-            settles,
+            settles: settles.within(settle_net(config.statement_timeout)),
             #[cfg(any(feature = "http", feature = "graphql"))]
             unique_keys: Arc::default(),
             #[cfg(feature = "queue")]
@@ -117,7 +115,8 @@ impl SeaOrmUnitOfWork {
 
     /// A transaction opened on its first touch, for `transport`.
     fn lazy(&self, transport: &'static str) -> LazyTransaction {
-        let lazy = LazyTransaction::new(self.db.clone(), transport);
+        let lazy =
+            LazyTransaction::new(self.db.clone(), transport).settling_on(self.settles.clone());
         #[cfg(feature = "queue")]
         let lazy = lazy.keeping(self.outbox.clone());
         lazy
@@ -126,8 +125,8 @@ impl SeaOrmUnitOfWork {
 
 /// The settle net: what Postgres holds a statement to, `COMMIT` included,
 /// plus a second, so it fires only on a database that stopped bounding itself.
-fn settle_net(config: &SeaOrmConfig) -> Duration {
-    config.statement_timeout + Duration::from_secs(1)
+const fn settle_net(statement_timeout: Duration) -> Duration {
+    statement_timeout.saturating_add(Duration::from_secs(1))
 }
 
 impl UnitOfWork for SeaOrmUnitOfWork {
@@ -137,20 +136,18 @@ impl UnitOfWork for SeaOrmUnitOfWork {
             .edge()
             .map_or(spec.unit.name(), nest_rs_core::Edge::as_str);
         match spec.policy {
-            TransactionPolicy::Pool => Ok(Box::new(OnPool {
-                unit: Arc::new(PoolUnit {
-                    pool: Arc::clone(&self.pool),
-                    settles: self.settles.clone(),
-                    unseen: OnceLock::new(),
-                    #[cfg(feature = "queue")]
-                    outbox: self.outbox.clone(),
-                }),
-                transport,
-            })),
+            TransactionPolicy::Pool => {
+                let unit = PoolUnit::new(Arc::clone(&self.pool), self.settles.clone());
+                #[cfg(feature = "queue")]
+                let unit = unit.keeping(self.outbox.clone());
+                Ok(Box::new(OnPool {
+                    unit: Arc::new(unit),
+                    transport,
+                }))
+            }
             TransactionPolicy::PerUnit => Ok(Box::new(InTransaction {
                 lazy: Arc::new(self.lazy(transport)),
                 observe_conflicts: self.observe_conflicts && spec.scope == ExecutorScope::Request,
-                net: self.settle_net,
                 deadline: spec.deadline,
                 settles: self.settles.clone(),
             })),
@@ -160,34 +157,87 @@ impl UnitOfWork for SeaOrmUnitOfWork {
     }
 
     fn settle_net(&self) -> Duration {
-        self.settle_net
+        self.settles.net
     }
 }
 
-/// The tasks a unit of work's settles run on, drained before the pool closes.
-#[derive(Clone, Default)]
-pub(crate) struct Settles(TaskTracker);
+/// The tasks a unit of work's transactions settle on, drained before the pool
+/// closes, and how long an answer from one is waited for.
+#[derive(Clone)]
+pub(crate) struct Settles {
+    tasks: TaskTracker,
+    net: Duration,
+}
+
+impl Default for Settles {
+    fn default() -> Self {
+        Self {
+            tasks: TaskTracker::new(),
+            net: settle_net(crate::config::DEFAULT_STATEMENT_TIMEOUT),
+        }
+    }
+}
 
 impl Settles {
-    /// Run `task` as a settle the drain waits for.
-    pub(crate) fn spawn<F>(&self, task: F) -> JoinHandle<F::Output>
-    where
-        F: Future + Send + 'static,
-        F::Output: Send + 'static,
-    {
-        self.0.spawn(task)
+    /// The same tasks, an answer waited for within `net`.
+    fn within(self, net: Duration) -> Self {
+        Self { net, ..self }
+    }
+
+    /// Settle `lazy` on a task its caller's cut never ends, which then runs the
+    /// work it held: what `read` makes of the outcome, and that task's end.
+    fn settling<T: Send + 'static>(
+        &self,
+        lazy: Arc<LazyTransaction>,
+        ok: bool,
+        read: impl FnOnce(FinalizeOutcome) -> T + Send + 'static,
+    ) -> (oneshot::Receiver<T>, JoinHandle<()>) {
+        let transport = lazy.transport();
+        let (answer, answered) = oneshot::channel();
+        // The correlation crosses with it: the events it files name the unit,
+        // and a task without it would have them dropped at teardown unsaid.
+        let task = TaskContext::capture(Continuation::Commit).carry(async move {
+            let settled = nest_rs_core::panic::contain(async move {
+                let (outcome, held) = lazy.answer(ok).await;
+                // The caller may have stopped listening; the settle goes on regardless.
+                let _unheard = answer.send(read(outcome));
+                held.run().await;
+            })
+            .await;
+            if let Err(payload) = settled {
+                nest_rs_core::contained_panic!(
+                    target: crate::target::ORM,
+                    payload.as_ref(),
+                    "a unit's settle panicked",
+                    transport,
+                );
+            }
+        });
+        (answered, self.tasks.spawn(task))
+    }
+
+    /// Commit `lazy`, an atomic block's own transaction, then wait for the work
+    /// it held.
+    pub(crate) async fn commit(&self, lazy: Arc<LazyTransaction>) -> FinalizeOutcome {
+        let transport = lazy.transport();
+        let (answered, finished) = self.settling(lazy, true, std::convert::identity);
+        let Some(outcome) = heard(true, transport, self.net, answered).await else {
+            return FinalizeOutcome::InDoubt;
+        };
+        drop(finished.await);
+        outcome
     }
 
     /// Wait for every settle still running; one started after is run as well.
     pub(crate) async fn drain(&self) {
-        self.0.close();
-        self.0.wait().await;
-        self.0.reopen();
+        self.tasks.close();
+        self.tasks.wait().await;
+        self.tasks.reopen();
     }
 }
 
 /// A unit on the pool: each statement commits on its own, and nothing settles
-/// but a failure cut while an atomic block's own commit ran.
+/// but a failure over an atomic block's own commit nothing confirmed.
 struct OnPool {
     unit: Arc<PoolUnit>,
     transport: &'static str,
@@ -199,12 +249,12 @@ impl OpenUnit for OnPool {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> Pin<Box<dyn Future<Output = Settlement> + Send>> {
-        if !ok && self.unit.cut_mid_commit() {
+        if !ok && self.unit.commits_unseen() {
             tracing::error!(
                 target: crate::target::ORM,
                 transport = self.transport,
                 outcome = "in_doubt",
-                "the unit was cut while an atomic block's commit ran; its writes may have landed",
+                "the unit failed over a commit it saw no answer to; its writes may have landed",
             );
             return Box::pin(std::future::ready(Settlement::Unhonoured(
                 Unhonoured::IN_DOUBT,
@@ -214,13 +264,14 @@ impl OpenUnit for OnPool {
     }
 }
 
-/// The handle a pool unit installs: the pool, on which an atomic block is a
-/// transaction of its own committed on the binding's settle task.
+/// The handle a pool unit installs, and what a boundary's after-commit work
+/// runs on: the pool, on which an atomic block is a transaction of its own
+/// committed on the binding's settle task.
 pub(crate) struct PoolUnit {
     pool: Arc<Installed>,
     settles: Settles,
-    /// The commits of the blocks the body opened whose answer it has not seen;
-    /// allocated by the first block.
+    /// The commits of the blocks the body opened that it has not seen answered,
+    /// or that nothing confirmed; allocated by the first block.
     unseen: OnceLock<Arc<AtomicUsize>>,
     /// The outbox a block of its own writes a push's jobs into; a push on the
     /// pool itself is filed at once.
@@ -229,8 +280,26 @@ pub(crate) struct PoolUnit {
 }
 
 impl PoolUnit {
-    /// Whether the body ended before seeing a block's commit answer.
-    fn cut_mid_commit(&self) -> bool {
+    /// `pool`, its blocks committing on `settles`, keeping no outbox.
+    pub(crate) fn new(pool: Arc<Installed>, settles: Settles) -> Self {
+        Self {
+            pool,
+            settles,
+            unseen: OnceLock::new(),
+            #[cfg(feature = "queue")]
+            outbox: None,
+        }
+    }
+
+    /// The same handle, keeping `outbox` once a relay armed it.
+    #[cfg(feature = "queue")]
+    pub(crate) fn keeping(mut self, outbox: Option<Arc<crate::queue::SeaOrmOutbox>>) -> Self {
+        self.outbox = outbox;
+        self
+    }
+
+    /// Whether the body ended over a block's commit it never saw answered.
+    fn commits_unseen(&self) -> bool {
         self.unseen
             .get()
             .is_some_and(|unseen| unseen.load(Ordering::Relaxed) > 0)
@@ -250,7 +319,7 @@ impl nest_rs_database::Executor for PoolUnit {
     }
 
     fn atomic(&self) -> Option<Arc<dyn AtomicBlock>> {
-        let own = self.pool.0.own_block()?;
+        let own = self.pool.0.own_block()?.settling_on(self.settles.clone());
         #[cfg(feature = "queue")]
         let own = own.keeping(self.outbox.clone());
         let unseen = Arc::clone(self.unseen.get_or_init(Arc::default));
@@ -305,7 +374,6 @@ struct InTransaction {
     lazy: Arc<LazyTransaction>,
     /// Whether a request's commit-time conflict is a `warn` of its own.
     observe_conflicts: bool,
-    net: Duration,
     deadline: Option<Instant>,
     settles: Settles,
 }
@@ -319,7 +387,6 @@ impl OpenUnit for InTransaction {
         let Self {
             lazy,
             observe_conflicts,
-            net,
             deadline,
             settles,
         } = *self;
@@ -331,30 +398,12 @@ impl OpenUnit for InTransaction {
                 classify(outcome, ok, transport, observe_conflicts)
             });
         }
-        let (answer, answered) = oneshot::channel();
-        // The correlation crosses with it: the events it files name the unit,
-        // and a task without it would have them dropped at teardown unsaid.
-        let task = TaskContext::capture(Continuation::Commit).carry(async move {
-            let settled = nest_rs_core::panic::contain(async move {
-                let (outcome, held) = lazy.answer(ok).await;
-                // The edge may have stopped listening; the settle goes on regardless.
-                let _unheard = answer.send(classify(outcome, ok, transport, observe_conflicts));
-                held.run().await;
-            })
-            .await;
-            if let Err(payload) = settled {
-                nest_rs_core::contained_panic!(
-                    target: crate::target::ORM,
-                    payload.as_ref(),
-                    "a unit's settle panicked",
-                    transport,
-                );
-            }
+        let (answered, finished) = settles.settling(lazy, ok, move |outcome| {
+            classify(outcome, ok, transport, observe_conflicts)
         });
-        let finished = settles.spawn(task);
-        Box::pin(told(ok, transport, net, deadline, answered, async move {
-            drop(finished.await);
-        }))
+        let finished = async move { drop(finished.await) };
+        let net = settles.net;
+        Box::pin(told(ok, transport, net, deadline, answered, finished))
     }
 }
 
@@ -369,30 +418,8 @@ async fn told(
     answered: impl Future<Output = Result<Settlement, oneshot::error::RecvError>>,
     finished: impl Future<Output = ()>,
 ) -> Settlement {
-    let settlement = match within(net, answered).await {
-        Ok(Ok(settlement)) => settlement,
-        // The task unwound before answering, and said so.
-        Ok(Err(_)) | Err(Unanswered::Panicked(_)) => return unanswered(ok),
-        Err(_) => {
-            let net_ms = u64::try_from(net.as_millis()).unwrap_or(u64::MAX);
-            if ok {
-                tracing::error!(
-                    target: crate::target::ORM,
-                    transport,
-                    outcome = "in_doubt",
-                    net_ms,
-                    "the unit's commit did not answer within its net; its writes may have landed",
-                );
-            } else {
-                tracing::warn!(
-                    target: crate::target::ORM,
-                    transport,
-                    net_ms,
-                    "the unit's rollback did not answer within its net; it goes on",
-                );
-            }
-            return unanswered(ok);
-        }
+    let Some(settlement) = heard(ok, transport, net, answered).await else {
+        return unanswered(ok);
     };
     match deadline {
         Some(deadline) => {
@@ -407,6 +434,40 @@ async fn told(
         None => finished.await,
     }
     settlement
+}
+
+/// What a settle running on its task `answered` within `net`; `None`, said,
+/// where it did not.
+async fn heard<T>(
+    ok: bool,
+    transport: &'static str,
+    net: Duration,
+    answered: impl Future<Output = Result<T, oneshot::error::RecvError>>,
+) -> Option<T> {
+    match within(net, answered).await {
+        Ok(Ok(answer)) => return Some(answer),
+        // The task unwound before answering, and said so.
+        Ok(Err(_)) | Err(Unanswered::Panicked(_)) => return None,
+        Err(_) => {}
+    }
+    let net_ms = u64::try_from(net.as_millis()).unwrap_or(u64::MAX);
+    if ok {
+        tracing::error!(
+            target: crate::target::ORM,
+            transport,
+            outcome = "in_doubt",
+            net_ms,
+            "the unit's commit did not answer within its net; its writes may have landed",
+        );
+    } else {
+        tracing::warn!(
+            target: crate::target::ORM,
+            transport,
+            net_ms,
+            "the unit's rollback did not answer within its net; it goes on",
+        );
+    }
+    None
 }
 
 /// What a settle that never answered means: a commit that may have landed, or
@@ -442,12 +503,13 @@ fn classify(
             Settlement::Unhonoured(Unhonoured::new(POISONED, retryable))
         }
         FinalizeOutcome::CommitFailed(err) => commit_failed(&err, transport, observe_conflicts),
+        FinalizeOutcome::InDoubt => Settlement::Unhonoured(Unhonoured::IN_DOUBT),
     }
 }
 
-/// A commit lost mid-`COMMIT` may have landed, so only a serialization failure
-/// or a deadlock is worth running again; nothing retries a request here, since
-/// its body is not replayable once it ran.
+/// Of the commits the database refused, only a serialization failure or a
+/// deadlock is worth running again; nothing retries a request here, since its
+/// body is not replayable once it ran.
 fn commit_failed(err: &DbErr, transport: &'static str, observe_conflicts: bool) -> Settlement {
     let retryable = crate::retry::is_retryable_conflict(err);
     if observe_conflicts && retryable {
@@ -539,15 +601,8 @@ mod tests {
             (Some(1), true, Settlement::Settled),
             (Some(1), false, Settlement::Unhonoured(Unhonoured::IN_DOUBT)),
         ] {
-            let unit = Arc::new(PoolUnit {
-                pool: Arc::new(Installed(SeaOrmExecutor::Pool(
-                    DatabaseConnection::default(),
-                ))),
-                settles: Settles::default(),
-                unseen: OnceLock::new(),
-                #[cfg(feature = "queue")]
-                outbox: None,
-            });
+            let pool = Installed(SeaOrmExecutor::Pool(DatabaseConnection::default()));
+            let unit = Arc::new(PoolUnit::new(Arc::new(pool), Settles::default()));
             if let Some(unseen) = blocks_unseen {
                 let block = nest_rs_database::Executor::atomic(&*unit)
                     .expect("a pool unit offers a block of its own");
@@ -567,7 +622,7 @@ mod tests {
         }
         let line = logs.expect_one(
             crate::target::ORM,
-            "the unit was cut while an atomic block's commit ran; its writes may have landed",
+            "the unit failed over a commit it saw no answer to; its writes may have landed",
         );
         assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
     }
@@ -579,7 +634,8 @@ mod tests {
             statement_timeout: Duration::from_secs(30),
             ..SeaOrmConfig::default()
         };
-        assert_eq!(settle_net(&pinned), Duration::from_secs(31));
+        let pinned = SeaOrmUnitOfWork::new(Arc::new(DatabaseConnection::default()), &pinned);
+        assert_eq!(pinned.settle_net(), Duration::from_secs(31));
     }
 
     const NET: Duration = Duration::from_secs(16);
@@ -700,7 +756,7 @@ mod tests {
         let settles = Settles::default();
         let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&ended);
-        drop(settles.0.spawn(async move {
+        drop(settles.tasks.spawn(async move {
             tokio::time::sleep(Duration::from_secs(2)).await;
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));

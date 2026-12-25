@@ -1,21 +1,30 @@
 //! Covers `src/unit.rs` under the HTTP edge: SeaORM's unit of work waits for
 //! the work a request held for its commit until the request's deadline, never
 //! past it, and lets it run on; and no handle a unit installs downcasts, through
-//! the port's reader, to an executor a service could run a statement on.
+//! the port's reader, to an executor a service could run a statement on. And,
+//! over a Postgres double, what a unit and an atomic block on the pool
+//! (`src/atomic.rs`) tell their caller of a `COMMIT`, and what runs after it.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::module;
-use nest_rs_database::{AtomicError, atomic, current_executor};
+use nest_rs_database::{
+    AtomicError, ExecutorScope, TransactionPolicy, Unhonoured, UnitOfWork, UnitSpec, after_commit,
+    atomic, current_executor, run_unit,
+};
 use nest_rs_http::StatusCode;
 use nest_rs_http::{HttpConfig, HttpModule, controller, routes};
 use nest_rs_seaorm::__private::SeaOrmExecutor;
-use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule};
-use nest_rs_testing::TestApp;
-use sea_orm::DatabaseConnection;
+use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmUnitOfWork, ServiceError};
+use nest_rs_testing::{LogCapture, TestApp, wait_until};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+use tokio::sync::Notify;
 use tokio::time::Instant;
+
+use crate::Reply;
 
 /// Whether the work the request held for its commit ran.
 static LISTENED: AtomicBool = AtomicBool::new(false);
@@ -158,4 +167,155 @@ async fn no_handle_a_unit_installs_downcasts_to_an_executor_a_service_can_name()
         Some(false),
         "the pool held work runs on is sealed too"
     );
+}
+
+/// What a unit of a job answers over a Postgres double meeting its statements
+/// with what `meets` answers, its body succeeding on `Ok`.
+async fn job_on(
+    policy: TransactionPolicy,
+    meets: impl Fn(&str) -> Reply + Send + Sync + 'static,
+    body: impl Future<Output = Result<(), ServiceError>> + Send,
+) -> Result<(), Option<Unhonoured>> {
+    let (url, _root) = crate::postgres_double(meets).await;
+    let mut options = sea_orm::ConnectOptions::new(url);
+    options.connect_lazy(true).sqlx_logging(false);
+    let db = sea_orm::Database::connect(options)
+        .await
+        .expect("a lazy pool dials nothing");
+    let config = SeaOrmConfig {
+        statement_timeout: Duration::from_secs(1),
+        ..SeaOrmConfig::default()
+    };
+    let binding: Arc<dyn UnitOfWork> = Arc::new(SeaOrmUnitOfWork::new(Arc::new(db), &config));
+    let spec = UnitSpec::new(nest_rs_core::unit::HOOK, ExecutorScope::Job, policy);
+    let body = async { body.await.map_err(|_failed| None) };
+    run_unit(Some(&binding), spec, body, Result::is_ok, |why| {
+        Err(Some(why))
+    })
+    .await
+}
+
+async fn write() -> Result<(), ServiceError> {
+    nest_rs_seaorm::__private::current_executor()
+        .expect("a unit runs here")
+        .execute_unprepared("INSERT INTO notes DEFAULT VALUES")
+        .await?;
+    Ok(())
+}
+
+/// A double meeting the `COMMIT` alone with `reply`.
+fn committing(
+    reply: impl Fn() -> Reply + Send + Sync + 'static,
+) -> impl Fn(&str) -> Reply + Send + Sync + 'static {
+    move |statement| match statement {
+        "COMMIT" => reply(),
+        _ => Reply::Done,
+    }
+}
+
+fn refused(code: &'static str) -> Reply {
+    Reply::Refused(vec![(b'S', "ERROR"), (b'C', code), (b'M', "refused")])
+}
+
+/// Postgres refuses a conflict and a constraint before it commits; any other end
+/// of a `COMMIT`, a code included, may come once the commit was made.
+#[tokio::test]
+async fn a_commit_nothing_vouches_for_is_in_doubt_for_a_unit_and_for_a_block_on_the_pool() {
+    for (code, in_doubt, retryable) in [
+        (None, true, false),
+        (Some("57P01"), true, false),
+        (Some("57P02"), true, false),
+        (Some("57014"), true, false),
+        (Some("40001"), false, true),
+        (Some("40P01"), false, true),
+        (Some("23503"), false, false),
+    ] {
+        let reply = move || code.map_or(Reply::Lost, refused);
+
+        let logs = LogCapture::install();
+        let told = job_on(TransactionPolicy::PerUnit, committing(reply), write())
+            .await
+            .expect_err("nothing vouches for the commit")
+            .expect("the body succeeded");
+        assert_eq!(told == Unhonoured::IN_DOUBT, in_doubt, "{code:?}: {told:?}");
+        assert_eq!(told.retryable, retryable, "{code:?}: {told:?}");
+        assert_eq!(
+            said_in_doubt(&logs),
+            in_doubt.then(|| "lifecycle.hook".into())
+        );
+
+        let logs = LogCapture::install();
+        let told = job_on(TransactionPolicy::Pool, committing(reply), async {
+            let met = atomic(write()).await.expect_err("nothing vouches for it");
+            let why = find_in_chain::<Unhonoured>(&met);
+            assert_eq!(why == Some(&Unhonoured::IN_DOUBT), in_doubt, "{met:?}");
+            Err(met)
+        })
+        .await
+        .expect_err("the block failed its unit");
+        assert_eq!(told == Some(Unhonoured::IN_DOUBT), in_doubt, "{code:?}");
+        assert_eq!(said_in_doubt(&logs), in_doubt.then(|| "atomic".into()));
+    }
+}
+
+/// Whose commit the one in-doubt line names.
+fn said_in_doubt(logs: &LogCapture) -> Option<String> {
+    let said = logs.find(
+        nest_rs_seaorm::target::ORM,
+        "the transaction's commit was not confirmed; its writes may have landed",
+    );
+    assert!(said.len() < 2, "{said:?}");
+    let line = said.first()?;
+    assert_eq!(line.level, "error");
+    assert_eq!(line.field("outcome").as_deref(), Some("in_doubt"));
+    line.field("transport")
+}
+
+/// A `COMMIT` still unanswered at the settle net, a statement's bound and a second,
+/// is in doubt to the block as to a unit.
+#[tokio::test]
+async fn a_blocks_commit_silent_past_the_net_is_in_doubt() {
+    let (met, never) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let silent = committing(move || Reply::Held(Arc::clone(&met), Arc::clone(&never)));
+    let told = job_on(TransactionPolicy::Pool, silent, atomic(write())).await;
+    assert_eq!(told, Err(Some(Unhonoured::IN_DOUBT)));
+}
+
+/// The caller of the block given up on while its `COMMIT` runs, what the block held
+/// for it runs once it landed: for a block of a pool unit, and for one the
+/// after-commit work of a unit opens.
+#[tokio::test]
+async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commits() {
+    for policy in [TransactionPolicy::Pool, TransactionPolicy::PerUnit] {
+        let (met, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let ran = Arc::new(AtomicBool::new(false));
+        let held = committing({
+            let (met, go) = (Arc::clone(&met), Arc::clone(&go));
+            move || Reply::Held(Arc::clone(&met), Arc::clone(&go))
+        });
+        let listened = Arc::clone(&ran);
+        let cut = async move {
+            let block = atomic(async {
+                write().await?;
+                after_commit(async move { listened.store(true, Ordering::SeqCst) }).await;
+                Ok::<_, ServiceError>(())
+            });
+            tokio::select! {
+                settled = block => panic!("its commit is held: {settled:?}"),
+                () = met.notified() => {}
+            }
+        };
+        let told = job_on(policy, held, async {
+            match policy {
+                TransactionPolicy::Pool => cut.await,
+                _ => after_commit(cut).await,
+            }
+            Ok(())
+        })
+        .await;
+        assert_eq!(told, Ok(()));
+        assert!(!ran.load(Ordering::SeqCst), "nothing committed yet");
+        go.notify_one();
+        wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
+    }
 }

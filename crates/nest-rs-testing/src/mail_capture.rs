@@ -18,7 +18,8 @@ impl TestAppBuilder {
     /// server, whatever a URL names or a vendor binds, and, with the `queue` feature,
     /// every mail it pushes on a mailer's queue: once filed, so after the commit of
     /// the unit that pushed it and never on a rollback. A test reads them through
-    /// the app's `mail()`. A mail pushed while the app builds is not recorded.
+    /// the app's `mail()`, and follows a link of one by its words
+    /// ([`MailMessage::link`]). A mail pushed while the app builds is not recorded.
     ///
     /// The boot refuses an app that neither sends nor pushes, and one sharing
     /// its `Jobs` with an app captured already.

@@ -72,20 +72,25 @@ impl SmtpMail {
     }
 }
 
-/// `mail` under the headers `headed` opens: its text alone, or followed by its files.
+/// `mail` under the headers `headed` opens: what it says, alone or followed by its files.
 fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
     let text = SinglePart::plain(mail.text().to_owned());
     let files = mail.attachments();
-    if files.is_empty() {
-        return headed.singlepart(text).ok();
-    }
     let asking = files.iter().position(|file| file.calendar().is_some());
-    let mut whole = match asking {
-        Some(at) => {
-            let either = MultiPart::alternative().singlepart(text);
-            MultiPart::mixed().multipart(either.singlepart(calendar(&files[at])?))
-        }
-        None => MultiPart::mixed().singlepart(text),
+    // The same mail said again, each time better: a reader shows the last it can (RFC 2046,
+    // 5.1.4).
+    let mut again = Vec::new();
+    again.extend(mail.html().map(|html| SinglePart::html(html.to_owned())));
+    if let Some(at) = asking {
+        again.push(calendar(&files[at])?);
+    }
+    let said = MultiPart::alternative().singlepart(text.clone());
+    let said = (!again.is_empty()).then(|| again.into_iter().fold(said, MultiPart::singlepart));
+    let mut whole = match (said, files) {
+        (None, []) => return headed.singlepart(text).ok(),
+        (Some(said), []) => return headed.multipart(said).ok(),
+        (None, _) => MultiPart::mixed().singlepart(text),
+        (Some(said), _) => MultiPart::mixed().multipart(said),
     };
     for (at, attachment) in files.iter().enumerate() {
         // Said to be a calendar again, it would ask twice.
@@ -99,7 +104,7 @@ fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
 }
 
 /// The calendar `invitation` holds, which a reader able to answer it shows in the place of
-/// the text (RFC 6047, 2.4; RFC 2046, 5.1.4).
+/// what the mail says (RFC 6047, 2.4).
 fn calendar(invitation: &MailAttachment) -> Option<SinglePart> {
     let kind = ContentType::parse(invitation.content_type()).ok()?;
     let calendar = invitation.calendar()?.to_owned();

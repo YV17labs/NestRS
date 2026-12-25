@@ -716,14 +716,22 @@ credential a deployment renews in a mounted file is taken without a restart.
 
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
-A struct under `#[mail(subject = "…", text = "…")]` is a mail whose placeholders are
-checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
+A struct under `#[mail(subject = "…", html)]` is a mail written in the HTML file beside it,
+whose placeholders are checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
 worker importing `MailQueueModule` sends it, retried by the queue; `Mailer::send` sends one
 at once. One revealing a `Secret` is pushed like any other, since every mailer's queue is
 encrypted. A test reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
 `MailTransport` of its own, and `nestrs lint` reads a mail's name, `PostPublishedMail` in
 `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
+
+A template is compiled with the app: `{{ name }}` writes a field, `{% if %}`, `{% for %}` and
+`{% include %}` ask, repeat and include, and a value is words wherever it stands. Its styles
+are written on its elements for the clients that drop a `<style>`, `src/mails/layout.html` is
+the look every mail of the app shares, and the plain text is read off the page. One build says
+every mistake, each with the template's line, and `link("Read it")` follows a mail's link in a
+test. `text = "…"` writes a mail in plain text alone.
+([Writing a mail in HTML](https://nestrs.dev/main/mail/templates/))
 
 Mails are signed with DKIM, by an RSA key, an Ed25519 one or both
 ([Signing your mails](https://nestrs.dev/main/mail/deliverability/)). `MailModule<Newsletter>`

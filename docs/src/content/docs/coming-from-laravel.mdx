@@ -88,7 +88,12 @@ before the body: a post the caller may not update answers `403`.
 | an event, its listener | `emit`, [`#[on_event]`](/events/#listening) |
 | broadcasting | [a WebSocket gateway](/ws/#pushing-from-a-service) |
 | `Storage::disk()` | [`Storage`](/storage/) |
-| a mailable | [`#[mail]`](/mail/), its subject and its text written over its fields |
+| a mailable | [`#[mail]`](/mail/), a struct and the HTML file named after it |
+| a mail's Blade view, `{{ $name }}`, `{!! $body !!}` | [its template](/mail/templates/#writing-values), `{{ name }}`, `{{ body\|safe }}` |
+| `@if`, `@foreach`, `@include` in one | [`{% if %}`, `{% for %}`, `{% include %}`](/mail/templates/#asking-repeating-including) |
+| `x-mail::button`, `x-mail::panel`, `x-mail::table` | [the classes `button`, `panel`, `table`](/mail/templates/#using-the-classes-that-come-with-it) |
+| a published mail theme and layout | [`src/mails/layout.html`](/mail/templates/#giving-every-mail-the-apps-look) |
+| a mailable's `text:` view | [read off the HTML](/mail/templates/#the-plain-text-version), or `text = "…"` |
 | `Mail::to(…)->queue()`, `->send()` | [a push on `MailQueue`](/mail/#sending-from-a-unit), [`Mailer::send`](/mail/#sending-at-once) |
 | a mailable's `attachments()`, `Attachment::fromStorage()` | [a field holding a `MailAttachment`](/mail/#carrying-files), `MailAttachment::stored` |
 | a mailable's `headers()` | [`headers(…)`, `in_reply_to`](/mail/#writing-headers), and `unsubscribe` |
@@ -495,8 +500,8 @@ Push a job, then read what it wrote.
 
 A cache, sessions, views and translations have no module here. Each is a
 provider of your own over the crate you choose, opened and closed with the app
-([Extending](/extending/)). A mail has no view either: [its text is
-plain](/mail/#limits).
+([Extending](/extending/)). A mail has [its template](/mail/templates/), and it is the only
+view here.
 
 ## What fails if you get it wrong
 

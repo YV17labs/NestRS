@@ -1,22 +1,19 @@
 ---
 title: Mail
-description: "A mail is a struct whose subject, text and headers are checked against its fields, sent with its files over verified TLS from the transaction that decided it."
+description: "A mail is a struct and the HTML file beside it, checked as they compile, sent with its files over verified TLS from the transaction that decided it."
 sidebar:
   order: 1
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-A mail is a struct under [`#[mail]`](/decorators/#mail). Its `subject` and its
-`text` are format strings over its fields:
+A mail is a struct under [`#[mail]`](/decorators/#mail), and an HTML file beside it that
+writes its fields:
 
 ```rust title="crates/features/src/posts/mail.rs (from the demo)"
 use nest_rs::mail::{MailAttachment, mail};
 
-#[mail(
-    subject = "Your post is published",
-    text = "Hello {author},\n\nYour post \"{title}\" is now published.\n"
-)]
+#[mail(subject = "Your post is published", html)]
 pub struct PostPublishedMail<'a> {
     pub author: &'a str,
     pub title: &'a str,
@@ -24,8 +21,15 @@ pub struct PostPublishedMail<'a> {
 }
 ```
 
-A placeholder naming no field does not compile, and a field no text writes is a
-[file the mail carries](#carrying-files). The struct gains
+```html title="crates/features/src/posts/post_published.html (from the demo)"
+<h1>Your post is published</h1>
+<p>Hello {{ author }},</p>
+<p><strong>{{ title }}</strong> is now online. A copy of it comes with this mail.</p>
+```
+
+The page's styles and its plain-text version are written for you
+([Writing a mail in HTML](/mail/templates/)). A name that is no field does not compile, and a
+field nothing writes is a [file the mail carries](#carrying-files). The struct gains
 `to(address)`, which writes the mail to a reader, and one push commits it with
 the transaction that decided it.
 
@@ -467,24 +471,25 @@ header or answers a thread.
 
 A link that opens an account is held in a
 [`Secret`](/configuration/#holding-a-credential), and the mail names it in `secrets(…)`,
-the one line saying what leaves in clear in the mail's text:
+the one line saying what leaves in clear in the mail:
 
 ```rust title="crates/features/src/identity/mails/password_reset.rs"
 use nest_rs::core::Secret;
 use nest_rs::mail::mail;
 
-#[mail(
-    subject = "Reset your password",
-    text = "Hello {name},\n\nChoose a new password within the hour:\n{link}\n",
-    secrets(link)
-)]
+#[mail(subject = "Reset your password", html, secrets(link))]
 pub struct PasswordResetMail<'a> {
     pub name: &'a str,
     pub link: Secret<String>,
 }
 ```
 
-A `Secret` the text writes without naming it there does not compile, and no `Debug` of
+```html title="crates/features/src/identity/mails/password_reset.html"
+<p>Hello {{ name }}, choose a new password within the hour:</p>
+<p><a class="button" href="{{ link }}">Choose a new password</a></p>
+```
+
+A `Secret` the mail writes without naming it there does not compile, and no `Debug` of
 the mail prints what it holds. An `unsubscribe` link may hold one on the same condition,
 and nothing else may. Its `to` answers a mail like any other, sent at once or
 pushed.
@@ -694,8 +699,8 @@ holds that there is none.
 
 ### Reading what the app pushed
 
-The app that pushes is captured the same way, and the test reads the text and the files
-its reader would get:
+The app that pushes is captured the same way, and the test reads the words and the files
+its reader would get. `text()` is read off the HTML:
 
 ```rust title="apps/api/tests/e2e/posts.rs (from the demo, abridged)"
 let app = boot_with(
@@ -708,7 +713,8 @@ let app = boot_with(
 let pushed = app.mail().assert_pushed::<PostPublishedMail>(&email);
 assert_eq!(
     pushed.text(),
-    "Hello Author,\n\nYour post \"Launch\" is now published.\n",
+    "Your post is published\n\nHello Author,\n\nLaunch is now online. A copy of it comes with \
+     this mail.",
     // …
 );
 let copy = &pushed.attachments()[0];
@@ -716,7 +722,8 @@ assert_eq!(copy.name(), "post.md");
 assert_eq!(copy.content(), Some(b"Big news".as_slice()));
 ```
 
-`header("List-Unsubscribe")` reads one header the same way. A push is listed once its unit
+`html()` answers the page, `link("Choose a new password")` where the link saying those words
+goes, and `header("List-Unsubscribe")` one header. A push is listed once its unit
 commits, and never on a rollback, so `assert_not_pushed` and `assert_nothing_pushed()`
 prove the rollback too. One cancelled since stays listed. A
 mail sent at once in a unit is listed at once, whatever becomes of the unit.
@@ -767,7 +774,8 @@ variables overlay, never a `.env` file's
 
 ## Limits
 
-- **A mail's text is plain.** It carries no HTML part, and so no image among its words.
+- **An image in a mail is an address on the web.** None travels with the mail to stand among
+  its words ([what a template may hold](/mail/templates/#limits)).
 - **A mail carries 25 MiB of files**, made and stored together. Your server may take less,
   and refuses the mail for good.
 - **A pushed mail holds about 1.5 MiB of files it made**, since a job is bounded at
@@ -797,14 +805,16 @@ variables overlay, never a `.env` file's
 
 - A placeholder naming no field does not compile:
   `` #[mail] `text` writes `{autor}`, which is no field of `PostPublishedMail`: its fields are `author`, `title` ``.
-- A field no key writes, of another type than a file, does not compile:
-  `` `u32` is no file a mail carries, and no key of `#[mail]` writes this field ``.
+  A template says the same of its own, with its line
+  ([What fails](/mail/templates/#what-fails-if-you-get-it-wrong)).
+- A field nothing writes, of another type than a file, does not compile:
+  `` `u32` is no file a mail carries, and nothing the mail says writes this field ``.
 - A line break or any other control character among the words of a `subject`, an
   `unsubscribe` or a header, or a NUL among a `text`'s, does not compile.
 - An `unsubscribe` writing no field, a header named twice, and one the mail, `unsubscribe`
   or `in_reply_to` writes do not compile.
 - A `Secret` a mail writes without naming it in `secrets(…)` does not compile, and
-  neither does one written anywhere but the `text` or the `unsubscribe`.
+  neither does one written anywhere but the `html`, the `text` or the `unsubscribe`.
 - `to` refuses a file whose name shows a reader another one, or whose type is no file's, an
   `unsubscribe` that is no `https` URL, and a thread that is no Message-ID. Each error says
   what is wrong and quotes nothing.
@@ -824,6 +834,7 @@ variables overlay, never a `.env` file's
 
 ## Going further
 
+- [Writing a mail in HTML](/mail/templates/) — values, conditions, lists, and your own look.
 - [Signing your mails](/mail/deliverability/) — the key, its DNS record and where
   failures return.
 - [Several mailers](/mail/several-mailers/) — a second server, and one that takes over.

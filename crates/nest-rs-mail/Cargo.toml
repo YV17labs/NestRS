@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Mail for NestRS: a mail declared by its type with `#[mail]`, its subject, its text and its headers checked against its fields, the files it carries, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, DKIM signatures, several mailers and a server taking over from another, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
+description = "Mail for NestRS: a mail declared by its type with `#[mail]` and written in the HTML template beside it, its values checked against its fields and its styles written where every client reads them, the files it carries, an injectable Mailer sending it by SMTP over verified TLS through a transport an app may replace, DKIM signatures, several mailers and a server taking over from another, and the queued send, which commits with the unit of work that decided it (feature `queue`)."
 keywords = ["framework", "nestrs", "mail", "smtp", "email"]
 categories = ["web-programming", "email"]
 
@@ -37,6 +37,8 @@ nest-rs-config = { workspace = true, features = ["tls"] }
 # The address grammar, the RFC 5322 message and each SMTP command as written.
 # Private: none of its types stands in this crate's API.
 lettre.workspace = true
+# The text of a mail written in HTML, read off it.
+html5gum.workspace = true
 # What signs a mail with DKIM: the framework's one crypto provider, under the text a
 # signature is written in.
 aws-lc-rs.workspace = true

@@ -4,8 +4,10 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
+use nest_rs_core::__private::find_in_chain;
+use nest_rs_core::error_message;
 use nest_rs_database::__private::{EngineError, ErrorClass};
-use nest_rs_database::AtomicError;
+use nest_rs_database::{AtomicError, UnhonouredError};
 
 /// What a caller of `Repo` branches on: the class of a failure, said by the server's code and
 /// the names it gave, never by a value a row holds.
@@ -49,6 +51,10 @@ pub enum RepoError {
         /// What it is, as every reader prints it.
         #[doc(hidden)]
         __said: Arc<str>,
+        /// That what it wrote may stand all the same, where nothing answered its `COMMIT`.
+        #[doc(hidden)]
+        #[source]
+        __in_doubt: Option<UnhonouredError>,
     },
 }
 
@@ -64,6 +70,18 @@ impl RepoError {
     pub(crate) fn other(said: impl Into<Arc<str>>) -> Self {
         Self::Other {
             __said: said.into(),
+            __in_doubt: None,
+        }
+    }
+
+    /// The same, `met` saying what it is: an edge looks its chain for a `COMMIT` in doubt.
+    fn unnamed(met: &(dyn Error + 'static)) -> Self {
+        match find_in_chain::<UnhonouredError>(met) {
+            Some(why) => Self::Other {
+                __said: met.to_string().into(),
+                __in_doubt: Some(*why),
+            },
+            None => Self::other(error_message(met)),
         }
     }
 }
@@ -77,7 +95,7 @@ impl From<EngineError> for RepoError {
             ErrorClass::Conflict => Self::SerializationFailure(said(met)),
             ErrorClass::Cancelled => Self::QueryCanceled(said(met)),
             ErrorClass::Rejected => Self::Rejected(said(met)),
-            _ => Self::other(met.to_string()),
+            _ => Self::unnamed(&met),
         }
     }
 }
@@ -93,7 +111,7 @@ impl From<AtomicError> for RepoError {
             },
             other => other,
         };
-        Self::other(nest_rs_core::error_message(&met))
+        Self::unnamed(&met)
     }
 }
 
@@ -130,3 +148,29 @@ impl fmt::Display for Diagnostics {
 }
 
 impl Error for Diagnostics {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_in_doubt_is_found_in_the_chain_and_said_once() {
+        let met = AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT));
+        let met = RepoError::from(met);
+        assert_eq!(
+            find_in_chain::<UnhonouredError>(&met),
+            Some(&UnhonouredError::IN_DOUBT)
+        );
+        assert_eq!(
+            error_message(&met),
+            "the atomic block could not be settled: the unit's commit did not answer within its \
+             bound; its writes may have landed",
+        );
+        let met = RepoError::from(AtomicError::Escaped);
+        assert!(find_in_chain::<UnhonouredError>(&met).is_none());
+        assert_eq!(
+            error_message(&met),
+            "the atomic block's executor outlived it"
+        );
+    }
+}

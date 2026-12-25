@@ -1,6 +1,10 @@
 //! [`EngineError`] — why the database, or the way to it, did not answer.
 
 use std::borrow::Cow;
+use std::error::Error;
+use std::fmt;
+
+use crate::error::UnhonouredError;
 
 /// What a failure is, whichever engine met it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +34,8 @@ pub enum ErrorClass {
     ConnectionLost,
     /// The answer did not come in time.
     Unanswered,
+    /// Nothing says whether the `COMMIT` was made: what it wrote may stand.
+    InDoubt,
     /// An earlier refusal undid the transaction, which keeps nothing.
     TransactionAborted,
     /// Another transaction met this one, which starts over: two serializable ones no order
@@ -76,8 +82,7 @@ impl ErrorClass {
 
 /// What the database, or the way to it, answered in place of what it was asked:
 /// never a value a row holds, nor a credential.
-#[derive(Clone, Debug, thiserror::Error)]
-#[error("{said}")]
+#[derive(Clone, Debug)]
 pub struct EngineError {
     class: ErrorClass,
     code: Option<Box<str>>,
@@ -105,6 +110,19 @@ pub(crate) enum At {
     Table(usize),
     /// At the value bound there, the first being 0.
     Value(usize),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl Error for EngineError {
+    /// What an edge looks a chain for, never to run the same thing twice.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        (self.class == ErrorClass::InDoubt).then_some(&UnhonouredError::IN_DOUBT)
+    }
 }
 
 impl EngineError {
@@ -143,6 +161,14 @@ impl EngineError {
     pub(crate) fn pointing(self, at: At) -> Self {
         Self {
             at: Some(at),
+            ..self
+        }
+    }
+
+    /// The same, met by a `COMMIT` that may have been made.
+    pub(crate) fn in_doubt(self) -> Self {
+        Self {
+            class: ErrorClass::InDoubt,
             ..self
         }
     }

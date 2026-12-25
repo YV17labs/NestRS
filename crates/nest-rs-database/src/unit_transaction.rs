@@ -16,7 +16,7 @@ use crate::atomic::AtomicBlock;
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::error::{AtomicError, UnhonouredError};
 use crate::executor::{Deferred, Executor, HeldTransaction, Holds};
-use crate::lease::Lease;
+use crate::lease::{Lease, unanswered};
 use crate::outbox::Outbox;
 use crate::target::ORM;
 use crate::unit_pool::UnitPool;
@@ -330,13 +330,7 @@ impl UnitTransaction {
                 retryable = met.class().may_clear(),
                 "transaction commit failed",
             ),
-            (Ended::InDoubt(met), _) => tracing::error!(
-                target: ORM,
-                transport,
-                outcome = "in_doubt",
-                error = %error_message(met),
-                "the transaction's commit was not answered; its writes may have landed",
-            ),
+            (Ended::InDoubt(met), _) => unanswered(transport, met),
             _ => {}
         }
     }
@@ -393,7 +387,7 @@ impl Begun {
             let transport = self.transport;
             match &mut self.on {
                 On::Lease(lease) if keep => {
-                    return match lease.in_doubt(&met) {
+                    return match lease.in_doubt() {
                         true => Ended::InDoubt(met),
                         false => Ended::Refused(met),
                     };

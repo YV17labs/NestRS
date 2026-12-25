@@ -11,8 +11,8 @@ use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Pooler, Statement,
-    UnitTurn, with_executor,
+    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Lease, Pooler,
+    Statement, UnitTurn, with_executor,
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
@@ -57,6 +57,15 @@ async fn write() {
     let lease = turn.lease().await.expect("a server that answers");
     lease.run(&INSERT).await.expect("a server that answers");
     turn.keep();
+}
+
+/// A write in a transaction of its own, where its unit has none.
+async fn write_alone() -> Result<(), EngineError> {
+    let mut turn = UnitTurn::to_write().await?;
+    let work = async |lease: &mut Lease| lease.run(&INSERT).await.map(drop);
+    turn.lease().await?.in_transaction(work).await?;
+    turn.keep();
+    Ok(())
 }
 
 /// Whether `peer` was sent `statement`.
@@ -487,6 +496,57 @@ async fn a_blocks_own_commit_nothing_answers_is_in_doubt_and_said_once() {
 }
 
 #[tokio::test]
+async fn a_lone_writes_commit_nothing_answers_is_in_doubt_and_said_once() {
+    let clock = StillClock::hold();
+    for (reply, in_doubt) in [
+        (Reply::Lost, true),
+        (Reply::Silent, true),
+        (Reply::Refused(Refusal::error("40001")), false),
+    ] {
+        let (logs, peer) = (LogCapture::install(), PostgresPeer::start().await);
+        peer.script(|script| script.replies = vec![("COMMIT", reply)]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::Pool, async move {
+            let met = write_alone().await.expect_err("nothing vouches for it");
+            let why = find_in_chain::<UnhonouredError>(&met);
+            assert_eq!(why == Some(&UnhonouredError::IN_DOUBT), in_doubt);
+            assert_eq!(met.class().may_clear(), !in_doubt);
+            false
+        }));
+        clock.until(|| sent(&peer, "COMMIT")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        let answer = unit.await.expect("a unit that ends");
+        assert_eq!(answer == Err(UnhonouredError::IN_DOUBT), in_doubt);
+        let lines = logs.events_at(tracing::Level::ERROR);
+        let lines = lines.iter().filter(|line| line.target == ORM);
+        let transports: Vec<_> = lines.map(|line| line.field("transport")).collect();
+        // The commit's own line, then what its unit makes of it.
+        let said = ["write", "ws"].map(|transport| Some(transport.to_owned()));
+        assert_eq!(transports, if in_doubt { &said[..] } else { &[] });
+    }
+}
+
+#[tokio::test]
+async fn a_unit_on_the_pool_cut_as_a_write_of_its_commits_is_in_doubt() {
+    let clock = StillClock::hold();
+    for (cut_at, answer) in [
+        ("COMMIT", Err(UnhonouredError::IN_DOUBT)),
+        // Nothing asked for it to be kept.
+        ("INSERT INTO notes DEFAULT VALUES", Ok(false)),
+    ] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![(cut_at, Reply::Silent)]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::Pool, async move {
+            let answered = timeout(Duration::from_secs(1), write_alone()).await;
+            answered.expect_err("nothing answers it");
+            false
+        }));
+        clock.until(|| sent(&peer, cut_at)).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), answer);
+    }
+}
+
+#[tokio::test]
 async fn what_a_block_of_its_own_held_runs_though_its_caller_is_cut_as_it_commits() {
     let clock = StillClock::hold();
     let peer = PostgresPeer::start().await;
@@ -530,8 +590,7 @@ async fn a_unit_on_the_pool_cut_as_a_block_of_its_commits_is_in_doubt() {
         assert_eq!(unit.await.expect("a unit that ends"), answer);
         logs.expect_one(
             ORM,
-            "the unit failed over an atomic block's commit it saw no answer to; its writes may \
-             have landed",
+            "the unit failed over a commit it saw no answer to; its writes may have landed",
         );
     }
 }

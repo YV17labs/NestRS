@@ -8,6 +8,7 @@ use nest_rs_core::client_operation::{
     DB_QUERY_SUMMARY, DB_SYSTEM_NAME, DatabaseFailure, PendingClientOperation, SERVER_ADDRESS,
     SERVER_PORT, is_recorded_here,
 };
+use nest_rs_core::error_message;
 use nest_rs_core::operation_log::duration_ms;
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -49,7 +50,12 @@ enum Transaction {
         /// Whether the same thing asked again may be answered.
         clears: bool,
     },
+    /// A `COMMIT` of it was sent, and nothing says whether it was made.
+    InDoubt,
 }
+
+/// What the line of a lone write's commit names in place of an edge.
+const WRITE: &str = "write";
 
 impl Transaction {
     /// Why a `COMMIT` of it is a `ROLLBACK`: it would keep nothing, or what it wrote without
@@ -175,9 +181,19 @@ impl Lease {
         self.read(&statement, read).await
     }
 
-    /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.
+    /// What `work` writes and answers in the transaction open, or in one of its own, kept where it
+    /// is `Ok`.
     pub async fn in_transaction<T, E: From<EngineError>>(
         &mut self,
+        work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.alone(true, work).await
+    }
+
+    /// The same, `writes` saying whether `work` leaves anything to doubt.
+    async fn alone<T, E: From<EngineError>>(
+        &mut self,
+        writes: bool,
         work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<T, E> {
         if self.transaction != Transaction::Closed {
@@ -185,7 +201,14 @@ impl Lease {
         }
         self.open().await?;
         match work(self).await {
-            Ok(done) => Ok(self.end(true).await.map(|()| done)?),
+            Ok(done) => match self.end(true).await {
+                Ok(()) => Ok(done),
+                Err(met) if writes && self.in_doubt() => {
+                    unanswered(WRITE, &met);
+                    Err(met.in_doubt().into())
+                }
+                Err(met) => Err(met.into()),
+            },
             Err(met) => {
                 drop(self.end(false).await);
                 Err(met)
@@ -230,9 +253,14 @@ impl Lease {
         }
     }
 
-    /// Whether a `COMMIT` of it that `met` this may have been made: a server that refuses one says so
+    /// Whether its `COMMIT` was sent, and nothing says that it was made.
+    pub(crate) fn in_doubt(&self) -> bool {
+        self.transaction == Transaction::InDoubt
+    }
+
+    /// Whether a `COMMIT` that `met` this may have been made: a server that refuses one says so
     /// under its code, as a pooler does of the server it lost.
-    pub(crate) fn in_doubt(&self, met: &EngineError) -> bool {
+    fn may_be_made(&self, met: &EngineError) -> bool {
         let lost = matches!(
             met.class(),
             ErrorClass::ConnectionLost | ErrorClass::Unanswered
@@ -277,7 +305,7 @@ impl Lease {
         };
         let alone = writes || self.pool.dialer.config.pooler.is_some();
         if alone && statement.bound.is_some() {
-            return self.in_transaction(run).await;
+            return self.alone(writes, run).await;
         }
         run(self).await
     }
@@ -323,12 +351,16 @@ impl Lease {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
         let stood = self.transaction;
-        if let (Kind::Write, Transaction::Open { .. }) = (statement.kind, stood) {
-            // Until it answers: a caller giving up on it does not know what it wrote.
-            self.transaction = Transaction::Open {
-                writes: true,
-                missing: true,
-            };
+        // Until it answers: a caller giving up on it does not know what it did.
+        match (statement.kind, stood) {
+            (Kind::Write, Transaction::Open { .. }) => {
+                self.transaction = Transaction::Open {
+                    writes: true,
+                    missing: true,
+                };
+            }
+            (Kind::Commit, _) => self.transaction = Transaction::InDoubt,
+            _ => {}
         }
         let answer = self.sent(statement).await;
         self.transaction = stood;
@@ -355,7 +387,7 @@ impl Lease {
             target: ORM,
             summary = %statement,
             rows = answer.as_ref().ok().map(|answer| answer.rows),
-            error = met.map(|met| nest_rs_core::error_message(met)),
+            error = met.map(|met| error_message(met)),
             duration_ms = duration_ms(started),
             text = statement.text(),
             "statement",
@@ -390,6 +422,9 @@ impl Lease {
             // Its savepoint may be what was refused, and the transaction stand: its connection closes.
             (Kind::Commit, Some(ErrorClass::TransactionAborted | ErrorClass::Cancelled), _) => {
                 Transaction::Aborted { clears: false }
+            }
+            (Kind::Commit, Some(_), _) if met.is_some_and(|met| self.may_be_made(met)) => {
+                Transaction::InDoubt
             }
             // A `COMMIT` the server refuses ends its transaction all the same.
             (Kind::Commit, ..) | (Kind::Rollback, None, _) => {
@@ -449,6 +484,17 @@ impl Drop for Lease {
             self.pool.give_back(connection, place);
         }
     }
+}
+
+/// The line of a `COMMIT` nothing answered, `transport` naming whose it was.
+pub(crate) fn unanswered(transport: &'static str, met: &EngineError) {
+    tracing::error!(
+        target: ORM,
+        transport,
+        outcome = "in_doubt",
+        error = %error_message(met),
+        "the transaction's commit was not answered; its writes may have landed",
+    );
 }
 
 /// The client operation `statement` is recorded as, described only where something

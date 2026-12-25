@@ -83,8 +83,7 @@ impl OpenUnit for OnPool {
             target: ORM,
             transport = self.transport,
             outcome = "in_doubt",
-            "the unit failed over an atomic block's commit it saw no answer to; its writes may have \
-             landed",
+            "the unit failed over a commit it saw no answer to; its writes may have landed",
         );
         Box::pin(ready(Settlement::Unhonoured(UnhonouredError::IN_DOUBT)))
     }

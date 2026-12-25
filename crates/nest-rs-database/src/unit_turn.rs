@@ -7,7 +7,6 @@ use tokio::sync::OwnedMutexGuard;
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::executor::current_executor;
 use crate::lease::Lease;
-use crate::pool::DatabasePool;
 use crate::target::ORM;
 use crate::unit_pool::UnitPool;
 use crate::unit_transaction::{Installed, Stands, UnitTransaction};
@@ -27,7 +26,7 @@ pub struct UnitTurn {
 
 enum On {
     Pool {
-        pool: DatabasePool,
+        pool: UnitPool,
         lease: Option<Box<Lease>>,
     },
     Transaction {
@@ -54,7 +53,7 @@ impl UnitTurn {
         let held = executor.holds();
         let on = if let Some(pool) = held.downcast_ref::<UnitPool>() {
             On::Pool {
-                pool: pool.pool().clone(),
+                pool: pool.clone(),
                 lease: None,
             }
         } else if let Some(installed) = held.downcast_ref::<Installed>() {
@@ -93,10 +92,16 @@ impl UnitTurn {
 
 impl Drop for UnitTurn {
     fn drop(&mut self) {
-        if let On::Transaction { stands, .. } = &mut self.on
-            && self.writing
-        {
-            stands.condemn(false);
+        if !self.writing {
+            return;
+        }
+        match &mut self.on {
+            On::Transaction { stands, .. } => stands.condemn(false),
+            On::Pool { pool, lease } => {
+                if lease.as_ref().is_some_and(|lease| lease.in_doubt()) {
+                    pool.unsaw();
+                }
+            }
         }
     }
 }

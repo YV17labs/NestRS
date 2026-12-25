@@ -19,7 +19,7 @@ const ATOMIC: &str = "atomic";
 #[derive(Clone)]
 pub(crate) struct UnitPool {
     pool: DatabasePool,
-    /// How many commits of its blocks no caller has seen answered.
+    /// How many commits no caller has seen answered.
     unseen: Arc<AtomicUsize>,
 }
 
@@ -44,9 +44,15 @@ impl UnitPool {
         self.pool.lease().await
     }
 
-    /// Whether no caller saw a block's commit answered: what it wrote may have landed.
+    /// Whether no caller saw a commit answered, a block's or a write's: what it wrote may have
+    /// landed.
     pub(crate) fn commits_unseen(&self) -> bool {
         self.unseen.load(Ordering::Relaxed) > 0
+    }
+
+    /// A write ended whose commit nothing answered, or whose caller did not wait for that.
+    pub(crate) fn unsaw(&self) {
+        self.unseen.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Settle a block's own `transaction`, then wait for what it held to have run.

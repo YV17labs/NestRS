@@ -1,0 +1,331 @@
+---
+title: Writing a mail in HTML
+description: "A mail's HTML file: its values, its conditions and lists, its styles, and the look every mail of the app shares, all checked as it compiles."
+sidebar:
+  order: 2
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+A mail is two files that stand side by side: the struct, whose
+[`#[mail]`](/decorators/#mail) says `html`, and an HTML file named after it.
+`PostPublishedMail` is written in `post_published.html`:
+
+```rust title="crates/features/src/posts/mail.rs (from the demo)"
+use nest_rs::mail::{MailAttachment, mail};
+
+#[mail(subject = "Your post is published", html)]
+pub struct PostPublishedMail<'a> {
+    pub author: &'a str,
+    pub title: &'a str,
+    pub copy: MailAttachment,
+}
+```
+
+```html title="crates/features/src/posts/post_published.html (from the demo)"
+<h1>Your post is published</h1>
+<p>Hello {{ author }},</p>
+<p><strong>{{ title }}</strong> is now online. A copy of it comes with this mail.</p>
+```
+
+`{{ author }}` writes the field `author`. The page around it, its styles and its
+plain-text version are written for you, and a misspelt field does not compile.
+
+After you create a template, save a Rust file of the crate once: the compiler follows
+only the files it already knows. From then on, saving the template is enough.
+
+## Writing values
+
+### Writing a field
+
+A field is written by its name. A number takes the digits you want after its point:
+
+```rust title="crates/features/src/invoices/mail.rs"
+#[mail(subject = "Invoice {number}", html)]
+pub struct InvoiceMail {
+    pub number: String,
+    pub customer: Customer,
+    pub total: f64,
+}
+```
+
+```html title="crates/features/src/invoices/invoice.html"
+<p>Hello {{ customer.name }}, you owe us {{ total:.2 }} €.</p>
+```
+
+`{{ customer.name }}` is the field of a field. A template calls no function: what is worked
+out is one more field, set in Rust. Whatever a value holds is words, never HTML: a name
+spelt `<b>Ada</b>` reads as those very characters.
+
+The subject is a Rust format string, so it takes one brace, `{number}`, and the template
+takes two.
+
+### Writing a link
+
+A button is a link with the class `button`:
+
+```html title="crates/features/src/posts/mails/digest.html"
+<p><a class="button" href="{{ url }}">Open Publish</a></p>
+<p><a href="https://publish.example/posts/{{ slug }}">Read the post</a></p>
+```
+
+An address is written whole, since a mail stands on no site. It opens with `https://`,
+`http://`, `mailto:` or `tel:`, or with a value that does. A value further in is one part
+of the address: a `/` or a `?` in `slug` is encoded and changes nothing around it.
+
+### Knowing where a value may stand
+
+A value has four places:
+
+| Where | Example | What is made of it |
+|---|---|---|
+| among the words | `<p>{{ name }}</p>` | words, `<` and `&` escaped |
+| in an attribute that says one thing | `alt="{{ title }}"`, `width="{{ width }}"` | words, quotes escaped too |
+| at the start of an address | `href="{{ url }}"` | a whole address, refused unless it is a web, mail or telephone one |
+| inside an address | `href="https://publish.example/{{ slug }}"` | one part of it, encoded |
+
+Anywhere else, in a `style`, a `class` or a tag's name, it does not compile. To choose a
+style, [ask around the element](#asking-a-question).
+
+### Writing HTML the app made
+
+`safe` writes a value as the HTML it holds:
+
+```html title="crates/features/src/newsletter/issue.html"
+<h1>{{ title }}</h1>
+{{ body|safe }}
+```
+
+<Aside type="caution">
+**`safe` is the one opening, and nothing checks what goes through it.** Give it HTML your
+app made, such as Markdown it rendered and sanitized, never what a user typed.
+</Aside>
+
+## Asking, repeating, including
+
+The words are those of Jinja, Twig and Django:
+
+| You write | What it does |
+|---|---|
+| `{% if note %}…{% elif count > 1 %}…{% else %}…{% endif %}` | asks |
+| `{% for post in posts %}…{% else %}…{% endfor %}` | repeats, and says something else when there is none |
+| `{% include "footer.html" %}` | writes another template here |
+| `{# a note #}` | is never sent |
+
+### Asking a question
+
+`if` asks a `bool`, or whether an `Option`, a text or a list holds something:
+
+```html title="crates/features/src/posts/mails/digest.html"
+{% if note %}<div class="panel"><p>{{ note }}</p></div>{% endif %}
+{% if posts and not is_paused %}<p>Here is your week.</p>{% endif %}
+{% if plan == "pro" %}<p>Thank you.</p>{% elif trial_days > 3 %}<p>Take your time.</p>{% endif %}
+```
+
+`note` is an `Option<String>`. Inside its own `if`, `{{ note }}` is the text it holds, and
+outside it, it does not compile. Two values compare with `==`, `!=`, `<`, `<=`, `>` and
+`>=`, and `and`, `or`, `not` and parentheses join questions.
+
+### Repeating over a list
+
+`for` goes over a `Vec`:
+
+```html title="crates/features/src/posts/mails/digest.html"
+{% for post in posts %}
+<h2>{{ loop.index }}. {{ post.title }}</h2>
+<p class="small">By {{ post.author }}</p>
+{% if not loop.last %}<hr>{% endif %}
+{% else %}
+<p>Nobody wrote this week.</p>
+{% endfor %}
+```
+
+`loop.index` counts from 1, and `loop.first` and `loop.last` are questions to ask. A tag
+stands around whole elements, so an `{% if %}` opened in a `<p>` ends in it.
+
+### Including another template
+
+A part several mails share is a file of its own, named with its `.html`:
+
+```html title="crates/features/src/posts/mails/digest.html"
+<h1>Your week, {{ name }}</h1>
+{% include "footer.html" %}
+```
+
+It is looked for beside the template, then in the crate's `src/mails/`. It reads the same
+fields as the mail that includes it.
+
+## Styling
+
+### Using the classes that come with it
+
+A mail stands on a white card with nothing to set. Five classes cover the rest:
+
+```html title="crates/features/src/identity/mails/password_reset.html"
+<div class="preheader">The link works for an hour.</div>
+<h1>Choose a new password</h1>
+<p><a class="button" href="{{ link }}">Choose a new password</a></p>
+<div class="panel"><p>The link works for an hour, and once.</p></div>
+<p class="small">It was not you? Nothing changes until the link is used.</p>
+```
+
+| Class | What it draws |
+|---|---|
+| `button` | a link as a button, in Outlook too |
+| `panel` | a block set apart |
+| `table` | a table of data, a line under each row |
+| `small` | a note in small letters |
+| `preheader` | nothing in the mail: the words a mailbox shows after the subject |
+
+### Writing a style of your own
+
+A `<style>` anywhere outside a branch holds for the whole mail:
+
+```html title="crates/features/src/posts/mails/digest.html"
+<style>
+  .post h2 { color: #7c3aed; }
+  .total td { font-weight: bold; }
+  @media (max-width: 600px) { .post { padding: 8px; } }
+</style>
+<div class="post"><h2>{{ title }}</h2></div>
+```
+
+It names an element, a class, an id, or one inside another. Each style is then written on the
+elements it names, because some clients drop a `<style>` whole. What stands in `@media` or
+on `:hover` cannot be: it stays in the head of the page and wins over every other style.
+
+### Giving every mail the app's look
+
+A file at `src/mails/layout.html` of the crate stands around each of its mails:
+
+```html title="crates/features/src/mails/layout.html"
+<style>
+  :root { --brand: #7c3aed; }
+  .foot { padding: 24px 0; text-align: center; }
+</style>
+<p><img src="https://publish.example/logo.png" alt="Publish" width="120"></p>
+<div class="card">
+{{ content }}
+</div>
+<div class="foot"><p class="small">Publish, 1 rue de la Paix, Paris</p></div>
+```
+
+Each mail goes where `{{ content }}` stands, and `--brand` colors its buttons, its links and
+its panels. `card` is the white card of the layout this one replaces. It takes no line of
+Rust, and like any new template it is seen once a Rust file of the crate is saved.
+
+### Taking a page another tool wrote
+
+A template that opens with `<!doctype html>` is a page of its own. Paste what your design tool
+exports, MJML for instance, and write your fields in it:
+
+```html title="crates/features/src/posts/mails/launch.html"
+<!doctype html>
+<html>
+<head><title>Launch</title><style>.big { font-size: 40px }</style></head>
+<body><h1 class="big">Welcome, {{ name }}</h1></body>
+</html>
+```
+
+No layout and no style is added, and any element the tool wrote is taken but those that run
+something. Give words that must stay hidden a `style="display: none"` of their own: the plain
+text is read without the page's `<style>`, so a class hides nothing from it.
+
+## The plain-text version
+
+### Reading what is sent beside the HTML
+
+Every mail leaves with a plain-text version for the readers that show no HTML. It is read off the
+page, as a browser copies it:
+
+```text
+Your post is published
+
+Hello Ada,
+
+Launch is now online. A copy of it comes with this mail.
+```
+
+A link says its address after its words, an image says its `alt`, and an item its mark.
+
+### Writing it by hand
+
+A `text` beside `html` takes its place. It is a format string over the fields, as the
+subject is:
+
+```rust title="crates/features/src/posts/mail.rs"
+#[mail(
+    subject = "Your post is published",
+    html,
+    text = "Hello {author},\n\n\"{title}\" is online.\n"
+)]
+```
+
+Written by hand, it no longer follows the HTML: change both.
+
+## Testing
+
+A [captured mail](/mail/#testing) answers its HTML, its text and where a link goes:
+
+```rust title="apps/api/tests/e2e/identity.rs"
+let mail = app.mail().assert_pushed::<PasswordResetMail>(&email);
+let html = mail.html().expect("written in HTML");
+assert!(html.contains("The link works for an hour"));
+let link = mail.link("Choose a new password").expect("a button");
+```
+
+`link` finds a link by the words a reader clicks, so a test follows a password reset without
+searching the page.
+
+## Limits
+
+- **Gmail shows the first 102 KB of a mail's HTML** and hides the rest behind a link. A long
+  digest says less and links the rest.
+- **A mail holds what the large clients show**: blocks, tables and words, no `display: flex`
+  and no `<section>`. [caniemail.com](https://www.caniemail.com) lists what each one reads.
+- **Outlook for Windows draws a mail as Word would.** It is told of the column, the
+  padding of a `<div>` and that of a button; it shows square corners.
+- **No dark look is written.** A layout adds one under
+  `@media (prefers-color-scheme: dark)`, for the clients that read it.
+- **An image is an address on the web**, which many clients show only once their reader
+  agrees: say what it shows in its `alt`.
+- **`<style>` is read for the clients, not for the text**: words hidden by a rule in `@media`
+  are in the plain-text version.
+
+## What fails if you get it wrong
+
+Every mistake here is a compile error, and one build says all it finds, each with the
+template's name and its line:
+
+```text
+error: `nmae` is no field of `WelcomeMail`: its fields are `name`
+        --> src/users/mails/welcome.html:2:13
+         |
+       2 | <p>Hello {{ nmae }}</p>
+         |             ^^^^
+```
+
+| What you wrote | What it says |
+|---|---|
+| a struct with no file beside it | `` `WelcomeMail` is written in `src/users/mails/welcome.html` ``, and what the system answered |
+| `Hello {name}` in a template | `` `{name}` is sent as these words: a field is written `{{ name }}` `` |
+| `{{ name }}` in a subject | `` a field is written `{name}` here `` |
+| `{{ note }}` over an `Option`, outside its `if` | `` `Option<String>` cannot be written in a mail `` |
+| `{{ link }}` over a `Secret` [`secrets(…)`](/mail/#declaring-the-secret) does not name | `` `Secret<String>` cannot be written in a mail `` |
+| `{% else if note %}`, `{% elseif note %}` | `` another condition is written `{% elif count > 1 %}` `` |
+| `{% unless note %}`, or a tag of another engine | the tags there are, or the one to write |
+| `<p>` never closed | `` `<p>` is not closed before `</div>`, line 3 `` |
+| `href="/posts"` | `a mail stands on no site: an address is written whole` |
+| `style="color: {{ color }}"` | `` `style` holds no value `` |
+| `class="buton"` | `` no style is written for the class `buton` `` |
+| `<section>`, `display: flex` | which large clients drop it, and what to write |
+| `<script>`, `<form>`, `onclick` | `no client runs one` |
+
+One failure waits for the value: `{{ url }}` holding an address that is not whole, or a
+`javascript:` one, makes `to(address)` answer a `MailError` naming the template and the line,
+and never the address.
+
+## Going further
+
+- [Mail](/mail/) — send it, attach its files, read it in a test.
+- [Signing your mails](/mail/deliverability/) — keep it out of the spam folder.

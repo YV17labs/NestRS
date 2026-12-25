@@ -13,6 +13,7 @@ mod mail;
 mod mailer;
 mod message;
 mod module;
+mod page;
 mod queue;
 mod redirect;
 mod signer;

@@ -338,7 +338,7 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
     );
     let mail = worker.mail().assert_sent::<PostPublishedMail>(&email);
     assert!(
-        mail.text().contains("\"Committed\""),
+        mail.text().contains("Committed is now online"),
         "the mail names the committed post: {}",
         mail.text(),
     );

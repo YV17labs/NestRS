@@ -14,7 +14,8 @@ use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::mailbox::refuse_control;
-use crate::{MailAttachment, MailError, Mailbox, headers};
+use crate::page::MailPage;
+use crate::{MailAttachment, MailError, Mailbox, headers, plain};
 
 /// The format this release writes and reads whole. A later one only adds keys
 /// and raises it.
@@ -53,6 +54,8 @@ pub struct MailMessage {
     reply_to: Vec<Mailbox>,
     subject: String,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     headers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -76,6 +79,7 @@ struct Stored {
     reply_to: Vec<Mailbox>,
     subject: String,
     text: String,
+    html: Option<String>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default)]
@@ -90,6 +94,7 @@ struct Stored {
 pub struct MailParts {
     pub subject: String,
     pub text: String,
+    pub html: Option<MailPage>,
     pub unsubscribe: Option<String>,
     pub in_reply_to: Option<String>,
     pub headers: Vec<(&'static str, String)>,
@@ -114,6 +119,7 @@ pub fn addressed(
     if let Some(ids) = parts.in_reply_to {
         headers.extend(headers::answering(&ids)?);
     }
+    let html = parts.html.map(MailPage::finish).transpose()?;
     Stored {
         v: FORMAT,
         mail: name.to_owned(),
@@ -123,7 +129,11 @@ pub fn addressed(
         bcc: Vec::new(),
         reply_to: Vec::new(),
         subject: parts.subject,
-        text: parts.text,
+        text: match &html {
+            Some(html) if parts.text.is_empty() => plain::text(html),
+            _ => parts.text,
+        },
+        html,
         headers,
         attachments: parts.attachments,
         untold: false,
@@ -160,6 +170,7 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            html,
             headers,
             attachments,
             untold,
@@ -182,14 +193,8 @@ impl TryFrom<Stored> for MailMessage {
         for attachment in &attachments {
             attachment.check()?;
         }
-        if text.contains('\0') {
-            return Err(MailError::invalid("text", "holds a NUL"));
-        }
-        let text = if text.contains('\r') {
-            text.replace("\r\n", "\n").replace('\r', "\n")
-        } else {
-            text
-        };
+        let html = html.map(|html| lines("html", html)).transpose()?;
+        let text = lines("text", text)?;
         Ok(Self {
             v,
             mail,
@@ -200,11 +205,23 @@ impl TryFrom<Stored> for MailMessage {
             reply_to,
             subject,
             text,
+            html,
             headers,
             attachments,
             untold: !is_told(&untold),
         })
     }
+}
+
+/// `said`, the mail's `part`, its line endings as LF.
+fn lines(part: &'static str, said: String) -> Result<String, MailError> {
+    if said.contains('\0') {
+        return Err(MailError::invalid(part, "holds a NUL"));
+    }
+    Ok(match said.contains('\r') {
+        true => said.replace("\r\n", "\n").replace('\r', "\n"),
+        false => said,
+    })
 }
 
 /// The mail `payload` stores. One of a newer format is read without its files and its
@@ -305,6 +322,17 @@ impl MailMessage {
     /// Its text, line endings as LF.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Its HTML, where it is written in some, line endings as LF.
+    pub fn html(&self) -> Option<&str> {
+        self.html.as_deref()
+    }
+
+    /// Where the first link of its HTML saying `words` goes, as its reader would press it:
+    /// a test follows it.
+    pub fn link(&self, words: &str) -> Option<String> {
+        plain::link(self.html()?, words)
     }
 
     /// The header `name`, read in any case, among [`headers`](Self::headers).
@@ -531,6 +559,27 @@ mod tests {
     fn the_text_keeps_its_line_endings_as_lf() {
         let kept = message("Hello", "one\r\ntwo\rthree\nfour").expect("a mail");
         assert_eq!(kept.text(), "one\ntwo\nthree\nfour");
+    }
+
+    #[test]
+    fn a_mail_s_html_is_stored_beside_the_text_read_off_it() {
+        let written = |html: &str| {
+            let mut page = MailPage::default();
+            page.safe(&html);
+            let parts = MailParts {
+                html: Some(page),
+                ..MailParts::default()
+            };
+            addressed("WelcomeMail", "ada@acme.test", parts)
+        };
+        let mail = written("<p>One\r\ntwo</p>\r<p>Three</p>").expect("a mail");
+        let stored = serde_json::to_value(&mail).expect("written");
+        assert_eq!(stored["html"], "<p>One\ntwo</p>\n<p>Three</p>");
+        assert_eq!(stored["text"], "One two\n\nThree");
+        let read: MailMessage = serde_json::from_value(stored).expect("read back");
+        assert_eq!((read.html(), read.text()), (mail.html(), mail.text()));
+        let refused = written("<p>se\0cret</p>").expect_err("a NUL");
+        assert_eq!(refused.to_string(), "the mail's html holds a NUL");
     }
 
     #[test]

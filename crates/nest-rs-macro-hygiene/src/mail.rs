@@ -1,5 +1,6 @@
 //! `#[mail]` on each shape it takes: named fields, a generic struct, a unit
-//! struct, one revealing a `Secret`, and one writing every key and carrying files.
+//! struct, one revealing a `Secret`, one writing every key and carrying files, and one
+//! whose template reads a value each way it can.
 
 use nest_rs::core::Secret;
 use nest_rs::mail::{MailAttachment, MailError, MailMessage, mail};
@@ -42,8 +43,22 @@ pub struct HygieneAnswerMail<'a> {
     pub photos: Vec<MailAttachment>,
 }
 
+#[mail(subject = "Your week", html, secrets(link))]
+pub struct HygieneDigestMail<'a> {
+    pub name: &'a str,
+    pub link: Secret<String>,
+    pub note: Option<String>,
+    pub posts: Vec<HygienePost<'a>>,
+    pub report: MailAttachment,
+}
+
+pub struct HygienePost<'a> {
+    pub title: &'a str,
+    pub score: f64,
+}
+
 /// What each `to` answers, by type.
-pub fn addressed(address: &str) -> Result<[MailMessage; 5], MailError> {
+pub fn addressed(address: &str) -> Result<[MailMessage; 6], MailError> {
     let published = HygienePublishedMail {
         author: "Ada",
         title: "Engines".into(),
@@ -58,11 +73,22 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 5], MailError> {
         terms: None,
         photos: Vec::new(),
     };
+    let digest = HygieneDigestMail {
+        name: "Ada",
+        link: "https://acme.test".into(),
+        note: None,
+        posts: vec![HygienePost {
+            title: "Engines",
+            score: 0.5,
+        }],
+        report: MailAttachment::new("report.pdf", "%PDF"),
+    };
     Ok([
         published.to(address)?,
         order.to(address)?,
         HygieneNoticeMail.to(address)?,
         reset.to(address)?,
         answer.to(address)?,
+        digest.to(address)?,
     ])
 }

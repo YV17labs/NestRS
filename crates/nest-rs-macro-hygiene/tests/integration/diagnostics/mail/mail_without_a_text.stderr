@@ -1,4 +1,4 @@
-error: #[mail] requires `text` — write `text = "Hello {author}"`
+error: #[mail] says nothing yet: `html`, for the template beside it, or `text = "Hello {author}"`
  --> tests/integration/diagnostics/mail/mail_without_a_text.rs:5:1
   |
 5 | #[mail(subject = "Hello")]

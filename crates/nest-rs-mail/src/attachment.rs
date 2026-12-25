@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use lettre::message::header::ContentType;
@@ -216,11 +217,11 @@ impl fmt::Debug for MailAttachment {
     }
 }
 
-/// What a field no key writes holds: the files its mail carries.
+/// What a field the mail writes nowhere holds: the files it carries.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is no file a mail carries, and no key of `#[mail]` writes this field",
-    note = "write the field in a key, `text = \"{{field}}\"`, or make it a `MailAttachment`, or an \
-            `Option` or a `Vec` of them"
+    message = "`{Self}` is no file a mail carries, and nothing the mail says writes this field",
+    note = "write the field in the mail's template, or in a key, `text = \"{{field}}\"`, or make it \
+            a `MailAttachment`, or an `Option` or a `Vec` of them"
 )]
 pub trait MailFiles {
     /// Each file, in order.
@@ -248,6 +249,37 @@ impl MailFiles for Vec<MailAttachment> {
 /// The files `field` holds, once its type is known to hold files.
 pub fn carried<T: MailFiles>(field: &T) -> &[MailAttachment] {
     field.files()
+}
+
+/// A field the mail's template reads, asked which files it holds: no value writes one, so
+/// a template that names it has not sent it.
+pub struct ReadField<'a, T>(pub &'a T);
+
+impl<'a, T: MailFiles> ReadField<'a, T> {
+    /// Each file, in order.
+    pub fn carried(&self) -> &'a [MailAttachment] {
+        self.0.files()
+    }
+}
+
+/// What a [`ReadField`] of any other type is read as: a method its type does not hold to is
+/// sought here, with no trait to import where the mail is declared.
+impl<T> Deref for ReadField<'_, T> {
+    type Target = NoFile;
+
+    fn deref(&self) -> &NoFile {
+        &NoFile
+    }
+}
+
+/// A field holding no file.
+pub struct NoFile;
+
+impl NoFile {
+    /// None.
+    pub fn carried(&self) -> &'static [MailAttachment] {
+        &[]
+    }
 }
 
 /// Bytes as the text a stored mail holds.

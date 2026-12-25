@@ -167,3 +167,8 @@ page says to declare it `encrypted`.
   in count, not in bytes.
 - A `MailMessage` an app embeds in a job of its own is decoded whole: only the mail queue
   reads its format first.
+
+## 2026-12-25 — the HTML joins the stored mail
+
+`html` is a key beside `text` in the stored format, still `v: 1`: no release had written one
+yet. A stored mail holding none is read as before (`mail-is-written-in-html.md`).

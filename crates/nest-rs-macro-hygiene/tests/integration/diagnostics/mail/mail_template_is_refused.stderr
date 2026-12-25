@@ -1,0 +1,35 @@
+error: Gmail, Outlook or Yahoo reads no `float`: a mail is laid out by its blocks and its tables
+        --> tests/integration/diagnostics/mail/unknown_field.html
+         |
+         | <style>h1 { float: left }</style>
+         |             ^^^^^^^^^^^
+ --> tests/integration/diagnostics/mail/mail_template_is_refused.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html, secrets(link))]
+  |                           ^^^^
+
+error: no style is written for the class `big`
+        --> tests/integration/diagnostics/mail/unknown_field.html
+         |
+         | <h1 class="big">Welcome</h1>
+         |            ^^^
+ --> tests/integration/diagnostics/mail/mail_template_is_refused.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html, secrets(link))]
+  |                           ^^^^
+
+error: `nmae` is no field of `UnknownFieldMail`: its fields are `name`, `link`
+        --> tests/integration/diagnostics/mail/unknown_field.html
+         |
+         | <p>Hello {{ nmae }}, your account is ready.</p>
+         |             ^^^^
+ --> tests/integration/diagnostics/mail/mail_template_is_refused.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html, secrets(link))]
+  |                           ^^^^
+
+error: #[mail] `html`: `NoSuchFileMail` is written in `$DIR/tests/integration/diagnostics/mail/no_such_file.html`: No such file or directory (os error 2)
+  --> tests/integration/diagnostics/mail/mail_template_is_refused.rs:12:27
+   |
+12 | #[mail(subject = "Hello", html)]
+   |                           ^^^^

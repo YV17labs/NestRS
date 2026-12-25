@@ -1,0 +1,308 @@
+//! A mail written in HTML: what its template says of each value, read back by the tokenizer
+//! of the HTML standard.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use html5gum::{Token, Tokenizer};
+use nest_rs_core::Secret;
+use nest_rs_mail::{MailAttachment, MailMessage, mail};
+
+const TO: &str = "ada@acme.test";
+
+fn html(mail: &MailMessage) -> &str {
+    mail.html().expect("written in HTML")
+}
+
+#[mail(subject = "Places", html)]
+struct PlacesMail<'a> {
+    value: &'a str,
+}
+
+/// Each tag of `page` with the attributes it holds, then each value and each run of words.
+fn read(page: &str) -> (String, Vec<String>) {
+    let (mut tags, mut said) = (String::new(), Vec::new());
+    for token in Tokenizer::new(page).flatten() {
+        match token {
+            Token::StartTag(tag) => {
+                tags += &String::from_utf8_lossy(&tag.name);
+                for (name, value) in &tag.attributes {
+                    tags += &format!(" {}", String::from_utf8_lossy(name));
+                    said.push(String::from_utf8_lossy(value).into_owned());
+                }
+                tags.push('>');
+            }
+            Token::EndTag(tag) => tags += &format!("/{}>", String::from_utf8_lossy(&tag.name)),
+            Token::String(words) => said.push(String::from_utf8_lossy(&words).into_owned()),
+            Token::Comment(comment) => tags += &format!("!{}>", String::from_utf8_lossy(&comment)),
+            Token::Error(error) => panic!("{error:?}: {page}"),
+            _ => {}
+        }
+    }
+    (tags, said)
+}
+
+/// OWASP's cross-site scripting cheat sheets, one of each kind.
+#[test]
+fn whatever_a_value_holds_it_is_words_where_it_stands() {
+    let plain = PlacesMail { value: "plain" }.to(TO).expect("a mail");
+    let (tags, _) = read(html(&plain));
+    for value in [
+        "<script>alert(1)</script>",
+        "\"><script>alert(1)</script>",
+        "'><img src=x onerror=alert(1)>",
+        "\" onerror=\"alert(1)",
+        "' onmouseover='alert(1)",
+        "` onmouseover=alert(1) `",
+        "</title></style></pre></td></table><script>alert(1)</script>",
+        "<svg/onload=alert(1)>",
+        "<!--",
+        "--><script>alert(1)</script>",
+        "<![endif]--><script>alert(1)</script>",
+        "&lt;script&gt;alert(1)&lt;/script&gt;",
+        "&#60;script&#62; &quot;&#34",
+        "%22%3E%3Cscript%3Ealert(1)",
+        "javascript:alert(1)",
+        "a@evil.test?cc=b@evil.test&body=c",
+        "../../evil?x=1&y=2#z",
+        "\u{ff1c}script\u{ff1e} \u{2028} \u{202e}",
+        "{{ value }} {% if value %} {# value #}",
+    ] {
+        let mail = PlacesMail { value }.to(TO).expect(value);
+        let (read, said) = read(html(&mail));
+        assert_eq!(read, tags, "{value}: no tag and no attribute of its own");
+        let whole = said.iter().filter(|said| said.contains(value)).count();
+        assert_eq!(whole, 10, "{value}: whole wherever it is words: {said:?}");
+        let addresses = said.iter().filter(|said| said.starts_with("https://"));
+        for address in addresses {
+            let url = url::Url::parse(address).expect("an address");
+            assert_eq!(url.host_str(), Some("acme.test"), "{value}");
+            assert!(
+                url.path_segments().expect("a path").count() < 4,
+                "{address}"
+            );
+            assert!(url.query_pairs().count() < 3, "{address}");
+        }
+        let written = said
+            .iter()
+            .find(|said| said.starts_with("mailto:"))
+            .expect("a mailto");
+        assert!(!written.contains(['?', '&']), "{written}");
+        assert!(mail.text().contains(value), "{value}: {}", mail.text());
+    }
+}
+
+#[mail(subject = "Link", html)]
+struct LinkMail<'a> {
+    url: &'a str,
+    to: &'a str,
+    about: &'a str,
+}
+
+fn linking(url: &str) -> Result<MailMessage, String> {
+    let mail = LinkMail {
+        url,
+        to: "ada+news@acme.test",
+        about: "Your news & mine",
+    };
+    mail.to(TO).map_err(|refused| refused.to_string())
+}
+
+#[test]
+fn a_link_goes_where_a_reader_may_follow_it() {
+    for (url, written) in [
+        (
+            "https://acme.test/a?b=1&c=\"2\"",
+            "https://acme.test/a?b=1&c=%222%22",
+        ),
+        ("HTTP://acme.test", "http://acme.test/"),
+        (
+            "mailto:ada@acme.test?subject=Hi",
+            "mailto:ada@acme.test?subject=Hi",
+        ),
+        ("tel:+33123", "tel:+33123"),
+        // Read as a browser reads it, and written so.
+        (
+            "https://acme.test\\@evil.test",
+            "https://acme.test/@evil.test",
+        ),
+    ] {
+        let mail = linking(url).expect(url);
+        assert_eq!(mail.link("Follow it").as_deref(), Some(written));
+        assert_eq!(
+            mail.link("us").as_deref(),
+            Some("mailto:ada+news@acme.test?subject=Your%20news%20%26%20mine"),
+            "a value inside an address is one part of it"
+        );
+    }
+    for url in [
+        "javascript:marked",
+        " JaVaScRiPt:marked",
+        "java\tscript:marked",
+        "\u{1}javascript:marked",
+        "data:text/html,marked",
+        "vbscript:marked",
+        "file:///marked",
+        "//marked.test",
+        "/marked",
+        "marked.test",
+        "https://",
+        "",
+    ] {
+        let refused = linking(url).expect_err(url);
+        assert_eq!(
+            refused,
+            "the mail's address at link.html:2 is no `https`, `http`, `mailto` or `tel` one"
+        );
+    }
+}
+
+struct Post<'a> {
+    title: Cow<'a, str>,
+    place: (u32, f64),
+    is_read: bool,
+    excerpt: Option<Arc<String>>,
+    tags: Vec<&'a str>,
+}
+
+#[mail(subject = "Your week", html)]
+struct DigestMail<'a> {
+    name: &'a str,
+    note: Option<Cow<'a, str>>,
+    score: f64,
+    posts: Arc<[Post<'a>]>,
+}
+
+#[test]
+fn a_template_shows_what_its_values_ask() {
+    let post = |title: &'static str, rank, is_read| Post {
+        title: title.into(),
+        place: (rank, f64::from(rank) / 3.0),
+        is_read,
+        excerpt: Some(Arc::new(format!("On {title}."))),
+        tags: if is_read {
+            vec!["one", "two"]
+        } else {
+            Vec::new()
+        },
+    };
+    let written = |note: Option<&'static str>, posts: Vec<Post<'static>>| {
+        let mail = DigestMail {
+            name: "Ada",
+            note: note.map(Into::into),
+            score: 1.5,
+            posts: posts.into(),
+        };
+        mail.to(TO).expect("a mail").text().to_owned()
+    };
+    let posts = vec![
+        post("Tea", 1, true),
+        post("Cups", 2, false),
+        post("Milk", 3, false),
+    ];
+    assert_eq!(
+        written(Some("Hello"), posts),
+        "Your week, Ada\n\nHello\n\n123\n\n1. Tea, first, 0.3\n\nOn Tea.\n\none, two\n\n\
+         2. Cups, 0.7\n\nno tag\n\n3. Milk, new, 1.0\n\nno tag\n\nWritten for Ada."
+    );
+    assert_eq!(
+        written(None, vec![post("Cups", 2, false)]),
+        "Your week, Ada\n\nNo note.\n\n1\n\n1. Cups, new, 0.7\n\nno tag\n\nWritten for Ada."
+    );
+    assert_eq!(
+        written(None, Vec::new()),
+        "Your week, Ada\n\nNobody wrote, Ada."
+    );
+}
+
+#[mail(subject = "Exported", html)]
+struct ExportedMail {
+    name: &'static str,
+}
+
+#[test]
+fn a_page_another_engine_wrote_leaves_as_it_stands() {
+    let mail = ExportedMail { name: "<b>" }.to(TO).expect("a mail");
+    let template = include_str!("exported.html");
+    assert_eq!(html(&mail), template.replace("{{ name }}", "&lt;b&gt;"));
+    assert_eq!(mail.text(), "<b>");
+}
+
+#[mail(subject = "Reset your password", html, secrets(link))]
+struct ResetMail {
+    link: Secret<String>,
+}
+
+#[mail(subject = "By hand", html, text = "By hand: {link}", secrets(link))]
+struct ByHandMail {
+    link: Secret<String>,
+}
+
+#[test]
+fn the_text_is_read_off_the_html_unless_it_is_written_by_hand() {
+    let link = || Secret::from("https://acme.test/reset/s3cr3t".to_owned());
+    let mail = ResetMail { link: link() }.to(TO).expect("a mail");
+    assert_eq!(
+        mail.text(),
+        "Choose a new password <https://acme.test/reset/s3cr3t>"
+    );
+    assert!(!format!("{mail:?}").contains("s3cr3t"));
+    let mail = ByHandMail { link: link() }.to(TO).expect("a mail");
+    assert_eq!(mail.text(), "By hand: https://acme.test/reset/s3cr3t");
+    assert!(html(&mail).contains(">In HTML: https://acme.test/reset/s3cr3t</p>"));
+}
+
+#[mail(subject = "Your page", html)]
+struct HostMail<'a> {
+    host: &'a str,
+    slug: &'a str,
+}
+
+#[test]
+fn a_host_left_out_makes_no_other_of_what_follows_it() {
+    let linking = |host, slug| HostMail { host, slug }.to(TO);
+    let mail = linking("acme.test", "evil.test").expect("a mail");
+    assert_eq!(
+        mail.link("Read it").as_deref(),
+        Some("https://acme.test/evil.test")
+    );
+    let refused = linking("", "evil.test").expect_err("no host");
+    assert_eq!(
+        refused.to_string(),
+        "the mail's address at host.html:1 is no `https`, `http`, `mailto` or `tel` one"
+    );
+}
+
+#[mail(subject = "Your files", html)]
+struct FilesMail {
+    is_late: bool,
+    pdf: Option<MailAttachment>,
+    photos: Vec<MailAttachment>,
+    names: Vec<&'static str>,
+    /// Written nowhere: the template names a row `file`, and reads `loop.last`.
+    file: MailAttachment,
+    r#loop: MailAttachment,
+}
+
+#[test]
+fn a_file_a_template_only_asks_about_is_carried() {
+    let file = |name: &str| MailAttachment::new(name, b"x".to_vec());
+    let mail = FilesMail {
+        is_late: true,
+        pdf: Some(file("invoice.pdf")),
+        photos: vec![file("one.png"), file("two.png")],
+        names: vec!["one", "two"],
+        file: file("terms.pdf"),
+        r#loop: file("loop.pdf"),
+    };
+    let mail = mail.to(TO).expect("a mail");
+    let carried = mail.attachments().iter().map(MailAttachment::name);
+    assert_eq!(
+        carried.collect::<Vec<_>>(),
+        ["invoice.pdf", "one.png", "two.png", "terms.pdf", "loop.pdf"]
+    );
+    assert_eq!(
+        mail.text(),
+        "Hello, late.\n\nThe invoice is attached.\n\none, two"
+    );
+}

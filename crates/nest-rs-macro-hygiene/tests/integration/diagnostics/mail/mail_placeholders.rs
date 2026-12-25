@@ -1,5 +1,5 @@
 //! A placeholder is a field's name: every one that is not is refused at once,
-//! in the subject as in the text.
+//! in the subject as in the text, and so is a field between a template's braces.
 
 use nest_rs::mail::mail;
 
@@ -11,5 +11,10 @@ struct PostPublishedMail {
 
 #[mail(subject = "Hello", text = "Hello {name}")]
 struct MaintenanceMail;
+
+#[mail(subject = "Hello {{ name }}", text = "Hello {{{name}}}, {{x}}")]
+struct WelcomeMail {
+    name: String,
+}
 
 fn main() {}

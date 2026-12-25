@@ -2,7 +2,7 @@
 title: Writing a mail transport
 description: "Hand the mails to a vendor's own API: the MailTransport contract, its binding, the bound it answers under, and which failures are for good."
 sidebar:
-  order: 4
+  order: 5
 ---
 
 `Mailer` and the mail queue hand each mail to a
@@ -91,11 +91,12 @@ identifier to your vendor as its idempotency key: a mail is delivered
 | `to()`, `cc()`, `bcc()` | everyone the mail goes to: under [`REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), the one address |
 | `reply_to()` | where its answers go, the deployment's address included |
 | `subject()`, `text()` | what it says |
+| `html()` | its page, where it is written in HTML: a vendor's call takes it beside the text |
 | `headers()` | every other header, the deployment's and the unsubscribe link included |
 | `attachments()` | its files, each already read: `content()` is always there |
 
-One your vendor cannot carry is refused with `permanent`, never dropped in silence. Your
-vendor signs the mail, or your transport does: the port's DKIM keys sign
+One your vendor cannot carry is refused with `permanent`, never dropped in silence. **A
+transport that passes no `html()` sends the text alone, and nothing says so.** Your vendor signs the mail, or your transport does: the port's DKIM keys sign
 what leaves by SMTP.
 
 `check` reaches the vendor and proves the credentials without sending, for

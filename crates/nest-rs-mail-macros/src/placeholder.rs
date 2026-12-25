@@ -47,6 +47,13 @@ pub(crate) fn words(literal: &LitStr) -> String {
     parts(&literal.value()).0
 }
 
+/// What stands between two braces of `literal`, `{{ name }}`, which it writes as its words.
+pub(crate) fn doubled(literal: &LitStr) -> Vec<String> {
+    let words = words(literal);
+    let doubled = words.split('{').filter_map(|it| it.split_once("}}"));
+    doubled.map(|(name, _)| name.trim().to_owned()).collect()
+}
+
 /// The words `format` writes outside its placeholders, and what stands between the
 /// braces of each; `{{` is a brace of its words, and `}}` is left as written.
 fn parts(format: &str) -> (String, Vec<&str>) {
@@ -133,6 +140,17 @@ mod tests {
                 kept,
                 "{format:?}"
             );
+        }
+    }
+
+    #[test]
+    fn what_a_literal_writes_between_two_braces_is_told_from_its_fields() {
+        for (format, names) in [
+            ("Hi {{ name }}, {{x}} {title}", &["name", "x"][..]),
+            ("{{{name}}} {a} }} {{ {b}", &[""]),
+        ] {
+            let literal = LitStr::new(format, Span::call_site());
+            assert_eq!(doubled(&literal), names, "{format}");
         }
     }
 

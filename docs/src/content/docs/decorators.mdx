@@ -278,10 +278,7 @@ impl AudioProcessor {
 ## Mail
 
 ```rust title="crates/features/src/posts/mail.rs (from the demo)"
-#[mail(
-    subject = "Your post is published",
-    text = "Hello {author},\n\nYour post \"{title}\" is now published.\n"
-)]
+#[mail(subject = "Your post is published", html)]
 pub struct PostPublishedMail<'a> {
     pub author: &'a str,
     pub title: &'a str,
@@ -291,15 +288,17 @@ pub struct PostPublishedMail<'a> {
 
 | Decorator | Goes on | Summary | Read more |
 |---|---|---|---|
-| `#[mail]` | struct | Writes a mail's `subject`, `text` and headers from its fields, and attaches the files the others hold | [Mail](/mail/) |
+| `#[mail]` | struct | Writes a mail's subject, its HTML and its headers from its fields, and attaches the files the others hold | [Mail](/mail/) |
 
 | Key | What it writes |
 |---|---|
-| `subject`, `text` | what the mail says, both required |
+| `subject` | its subject, required |
+| `html` | [its page](/mail/templates/), written in the HTML file named after it |
+| `text` | its plain text, read off the HTML where the key is left out; one of the two is required |
 | `unsubscribe` | [the link its reader leaves by](/mail/#offering-to-unsubscribe) in one click |
 | `in_reply_to` | [the thread it answers in](/mail/#answering-in-a-thread) |
 | `headers("Name" = "…")` | [any other header](/mail/#adding-a-header-of-your-own) |
-| `secrets(…)` | nothing: it names [each `Secret`](/mail/#declaring-the-secret) the `text` or the `unsubscribe` reveals |
+| `secrets(…)` | nothing: it names [each `Secret`](/mail/#declaring-the-secret) the `html`, the `text` or the `unsubscribe` reveals |
 
 A mail's name is stored with it, so it holds 1 to 128 letters, digits and `_`. Any other does
 not compile: `` #[mail]: the mail's type is not named by 1 to 128 letters, digits and `_` ``.

@@ -1,0 +1,34 @@
+:root {
+  --brand: #2563eb;
+  --page: #f4f4f5;
+  --font: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+body { margin: 0; padding: 0; background-color: var(--page); -webkit-text-size-adjust: 100%; }
+table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+td, th { padding: 0; font-family: var(--font); font-size: 16px; line-height: 1.5; color: #3f3f46; vertical-align: top; }
+th { text-align: left; }
+h1, h2, h3, h4, p, ul, ol, dl, pre, blockquote { margin: 0 0 16px; font-family: var(--font); font-size: 16px; line-height: 1.5; color: #3f3f46; }
+h1, h2, h3, h4 { line-height: 1.3; color: #18181b; }
+h1 { font-size: 24px; }
+h2 { font-size: 20px; }
+h3 { font-size: 18px; }
+li { margin: 0 0 4px; }
+a { color: var(--brand); }
+img { max-width: 100%; height: auto; border: 0; }
+hr { margin: 24px 0; border: 0; border-top: 1px solid #e4e4e7; }
+code, pre { font-family: Menlo, Consolas, monospace; font-size: 14px; }
+pre { white-space: pre-wrap; }
+blockquote { padding: 0 0 0 16px; border-left: 4px solid #e4e4e7; }
+.page { padding: 24px 12px; background-color: var(--page); }
+.column { max-width: 600px; margin: 0 auto; }
+/* Gmail's page on a telephone reads no `display: none`. */
+.preheader { display: none; max-height: 0; overflow: hidden; }
+.card { padding: 32px 32px 16px; background-color: #ffffff; border-radius: 8px; }
+.button { display: inline-block; padding: 12px 24px; background-color: var(--brand); border-radius: 6px; color: #ffffff; font-weight: 600; text-decoration: none; }
+.panel { margin: 0 0 16px; padding: 16px 16px 8px; background-color: #f4f4f5; border-left: 4px solid var(--brand); }
+.panel p { margin: 0 0 8px; }
+.table { width: 100%; margin: 0 0 16px; }
+.table th, .table td { padding: 8px; border-bottom: 1px solid #e4e4e7; }
+.table th { font-size: 14px; color: #52525b; }
+.small { font-size: 13px; color: #52525b; }
+@media (max-width: 600px) { .card { padding: 20px 20px 4px; } }

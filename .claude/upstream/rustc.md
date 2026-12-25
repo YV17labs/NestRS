@@ -363,3 +363,26 @@
   canary pins the specified form and this entry closes. An hour.
 - **Ticket** — none to file: stabilising the `const` form is the tracking
   issue's, and the spelling is unspecified on purpose.
+
+## A macro follows no file that is not there yet, and points into none
+
+- **Seen** — 1.100.0 (`0ef1bc386 2026-11-09`, the toolchain
+  `rust-toolchain.toml` pins): a proc macro tells cargo what it read only through
+  its expansion, by an `include_bytes!`, which names a file that exists.
+  `proc_macro::tracked::path` is unstable. No stable API makes a `Span` in a file
+  rustc did not read either.
+- **Effect** — a mail whose template was missing stays refused after the file is
+  created, until a Rust file of its crate is saved; so does a `layout.html` or a
+  template now standing nearer than the one included. A template's type error is
+  drawn at the word `html`, never in the template.
+- **Our side** — every file read is an `include_bytes!` of the expansion, so a
+  saved template builds its mail again; the mail page says to save a Rust file
+  after creating one. A refusal of the reader's draws the template's line in its own
+  message (`crates/nest-rs-mail-macros/src/template/file.rs`), and a type error
+  names `file:line:column` through a type made for the place (`write.rs`).
+- **Canary** — none: read when the pin moves.
+- **Upstream** — rust-lang/rust#99515, the tracking issue of `tracked::path`.
+- **When fixed** — each path sought is tracked, and the page's sentence goes. An
+  hour. A span in another file: `At::refused` answers one. Half a day.
+- **Ticket** — none to file: the first is the tracking issue's, and the second is a
+  known limit of the API, not a defect.

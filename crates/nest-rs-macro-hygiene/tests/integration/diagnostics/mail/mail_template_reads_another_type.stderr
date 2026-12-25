@@ -1,0 +1,82 @@
+error[E0277]: `std::option::Option<Author>` may hold nothing, so no field of it is read here
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:1:7 reads a field of it
+  |
+  = help: the trait `wrong_types_html_reads_a_field_of<1, 7>` is not implemented for `std::option::Option<Author>`
+  = note: read its field inside an `{% if %}` of its own: `{% if author %}{{ author.name }}{% endif %}`
+note: required by a bound in `wrong_types_html::<LINE, COLUMN, &std::option::Option<T>>::__nestrs_opened`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ required by this bound in `wrong_types_html::<LINE, COLUMN, &Option<T>>::__nestrs_opened`
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0609]: no field `nmae` on type `&wrong_types_html<2, 13, &Author>`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ unknown field
+  |
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `std::option::Option<std::string::String>` cannot be written in a mail
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:2:32 writes it
+  |
+  = help: the trait `wrong_types_html_writes<2, 32>` is not implemented for `std::option::Option<std::string::String>`
+  = note: a value is written as its `Display` says it: an `Option` inside an `{% if %}` of its own, and a `Secret` once `secrets(…)` names it
+note: required by a bound in `wrong_types_html_writes`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ required by this bound in `wrong_types_html_writes`
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `u32` is no condition of a mail
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:3:7 asks it
+  |
+  = help: the trait `wrong_types_html_asks<3, 7>` is not implemented for `u32`
+  = note: an `{% if %}` asks a `bool`, or whether an `Option`, a text or a list holds something: a number is compared, `{% if count > 0 %}`
+note: required by a bound in `wrong_types_html_asks`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ required by this bound in `wrong_types_html_asks`
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `std::string::String` is no number a mail compares
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:4:7 compares it
+  |
+  = help: the trait `wrong_types_html_compares<4, 7>` is not implemented for `std::string::String`
+  = note: an `{% if %}` compares a number with a number, `{% if count > 0 %}`, and a text with a text, `{% if plan == 'pro' %}`
+note: required by a bound in `wrong_types_html_compares`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ required by this bound in `wrong_types_html_compares`
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `std::string::String` is no list of a mail
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:5:16 goes over it
+  |
+  = help: the trait `wrong_types_html_goes_over<5, 16>` is not implemented for `std::string::String`
+  = note: a `{% for %}` goes over a `Vec`, a slice or an array
+note: required by a bound in `wrong_types_html_goes_over`
+ --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+  |
+6 | #[mail(subject = "Hello", html)]
+  |                           ^^^^ required by this bound in `wrong_types_html_goes_over`
+  = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

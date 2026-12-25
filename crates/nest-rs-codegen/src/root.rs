@@ -20,8 +20,6 @@
 //! all, or nothing.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
 
 use proc_macro_crate::{Error, FoundCrate, crate_name};
 use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, Span, TokenStream, TokenTree};
@@ -36,14 +34,6 @@ enum Umbrella {
     /// The name the call site declared it under — `nest_rs` unless renamed.
     Named(String),
 }
-
-/// Resolved once per compilation unit: `CARGO_MANIFEST_DIR` does not change
-/// between macro invocations, and the cold `crate_name` spawns a subprocess.
-static UMBRELLA: OnceLock<Option<Umbrella>> = OnceLock::new();
-
-/// Whether each framework crate is declared, memoized by its library name:
-/// `crate_name` stats the filesystem on every call.
-static SIBLINGS: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
 
 /// One first-party crate the umbrella re-exports.
 #[derive(Debug, PartialEq, Eq)]
@@ -146,33 +136,23 @@ const FRAMEWORK: &[FrameworkCrate] = &[
     row("nest_rs_storage", "storage", "storage"),
 ];
 
-fn umbrella() -> Option<&'static Umbrella> {
-    UMBRELLA
-        .get_or_init(|| match crate_name("nest-rs") {
-            Ok(FoundCrate::Itself) => Some(Umbrella::Itself),
-            Ok(FoundCrate::Name(name)) => Some(Umbrella::Named(name)),
-            // No umbrella in this manifest: a framework crate, which reaches
-            // every concern by its sibling name already.
-            Err(_) => None,
-        })
-        .as_ref()
+/// Never kept here: rust-analyzer expands every crate's macros in one process,
+/// so the answer is the calling crate's, which `crate_name` caches by manifest.
+fn umbrella() -> Option<Umbrella> {
+    match crate_name("nest-rs") {
+        Ok(FoundCrate::Itself) => Some(Umbrella::Itself),
+        Ok(FoundCrate::Name(name)) => Some(Umbrella::Named(name)),
+        // No umbrella in this manifest: a framework crate, which reaches
+        // every concern by its sibling name already.
+        Err(_) => None,
+    }
 }
 
 /// `true` when the manifest was readable and does not declare `krate`; a build
 /// system `proc-macro-crate` cannot introspect answers `false`.
 fn sibling_missing(krate: &FrameworkCrate) -> bool {
-    let cache = SIBLINGS.get_or_init(Default::default);
-    if let Ok(map) = cache.lock()
-        && let Some(known) = map.get(krate.lib)
-    {
-        return *known;
-    }
     let name = krate.lib.replace('_', "-");
-    let missing = matches!(crate_name(&name), Err(Error::CrateNotFound { .. }));
-    if let Ok(mut map) = cache.lock() {
-        map.insert(krate.lib, missing);
-    }
-    missing
+    matches!(crate_name(&name), Err(Error::CrateNotFound { .. }))
 }
 
 fn root_prefix(u: &Umbrella) -> TokenStream {
@@ -236,7 +216,7 @@ pub fn reroot_as(attribute: &'static str, tokens: TokenStream) -> TokenStream {
 pub fn refused_without(attribute: &'static str, lib: &str) -> Option<TokenStream> {
     let u = umbrella()?;
     let root = Root::new(framework_crate(lib)?, &[], &[]);
-    let prefix: Vec<TokenTree> = root_prefix(u).into_iter().collect();
+    let prefix: Vec<TokenTree> = root_prefix(&u).into_iter().collect();
     Some(feature_checks(vec![root], &prefix, Some(attribute)))
 }
 
@@ -273,7 +253,7 @@ fn reroot_checked(tokens: TokenStream, checks: Checks) -> TokenStream {
         return out;
     };
 
-    let prefix: Vec<TokenTree> = root_prefix(u).into_iter().collect();
+    let prefix: Vec<TokenTree> = root_prefix(&u).into_iter().collect();
     rerooted(trees, &prefix, checks)
 }
 
@@ -1104,6 +1084,52 @@ mod tests {
             message.contains(r#"features = ["oauth-client"]"#),
             "{message}"
         );
+    }
+
+    /// `tokens` rerooted as a decorator expanding in a crate declaring `dependencies` would.
+    fn rerooted_in(dependencies: &str, tokens: TokenStream) -> String {
+        let krate = tempfile::tempdir().expect("a directory for the crate");
+        let manifest = format!("[package]\nname = \"caller\"\n\n[dependencies]\n{dependencies}\n");
+        std::fs::write(krate.path().join("Cargo.toml"), manifest).expect("its manifest");
+        // SAFETY: nextest runs each test in a process of its own, and this one starts no thread.
+        #[expect(
+            unsafe_code,
+            reason = "rust-analyzer moves this variable between two expansions of one process"
+        )]
+        unsafe {
+            std::env::set_var("CARGO_MANIFEST_DIR", krate.path())
+        };
+        reroot(tokens).to_string()
+    }
+
+    #[test]
+    fn one_process_expanding_for_several_crates_reads_each_ones_manifest() {
+        let tokens = || {
+            quote!(
+                type Held = ::nest_rs_http::X;
+            )
+        };
+        let umbrella = quote!(
+            type Held = ::nest_rs::http::X;
+        )
+        .to_string();
+        let renamed = quote!(
+            type Held = ::framework::http::X;
+        )
+        .to_string();
+
+        let sibling = "nest-rs-http = \"7.0\"";
+        assert_eq!(rerooted_in(sibling, tokens()), tokens().to_string());
+        assert_eq!(rerooted_in("nest-rs = \"7.0\"", tokens()), umbrella);
+        assert_eq!(
+            rerooted_in(
+                "framework = { package = \"nest-rs\", version = \"7.0\" }",
+                tokens()
+            ),
+            renamed
+        );
+        assert!(rerooted_in("", tokens()).contains("compile_error"));
+        assert_eq!(rerooted_in(sibling, tokens()), tokens().to_string());
     }
 
     #[test]

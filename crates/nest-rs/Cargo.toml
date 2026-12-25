@@ -118,7 +118,7 @@ graphql = [
     "nest-rs-authz?/graphql",
 ]
 # `#[messages]` names the per-message chain the gateway runs and binds each
-# guard on `GuardFor<WsView>`. The gateway reuses the HTTP guards at the upgrade,
+# guard on `GuardFor<WsView>`. The gateway runs its guards at the upgrade first,
 # so authz's `http` binding is what runs there; `nest-rs-authz/ws` is the
 # separate per-message half `#[messages]` emits from an
 # `#[authorize(Action, Entity)]` — the message's reads it opens, beside the class

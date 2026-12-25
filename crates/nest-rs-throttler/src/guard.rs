@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use nest_rs_core::__private::{host_type_name, retry_after_secs, shorten};
+use nest_rs_core::__private::{MetaValue, host_type_name, retry_after_secs, shorten};
 use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
     injectable, within,
@@ -123,8 +123,9 @@ mod reason {
 ///   under this boot's id, so no replica and no restart shares its bucket, nor
 ///   does a connection opened once another closed, its registry handing a number
 ///   out once. A reconnect is a new connection and a new bucket, so the limit
-///   bounds one socket: what meters the upgrade is under [Metering the request
-///   that carries an operation][throttler#metering-the-request-that-carries-an-operation].
+///   bounds one socket. On a gateway the guard counts the upgrade too, by the
+///   client's network; what else meters one is under [Metering the request that
+///   carries an operation][throttler#metering-the-request-that-carries-an-operation].
 ///   The guard draws that id from the system's random source, and a source
 ///   giving no bytes fails the boot.
 ///
@@ -320,6 +321,10 @@ impl Guard for ThrottlerGuard {
             return Ok(());
         }
         Err(rate_limited(decision.retry_after, reason::LIMIT_EXCEEDED))
+    }
+
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        declared.iter().any(MetaValue::is::<Throttle>)
     }
 
     /// `429` on every route, `#[public]` included: over the limit, and for a

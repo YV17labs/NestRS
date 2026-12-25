@@ -1,11 +1,14 @@
 //! A gateway redeclaring a global guard runs it once on the WS upgrade, and a
-//! denial short-circuits the upgrade.
+//! denial short-circuits the upgrade; the framework's guards of a request are owed
+//! nothing by a message declaring a `#[meta]`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_core::{Layer, async_trait, injectable, module};
+use nest_rs_authn::{AuthError, AuthnGuard, DevelopmentOnlyGuard, PrincipalIdentity, Strategy};
+use nest_rs_core::{AmbientValue, Layer, async_trait, injectable, module};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
-use nest_rs_http::StatusCode;
+use nest_rs_http::{Request, StatusCode};
+use nest_rs_oauth_server::ClientAuthenticationGuard;
 use nest_rs_testing::TestApp;
 use nest_rs_ws::{WsModule, gateway, messages};
 use tokio::sync::Mutex;
@@ -114,4 +117,59 @@ async fn bare_gateway_runs_global_guard_once() {
     resp.assert_status(StatusCode::FORBIDDEN);
 
     assert_eq!(counter(), 1, "the global guard runs once on the WS upgrade");
+}
+
+#[derive(Clone)]
+struct Caller;
+
+impl AmbientValue for Caller {}
+
+impl PrincipalIdentity for Caller {
+    fn actor_id(&self) -> Option<String> {
+        None
+    }
+}
+
+#[injectable]
+#[derive(Default)]
+struct AnyCaller;
+
+#[async_trait]
+impl Strategy for AnyCaller {
+    type Principal = Caller;
+
+    async fn authenticate(&self, _request: &mut Request) -> Result<Caller, AuthError> {
+        Ok(Caller)
+    }
+}
+
+type AnyClientGuard = ClientAuthenticationGuard<AnyCaller>;
+type AnyCallerGuard = AuthnGuard<AnyCaller>;
+
+/// Every guard of the framework that checks a request alone.
+#[gateway(path = "/ws-clients")]
+#[use_guards(DevelopmentOnlyGuard, AnyClientGuard, AnyCallerGuard)]
+struct ClientsGateway;
+
+#[messages]
+impl ClientsGateway {
+    #[subscribe_message("ping")]
+    #[meta("read by no guard")]
+    async fn ping(&self) -> &'static str {
+        "pong"
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [AnyCaller, DevelopmentOnlyGuard, AnyClientGuard, AnyCallerGuard, ClientsGateway],
+)]
+struct ClientsModule;
+
+/// None of them reads a `#[meta]`, and no app can declare a message for them.
+#[tokio::test]
+async fn a_message_declaring_meta_boots_under_the_frameworks_guards_of_the_request() {
+    TestApp::for_module::<ClientsModule>()
+        .await
+        .unwrap_or_else(|refused| panic!("no line an app writes answers it: {refused:#}"));
 }

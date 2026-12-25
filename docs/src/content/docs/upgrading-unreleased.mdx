@@ -12,7 +12,7 @@ published release.
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
 each of steps 14, 17 and 38, two each of steps 19, 26 and 29, and three each of steps
-35 and 36 change behaviour alone, so no compiler sends you there.
+35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -2064,6 +2064,99 @@ on every edge. A module's own interceptor says it in its attribute,
 **What to search for:** `GlobalInterceptors<`, `GlobalExceptionFilters<`,
 `#[interceptor(stage = unit)]`
 
+## 40. Let a gateway's guards decide its messages
+
+A guard on a `#[gateway]` that declares `GuardFor<WsView>` now
+[decides each message](/ws/#guards-and-posture), as a controller's decides each route.
+A gateway under `AuthnGuard, AuthzGuard` has nothing to change.
+
+### Giving a busy event a limit of its own
+
+`ThrottlerGuard` on the struct counts each event on each connection, at the module's
+limit, 60 a minute by default:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+ #[gateway(path = "/ws")]
+ #[use_guards(AuthnGuard, ThrottlerGuard)]
+ pub struct ChatGateway;
+
+ #[messages]
+ impl ChatGateway {
+     #[subscribe_message("typing")]
++    #[meta(Throttle::per_minute(600))]
+     async fn typing(&self, client: &WsClient<Self>) {
+```
+
+Past its limit a message answers `RATE_LIMITED`, and the socket stays open.
+
+**What to search for:** `ThrottlerGuard` in the `#[use_guards]` of a `#[gateway]`
+
+### Binding a guard in one place
+
+A guard on the struct runs ahead of the message's own. One you repeated beside a message
+stands in one place now:
+
+```diff lang="rust" title="crates/features/src/chat/ws/gateway.rs"
+ #[gateway(path = "/ws")]
+-#[use_guards(AuthnGuard, OwnerGuard, ThrottlerGuard)]
++#[use_guards(AuthnGuard, ThrottlerGuard)]
+ pub struct ChatGateway;
+
+ #[messages]
+ impl ChatGateway {
+     #[subscribe_message("send")]
+-    #[force_guards(ThrottlerGuard)]
+     #[meta(Throttle::per_minute(4))]
+     async fn send(&self, message: SendMessageDto) {
+
+     #[subscribe_message("close")]
+     #[use_guards(RoomGuard, OwnerGuard)]
+     async fn close(&self) {
+```
+
+- `ThrottlerGuard` on the struct and forced beside a message counts that message twice.
+- `OwnerGuard` on the struct runs before `RoomGuard`, whose attachment it reads.
+
+**What to search for:** a guard named both on a `#[gateway]` and beside one of its messages
+
+### Reading the request in `check_http`
+
+A guard declared for both, whose `check` reads the request, moves that reading:
+
+```diff lang="rust" title="crates/features/src/tenants/guard.rs"
+ #[async_trait]
+ impl Guard for TenantGuard {
+-    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
++    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+         let tenant = HttpView::of(cx)?.request().header("x-tenant");
+         // …
+     }
++
++    async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
++        Ok(())
++    }
+ }
+```
+
+A message carries no request: left as it was, each one answers `INTERNAL`.
+
+**What to search for:** `HttpView::of` in the `check` of a guard declaring
+`GuardFor<WsView>`, or `GuardFor<V>` for every view
+
+### Declaring the messages a guard decides
+
+A guard declaring the request alone decides no message. The boot refuses it over a message
+whose `#[meta]` no other guard there may read:
+
+```diff lang="rust" title="crates/features/src/roles/guard.rs"
+ impl GuardFor<HttpView> for RolesGuard {}
++impl GuardFor<WsView> for RolesGuard {}
+```
+
+Its `check` then decides each message. One with nothing to say there answers `Ok(())`.
+
+**What to search for:** `` declares `#[meta]`, and `` in what the boot prints
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2114,6 +2207,9 @@ on every edge. A module's own interceptor says it in its attribute,
 | The build says `claim` has 2 parameters and its trait 3 | [Step 38](#38-keep-a-job-under-2-mib) |
 | The build says `serves` is not a member of trait `Layer` | [Step 39](#39-name-the-view-of-a-layer-written-for-one-edge) |
 | The build says a layer is not an interceptor, or not an exception filter, of the units it is declared for | [Step 39](#39-name-the-view-of-a-layer-written-for-one-edge) |
+| A gateway's message answers `RATE_LIMITED` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
+| Every message of a gateway answers `INTERNAL`, its line naming a guard | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
+| The boot says a guard on a gateway is never asked about a message's `#[meta]` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
 
 ## Going further
 

@@ -20,8 +20,9 @@ mod messages;
 /// Its sockets sit in a registry of its own, `WsServer<TheGateway>`, which
 /// `WsModule` provides.
 ///
-/// `#[use_guards(...)]` on the struct = connection-level guards, run on the
-/// HTTP upgrade request so a rejected handshake never opens the socket.
+/// `#[use_guards(...)]` on the struct decides the HTTP upgrade request, so a
+/// rejected handshake never opens the socket, then each message, for a guard
+/// declaring `GuardFor<WsView>`.
 /// `#[use_interceptors(...)]`, `#[use_exception_filters(...)]` and
 /// `#[use_pipes(...)]` on the struct run around, and over the `data` of, each
 /// of its messages. A `#[meta(EXPR)]` on the struct is declared for every
@@ -63,16 +64,14 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// such guard covers that says none of them, a gateway running no such guard at its
 /// upgrade with no `#[public]` message, and a `#[public]` behind an upgrade that
 /// identifies its caller. Each message runs as a site of the pipeline, in order:
-/// the guard stage (the app's pool, the message's guards, the class gate the
+/// the guard stage (the app's pool, the gateway's, the message's, the class gate the
 /// posture emits), the exception filters and the interceptors (the message's
 /// and the gateway's beside the app's), the data pipes, the argument pipes and the
 /// call.
 ///
-/// `#[use_guards(...)]` beside a handler binds for that message, deduped
-/// against the app's pool: the gateway's guards run at the upgrade.
-/// `#[use_interceptors(...)]`, `#[use_exception_filters(...)]` and
-/// `#[use_pipes(...)]` beside it bind for it, deduped against the gateway's and
-/// the app's.
+/// `#[use_guards(...)]`, `#[use_interceptors(...)]`, `#[use_exception_filters(...)]`
+/// and `#[use_pipes(...)]` beside a handler bind for that message, deduped against the
+/// gateway's and the app's.
 /// `#[on_connect]` / `#[on_disconnect]` are the lifecycle hooks — `&self` with
 /// an optional `&WsClient<Self>`. `#[meta(EXPR)]` (repeatable) on a handler declares a
 /// value for it, read over the gateway's of the same type; beside a hook, which

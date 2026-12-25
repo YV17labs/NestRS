@@ -6,7 +6,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use nest_rs_core::{DenialDocument, Layer, Posture, UnitContext, UnitView};
+use nest_rs_core::__private::declares_own_meta;
+use nest_rs_core::{DenialDocument, Handler, Layer, Posture, UnitContext, UnitView};
 
 use crate::denial::Denial;
 
@@ -189,6 +190,15 @@ pub trait Guard: Layer {
         self.__attaches_ability()
     }
 
+    /// Whether this guard may read a `#[meta]` the method of `handler` declares: bound on
+    /// a gateway, it then decides the message `handler` is, its run at the upgrade having
+    /// held none of it. A guard of an app's own may read any, so it answers for each; the
+    /// framework's say which.
+    #[doc(hidden)]
+    fn __reads_own_meta(&self, handler: &Handler) -> bool {
+        declares_own_meta(handler)
+    }
+
     /// The statuses [`check_http`](Self::check_http) can refuse a request
     /// with on a route that is `#[public]` (`public`) or not, each one a
     /// [`Denial::http_status`] or the status of the error a refusing guard
@@ -301,6 +311,10 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
     fn __attaches_ability_to(&self, posture: Posture) -> bool {
         (**self).__attaches_ability_to(posture)
+    }
+
+    fn __reads_own_meta(&self, handler: &Handler) -> bool {
+        (**self).__reads_own_meta(handler)
     }
 
     fn denial_statuses(&self, public: bool) -> &'static [u16] {

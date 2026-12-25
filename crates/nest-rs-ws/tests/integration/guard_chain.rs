@@ -571,6 +571,136 @@ mod request_decided {
     }
 }
 
+/// A gateway's guards at a message declaring a `#[meta]`, which their run at the upgrade could
+/// not read. An answer counts what was decided for its caller: the connection, then the message.
+mod at_a_message_declaring_meta {
+    use nest_rs_core::{
+        Ambient, AmbientValue, Layer, UnitContext, async_trait, injectable, module,
+    };
+    use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
+    use nest_rs_http::HttpView;
+    use nest_rs_testing::TestApp;
+    use nest_rs_testing::ws::{WsApp, WsSocket};
+    use nest_rs_ws::{WsModule, WsView, gateway, messages};
+    use serde_json::{Value, json};
+
+    /// The role a unit asks of its caller, who holds none.
+    struct Needs(&'static str);
+
+    /// A `#[meta]` no guard reads.
+    struct Audited;
+
+    #[derive(Clone, Copy)]
+    struct Decided {
+        times: u8,
+    }
+
+    impl AmbientValue for Decided {}
+
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct RoleGuard;
+
+    #[async_trait]
+    impl Guard for RoleGuard {
+        fn phase(&self) -> GuardPhase {
+            GuardPhase::Authorization
+        }
+
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            if let Some(Needs(role)) = cx.reflector().get::<Needs>() {
+                return Err(Denial::forbidden(*role));
+            }
+            let decided = cx.ambient::<Decided>().map_or(0, |decided| decided.times);
+            cx.attach(Decided { times: decided + 1 });
+            Ok(())
+        }
+    }
+
+    impl GuardFor<HttpView> for RoleGuard {}
+    impl GuardFor<WsView> for RoleGuard {}
+
+    /// Admits a connection, and would refuse any message it was asked about.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct ConnectionGuard;
+
+    #[async_trait]
+    impl Guard for ConnectionGuard {
+        async fn check_http(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Ok(())
+        }
+
+        async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Err(Denial::forbidden("asked about a message"))
+        }
+    }
+
+    impl GuardFor<HttpView> for ConnectionGuard {}
+
+    /// Its own `#[meta]` is what its guards read at the upgrade.
+    #[gateway(path = "/ws/roles")]
+    #[use_guards(ConnectionGuard, RoleGuard)]
+    #[meta(Audited)]
+    struct RolesGateway;
+
+    #[messages]
+    impl RolesGateway {
+        #[subscribe_message("say")]
+        async fn say(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+
+        #[subscribe_message("audited")]
+        #[use_guards(RoleGuard)]
+        #[meta(Audited)]
+        async fn audited(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+
+        #[subscribe_message("kick")]
+        #[meta(Needs("admin"))]
+        async fn kick(&self) -> &'static str {
+            "kicked"
+        }
+    }
+
+    #[module(imports = [WsModule], providers = [ConnectionGuard, RoleGuard, RolesGateway])]
+    struct RolesModule;
+
+    async fn connected() -> (WsApp, WsSocket) {
+        let app = TestApp::builder()
+            .module::<RolesModule>()
+            .build_ws()
+            .await
+            .expect("the gateway boots");
+        let socket = app.socket("/ws/roles").connect().await;
+        (app, socket)
+    }
+
+    async fn answer(socket: &mut WsSocket, event: &str) -> Value {
+        socket.send(event, Value::Null).await;
+        socket.next_envelope().await["data"].take()
+    }
+
+    #[tokio::test]
+    async fn a_guard_on_the_gateway_reads_the_meta_beside_a_message() {
+        let (_app, mut socket) = connected().await;
+        assert_eq!(answer(&mut socket, "kick").await["code"], "FORBIDDEN");
+    }
+
+    #[tokio::test]
+    async fn a_guard_on_the_gateway_decides_that_message_once_and_no_other() {
+        let (_app, mut socket) = connected().await;
+        assert_eq!(
+            answer(&mut socket, "say").await,
+            json!(1),
+            "no `#[meta]` of its own",
+        );
+        assert_eq!(answer(&mut socket, "audited").await, json!(2));
+    }
+}
+
 /// What the boot says of a gateway's posture: a message no guard covers, and a
 /// `#[public]` message no visitor could reach.
 mod posture {

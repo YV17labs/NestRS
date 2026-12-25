@@ -1673,7 +1673,7 @@ mod ws {
     use nest_rs_guards::__private::Refused;
     use nest_rs_guards::{Denial, Guard};
     use nest_rs_testing::TestApp;
-    use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
+    use nest_rs_throttler::{Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule};
     use nest_rs_ws::{WsModule, gateway, messages};
 
     use super::{
@@ -1707,6 +1707,40 @@ mod ws {
         providers = [RatedGateway],
     )]
     struct RatedWsModule;
+
+    /// A limit on the gateway's connections, under a default of one, and on one message.
+    #[gateway(path = "/ws/rated-whole")]
+    #[use_guards(ThrottlerGuard)]
+    struct WholeGateway;
+
+    #[messages]
+    impl WholeGateway {
+        #[subscribe_message("tick")]
+        #[public]
+        #[meta(Throttle::per_minute(2))]
+        async fn tick(&self) -> &'static str {
+            "ok"
+        }
+
+        #[subscribe_message("tock")]
+        #[public]
+        #[meta("another layer's")]
+        async fn tock(&self) -> &'static str {
+            "ok"
+        }
+    }
+
+    #[module(
+        imports = [
+            WsModule,
+            ThrottlerModule::for_root(ThrottlerConfig {
+                limit: 1,
+                ..generous()
+            }),
+        ],
+        providers = [WholeGateway],
+    )]
+    struct WholeGatewayModule;
 
     struct OtherNs;
 
@@ -1828,6 +1862,31 @@ mod ws {
         other.send("tick", serde_json::Value::Null).await;
         let refused = other.next_envelope().await;
         assert_eq!(refused["data"]["error"], "Too Many Requests", "{refused}");
+
+        app.shutdown().await.expect("the transport stops cleanly");
+    }
+
+    #[tokio::test]
+    async fn a_limit_beside_a_message_is_counted_by_the_guard_on_its_gateway() {
+        let app = TestApp::builder()
+            .module::<WholeGatewayModule>()
+            .build_ws()
+            .await
+            .expect("a gateway binding ThrottlerGuard boots on a real port");
+
+        let mut socket = app.socket("/ws/rated-whole").connect().await;
+        for (event, answer) in [
+            ("tick", "ok"),
+            ("tick", "ok"),
+            ("tick", "RATE_LIMITED"),
+            ("tock", "ok"),
+            ("tock", "ok"),
+        ] {
+            socket.send(event, serde_json::Value::Null).await;
+            let frame = socket.next_envelope().await;
+            let data = &frame["data"];
+            assert_eq!(data.get("code").unwrap_or(data), answer, "{event}: {frame}");
+        }
 
         app.shutdown().await.expect("the transport stops cleanly");
     }

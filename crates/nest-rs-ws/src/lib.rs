@@ -111,7 +111,8 @@
 //! # Guards and lifecycle hooks
 //!
 //! - **Connection-level**: `#[use_guards]` on the gateway struct reuses the
-//!   HTTP `Guard` trait and runs on the upgrade request.
+//!   HTTP `Guard` trait and runs on the upgrade request, then on each message
+//!   declaring a `#[meta]` it may read, where it declares `GuardFor<WsView>`.
 //! - **Per-message**: `#[use_guards]` beside a `#[subscribe_message]` runs
 //!   `Guard::check` on the message's [`WsView`] (global + per-message, deduped
 //!   by `TypeId`) each time the event fires.

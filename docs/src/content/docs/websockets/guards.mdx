@@ -27,7 +27,9 @@ guard overrides the ones it cares about. WebSockets reach both:
 | **Message** | `#[use_guards(...)]` next to a `#[subscribe_message]` | `check` (on each envelope, through `WsView`) |
 
 A guard listed at gateway scope **rejects the upgrade** — the response
-goes back as HTTP, no socket is opened, no `on_connect` fires. A guard
+goes back as HTTP, no socket is opened, no `on_connect` fires. It decides a
+message too, where that message
+[declares a `#[meta]`](#a-role-or-a-limit-beside-a-message) it may read. A guard
 listed at message scope **rejects the dispatch** — the connection
 stays open, the envelope is replaced with an error frame on the same
 event name, and one `guard denied the message` lands on the guard's target
@@ -160,10 +162,9 @@ error[E0277]: `nest_rs::authn::AuthnGuard<JwtStrategy<Claims>>` does not declare
     = note: write the guard's decision for `WsView` units in `Guard::check` (overriding `Guard::check_http` only where the HTTP request differs from the unit), then declare `impl GuardFor<WsView> for nest_rs::authn::AuthnGuard<JwtStrategy<Claims>> {}`
 ```
 
-**A guard on the `#[gateway]` struct declares `GuardFor<HttpView>`, not
-`GuardFor<WsView>`**: the upgrade is an HTTP `GET`, so those are HTTP guards
-and `check_http` is what runs. Both scopes are checked, each against its own
-view — which is where that distinction stops being folklore.
+**A guard on the `#[gateway]` struct declares `GuardFor<HttpView>`**: the upgrade
+is an HTTP `GET`, so `check_http` is what runs there. It declares
+`GuardFor<WsView>` too where it reads a `#[meta]` beside a message.
 </Aside>
 
 Bind a guard beside the message it gates, with `#[use_guards(MutedGuard)]`. The
@@ -216,13 +217,45 @@ denial answers the opaque frame every unexplained failure answers,
 (`UNAVAILABLE_CLIENT_MESSAGE`) with `code: "UNAVAILABLE"` and, when
 known, `retryAfterSeconds`.
 
+## A role or a limit beside a message
+
+A guard on the gateway reads the `#[meta]` beside a message where it declares
+`GuardFor<WsView>`:
+
+```rust title="crates/features/src/chat/ws/gateway.rs"
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard, RolesGuard)]
+pub struct ChatGateway;
+
+#[messages]
+impl ChatGateway {
+    #[subscribe_message("say")]
+    async fn say(&self) -> &'static str { "said" }
+
+    #[subscribe_message("kick")]
+    #[meta(Roles(&["admin"]))]
+    async fn kick(&self) -> &'static str { "kicked" }
+}
+```
+
+[`RolesGuard`](/fundamentals/execution-context/#read-what-the-site-declared)
+decides the upgrade, then each `kick`, where a member is answered `FORBIDDEN`.
+`say` declares no `#[meta]`, so the upgrade alone decided it. A guard
+listed beside the message too runs where the message lists it.
+
+A guard declaring `GuardFor<HttpView>` alone is asked about no message. The boot
+names it at `warn`, on `nest_rs::layers`, where a message declares a `#[meta]` it may
+read and no guard deciding that message may. It knows what the framework's guards
+read, and takes yours to read any: where another guard of yours decides the message,
+it says nothing.
+
 ## Mount-time dedup
 
 Each message is a site of the [pipeline](/websockets/messages/#interceptors-filters-and-pipes),
-whose guard stage is composed once, at boot, from **two** sources: app-global
-guards and the guards listed on the **message** itself, then the class gate its
-posture declares. Guards bound on the gateway struct are **not** in this
-chain — they run once at the upgrade (`check_http`), never per message.
+whose guard stage is composed once, at boot: app-global guards, the gateway's that
+read a `#[meta]` beside the message, and the guards listed on the **message**
+itself, then the class gate its posture declares. The gateway's other guards run
+once, at the upgrade (`check_http`).
 Duplicates are removed by `TypeId`, so a guard registered globally and also
 listed on a specific message runs **once** per dispatch. Redeclaring on a
 provider therefore costs nothing, and a feature crate moved to an app that
@@ -231,7 +264,7 @@ does not share the same globals still carries its own.
 ```text frame="none"
 ConnUpgrade ── check_http ── on_connect
                                   │
-                                  ├── Envelope ── check (global ∪ message, dedup) ── gate ── layers ── handler
+                                  ├── Envelope ── check (global ∪ #[meta] readers ∪ message, dedup) ── gate ── layers ── handler
                                   └── Envelope ── check (...) ── gate ── layers ── handler
                                   └── on_disconnect ── close
 ```

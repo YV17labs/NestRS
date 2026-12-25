@@ -131,9 +131,9 @@ developer wrote one. Since every guard writes `check`, a pooled guard admits
 no unit it did not decide: one whose decision is the request's says
 `Ok(())` there, in one visible line.
 
-A guard on the `#[gateway]` **struct** declares `GuardFor<HttpView>`, not
-`GuardFor<WsView>` — the upgrade is an HTTP `GET`, and `WsView` belongs to the
-per-message scope.
+A guard on the `#[gateway]` **struct** declares `GuardFor<HttpView>` — the upgrade
+is an HTTP `GET` — and `GuardFor<WsView>` too where it reads
+[a `#[meta]` beside a message](/websockets/guards/#a-role-or-a-limit-beside-a-message).
 
 ## Going further
 

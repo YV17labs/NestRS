@@ -19,7 +19,8 @@ see: [Rate-limit buckets](/rate-limiting/buckets/).
 `#[meta(Throttle::…)]` overrides the module default on every edge — beside a
 route, a `#[query]`, a `#[subscribe_message]` or a `#[tool]`, or on its host
 for all of them; a unit that pins none counts against `ThrottlerConfig`'s
-limit.
+limit. Bound on a gateway, the guard counts its upgrades and each message
+declaring a `Throttle`: bind it beside a message to count one declaring none.
 
 Bind it **per route**, or per controller. The app's `GlobalGuards` works and reads
 the same `#[meta(Throttle::…)]` — the guard pool runs post-routing, see

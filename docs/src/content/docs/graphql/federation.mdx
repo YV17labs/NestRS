@@ -200,10 +200,12 @@ Five consequences worth reading twice:
   holding no HTTP request, so one reading the request there answers `INTERNAL` to every
   caller, a router with a valid key included, and its `error` line says this edit. A guard
   identifying no one, a rate limit, decided at the request and is not asked again.
-- **A pooled guard runs once per `_entities` operation, unless an entity declares
-  `#[meta]`.** The gate runs it at the field, so the multiplier on a pooled check is
-  not a number the caller picks. An `#[entity]` that declares a `#[meta]`, or whose
-  resolver does, runs the pool again to read it, once per representation.
+- **A pooled guard runs once per `_entities` operation, unless it may read a `#[meta]`
+  an entity declares.** The gate runs it at the field, so the multiplier on a pooled
+  check is not a number the caller picks. Where an `#[entity]` or its resolver declares
+  a `#[meta]`, the pooled guards that may read it run again, once per representation:
+  `ThrottlerGuard` reads a `Throttle` alone, `AuthnGuard` and `AuthzGuard` none, one of
+  yours any.
 
 A router's API key is that shape: the decision reads the request, and the units it
 carries are admitted in one visible line.

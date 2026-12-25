@@ -169,9 +169,17 @@ impl Changeset {
             .flat_map(|path| (1..path.keys.len()).map(|end| path.keys[..end].to_vec()))
             .collect();
         parents.into_iter().map(move |keys| {
+            let held = [Expr::Column(column), list::<String>(&keys)];
+            // `nullif` takes no schema for the `=` it looks for.
             let to = Expr::Written(
-                &["coalesce(nullif(", operator!("#>"), ", 'null'), '{}')"],
-                vec![Expr::Column(column), list::<String>(&keys)],
+                &[
+                    "CASE WHEN coalesce(",
+                    operator!("#>"),
+                    concat!(", 'null')", operator!("="), "'null' THEN '{}' ELSE "),
+                    operator!("#>"),
+                    " END",
+                ],
+                [held.clone(), held].concat(),
             );
             Change {
                 column,

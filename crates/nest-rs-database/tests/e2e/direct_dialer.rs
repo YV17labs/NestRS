@@ -122,26 +122,19 @@ async fn a_session_is_held_and_cancelled_by_its_own_server_alone() {
                  WHERE datname = current_database() AND wait_event = 'advisory')";
     wait_for(WITHIN, || async { asked(&database, waits).await == 1 }).await;
 
-    // Another server: one begun at another time.
-    execute(
-        &database,
-        "CREATE FUNCTION public.pg_postmaster_start_time() RETURNS timestamptz \
-         LANGUAGE sql AS 'SELECT to_timestamp(0)'",
-    )
-    .await;
-    let path = format!("ALTER DATABASE \"{name}\" SET search_path = public, pg_catalog");
-    execute(&database, &path).await;
+    // Another server: one begun at another time, as this database alone tells it.
+    const BEGAN: &str = "CREATE OR REPLACE FUNCTION pg_catalog.pg_postmaster_start_time() \
+                         RETURNS timestamptz STABLE LANGUAGE";
+    let another = format!("{BEGAN} sql AS 'SELECT to_timestamp(0)'");
+    execute(&database, &another).await;
     assert!(!held().await);
     here.cancel(&id).await.expect("it answers");
     let opened = gate.execute("SELECT pg_advisory_unlock(1)").await;
     opened.expect("it was held");
     let (ran, _session) = waiting.await.expect("it answers");
     ran.expect("another's statement goes on");
-    execute(
-        &database,
-        &format!("ALTER DATABASE \"{name}\" RESET search_path"),
-    )
-    .await;
+    let own = format!("{BEGAN} internal AS 'pg_postmaster_start_time'");
+    execute(&database, &own).await;
     assert!(held().await);
 
     execute(

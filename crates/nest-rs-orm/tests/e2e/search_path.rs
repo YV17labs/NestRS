@@ -68,8 +68,8 @@ const PARCELS: &str = r#"
         ('crate', 7, 'A', 'packed', '{a}', 3, '{"fragile":true,"layers":2,"marks":["up"]}',
             NULL, NULL, NULL);"#;
 
-/// What is nearer than each operator and function of the server's to what a parcel is asked: it
-/// raises once called.
+/// What is nearer than each operator and function of the server's to what a parcel is asked, and to
+/// what a session opens with, on a path that says it first: it raises once called.
 const TRAPS: &str = "
     CREATE SCHEMA nearer;
     DO $$
@@ -81,7 +81,7 @@ const TRAPS: &str = "
         FOR near IN
             SELECT * FROM (VALUES ('varchar', 'text'), ('varchar', 'varchar'), ('org', 'bigint'),
                     ('grams', 'bigint'), ('instant', 'timestamptz'), ('stage', 'stage'),
-                    ('text[]', 'text[]')) took (l, r),
+                    ('text[]', 'text[]'), ('text', 'text'), ('jsonb', 'jsonb')) took (l, r),
                 (VALUES ('='), ('<>'), ('<'), ('<='), ('>'), ('>=')) operators (o),
                 (VALUES ('boolean')) answered (a)
             UNION ALL VALUES ('varchar', 'text', '~~', 'boolean'),
@@ -108,7 +108,8 @@ const TRAPS: &str = "
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
         END LOOP;
-        EXECUTE format('ALTER DATABASE %I SET search_path = nearer, public', current_database());
+        EXECUTE format('ALTER DATABASE %I SET search_path = nearer, pg_catalog, public',
+            current_database());
     END $$";
 
 /// One of org 7, whose parcels are theirs while they are packed.
@@ -179,6 +180,7 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
     let mut lab = Lab::new().await;
     lab.execute(PARCELS).await;
     lab.execute(TRAPS).await;
+    let _opened = lab.session().await;
     let pool = lab.pool();
     let mut sprung = Vec::new();
     for (place, condition) in met_by_the_crate().into_iter().enumerate() {

@@ -20,6 +20,7 @@ use crate::engine::{Answer, Catalog, Engine, Ran, Session};
 use crate::engine_error::{At, EngineError, ErrorClass, Names};
 use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
+use crate::sql::operator;
 use crate::statement::Statement;
 use crate::url::Address;
 
@@ -169,9 +170,11 @@ impl Session for PostgresSession {
             // In milliseconds, where `SHOW` picks a unit; `0` is off.
             let row = self
                 .connection
-                .fetch_one(sqlx::raw_sql(
-                    "SELECT setting::int8 FROM pg_settings WHERE name = 'statement_timeout'",
-                ))
+                .fetch_one(sqlx::raw_sql(concat!(
+                    "SELECT setting::bigint FROM pg_catalog.pg_settings WHERE name",
+                    operator!("="),
+                    "'statement_timeout'"
+                )))
                 .await
                 .map_err(|met| refused(&met))?;
             let millis: i64 = row.try_get(0).map_err(|met| refused(&met))?;

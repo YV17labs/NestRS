@@ -113,9 +113,10 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
             post()
                 .set(Post::preferences.path("theme"), "dark")
                 .set(Post::preferences.path(["a.b", "c"]), true),
-            r#""preferences"[$1::text] = (coalesce(nullif(t1."preferences" #> ($2::text[]), 'null'), '{}')), "preferences"[$3::text] = $4::jsonb, "preferences"[$5::text][$6::text] = $7::jsonb"#,
+            r#""preferences"[$1::text] = (CASE WHEN coalesce(t1."preferences" #> ($2::text[]), 'null') = 'null' THEN '{}' ELSE t1."preferences" #> ($3::text[]) END), "preferences"[$4::text] = $5::jsonb, "preferences"[$6::text][$7::text] = $8::jsonb"#,
             vec![
                 text("a.b"),
+                Value::List(&SqlType::Text, vec![text("a.b")]),
                 Value::List(&SqlType::Text, vec![text("a.b")]),
                 text("theme"),
                 json(r#""dark""#),

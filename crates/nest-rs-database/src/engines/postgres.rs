@@ -322,6 +322,7 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
         ("42804" | "42846" | "42704" | "3F000", Some(PgErrorPosition::Original(at))) => {
             refused.pointing(At::Text(at))
         }
+        ("42P01", Some(PgErrorPosition::Original(at))) => refused.pointing(At::Table(at)),
         _ => refused,
     }
 }

@@ -6,6 +6,7 @@ use nest_rs_core::{Container, UngatedDiscoveryError};
 
 use crate::entity::EntityInfo;
 use crate::relation::RelationInfo;
+use crate::sql::quoted;
 use crate::target::ORM;
 
 /// Link-time entry `#[entity]` submits: an app linking a module it does not import is not
@@ -36,6 +37,16 @@ pub(crate) fn imported_entities(
     }
     imported.sort_unstable_by_key(|entity| (entity.name, entity.origin));
     Ok(imported)
+}
+
+/// The entity linked whose table `text`, a part of a statement, starts by naming.
+pub(crate) fn standing_in(text: &str) -> Option<&'static EntityInfo> {
+    let mut linked =
+        nest_rs_core::inventory::iter::<LinkedEntity>().map(|LinkedEntity(info)| info());
+    linked.find(|entity| {
+        let past = text.strip_prefix(&quoted(&entity.table.to_string()));
+        past.is_some_and(|past| past.starts_with(' '))
+    })
 }
 
 /// The relations through which a row may point to one of `entity`'s table, each key once, beside

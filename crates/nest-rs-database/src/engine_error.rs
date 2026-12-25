@@ -101,6 +101,8 @@ pub(crate) struct Names {
 pub(crate) enum At {
     /// So many characters into its text, the first being 1.
     Text(usize),
+    /// The same, where the name of a table that is not there starts.
+    Table(usize),
     /// At the value bound there, the first being 0.
     Value(usize),
 }

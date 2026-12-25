@@ -5,6 +5,8 @@ use std::fmt;
 
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
+use crate::inventory;
+use crate::sql::quoted;
 use crate::table;
 use crate::value::{SqlType, Value};
 
@@ -114,7 +116,13 @@ impl Statement {
         }
     }
 
-    /// `met`, naming the field of the column it points at.
+    /// Where its `character`th character starts, the first being 1.
+    fn byte(&self, character: usize) -> usize {
+        let byte = self.text.char_indices().nth(character.saturating_sub(1));
+        byte.map_or(self.text.len(), |(byte, _)| byte)
+    }
+
+    /// `met`, naming the field of the column it points at, or the entity of the table.
     pub(crate) fn located(&self, met: EngineError) -> EngineError {
         let Some((bound, at)) = self.bound.as_ref().zip(met.at) else {
             return met;
@@ -128,9 +136,16 @@ impl Statement {
                 }
                 None => met,
             },
+            At::Table(at) => match inventory::standing_in(&self.text[self.byte(at)..]) {
+                Some(entity) => {
+                    let (name, table) = (entity.name, quoted(&entity.table.to_string()));
+                    let said = format!("the entity `{name}` has no table {table} in the database");
+                    EngineError::met(met.class(), said).under(met)
+                }
+                None => met,
+            },
             At::Text(at) => {
-                let byte = self.text.char_indices().nth(at.saturating_sub(1));
-                let at = byte.map_or(self.text.len(), |(byte, _)| byte);
+                let at = self.byte(at);
                 let place = match bound.read.and_then(|read| at.checked_sub(read)) {
                     Some(at) => table::column_at(bound.entity, at),
                     None => written(&|mark| mark.text <= at),

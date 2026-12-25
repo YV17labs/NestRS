@@ -354,6 +354,24 @@ async fn as_many_rows_as_there_are_come_back_as_fast_as_they_went() {
     assert!(lab.is(live).await);
 }
 
+/// Its module need not be one the app imports, whose tables alone the boot compares.
+#[tokio::test]
+async fn a_delete_names_the_entity_pointing_to_its_rows_that_has_no_table() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("DROP TABLE vote").await;
+    let refused = unit(
+        lab.pool(),
+        For::Job,
+        Repo::<Post>::soft_delete_unscoped(110),
+    );
+    let Err(Failed::Repo(refused)) = refused.await else {
+        panic!("its votes are nowhere");
+    };
+    let said = r#"the entity `Vote` has no table "vote" in the database"#;
+    let printed = nest_rs_core::error_message(&refused);
+    assert!(printed.contains(said), "{printed}");
+}
+
 #[tokio::test]
 async fn many_rows_are_deleted_or_none_and_given_back_as_many_as_are_asked() {
     let mut lab = Lab::holding(BLOG).await;

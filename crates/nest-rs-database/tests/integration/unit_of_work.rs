@@ -11,7 +11,8 @@ use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Statement, UnitTurn, with_executor,
+    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Pooler, Statement,
+    UnitTurn, with_executor,
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
@@ -22,7 +23,7 @@ use nest_rs_testing::LogCapture;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::{Instant, timeout};
 
-use crate::postgres_peer::{MARKED, PostgresPeer, Refusal, Reply};
+use crate::postgres_peer::{MARKED, PostgresPeer, Refusal, Reply, pool_on};
 use crate::still_clock::StillClock;
 
 const MESSAGE: Unit =
@@ -115,19 +116,46 @@ async fn a_rollback_nothing_answers_lets_the_failure_stand() {
     );
 }
 
+/// Answered under a code it did not land, but where a pooler answers for the server it lost.
 #[tokio::test]
 async fn a_commit_the_server_refuses_fails_its_unit_and_quotes_nothing() {
     let (clock, logs) = (StillClock::hold(), LogCapture::install());
-    for (code, retryable, said) in [
-        ("40001", true, "serialization conflict at commit"),
-        ("23505", false, "transaction commit failed"),
+    let not_committed = "transaction commit failed";
+    for (refusal, code, retryable, said) in [
+        (
+            Refusal::error("40001"),
+            "40001",
+            true,
+            "serialization conflict at commit",
+        ),
+        (Refusal::error("23505"), "23505", false, not_committed),
+        (
+            Refusal::fatal("57P01", MARKED),
+            "57P01",
+            true,
+            not_committed,
+        ),
     ] {
-        let refused = Reply::Refused(Refusal::error(code));
-        let why = ended(&clock, true, "COMMIT", refused).await;
-        assert_eq!(why.expect_err(code).retryable, retryable);
-        let said = logs.expect_one(ORM, said).field("error");
+        let why = ended(&clock, true, "COMMIT", Reply::Refused(refusal)).await;
+        assert_eq!(why.expect_err(code).retryable, retryable, "{code}");
+        let said = logs
+            .find(ORM, said)
+            .pop()
+            .and_then(|line| line.field("error"));
         assert!(said.is_some_and(|error| error.contains(code)), "{code}");
     }
+    let peer = PostgresPeer::start().await;
+    let refused = Reply::Refused(Refusal::fatal("57P01", MARKED));
+    peer.script(|script| script.replies = vec![("COMMIT", refused)]);
+    let through = pool_on(DatabaseConfig {
+        pooler: Some(Pooler::Transaction),
+        ..peer.config()
+    });
+    let pooled = unit(through, TransactionPolicy::PerUnit, async {
+        write().await;
+        true
+    });
+    assert_eq!(pooled.await, Err(UnhonouredError::IN_DOUBT));
     assert!(!format!("{:?}", logs.events()).contains(MARKED));
 }
 

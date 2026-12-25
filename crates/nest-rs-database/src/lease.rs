@@ -230,6 +230,16 @@ impl Lease {
         }
     }
 
+    /// Whether a `COMMIT` of it that `met` this may have been made: a server that refuses one says so
+    /// under its code, as a pooler does of the server it lost.
+    pub(crate) fn in_doubt(&self, met: &EngineError) -> bool {
+        let lost = matches!(
+            met.class(),
+            ErrorClass::ConnectionLost | ErrorClass::Unanswered
+        );
+        lost && (met.code().is_none() || self.pool.dialer.config.pooler.is_some())
+    }
+
     /// Whether what it holds can no longer be kept, and then whether the same thing asked again
     /// may be answered. A statement its caller gave up on ends first.
     pub(crate) async fn undone(&mut self) -> Option<bool> {

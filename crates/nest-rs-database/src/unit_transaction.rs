@@ -392,10 +392,10 @@ impl Begun {
         if let Err(met) = answered {
             let transport = self.transport;
             match &mut self.on {
-                On::Lease(_) if keep => {
-                    return match met.class() {
-                        ErrorClass::ConnectionLost | ErrorClass::Unanswered => Ended::InDoubt(met),
-                        _ => Ended::Refused(met),
+                On::Lease(lease) if keep => {
+                    return match lease.in_doubt(&met) {
+                        true => Ended::InDoubt(met),
+                        false => Ended::Refused(met),
                     };
                 }
                 // Its connection closes with its lease, and the server undoes it there.

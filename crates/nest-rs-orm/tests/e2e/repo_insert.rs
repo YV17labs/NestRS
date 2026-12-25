@@ -130,7 +130,7 @@ CREATE TRIGGER gone AFTER INSERT ON post EXECUTE FUNCTION gone();";
 
 #[tokio::test]
 async fn a_row_met_that_is_gone_by_the_read_is_asked_for_once_more() {
-    for (times, new) in [("1", true), ("9", false)] {
+    for (times, new) in [("1", true), ("2", true), ("9", false)] {
         let mut lab = Lab::holding(BLOG).await;
         lab.execute(&TAKEN.replace("TIMES", times)).await;
         let met = unit(lab.pool(), ada(), async {
@@ -140,8 +140,8 @@ async fn a_row_met_that_is_gone_by_the_read_is_asked_for_once_more() {
         if new {
             assert!(matches!(met, Ok(Insertion::New(_))), "{met:?}");
         } else {
-            // Another run may be answered, and the key is no longer held.
-            let refused = matches!(met, Err(Failed::Repo(RepoError::SerializationFailure(_))));
+            // As the plain insert says it, sent last.
+            let refused = matches!(met, Err(Failed::Repo(RepoError::UniqueViolation(_))));
             assert!(refused, "{met:?}");
         }
         assert_eq!(news(&mut lab).await, i64::from(new));

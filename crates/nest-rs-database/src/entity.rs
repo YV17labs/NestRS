@@ -108,17 +108,6 @@ impl EntityInfo {
         )
     }
 
-    /// That a row was not inserted, and that none holds the key it was to meet one by: another run
-    /// may be answered.
-    pub fn unmet(&self) -> EngineError {
-        let name = self.name;
-        let said = format!(
-            "the row of `{name}` was kept out, and no live one holds its key: one let go of it in \
-             between, or a trigger or another index of its table refuses the row"
-        );
-        EngineError::met(ErrorClass::Conflict, said)
-    }
-
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {

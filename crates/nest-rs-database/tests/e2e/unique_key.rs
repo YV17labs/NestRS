@@ -123,11 +123,15 @@ async fn a_key_holding_a_null_meets_nothing() {
         over.set(Post::title, "Over")
     };
     let kept_out = over().run(&pool).await.map(drop);
-    let kept_out = kept_out.expect_err("a trigger keeps it out");
-    assert_eq!(
-        kept_out.to_string(),
-        "a trigger of its table kept the row of `Post` out, so the write is not kept"
-    );
+    // One whose key is no null meets none either, and says the same.
+    let or_read = Repo::unscoped().insert(new("c")).or_existing(Post::email);
+    for kept_out in [kept_out, or_read.run(&pool).await.map(drop)] {
+        let kept_out = kept_out.expect_err("a trigger keeps it out");
+        assert_eq!(
+            kept_out.to_string(),
+            "a trigger of its table kept the row of `Post` out, so the write is not kept"
+        );
+    }
     define(
         lease,
         "DROP TRIGGER nothing ON post; DELETE FROM post WHERE slug = 'b'; DROP INDEX post_email;
@@ -311,8 +315,7 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
         assert_eq!(refused.to_string(), said);
     }
 
-    // An index of every row, which the deleted one still holds: no live row is met, as where one
-    // let go of its key.
+    // An index of every row, which the deleted one still holds: no live row is met.
     define(
         lease,
         "UPDATE post SET deleted_at = now(); DROP INDEX post_email;
@@ -322,14 +325,14 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
     let again = || Repo::unscoped().insert(new("a"));
     let read = again().or_existing(Post::email).run(&pool).await.map(drop);
     let changed = again().or_update(Post::email).set(Post::title, "Over");
-    let read = read.expect_err("no index of the live rows is there");
-    assert!(read.to_string().contains("another index"), "{read}");
     let changed = changed.run(&pool).await.map(drop);
-    let changed = changed.expect_err("no index of the live rows is there");
-    assert!(
-        matches!(changed, RepoError::UniqueViolation(_)),
-        "{changed}"
-    );
+    for refused in [read, changed] {
+        let refused = refused.expect_err("no index of the live rows is there");
+        assert!(
+            matches!(refused, RepoError::UniqueViolation(_)),
+            "{refused}"
+        );
+    }
     let live = Repo::<Post>::unscoped().limit(None).all_on(lease).await;
     assert_eq!(live.expect("it reads"), []);
 }

@@ -10,8 +10,8 @@ use crate::insertion::Insertion;
 use crate::repo_insert::{Granted, RepoInsert};
 
 /// An insert, or the live row it meets as it stands. A row its caller may not read is met as a
-/// plain insert meets it, by the unique key it breaks. Where rows let go of the key as fast as they
-/// are met, it answers [`RepoError::SerializationFailure`], which another run may pass.
+/// plain insert meets it, by the unique key it breaks. So is one where rows took the key and let go
+/// of it each time it was asked for.
 #[must_use = "nothing is written until it is awaited"]
 pub struct RepoInsertOrExisting<E, W = Granted> {
     insert: RepoInsert<E, W>,

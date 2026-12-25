@@ -158,7 +158,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
 
     /// Insert it, unless a live row holds what it gives `key`: that one is then answered as it
     /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
-    /// key free: all of it is asked for once more, then left to another run.
+    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
     pub(crate) async fn run_or_read(
         self,
         key: &[ColumnName],
@@ -182,13 +182,12 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 let hidden = Statement::hidden(entity, reached.clone(), held.clone());
                 let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
                 if hidden.contains(&true) {
-                    // The plain insert says which key it broke.
-                    let plain = Statement::insert(entity, allowed, row);
-                    let new = lease.inserted(plain, entity, judged::<E>).await?;
-                    return self.kept(new).map(Insertion::New);
+                    break;
                 }
             }
-            Err(entity.unmet().into())
+            let plain = Statement::insert(entity, allowed, row);
+            let new = lease.inserted(plain, entity, judged::<E>).await?;
+            self.kept(new).map(Insertion::New)
         };
         write.run(work).await
     }

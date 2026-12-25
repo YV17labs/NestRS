@@ -22,7 +22,7 @@ pub enum ErrorClass {
     Unbounded,
     /// The server is older than the oldest the framework runs on.
     TooOld,
-    /// No connection of the pool's came free in time.
+    /// No connection of the pool's, or no turn of its unit's, came free in time.
     Exhausted,
     /// The pool is closed.
     Closed,

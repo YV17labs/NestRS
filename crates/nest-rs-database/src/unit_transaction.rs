@@ -9,6 +9,7 @@ use nest_rs_core::{
 };
 use tokio::sync::{Mutex, OwnedMappedMutexGuard, OwnedMutexGuard, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 use crate::__private::with_executor;
 use crate::atomic::AtomicBlock;
@@ -91,9 +92,15 @@ impl UnitTransaction {
         self.transport
     }
 
-    /// Its turn, once whatever runs in it ended.
-    pub(crate) async fn turn(&self) -> OwnedMutexGuard<Stands> {
-        Arc::clone(&self.stands).lock_owned().await
+    /// Its turn, once whatever runs in it ended: waited for no longer than one statement may take,
+    /// since what holds it may be kept by the very caller that asks.
+    pub(crate) async fn turn(&self) -> Result<OwnedMutexGuard<Stands>, EngineError> {
+        if let Ok(turn) = Arc::clone(&self.stands).try_lock_owned() {
+            return Ok(turn);
+        }
+        let turn = Arc::clone(&self.stands).lock_owned();
+        let turn = timeout(self.pool().pool().statement_wait(), turn).await;
+        turn.map_err(|_elapsed| EngineError::met(ErrorClass::Exhausted, NO_TURN))
     }
 
     /// The connection its statements run on, the transaction opened by the first.
@@ -105,7 +112,12 @@ impl UnitTransaction {
             return Err(outlived());
         }
         if let Stands::Unbegun { undone } = stands {
-            match self.begin().await {
+            // Refused that turn, it sent nothing, and stands as it did.
+            let around = match &self.around {
+                Around::Pool(_) => None,
+                Around::Transaction(around) => Some((around, around.turn().await?)),
+            };
+            match self.begin(around).await {
                 Ok(mut begun) => {
                     if let Some(clears) = *undone {
                         begun.lease().condemn(clears);
@@ -124,12 +136,15 @@ impl UnitTransaction {
         }
     }
 
-    /// Open it: one given up on before the server answered leaves what is around it as it was.
-    async fn begin(&self) -> Result<Begun, EngineError> {
-        let mut on = match &self.around {
-            Around::Pool(pool) => On::Lease(Box::new(pool.lease().await?)),
-            Around::Transaction(around) => {
-                let mut stands = around.turn().await;
+    /// Open it, in the turn of what is `around` it: one given up on before the server answered
+    /// leaves that as it was.
+    async fn begin(
+        &self,
+        around: Option<(&Arc<Self>, OwnedMutexGuard<Stands>)>,
+    ) -> Result<Begun, EngineError> {
+        let mut on = match around {
+            None => On::Lease(Box::new(self.pool().lease().await?)),
+            Some((around, mut stands)) => {
                 Box::pin(around.begun(&mut stands)).await?;
                 let level = OwnedMutexGuard::try_map(stands, |stands| match stands {
                     Stands::Begun(begun) => Some(begun),
@@ -242,15 +257,19 @@ impl UnitTransaction {
     async fn settle(&self, ok: bool, escaped: bool) -> (Ended, Held) {
         // Nothing starts on it from here on, and what an escaped handle has in flight ends first.
         let work = self.held().take().unwrap_or_default();
-        let nothing = Stands::Unbegun { undone: None };
-        let stands = std::mem::replace(&mut *self.turn().await, nothing);
-        let begun = matches!(stands, Stands::Begun(_));
+        let stands = self.turn().await.map(|mut turn| {
+            let nothing = Stands::Unbegun { undone: None };
+            std::mem::replace(&mut *turn, nothing)
+        });
+        let begun = !matches!(stands, Ok(Stands::Unbegun { .. }));
         let ended = match stands {
-            Stands::Begun(begun) => begun.end(ok && !escaped).await,
-            Stands::Unbegun {
+            Ok(Stands::Begun(begun)) => begun.end(ok && !escaped).await,
+            Ok(Stands::Unbegun {
                 undone: Some(clears),
-            } if ok => Ended::Poisoned { clears },
-            Stands::Unbegun { .. } => Ended::Settled { kept: ok },
+            }) if ok => Ended::Poisoned { clears },
+            Ok(Stands::Unbegun { .. }) => Ended::Settled { kept: ok },
+            // Kept without being awaited, it is undone once let go of.
+            Err(_) => Ended::Escaped,
         };
         let ended = if escaped { Ended::Escaped } else { ended };
         self.say(&ended, ok, begun);
@@ -512,6 +531,10 @@ fn discarded(transport: &'static str, discarded: usize) {
 fn repeats(class: ErrorClass) -> bool {
     class.may_clear() || class == ErrorClass::Closed
 }
+
+const NO_TURN: &str = "its unit of work runs one statement at a time, and its turn did not come: \
+                       another one runs for too long, or a statement or an atomic block of the \
+                       unit is kept without being awaited";
 
 fn outlived() -> EngineError {
     EngineError::met(

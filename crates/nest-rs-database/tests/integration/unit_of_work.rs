@@ -158,6 +158,39 @@ async fn a_unit_answers_how_its_transaction_ended_however_long_each_wait() {
     }
 }
 
+/// What holds the turn may be kept by the very caller that asks.
+#[tokio::test]
+async fn a_statement_whose_turn_does_not_come_is_refused_unsent_and_undoes_nothing() {
+    let clock = StillClock::hold();
+    let peer = PostgresPeer::start().await;
+    let waits = peer.config().statement_timeout + Duration::from_secs(1);
+    let (told, mut refused) = oneshot::channel();
+    let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async move {
+        let kept = UnitTurn::to_read().await.expect("a unit runs here");
+        let began = Instant::now();
+        let refused = asked().await.expect_err("its turn is kept");
+        assert_eq!(refused.class(), ErrorClass::Exhausted);
+        assert!(refused.to_string().contains("without being awaited"));
+        assert!(began.elapsed() <= waits + Duration::from_millis(5));
+        // Its block neither.
+        let block = atomic(async {
+            let refused = asked().await.expect_err("its turn is kept");
+            assert_eq!(refused.class(), ErrorClass::Exhausted);
+            Ok::<_, AtomicError>(())
+        });
+        block.await.expect("it sent nothing");
+        drop(kept);
+        told.send(()).expect("it is waited for");
+        write().await;
+        true
+    }));
+    clock.advance_until(|| refused.try_recv().is_ok()).await;
+    clock.until(|| unit.is_finished()).await;
+    assert_eq!(unit.await.expect("a unit that ends"), Ok(true));
+    assert!(sent(&peer, "COMMIT"));
+    assert!(!sent(&peer, "SELECT 1"));
+}
+
 /// What a task it left running has in flight holds its turn.
 #[tokio::test]
 async fn a_unit_a_handle_outlives_is_answered_at_once_and_rolled_back_as_its_turn_comes() {

@@ -59,7 +59,7 @@ impl UnitTurn {
             }
         } else if let Some(installed) = held.downcast_ref::<Installed>() {
             let transaction = Arc::clone(installed.transaction());
-            let stands = transaction.turn().await;
+            let stands = transaction.turn().await?;
             On::Transaction {
                 transaction,
                 stands,

@@ -31,8 +31,9 @@ use crate::repo_write::{RepoWrite, judged, unfound};
 /// assert_eq!(
 ///     seen.statement()?.expect("a row to find").text(),
 ///     concat!(
-///         r#"UPDATE "post" AS t1 SET "views" = (t1."views" + ($1::bigint)) "#,
-///         r#"WHERE t1."id" = $2::bigint RETURNING t1."id", t1."title", t1."views""#,
+///         r#"UPDATE "post" AS t1 SET "views" = (t1."views" OPERATOR(pg_catalog.+) ($1::bigint)) "#,
+///         r#"WHERE t1."id" OPERATOR(pg_catalog.=) $2::bigint "#,
+///         r#"RETURNING t1."id", t1."title", t1."views""#,
 ///     )
 /// );
 /// # Ok::<(), nest_rs_orm::__private::RepoError>(())

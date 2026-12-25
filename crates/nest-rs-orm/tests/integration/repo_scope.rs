@@ -5,7 +5,7 @@ use nest_rs_authz::__private::{AmbientAbility, RowRules};
 use nest_rs_authz::{AbilityBuilder, Delete, Manage, Read, Update};
 use nest_rs_database::__private::Value;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
+use nest_rs_orm::__private::{Repo, RepoError, RepoSelect, unqualified};
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
@@ -17,7 +17,7 @@ async fn asked(of: For, select: RepoSelect<Post>) -> Result<(String, Vec<Value>)
     let written = unserved(of, async { select.statement() }).await?;
     let asked = written.text().split_once(" WHERE ");
     let asked = asked.map_or("", |(_, asked)| asked);
-    Ok((asked.to_owned(), written.values().to_vec()))
+    Ok((unqualified(asked), written.values().to_vec()))
 }
 
 fn text(asked: Result<(String, Vec<Value>), Failed>) -> String {

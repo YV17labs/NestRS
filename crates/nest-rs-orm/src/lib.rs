@@ -40,7 +40,7 @@ pub mod __private {
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
     #[cfg(feature = "test-support")]
-    pub use crate::testing::{TestAppBuilderExt, TestDatabase};
+    pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
     pub use nest_rs_orm_macros::migrations;
 }

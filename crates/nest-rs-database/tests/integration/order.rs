@@ -1,7 +1,7 @@
 //! What each order writes, and the key that closes it.
 
 use nest_rs_database::__private::{Entity, SqlType, Value};
-use nest_rs_orm::__private::{Repo, RepoSelect};
+use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -28,7 +28,7 @@ fn written<E: Entity>(select: RepoSelect<E>) -> (String, Vec<Value>) {
     let statement = select.statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its rows");
-    (past.to_owned(), statement.values().to_vec())
+    (unqualified(past), statement.values().to_vec())
 }
 
 #[test]

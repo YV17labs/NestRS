@@ -5,7 +5,7 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Manage, Update};
 use nest_rs_database::__private::Statement;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_orm::__private::{Repo, RepoError, RepoUpdate, RepoUpdateMany, Set};
+use nest_rs_orm::__private::{Repo, RepoError, RepoUpdate, RepoUpdateMany, Set, unqualified};
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
@@ -23,13 +23,14 @@ async fn one(of: For, update: RepoUpdate<Post, Set>) -> Result<Option<Statement>
 async fn many(of: For, update: RepoUpdateMany<Post, Set>) -> String {
     let sent = unserved(of, async { update.statement() }).await;
     let sent = sent.expect("a statement").expect("its rows");
-    sent.text().to_owned()
+    unqualified(sent.text())
 }
 
 /// What `statement` asks of the rows it finds, then of those it leaves.
 fn asked(statement: Option<Statement>) -> (String, String) {
     let statement = statement.expect("its rows");
-    let (_, past) = statement.text().split_once(" WHERE ").expect("a filter");
+    let text = unqualified(statement.text());
+    let (_, past) = text.split_once(" WHERE ").expect("a filter");
     let (found, left) = past.split_once(" RETURNING ").expect("an answer");
     let columns = r#""status", t1."created_at", t1."updated_at", t1."deleted_at""#;
     let (_, left) = left.split_once(columns).expect("its columns");
@@ -137,7 +138,8 @@ async fn a_row_meets_for_each_column_set_a_grant_that_permits_it() {
     ] {
         let sent = one(rules(), update).await.expect("a statement");
         let sent = sent.expect("its rows");
-        let (_, past) = sent.text().split_once(LIVE).expect("the live rows");
+        let text = unqualified(sent.text());
+        let (_, past) = text.split_once(LIVE).expect("the live rows");
         let (found, _) = past.split_once(r#" AND t1."id" ="#).expect("the key");
         let told: Vec<String> = met.iter().map(|any| any.join("|")).collect();
         let mut asked = found.replace(" OR ", "|");

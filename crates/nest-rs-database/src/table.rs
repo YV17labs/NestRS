@@ -12,7 +12,7 @@ use crate::entity::{ColumnInfo, EntityInfo, Over};
 use crate::erased_condition::ErasedCondition;
 use crate::relation::{Related, RelationInfo};
 use crate::row_filter::{RowFilter, live_alone};
-use crate::sql::{ROW, Row, Sql, quoted};
+use crate::sql::{ROW, Row, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
 use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
@@ -78,7 +78,8 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
         let (key, met): (Vec<String>, Vec<String>) = key
             .map(|name| {
                 let key = format!("{ROW}.\"{name}\"");
-                (key.clone(), format!("{key} = nestrs_met.\"{name}\""))
+                let same = operator!("=");
+                (key.clone(), format!("{key}{same}nestrs_met.\"{name}\""))
             })
             .unzip();
         Texts {
@@ -136,7 +137,7 @@ impl Statement {
         let row = sql.table(&texts(target).table);
         sql.push(" WHERE ");
         sql.off(row, |sql| sql.column(target.columns[target.key[0]].name));
-        sql.push(" IN (SELECT ");
+        sql.push(concat!(operator!("="), "ANY (SELECT "));
         sql.column(entity.columns[relation.key].name);
         sql.push(&texts(entity).from);
         live_among(entity, keys, " WHERE ", &mut sql);
@@ -159,7 +160,7 @@ fn live_among(
     held(entity, RowFilter::unscoped(), Vec::new(), joint, sql);
     sql.push(" AND (");
     sql.push(&texts(entity).key);
-    sql.push(") IN (SELECT * FROM ");
+    sql.push(concat!(")", operator!("="), "ANY (SELECT * FROM "));
     let parts = entity.key.iter().enumerate().map(|(part, place)| {
         let part = keys.iter().filter_map(|key| key.get(part).cloned());
         Value::List(&entity.columns[*place].sql, part.collect())
@@ -223,7 +224,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
     sql.push(" WHERE ");
     sql.off(row, |sql| {
         sql.column(entity.columns[entity.key[0]].name);
-        sql.push(" = ");
+        sql.push(operator!("="));
         sql.off(points, |sql| sql.column(key));
         held(entity, filter, vec![condition], " AND ", sql);
     });
@@ -409,11 +410,11 @@ impl Statement {
         unnested(undone, &mut sql);
         sql.push(" AS nestrs_undone (key, since) WHERE ");
         sql.column(key.name);
-        sql.push(" = nestrs_undone.key");
+        sql.push(concat!(operator!("="), "nestrs_undone.key"));
         if let Some(deleted) = entity.deleted_at {
             sql.push(" AND ");
             sql.column(entity.columns[deleted].name);
-            sql.push(" = nestrs_undone.since");
+            sql.push(concat!(operator!("="), "nestrs_undone.since"));
         }
         restored(entity, sql)
     }
@@ -435,7 +436,7 @@ impl Statement {
         sql.table(&texts(target).table);
         sql.push(") AS nestrs_over (key, since) WHERE nestrs_over.since IS NOT NULL AND ");
         sql.column(entity.columns[relation.key].name);
-        sql.push(" = nestrs_over.key");
+        sql.push(concat!(operator!("="), "nestrs_over.key"));
         live_among(entity, keys, " AND ", &mut sql);
         sql.ended(Kind::Write, "UPDATE")
     }
@@ -541,7 +542,8 @@ fn found(
 
 /// Answer how many rows were written, and how many of them are not kept.
 fn tally(sql: &mut Sql) {
-    sql.push(") SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left");
+    sql.push(") SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (WHERE NOT kept)");
+    sql.push(" FROM nestrs_left");
     sql.answers(SqlType::BigInt);
     sql.answers(SqlType::BigInt);
 }

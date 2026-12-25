@@ -36,7 +36,7 @@ use crate::value::{ColumnType, Equal, Scalar, SqlType, Value};
 ///
 /// let near = Customer::shipping.city.eq("Lyon") & Customer::billing.is_null();
 /// let near = Repo::<Customer>::unscoped().filter(near).statement().unwrap();
-/// assert!(near.text().contains(r#"t1."shipping_city" = $1::text"#));
+/// assert!(near.text().contains(r#"t1."shipping_city" OPERATOR(pg_catalog.=) $1::text"#));
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no column type",

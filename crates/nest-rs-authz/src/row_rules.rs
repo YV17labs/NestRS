@@ -280,6 +280,15 @@ mod tests {
         builder.build().expect("rules as they are meant")
     }
 
+    /// `text` as SQL is said: a column and an operator by their names alone.
+    fn said(text: &str) -> String {
+        let mut said = text.replace("t1.", "").replace('"', "");
+        for operator in ["=", "<", ">"] {
+            said = said.replace(&format!("OPERATOR(pg_catalog.{operator})"), operator);
+        }
+        said
+    }
+
     /// What a row of `E` meets for `action` to reach it, as SQL says it: none where no grant
     /// opens it.
     fn asked_of<E: Entity>(ability: &Ability, action: Action) -> Option<String> {
@@ -287,7 +296,7 @@ mod tests {
         let filter = RowFilter::scoped(rows, |_| ErasedCondition::always());
         let statement = Statement::rows(E::info(), filter, Criteria::default());
         let asked = statement.text().split_once(" AS t1").expect("a table").1;
-        let mut asked = asked.replace("t1.", "").replace('"', "");
+        let mut asked = said(asked);
         for (place, value) in statement.values().iter().enumerate() {
             let value = match value {
                 Value::BigInt(number) => number.to_string(),
@@ -326,9 +335,7 @@ mod tests {
         let left = left
             .split_once(r#"t1."sold", "#)
             .map_or("", |(_, left)| left);
-        Ok(format!("{found} -> {left}")
-            .replace("t1.", "")
-            .replace('"', ""))
+        Ok(said(&format!("{found} -> {left}")))
     }
 
     const CLASS: TypeId = TypeId::of::<Widget>();

@@ -2,7 +2,7 @@
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
-use nest_rs_orm::__private::{Repo, RepoSelect};
+use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -48,7 +48,7 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
     let head = Repo::<E>::unscoped().statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its live rows");
-    (past.to_owned(), statement.values().to_vec())
+    (unqualified(past), statement.values().to_vec())
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::likes.is_distinct_from(1),
-            r#"t1."likes" IS DISTINCT FROM $1::bigint"#,
-            vec![one.clone()],
+            r#"(t1."likes" = $1::bigint OR (t1."likes" IS NULL AND $2::bigint IS NULL)) IS NOT TRUE"#,
+            vec![one.clone(), one.clone()],
         ),
         (
             Post::title.eq("a"),
@@ -146,27 +146,27 @@ fn a_condition_is_one_operand_and_every_value_is_bound() {
         ),
         (
             Post::title.contains("100%_\\"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text(r"%100\%\_\\%")],
         ),
         (
             Post::slug.starts_with("a_"),
-            r#"t1."slug" LIKE $1::text"#,
+            r#"t1."slug" ~~ $1::text"#,
             vec![text(r"a\_%")],
         ),
         (
             Post::title.ends_with("a"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text("%a")],
         ),
         (
             Post::title.like("a_%"),
-            r#"t1."title" LIKE $1::text"#,
+            r#"t1."title" ~~ $1::text"#,
             vec![text("a_%")],
         ),
         (
             Post::title.ilike("a%"),
-            r#"t1."title" ILIKE $1::text"#,
+            r#"t1."title" ~~* $1::text"#,
             vec![text("a%")],
         ),
         (
@@ -248,7 +248,7 @@ fn an_array_is_asked_what_it_holds_and_every_item_is_bound() {
         (Post::labels.eq(&owned[..]), equal, one()),
         (
             Post::notes.is_distinct_from(Post::labels),
-            r#"t1."notes" IS DISTINCT FROM t1."labels""#,
+            r#"(t1."notes" = t1."labels" OR (t1."notes" IS NULL AND t1."labels" IS NULL)) IS NOT TRUE"#,
             vec![],
         ),
     ] {

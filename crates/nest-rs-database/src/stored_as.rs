@@ -40,7 +40,8 @@ use crate::value::{
 ///
 /// let email = Email::try_from(String::from("zoe@example.com"))?;
 /// let users = Repo::<User>::unscoped().filter(User::email.eq(email));
-/// assert!(users.statement().unwrap().text().ends_with(r#" WHERE t1."email" = $1::text"#));
+/// let asked = r#" WHERE t1."email" OPERATOR(pg_catalog.=) $1::text"#;
+/// assert!(users.statement().unwrap().text().ends_with(asked));
 ///
 /// let refused = serde_json::from_str::<Email>(r#""zoe""#).unwrap_err();
 /// assert!(refused.to_string().starts_with("this is no `Email`"));

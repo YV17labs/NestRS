@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{Condition, Json, SqlType, Value};
-use nest_rs_orm::__private::Repo;
+use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{column_type, condition, entity};
 use serde::{Deserialize, Serialize};
 
@@ -97,7 +97,8 @@ fn a_path_is_bound_and_never_written() {
     ];
     for (condition, operand, values) in conditions {
         let statement = Repo::unscoped().filter(condition).statement().unwrap();
-        let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        let text = unqualified(statement.text());
+        let (_, written) = text.split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &*values));
     }
 }
@@ -213,7 +214,8 @@ fn a_type_stored_as_a_document_is_asked_through_its_paths() {
     ];
     for (condition, operand, value) in conditions {
         let statement = Repo::unscoped().filter(condition).statement().unwrap();
-        let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        let text = unqualified(statement.text());
+        let (_, written) = text.split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }
 }

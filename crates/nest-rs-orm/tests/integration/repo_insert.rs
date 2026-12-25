@@ -5,7 +5,7 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::Create;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{Statement, Value};
-use nest_rs_orm::__private::{Repo, RepoError, RepoInsert};
+use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
@@ -73,7 +73,8 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     let written = sent(of_seven(author), Repo::insert(new())).await;
     let written = written.expect("a statement");
     assert_eq!(filled(&written), ["7", "3", "published"]);
-    let judged = written.text().rsplit_once(r#"t1."deleted_at", "#);
+    let written = unqualified(written.text());
+    let judged = written.rsplit_once(r#"t1."deleted_at", "#);
     assert_eq!(
         judged.expect("what it leaves").1,
         concat!(

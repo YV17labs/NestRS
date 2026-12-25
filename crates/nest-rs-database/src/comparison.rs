@@ -8,6 +8,7 @@ use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
 use crate::order::{Nullable, Nulls, Said};
+use crate::sql::operator;
 use crate::text::TextError;
 use crate::timestamp::Timestamp;
 use crate::value::{
@@ -242,7 +243,7 @@ impl<T: Listed, P: Given<T>> Containing<P> for Vec<T> {
 
 /// That the array `held` holds every item of `items`.
 fn holds_all<E>(held: Expr, items: Expr) -> Condition<E> {
-    Condition::written(&["", " @> ", ""], vec![held, items])
+    Condition::written(&["", operator!("@>"), ""], vec![held, items])
 }
 
 macro_rules! comparisons {
@@ -301,7 +302,7 @@ macro_rules! comparisons {
             where
                 T::Scalar: Equal,
             {
-                compare(self, Op::DistinctFrom, value.compared())
+                Condition::new(Node::Distinct(self.into(), value.compared()))
             }
 
             /// It is one of `values`; an empty list matches nothing.
@@ -371,12 +372,12 @@ macro_rules! comparisons {
                 self,
                 values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
             ) -> Condition<E> {
-                Condition::written(&["", " && ", ""], vec![self.into(), list(values)])
+                Condition::written(&["", operator!("&&"), ""], vec![self.into(), list(values)])
             }
 
             /// How many items it holds; null where it is null.
             pub fn len(self) -> Expression<E, <T::Nulls as Nulls>::Of<i32>> {
-                Expression::new(Expr::Written(&["cardinality(", ")"], vec![self.into()]))
+                Expression::new(Expr::Written(&["pg_catalog.cardinality(", ")"], vec![self.into()]))
             }
 
             /// It with `item` past its last one, a null array being an empty one.
@@ -385,7 +386,7 @@ macro_rules! comparisons {
                 item: impl Given<<T::Scalar as Array>::Item>,
             ) -> Expression<E, T> {
                 let slots = vec![self.into(), value(item)];
-                Expression::new(Expr::Written(&["array_append(", ", ", ")"], slots))
+                Expression::new(Expr::Written(&["pg_catalog.array_append(", ", ", ")"], slots))
             }
         }
 

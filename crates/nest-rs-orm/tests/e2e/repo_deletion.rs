@@ -362,40 +362,6 @@ async fn many_rows_are_deleted_or_none_and_given_back_as_many_as_are_asked() {
     );
 }
 
-/// A role that may create in a schema of the app's search path leaves there what Postgres finds
-/// nearer than its own (CVE-2018-1058).
-#[tokio::test]
-async fn what_a_delete_calls_is_the_servers_own() {
-    let mut lab = Lab::holding(BLOG).await;
-    lab.execute(
-        "CREATE SCHEMA nearer;
-         CREATE FUNCTION nearer.unnest(bigint[]) RETURNS SETOF bigint LANGUAGE sql
-             AS 'SELECT NULL::bigint';
-         CREATE FUNCTION nearer.unnest(timestamptz[]) RETURNS SETOF timestamptz LANGUAGE sql
-             AS 'SELECT NULL::timestamptz';
-         DO $$ BEGIN
-             EXECUTE format('ALTER DATABASE %I SET search_path = nearer, public',
-                            current_database());
-         END $$",
-    )
-    .await;
-    let kept = unit(lab.pool(), ada(), async {
-        Repo::<Post>::soft_delete(110).await?;
-        Repo::<Post>::restore(110).await?;
-        Ok(())
-    });
-    kept.await.expect("a post of theirs");
-    let live = "comment WHERE post_id = 110 AND deleted_at IS NULL";
-    assert_eq!(ids(&mut lab, live).await, [1100, 1102]);
-    let refused = unit(lab.pool(), ada(), async {
-        // Of 111, which is deleted.
-        let back = Repo::<Comment>::restore(1111).await;
-        held(back, "comment", Some("post_id"));
-        Ok(())
-    });
-    assert!(matches!(refused.await, Err(Failed::Unit(_))));
-}
-
 /// Wait until a session of `lab`'s waits for the lock of another.
 async fn waiting(lab: &mut Lab) {
     lab.until_true(

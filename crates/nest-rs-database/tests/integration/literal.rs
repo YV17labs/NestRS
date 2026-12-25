@@ -3,7 +3,7 @@
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{Expression, SqlType, Value};
-use nest_rs_orm::__private::Repo;
+use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{condition, entity, expression};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -134,7 +134,7 @@ fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
         ),
     ] {
         let statement = select.statement().unwrap();
-        assert_eq!(statement.text(), format!("{HEAD}{past}"));
+        assert_eq!(unqualified(statement.text()), format!("{HEAD}{past}"));
         assert_eq!(statement.values(), values);
     }
     // What a slot held is still the caller's.

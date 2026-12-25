@@ -8,7 +8,7 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{Condition, Entity, Statement, Value};
 use nest_rs_orm::__private::{
-    Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany,
+    Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, unqualified,
 };
 use nest_rs_orm_macros::expression;
 
@@ -27,7 +27,7 @@ fn rules(rules: &mut RowRules<'_>, org: i64) {
 
 /// `statement` with each value it binds written in it.
 fn told(statement: &Statement) -> String {
-    let mut text = statement.text().to_owned();
+    let mut text = unqualified(statement.text());
     for (place, value) in statement.values().iter().enumerate().rev() {
         let value = match value {
             Value::BigInt(number) => number.to_string(),

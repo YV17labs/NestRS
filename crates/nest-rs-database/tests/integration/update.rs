@@ -1,7 +1,7 @@
 //! The statement an update writes: what is set, by a value or computed, on the one live row.
 
 use nest_rs_database::__private::{Json, SqlType, Statement, Timestamp, Value};
-use nest_rs_orm::__private::{Repo, RepoUpdate, Set};
+use nest_rs_orm::__private::{Repo, RepoUpdate, Set, unqualified};
 use nest_rs_orm_macros::{column_group, entity, expression};
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +53,9 @@ impl Sent for RepoUpdate<Post, Set> {
 }
 
 /// What `statement` sets, and the values it binds, its stamp and its key left out.
-fn set(statement: &Statement) -> (&str, &[Value]) {
-    let (head, _) = statement.text().split_once(" RETURNING ").expect("a row");
+fn set(statement: &Statement) -> (String, &[Value]) {
+    let text = unqualified(statement.text());
+    let (head, _) = text.split_once(" RETURNING ").expect("a row");
     let (set, _) = head.split_once(LIVE).expect("the one live row");
     let set = set.strip_prefix(r#"UPDATE "post" AS t1 SET "#);
     let (set, _) = set
@@ -64,7 +65,7 @@ fn set(statement: &Statement) -> (&str, &[Value]) {
     let [values @ .., Value::Timestamp(_), Value::BigInt(7)] = statement.values() else {
         panic!("a stamp and a key: {:?}", statement.values());
     };
-    (set, values)
+    (set.to_owned(), values)
 }
 
 #[test]
@@ -140,7 +141,7 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
         ),
     ] {
         let update = update.sent();
-        assert_eq!(set(&update), (written, &*values));
+        assert_eq!(set(&update), (written.to_owned(), &*values));
     }
 }
 
@@ -149,7 +150,7 @@ fn an_update_nothing_is_set_on_reads_the_row_and_stamps_nothing() {
     let absent = Repo::<Post>::update_unscoped(7).set_if_some(Post::title, None::<String>);
     let read = absent.sent();
     assert!(read.text().starts_with("SELECT "), "{}", read.text());
-    assert!(read.text().ends_with(&format!("{LIVE}1::bigint")));
+    assert!(unqualified(read.text()).ends_with(&format!("{LIVE}1::bigint")));
     assert_eq!(read.values(), [Value::BigInt(7)]);
 }
 
@@ -175,7 +176,8 @@ fn a_member_of_an_optional_group_is_computed_from_its_own_group_and_no_other() {
     let sibling = Repo::<Post>::update_unscoped(7).set(Post::quota.used, Post::quota.limit - 1);
     let sibling = sibling.sent();
     let computed = r#""quota_used" = (t1."quota_limit" - ($1::bigint))"#;
-    assert_eq!(set(&sibling), (computed, &[Value::BigInt(1)][..]));
+    let set_to = [Value::BigInt(1)];
+    assert_eq!(set(&sibling), (computed.to_owned(), &set_to[..]));
     let elsewhere = Repo::<Post>::update_unscoped(7).set(Post::quota.used, Post::spent.used + 1);
     let elsewhere = elsewhere.sent();
     let (_, values) = set(&elsewhere);

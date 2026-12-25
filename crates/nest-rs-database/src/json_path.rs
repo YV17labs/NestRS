@@ -11,6 +11,7 @@ use crate::condition::{Condition, Unequal};
 use crate::expression::{Expr, Expression};
 use crate::json::{self, Document};
 use crate::settable::Settable;
+use crate::sql::operator;
 use crate::value::{ColumnType, Scalar, Value};
 
 /// The keys leading to a place in a document, each written in the source.
@@ -156,7 +157,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let path = Value::Text(format!("strict $.{}.size()", self.joined()));
         Expression::new(Expr::Written(
             &[
-                "jsonb_path_query_first(",
+                "pg_catalog.jsonb_path_query_first(",
                 ", ",
                 "::jsonpath, '{}', true)::integer",
             ],
@@ -178,7 +179,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         });
         let document: Expr = self.document.into();
         let slots = vec![document.clone(), Expr::Value(held)];
-        let holds = Condition::written(&["", " @> ", ""], slots);
+        let holds = Condition::written(&["", operator!("@>"), ""], slots);
         holds.false_of_a_null(document, self.nullable)
     }
 
@@ -188,7 +189,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let document: Expr = self.document.into();
         let past = Condition::written(
-            &["jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
+            &["pg_catalog.jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
                 document.clone(),
                 Expr::Value(Value::Text(path)),
@@ -219,7 +220,12 @@ macro_rules! documents {
                 let key = Expr::Value(Scalar::into_value(key.given()));
                 let document: Expr = self.into();
                 // `?` is true too of an array holding the text, and of a document that is it.
-                let texts = &["", " ? ", " AND jsonb_typeof(", ") = 'object'"];
+                let texts = &[
+                    "",
+                    operator!("?"),
+                    " AND pg_catalog.jsonb_typeof(",
+                    concat!(")", operator!("="), "'object'"),
+                ];
                 let slots = vec![document.clone(), key, document.clone()];
                 let has = Condition::written(texts, slots);
                 has.false_of_a_null(document, T::NULLABLE)

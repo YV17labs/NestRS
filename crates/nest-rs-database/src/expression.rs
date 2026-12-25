@@ -65,11 +65,11 @@ impl Expr {
             Self::Caseless(held) => {
                 let (before, after) = if matches!(*held, Self::Value(Value::List(..))) {
                     (
-                        "ARRAY(SELECT lower(v) FROM unnest(",
+                        "ARRAY(SELECT pg_catalog.lower(v) FROM pg_catalog.unnest(",
                         ") WITH ORDINALITY AS u(v, n) ORDER BY n)",
                     )
                 } else {
-                    ("lower(", ")")
+                    ("pg_catalog.lower(", ")")
                 };
                 sql.push(before);
                 held.write(sql);
@@ -77,7 +77,7 @@ impl Expr {
             }
             Self::Given(name) => sql.given(name),
             Self::Position(list, held) => {
-                sql.push("array_position(");
+                sql.push("pg_catalog.array_position(");
                 list.write(sql);
                 sql.push(", ");
                 held.write(sql);

@@ -1,5 +1,6 @@
-//! [`TestDatabase`] — a database of a test's own, holding what a list of migrations makes, and
-//! [`TestAppBuilderExt`], the boot of a test app on one.
+//! [`TestDatabase`] — a database of a test's own, holding what a list of migrations makes;
+//! [`TestAppBuilderExt`], the boot of a test app on one; and [`unqualified`], by which a test reads
+//! a statement.
 
 use std::convert::Infallible;
 use std::thread::JoinHandle;
@@ -121,6 +122,16 @@ impl Drop for TestDatabase {
         drop(self.in_use.take());
         drop(self.keeper.take().map(JoinHandle::join));
     }
+}
+
+/// `text`, a statement's, without the schema each operator and function of the server's is called by.
+pub fn unqualified(text: &str) -> String {
+    let mut pieces = text.split("OPERATOR(pg_catalog.");
+    let mut bare = pieces.next().unwrap_or_default().to_owned();
+    for piece in pieces {
+        bare.push_str(&piece.replacen(')', "", 1));
+    }
+    bare.replace("pg_catalog.", "")
 }
 
 /// Lend a database holding what `list` makes, until the test is `done` with it.

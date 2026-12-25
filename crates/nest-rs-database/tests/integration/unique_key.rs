@@ -1,7 +1,7 @@
 //! The insert that meets a row: the index it names, and what it is never sent for.
 
 use nest_rs_database::__private::{Statement, Timestamp, Value};
-use nest_rs_orm::__private::{Repo, RepoInsert};
+use nest_rs_orm::__private::{Repo, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 
 use crate::on_pool::OnPool as _;
@@ -36,10 +36,10 @@ fn post() -> RepoInsert<Post, ()> {
 }
 
 /// The clause of `statement` between its row and its answer.
-fn clause(statement: &Statement) -> &str {
+fn clause(statement: &Statement) -> String {
     let (_, past) = statement.text().split_once(") ON CONFLICT").expect("one");
     let (clause, _) = past.split_once(" RETURNING ").expect("an answer");
-    clause
+    unqualified(clause)
 }
 
 /// Why `statement` is never sent.

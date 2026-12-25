@@ -14,6 +14,16 @@ use crate::value::{SqlType, Value};
 /// another column may bear.
 pub(crate) const ROW: &str = "t1";
 
+/// An operator between its two operands, the server's own. One with no schema is looked for on the
+/// app's search path, where another role may have left one nearer to a `varchar`, to an enum, to an
+/// array or to a domain (CVE-2018-1058): so is a function, which says `pg_catalog.` everywhere.
+macro_rules! operator {
+    ($operator:literal) => {
+        concat!(" OPERATOR(pg_catalog.", $operator, ") ")
+    };
+}
+pub(crate) use operator;
+
 /// `name` as a statement writes it, after its schema where it has one.
 pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('.', "\".\""))

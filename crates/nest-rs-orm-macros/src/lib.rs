@@ -174,6 +174,9 @@ pub fn column_group(args: TokenStream, input: TokenStream) -> TokenStream {
 /// to run a query it is given as a text), close a parenthesis it did not open, or hold a
 /// comment, a second statement, a placeholder or a backslash is a compile error. A
 /// function of the app's own that reads a table is not known here.
+///
+/// Its operators and its functions are looked for on the app's search path, where another role may
+/// have left a nearer one (CVE-2018-1058). What a comparison of a column writes is the server's.
 #[proc_macro]
 pub fn condition(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(literal::condition(input.into())).into()

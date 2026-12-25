@@ -10,6 +10,7 @@ use crate::expression::Expr;
 use crate::field::Field;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
+use crate::sql::operator;
 use crate::timestamp::Timestamp;
 use crate::value::{ColumnType, SqlType, Value};
 
@@ -150,7 +151,7 @@ impl Changeset {
             .collect();
         parents.into_iter().map(move |keys| {
             let to = Expr::Written(
-                &["coalesce(nullif(", " #> ", ", 'null'), '{}')"],
+                &["coalesce(nullif(", operator!("#>"), ", 'null'), '{}')"],
                 vec![Expr::Column(column), list::<String>(&keys)],
             );
             Change { column, keys, to }

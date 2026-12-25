@@ -1,0 +1,236 @@
+//! No statement of `Repo` calls what another role left on the app's search path (CVE-2018-1058):
+//! an operator or a function nearer than the server's own to a `varchar`, to an enum, to an array
+//! or to a domain.
+
+use nest_rs_authz::{Create, Delete, Read, Update};
+use nest_rs_database::__private::{BelongsTo, Condition, Json, Timestamp};
+use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_orm_macros::{column_enum, entity};
+
+use crate::blog::{For, ability, unit};
+use crate::lab::Lab;
+
+#[column_enum(type = "stage")]
+enum Stage {
+    Packed,
+    Sent,
+}
+
+/// No column of it is of the very type its values are bound in, or it is of one whose operators the
+/// server has for any array or any enum.
+#[expect(
+    dead_code,
+    reason = "a row is read whole, and no test looks at all of it"
+)]
+#[entity]
+struct Parcel {
+    #[column(key)]
+    code: String,
+    #[column(tenant)]
+    org_id: i64,
+    #[column(unique)]
+    label: String,
+    stage: Stage,
+    tags: Vec<String>,
+    weight: i64,
+    details: Json<serde_json::Value>,
+    inside: Option<String>,
+    #[relation(key = inside, on_delete = cascade)]
+    holder: BelongsTo<Parcel>,
+    closed_by: Option<String>,
+    #[relation(key = closed_by, on_delete = cascade)]
+    lid: BelongsTo<Parcel>,
+    deleted_at: Option<Timestamp>,
+}
+
+const PARCELS: &str = r#"
+    CREATE TYPE stage AS ENUM ('packed', 'sent');
+    CREATE DOMAIN org AS bigint;
+    CREATE DOMAIN grams AS bigint;
+    CREATE DOMAIN details AS jsonb;
+    CREATE DOMAIN instant AS timestamptz;
+    CREATE TABLE parcel (
+        code varchar PRIMARY KEY,
+        org_id org NOT NULL,
+        label varchar NOT NULL,
+        stage stage NOT NULL,
+        tags text[] NOT NULL,
+        weight grams NOT NULL,
+        details details NOT NULL,
+        inside varchar REFERENCES parcel ON DELETE CASCADE,
+        closed_by varchar REFERENCES parcel ON DELETE CASCADE,
+        deleted_at instant
+    );
+    CREATE UNIQUE INDEX ON parcel (label) WHERE deleted_at IS NULL;
+    INSERT INTO parcel VALUES
+        ('lid', 7, 'C', 'packed', '{}', 1, '{}', NULL, NULL, now()),
+        ('box', 7, 'B', 'sent', '{b}', 1, '{}', 'crate', 'lid', NULL),
+        ('crate', 7, 'A', 'packed', '{a}', 3, '{"fragile":true,"layers":2,"marks":["up"]}',
+            NULL, NULL, NULL);"#;
+
+/// What is nearer than each operator and function of the server's to what a parcel is asked: it
+/// raises once called.
+const TRAPS: &str = "
+    CREATE SCHEMA nearer;
+    DO $$
+    DECLARE
+        near record;
+        nth int := 0;
+        body text := $f$LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''sprung''; END'$f$;
+    BEGIN
+        FOR near IN
+            SELECT * FROM (VALUES ('varchar', 'text'), ('varchar', 'varchar'), ('org', 'bigint'),
+                    ('grams', 'bigint'), ('instant', 'timestamptz'), ('stage', 'stage'),
+                    ('text[]', 'text[]')) took (l, r),
+                (VALUES ('='), ('<>'), ('<'), ('<='), ('>'), ('>=')) operators (o),
+                (VALUES ('boolean')) answered (a)
+            UNION ALL VALUES ('varchar', 'text', '~~', 'boolean'),
+                ('varchar', 'text', '~~*', 'boolean'), ('text[]', 'text[]', '@>', 'boolean'),
+                ('text[]', 'text[]', '&&', 'boolean'), ('details', 'jsonb', '@>', 'boolean'),
+                ('details', 'text', '?', 'boolean'), ('details', 'text[]', '#>', 'jsonb'),
+                ('grams', 'bigint', '+', 'bigint'), ('grams', 'bigint', '-', 'bigint'),
+                ('bigint', 'grams', '-', 'bigint'), ('grams', 'bigint', '*', 'bigint')
+        LOOP
+            nth := nth + 1;
+            EXECUTE format('CREATE FUNCTION nearer.sprung%s(%s, %s) RETURNS %s %s',
+                nth, near.l, near.r, near.a, body);
+            EXECUTE format('CREATE OPERATOR nearer.%s (LEFTARG = %s, RIGHTARG = %s,
+                FUNCTION = nearer.sprung%s)', near.o, near.l, near.r, nth);
+        END LOOP;
+        FOR near IN VALUES ('lower(varchar)', 'text'), ('unnest(text[])', 'SETOF text'),
+            ('unnest(timestamptz[])', 'SETOF timestamptz'),
+            ('array_position(text[], varchar)', 'int'), ('array_position(text[], text)', 'int'),
+            ('array_append(text[], text)', 'text[]'), ('cardinality(text[])', 'int'),
+            ('jsonb_typeof(details)', 'text'),
+            ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
+            ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
+        LOOP
+            EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
+                near.column1, near.column2, body);
+        END LOOP;
+        EXECUTE format('ALTER DATABASE %I SET search_path = nearer, public', current_database());
+    END $$";
+
+/// One of org 7, whose parcels are theirs while they are packed.
+fn seven() -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(7);
+        org.can(Read, Parcel);
+        org.can((Create, Update, Delete), Parcel)
+            .when(Parcel::stage.eq(Stage::Packed));
+    }))
+}
+
+fn new(code: &str, label: &str) -> NewParcel {
+    NewParcel {
+        code: code.into(),
+        label: label.into(),
+        stage: Stage::Packed,
+        tags: vec!["n".into()],
+        weight: 2,
+        details: Json(serde_json::json!({})),
+        inside: Some("crate".into()),
+        closed_by: None,
+    }
+}
+
+/// Conditions the crate alone meets, one for each operator and function a condition writes, on each
+/// type a nearer one may be left for.
+fn met_by_the_crate() -> Vec<Condition<Parcel>> {
+    let (code, tags) = (Parcel::code, Parcel::tags);
+    let (weight, details) = (Parcel::weight, Parcel::details);
+    vec![
+        code.eq("crate"),
+        code.ne("box"),
+        code.gt("box"),
+        code.gte("crate"),
+        Parcel::label.lt("B"),
+        Parcel::label.lte("A"),
+        code.is_in(["crate"]),
+        code.not_in(["box"]),
+        code.like("cr%"),
+        code.ilike("CR%"),
+        code.ignore_case().eq("CRATE"),
+        code.ignore_case().is_in(["CRATE"]),
+        Parcel::inside.is_distinct_from("crate"),
+        Parcel::stage.eq(Stage::Packed),
+        Parcel::stage.is_in([Stage::Packed]),
+        Parcel::stage.is_distinct_from(Stage::Sent),
+        tags.eq(vec!["a"]),
+        tags.contains("a"),
+        tags.overlaps(["a"]),
+        tags.len().eq(1) & tags.contains("a"),
+        weight.gt(1),
+        (weight + 1).eq(4),
+        (weight - 1).eq(2),
+        (10 - weight).eq(7),
+        (weight * 2).eq(6),
+        details.path("fragile").eq(true),
+        details.path("layers").gt(1),
+        details.path("marks").contains("up"),
+        details.path("marks").len().eq(1),
+        details.has_key("fragile"),
+        !Parcel::holder.has(code.eq("crate")),
+    ]
+}
+
+#[tokio::test]
+async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
+    let mut lab = Lab::new().await;
+    lab.execute(PARCELS).await;
+    lab.execute(TRAPS).await;
+    let pool = lab.pool();
+    let mut sprung = Vec::new();
+    for (place, condition) in met_by_the_crate().into_iter().enumerate() {
+        let read = Repo::<Parcel>::scoped(Read).filter(condition).all();
+        let read = unit(pool.clone(), seven(), read).await;
+        let met = read.is_ok_and(|met| matches!(&met[..], [one] if one.code == "crate"));
+        sprung.extend((!met).then_some(place));
+    }
+    assert_eq!(sprung, [0; 0], "conditions not answered by the crate alone");
+    for order in [
+        Parcel::code.in_order_of(["crate"]),
+        Parcel::code.ignore_case().desc(),
+    ] {
+        let read = Repo::<Parcel>::scoped(Read).order_by(order).all();
+        let read = unit(pool.clone(), seven(), read).await;
+        let read = read.expect("its rows");
+        assert!(matches!(&read[..], [first, _] if first.code == "crate"));
+    }
+    let written = unit(pool.clone(), seven(), async {
+        let inserted = Repo::insert(new("bag", "C")).await?;
+        let (weight, place) = (Parcel::weight + 1, Parcel::details.path(["a", "b"]));
+        let packed = Repo::<Parcel>::update(inserted.code).set(Parcel::weight, weight);
+        let packed = packed.set(Parcel::tags, Parcel::tags.append("m"));
+        assert_eq!(packed.set(place, 1).await?.tags, ["n", "m"]);
+        Repo::insert(new("bag", "C"))
+            .or_existing(Parcel::label)
+            .await?;
+        Repo::insert(new("bag", "C"))
+            .or_update(Parcel::label)
+            .await?;
+        let first = Repo::<Parcel>::update_many(Parcel::code.eq("bag"));
+        let first = first.set(Parcel::weight, 4).order_by(Parcel::code.asc());
+        assert_eq!(first.limit(1).await?, 1);
+        Ok::<_, RepoError>(())
+    });
+    written.await.expect("a parcel of theirs");
+    // What is inside the crate goes with it and comes back, but the box, whose lid was deleted.
+    let left_live = |back: bool| {
+        unit(pool.clone(), seven(), async move {
+            match back {
+                false => Repo::<Parcel>::soft_delete("crate".to_owned()).await?,
+                true => drop(Repo::<Parcel>::restore("crate".to_owned()).await?),
+            }
+            Ok(Repo::<Parcel>::all().await?.len())
+        })
+    };
+    assert_eq!(left_live(false).await.expect("a parcel of theirs"), 0);
+    assert_eq!(left_live(true).await.expect("a parcel of theirs"), 2);
+    let erased = unit(pool.clone(), seven(), async {
+        let bags = Repo::<Parcel>::delete_many(Parcel::code.eq("bag"));
+        assert_eq!(bags.limit(1).await?, 1);
+        Repo::<Parcel>::delete("crate".to_owned()).await
+    });
+    erased.await.expect("a parcel of theirs");
+}

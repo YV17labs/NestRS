@@ -3,7 +3,7 @@
 
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{BelongsTo, Condition, Entity, SqlType, Value};
-use nest_rs_orm::__private::Repo;
+use nest_rs_orm::__private::{Repo, unqualified};
 use nest_rs_orm_macros::{column_group, column_type, entity};
 use uuid::Uuid;
 
@@ -84,7 +84,7 @@ fn a_type_of_the_app_s_is_compared_as_what_it_is_stored_as() {
         ),
         (
             Ticket::email.ends_with("@b.c"),
-            r#"t1."email" LIKE $1::text"#,
+            r#"t1."email" ~~ $1::text"#,
             text("%@b.c"),
         ),
         (
@@ -110,7 +110,8 @@ fn a_type_of_the_app_s_is_compared_as_what_it_is_stored_as() {
     ];
     for (condition, operand, values) in conditions {
         let statement = Repo::unscoped().filter(condition).statement().unwrap();
-        let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
+        let text = unqualified(statement.text());
+        let (_, written) = text.split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &*values));
     }
     assert_eq!(Reply::info().relations[0].key, 1);

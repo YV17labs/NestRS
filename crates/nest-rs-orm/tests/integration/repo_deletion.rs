@@ -3,7 +3,7 @@
 
 use nest_rs_authz::{Delete, Manage, Read};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_orm::__private::{Repo, RepoDeleteMany, RepoError};
+use nest_rs_orm::__private::{Repo, RepoDeleteMany, RepoError, unqualified};
 use nest_rs_testing::LogCapture;
 
 use crate::blog::{Comment, Failed, For, Post, Vote, ability};
@@ -20,7 +20,7 @@ fn seven() -> For {
 
 async fn sent<E: nest_rs_database::__private::Entity>(of: For, rows: RepoDeleteMany<E>) -> String {
     let sent = unserved(of, async { rows.statement() }).await;
-    sent.expect("a statement").text().to_owned()
+    unqualified(sent.expect("a statement").text())
 }
 
 const LIVE: &str = r#"t1."deleted_at" IS NULL"#;

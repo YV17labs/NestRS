@@ -10,7 +10,7 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
     Condition, Date, Decimal, Entity, ErrorClass, Json, Lease, LocalDateTime, Time, Timestamp,
 };
-use nest_rs_orm::__private::{Repo, RepoSelect};
+use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
 use nest_rs_testing::LogCapture;
 use serde::{Deserialize, Serialize};
@@ -526,6 +526,7 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::nick.ignore_case().is_in(["ANN"]), &[1, 2]),
         (Item::nick.ne("Ann"), &[2]),
         (Item::nick.is_distinct_from("Ann"), &[2, 3]),
+        (Item::nick.is_distinct_from(Item::nick), &[]),
         (Item::nick.is_null(), &[3]),
         (Item::total.gt(Item::id), &[1, 2]),
         (Item::small.within(2..=3) & !Item::paid.eq(true), &[2, 3]),
@@ -590,7 +591,7 @@ async fn a_row_is_found_by_every_column_of_its_key() {
     let found = tags().find_on((1, "sql".into()), &mut lease).await;
     assert!(found.expect("it reads").expect("the one there").pinned);
     let line = logs.expect_one(ORM, "statement");
-    let text = line.field("text").expect("its text");
+    let text = unqualified(&line.field("text").expect("its text"));
     assert!(
         text.ends_with(
             r#" WHERE (t1."post_id" = $1::bigint AND t1."tag" = $2::text) LIMIT $3::bigint"#

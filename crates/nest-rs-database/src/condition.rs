@@ -5,7 +5,7 @@ use std::ops::{BitAnd, BitOr, Not};
 
 use crate::expression::Expr;
 use crate::relation::Related;
-use crate::sql::{Row, Sql};
+use crate::sql::{Row, Sql, operator};
 use crate::table;
 
 /// What a row of `E` meets: comparisons of its columns, joined with `&`, `|` and `!`. Rust
@@ -27,7 +27,8 @@ use crate::table;
 ///
 /// let read = Post::title.starts_with("Rust") | Post::votes.gte(10);
 /// let posts = Repo::<Post>::unscoped().filter(read).statement().unwrap();
-/// assert!(posts.text().ends_with(r#" WHERE (t1."title" LIKE $1::text OR t1."votes" >= $2::bigint)"#));
+/// let (title, votes) = (r#"t1."title" OPERATOR(pg_catalog.~~) $1::text"#, r#"t1."votes" OPERATOR(pg_catalog.>=) $2::bigint"#);
+/// assert!(posts.text().ends_with(&format!(" WHERE ({title} OR {votes})")));
 /// ```
 ///
 /// What no comparison says is written in SQL by `condition!`, which refuses at compile
@@ -68,6 +69,8 @@ pub trait Unequal<E> {
 #[derive(Clone)]
 pub(crate) enum Node {
     Compare(Expr, Op, Expr),
+    /// That its two sides are two values, a null being one.
+    Distinct(Expr, Expr),
     /// Whether it is null, or is not.
     Null(Expr, bool),
     /// One that is true by itself.
@@ -89,7 +92,6 @@ pub(crate) enum Op {
     Lte,
     Gt,
     Gte,
-    DistinctFrom,
     In,
     NotIn,
     Like,
@@ -100,17 +102,16 @@ impl Op {
     /// What stands between its two sides, and after them.
     fn texts(self) -> (&'static str, &'static str) {
         match self {
-            Self::Eq => (" = ", ""),
-            Self::Ne => (" <> ", ""),
-            Self::Lt => (" < ", ""),
-            Self::Lte => (" <= ", ""),
-            Self::Gt => (" > ", ""),
-            Self::Gte => (" >= ", ""),
-            Self::DistinctFrom => (" IS DISTINCT FROM ", ""),
-            Self::In => (" = ANY(", ")"),
-            Self::NotIn => (" <> ALL(", ")"),
-            Self::Like => (" LIKE ", ""),
-            Self::ILike => (" ILIKE ", ""),
+            Self::Eq => (operator!("="), ""),
+            Self::Ne => (operator!("<>"), ""),
+            Self::Lt => (operator!("<"), ""),
+            Self::Lte => (operator!("<="), ""),
+            Self::Gt => (operator!(">"), ""),
+            Self::Gte => (operator!(">="), ""),
+            Self::In => (concat!(operator!("="), "ANY("), ")"),
+            Self::NotIn => (concat!(operator!("<>"), "ALL("), ")"),
+            Self::Like => (operator!("~~"), ""),
+            Self::ILike => (operator!("~~*"), ""),
         }
     }
 }
@@ -211,6 +212,16 @@ impl Node {
                 sql.push(between);
                 right.write(sql);
                 sql.push(after);
+            }
+            // `IS DISTINCT FROM` takes no schema for the `=` it looks for.
+            Self::Distinct(left, right) => {
+                sql.push("(");
+                Self::compare(left.clone(), Op::Eq, right.clone()).write(sql);
+                sql.push(" OR (");
+                left.write(sql);
+                sql.push(" IS NULL AND ");
+                right.write(sql);
+                sql.push(" IS NULL)) IS NOT TRUE");
             }
             Self::Null(held, null) => {
                 held.write(sql);

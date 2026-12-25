@@ -153,8 +153,11 @@ impl MailPage {
         }
         // Written as parsed: an address read one way here and another by the reader's
         // client would be checked for nothing.
+        // A host left out would be read in what follows it.
+        let site = address.split(':').nth(1).unwrap_or_default();
+        let is_whole = !site.starts_with("///");
         match Url::parse(&address) {
-            Ok(url) if matches!(url.scheme(), "https" | "http" | "mailto" | "tel") => {
+            Ok(url) if is_whole && matches!(url.scheme(), "https" | "http" | "mailto" | "tel") => {
                 self.text(&url);
             }
             _ => self.refuse(MailError::invalid(

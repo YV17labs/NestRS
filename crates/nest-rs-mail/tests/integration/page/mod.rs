@@ -250,6 +250,27 @@ fn the_text_is_read_off_the_html_unless_it_is_written_by_hand() {
     assert!(html(&mail).contains(">In HTML: https://acme.test/reset/s3cr3t</p>"));
 }
 
+#[mail(subject = "Your page", html)]
+struct HostMail<'a> {
+    host: &'a str,
+    slug: &'a str,
+}
+
+#[test]
+fn a_host_left_out_makes_no_other_of_what_follows_it() {
+    let linking = |host, slug| HostMail { host, slug }.to(TO);
+    let mail = linking("acme.test", "evil.test").expect("a mail");
+    assert_eq!(
+        mail.link("Read it").as_deref(),
+        Some("https://acme.test/evil.test")
+    );
+    let refused = linking("", "evil.test").expect_err("no host");
+    assert_eq!(
+        refused.to_string(),
+        "the mail's address at host.html:1 is no `https`, `http`, `mailto` or `tel` one"
+    );
+}
+
 #[mail(subject = "Your files", html)]
 struct FilesMail {
     is_late: bool,

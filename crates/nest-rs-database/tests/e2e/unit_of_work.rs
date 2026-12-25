@@ -15,7 +15,7 @@ use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
     after_commit, atomic, current_executor, run_unit,
 };
-use nest_rs_testing::{CapturedEvent, EphemeralDatabase, LogCapture, wait_for};
+use nest_rs_testing::{CapturedEvent, EphemeralDatabase, LogCapture, wait_for, wait_until};
 use tokio::time::timeout;
 
 use crate::harness::{LONG, asked, count, execute, notes, pool, said};
@@ -499,15 +499,22 @@ async fn work_held_for_the_commit_runs_after_it_and_only_then() {
 async fn a_handle_outliving_its_unit_keeps_nothing() {
     let database = notes().await;
     let (pool, logs) = (pool(database.url()), LogCapture::install());
-    let told = |said: &str| -> Vec<(bool, String)> {
+    // A unit is answered before its transaction ended: its line is waited for.
+    let told = async |said: &str, times: usize| {
+        wait_until(Duration::from_secs(5), || {
+            logs.find(ORM, said).len() >= times
+        })
+        .await;
         let told = logs.find(ORM, said).into_iter().map(|line| {
             let outcome = line.field("outcome").expect("what became of it");
             (line.field("opened").as_deref() == Some("true"), outcome)
         });
-        told.collect()
+        let mut told: Vec<(bool, String)> = told.collect();
+        told.sort();
+        told
     };
     // Whether it asked anything, and whether it failed.
-    let cases = [(true, true), (false, false), (true, false)];
+    let cases = [(false, false), (true, true), (true, false)];
     let said = cases.map(|(asked, failed)| {
         let outcome = if failed {
             "rollback"
@@ -531,7 +538,8 @@ async fn a_handle_outliving_its_unit_keeps_nothing() {
             other => panic!("nothing says what it kept: {other:?}"),
         }
     }
-    assert_eq!(told("executor escaped into a spawned task"), said);
+    let own = "executor escaped into a spawned task";
+    assert_eq!(told(own, 3).await, said);
     let escaped = escaped.expect("the unit's");
     let late = with_executor(escaped.clone(), write(&INSERT)).await;
     let late = late.expect_err("its unit has settled");
@@ -569,14 +577,15 @@ async fn a_handle_outliving_its_unit_keeps_nothing() {
     });
     around.await.expect("each block is undone alone");
     let block = "atomic block's executor escaped into a task that outlived it";
-    assert_eq!(told(block), said);
+    assert_eq!(told(block, 3).await, said);
     let on_the_pool = unit(&pool, Pool, async {
         blocks().await;
         Ok(())
     });
     on_the_pool.await.expect("each block is undone alone");
-    let own = told("executor escaped into a spawned task");
-    assert_eq!(own[cases.len()..], said, "a block's own transaction");
+    let twice = said.each_ref().map(|one| [one.clone(), one.clone()]);
+    let own = told(own, 6).await;
+    assert_eq!(own, twice.concat(), "a block's own transaction");
     assert_eq!(kept(&pool).await, 1);
 }
 

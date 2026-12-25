@@ -1,6 +1,7 @@
 //! What the code of a template writes, and what it asks of each value it reads.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::fmt::{self, Display, Write as _};
 use std::sync::Arc;
 
@@ -48,6 +49,45 @@ macro_rules! held_unless_empty {
 
 held_unless_empty!([] str, [] String, ['c] Cow<'c, str>, [T] [T], [T] Vec<T>);
 
+/// What `{% if value > 0 %}` compares with a whole number.
+pub trait Numeric {
+    /// Its number.
+    fn number(&self) -> Number;
+}
+
+/// A number of any type, as the one of two that holds it.
+#[expect(missing_docs, reason = "the sentence above says both")]
+#[expect(clippy::exhaustive_enums, reason = "read by an expansion alone")]
+pub enum Number {
+    Whole(i128),
+    Real(f64),
+}
+
+impl Number {
+    /// How it compares with `whole`.
+    pub fn against(self, whole: i128) -> Option<Ordering> {
+        match self {
+            Self::Whole(number) => Some(number.cmp(&whole)),
+            Self::Real(number) => number.partial_cmp(&(whole as f64)),
+        }
+    }
+}
+
+macro_rules! numeric {
+    ($($kind:ident($wide:ty): $($type:ty)*;)*) => {$($(
+        impl Numeric for $type {
+            fn number(&self) -> Number {
+                Number::$kind(*self as $wide)
+            }
+        }
+    )*)*};
+}
+
+numeric! {
+    Whole(i128): i8 i16 i32 i64 i128 isize u8 u16 u32 u64 usize;
+    Real(f64): f32 f64 u128;
+}
+
 /// What `{% for row in value %}` goes over.
 pub trait List {
     /// One row of it.
@@ -89,6 +129,12 @@ macro_rules! read_through {
 
             fn held(&self) -> Option<&T::Held> {
                 (**self).held()
+            }
+        }
+
+        impl<T: Numeric + ?Sized> Numeric for $type {
+            fn number(&self) -> Number {
+                (**self).number()
             }
         }
 

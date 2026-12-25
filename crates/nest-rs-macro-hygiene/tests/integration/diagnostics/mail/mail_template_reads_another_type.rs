@@ -1,5 +1,5 @@
 //! What a template writes, asks and goes over is said by its line and its column where its
-//! type is none of these, and so is a field no row has.
+//! type is none of these, and so are a field its type has not and one of an `Option`.
 
 use nest_rs::mail::mail;
 
@@ -9,6 +9,7 @@ struct WrongTypesMail {
     count: u32,
     author: Author,
     names: String,
+    writer: Option<Author>,
 }
 
 struct Author {

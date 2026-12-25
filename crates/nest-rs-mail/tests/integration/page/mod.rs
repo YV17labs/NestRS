@@ -169,6 +169,7 @@ struct Post<'a> {
 struct DigestMail<'a> {
     name: &'a str,
     note: Option<Cow<'a, str>>,
+    score: f64,
     posts: Arc<[Post<'a>]>,
 }
 
@@ -189,6 +190,7 @@ fn a_template_shows_what_its_values_ask() {
         let mail = DigestMail {
             name: "Ada",
             note: note.map(Into::into),
+            score: 1.5,
             posts: posts.into(),
         };
         mail.to(TO).expect("a mail").text().to_owned()

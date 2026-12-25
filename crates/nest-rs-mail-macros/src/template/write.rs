@@ -274,6 +274,13 @@ impl Writer {
                 let (one, other) = (self.holds(one)?, self.holds(other)?);
                 quote_spanned!(self.span=> (#one) || (#other))
             }
+            Asked::Counted(path, is, whole) => {
+                let read = self.reads(Need::Number, path)?;
+                let is = format_ident!("{is}");
+                quote_spanned!(self.span=>
+                    #read.against(#whole).is_some_and(::core::cmp::Ordering::#is)
+                )
+            }
             Asked::Compared(left, mark, right) => {
                 let (left, right) = (self.side(left)?, self.side(right)?);
                 let mark: TokenStream = mark.parse().unwrap_or_default();
@@ -296,12 +303,17 @@ impl Writer {
     fn reads(&mut self, need: Need, path: &Path) -> Read<TokenStream> {
         let read = self.field(path)?;
         let (name, line, column) = self.place(&path.at);
-        let file = self.files.iter_mut().find(|(_, known, _)| *known == name);
+        self.need(&name, need);
+        let reads = format_ident!("{name}_{}", need.name(), span = self.key);
+        Ok(quote_spanned!(self.key=> #reads::<#line, #column, _>(#read)))
+    }
+
+    /// Have the template named `file` read a value for `need`.
+    fn need(&mut self, file: &Ident, need: Need) {
+        let file = self.files.iter_mut().find(|(_, known, _)| known == file);
         if let Some((.., needs)) = file.filter(|(.., needs)| !needs.contains(&need)) {
             needs.push(need);
         }
-        let reads = format_ident!("{name}_{}", need.name(), span = self.key);
-        Ok(quote_spanned!(self.key=> #reads::<#line, #column, _>(#read)))
     }
 
     /// The code borrowing `path`: the longest name known it opens with, then each field.
@@ -330,8 +342,9 @@ impl Writer {
                 Err(_) => Ident::new_raw(name, self.span).into_token_stream(),
             };
             read = quote_spanned!(self.span=>
-                &(#place::<#line, #column, _> { __nestrs_read: #read }).#name
+                &#place::<#line, #column, _> { __nestrs_read: #read }.__nestrs_opened().#name
             );
+            self.need(&place, Need::Field);
         }
         Ok(read)
     }
@@ -402,6 +415,9 @@ pub(crate) enum Need {
     Text,
     Condition,
     List,
+    /// A field of it.
+    Field,
+    Number,
 }
 
 impl Need {
@@ -410,6 +426,8 @@ impl Need {
             Self::Text => "writes",
             Self::Condition => "asks",
             Self::List => "goes_over",
+            Self::Field => "reads_a_field_of",
+            Self::Number => "compares",
         }
     }
 
@@ -431,7 +449,21 @@ impl Need {
                 "`{Self}` is no list of a mail",
                 "a `{% for %}` goes over a `Vec`, a slice or an array",
             ),
+            Self::Number => (
+                "`{Self}` is no number a mail compares",
+                "an `{% if %}` compares a number with a number, `{% if count > 0 %}`, and a text \
+                 with a text, `{% if plan == 'pro' %}`",
+            ),
+            Self::Field => (
+                "`{Self}` may hold nothing, so no field of it is read here",
+                "read its field inside an `{% if %}` of its own: `{% if author %}{{ author.name }}\
+                 {% endif %}`",
+            ),
         };
+        let does = self.name().replace('_', " ");
+        let label = format!("{}:{{LINE}}:{{COLUMN}} {does} it", file.path.display());
+        let place = name;
+        let name = format_ident!("{name}_{}", self.name(), span = span);
         let (bound, given, read) = match self {
             Self::Text => (
                 quote_spanned!(span=> ::core::fmt::Display),
@@ -448,10 +480,40 @@ impl Need {
                 quote_spanned!(span=> &[T::Row]),
                 quote_spanned!(span=> value.rows()),
             ),
+            Self::Number => (
+                quote_spanned!(span=> ::nest_rs_mail::__private::Numeric),
+                quote_spanned!(span=> ::nest_rs_mail::__private::Number),
+                quote_spanned!(span=> value.number()),
+            ),
+            // Sought first on an `Option`, which holds to no such bound.
+            Self::Field => {
+                return quote_spanned! {span=>
+                    #[diagnostic::on_unimplemented(message = #message, label = #label, note = #note)]
+                    trait #name<const LINE: u32, const COLUMN: u32> {
+                        fn __nestrs_opened(&self) -> &Self {
+                            self
+                        }
+                    }
+
+                    #[diagnostic::do_not_recommend]
+                    impl<const LINE: u32, const COLUMN: u32, T> #name<LINE, COLUMN>
+                        for #place<LINE, COLUMN, T>
+                    {
+                    }
+
+                    impl<const LINE: u32, const COLUMN: u32, T>
+                        #place<LINE, COLUMN, &::core::option::Option<T>>
+                    {
+                        fn __nestrs_opened(&self) -> &T
+                        where
+                            ::core::option::Option<T>: #name<LINE, COLUMN>,
+                        {
+                            ::core::unreachable!()
+                        }
+                    }
+                };
+            }
         };
-        let does = self.name().replace('_', " ");
-        let label = format!("{}:{{LINE}}:{{COLUMN}} {does} it", file.path.display());
-        let name = format_ident!("{name}_{}", self.name(), span = span);
         quote_spanned! {span=>
             #[diagnostic::on_unimplemented(message = #message, label = #label, note = #note)]
             trait #name<const LINE: u32, const COLUMN: u32>: #bound {}

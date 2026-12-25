@@ -27,6 +27,8 @@ pub(crate) enum Asked {
     Holds(Path),
     /// How two values compare, by a mark of Rust's.
     Compared(Side, &'static str, Side),
+    /// How a number of any type compares with a whole one, by a method of `Ordering`.
+    Counted(Path, &'static str, Literal),
     Not(Box<Self>),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
@@ -38,6 +40,16 @@ pub(crate) enum Side {
     /// A number or a text.
     Said(Literal),
 }
+
+/// Each mark, the method of `Ordering` it is, and the one it is read from the right.
+const MARKS: [(&str, &str, &str); 6] = [
+    ("==", "is_eq", "is_eq"),
+    ("!=", "is_ne", "is_ne"),
+    ("<=", "is_le", "is_ge"),
+    (">=", "is_ge", "is_le"),
+    ("<", "is_lt", "is_gt"),
+    (">", "is_gt", "is_lt"),
+];
 
 const READS: &str = "a field is read here, by its name: what is worked out of one is another \
                      field of the mail";
@@ -166,12 +178,22 @@ impl Words {
             };
         }
         let left = self.side()?;
-        let mut marks = ["==", "!=", "<=", ">=", "<", ">"].into_iter();
-        match (left, marks.find(|mark| self.takes(mark))) {
-            (left, Some(mark)) => Ok(Asked::Compared(left, mark, self.side()?)),
-            (Side::Field(path), None) => Ok(Asked::Holds(path)),
-            (Side::Said(_), None) => Err(self.0.refused(ASKS)),
-        }
+        let Some((mark, is, seen)) = MARKS.into_iter().find(|(mark, ..)| self.takes(mark)) else {
+            return match left {
+                Side::Field(path) => Ok(Asked::Holds(path)),
+                Side::Said(_) => Err(self.0.refused(ASKS)),
+            };
+        };
+        let is_whole = |said: &Literal| said.to_string().parse::<i128>().is_ok();
+        Ok(match (left, self.side()?) {
+            (Side::Field(path), Side::Said(said)) if is_whole(&said) => {
+                Asked::Counted(path, is, said)
+            }
+            (Side::Said(said), Side::Field(path)) if is_whole(&said) => {
+                Asked::Counted(path, seen, said)
+            }
+            (left, right) => Asked::Compared(left, mark, right),
+        })
     }
 
     fn side(&mut self) -> Read<Side> {

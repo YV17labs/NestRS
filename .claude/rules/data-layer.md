@@ -369,9 +369,9 @@ subscriber, and an item a refusal makes — a row, a list's, or one inside an
 arrives, its row answering no column. A `belongs_to` reads its
 link off the judged row, so a key the grant withholds reads `null`; a `has_many`
 groups its children by their key in the batch, its `#[expose]` its visible
-opening. An MCP tool's answer is written inside its site; a GraphQL root field's,
-which async-graphql resolves once the field's unit ended, resolves under what that
-unit judged its rows by (`nest_rs_graphql::__private::FieldAnswer`, through core's
+opening. An MCP tool's answer is written inside its site; a GraphQL field's, root or
+nested, which async-graphql resolves once the field returned, resolves under what it
+judged its rows by (`nest_rs_graphql::__private::FieldAnswer`, through core's
 `AnswerContext`, what crosses into a `Continuation::Answer`: the ability alone) — the
 field resolvers below it, the batches it reads and a subscription's items included —
 so an ability the field's own guards attached answers as one its request carried.
@@ -421,13 +421,13 @@ dependency cycle.** What they guarantee:
 - **A dataloader batch** runs off-task under what its request carries into a
   batch — the request's values, never one field's, and the pool — captured
   where a field asks the loader; nothing is bound for it. A generated loader
-  answers wire rows, judged there for that request's caller. Where a root field's
-  own guards attached the ability its request did not carry, the batch carries it
-  too, and a query's or a mutation's answer and loader parameters read through
-  loaders of the field's own (`UnitLoaders`), so no other root field's keys join
-  a batch judged under it; a subscription's opening reads the request's, its
-  operation holding one root field — GraphQL §5.2.3.1, which async-graphql does
-  not hold, so a second is refused before either opens.
+  answers wire rows, judged there for that request's caller. Where a field's own
+  guards attached an ability its request does not carry, the batch carries it too,
+  and the field reads the loaders of its judgement (`JudgedLoaders`), which the
+  fields under the very same ability share and no other's keys join.
+- **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
+  a unit whose request ran under another factory's): the unit keeps what both grant,
+  since a patch opens nothing. The ability says whose policy defined it.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

@@ -115,7 +115,7 @@ the caller's grant withholds reads `None` there as on the wire. A parent judged 
 someone else — a row kept from another request, a publisher's — or one the caller may
 not read refuses the field before it runs, `INTERNAL` or `FORBIDDEN` as the parent's own
 columns refuse, so nothing the resolver derives from it ships. A wire row it answers is
-judged where it builds it, [as a root field's is](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds),
+judged where it builds it, and resolved under the ability that judged it, [as a root field's is](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds),
 and a column it reads off a whole `Model` and answers as its own value is its body's
 line ([named there](/security/authorization/response-masking/#what-stays-the-bodys-own-line)).
 A caller with no credential reads nothing a grant guards there, whatever its root field

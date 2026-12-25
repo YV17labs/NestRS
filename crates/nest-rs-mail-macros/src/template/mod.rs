@@ -23,10 +23,13 @@ use html::Reader;
 pub(crate) use write::Known;
 use write::Writer;
 
-/// The code of a mail's HTML, an expression a language, and the names of the fields it reads.
+/// The code of a mail's HTML, an expression a language, and the names of the fields it
+/// reads.
 pub(crate) struct Html {
     pub(crate) code: Vec<TokenStream>,
     pub(crate) read: Vec<String>,
+    /// Those an `<img>` shows, which are none of the mail's files.
+    pub(crate) images: Vec<String>,
 }
 
 const DOCTYPE: &str = "<!doctype";
@@ -51,6 +54,7 @@ pub(crate) fn html(
     let mut html = Html {
         code: Vec::new(),
         read: Vec::new(),
+        images: Vec::new(),
     };
     for (at, language) in languages.iter().enumerate() {
         let templates = Templates {
@@ -79,6 +83,7 @@ pub(crate) fn html(
             fields,
             known: known.to_vec(),
             read: Vec::new(),
+            images: Vec::new(),
             files: Vec::new(),
             raw: String::new(),
             named: 0,
@@ -98,6 +103,7 @@ pub(crate) fn html(
             page
         }));
         html.read.append(&mut writer.read);
+        html.images.append(&mut writer.images);
     }
     let mut refused = nest_rs_codegen::Refusals::default();
     for said in refusals.take() {
@@ -132,13 +138,18 @@ impl Templates<'_> {
 
     /// The template `name`, one every mail of the crate reads.
     fn shared(&self, name: &str) -> io::Result<Rc<File>> {
-        self.find(&self.root.join("src/mails"), name)
+        self.find(&self.root.join("src/mails"), name, |path| self.open(path))
     }
 
-    /// The template `name` in `folder`, or a shared one: in the mail's language, then in
-    /// each wider one, `footer.pt-BR.html` and `footer.pt.html`, then in none
-    /// (RFC 4647, 3.4).
-    fn find(&self, folder: &Path, name: &str) -> io::Result<Rc<File>> {
+    /// The file `name` in `folder`, or a shared one, as `open` reads it: in the mail's
+    /// language, then in each wider one, `footer.pt-BR.html` and `footer.pt.html`, then in
+    /// none (RFC 4647, 3.4).
+    fn find<T>(
+        &self,
+        folder: &Path,
+        name: &str,
+        open: impl Fn(&Path) -> io::Result<T>,
+    ) -> io::Result<T> {
         let shared = self.root.join("src/mails");
         let (stem, kind) = name.rsplit_once('.').unwrap_or((name, ""));
         let mut language = self.language;
@@ -149,7 +160,7 @@ impl Templates<'_> {
             };
             for folder in [folder, &shared] {
                 let is_last = language.is_empty() && folder == shared;
-                match self.open(&folder.join(&name)) {
+                match open(&folder.join(&name)) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound && !is_last => {}
                     found => return found,
                 }
@@ -221,12 +232,14 @@ fn page(file: Rc<File>, templates: &Templates<'_>, writer: &mut Writer<'_>) -> O
             return None;
         }
     };
-    let fields = writer.known.iter().filter(|known| known.is_field);
-    let fields: Vec<String> = fields.flat_map(|known| known.names.clone()).collect();
+    let fields = writer.known.iter().filter_map(|known| known.field.clone());
+    let fields: Vec<String> = fields.collect();
     let mut reader = Reader {
-        find: &|file, name| {
-            let folder = file.path.parent().unwrap_or(&file.path);
-            templates.find(folder, name)
+        find: &|file, name| templates.find(file.folder(), name, |path| templates.open(path)),
+        image: &|file, name| {
+            templates.find(file.folder(), name, |path| {
+                std::fs::metadata(path).and_then(|_| std::path::absolute(path))
+            })
         },
         inner: Vec::new(),
         styles: Vec::new(),
@@ -319,9 +332,10 @@ mod tests {
                 known: vec![Known {
                     names: vec!["name".to_owned()],
                     read: quote!(&mail.name),
-                    is_field: true,
+                    field: Some("name".to_owned()),
                 }],
                 read: Vec::new(),
+                images: Vec::new(),
                 files: Vec::new(),
                 raw: String::new(),
                 named: 0,
@@ -441,6 +455,66 @@ mod tests {
                 "<a href=\"JAVASCRIPT:{{ name }}\">x</a>",
                 "a mail stands on no site",
                 "1:10",
+            ),
+            (
+                "<img alt=\"x\" width=\"9\" src=\"img/x.png\">",
+                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "1:29",
+            ),
+            (
+                "<img src=\"x.webp\" alt=\"x\" width=\"9\">",
+                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "1:11",
+            ),
+            (
+                "<img src=\"x.png\" alt=\"x\" width=\"9\">",
+                "an image beside this template, or in `src/mails`, is named here: No such file",
+                "1:11",
+            ),
+            (
+                "<img src=\"https://acme.test/x.png\" width=\"9\">",
+                "this image has no `alt`, which says what it shows",
+                "1:1",
+            ),
+            (
+                "<img src=\"https://acme.test/x.png\" alt=\"\">",
+                "this image has no `width`, which holds it to its size",
+                "1:1",
+            ),
+            (
+                "<img src=\"cid:logo.png\" alt=\"x\" width=\"9\">",
+                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "1:11",
+            ),
+            (
+                "<img src=\"data:image/png;base64,AA\" alt=\"x\" width=\"9\">",
+                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "1:11",
+            ),
+            (
+                "<img src=\"img-{{ name }}.png\" alt=\"x\" width=\"9\">",
+                "a mail stands on no site",
+                "1:11",
+            ),
+            (
+                "<img src=\"cid:{{ name }}\" alt=\"x\" width=\"9\">",
+                "a mail stands on no site",
+                "1:11",
+            ),
+            (
+                "<img src=\"{{ asset('logo.png') }}\" alt=\"x\" width=\"9\">",
+                "an image beside the template is shown by its name",
+                "1:11",
+            ),
+            (
+                "<img src=\"{{ $message->embed($path) }}\" alt=\"x\" width=\"9\">",
+                "an image beside the template is shown by its name",
+                "1:11",
+            ),
+            (
+                "<img src=\"https://acme.test/x.png\" alt=x width=\"9\">",
+                "`alt` is written between quotes",
+                "1:36",
             ),
             // What is open is closed where it was opened.
             (
@@ -782,7 +856,7 @@ mod tests {
              <script>if (a < b) { '</p>' }</script><p class=\"b buton\" class=\"c\">Hello {name}</p>\n\
              {% if name + 1 %}{{ name }}{% else if name %}{{ nmae }}{% endif %}\n\
              {% for row in rows() %}{{ row.a }}{% endfor %}{% include \"none.html\" %}\n\
-             <a href=\"/a\" title=\"{{ name.a() }}\">x</a>",
+             <a href=\"/a\" title=\"{{ name.a() }}\">x</a><img src=\"x.webp\">",
         );
         let refused = refused.expect_err("all it does wrong");
         let said = refused
@@ -804,6 +878,12 @@ mod tests {
                 "a field is read here, by its name",
                 "a template beside this one, or in `src/mails`, is named here, `footer.html`",
                 "a field is read here, by its name",
+                "an image beside this template, or in `src/mails`, is named here, a `png`, a `jpg` \
+                 or a `gif`, or its whole address, `https",
+                "this image has no `alt`, which says what it shows, to a reader shown no image and \
+                 in the mail's text",
+                "this image has no `width`, which holds it to its size, or Outlook shows every \
+                 pixel of it",
                 "Gmail, Outlook or Yahoo reads no `float`",
                 "`>` is more than a style of a mail names",
                 "Gmail, Outlook or Yahoo reads no `flex`",

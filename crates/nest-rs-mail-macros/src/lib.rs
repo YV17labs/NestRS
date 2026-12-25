@@ -94,6 +94,14 @@ mod template;
 ///
 /// Each translation is a template beside the first, `welcome.fr.html`. Its layout and what it
 /// includes are read in its language where they are written in it, `layout.fr.html`.
+///
+/// # Its images
+///
+/// `<img src="logo.png" alt="Acme" width="36">` shows an image beside the template or in
+/// `src/mails/`, and `<img src="{{ code }}" …>` the one a field holds, a `MailAttachment`: the
+/// mail carries it, apart from its files. Each is a PNG, a JPEG or a GIF, which every client
+/// shows, and says its `alt` and its `width`. An address, `https://` first, is fetched by the
+/// reader's client, where it is let to.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

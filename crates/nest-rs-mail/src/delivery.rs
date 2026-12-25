@@ -57,10 +57,10 @@ impl MailDelivery {
         stored: Option<&dyn StoredFiles>,
         wait: Duration,
     ) -> Result<(), MailError> {
-        stored_files::read(self.message.attachments_mut(), stored, wait).await?;
+        let read = self.message.carried_mut();
+        stored_files::read(read, stored, wait).await?;
         if let Some(redirected) = &mut self.redirected {
-            let read = self.message.attachments();
-            redirected.attachments_mut().clone_from_slice(read);
+            redirected.carried_mut().clone_from(read);
         }
         Ok(())
     }

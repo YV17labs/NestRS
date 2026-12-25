@@ -80,3 +80,22 @@ note: required by a bound in `wrong_types_html_goes_over`
 6 | #[mail(subject = "Hello", html)]
   |                           ^^^^ required by this bound in `wrong_types_html_goes_over`
   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Author` is no image of a mail
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+   |
+ 6 | #[mail(subject = "Hello", html)]
+   |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:6:14 shows it
+   |
+help: the trait `wrong_types_html_shows<6, 14>` is not implemented for `Author`
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:15:1
+   |
+15 | struct Author {
+   | ^^^^^^^^^^^^^
+   = note: an `<img>` shows a `MailAttachment`, or the address of one: an `Option` inside an `{% if %}` of its own
+note: required by a bound in `wrong_types_html_shows`
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+   |
+ 6 | #[mail(subject = "Hello", html)]
+   |                           ^^^^ required by this bound in `wrong_types_html_shows`
+   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

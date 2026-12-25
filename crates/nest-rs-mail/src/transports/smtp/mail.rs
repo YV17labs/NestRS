@@ -79,13 +79,18 @@ fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
     let asking = files.iter().position(|file| file.calendar().is_some());
     // The same mail said again, each time better: a reader shows the last it can (RFC 2046,
     // 5.1.4).
-    let mut again = Vec::new();
-    again.extend(mail.html().map(|html| SinglePart::html(html.to_owned())));
-    if let Some(at) = asking {
-        again.push(calendar(&files[at])?);
+    let mut again = MultiPart::alternative().singlepart(text.clone());
+    if let Some(html) = mail.html() {
+        let html = SinglePart::html(html.to_owned());
+        again = match mail.images() {
+            [] => again.singlepart(html),
+            images => again.multipart(shown(html, images)?),
+        };
     }
-    let said = MultiPart::alternative().singlepart(text.clone());
-    let said = (!again.is_empty()).then(|| again.into_iter().fold(said, MultiPart::singlepart));
+    if let Some(at) = asking {
+        again = again.singlepart(calendar(&files[at])?);
+    }
+    let said = (mail.html().is_some() || asking.is_some()).then_some(again);
     let mut whole = match (said, files) {
         (None, []) => return headed.singlepart(text).ok(),
         (Some(said), []) => return headed.multipart(said).ok(),
@@ -98,9 +103,25 @@ fn message(headed: MessageBuilder, mail: &MailMessage) -> Option<Message> {
             Some(shown) if shown == at => "application/ics",
             _ => attachment.content_type(),
         };
-        whole = whole.singlepart(file(attachment, kind)?);
+        let file = Attachment::new(attachment.name().to_owned());
+        whole = whole.singlepart(held(file, attachment, kind)?);
     }
     headed.multipart(whole).ok()
+}
+
+/// `html` with the `images` it shows (RFC 2387).
+fn shown(html: SinglePart, images: &[MailAttachment]) -> Option<MultiPart> {
+    let mut shown = MultiPart::related().singlepart(html);
+    // The type of what is read first, which lettre leaves unsaid (3.1).
+    let kind = shown.headers().get_raw("Content-Type")?;
+    let kind = ContentType::parse(&format!("{kind}; type=\"text/html\"")).ok()?;
+    shown.headers_mut().set(kind);
+    for image in images {
+        let (named, name) = (image.content_id()?.to_owned(), image.name().to_owned());
+        let inline = Attachment::new_inline_with_name(named, name);
+        shown = shown.singlepart(held(inline, image, image.content_type())?);
+    }
+    Some(shown)
 }
 
 /// The calendar `invitation` holds, which a reader able to answer it shows in the place of
@@ -111,13 +132,13 @@ fn calendar(invitation: &MailAttachment) -> Option<SinglePart> {
     Some(SinglePart::builder().header(kind).body(calendar))
 }
 
-/// `attachment` as a part of its own, said to be of `kind`, in base64 whatever it holds: the
-/// one encoding no relay rewrites on the way (RFC 2049, 3).
-fn file(attachment: &MailAttachment, kind: &str) -> Option<SinglePart> {
+/// What `file` holds as a part of its own, said to be of `kind`, in base64 whatever it is:
+/// the one encoding no relay rewrites on the way (RFC 2049, 3).
+fn held(part: Attachment, file: &MailAttachment, kind: &str) -> Option<SinglePart> {
     let kind = ContentType::parse(kind).ok()?;
-    let content = attachment.content()?.to_vec();
+    let content = file.content()?.to_vec();
     let content = Body::new_with_encoding(content, ContentTransferEncoding::Base64).ok()?;
-    Some(Attachment::new(attachment.name().to_owned()).body(content, kind))
+    Some(part.body(content, kind))
 }
 
 /// The header `name`: its value as written where it is ASCII, holds no `=?` and fits its

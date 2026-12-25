@@ -2,6 +2,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use lettre::message::header::ContentType;
 use nest_rs_core::__private::media_type;
 use serde::{Deserialize, Serialize};
@@ -16,8 +17,8 @@ const NAME_MAX: usize = 255;
 /// A file a mail carries: what its reader saves it as, its type and what it holds, which
 /// is written here or read from the storage when the mail leaves.
 ///
-/// A field of a `#[mail]` holding one attaches it, and so does an `Option` or a `Vec` of
-/// them. Its type is read off its name's extension unless
+/// A field of a `#[mail]` holding one attaches it, or shows it where its template names it in
+/// an `<img>`, and so does an `Option` or a `Vec` of them. Its type is read off its name's extension unless
 /// [`with_content_type`](Self::with_content_type) says it. `Debug` prints nothing of it.
 ///
 /// ```
@@ -43,6 +44,9 @@ pub struct MailAttachment {
     name: String,
     #[serde(rename = "type")]
     content_type: String,
+    /// What the mail's HTML names it by, where it shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content_id: Option<String>,
     #[serde(flatten)]
     held: Held,
 }
@@ -86,6 +90,7 @@ impl MailAttachment {
         Self {
             name: "invite.ics".to_owned(),
             content_type: format!("text/calendar; method={method}; charset=utf-8"),
+            content_id: None,
             held: Held::Calendar(calendar),
         }
     }
@@ -94,6 +99,7 @@ impl MailAttachment {
         Self {
             content_type: media_type(&name).to_owned(),
             name,
+            content_id: None,
             held,
         }
     }
@@ -114,6 +120,12 @@ impl MailAttachment {
     /// Its media type, its parameters included.
     pub fn content_type(&self) -> &str {
         &self.content_type
+    }
+
+    /// What its mail's HTML names it by after `cid:`, where it shows it: the `Content-ID`
+    /// a transport sends it under (RFC 2392).
+    pub fn content_id(&self) -> Option<&str> {
+        self.content_id.as_deref()
     }
 
     /// What it holds: `None` for a stored file, until its mail is handed to a transport.
@@ -141,6 +153,24 @@ impl MailAttachment {
         }
     }
 
+    /// This file as an image its mail shows, named for good by what it holds, or by where
+    /// it is stored (RFC 2392).
+    pub(crate) fn shown(&self) -> Self {
+        let held = match &self.held {
+            Held::Content(content) => content.as_slice(),
+            Held::Key(text) | Held::Calendar(text) => text.as_bytes(),
+        };
+        let digest = digest(&SHA256, held);
+        let named: String = digest.as_ref()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Self {
+            content_id: Some(format!("{named}@image")),
+            ..self.clone()
+        }
+    }
+
     /// Hold `content`, read at its key.
     pub(crate) fn hold(&mut self, content: Vec<u8>) {
         self.held = Held::Content(Arc::new(content));
@@ -150,6 +180,7 @@ impl MailAttachment {
     pub(crate) fn check(&self) -> Result<(), MailError> {
         const PART: &str = "attachment";
         refuse_control(PART, &self.name)?;
+        refuse_control(PART, self.content_id().unwrap_or_default())?;
         if self.name.len() > NAME_MAX
             || self.name.contains(['/', '\\'])
             || matches!(self.name.trim(), "" | "." | "..")

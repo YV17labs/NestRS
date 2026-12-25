@@ -49,6 +49,7 @@ pub struct HygieneDigestMail<'a> {
     pub link: Secret<String>,
     pub note: Option<String>,
     pub posts: Vec<HygienePost<'a>>,
+    pub chart: MailAttachment,
     pub report: MailAttachment,
 }
 
@@ -91,6 +92,7 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
             title: "Engines",
             score: 0.5,
         }],
+        chart: MailAttachment::new("chart.png", "PNG"),
         report: MailAttachment::new("report.pdf", "%PDF"),
     };
     let welcome = HygieneWelcomeMail {

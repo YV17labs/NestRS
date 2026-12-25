@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// A template as read.
@@ -14,6 +14,12 @@ pub(crate) struct File {
     /// Whether what a mail client drops is left to who wrote it: a page of its own, and
     /// the framework's frame.
     pub(crate) is_free: bool,
+}
+
+impl File {
+    pub(crate) fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(&self.path)
+    }
 }
 
 /// A stretch of a template.

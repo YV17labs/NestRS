@@ -9,15 +9,15 @@ use syn::Lifetime;
 
 use super::expression::{Asked, Path, Side, Value};
 use super::file::{At, File, Read, Refusals};
-use super::html::{ADDRESSES, Attribute, Element, Node, Piece, Rows, decoded, is_among};
+use super::html::{ADDRESSES, Attribute, Element, Image, Node, Piece, Rows, decoded, is_among};
 
 /// A name a template may read, and the code borrowing it.
 #[derive(Clone)]
 pub(crate) struct Known {
     pub(crate) names: Vec<String>,
     pub(crate) read: TokenStream,
-    /// Whether it is a field of the mail, and no name of the template's own.
-    pub(crate) is_field: bool,
+    /// The field of the mail it is, or is read of.
+    pub(crate) field: Option<String>,
 }
 
 pub(crate) struct Writer<'a> {
@@ -28,8 +28,9 @@ pub(crate) struct Writer<'a> {
     /// The fields the mail has, as a refusal lists them.
     pub(crate) fields: &'a str,
     pub(crate) known: Vec<Known>,
-    /// The fields read.
+    /// The fields read, and those an `<img>` shows.
     pub(crate) read: Vec<String>,
+    pub(crate) images: Vec<String>,
     /// Each template a value is read in, what its places are named by, and what is read
     /// there.
     pub(crate) files: Vec<(Rc<File>, Ident, Vec<Need>)>,
@@ -110,7 +111,7 @@ impl Writer<'_> {
         let list = self.reads(Need::List, &rows.rows)?;
         let (all, at, row) = (self.name("rows"), self.name("at"), self.name("row"));
         let raw = self.said();
-        let known = self.known.len();
+        let (known, field) = (self.known.len(), self.of(&rows.rows));
         let own = [
             vec![rows.row.clone()],
             loop_name("first"),
@@ -123,12 +124,9 @@ impl Writer<'_> {
             quote!(&(#at + 1 == #all.len())),
             quote!(&(#at + 1)),
         ];
-        let own = own.into_iter().zip(read);
-        self.known.extend(own.map(|(names, read)| Known {
-            names,
-            read,
-            is_field: false,
-        }));
+        let own = own.into_iter().zip(read).zip([field, None, None, None]);
+        self.known
+            .extend(own.map(|((names, read), field)| Known { names, read, field }));
         let body = self.block(&rows.body);
         self.known.truncate(known);
         let otherwise = self.block(&rows.otherwise);
@@ -167,9 +165,12 @@ impl Writer<'_> {
 
     fn attribute(&mut self, attribute: &Attribute) -> Read<TokenStream> {
         self.raw += &format!(" {}=\"", attribute.name);
-        let code = match is_among(ADDRESSES, &attribute.name) {
-            true => self.address(&attribute.at, &attribute.value)?,
-            false => self.pieces(&attribute.value)?,
+        let code = match &attribute.image {
+            Some(image) => self.image(&attribute.at, image)?,
+            None if is_among(ADDRESSES, &attribute.name) => {
+                self.address(&attribute.at, &attribute.value)?
+            }
+            None => self.pieces(&attribute.value)?,
         };
         self.raw += "\"";
         Ok(code)
@@ -188,6 +189,24 @@ impl Writer<'_> {
             }
         }
         Ok(code)
+    }
+
+    /// What an `<img>` shows: a file, or what a field holds.
+    fn image(&mut self, at: &At, image: &Image) -> Read<TokenStream> {
+        let value = match image {
+            Image::File(name, path) => {
+                let (raw, path) = (self.said(), path.display().to_string());
+                return Ok(quote_spanned!(self.span=>
+                    #raw
+                    page.embedded(#name, ::core::include_bytes!(#path));
+                ));
+            }
+            Image::Field(value) => value,
+        };
+        let image = self.reads(Need::Image, &value.path)?;
+        self.images.extend(self.of(&value.path));
+        let (raw, part) = (self.said(), address_at(at));
+        Ok(quote_spanned!(self.span=> #raw page.image(#part, #image);))
     }
 
     /// An address: checked here where the template writes it whole, and once it is written
@@ -221,9 +240,7 @@ impl Writer<'_> {
                 }
             });
         }
-        let name = at.file.path.file_name().unwrap_or_default().display();
-        let part = format!("address at {name}:{}", at.line_column().0);
-        let raw = self.said();
+        let (raw, part) = (self.said(), address_at(at));
         Ok(quote_spanned!(self.span=> #raw page.address(#part, &[#(#said),*]);))
     }
 
@@ -252,7 +269,7 @@ impl Writer<'_> {
                 self.known.push(Known {
                     names: path.names.clone(),
                     read: quote!(#given),
-                    is_field: false,
+                    field: self.of(path),
                 });
                 vec![quote_spanned!(self.span=> let ::core::option::Option::Some(#given) = #read)]
             }
@@ -322,25 +339,31 @@ impl Writer<'_> {
         }
     }
 
+    /// The longest name known `path` opens with: of those as long, the innermost, which
+    /// `max_by_key` keeps.
+    fn opening(&self, path: &Path) -> Option<&Known> {
+        let known = self.known.iter();
+        let opening = known.filter(|known| path.names.starts_with(&known.names));
+        opening.max_by_key(|known| known.names.len())
+    }
+
+    /// The field of the mail `path` is read of.
+    fn of(&self, path: &Path) -> Option<String> {
+        self.opening(path)?.field.clone()
+    }
+
     /// The code borrowing `path`: the longest name known it opens with, then each field.
     fn field(&mut self, path: &Path) -> Read<TokenStream> {
-        let opens = |known: &&Known| path.names.starts_with(&known.names);
-        // Of those as long, the innermost, which `max_by_key` keeps.
-        let known = self
-            .known
-            .iter()
-            .filter(opens)
-            .max_by_key(|known| known.names.len());
         let Some(Known {
             names,
             mut read,
-            is_field,
-        }) = known.cloned()
+            field,
+        }) = self.opening(path).cloned()
         else {
             let said = format!("`{}` is no field of {}", path.names[0], self.fields);
             return Err(path.at.refused(said));
         };
-        self.read.extend(is_field.then(|| path.names[0].clone()));
+        self.read.extend(field);
         for name in &path.names[names.len()..] {
             let (place, line, column) = self.place(&path.at);
             let name: TokenStream = match name.parse::<usize>() {
@@ -424,6 +447,7 @@ pub(crate) enum Need {
     /// A field of it.
     Field,
     Number,
+    Image,
 }
 
 impl Need {
@@ -434,6 +458,7 @@ impl Need {
             Self::List => "goes_over",
             Self::Field => "reads_a_field_of",
             Self::Number => "compares",
+            Self::Image => "shows",
         }
     }
 
@@ -459,6 +484,11 @@ impl Need {
                 "`{Self}` is no number a mail compares",
                 "an `{% if %}` compares a number with a number, `{% if count > 0 %}`, and a text \
                  with a text, `{% if plan == 'pro' %}`",
+            ),
+            Self::Image => (
+                "`{Self}` is no image of a mail",
+                "an `<img>` shows a `MailAttachment`, or the address of one: an `Option` inside \
+                 an `{% if %}` of its own",
             ),
             Self::Field => (
                 "`{Self}` may hold nothing, so no field of it is read here",
@@ -488,6 +518,11 @@ impl Need {
             ),
             Self::Number => (
                 quote_spanned!(span=> ::nest_rs_mail::__private::Numeric),
+                quote_spanned!(span=> &T),
+                quote_spanned!(span=> value),
+            ),
+            Self::Image => (
+                quote_spanned!(span=> ::nest_rs_mail::__private::Image),
                 quote_spanned!(span=> &T),
                 quote_spanned!(span=> value),
             ),
@@ -538,6 +573,12 @@ impl Need {
             }
         }
     }
+}
+
+/// Where the address `at` stands, as the refusal of what it holds says it.
+fn address_at(at: &At) -> String {
+    let name = at.file.path.file_name().unwrap_or_default().display();
+    format!("address at {name}:{}", at.line_column().0)
 }
 
 fn loop_name(name: &str) -> Vec<String> {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use url::Url;
 
-use crate::MailError;
+use crate::{MailAttachment, MailError};
 
 /// What `{% if value %}` asks.
 pub trait Condition {
@@ -141,10 +141,48 @@ pub enum Piece<'a> {
     Value(&'a dyn Display),
 }
 
+/// What an `<img>` shows.
+pub trait Image {
+    /// Write in `page` where it is, `part` naming the place.
+    fn show(&self, page: &mut MailPage, part: &'static str);
+}
+
+/// The address of one.
+impl<T: Display + ?Sized> Image for T {
+    fn show(&self, page: &mut MailPage, part: &'static str) {
+        page.address(part, &[Piece::Value(&self)]);
+    }
+}
+
+/// One the mail carries.
+impl Image for MailAttachment {
+    fn show(&self, page: &mut MailPage, part: &'static str) {
+        let kind = self.content_type().to_ascii_lowercase();
+        if !matches!(kind.as_str(), "image/png" | "image/jpeg" | "image/gif") {
+            page.refuse(MailError::invalid(
+                part,
+                "is an image's, and its file is no PNG, JPEG or GIF, which every client shows",
+            ));
+        }
+        let image = self.shown();
+        let named = image.content_id().unwrap_or_default();
+        page.html += &format!("cid:{named}");
+        if page
+            .images
+            .iter()
+            .all(|held| held.content_id() != Some(named))
+        {
+            page.images.push(image);
+        }
+    }
+}
+
 /// A mail's HTML, as its template writes it.
 #[derive(Default)]
 pub struct MailPage {
     html: String,
+    /// Each image it shows that the mail carries, once.
+    images: Vec<MailAttachment>,
     /// The first value the mail cannot hold.
     refused: Option<MailError>,
 }
@@ -196,11 +234,21 @@ impl MailPage {
         }
     }
 
-    /// The HTML, unless a value was refused.
-    pub(crate) fn finish(self) -> Result<String, MailError> {
+    /// `image`, which an `<img>` standing at `part` shows.
+    pub fn image(&mut self, part: &'static str, image: &(impl Image + ?Sized)) {
+        image.show(self, part);
+    }
+
+    /// The image `name` beside the template, holding `content`.
+    pub fn embedded(&mut self, name: &'static str, content: &'static [u8]) {
+        self.image(name, &MailAttachment::new(name, content));
+    }
+
+    /// The HTML and the images it shows, unless a value was refused.
+    pub(crate) fn finish(self) -> Result<(String, Vec<MailAttachment>), MailError> {
         match self.refused {
             Some(refused) => Err(refused),
-            None => Ok(self.html),
+            None => Ok((self.html, self.images)),
         }
     }
 

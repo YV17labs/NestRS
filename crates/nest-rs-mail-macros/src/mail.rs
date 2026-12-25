@@ -393,7 +393,11 @@ impl MailArgs {
         let mut files = Vec::new();
         for field in &item.fields {
             let Some(name) = &field.ident else { continue };
-            if written.iter().any(|it| it.fields.contains(&name)) {
+            // Among the mail's words already, or its images.
+            let images = html.iter().flat_map(|html| &html.images);
+            if written.iter().any(|it| it.fields.contains(&name))
+                || images.into_iter().any(|image| name.unraw() == image)
+            {
                 continue;
             }
             let cfgs = cfg_attrs(&field.attrs);
@@ -457,19 +461,20 @@ impl MailArgs {
             template::Known {
                 names: vec![name.to_owned()],
                 read: quote!(&#read),
-                is_field: false,
+                field: None,
             }
         });
         let fields = known.fields.iter().map(|field| {
             let name = field.unraw();
             let is_secret = self.secrets.iter().any(|secret| secret.unraw() == name);
+            let name = name.to_string();
             template::Known {
-                names: vec![name.to_string()],
+                names: vec![name.clone()],
                 read: match is_secret {
                     true => quote!(::nest_rs_mail::__private::revealed(&mail.#field)),
                     false => quote!(&mail.#field),
                 },
-                is_field: true,
+                field: Some(name),
             }
         });
         own.into_iter().chain(fields).collect()

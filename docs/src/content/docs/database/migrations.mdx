@@ -243,8 +243,8 @@ the [CLI](/cli/) installed.
 
    `ON CONFLICT DO NOTHING` makes it **idempotent**: a second run only fills gaps.
    Fixed ids let other factories and tests name a row by constant, and they are
-   UUID **v7** (version nibble `7`, variant `8`), since a `bind = Service` or
-   `#[crud]` by-id route rejects any other.
+   UUID **v7** (version nibble `7`, variant `8`), so that they stand in the order you
+   wrote them, as the ids the framework mints do.
 
    A table that depends on another reaches for its constants. Demo users, an admin
    plus members per org, are `(id, org, name, email, role, password_hash)`:

@@ -4,11 +4,11 @@
 
 use nest_rs_codegen::__private::{
     invalid_mail_line, invalid_mail_name, invalid_mail_text, is_valid_mail_line,
-    is_valid_mail_name, is_valid_mail_text, mail_header_refusal,
+    is_valid_mail_name, is_valid_mail_text, mail_header_refusal, mail_image,
 };
 use nest_rs_config::{Config as _, ConfigService};
-use nest_rs_mail::__private::{MailParts, NAME_MAX, addressed};
-use nest_rs_mail::MailConfig;
+use nest_rs_mail::__private::{MailPage, MailParts, NAME_MAX, addressed};
+use nest_rs_mail::{MailAttachment, MailConfig};
 
 #[test]
 fn the_decorator_s_copy_of_the_name_rule_agrees_with_the_one_a_mail_is_read_by() {
@@ -66,6 +66,33 @@ fn the_decorator_s_copies_of_a_line_s_and_a_text_s_rules_agree_with_those_a_mail
         if let Err(said) = read {
             assert_eq!(invalid_mail_text(), format!("#[mail] `text`: {said}"));
         }
+    }
+}
+
+#[test]
+fn the_decorator_s_copy_of_what_an_image_is_agrees_with_the_one_a_mail_is_read_by() {
+    for content in [
+        &b"\x89PNG"[..],
+        b"\xff\xd8\xff",
+        b"GIF89a",
+        b"GIMP",
+        b"",
+        b"RIFF0000WEBP",
+        b"RIFF0000WAVE",
+        b"<svg/>",
+        b"BM",
+    ] {
+        let mut page = MailPage::default();
+        page.image("image", &MailAttachment::new("image", content));
+        let parts = MailParts {
+            html: Some(page),
+            ..MailParts::default()
+        };
+        let read = addressed("WelcomeMail", "ada@acme.test", parts);
+        let read = read.map(|mail| mail.images()[0].content_type().to_owned());
+        let expected = mail_image(content).map(str::to_owned);
+        let expected = expected.map_err(|why| format!("the mail's image {why}"));
+        assert_eq!(read.map_err(|refused| refused.to_string()), expected);
     }
 }
 

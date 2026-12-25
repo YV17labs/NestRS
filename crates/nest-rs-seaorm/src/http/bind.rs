@@ -10,7 +10,7 @@ use crate::{Authorized, CrudService, ServiceError};
 /// names, through service `S` under the request's ability, handed to
 /// the handler's `Authorized<A, E>` parameter.
 ///
-/// A non-v7 id answers 400, an absent row 404, a denied one 403 (existence is
+/// An id that is no UUID answers 400, an absent row 404, a denied one 403 (existence is
 /// not hidden). The decorator puts `S` in the boot's access contract, and the
 /// boot refuses a route no ability guard reaches; what the unit still lacks at
 /// request time — an ability, its request scope — answers an opaque `500` and
@@ -32,9 +32,6 @@ where
 /// What a route answers for the row it could not load.
 fn into_http(unbound: Unbound) -> HttpError {
     match unbound {
-        Unbound::NotV7 => ProblemDetails::bad_request()
-            .with_detail(nest_rs_core::UUID_V7_REQUIRED)
-            .into(),
         Unbound::Unwired { why, provider } => {
             tracing::error!(
                 target: crate::target::ORM,
@@ -113,17 +110,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn an_id_that_is_not_v7_is_refused_before_anything_is_read() {
-        let Err(unbound) = load::<Read, NotesService>(Uuid::new_v4()).await else {
-            panic!("a v4 id is refused");
-        };
-        let response = into_http(unbound).into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = response.into_body().into_string().await.expect("body");
-        assert!(body.contains(nest_rs_core::UUID_V7_REQUIRED), "{body}");
-    }
-
     /// A refusal answers its class's document, the code `#[crud]`'s service
     /// error and the in-band edges name it by.
     #[tokio::test]
@@ -133,11 +119,6 @@ mod tests {
         for (unbound, class) in [
             (Unbound::Denied, Problem::new(403, code::FORBIDDEN)),
             (Unbound::Missing, Problem::new(404, code::NOT_FOUND)),
-            (
-                Unbound::NotV7,
-                Problem::new(400, code::INVALID_ARGUMENT)
-                    .with_detail(nest_rs_core::UUID_V7_REQUIRED),
-            ),
         ] {
             let response = into_http(unbound).into_response();
             assert_eq!(response.status().as_u16(), class.status());

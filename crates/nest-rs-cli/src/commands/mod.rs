@@ -30,7 +30,7 @@ pub(crate) use docs::{DocsOptions, run as run_docs};
 pub(crate) use doctor::{DoctorOptions, run as run_doctor};
 pub(crate) use generate::{
     AdapterOptions, AuthOptions, EntityOptions, FeatureOptions, MigrationOptions, ResourceOptions,
-    run_adapter, run_auth, run_entity, run_feature, run_migration, run_resource,
+    run_adapter, run_auth, run_entity, run_feature, run_mail, run_migration, run_resource,
 };
 pub(crate) use generate::{Registered, queue_db_crates};
 pub(crate) use info::{InfoOptions, run as run_info};

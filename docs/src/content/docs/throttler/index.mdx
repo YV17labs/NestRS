@@ -201,12 +201,14 @@ counted by its type, so a feature's `PostsResolver` and an app's are two units:
 | MCP | the endpoint's path and the tool, the prompt or the resource by its template | the actor, carried across the task rmcp spawns |
 | WS | the gateway's path and the event | the connection, a bucket no other connection shares |
 
-The full keying is on [`ThrottlerGuard`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.ThrottlerGuard.html).
+On a gateway the guard counts each upgrade by the client's network, then each event
+on each connection. The full keying is on [`ThrottlerGuard`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.ThrottlerGuard.html).
 
 ### Metering the request that carries an operation
 
 `/graphql` and `/mcp` run their guards in band, and a WS message runs after the
-upgrade, so a route-level binding meters none of them per address. Bind the
+upgrade, so a guard bound beside an operation or a message meters none of them per
+address. On a gateway it meters the upgrade. Bind the
 guard globally as well where those mounts are public:
 
 ```rust title="apps/api/src/module.rs"
@@ -362,7 +364,8 @@ the process also needs `<PREFIX>_ENCRYPTION__KEY`
   window, so no flood of fresh addresses resets a denial
   ([`InMemoryThrottlerStore`](https://docs.rs/nest-rs-throttler/latest/nest_rs_throttler/struct.InMemoryThrottlerStore.html)).
 - **A reconnecting socket starts a bucket afresh.** The limit bounds one
-  connection; the upgrade, under the global binding, meters reconnections.
+  connection; the upgrade, under the global binding or on the gateway, meters
+  reconnections.
 - **A moved or renamed host starts its buckets afresh** at the deploy, as does a
   toolchain spelling type names otherwise, and replicas of two builds count apart
   until the rollout ends.

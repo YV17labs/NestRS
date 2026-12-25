@@ -28,7 +28,7 @@ error[E0277]: `std::option::Option<std::string::String>` cannot be written in a 
   |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:2:32 writes it
   |
   = help: the trait `wrong_types_html_writes<2, 32>` is not implemented for `std::option::Option<std::string::String>`
-  = note: a value is written as its `Display` says it: an `Option` inside an `{% if %}` of its own, and a `Secret` once `secrets(…)` names it
+  = note: a value is written as its `Display` says it: an `Option` inside an `{% if %}` of its own, and a `Secret` once `secrets(…)` names it. An image is shown by `<img src="{{ code }}" alt="…" width="…">`, and a file nothing writes is attached
 note: required by a bound in `wrong_types_html_writes`
  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
   |
@@ -80,3 +80,22 @@ note: required by a bound in `wrong_types_html_goes_over`
 6 | #[mail(subject = "Hello", html)]
   |                           ^^^^ required by this bound in `wrong_types_html_goes_over`
   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Author` is no image of a mail
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+   |
+ 6 | #[mail(subject = "Hello", html)]
+   |                           ^^^^ $DIR/tests/integration/diagnostics/mail/wrong_types.html:6:14 shows it
+   |
+help: the trait `wrong_types_html_shows<6, 14>` is not implemented for `Author`
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:15:1
+   |
+15 | struct Author {
+   | ^^^^^^^^^^^^^
+   = note: an `<img>` shows a `MailAttachment`, or the address of one: an `Option` inside an `{% if %}` of its own, and each of a `Vec` inside a `{% for %}`
+note: required by a bound in `wrong_types_html_shows`
+  --> tests/integration/diagnostics/mail/mail_template_reads_another_type.rs:6:27
+   |
+ 6 | #[mail(subject = "Hello", html)]
+   |                           ^^^^ required by this bound in `wrong_types_html_shows`
+   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

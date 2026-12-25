@@ -201,6 +201,19 @@ pub enum CliError {
     )]
     InvalidEntityTarget(String),
 
+    #[error(
+        "`{0}` names no feature and no mail in it: write `<feature>/<name>`, `posts/post_published`"
+    )]
+    InvalidMailTarget(String),
+
+    /// `g mail` in a feature whose one mail stands in `mail.rs`.
+    #[error(
+        "`{}` holds the feature's one mail, and several stand in `mails/`: move it to \
+         `mails/<name>.rs`, with its HTML and its line of `mod.rs`, then run this again",
+        .0.display()
+    )]
+    LoneMail(PathBuf),
+
     #[error("{0}")]
     InvalidFeatureName(String),
 

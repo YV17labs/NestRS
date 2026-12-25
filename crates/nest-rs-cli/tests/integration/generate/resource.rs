@@ -612,12 +612,13 @@ fn generate_resource_writes_the_round_trip_test_of_the_app_it_wires() {
     for dep in ["migrations", "serde_json", "uuid"] {
         assert!(dev.contains(dep), "{dep}: {app_cargo}");
     }
-    assert!(
-        fs::read_to_string(dir.path().join("Cargo.toml"))
-            .unwrap()
-            .contains("serde_json = \"1.0\""),
-        "the workspace pins what the app's suite names"
-    );
+    let workspace = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+    for pinned in [
+        "serde_json = \"1.0\"",
+        "migrations = { path = \"crates/migrations\" }",
+    ] {
+        assert!(workspace.contains(pinned), "{pinned}: {workspace}");
+    }
     assert!(
         printed.contains("Its round trip is `tests/e2e/posts.rs` in that app"),
         "{printed}"

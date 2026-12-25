@@ -229,3 +229,23 @@ lettre's own connection would cost us, more than what a user meets.
   > such as a JSON header without spaces, a long file name or a long display name, is written
   > on one line past the 998 characters RFC 5322 §2.1.1 allows. Could such a word be split
   > in encoded words where the header is unstructured, or the value be refused?
+
+## A `multipart/related` says no `type`
+
+- **Seen** — 0.11.26: `MultiPartKind::to_mime` (`src/message/mimebody.rs:230`) writes the boundary
+  alone, but for `Encrypted` and `Signed`. RFC 2387 §3.1 requires `type`, the media type of the
+  part read first.
+- **Effect** — none on a nestrs user. By lettre's header, a strict reader may refuse the images, or
+  show the parts as files; none was seen to.
+- **Our side** — `shown` in `crates/nest-rs-mail/src/transports/smtp/mail.rs` writes the header
+  whole, `type="text/html"` included.
+- **Canary** — none: ours is written whatever lettre writes.
+- **Upstream** — not filed.
+- **When fixed** — `shown` takes `MultiPart::related()` and its own header goes.
+- **Ticket** —
+
+  > **`multipart/related` lacks its required `type` parameter**
+  >
+  > `MultiPart::related()` writes `Content-Type: multipart/related; boundary="…"`. RFC 2387
+  > §3.1 says the `type` parameter must be specified, and names the media type of the root
+  > part. Could `MultiPartKind::Related` take it, as `Signed` takes `micalg`?

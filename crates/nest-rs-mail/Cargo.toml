@@ -87,6 +87,8 @@ nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "orm", 
 # `test-util` pauses time, so a transport that never answers meets the send's
 # bound without the suite waiting it.
 tokio = { workspace = true, features = ["test-util"] }
+# A folder of a test's own, in which mails are kept.
+tempfile.workspace = true
 # `figment::Jail` declares the profile `memory:///` is accepted or refused in.
 figment = { workspace = true, features = ["test"] }
 # The key a mailer's queue is encrypted with, seeded: no suite reads a deployment's.

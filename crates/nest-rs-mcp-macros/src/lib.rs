@@ -70,7 +70,7 @@ pub fn mcp(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `FromStr` — or, under `#[authorize(Action, bind = Service)]` on a template
 /// naming one variable, the row it names, loaded through the service under the
 /// caller's ability into an `Authorized<Action, E>` parameter, a row denied, one
-/// missing and an id no v7 answering as a URI no template reads with no body run
+/// missing and an id that is no UUID answering as a URI no template reads with no body run
 /// — and `resources/templates/list` advertises it with its `name`
 /// (the method's unless stated), `title`, `description` and the media type its
 /// answer is read as — `Json<T>` as `application/json`, a `String` as

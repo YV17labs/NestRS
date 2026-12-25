@@ -72,5 +72,5 @@
 //! # }
 //! ```
 //!
-//! A gateway is `Gated`, so the HTTP guards run on the upgrade, and the
-//! ability they attach crosses the connection into each message.
+//! A gateway is `Gated`: its guards attach the ability at the upgrade, and each
+//! message reads it off the connection.

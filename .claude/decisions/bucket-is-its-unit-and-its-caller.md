@@ -114,7 +114,8 @@ the caller, which every other store answers as `hit`.
 **Residuals**, accepted:
 
 - A reconnecting client starts a fresh per-connection bucket; what meters it is the
-  upgrade's limit under the global binding, a line the developer writes.
+  upgrade's limit under the global binding or on the gateway, a line the developer
+  writes.
 - Past about ten thousand live connection buckets, the oldest that never refused
   start their count afresh.
 - The other table still refuses a new key once a shard holds refusals alone, and may

@@ -7,6 +7,7 @@ use nest_rs_config::ConfigService;
 use url::{Host, Url};
 
 use crate::MailConfig;
+use crate::folder::MailFolder;
 
 /// The transport a URL names, parsed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub(crate) enum Backend {
     /// `memory:///`: every mail accepted and none sent, for development and
     /// tests.
     Memory,
+    /// `file:///`: every mail kept in a folder and none sent, for development.
+    File(MailFolder),
     /// `smtps://` or `smtp://`: a mail server.
     Smtp(SmtpServer),
 }
@@ -45,6 +48,10 @@ pub(crate) enum Unsendable {
     NoServer,
     /// `memory://` with anything after it.
     MemoryPart,
+    /// `file://` followed by no path of this machine.
+    NoFolder,
+    /// `file:///` alone, in a process no target folder holds.
+    NoTarget,
     /// A user or a password in the URL.
     Userinfo,
     /// A path or a fragment after the host.
@@ -63,9 +70,14 @@ impl Unsendable {
         match self {
             Self::NoServer => {
                 "names no mail server: write `smtps://<host>` or `smtp://<host>`, \
-                               or `memory:///` in development"
+                               or `file:///` in development"
             }
             Self::MemoryPart => "names something after `memory:///`, which takes nothing: drop it",
+            Self::NoFolder => "names no folder: write its whole path, `file:///home/ada/mails`",
+            Self::NoTarget => {
+                "names no folder, and this process was built in no target folder: write one, \
+                 `file:///home/ada/mails`"
+            }
             Self::Userinfo => {
                 return format!(
                     "carries a user or a password: set them in {} and {}",
@@ -97,11 +109,24 @@ impl Backend {
         match parsed.scheme() {
             "memory" if parsed.as_str() == "memory:///" => Ok(Self::Memory),
             "memory" => Err(Unsendable::MemoryPart),
+            "file" => folder(&parsed).map(Self::File),
             "smtps" => SmtpServer::implicit_tls(&parsed).map(Self::Smtp),
             "smtp" => SmtpServer::opened_in_clear(&parsed).map(Self::Smtp),
             _ => Err(Unsendable::NoServer),
         }
     }
+}
+
+/// The folder `url` names, or the target folder's own where it names none.
+fn folder(url: &Url) -> Result<MailFolder, Unsendable> {
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(Unsendable::NoFolder);
+    }
+    if url.as_str() == "file:///" {
+        return MailFolder::built_in().ok_or(Unsendable::NoTarget);
+    }
+    let path = url.to_file_path().ok();
+    path.map(MailFolder).ok_or(Unsendable::NoFolder)
 }
 
 impl SmtpServer {
@@ -196,6 +221,12 @@ mod tests {
             assert_eq!(server.security, security, "{url}");
         }
         assert_eq!(Backend::parse(" memory:/// "), Ok(Backend::Memory));
+        let folder = |path: &str| Ok(Backend::File(MailFolder(path.into())));
+        assert_eq!(Backend::parse("file:///srv/a%20b"), folder("/srv/a b"));
+        let Ok(Backend::File(MailFolder(own))) = Backend::parse("file:///") else {
+            panic!("the target folder's own");
+        };
+        assert!(own.with_file_name("CACHEDIR.TAG").is_file(), "{own:?}");
     }
 
     #[test]
@@ -209,6 +240,9 @@ mod tests {
             ("memory://s3cr3t", Unsendable::MemoryPart),
             ("memory:///s3cr3t", Unsendable::MemoryPart),
             ("memory:///?s3cr3t", Unsendable::MemoryPart),
+            ("file://s3cr3t/mails", Unsendable::NoFolder),
+            ("file:///mails?s3cr3t", Unsendable::NoFolder),
+            ("file:///#s3cr3t", Unsendable::NoFolder),
             ("smtps://ada:s3cr3t@mail.test", Unsendable::Userinfo),
             ("smtp://s3cr3t@mail.test?tls=none", Unsendable::Userinfo),
             ("smtps://mail.test/s3cr3t", Unsendable::Path),

@@ -133,7 +133,7 @@ impl<'a> Sheet<'a> {
             let says = |rule: &&Rule| rule.names.iter().flatten().any(|known| *known == mark);
             if !self.rules.iter().any(|rule| says(&rule)) {
                 let said = format!("no style is written for the class `{name}`");
-                self.refusals.say(&class.at.refused(said));
+                self.refusals.say(class.at.refused(said));
             }
             if self
                 .rules
@@ -187,7 +187,7 @@ impl<'a> Sheet<'a> {
             Ok(value) => value,
             Err(name) => {
                 let said = format!("no `:root` gives `{name}` a value");
-                self.refusals.say(&it.at.refused(said));
+                self.refusals.say(it.at.refused(said));
                 String::new()
             }
         }
@@ -272,7 +272,7 @@ pub(crate) fn plain(style: &At, refusals: &Refusals) -> At {
             if open != "/*" {
                 let at = style.part(start - style.start, end - style.start);
                 let said = "a style holds no value: it is written as the mail is compiled";
-                refusals.say(&at.refused(said));
+                refusals.say(at.refused(said));
             }
             let blank = file.text[start..end].bytes();
             let blank = blank.map(|byte| if byte == b'\n' { '\n' } else { ' ' });
@@ -381,7 +381,7 @@ fn selector(at: &At, one: &str, refusals: &Refusals) -> Vec<Vec<String>> {
                 .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
     };
     if one.is_empty() {
-        refusals.say(&at.refused("a rule names what it styles, `p { color: #333 }`"));
+        refusals.say(at.refused("a rule names what it styles, `p { color: #333 }`"));
     }
     let mut names = Vec::new();
     for word in one.split_whitespace() {
@@ -389,7 +389,7 @@ fn selector(at: &At, one: &str, refusals: &Refusals) -> Vec<Vec<String>> {
         let marks = marks.split_whitespace().map(str::to_owned);
         let (known, more): (Vec<String>, Vec<String>) = marks.partition(is_name);
         if !more.is_empty() {
-            refusals.say(&at.refused(format!(
+            refusals.say(at.refused(format!(
                 "`{word}` is more than a style of a mail names: an element, a class, an id, and \
                  what stands in them, `.total td`"
             )));

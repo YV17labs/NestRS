@@ -172,8 +172,8 @@ use crate::{{snake}}::{{service}};
 // The path carries the feature name: a self-mount path is its exclusive
 // namespace, so a bare `/ws` made the *second* generated gateway fail boot on a
 // duplicate path. `/ws/<feature>` also stays clear of the HTTP controller
-// adapter, which claims `/<feature>`. The guards run at the upgrade, so the
-// socket opens only for a caller they admit.
+// adapter, which claims `/<feature>`. The guards decide the upgrade, so the
+// socket opens only for a caller they admit, then each message.
 #[gateway(path = "/ws/{{kebab}}")]
 #[use_guards(AuthnGuard, AuthzGuard)]
 pub struct {{gateway}} {
@@ -183,8 +183,8 @@ pub struct {{gateway}} {
 
 #[messages]
 impl {{gateway}} {
-    // Covered by the two guards on the struct, which ran at the upgrade, so it
-    // needs no posture of its own; the boot refuses a message no guard covers.
+    // Covered by the two guards on the struct, so it needs no posture of its own;
+    // the boot refuses a message no guard covers.
     // A message answering with entity rows declares
     // `#[authorize(Read, Entity)]`, its rows judged for the caller.
     #[subscribe_message("{{kebab}}.{{op}}")]

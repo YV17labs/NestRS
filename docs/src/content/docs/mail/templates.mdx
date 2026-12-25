@@ -1,6 +1,6 @@
 ---
 title: Writing a mail in HTML
-description: "A mail's HTML file: its values, its conditions and lists, its styles, and the look every mail of the app shares, all checked as it compiles."
+description: "A mail's HTML file: its values, its images, its styles, the look the app's mails share and the languages they are read in, checked as it compiles."
 sidebar:
   order: 2
 ---
@@ -31,8 +31,12 @@ pub struct PostPublishedMail<'a> {
 `{{ author }}` writes the field `author`. The page around it, its styles and its
 plain-text version are written for you, and a misspelt field does not compile.
 
-After you create a template, save a Rust file of the crate once: the compiler follows
-only the files it already knows. From then on, saving the template is enough.
+[`nestrs g mail posts/post_published`](/cli/#adding-a-mail) writes both files, and a test that
+[draws the mail](#looking-at-a-mail) for your browser.
+
+After you create a template, a translation or an image, save a Rust file of the crate once:
+the compiler follows only the files it already knows. From then on, saving that file is
+enough.
 
 ## Writing values
 
@@ -155,6 +159,51 @@ A part several mails share is a file of its own, named with its `.html`:
 It is looked for beside the template, then in the crate's `src/mails/`. It reads the same
 fields as the mail that includes it.
 
+## Showing an image
+
+### Showing a file
+
+An image stands beside the template, or in the crate's `src/mails/` where several mails
+show it:
+
+```html title="crates/features/src/users/mails/welcome.html"
+<p><img src="logo.png" alt="Publish" width="120"></p>
+```
+
+The mail carries it, so a client fetches nothing to show it. It is a PNG, a JPEG or a GIF, which every
+client shows. `alt` says what it shows and `width` its size in pixels: both are required.
+For a sharp screen, give a file twice as wide as its `width`.
+
+### Showing an image the app made
+
+A field holding a [`MailAttachment`](/mail/#carrying-files) is shown where the template
+writes it, and is no longer a file to download:
+
+```rust title="crates/features/src/tickets/mail.rs"
+#[mail(subject = "Your ticket", html)]
+pub struct TicketMail {
+    pub code: MailAttachment,
+}
+```
+
+```html title="crates/features/src/tickets/ticket.html"
+<p>Show this code at the door:</p>
+<p><img src="{{ code }}" alt="Your entry code" width="200"></p>
+```
+
+`code` is `MailAttachment::new("code.png", png)`, or `MailAttachment::stored` for one your
+storage holds. Under an `{% if %}` that says no, the image is not sent at all.
+
+### Showing an image of the web
+
+An image that stays on your site is shown by its whole address:
+
+```html title="crates/features/src/posts/mails/digest.html"
+<p><img src="https://publish.example/covers/{{ slug }}.png" alt="{{ title }}" width="536"></p>
+```
+
+The mail weighs nothing more, but many clients show it only once their reader agrees.
+
 ## Styling
 
 ### Using the classes that come with it
@@ -203,7 +252,7 @@ A file at `src/mails/layout.html` of the crate stands around each of its mails:
   :root { --brand: #7c3aed; }
   .foot { padding: 24px 0; text-align: center; }
 </style>
-<p><img src="https://publish.example/logo.png" alt="Publish" width="120"></p>
+<p><img src="logo.png" alt="Publish" width="120"></p>
 <div class="card">
 {{ content }}
 </div>
@@ -212,7 +261,7 @@ A file at `src/mails/layout.html` of the crate stands around each of its mails:
 
 Each mail goes where `{{ content }}` stands, and `--brand` colors its buttons, its links and
 its panels. `card` is the white card of the layout this one replaces. It takes no line of
-Rust, and like any new template it is seen once a Rust file of the crate is saved.
+Rust, and `nestrs g mail --layout` writes one to start from.
 
 ### Taking a page another tool wrote
 
@@ -230,6 +279,56 @@ exports, MJML for instance, and write your fields in it:
 No layout and no style is added, and any element the tool wrote is taken but those that run
 something. Give words that must stay hidden a `style="display: none"` of their own: the plain
 text is read without the page's `<style>`, so a class hides nothing from it.
+
+## Writing in several languages
+
+### Naming the languages
+
+`subject` is written once per language, the mail's own first, and the field `language` says
+which one its reader reads:
+
+```rust title="crates/features/src/users/mails/welcome.rs"
+#[mail(
+    subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}"),
+    html
+)]
+pub struct WelcomeMail {
+    pub name: String,
+    pub language: Option<String>,
+}
+```
+
+A language is a tag, `fr` or `pt-BR`. `language` is a text or an `Option` of one, such as a
+column of your users.
+
+### Translating the page
+
+The first language is in `welcome.html`, and each other in a file saying its tag:
+
+```html title="crates/features/src/users/mails/welcome.html"
+<h1>Welcome, {{ name }}</h1>
+{% include "footer.html" %}
+```
+
+```html title="crates/features/src/users/mails/welcome.fr.html"
+<h1>Bienvenue, {{ name }}</h1>
+{% include "footer.html" %}
+```
+
+A missing translation does not compile. The footer, the layout and an image are read in the
+same language where a file says it, `footer.fr.html`, `layout.fr.html` or `banner.fr.png`,
+and without one otherwise. Where you write a `text`, it takes the languages too:
+`text("en" = "…", "fr" = "…")`.
+
+### Knowing which one is read
+
+The reader's language is taken, else the wider one, else the first:
+
+| `language` | Read, of `en`, `fr` and `pt` |
+|---|---|
+| `Some("fr")` | `fr` |
+| `Some("pt-BR")` | `pt` |
+| `Some("es")`, `None` | `en` |
 
 ## The plain-text version
 
@@ -263,6 +362,39 @@ subject is:
 
 Written by hand, it no longer follows the HTML: change both.
 
+## Looking at a mail
+
+### Drawing it from a test
+
+`preview` draws a mail on a page, `target/mail/WelcomeMail.fr.html` for this one, and answers
+its path:
+
+```rust title="crates/features/src/users/mails/welcome.rs"
+use nest_rs::testing::preview;
+
+#[test]
+fn it_is_drawn_in_each_language() {
+    for language in ["en", "fr"] {
+        let mail = WelcomeMail {
+            name: "Ada".into(),
+            language: Some(language.into()),
+        };
+        preview(&mail.to("ada@example.com").expect("a mail"));
+    }
+}
+```
+
+Open the page in a browser, change the template and run `cargo test -p features welcome`:
+the page shows it again by itself. It draws the mail at the width of a computer and of a
+telephone, with its text and its files.
+
+**Look at each translation**: a field one language writes and another forgets is no error.
+
+### Looking at what the app sends
+
+In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail the app sends as such a page,
+[and sends none](/mail/#reading-mails-in-development).
+
 ## Testing
 
 A [captured mail](/mail/#testing) answers its HTML, its text and where a link goes:
@@ -275,7 +407,7 @@ let link = mail.link("Choose a new password").expect("a button");
 ```
 
 `link` finds a link by the words a reader clicks, so a test follows a password reset without
-searching the page.
+searching the page. `images()` answers the images the mail carries.
 
 ## Limits
 
@@ -287,8 +419,10 @@ searching the page.
   padding of a `<div>` and that of a button; it shows square corners.
 - **No dark look is written.** A layout adds one under
   `@media (prefers-color-scheme: dark)`, for the clients that read it.
-- **An image is an address on the web**, which many clients show only once their reader
-  agrees: say what it shows in its `alt`.
+- **An image past about 1.5 MiB does not fit a pushed mail**, which holds its files within a
+  [queue's 2 MiB](/mail/#limits). Give one your storage holds, or its address.
+- **The page is not a mail client.** It is drawn by your browser: send yourself one mail before
+  you trust a new look in Outlook or Gmail.
 - **`<style>` is read for the clients, not for the text**: words hidden by a rule in `@media`
   are in the plain-text version.
 
@@ -318,6 +452,12 @@ error: `nmae` is no field of `WelcomeMail`: its fields are `name`
 | `href="/posts"` | `a mail stands on no site: an address is written whole` |
 | `style="color: {{ color }}"` | `` `style` holds no value `` |
 | `class="buton"` | `` no style is written for the class `buton` `` |
+| `<img src="logo.png">` with no such file | `` an image beside this template, or in `src/mails`, is named here ``, and what the system answered |
+| `<img>` without its `alt` or its `width` | what each one is for |
+| a WebP, an SVG or an empty file | `every client shows a PNG, a JPEG or a GIF alone` |
+| `"fr"` in `subject`, and no `welcome.fr.html` | the file to write |
+| `welcome.fr.html`, and no `"fr"` in `subject` | `` `subject` names no `fr` ``, and the `subject` to write |
+| two languages and no field `language` | `` no field says which its reader reads: `language: String` `` |
 | `<section>`, `display: flex` | which large clients drop it, and what to write |
 | `<script>`, `<form>`, `onclick` | `no client runs one` |
 

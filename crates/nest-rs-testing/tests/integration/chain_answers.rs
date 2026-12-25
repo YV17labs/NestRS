@@ -3,13 +3,15 @@
 //! the server's failure — `INTERNAL`, its chain filed once — never the
 //! client's; a handler decoding the client's own text by hand says so with
 //! `Problem::from(DecodeError)`, answered `INVALID_ARGUMENT` where it failed
-//! and without the value; and a pipe's refusal a handler returns carries its
-//! problem, so it answers `INVALID_ARGUMENT` wherever it was wrapped.
+//! and without the value; a pipe's refusal a handler returns carries its
+//! problem, so it answers `INVALID_ARGUMENT` wherever it was wrapped; and a denial it
+//! returns answers as a guard's does.
 
 use std::sync::LazyLock;
 
 use nest_rs_core::{DecodeError, OPAQUE_CLIENT_MESSAGE, Problem, input, module};
 use nest_rs_graphql::{GraphqlModule, operations, resolver};
+use nest_rs_guards::Denial;
 use nest_rs_http::{Json, controller, routes};
 use nest_rs_mcp::{Parameters, mcp, tools};
 use nest_rs_pipes::{ParseUuid, Pipe};
@@ -64,6 +66,17 @@ fn identified(text: String) -> anyhow::Result<String> {
     Ok(ParseUuid::transform(text)?.to_string())
 }
 
+/// A handler refusing its caller in a guard's own words: `busy` for a dependency it could
+/// not reach, any other text for a refusal of the caller.
+fn denied(text: &str) -> anyhow::Result<String> {
+    Err(if text == "busy" {
+        Denial::unavailable(Some(7), "the ledger did not answer")
+    } else {
+        Denial::forbidden("another keeper")
+    }
+    .into())
+}
+
 #[controller(path = "/chain")]
 #[derive(Default)]
 struct ChainController;
@@ -86,6 +99,12 @@ impl ChainController {
     #[public]
     async fn piped(&self, text: Json<String>) -> anyhow::Result<String> {
         identified(text.0)
+    }
+
+    #[post("/denied")]
+    #[public]
+    async fn denied(&self, text: Json<String>) -> anyhow::Result<String> {
+        denied(&text.0)
     }
 }
 
@@ -110,6 +129,12 @@ impl ChainResolver {
     #[public]
     async fn piped(&self, text: String) -> anyhow::Result<String> {
         identified(text)
+    }
+
+    #[query]
+    #[public]
+    async fn denied(&self, text: String) -> anyhow::Result<String> {
+        denied(&text)
     }
 }
 
@@ -144,6 +169,13 @@ impl ChainTool {
     async fn piped(&self, Parameters(args): Parameters<TextArgs>) -> anyhow::Result<String> {
         identified(args.text)
     }
+
+    /// Refuses its caller.
+    #[tool]
+    #[public]
+    async fn denied(&self, Parameters(args): Parameters<TextArgs>) -> anyhow::Result<String> {
+        denied(&args.text)
+    }
 }
 
 #[gateway(path = "/ws/chain")]
@@ -167,6 +199,12 @@ impl ChainGateway {
     #[public]
     async fn piped(&self, text: String) -> anyhow::Result<String> {
         identified(text)
+    }
+
+    #[subscribe_message("denied")]
+    #[public]
+    async fn denied(&self, text: String) -> anyhow::Result<String> {
+        denied(&text)
     }
 }
 
@@ -410,6 +448,48 @@ async fn a_pipes_refusal_a_handler_returns_answers_its_problem_on_every_edge() {
         assert_eq!(code, "INVALID_ARGUMENT", "{edge}: {whole}");
         assert_eq!(sentence, "must be a valid UUID", "{edge}: {whole}");
         assert!(lines.is_empty(), "{edge}: a refusal files no line");
+    }
+
+    drop(socket);
+    ws.close().await;
+}
+
+/// The class and the sentence it names, and behind a dependency out of reach its condition
+/// alone, the chain said once to the operator.
+#[tokio::test]
+async fn a_denial_a_handler_returns_answers_as_a_guards_does_on_every_edge() {
+    let logs = LogCapture::install();
+    let (app, ws, mut socket) = every_edge().await;
+
+    for (answer, lines) in called(&logs, &app, &mut socket, "denied", "yours").await {
+        let Answer {
+            edge,
+            code,
+            sentence,
+            whole,
+        } = answer;
+        assert_eq!(code, "FORBIDDEN", "{edge}: {whole}");
+        assert_eq!(sentence, "another keeper", "{edge}: {whole}");
+        assert!(lines.is_empty(), "{edge}: a refusal files no line");
+    }
+    for (answer, lines) in called(&logs, &app, &mut socket, "denied", "busy").await {
+        let Answer {
+            edge, code, whole, ..
+        } = answer;
+        assert_eq!(code, "UNAVAILABLE", "{edge}: {whole}");
+        assert!(
+            !whole.contains("the ledger did not answer"),
+            "{edge}: {whole}"
+        );
+        let said: Vec<_> = lines
+            .iter()
+            .map(|line| (line.level.as_str(), line.field("error").unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            said,
+            [("warn", "the ledger did not answer".to_owned())],
+            "{edge}"
+        );
     }
 
     drop(socket);

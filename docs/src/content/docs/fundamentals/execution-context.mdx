@@ -128,6 +128,8 @@ impl Guard for RolesGuard {
             .ok_or_else(|| Denial::forbidden("a role this route requires is missing"))
     }
 }
+
+impl<V: UnitView> GuardFor<V> for RolesGuard {}
 ```
 
 `get::<M>()` answers the method's value, else its host's, and `get_all::<M>()` every

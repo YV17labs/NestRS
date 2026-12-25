@@ -11,11 +11,13 @@ use std::time::Duration;
 use http::{Extensions, StatusCode, Version};
 
 use nest_rs_config::Namespaced as _;
-use nest_rs_core::__private::Withheld;
+use nest_rs_core::__private::{Withheld, find_in_chain};
 use nest_rs_core::{DecodeError, Problem, ServedAddress, ToProblem, code};
+use nest_rs_guards::Denial;
 
 use crate::HttpConfig;
 use crate::endpoint_guards::NO_GUARD_REMEDY;
+use crate::guard_stage::denial_response;
 use crate::headers::one_of;
 use crate::origin::OriginScheme;
 use crate::problem::{ProblemDetails, problem_response, refusal_response, status_of};
@@ -310,7 +312,7 @@ impl HttpError {
 
     /// The opaque `500` a route's error answers when it neither says a problem
     /// nor renders itself — an `anyhow` chain among them: what the chain
-    /// carries is read for a [`Problem`], and the rest is filed, never answered.
+    /// carries is read for a [`Denial`] and a [`Problem`], and the rest is filed, never answered.
     pub(crate) fn failed(error: BoxError) -> Self {
         Self::with(StatusCode::INTERNAL_SERVER_ERROR, Cause::Error(error))
     }
@@ -482,9 +484,10 @@ impl HttpError {
 
     /// The response this error answers at the edge, for the request `at`
     /// addresses, of `version`: as [`into_response`](Self::into_response) renders
-    /// it, except that a [`Problem`] its cause carries answers its own document
-    /// and an interim status the opaque `500`; the chain a `5xx` answer withholds
-    /// is filed once at `error`, at `warn` behind a `503`, naming the route.
+    /// it, except that a [`Problem`] its cause carries answers its own document,
+    /// as does a [`Denial`] where no status was stated, and an interim status
+    /// the opaque `500`; the chain a `5xx` answer withholds is filed once at
+    /// `error`, at `warn` behind a `503`, naming the route.
     pub(crate) fn answer_at(self, at: ServedAddress<'_>, version: Version) -> Response {
         let (response, withheld) = self.rendered_final(version);
         if let Some(withheld) = withheld {
@@ -529,14 +532,18 @@ impl HttpError {
     }
 
     /// The response [`answer_at`](Self::answer_at) renders, from a borrow,
-    /// filing nothing.
+    /// filing nothing. A denial is answered behind a `500` alone, which nobody
+    /// chose: any other status is the handler's answer.
     pub(crate) fn rendered_ref(&self) -> Response {
-        let problem = self
+        let denial = self
             .chain()
-            .and_then(nest_rs_core::__private::find_in_chain::<Problem>);
-        let mut response = match problem {
-            Some(problem) => problem_response(problem),
-            None => self.0.cause.rendered(self.0.status),
+            .filter(|_| self.0.status == StatusCode::INTERNAL_SERVER_ERROR)
+            .and_then(find_in_chain::<Denial>);
+        let problem = self.chain().and_then(find_in_chain::<Problem>);
+        let mut response = match (denial, problem) {
+            (Some(denial), _) => denial_response(denial),
+            (None, Some(problem)) => problem_response(problem),
+            (None, None) => self.0.cause.rendered(self.0.status),
         };
         response.extensions_mut().extend(self.0.extensions.clone());
         response
@@ -1918,5 +1925,41 @@ mod tests {
             None,
             "it answered all it held"
         );
+    }
+
+    /// What a handler wraps a denial it did not raise in.
+    #[derive(Debug, thiserror::Error)]
+    #[error("the partner did not answer")]
+    struct PartnerError(#[source] Denial);
+
+    /// The status a handler states is its answer, whatever the cause beneath it says.
+    #[tokio::test]
+    async fn a_denial_is_answered_only_where_no_status_was_stated() {
+        let hidden = || Denial::forbidden("post 42 belongs to tenant acme");
+        let refused = || PartnerError(Denial::unauthorized("the partner refused our token"));
+        for (stated, status, filed) in [
+            (HttpError::new(hidden(), StatusCode::NOT_FOUND), 404, None),
+            (
+                HttpError::new(refused(), StatusCode::BAD_GATEWAY),
+                502,
+                Some(Withheld::Failed(
+                    "the partner did not answer: the partner refused our token".to_owned(),
+                )),
+            ),
+        ] {
+            let response = stated.rendered_ref();
+            assert_eq!(response.status(), status);
+            assert_eq!(stated.withheld_behind(response.status()), filed);
+            let body = problem_of(response).await;
+            assert_eq!(body.get("detail"), None, "{body}");
+        }
+
+        let busy = Denial::unavailable(Some(7), "the ledger did not answer");
+        for (denial, status, wait) in [(hidden(), 403, None), (busy, 503, Some("7"))] {
+            let response = HttpError::failed(Box::new(denial)).rendered_ref();
+            assert_eq!(response.status(), status);
+            let retry = response.headers().get(header::RETRY_AFTER);
+            assert_eq!(retry.map(|wait| wait.to_str().unwrap()), wait);
+        }
     }
 }

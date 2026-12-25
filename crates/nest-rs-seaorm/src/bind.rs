@@ -12,8 +12,6 @@ use crate::{Access, Authorized, CrudService, RepoError, ServiceError};
 
 /// Why no row is handed over.
 pub(crate) enum Unbound {
-    /// The id is not a UUID v7.
-    NotV7,
     /// What the unit needs to load it is missing, which its edge files at
     /// `error`, the service beside it.
     Unwired { why: UnwiredBind, provider: String },
@@ -32,9 +30,6 @@ where
     <S::Entity as EntityTrait>::PrimaryKey: PrimaryKeyTrait<ValueType = Uuid>,
     A: ActionMarker,
 {
-    if id.get_version_num() != 7 {
-        return Err(Unbound::NotV7);
-    }
     let unwired = |why| Unbound::Unwired {
         why,
         provider: short_type_name::<S>(),
@@ -58,8 +53,8 @@ where
 
 /// The row `#[authorize(A, bind = S)]` loads for a `#[resource]`, the one its
 /// template's one variable names, handed to its `Authorized<A, E>`
-/// parameter. `None` for an id that is no v7, a row the caller may not have and
-/// one that does not exist: one answer, so a reader cannot tell them apart. An
+/// parameter. `None` for a row the caller may not have and one that does not
+/// exist: one answer, so a reader cannot tell them apart. An
 /// `Err` answers as a handler's own [`ServiceError`] does: a statement cancelled at
 /// its bound its `503`, anything else opaquely, its chain filed.
 pub async fn resource_bind<A, S>(id: Uuid) -> Result<Option<Authorized<A, S::Entity>>, ServiceError>
@@ -70,7 +65,7 @@ where
 {
     match load::<A, S>(id).await {
         Ok(row) => Ok(Some(row)),
-        Err(Unbound::NotV7 | Unbound::Denied | Unbound::Missing) => Ok(None),
+        Err(Unbound::Denied | Unbound::Missing) => Ok(None),
         Err(Unbound::Unwired { why, provider }) => Err(ServiceError::internal_because(
             format!("`{provider}` cannot load the row its resource binds"),
             why,

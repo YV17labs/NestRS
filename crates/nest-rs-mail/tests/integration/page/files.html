@@ -2,3 +2,4 @@
 {% if pdf %}<p>The invoice is attached.</p>{% endif %}
 {% if not photos %}<p>No photo.</p>{% endif %}
 <p>{% for file in names %}{{ file }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+{% for shot in shots %}{% if is_late %}<img src="{{ shot }}" alt="" width="9">{% endif %}{% endfor %}

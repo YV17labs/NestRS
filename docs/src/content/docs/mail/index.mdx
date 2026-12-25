@@ -98,10 +98,11 @@ NESTRS_MAIL__FROM="Publish <no-reply@publish.example>"
 | `smtps://<host>` | TLS from the first byte | 465 |
 | `smtp://<host>` | opened in clear, then STARTTLS, required | 587 |
 | `smtp://<host>?tls=none` | plaintext | 587 |
+| `file:///` | none: every mail is [kept in a folder](#reading-mails-in-development) and none is sent | none |
 | `memory:///` | none: every mail is accepted and none is sent | none |
 
 The certificate and its host are always verified, and a server offering no
-STARTTLS is given neither a credential nor a mail. The boot refuses `memory:///`
+STARTTLS is given neither a credential nor a mail. The boot refuses the last two
 outside a development or test profile. It dials no mail server, so a server that
 is down stops no app.
 
@@ -617,14 +618,20 @@ keep it from sending another at each.
 
 ### Reading mails in development
 
-Run a local mail catcher and point the app at it, in plaintext:
+`file:///` keeps every mail as a page your browser opens, and none leaves your machine. A
+project `nestrs new` wrote starts with it:
 
-```bash title=".env.local"
-NESTRS_MAIL__URL=smtp://localhost:1025?tls=none
+```bash title=".env.development"
+NESTRS_MAIL__URL=file:///
 ```
 
-The catcher shows each mail as its reader would see it, and none leaves your
-machine.
+Open `target/mail/mails.html`: it lists the last 200 mails of every app of the workspace, the
+newest first, and shows each new one by itself. Beside each page, its `.eml` is the whole mail,
+which a mail client opens. `file:///home/ada/mails` names another folder.
+
+A mail's page shows it at the width of a computer and of a telephone, with its text and its
+files. To look at one before anything sends it, [draw it from a
+test](/mail/templates/#looking-at-a-mail).
 
 ### Opening the connection in plaintext
 
@@ -723,7 +730,8 @@ assert_eq!(copy.content(), Some(b"Big news".as_slice()));
 ```
 
 `html()` answers the page, `link("Choose a new password")` where the link saying those words
-goes, and `header("List-Unsubscribe")` one header. A push is listed once its unit
+goes, `images()` [the images](/mail/templates/#showing-an-image) it shows and
+`header("List-Unsubscribe")` one header. A push is listed once its unit
 commits, and never on a rollback, so `assert_not_pushed` and `assert_nothing_pushed()`
 prove the rollback too. One cancelled since stays listed. A
 mail sent at once in a unit is listed at once, whatever becomes of the unit.
@@ -774,11 +782,9 @@ variables overlay, never a `.env` file's
 
 ## Limits
 
-- **An image in a mail is an address on the web.** None travels with the mail to stand among
-  its words ([what a template may hold](/mail/templates/#limits)).
-- **A mail carries 25 MiB of files**, made and stored together. Your server may take less,
-  and refuses the mail for good.
-- **A pushed mail holds about 1.5 MiB of files it made**, since a job is bounded at
+- **A mail carries 25 MiB of files and images**, made and stored together. Your server may
+  take less, and refuses the mail for good.
+- **A pushed mail holds about 1.5 MiB of files and images it made**, since a job is bounded at
   [2 MiB](/queue/#declaring-a-queue). Past it the push fails with `QueueError::TooLarge`:
   attach what is large [by its key](#attaching-a-stored-file).
 - **Sending takes about four times the memory of the files**, once per mail sent at the
@@ -829,12 +835,14 @@ variables overlay, never a `.env` file's
   for one address or `none`.
 - A user with neither a password nor a token fails the boot, and so do both at once, and
   a token beside `?tls=none`.
-- `memory:///` in a deployment fails the boot, which says it accepts every mail and
-  sends none.
+- `file:///` and `memory:///` in a deployment fail the boot, which says that no mail would be
+  sent.
+- A folder no mail can be kept in fails the boot, which names `<PREFIX>_MAIL__URL` and the
+  folder.
 
 ## Going further
 
-- [Writing a mail in HTML](/mail/templates/) — values, conditions, lists, and your own look.
+- [Writing a mail in HTML](/mail/templates/) — values, images, languages, and your own look.
 - [Signing your mails](/mail/deliverability/) — the key, its DNS record and where
   failures return.
 - [Several mailers](/mail/several-mailers/) — a second server, and one that takes over.

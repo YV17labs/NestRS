@@ -283,9 +283,8 @@ pub mod __private {
 ///
 /// **An id and an instant read alike on every edge, an `Option` or not.** A
 /// `Uuid` column is GraphQL's `ID` in a reply and in an input, its text on every
-/// other edge; an input takes a UUID of any version, where a `#[crud]` id
-/// argument, addressing a row the framework minted, takes a v7. A chrono instant —
-/// sea-orm's `DateTimeWithTimeZone`, `DateTimeUtc` or `DateTimeLocal`, chrono's
+/// other edge; an input and a `#[crud]` id argument take a UUID of any version. A
+/// chrono instant — sea-orm's `DateTimeWithTimeZone`, `DateTimeUtc` or `DateTimeLocal`, chrono's
 /// `DateTime<Tz>` — is GraphQL's `DateTime`, written on every edge as chrono's
 /// `Serialize` writes it, `Z` at UTC. The decorator knows both by those names: a
 /// column spelled through an alias of your own keeps async-graphql's mapping,

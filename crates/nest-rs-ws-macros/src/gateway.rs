@@ -1,5 +1,5 @@
-//! `#[gateway]` — struct decorator: construction, `PATH`/`VERSION` and the
-//! connection-level guard wrapping `#[messages]` reads.
+//! `#[gateway]` — struct decorator: construction, `PATH`/`VERSION` and the layers
+//! `#[messages]` reads, the guards of its upgrade and of its messages among them.
 
 use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;
@@ -76,8 +76,19 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
     let interceptor_specs = interceptor_specs(&interceptors, &view);
     let exception_filter_specs = exception_filter_specs(&exception_filters, &view);
     let pipe_specs = scoped_specs(&pipes, quote!(dyn ::nest_rs_ws::__private::GlobalPipe));
-    // The upgrade is an HTTP `GET`: a gateway-scope guard declares
-    // `GuardFor<HttpView>`, not the `GuardFor<WsView>` per-event ones owe.
+    let message_guard_specs = quote! {{
+        #[allow(
+            unused_imports,
+            reason = "the probe's fallback answers for a guard declaring no message, which no lint sees"
+        )]
+        use ::nest_rs_ws::__private::UndeclaredGuard as _;
+        #[allow(unused_mut, reason = "a gateway may bind no guard")]
+        let mut __specs = ::std::vec::Vec::new();
+        #(__specs.extend(<::nest_rs_ws::__private::GuardProbe<#guards>>::__nestrs_spec());)*
+        __specs
+    }};
+    // The upgrade is an HTTP `GET`, so every one of them owes `GuardFor<HttpView>`; the
+    // probe above asks which decide a message too.
     let capability_bounds = guard_capability_bounds(
         guards.iter(),
         quote!(::nest_rs_guards::GuardFor<::nest_rs_ws::__private::nest_rs_http::HttpView>),
@@ -118,6 +129,15 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
                 -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec>
             {
                 #edge_guard_specs
+            }
+
+            /// Those of them that declare they check a message, run on each of its
+            /// messages.
+            #[doc(hidden)]
+            pub fn __nestrs_gateway_guard_specs()
+                -> ::std::vec::Vec<::nest_rs_guards::__private::GuardSpec>
+            {
+                #message_guard_specs
             }
 
             /// The gateway's `#[use_interceptors(...)]`, around each of its messages.

@@ -272,9 +272,8 @@ An exposed column reads in one type on every edge:
 | `Date`, `Time`, `DateTime` (naive) | `"2026-10-08"`, `format: date`; `"12:30:00.250"`, `format: partial-time`; `"2026-10-08T12:30:00.250"`, `format: partial-date-time` | `NaiveDate`, `NaiveTime`, `NaiveDateTime` |
 
 An instant is one RFC 3339 string everywhere, `Z` at UTC, its fraction to the
-precision the column holds. An input takes a UUID of any version, a client's
-`crypto.randomUUID()` included, where a `#[crud]` id argument takes the v7 the
-framework minted.
+precision the column holds. An input and a `#[crud]` id argument take a UUID of any
+version, a client's `crypto.randomUUID()` included.
 
 In Rust, `Uuid::from(row.id)` and `row.created_at.as_ref()` read a wire row
 back, and `id.into()` builds an input's id. `#[expose]` knows these types by
@@ -971,7 +970,7 @@ or missing](/authz/#binding-a-route-to-a-row)).
 saying who publishes: its audit row goes through `Creatable`, whose grant pins
 the actor, and `PostError` answers its own `409` through `ToProblem`.
 
-An id that is no UUID v7 is a `400` before any query. A host whose module does
+An id that is no UUID is a `400` before any query. A host whose module does
 not import the service's own fails the boot. On HTTP the route's whole path
 names the id alone; on GraphQL, an `id` parameter of your own is `E0415`,
 reported against the impl block's attribute: drop the parameter.

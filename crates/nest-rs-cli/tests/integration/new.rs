@@ -486,6 +486,40 @@ fn the_scaffold_leaves_validator_to_the_framework() {
     assert!(!cargo.contains("validator"), "{cargo}");
 }
 
+/// Cargo warns of any other at each command.
+#[test]
+fn a_new_workspace_declares_no_dependency_a_member_does_not_name() {
+    let dir = tempfile::tempdir().unwrap();
+    run_ok(dir.path(), &["new", "acme"]);
+    let root = dir.path().join("acme");
+    let manifest = |path: &Path| -> toml_edit::DocumentMut {
+        fs::read_to_string(root.join(path))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let members: Vec<_> = files_under(&root)
+        .into_keys()
+        .filter(|path| path.ends_with("Cargo.toml") && path != Path::new("Cargo.toml"))
+        .map(|path| manifest(&path))
+        .collect();
+    let named = |name: &str| {
+        members.iter().any(|member| {
+            ["dependencies", "dev-dependencies"]
+                .iter()
+                .any(|table| member.get(table).is_some_and(|it| it.get(name).is_some()))
+        })
+    };
+    let workspace = manifest(Path::new("Cargo.toml"));
+    let declared = workspace["workspace"]["dependencies"].as_table().unwrap();
+    let unnamed: Vec<&str> = declared
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| !named(name))
+        .collect();
+    assert_eq!(unnamed, [""; 0]);
+}
+
 /// The libraries the transport runs on are its own, and so was the library it
 /// replaced: no manifest the scaffold writes names one, so an app reaches HTTP
 /// through `nest-rs` alone.

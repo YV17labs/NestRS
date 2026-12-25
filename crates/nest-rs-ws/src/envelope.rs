@@ -3,13 +3,16 @@ use std::cell::Cell;
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::{Withheld, find_in_chain};
+use nest_rs_core::__private::{Withheld, find_in_chain, withheld_over};
 use nest_rs_core::{
     Code, DecodeError, Failure, Handler, OPAQUE_CLIENT_MESSAGE, Problem, ServedAddress, ToProblem,
     code,
 };
+use nest_rs_guards::Denial;
 use nest_rs_pipes::PipeError;
 use serde::{Deserialize, Serialize};
+
+use crate::guard_stage::denial_to_ws_error;
 
 /// What an event no handler serves is answered.
 const UNKNOWN_EVENT: &str = "unknown event";
@@ -495,10 +498,16 @@ pub(crate) fn file(withheld: Withheld, path: Option<&str>, event: Option<&str>) 
 }
 
 /// The frame a failure's chain carries, else the opaque one. A frame the
-/// chain says — a [`WsError`], a client [`Problem`] — is a refusal and
-/// withholds nothing, but what a [`WsError`] keeps itself, `.opaque()`'s
-/// chain.
+/// chain says — a [`Denial`], a [`WsError`], a client [`Problem`] — is a refusal and
+/// withholds nothing, but the chain behind a `5xx` and what a [`WsError`] keeps
+/// itself, `.opaque()`'s chain.
 pub(crate) fn chain_rendered(error: &(dyn Error + 'static)) -> Rendered {
+    if let Some(denial) = find_in_chain::<Denial>(error) {
+        return Rendered {
+            frame: denial_to_ws_error(denial.clone()),
+            withheld: withheld_over(denial.http_status(), error, None),
+        };
+    }
     let Some(frame) = find_in_chain::<WsError>(error) else {
         return match find_in_chain::<Problem>(error) {
             Some(problem) => problem_rendered(error, problem),
@@ -520,7 +529,7 @@ pub(crate) fn problem_rendered(error: &(dyn Error + 'static), problem: &Problem)
         .cloned();
     Rendered {
         frame: WsError::from_problem(problem),
-        withheld: nest_rs_core::__private::withheld_over(problem.status(), error, kept),
+        withheld: withheld_over(problem.status(), error, kept),
     }
 }
 

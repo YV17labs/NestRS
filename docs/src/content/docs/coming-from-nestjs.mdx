@@ -86,6 +86,9 @@ outside the caller's org answers `403`, an absent one `404`.
 | `@nestjs/resilience` | `#[resilient(...)]` ([carrying it over](#carrying-resilience-over)) |
 | `@nestjs/mail`: `mailer.send(WelcomeMail, { to, data })` | `#[mail]`, its struct pushed on `MailQueue` or sent by `Mailer` ([Mail](/mail/)) |
 | a mail's template, its layout, its derived text | [an HTML file named after the struct](/mail/templates/), compiled with the app |
+| a mail's locale variants | [`subject("en" = "…", "fr" = "…")`](/mail/templates/#writing-in-several-languages), one HTML file per language |
+| an image attached with a `cid` | [`<img src="logo.png">`](/mail/templates/#showing-an-image), a file beside the template or a field |
+| the file transport | [`<PREFIX>_MAIL__URL=file:///`](/mail/#reading-mails-in-development), each mail a page to open |
 | a mail's attachments, its headers | [a field holding a `MailAttachment`](/mail/#carrying-files), [`headers(…)`](/mail/#writing-headers) |
 | `InMemoryMailTransport` | [`mail_capture()`](/mail/#testing), and `link()` to follow a mail's link |
 | `SmtpTransport`'s `dkim` | [`<PREFIX>_MAIL__DKIM_*`](/mail/deliverability/) |
@@ -176,7 +179,9 @@ pub struct ApiModule;
 ```
 
 An HTTP route no guard covers refuses the boot, which names it. A guard also
-bound on a controller runs once per request.
+bound on a controller runs once per request. One on a gateway decides each of its
+messages, as there, and [the connection first](/ws/#guards-and-posture), which no
+guard decides there.
 
 ### Opening a route
 

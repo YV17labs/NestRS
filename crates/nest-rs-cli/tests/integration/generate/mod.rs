@@ -4,6 +4,7 @@ mod adapter;
 mod auth;
 mod entity;
 mod feature;
+mod mail;
 mod migration;
 mod resource;
 mod support;

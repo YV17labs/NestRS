@@ -115,11 +115,11 @@
 //!
 //! # Guards and lifecycle hooks
 //!
-//! - **Connection-level**: `#[use_guards]` on the gateway struct reuses the
-//!   HTTP `Guard` trait and runs on the upgrade request.
-//! - **Per-message**: `#[use_guards]` beside a `#[subscribe_message]` runs
-//!   `Guard::check` on the message's [`WsView`] (global + per-message, deduped
-//!   by `TypeId`) each time the event fires.
+//! - **On the gateway struct**, `#[use_guards]` decides the upgrade request, in
+//!   `Guard::check_http`, then each message, in `Guard::check` on its [`WsView`], for a
+//!   guard declaring `GuardFor<WsView>`.
+//! - **Beside a `#[subscribe_message]`**, it decides that message: the pool's, the
+//!   gateway's, then its own, deduped by `TypeId`.
 //!
 //! `#[use_interceptors]`, `#[use_exception_filters]` and `#[use_pipes]` bind on
 //! the gateway, for each of its messages, and beside a `#[subscribe_message]`,
@@ -144,7 +144,7 @@
 //! stage, its guard stage (the app's pool and the gateway's `#[use_guards]`)
 //! and the app's exception filters. Each message then runs through the same
 //! pipeline as a route, as a `ws.message` unit: the unit stage, its guard stage
-//! (the app's pool, the message's own guards, then the class gate its posture
+//! (the app's pool, the gateway's, the message's own, then the class gate its posture
 //! declares), its exception filters (the message's, the gateway's, the app's),
 //! its handler stage (the app's interceptors, the gateway's
 //! `#[use_interceptors]`, the message's) and its tail — the data pipes, the
@@ -204,7 +204,9 @@ pub mod __private {
         ReplyOutcome, ReplyValue, ReplyValueFallback, decode_payload, reply_at,
     };
     pub use crate::gateway::{GATEWAY_LABEL, gateway_endpoint, served_path, wire_gateway};
-    pub use crate::guard_stage::{MessageGuards, message_guard_stage, refused_origin};
+    pub use crate::guard_stage::{
+        GuardProbe, MessageGuards, UndeclaredGuard, message_guard_stage, refused_origin,
+    };
     pub use crate::message::{DeclaredMessage, MessageTable};
     pub use crate::module::RUNTIME;
     pub use crate::registries::WsRegistryEntry;

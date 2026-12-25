@@ -10,23 +10,16 @@ use nest_rs_authz::graphql::forbidden;
 use crate::error::RepoError;
 use crate::{Access, Authorized, CrudService, ServiceError};
 
-/// Parse a by-id argument as a UUID v7, or refuse with the stable code
-/// `INVALID_ARGUMENT`; `#[crud]` emits calls to it.
+/// Parse a by-id argument as a UUID, of any version, or refuse with the stable
+/// code `INVALID_ARGUMENT`; `#[crud]` emits calls to it.
 #[expect(
     clippy::map_err_ignore,
     reason = "the refusal is the client's 400: it names the expected shape, never a parser's internals"
 )]
-pub fn parse_v7(id: &str) -> Result<Uuid> {
-    let invalid = || {
-        problem_error(
-            &Problem::new(400, code::INVALID_ARGUMENT).with_detail(nest_rs_core::UUID_V7_REQUIRED),
-        )
-    };
-    let parsed = Uuid::parse_str(id).map_err(|_| invalid())?;
-    if parsed.get_version_num() != 7 {
-        return Err(invalid());
-    }
-    Ok(parsed)
+pub fn parse_id(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|_| {
+        problem_error(&Problem::new(400, code::INVALID_ARGUMENT).with_detail("id must be a UUID"))
+    })
 }
 
 /// What a load that failed answers: a statement cancelled at its bound the class a
@@ -73,7 +66,7 @@ where
         return Err(problem_error(&Problem::new(500, code::INTERNAL)));
     };
     nest_rs_authz::graphql::ability()?;
-    let id = parse_v7(id)?;
+    let id = parse_id(id)?;
     match service
         .access(A::ACTION, id)
         .await

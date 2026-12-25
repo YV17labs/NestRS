@@ -408,10 +408,10 @@ async fn a_query_bound_for_a_visitor_loads_and_answers_by_its_grant() {
 }
 
 /// The id a bound operation reads is GraphQL's `ID`, as a reply and a write's
-/// input carry it, and one that is no UUID v7 is refused before any load, in the
-/// framework's sentence, quoting nothing it was sent.
+/// input carry it, whichever system drew it, and one that is no UUID is refused
+/// before any load, in the framework's sentence, quoting nothing it was sent.
 #[tokio::test]
-async fn a_bound_operation_reads_an_id_held_to_a_uuid_v7() {
+async fn a_bound_operation_reads_an_id_held_to_a_uuid() {
     let app = crate::over_an_unconnected_pool()
         .module::<VisitedModule>()
         .build()
@@ -447,17 +447,17 @@ async fn a_bound_operation_reads_an_id_held_to_a_uuid_v7() {
     assert_eq!(field["args"][0]["type"]["kind"], "NON_NULL", "{typed}");
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
-    let not_v7 = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-    let refused = ask(format!(r#"{{ visitedNote(id: "{not_v7}") {{ title }} }}"#)).await;
+    let read = |id: &str| ask(format!(r#"{{ visitedNote(id: "{id}") {{ title }} }}"#));
+    let of_another_system = read("67e55044-10b1-426f-9247-bb680e5fe0c8").await;
+    let found = &of_another_system["data"]["visitedNote"];
+    assert_eq!(found["title"], "seen", "{of_another_system}");
+
+    let refused = read("67e55044-not-a-uuid").await;
     let error = &refused["errors"][0];
     assert_eq!(error["extensions"]["code"], "INVALID_ARGUMENT", "{refused}");
-    assert_eq!(
-        error["message"],
-        nest_rs_core::UUID_V7_REQUIRED,
-        "{refused}"
-    );
+    assert_eq!(error["message"], "id must be a UUID", "{refused}");
     assert!(
-        !refused.to_string().contains(not_v7),
+        !refused.to_string().contains("67e55044"),
         "quotes the value: {refused}"
     );
 }

@@ -85,6 +85,17 @@ pub(crate) fn link(html: &str, words: &str) -> Option<String> {
     None
 }
 
+/// The language the page `html` says it is in, where it is written as a tag is (RFC 5646).
+pub(crate) fn language(html: &str) -> Option<String> {
+    let page = tokens(html).find_map(|token| match token {
+        Token::StartTag(tag) if *tag.name == b"html" => Some(tag),
+        _ => None,
+    });
+    let is_written = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    let tag = attribute(&page?, "lang")?;
+    (!tag.is_empty() && tag.bytes().all(is_written)).then_some(tag)
+}
+
 fn tokens(html: &str) -> impl Iterator<Item = Token> {
     let mut emitter = DefaultEmitter::default();
     // What a style holds is no tag.
@@ -436,6 +447,21 @@ mod tests {
             assert_eq!(is_followed, !opens.is_empty(), "{repeated}");
             assert!(said.matches("word").count() >= 5_000, "{repeated}");
             assert!(said.len() < 4 * html.len(), "{repeated}: {}", said.len());
+        }
+    }
+
+    #[test]
+    fn a_page_says_its_language_by_a_tag_and_by_nothing_else() {
+        for (html, said) in [
+            (
+                "<!doctype html>\n<html class=\"a\" lang='pt-BR'>",
+                Some("pt-BR"),
+            ),
+            ("<html lang=\"\"><p lang=\"fr\">x</p>", None),
+            ("<html lang=\"../../fr\">", None),
+            ("<p>x</p>", None),
+        ] {
+            assert_eq!(language(html).as_deref(), said, "{html}");
         }
     }
 

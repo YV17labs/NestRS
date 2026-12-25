@@ -274,6 +274,26 @@ pub struct EntityTarget {
     pub dry_run: bool,
 }
 
+/// `g mail` takes the feature a mail joins and the mail's own name, or `--layout` in their place.
+#[derive(Args, Debug)]
+pub struct MailTarget {
+    /// Feature the mail joins and its name: `posts/post_published` (⇒ `PostPublishedMail`).
+    #[arg(required_unless_present = "layout")]
+    pub target: Option<String>,
+
+    /// Write what stands around every mail, `src/mails/layout.html`, to be changed.
+    #[arg(long, conflicts_with = "target")]
+    pub layout: bool,
+
+    /// Workspace root or working directory (default: auto-discover from cwd).
+    #[arg(long, short = 'p')]
+    pub path: Option<PathBuf>,
+
+    /// Print what would be written without touching the filesystem.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
 /// `g auth` takes no name — a workspace has exactly one auth adapter.
 #[derive(Args, Debug)]
 pub struct AuthTarget {
@@ -305,6 +325,8 @@ pub enum GenerateCommand {
     /// there. The name after the slash is the entity's own — `g entity posts`
     /// writes `Post`, `g entity posts/comment` writes `Comment`.
     Entity(EntityTarget),
+    /// A mail in an existing feature: its type, its HTML beside it, and a test that draws it.
+    Mail(MailTarget),
     /// The app's authn/authz adapter (Claims, AuthnGuard, AuthzAbility, AuthzGuard).
     Auth(AuthTarget),
     /// A SeaORM migration, registered in both lib.rs and migrator.rs (`nestrs_outbox`,
@@ -402,6 +424,7 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
             path: t.path,
             dry_run: t.dry_run,
         }),
+        Mail(t) => commands::run_mail(t.target.as_deref(), t.path, t.dry_run),
         Auth(t) => commands::run_auth(commands::AuthOptions {
             path: t.path,
             app: t.app,

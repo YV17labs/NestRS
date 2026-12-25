@@ -303,7 +303,7 @@ async fn another_principals_delete_closes_nothing() {
         delete(&app, "no-such-session", "bob").await,
     )
     .await;
-    expect_refused(&logs, &session, "close_session");
+    expect_refused(&logs, &session, "has_session");
     assert!(
         serves(&app, &session, Some("alice")).await,
         "the session stays open"

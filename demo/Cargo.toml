@@ -16,7 +16,7 @@ homepage = "https://nestrs.dev"
 [workspace.dependencies]
 nest-rs = { path = "../crates/nest-rs", features = ["http", "config", "database", "seaorm", "graphql", "ws", "mcp", "queue", "redis-queue", "redis-throttler", "redis-schedule", "schedule", "events", "authn", "authz", "oauth-client", "oauth-server", "oauth-resource", "social", "opentelemetry", "openapi", "health", "throttler", "server-timing", "guards", "pipes", "storage"] }
 
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.55", features = ["full"] }
 tracing = "0.1"
 thiserror = "2.0"
 anyhow = "1.0"
@@ -27,7 +27,7 @@ bytes = "1.12"
 futures-util = "0.3"
 async-trait = "0.1"
 parking_lot = "0.13"
-uuid = { version = "1.29", features = ["v7", "serde"] }
+uuid = { version = "1.30", features = ["v7", "serde"] }
 sea-orm = { version = "=2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-uuid"] }
 sea-orm-migration = { version = "=2.0", features = ["sqlx-postgres", "runtime-tokio-rustls"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

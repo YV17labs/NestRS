@@ -7,11 +7,11 @@ use nest_rs_core::{Container, Correlation, Posture, Problem, code, current_reque
 use nest_rs_http::__private::{CanonicalHost, framework_sentence};
 use nest_rs_http::ResponseError as _;
 use nest_rs_http::{
-    Body, BoxEndpoint, DetachedWork, Endpoint, HeaderValue, Method, Request, Response, Result,
+    Body, BoxEndpoint, DetachedWork, Endpoint, Method, Request, Response, Result,
     StatusCode, header, normalize_error_response,
 };
 use rmcp::ServerHandler;
-use rmcp::model::{ClientJsonRpcMessage, ClientRequest, JsonRpcError};
+use rmcp::model::{ClientJsonRpcMessage, ClientRequest};
 use rmcp::transport::common::http_header::HEADER_SESSION_ID;
 use rmcp::transport::streamable_http_server::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::store::SessionStore;
@@ -33,7 +33,7 @@ use nest_rs_database::UnitOfWork;
 /// trying again.
 const SESSION_RETRY_AFTER_SECS: u32 = 5;
 
-// rmcp 3.11 quotes what a client sent at every level, `error` included: the
+// rmcp quotes what a client sent at every level, `error` included: the
 // session id a client named, when the session store fails to load it. The
 // mount's sessions and store say its failure lines instead (`sessions.rs`).
 nest_rs_core::inventory::submit! {
@@ -345,20 +345,6 @@ impl SessionCap {
     }
 }
 
-/// The answer to a body rmcp could not read as a message, `refused`: input
-/// the server cannot accept, refused `400`, its error carrying no id, since
-/// none could be read.
-fn unread(refused: McpError) -> Response {
-    match serde_json::to_vec(&JsonRpcError::new(None, refused)) {
-        Ok(body) => Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .content_type(HeaderValue::from_static("application/json"))
-            .body(body),
-        // Unreachable: an error always serializes.
-        Err(_) => Problem::new(500, code::INTERNAL).as_response(),
-    }
-}
-
 /// The line of a request rmcp refused for its `Host`: rmcp's own quotes the
 /// `Host`, and is under its clamp.
 fn host_refused() {
@@ -381,11 +367,7 @@ fn host_refused() {
 /// `-32601` carrying none takes the `NOT_FOUND` class — and says its code's
 /// words; any other body is the status's problem document.
 /// A refusal in one of rmcp's sentences quoting nothing the request carried
-/// keeps it: the message, or the problem's `detail`. The one status changed
-/// is rmcp's `415` for a body typed JSON it could not read as a message: the
-/// media type is right and the body is not, so it is input the server cannot
-/// accept, answered `400` with a JSON-RPC error no id could be read for (MCP's
-/// Streamable HTTP transport, *Sending Messages*).
+/// keeps it: the message, or the problem's `detail`.
 async fn said_by_kind(response: Response) -> Response {
     if response.status().is_success() {
         return response;
@@ -401,11 +383,6 @@ async fn said_by_kind(response: Response) -> Response {
     });
     head.headers.remove(header::CONTENT_LENGTH);
     let text = std::str::from_utf8(&refusal).ok();
-    if head.status == StatusCode::UNSUPPORTED_MEDIA_TYPE
-        && let Some(refused) = text.and_then(unread_message)
-    {
-        return unread(refused);
-    }
     match jsonrpc_said_by_kind(&refusal, head.status) {
         Some(answer) => Response::from_parts(head, Body::from(answer)),
         None => {
@@ -427,6 +404,12 @@ fn jsonrpc_said_by_kind(refusal: &[u8], status: StatusCode) -> Option<Vec<u8>> {
     let mut answer: serde_json::Value = serde_json::from_slice(refusal).ok()?;
     let slot = answer.get_mut("error")?;
     let mut error: McpError = serde_json::from_value(slot.take()).ok()?;
+    if let Some(unread) = unread_message(&error) {
+        *slot = serde_json::to_value(unread).ok()?;
+        // MCP's Streamable HTTP transport, *Sending Messages*: it has no `id`.
+        answer.as_object_mut()?.remove("id");
+        return serde_json::to_vec(&answer).ok();
+    }
     if !is_transport_message(&error.message) {
         let said = said_by_code(error.code)
             .or_else(|| status.canonical_reason())

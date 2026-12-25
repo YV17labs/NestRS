@@ -390,3 +390,14 @@ fn a_value_is_given_owned_or_borrowed() {
         assert_eq!(written([borrowed]), written([owned]));
     }
 }
+
+#[test]
+fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
+    let each = || (0..65_536).map(|id| Post::id.eq(id));
+    let began = std::time::Instant::now();
+    let any = each().fold(Condition::never(), |held, one| held | one);
+    let all = each().fold(Condition::always(), |held, one| held & one);
+    let took = began.elapsed();
+    drop((any, all));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}

@@ -191,23 +191,31 @@ impl Node {
     /// What meets each of `nodes`, a group of them counting for those it holds: how many calls
     /// said them changes nothing.
     pub(crate) fn all(nodes: impl IntoIterator<Item = Self>) -> Self {
-        let nodes = nodes.into_iter().flat_map(Self::operands);
-        Self::one_or(nodes.filter(|node| !node.is_always()).collect(), Self::All)
+        Self::group(nodes, Self::operands, Self::All)
     }
 
     /// The same, of what meets any of them.
     pub(crate) fn any(nodes: impl IntoIterator<Item = Self>) -> Self {
-        let nodes = nodes.into_iter().flat_map(|node| match node {
+        let held = |node| match node {
             Self::Any(nodes) => nodes,
             node => vec![node],
-        });
-        Self::one_or(nodes.collect(), Self::Any)
+        };
+        Self::group(nodes, held, Self::Any)
     }
 
-    fn one_or(mut nodes: Vec<Self>, group: fn(Vec<Self>) -> Self) -> Self {
-        match nodes.len() {
-            1 => nodes.remove(0),
-            _ => group(nodes),
+    /// `nodes` in one `group`, each giving what it `held`. The first one's list is kept and grows: a
+    /// condition said in thousands of calls would otherwise be moved whole by each.
+    fn group(
+        nodes: impl IntoIterator<Item = Self>,
+        held: impl Fn(Self) -> Vec<Self>,
+        group: fn(Vec<Self>) -> Self,
+    ) -> Self {
+        let mut nodes = nodes.into_iter();
+        let mut all = nodes.next().map(&held).unwrap_or_default();
+        nodes.for_each(|node| all.extend(held(node)));
+        match all.len() {
+            1 => all.remove(0),
+            _ => group(all),
         }
     }
 
@@ -215,6 +223,7 @@ impl Node {
     pub(crate) fn operands(self) -> Vec<Self> {
         match self {
             Self::All(nodes) => nodes,
+            node if node.is_always() => Vec::new(),
             node => vec![node],
         }
     }

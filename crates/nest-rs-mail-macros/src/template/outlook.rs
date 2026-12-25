@@ -10,8 +10,10 @@ pub(crate) fn tell(nodes: &mut Vec<Node>) {
         let mut node = node;
         node.runs().into_iter().for_each(tell);
         match node {
-            Node::Element(element) if element.name == "div" && pads(&element.style) => {
-                nodes.extend(cell(element));
+            Node::Element(element)
+                if element.name == "div" && is_block(&element.style) && pads(&element.style) =>
+            {
+                nodes.extend(celled(element));
             }
             Node::Element(element) if element.name == "a" && pads(&element.style) => {
                 nodes.push(Node::Element(spaced(element)));
@@ -25,18 +27,35 @@ fn pads(style: &Style) -> bool {
     padding(style) != [0; 4]
 }
 
-/// `block` as a table of one cell, which every client draws alike.
-fn cell(mut block: Element) -> [Node; 3] {
+/// Whether it stands on lines of its own, and is shown.
+fn is_block(style: &Style) -> bool {
+    let mut set = style.iter().filter(|(property, _)| *property == "display");
+    set.all(|(_, value)| value == "block")
+}
+
+/// `block` as it is, but in Outlook, which reads a table of one cell in its place.
+fn celled(mut block: Element) -> [Node; 3] {
+    let raw = |html: &str| Node::Raw(html.to_owned());
+    let mut cell = block.style.clone();
     let is_around = |it: &str| it.starts_with("margin") || matches!(it, "width" | "max-width");
-    let around = block.style.split(is_around).said();
-    block.name = "td".to_owned();
+    let around = cell.split(is_around).said();
+    let align = block.attributes.iter().filter(|it| it.name == "align");
+    let align: String = align
+        .map(|it| format!(" align=\"{}\"", it.at.said()))
+        .collect();
+    if let Some(held) = &mut block.children {
+        held.insert(0, raw("<!--<![endif]-->"));
+        held.push(raw("<!--[if !mso]><!-->"));
+    }
     [
         Node::Raw(format!(
-            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-             border=\"0\"{around}><tr>"
+            "<!--[if mso]><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" \
+             cellspacing=\"0\" border=\"0\"{around}><tr><td valign=\"top\"{align}{}><![endif]-->\
+             <!--[if !mso]><!-->",
+            cell.said()
         )),
         Node::Element(block),
-        Node::Raw("</tr></table>".to_owned()),
+        raw("<!--<![endif]--><!--[if mso]></td></tr></table><![endif]-->"),
     ]
 }
 

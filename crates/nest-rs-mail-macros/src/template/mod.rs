@@ -899,15 +899,26 @@ mod tests {
     }
 
     #[test]
-    fn outlook_pads_a_cell_in_a_block_s_place_and_spaces_around_a_link_s_words() {
+    fn outlook_pads_a_cell_around_a_block_and_spaces_around_a_link_s_words() {
         let page = written(
-            "<div class=\"panel\">x</div><a class=\"button\" href=\"https://acme.test\">Go</a>",
+            "<div class=\"panel\" align=\"right\">x</div><a class=\"button\" href=\"https://acme.test\">Go</a>",
         );
         let page = page.expect("a page");
-        let panel = "border=\"0\" style=\"margin:0 0 16px\"><tr><td style=\"padding:16px 16px 8px;";
-        assert!(page.contains(panel), "{page}");
+        // Every other client is shown the block, and Outlook the cell alone.
+        const SAYS: &str =
+            "padding:16px 16px 8px;background-color:#f4f4f5;border-left:4px solid #2563eb";
+        let panel = format!(
+            "border=\"0\" style=\"margin:0 0 16px\"><tr><td valign=\"top\" align=\"right\" style=\"{SAYS}\"><![endif]-->\
+             <!--[if !mso]><!--><div align=\"right\" style=\"margin:0 0 16px;{SAYS}\"><!--<![endif]-->x\
+             <!--[if !mso]><!--></div><!--<![endif]--><!--[if mso]></td></tr></table><![endif]-->"
+        );
+        assert!(page.contains(&panel), "{page}");
         let space = "mso-font-width:400%;mso-text-raise:18pt\" hidden>&#8202;&#8202;&#8202;</i><![endif]-->Go<!--[if mso]>";
         assert!(page.contains(space), "{page}");
+        // What is no block of its own line is left as it is.
+        let badge = "<div style=\"display:inline-block;padding:4px\">New</div>";
+        let page = written(badge).expect("a page");
+        assert!(page.contains(badge), "{page}");
     }
 
     #[test]

@@ -223,7 +223,7 @@ impl<'a> Sheet<'a> {
 }
 
 /// What an element's `style` says, a property once.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Style(Vec<(String, String)>);
 
 impl Style {

@@ -47,12 +47,12 @@ pub enum GraphqlSite {
     /// A `#[field_resolver]`: its resolver's and method's guards run, the pool
     /// does not — the root field of the same request already ran it, and
     /// folding it again would run it once per parent. It decided there about the
-    /// root, so it stands in for no guard bound here. Where the resolver declares a
-    /// `#[meta]`, which that root has not, the pool runs here too, once per parent.
+    /// root, so it stands in for no guard bound here.
     Field,
     /// An `#[entity]`, reached only through `_entities`, whose federation site
-    /// runs the pool once per field: as [`Field`](Self::Field), once per
-    /// representation where the entity or its resolver declares a `#[meta]`.
+    /// runs the pool once per field: as [`Field`](Self::Field), but where the
+    /// entity or its resolver declares a `#[meta]`, which that site has not. The
+    /// pool runs here then, once per representation, to read it.
     Entity,
     /// `_service` or `_entities`, which no resolver declares: `_entities`' whole
     /// chain is the pool, `_service`'s adds what else its request ran that
@@ -66,7 +66,7 @@ impl GraphqlSite {
     fn bucket(self, handler: &Handler) -> GlobalBucket {
         match self {
             Self::Operation | Self::Federation => GlobalBucket::Fold,
-            Self::Entity | Self::Field if declares_meta(handler) => GlobalBucket::Fold,
+            Self::Entity if declares_meta(handler) => GlobalBucket::Fold,
             Self::Entity | Self::Field => GlobalBucket::Ignore,
         }
     }
@@ -142,11 +142,7 @@ pub fn field_guard_stage(
         method,
         force,
     };
-    let mut chain = compose_site_chain(container, label, sources, site.bucket(handler))?;
-    if site == GraphqlSite::Field {
-        // The root field took the caller's question, under a posture this one does not say.
-        chain.retain(|guard| !guard.layer.__reads_no_meta());
-    }
+    let chain = compose_site_chain(container, label, sources, site.bucket(handler))?;
     let request_chain = || {
         carried_request_chain::<GraphqlView>(container, label)
             .map_err(|unresolved| unresolved.to_string())

@@ -137,7 +137,6 @@ mod field_probe;
 mod handler;
 mod host_runtime;
 mod http_token;
-mod identifier;
 mod injected_factory;
 mod injects;
 mod instance;
@@ -219,7 +218,6 @@ pub use exception_filter::{
 };
 pub use factory_inputs::FactoryInputs;
 pub use handler::{Handler, Posture, Reflector};
-pub use identifier::UUID_V7_REQUIRED;
 pub use instance::{Instance, Instanced, Unnamed};
 pub use interceptor::{GlobalInterceptorList, GlobalInterceptors, Interceptor, Next};
 pub use job::{JOB_TIMEOUT, JobTimeoutError};

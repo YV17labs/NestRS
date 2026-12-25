@@ -55,17 +55,6 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     } = cfg.types(&host, &self_ty, &quote!(#edge::PATH_PARAMETERS), ops);
     let noun = resource_noun(&host, "Controller");
 
-    // Emitted as a path, not interpolated: the loader `bind = Service` runs on
-    // every edge enforces the same rule and must read the same sentence.
-    let id_v7_check: TokenStream2 = quote! {
-        if __id.0.get_version_num() != 7 {
-            return ::core::result::Result::Err(::nest_rs_http::HttpError::from(
-                ::nest_rs_http::ProblemDetails::bad_request()
-                    .with_detail(::nest_rs_core::UUID_V7_REQUIRED),
-            ));
-        }
-    };
-
     let access_refused: TokenStream2 = quote! {
         ::nest_rs_seaorm::Access::Denied => ::core::result::Result::Err(
             ::nest_rs_http::HttpError::from_status(::nest_rs_http::StatusCode::FORBIDDEN),
@@ -140,7 +129,6 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
                 &self,
                 __id: ::nest_rs_http::Path<::nest_rs_seaorm::__private::uuid::Uuid>,
             ) -> ::nest_rs_http::Result<::nest_rs_http::Json<#output>> {
-                #id_v7_check
                 match ::nest_rs_seaorm::CrudService::access(
                     #service(self),
                     ::nest_rs_authz::Action::Read,
@@ -199,7 +187,6 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
                 __id: ::nest_rs_http::Path<::nest_rs_seaorm::__private::uuid::Uuid>,
                 __body: ::nest_rs_http::Json<#update>,
             ) -> ::nest_rs_http::Result<::nest_rs_http::Json<#output>> {
-                #id_v7_check
                 match ::nest_rs_seaorm::CrudService::access(
                     #service(self),
                     ::nest_rs_authz::Action::Update,
@@ -239,7 +226,6 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
                 &self,
                 __id: ::nest_rs_http::Path<::nest_rs_seaorm::__private::uuid::Uuid>,
             ) -> ::nest_rs_http::Result<()> {
-                #id_v7_check
                 match ::nest_rs_seaorm::CrudService::access(
                     #service(self),
                     ::nest_rs_authz::Action::Delete,

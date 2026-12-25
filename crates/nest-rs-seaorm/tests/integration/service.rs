@@ -1,8 +1,9 @@
 //! `src/service.rs` in process: a `#[crud]` create a grant's `.fields` refuses
 //! answers `403` on HTTP and GraphQL, naming the input's field by its client's
 //! spelling, on a pool whose every acquire is refused, so an attempt at a statement
-//! would answer its `500`; a service's `?` on the same refusal; and a `#[crud]` id
-//! argument, GraphQL's `ID`, refused before any load unless a UUID v7.
+//! would answer its `500`; a service's `?` on the same refusal; and the id a `#[crud]`
+//! operation looks for, whichever system drew it, refused before any load where it is
+//! no UUID.
 
 use std::sync::Arc;
 
@@ -10,7 +11,9 @@ use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard};
 use nest_rs_core::{code, injectable, module};
 use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, resolver};
 use nest_rs_http::{EndpointGuards, StatusCode, controller};
-use nest_rs_seaorm::{Creatable, CrudService, SeaOrmDatabaseModule, ServiceError, expose};
+use nest_rs_seaorm::{
+    Creatable, CrudService, Deletable, SeaOrmDatabaseModule, ServiceError, Updatable, expose,
+};
 use nest_rs_testing::{LogCapture, TestApp};
 use sea_orm::Set;
 use serde_json::{Value, json};
@@ -28,7 +31,7 @@ mod note {
         #[sea_orm(primary_key, auto_increment = false)]
         #[expose]
         pub id: Uuid,
-        #[expose(input(create))]
+        #[expose(input(create, update))]
         pub title: String,
         #[sea_orm(column_name = "review_state")]
         #[expose(input(create))]
@@ -53,6 +56,12 @@ impl Creatable for NotesService {
     type Create = note::CreateNote;
 }
 
+impl Updatable for NotesService {
+    type Update = note::UpdateNote;
+}
+
+impl Deletable for NotesService {}
+
 impl NotesService {
     /// A body naming a column of its own, past `#[crud]`'s input.
     async fn stamp(&self) -> Result<(), ServiceError> {
@@ -75,7 +84,9 @@ impl AbilityFactory for TitlesOnly {
     type Actor = crate::Anyone;
 
     fn define(&self, _actor: &crate::Anyone, ab: &mut AbilityBuilder) {
-        ab.can(Action::Read, note::Entity);
+        for action in [Action::Read, Action::Update, Action::Delete] {
+            ab.can(action, note::Entity);
+        }
         ab.can(Action::Create, note::Entity)
             .fields([note::Column::Title]);
     }
@@ -88,7 +99,7 @@ struct NotesController {
     svc: Arc<NotesService>,
 }
 
-#[nest_rs_http::crud(service = NotesService, ops = [create])]
+#[nest_rs_http::crud(service = NotesService, ops = [create, get, update, delete])]
 impl NotesController {}
 
 #[controller(path = "/stamps")]
@@ -224,11 +235,32 @@ async fn a_services_write_answers_forbidden_naming_the_column() {
     );
 }
 
+/// A `#[crud]` route looks for the row, which this pool has no server to answer.
+#[tokio::test]
+async fn a_crud_route_reads_an_id_of_any_version() {
+    let app = boot().await;
+    let of_another_system = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+    for (id, status) in [
+        (of_another_system, StatusCode::INTERNAL_SERVER_ERROR),
+        ("not-a-uuid", StatusCode::BAD_REQUEST),
+    ] {
+        let note = format!("/notes/{id}");
+        let title = json!({ "title": "minutes" });
+        for asked in [
+            app.http().get(&note),
+            app.http().put(&note).body_json(&title),
+            app.http().delete(&note),
+        ] {
+            asked.send().await.assert_status(status);
+        }
+    }
+}
+
 /// A `#[crud]` id argument is GraphQL's `ID`, as a reply and a write's input carry
-/// it, and one that is no UUID v7 is refused before any load, in the framework's
+/// it, and one that is no UUID is refused before any load, in the framework's
 /// sentence, quoting nothing it was sent.
 #[tokio::test]
-async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
+async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
     let app = boot().await;
     let ask = |query: String| {
         let app = &app;
@@ -260,21 +292,16 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
     assert_eq!(field["args"][0]["type"]["kind"], "NON_NULL", "{typed}");
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
-    let not_v7 = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-    let refused = ask(format!(r#"{{ note(id: "{not_v7}") {{ id }} }}"#)).await;
+    let refused = ask(r#"{ note(id: "67e55044-not-a-uuid") { id } }"#.to_owned()).await;
     let error = &refused["errors"][0];
     assert_eq!(
         error["extensions"]["code"],
         code::INVALID_ARGUMENT.as_str(),
         "{refused}"
     );
-    assert_eq!(
-        error["message"],
-        nest_rs_core::UUID_V7_REQUIRED,
-        "{refused}"
-    );
+    assert_eq!(error["message"], "id must be a UUID", "{refused}");
     assert!(
-        !refused.to_string().contains(not_v7),
+        !refused.to_string().contains("67e55044"),
         "quotes the value: {refused}"
     );
 }

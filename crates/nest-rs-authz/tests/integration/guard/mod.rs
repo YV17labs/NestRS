@@ -1,5 +1,6 @@
 //! Mirror tests for `src/guard.rs`; each file covers one of the guard's four
-//! entries and is gated on the feature that compiles it.
+//! entries and is gated on the feature that compiles it, `narrowed.rs` a unit under several
+//! policies.
 
 #[cfg(feature = "graphql")]
 mod graphql;
@@ -7,6 +8,8 @@ mod graphql;
 mod http;
 #[cfg(feature = "mcp")]
 mod mcp;
+#[cfg(feature = "graphql")]
+mod narrowed;
 #[cfg(feature = "ws")]
 mod ws;
 

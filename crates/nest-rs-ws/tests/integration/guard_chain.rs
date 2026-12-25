@@ -675,8 +675,10 @@ mod at_each_message {
 
     impl GuardFor<HttpView> for ConnectionGuard {}
 
+    /// Its own `#[meta]` is the upgrade's, which its guard decides.
     #[gateway(path = "/ws/connection")]
     #[use_guards(ConnectionGuard)]
+    #[meta(Needs("admin"))]
     struct ConnectionGateway;
 
     #[messages]
@@ -689,6 +691,22 @@ mod at_each_message {
 
     #[module(imports = [WsModule], providers = [ConnectionGuard, ConnectionGateway])]
     struct ConnectionModule;
+
+    #[gateway(path = "/ws/unread")]
+    #[use_guards(ConnectionGuard)]
+    struct UnreadGateway;
+
+    #[messages]
+    impl UnreadGateway {
+        #[subscribe_message("kick")]
+        #[meta(Needs("admin"))]
+        async fn kick(&self) -> &'static str {
+            "kicked"
+        }
+    }
+
+    #[module(imports = [WsModule], providers = [ConnectionGuard, UnreadGateway])]
+    struct UnreadModule;
 
     async fn connected<M: nest_rs_core::Module + 'static>(path: &str) -> (WsApp, WsSocket) {
         let app = TestApp::builder()
@@ -735,6 +753,22 @@ mod at_each_message {
     async fn a_guard_declaring_the_request_alone_decides_the_connection_and_no_message() {
         let (_app, mut socket) = connected::<ConnectionModule>("/ws/connection").await;
         assert_eq!(answer(&mut socket, "say").await, json!("said"));
+    }
+
+    #[tokio::test]
+    async fn a_message_declaring_meta_no_guard_of_its_gateway_reads_refuses_the_boot() {
+        let Err(refused) = TestApp::for_module::<UnreadModule>().await else {
+            panic!("any caller the upgrade admitted would kick");
+        };
+        let refused = format!("{refused:#}");
+        assert!(
+            refused.contains("UnreadGateway::kick declares `#[meta]`"),
+            "{refused}",
+        );
+        assert!(
+            refused.contains("impl GuardFor<WsView> for ConnectionGuard {}"),
+            "the refusal says the line to add: {refused}",
+        );
     }
 }
 

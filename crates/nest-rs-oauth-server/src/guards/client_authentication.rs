@@ -209,6 +209,10 @@ impl<S: Strategy> Guard for ClientAuthenticationGuard<S> {
         Some(PrincipalClaim::of::<S::Principal>())
     }
 
+    fn __reads_no_meta(&self) -> bool {
+        true
+    }
+
     /// On every route, `#[public]` included: `400` and `401`, a client refused
     /// (§5.2), and `503`, one the strategy could not evaluate.
     fn denial_statuses(&self, _public: bool) -> &'static [u16] {

@@ -189,6 +189,15 @@ pub trait Guard: Layer {
         self.__attaches_ability()
     }
 
+    /// Whether this guard is known to read no `#[meta]`, so a message declaring one beside a
+    /// gateway it is bound on is owed nothing by it. The framework's guards that check a
+    /// request alone say so; an app's may read one, and the boot refuses such a message
+    /// under it until it declares the messages too.
+    #[doc(hidden)]
+    fn __reads_no_meta(&self) -> bool {
+        false
+    }
+
     /// The statuses [`check_http`](Self::check_http) can refuse a request
     /// with on a route that is `#[public]` (`public`) or not, each one a
     /// [`Denial::http_status`] or the status of the error a refusing guard
@@ -302,6 +311,10 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
     fn __attaches_ability_to(&self, posture: Posture) -> bool {
         (**self).__attaches_ability_to(posture)
+    }
+
+    fn __reads_no_meta(&self) -> bool {
+        (**self).__reads_no_meta()
     }
 
     fn denial_statuses(&self, public: bool) -> &'static [u16] {

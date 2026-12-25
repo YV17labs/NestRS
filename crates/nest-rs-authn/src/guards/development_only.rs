@@ -81,6 +81,10 @@ impl Guard for DevelopmentOnlyGuard {
         Err(Denial::forbidden("development-only route").with_reason("outside_development"))
     }
 
+    fn __reads_no_meta(&self) -> bool {
+        true
+    }
+
     fn denial_statuses(&self, _public: bool) -> &'static [u16] {
         &[403]
     }

@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use nest_rs_core::__private::{
-    ClassGate, GuardStage, Pending, ResolvedLayer, new_unit_context, report_unresolved, shorten,
-    take_pending,
+    ClassGate, GuardStage, Pending, ResolvedLayer, declares_own_meta, new_unit_context,
+    report_unresolved, shorten, take_pending,
 };
 use nest_rs_core::{Container, Failure, Handler, LayerSite, Peer, Posture, UnitContext};
 use nest_rs_guards::__private::{
@@ -104,6 +104,11 @@ pub fn message_guard_stage(
         upgrade_chain,
     )
     .map_err(nest_rs_core::anyhow::Error::msg)?;
+    if declares_own_meta(handler) {
+        upgrade_chain()
+            .and_then(|upgrade| validate_meta_asked(&site, &upgrade, &guards))
+            .map_err(nest_rs_core::anyhow::Error::msg)?;
+    }
     let public = handler.posture() == Posture::Public;
     let needed = NeededPrincipal::carried(public, &declared.ambient, &guards, upgrade_chain)
         .map_err(nest_rs_core::anyhow::Error::msg)?;
@@ -120,6 +125,32 @@ pub fn message_guard_stage(
         gate: declared.gate,
         withheld: declared.withheld,
     })))
+}
+
+/// Refuse the message `site` names, declaring a `#[meta]`, where a guard of its gateway's
+/// `upgrade` that may read one is not among the `guards` deciding the message: a role or a
+/// limit declared there would protect nothing, and read as if it did.
+fn validate_meta_asked(
+    site: &str,
+    upgrade: &[ResolvedLayer<dyn Guard>],
+    guards: &[ResolvedLayer<dyn Guard>],
+) -> Result<(), String> {
+    let decides = |entry: &ResolvedLayer<dyn Guard>| {
+        guards.iter().any(|guard| guard.type_id == entry.type_id)
+    };
+    let Some(unasked) = upgrade
+        .iter()
+        .find(|entry| !decides(entry) && !entry.layer.__reads_no_meta())
+    else {
+        return Ok(());
+    };
+    let guard = shorten(unasked.name);
+    Err(format!(
+        "{site} declares `#[meta]`, and `{guard}` on its gateway is never asked about it: the guard \
+         declares `GuardFor<HttpView>` alone, so it decides the connection and no message — \
+         declare `impl GuardFor<WsView> for {guard} {{}}`, its `check` then deciding each \
+         message, or answering `Ok(())` where it has nothing to decide"
+    ))
 }
 
 /// A message's guards, then its class gate, as the pipeline runs a site's

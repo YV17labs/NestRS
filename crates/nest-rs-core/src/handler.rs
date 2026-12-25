@@ -224,8 +224,12 @@ pub fn host_type_name(handler: &Handler) -> &'static str {
 
 /// Whether `handler` declares a `#[meta]`, its method's or its host's.
 pub fn declares_meta(handler: &Handler) -> bool {
-    let levels = handler.levels();
-    !(levels.method.is_empty() && levels.host.is_empty())
+    declares_own_meta(handler) || !handler.levels().host.is_empty()
+}
+
+/// Whether the method of `handler` declares a `#[meta]`, whatever its host declares.
+pub fn declares_own_meta(handler: &Handler) -> bool {
+    !handler.levels().method.is_empty()
 }
 
 /// One `#[meta]` value as a level holds it: shared by every unit its site

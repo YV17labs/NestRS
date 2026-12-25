@@ -194,6 +194,10 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
         Some(PrincipalClaim::of::<S::Principal>())
     }
 
+    fn __reads_no_meta(&self) -> bool {
+        true
+    }
+
     /// `503` on every route, `#[public]` included: a credential the strategy
     /// could not evaluate. `401` off a `#[public]` route: one that is missing
     /// or refused.

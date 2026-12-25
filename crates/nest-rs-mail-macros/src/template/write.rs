@@ -16,6 +16,8 @@ use super::html::{Element, Node, Piece, Rows};
 pub(crate) struct Known {
     pub(crate) names: Vec<String>,
     pub(crate) read: TokenStream,
+    /// Whether it is a field of the mail, and no name of the template's own.
+    pub(crate) is_field: bool,
 }
 
 pub(crate) struct Writer {
@@ -109,8 +111,11 @@ impl Writer {
             quote!(&(#at + 1)),
         ];
         let own = own.into_iter().zip(read);
-        self.known
-            .extend(own.map(|(names, read)| Known { names, read }));
+        self.known.extend(own.map(|(names, read)| Known {
+            names,
+            read,
+            is_field: false,
+        }));
         let body = self.block(&rows.body)?;
         self.known.truncate(known);
         let otherwise = self.block(&rows.otherwise)?;
@@ -229,6 +234,7 @@ impl Writer {
                 self.known.push(Known {
                     names: path.names.clone(),
                     read: quote!(#given),
+                    is_field: false,
                 });
                 vec![quote_spanned!(self.span=> let ::core::option::Option::Some(#given) = #read)]
             }
@@ -294,11 +300,16 @@ impl Writer {
             .iter()
             .filter(opens)
             .max_by_key(|known| known.names.len());
-        let Some(Known { names, mut read }) = known.cloned() else {
+        let Some(Known {
+            names,
+            mut read,
+            is_field,
+        }) = known.cloned()
+        else {
             let said = format!("`{}` is no field of {}", path.names[0], self.fields);
             return Err(path.at.refused(said));
         };
-        self.read.push(path.names[0].clone());
+        self.read.extend(is_field.then(|| path.names[0].clone()));
         for name in &path.names[names.len()..] {
             let (place, line, column) = self.place(&path.at);
             let name: TokenStream = match name.parse::<usize>() {

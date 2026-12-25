@@ -303,12 +303,17 @@ impl MailArgs {
         let mut files = Vec::new();
         for field in &item.fields {
             let Some(name) = &field.ident else { continue };
-            if shown.contains(&name) || written.iter().any(|it| it.fields.contains(&name)) {
+            if written.iter().any(|it| it.fields.contains(&name)) {
                 continue;
             }
             let cfgs = cfg_attrs(&field.attrs);
             let at = Span::call_site().located_at(field.ty.span());
-            let file = quote_spanned!(at=> ::nest_rs_mail::__private::carried(&mail.#name));
+            let file = match shown.contains(&name) {
+                true => {
+                    quote_spanned!(at=> ::nest_rs_mail::__private::ReadField(&mail.#name).carried())
+                }
+                false => quote_spanned!(at=> ::nest_rs_mail::__private::carried(&mail.#name)),
+            };
             files.push(quote!(#(#cfgs)* #file));
         }
         let files = quote!(<[&[::nest_rs_mail::MailAttachment]]>::concat(&[#(#files),*]));
@@ -355,6 +360,7 @@ impl MailArgs {
             template::Known {
                 names: vec![name.to_owned()],
                 read: quote!(&#read),
+                is_field: false,
             }
         });
         let fields = known.fields.iter().map(|field| {
@@ -366,6 +372,7 @@ impl MailArgs {
                     true => quote!(::nest_rs_mail::__private::revealed(&mail.#field)),
                     false => quote!(&mail.#field),
                 },
+                is_field: true,
             }
         });
         own.into_iter().chain(fields).collect()

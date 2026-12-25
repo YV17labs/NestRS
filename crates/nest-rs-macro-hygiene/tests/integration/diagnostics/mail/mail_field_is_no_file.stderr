@@ -25,3 +25,31 @@ note: required by a bound in `nest_rs::mail::__private::carried`
   | pub fn carried<T: MailFiles>(field: &T) -> &[MailAttachment] {
   |                   ^^^^^^^^^ required by this bound in `carried`
   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `u32` is no file a mail carries, and nothing the mail says writes this field
+  --> tests/integration/diagnostics/mail/mail_field_is_no_file.rs:14:12
+   |
+11 | #[mail(subject = "Hello", html)]
+   | -------------------------------- in this attribute macro expansion
+...
+14 |     count: u32,
+   |            ^^^ the trait `nest_rs::mail::__private::MailFiles` is not implemented for `u32`
+   |
+   = note: write the field in the mail's template, or in a key, `text = "{field}"`, or make it a `MailAttachment`, or an `Option` or a `Vec` of them
+help: the following other types implement trait `nest_rs::mail::__private::MailFiles`
+  --> $WORKSPACE/crates/nest-rs-mail/src/attachment.rs
+   |
+   | impl MailFiles for MailAttachment {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MailAttachment`
+...
+   | impl MailFiles for Option<MailAttachment> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::option::Option<MailAttachment>`
+...
+   | impl MailFiles for Vec<MailAttachment> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<MailAttachment>`
+note: required by a bound in `nest_rs::mail::__private::carried`
+  --> $WORKSPACE/crates/nest-rs-mail/src/attachment.rs
+   |
+   | pub fn carried<T: MailFiles>(field: &T) -> &[MailAttachment] {
+   |                   ^^^^^^^^^ required by this bound in `carried`
+   = note: this error originates in the attribute macro `mail` (in Nightly builds, run with -Z macro-backtrace for more info)

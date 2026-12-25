@@ -255,6 +255,7 @@ mod tests {
                 known: vec![Known {
                     names: vec!["name".to_owned()],
                     read: quote!(&mail.name),
+                    is_field: true,
                 }],
                 read: Vec::new(),
                 files: Vec::new(),

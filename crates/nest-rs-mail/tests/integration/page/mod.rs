@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use html5gum::{Token, Tokenizer};
 use nest_rs_core::Secret;
-use nest_rs_mail::{MailMessage, mail};
+use nest_rs_mail::{MailAttachment, MailMessage, mail};
 
 const TO: &str = "ada@acme.test";
 
@@ -248,4 +248,38 @@ fn the_text_is_read_off_the_html_unless_it_is_written_by_hand() {
     let mail = ByHandMail { link: link() }.to(TO).expect("a mail");
     assert_eq!(mail.text(), "By hand: https://acme.test/reset/s3cr3t");
     assert!(html(&mail).contains(">In HTML: https://acme.test/reset/s3cr3t</p>"));
+}
+
+#[mail(subject = "Your files", html)]
+struct FilesMail {
+    is_late: bool,
+    pdf: Option<MailAttachment>,
+    photos: Vec<MailAttachment>,
+    names: Vec<&'static str>,
+    /// Written nowhere: the template names a row `file`, and reads `loop.last`.
+    file: MailAttachment,
+    r#loop: MailAttachment,
+}
+
+#[test]
+fn a_file_a_template_only_asks_about_is_carried() {
+    let file = |name: &str| MailAttachment::new(name, b"x".to_vec());
+    let mail = FilesMail {
+        is_late: true,
+        pdf: Some(file("invoice.pdf")),
+        photos: vec![file("one.png"), file("two.png")],
+        names: vec!["one", "two"],
+        file: file("terms.pdf"),
+        r#loop: file("loop.pdf"),
+    };
+    let mail = mail.to(TO).expect("a mail");
+    let carried = mail.attachments().iter().map(MailAttachment::name);
+    assert_eq!(
+        carried.collect::<Vec<_>>(),
+        ["invoice.pdf", "one.png", "two.png", "terms.pdf", "loop.pdf"]
+    );
+    assert_eq!(
+        mail.text(),
+        "Hello, late.\n\nThe invoice is attached.\n\none, two"
+    );
 }

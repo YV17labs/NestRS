@@ -93,7 +93,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
-    pub use crate::attachment::{MailFiles, carried};
+    pub use crate::attachment::{MailFiles, ReadField, carried};
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]

@@ -74,7 +74,8 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 /// type, but the row the update leaves is: one that no longer reads is not kept.
 ///
 /// ```
-/// use nest_rs_database::__private::{Json, Update};
+/// use nest_rs_database::__private::Json;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 /// use serde::{Deserialize, Serialize};
 ///
@@ -89,7 +90,7 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 ///     preferences: Json<Preferences>,
 /// }
 ///
-/// let dark = Update::<Reader>::unscoped(7).set(Reader::preferences.path("theme"), "dark");
+/// let dark = Repo::<Reader>::update_unscoped(7).set(Reader::preferences.path("theme"), "dark");
 /// ```
 pub struct JsonPath<E, D> {
     document: D,

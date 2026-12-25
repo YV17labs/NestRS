@@ -9,8 +9,7 @@ use std::time::Duration;
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
 use nest_rs_database::__private::{
-    Condition, DatabaseConfig, DatabasePool, EngineError, Entity as _, ErrorClass, Insert, Lease,
-    Statement,
+    Condition, DatabaseConfig, DatabasePool, EngineError, Entity as _, ErrorClass, Lease, Statement,
 };
 use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
@@ -210,7 +209,10 @@ impl Step {
             }
             Self::Unwritable => {
                 let new = NewPost { title: "\0".into() };
-                let refused = Insert::unscoped(new).run(lease).await.map(drop);
+                let insert = Repo::insert_unscoped(new).statement();
+                let insert = insert.expect("nobody's rules are read");
+                let refused = lease.inserted(insert, Post::info(), Post::read).await;
+                let refused = refused.map(drop);
                 let said = refused.expect_err("no text holds it").to_string();
                 assert!(said.starts_with("`Post.title` is not written"), "{said}");
                 return;

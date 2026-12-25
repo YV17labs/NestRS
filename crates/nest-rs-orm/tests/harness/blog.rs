@@ -91,11 +91,21 @@ const REQUEST: Unit =
 
 /// What `body` answers in a unit of work on `pool`, kept where it is `Ok`.
 pub(crate) async fn unit<T: Send>(
-    pool: &DatabasePool,
+    pool: DatabasePool,
     of: For,
     body: impl Future<Output = Result<T, RepoError>> + Send,
 ) -> Result<T, Failed> {
-    let binding: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new(pool.clone()));
+    unit_under(TransactionPolicy::PerUnit, pool, of, body).await
+}
+
+/// The same, `policy` saying what its statements run in.
+pub(crate) async fn unit_under<T: Send>(
+    policy: TransactionPolicy,
+    pool: DatabasePool,
+    of: For,
+    body: impl Future<Output = Result<T, RepoError>> + Send,
+) -> Result<T, Failed> {
+    let binding: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new(pool));
     let scope = match of {
         For::Job => ExecutorScope::Job,
         _ => ExecutorScope::Request,
@@ -106,7 +116,7 @@ pub(crate) async fn unit<T: Send>(
             For::Nobody | For::Job => body.await?,
         })
     };
-    let spec = UnitSpec::new(REQUEST, scope, TransactionPolicy::PerUnit);
+    let spec = UnitSpec::new(REQUEST, scope, policy);
     let unkept = |why| Err(Failed::Unit(why));
     run_unit(Some(&binding), spec, body, Result::is_ok, unkept).await
 }

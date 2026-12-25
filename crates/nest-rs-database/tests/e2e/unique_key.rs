@@ -3,15 +3,14 @@
 
 use std::time::Duration;
 
-use nest_rs_database::__private::{
-    ErrorClass, Insert, Insertion, Lease, Statement, Timestamp, Update, Upsertion,
-};
-use nest_rs_orm::__private::Repo;
+use nest_rs_database::__private::{DatabasePool, Entity as _, Statement, Timestamp};
+use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::{entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
 use crate::harness::{NewPost, OnLease as _, Post, define, new, posts, said};
+use crate::on_pool::OnPool as _;
 
 fn again(slug: &str) -> NewPost {
     NewPost {
@@ -20,9 +19,9 @@ fn again(slug: &str) -> NewPost {
     }
 }
 
-async fn inserted(lease: &mut Lease, slug: &str) -> Post {
-    let row = Insert::unscoped(new(slug)).set(Post::votes, 3).run(lease);
-    row.await.expect("a row")
+async fn inserted(pool: &DatabasePool, slug: &str) -> Post {
+    let row = Repo::insert_unscoped(new(slug)).set(Post::votes, 3);
+    row.run(pool).await.expect("a row")
 }
 
 #[tokio::test]
@@ -30,12 +29,12 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
-    let row = inserted(lease, "a").await;
-    let same = || Insert::unscoped(again("a"));
+    let row = inserted(&pool, "a").await;
+    let same = || Repo::insert_unscoped(again("a"));
 
-    let met = same().or_existing(Post::email).run(lease).await;
+    let met = same().or_existing(Post::email).run(&pool).await;
     assert_eq!(met.expect("it runs"), Insertion::Existing(row.clone()));
-    let slug = same().or_existing((Post::slug, Post::org_id)).run(lease);
+    let slug = same().or_existing((Post::slug, Post::org_id)).run(&pool);
     assert_eq!(
         slug.await.expect("it runs"),
         Insertion::Existing(row.clone())
@@ -45,7 +44,7 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     let logs = LogCapture::install();
     let given = same().set(Post::id, Uuid::now_v7());
     let given = given.set(Post::created_at, Timestamp::now());
-    let met = given.or_update(Post::email).run(lease).await;
+    let met = given.or_update(Post::email).run(&pool).await;
     let Upsertion::Updated(updated) = met.expect("it runs") else {
         panic!("it was there");
     };
@@ -60,19 +59,19 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     assert_eq!(updated, expected);
 
     // Something said: that alone.
-    let met = Insert::unscoped(new("a")).set(Post::votes, 4);
+    let met = Repo::insert_unscoped(new("a")).set(Post::votes, 4);
     let met = met.or_update(Post::email);
     let met = met.set(Post::votes, Post::votes + Post::votes.given());
-    let Upsertion::Updated(summed) = met.run(lease).await.expect("it runs") else {
+    let Upsertion::Updated(summed) = met.run(&pool).await.expect("it runs") else {
         panic!("it was there");
     };
     assert_eq!((summed.votes, &*summed.title), (7, "Again"));
 
     // What the insert gives is one operand, in a text too.
-    let met = Insert::unscoped(new("a")).set(Post::labels, vec!["a", "b"]);
+    let met = Repo::insert_unscoped(new("a")).set(Post::labels, vec!["a", "b"]);
     let last = expression!("cardinality({Post::labels.given()}[2:])" as i32);
     let met = met.or_update(Post::email).set(Post::votes, last);
-    let Upsertion::Updated(summed) = met.run(lease).await.expect("it runs") else {
+    let Upsertion::Updated(summed) = met.run(&pool).await.expect("it runs") else {
         panic!("it was there");
     };
     assert_eq!(summed.votes, 1);
@@ -80,11 +79,11 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     // Something said, and nothing of it: the row as it stands.
     let absent = same().or_update(Post::email);
     let absent = absent.set_if_some(Post::title, None::<String>);
-    let still = absent.run(lease).await.expect("it runs");
+    let still = absent.run(&pool).await.expect("it runs");
     assert_eq!(still, Upsertion::Updated(summed));
 
     define(lease, "UPDATE post SET deleted_at = now()").await;
-    let met = same().or_existing(Post::email).run(lease).await;
+    let met = same().or_existing(Post::email).run(&pool).await;
     let Insertion::New(fresh) = met.expect("it runs") else {
         panic!("a deleted row holds nothing");
     };
@@ -105,8 +104,8 @@ async fn a_key_holding_a_null_meets_nothing() {
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
     for slug in ["a", "b"] {
-        let met = Insert::unscoped(nobody(slug)).or_existing(Post::email);
-        let met = met.run(lease).await.expect("it runs");
+        let met = Repo::insert_unscoped(nobody(slug)).or_existing(Post::email);
+        let met = met.run(&pool).await.expect("it runs");
         assert!(matches!(met, Insertion::New(_)), "{met:?}");
     }
     define(
@@ -116,10 +115,10 @@ async fn a_key_holding_a_null_meets_nothing() {
     )
     .await;
     let over = || {
-        let over = Insert::unscoped(nobody("c")).or_update(Post::email);
+        let over = Repo::insert_unscoped(nobody("c")).or_update(Post::email);
         over.set(Post::title, "Over")
     };
-    let kept_out = over().run(lease).await.map(drop);
+    let kept_out = over().run(&pool).await.map(drop);
     let kept_out = kept_out.expect_err("a trigger keeps it out");
     assert_eq!(
         kept_out.to_string(),
@@ -132,7 +131,7 @@ async fn a_key_holding_a_null_meets_nothing() {
     )
     .await;
     // Unless the index says that two nulls are one.
-    let met = over().run(lease).await.expect("it runs");
+    let met = over().run(&pool).await.expect("it runs");
     assert!(matches!(met, Upsertion::Updated(met) if met.slug == "a" && met.title == "Over"));
 }
 
@@ -151,8 +150,8 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
     )
     .await;
     let logs = LogCapture::install();
-    let met = Insert::unscoped(new("b")).or_existing(Post::email);
-    let met = met.run(lease).await.expect("it runs");
+    let met = Repo::insert_unscoped(new("b")).or_existing(Post::email);
+    let met = met.run(&pool).await.expect("it runs");
     assert!(matches!(met, Insertion::New(_)), "{met:?}");
     let sent = [
         "BEGIN",
@@ -183,16 +182,14 @@ struct Owned {
 #[tokio::test]
 async fn a_row_met_keeps_what_it_was_granted() {
     let (_database, pool) = posts().await;
-    let mut lease = pool.lease().await.expect("a connection");
-    let lease = &mut lease;
-    let row = inserted(lease, "a").await;
+    let row = inserted(&pool, "a").await;
     let owned = NewOwned {
         email: row.email.clone(),
         slug: "b".into(),
         title: "Again".into(),
     };
-    let met = Insert::unscoped(owned).set(Owned::org_id, 8);
-    let met = met.or_update(Owned::email).run(lease).await;
+    let met = Repo::insert_unscoped(owned).set(Owned::org_id, 8);
+    let met = met.or_update(Owned::email).run(&pool).await;
     let Upsertion::Updated(met) = met.expect("it runs") else {
         panic!("it was there");
     };
@@ -231,37 +228,42 @@ async fn a_partitioned_table_is_met_as_any_other() {
         slug: "a".into(),
         votes,
     };
-    let write = |votes| Insert::unscoped(entry(votes)).or_update((Entry::org_id, Entry::slug));
-    let first = write(1).run(lease).await.expect("it runs");
+    let write = |votes| Repo::insert_unscoped(entry(votes)).or_update((Entry::org_id, Entry::slug));
+    let first = write(1).run(&pool).await.expect("it runs");
     let Upsertion::New(first) = first else {
         panic!("nothing was there");
     };
-    let Upsertion::Updated(second) = write(2).run(lease).await.expect("it runs") else {
+    let Upsertion::Updated(second) = write(2).run(&pool).await.expect("it runs") else {
         panic!("it was there");
     };
     assert_eq!((second.id, second.votes), (first.id, 2));
 
     // A partition names itself, and its own index.
-    let refused = Insert::unscoped(entry(3)).run(lease).await.map(drop);
+    let refused = Repo::insert_unscoped(entry(3)).run(&pool).await.map(drop);
     let refused = refused.expect_err("the slug is held");
-    assert_eq!(refused.class(), ErrorClass::UniqueViolation);
-    assert!(refused.to_string().contains("entry_7"), "{refused}");
+    let RepoError::UniqueViolation(named) = refused else {
+        panic!("a unique key's: {refused}");
+    };
+    assert_eq!(named.table(), Some("entry_7"));
 }
 
 #[tokio::test]
 async fn an_insert_waits_for_the_one_another_session_holds() {
     let (_database, pool) = posts().await;
     let mut one = pool.lease().await.expect("a connection");
-    for (end, met) in [(Statement::rollback(), false), (Statement::commit(), true)] {
+    for (slug, end, met) in [
+        ("a", Statement::rollback(), false),
+        ("b", Statement::commit(), true),
+    ] {
         one.run(&Statement::begin()).await.expect("it opens");
-        inserted(&mut one, "a").await;
+        let first = Repo::insert_unscoped(new(slug)).statement();
+        let first = first.expect("nobody's rules are read");
+        let first = one.inserted(first, Post::info(), Post::read).await;
+        first.expect("a row");
         let other = pool.clone();
         let waiting = tokio::spawn(async move {
-            let mut two = other.lease().await.expect("another");
-            two.run(&Statement::begin()).await.expect("it opens");
-            let answer = Insert::unscoped(again("a")).or_existing(Post::email);
-            let answer = answer.run(&mut two).await.expect("it runs");
-            two.run(&Statement::rollback()).await.expect("it ends");
+            let answer = Repo::insert_unscoped(again(slug)).or_existing(Post::email);
+            let answer = answer.run(&other).await.expect("it runs");
             matches!(answer, Insertion::Existing(_))
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -276,22 +278,22 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
-    let row = inserted(lease, "a").await;
-    let other = inserted(lease, "b").await;
-    let key = Insert::unscoped(new("c")).set(Post::id, row.id);
-    let email = Update::<Post>::unscoped(other.id).set(Post::email, "a@b.c");
-    let slug = Insert::unscoped(new("c")).set(Post::slug, "a");
+    let row = inserted(&pool, "a").await;
+    let other = inserted(&pool, "b").await;
+    let key = Repo::insert_unscoped(new("c")).set(Post::id, row.id);
+    let email = Repo::<Post>::update_unscoped(other.id).set(Post::email, "a@b.c");
+    let slug = Repo::insert_unscoped(new("c")).set(Post::slug, "a");
     let refused = [
-        (key.run(lease).await.map(drop), "`Post.id`"),
-        (email.run(lease).await.map(drop), "`Post.email`"),
+        (key.run(&pool).await.map(drop), "`Post.id`"),
+        (email.run(&pool).await.map(drop), "`Post.email`"),
         (
-            slug.run(lease).await.map(drop),
+            slug.run(&pool).await.map(drop),
             "`Post.org_id` and `Post.slug`",
         ),
     ];
     for (refused, fields) in refused {
         let refused = refused.expect_err("it is held");
-        assert_eq!(refused.class(), ErrorClass::UniqueViolation);
+        assert!(matches!(refused, RepoError::UniqueViolation(_)));
         let said = format!("database error 23505: another row holds the same {fields}");
         assert_eq!(refused.to_string(), said);
     }
@@ -303,12 +305,12 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
          CREATE UNIQUE INDEX post_email ON post (email)",
     )
     .await;
-    let again = || Insert::unscoped(new("a"));
-    let read = again().or_existing(Post::email).run(lease).await.map(drop);
+    let again = || Repo::insert_unscoped(new("a"));
+    let read = again().or_existing(Post::email).run(&pool).await.map(drop);
     let changed = again().or_update(Post::email).set(Post::title, "Over");
-    for met in [read, changed.run(lease).await.map(drop)] {
+    for met in [read, changed.run(&pool).await.map(drop)] {
         let met = met.expect_err("no index of the live rows is there");
-        assert_eq!(met.class(), ErrorClass::UniqueViolation, "{met}");
+        assert!(matches!(met, RepoError::UniqueViolation(_)), "{met}");
     }
     let live = Repo::<Post>::unscoped().all_on(lease).await;
     assert_eq!(live.expect("it reads"), []);

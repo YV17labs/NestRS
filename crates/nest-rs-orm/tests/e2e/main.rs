@@ -20,8 +20,10 @@ mod child;
 mod lab;
 mod migrations;
 mod relay;
+mod repo_insert;
 mod repo_scope;
 mod repo_select;
+mod repo_update;
 mod testing;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.

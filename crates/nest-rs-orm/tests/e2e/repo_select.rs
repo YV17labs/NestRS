@@ -21,7 +21,7 @@ fn of(org: i64) -> For {
 }
 
 async fn ids(lab: &Lab, of: For, select: RepoSelect<Post>) -> Vec<i64> {
-    let read = unit(&lab.pool(), of, select.order_by(Post::id.asc()).all()).await;
+    let read = unit(lab.pool(), of, select.order_by(Post::id.asc()).all()).await;
     read.expect("rows").iter().map(|post| post.id).collect()
 }
 
@@ -44,7 +44,7 @@ async fn each_org_reads_its_own_rows_and_the_deleted_ones_where_it_says_so() {
 #[tokio::test]
 async fn a_row_its_caller_may_not_read_is_answered_as_one_that_is_not_there() {
     let lab = Lab::holding(BLOG).await;
-    let read = unit(&lab.pool(), of(1), async {
+    let read = unit(lab.pool(), of(1), async {
         let own = Repo::<Post>::find_by_id(110).await?;
         let mut others = Vec::new();
         for id in [210, 111, 999] {
@@ -84,7 +84,7 @@ async fn what_the_server_refuses_is_answered_by_its_class() {
         ("42501", "any other"),
     ] {
         let read = Repo::<Post>::scoped(Read).filter(condition!("refused({code})"));
-        let read = unit(&lab.pool(), of(1), read.all()).await;
+        let read = unit(lab.pool(), of(1), read.all()).await;
         let Err(Failed::Repo(met)) = read else {
             panic!("{code} is refused");
         };
@@ -116,7 +116,7 @@ struct Shelf {
 #[tokio::test]
 async fn one_row_is_the_first_and_a_key_several_rows_hold_finds_none() {
     let lab = Lab::holding(BLOG).await;
-    let read = unit(&lab.pool(), of(2), async {
+    let read = unit(lab.pool(), of(2), async {
         let last = Repo::scoped(Read).order_by(Post::id.desc());
         let last = last.one().await?.map(|post| post.id);
         let none = Repo::<Post>::scoped(Read).limit(0).one().await?;
@@ -126,7 +126,7 @@ async fn one_row_is_the_first_and_a_key_several_rows_hold_finds_none() {
     assert_eq!(read.expect("answers"), (Some(250), true));
 
     let found = unit(
-        &lab.pool(),
+        lab.pool(),
         For::Job,
         Repo::<Shelf>::unscoped().find_by_id(2),
     )
@@ -144,8 +144,7 @@ async fn one_row_is_the_first_and_a_key_several_rows_hold_finds_none() {
 async fn what_a_commit_held_reads_the_rows_of_who_held_it() {
     let lab = Lab::holding(BLOG).await;
     let (answer, answered) = oneshot::channel();
-    let pool = lab.pool();
-    let kept = unit(&pool, of(2), async {
+    let kept = unit(lab.pool(), of(2), async {
         let held = async {
             let _heard = answer.send(Repo::<Post>::all().await);
         };

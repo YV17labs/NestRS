@@ -1,6 +1,8 @@
 //! [`Criteria`] — what a caller asks of the rows a statement finds.
 
-use crate::condition::{Condition, Node};
+use crate::changeset::Changeset;
+use crate::column_name::ColumnName;
+use crate::condition::{Condition, Node, Op};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::order::Order;
@@ -23,6 +25,13 @@ impl Criteria {
         self.conditions.push(condition.node);
     }
 
+    /// The rows holding what `row` gives each of `key` too. A null equals nothing: where it gives
+    /// one, there is none.
+    pub fn holding(&mut self, row: &Changeset, key: &[ColumnName]) {
+        let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
+        self.conditions.extend(row.given(key).map(held));
+    }
+
     /// The rows in `order`, those it leaves equal in the orders after it, then by the key.
     pub fn order_by(&mut self, order: impl Into<Order>) {
         self.orders.push(order.into());
@@ -41,6 +50,11 @@ impl Criteria {
     /// Past the first `offset` rows; `None` for none skipped.
     pub fn offset(&mut self, offset: Option<u64>) {
         self.offset = offset;
+    }
+
+    /// Whether the rows it asks for are put in an order, or counted off.
+    pub(crate) fn is_ordered(&self) -> bool {
+        !self.orders.is_empty() || self.limit.is_some() || self.offset.is_some()
     }
 
     /// Write its order, which the columns of the key none of its orders names close, in the last

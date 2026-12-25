@@ -1,0 +1,189 @@
+//! Covers `src/repo_insert.rs`, `src/repo_insert_or_existing.rs` and
+//! `src/repo_insert_or_update.rs`: what an insert keeps for its caller, and which row it meets.
+
+use nest_rs_authz::{Create, Read, Update};
+use nest_rs_database::TransactionPolicy;
+use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
+
+use crate::BLOG;
+use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, unit, unit_under};
+use crate::lab::Lab;
+
+/// One of org 1, who writes the posts of its authors no one banned.
+fn ada() -> For {
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Read, (Post, Author));
+        org.can((Create, Update), Post)
+            .when(Post::author.has(Author::banned.eq(false)));
+    }))
+}
+
+/// A post of the caller's org by `author`.
+fn post(slug: &str, author: i64) -> RepoInsert<Post> {
+    let new = NewPost {
+        slug: slug.into(),
+        title: "New".into(),
+    };
+    let new = Repo::insert(new).set(Post::author_id, author);
+    new.set(Post::status, PostStatus::Draft)
+}
+
+fn forbidden<T>(answer: Result<T, RepoError>) -> Vec<String> {
+    match answer.map(drop) {
+        Err(RepoError::Forbidden { columns, .. }) => columns,
+        other => panic!("a refusal: {other:?}"),
+    }
+}
+
+/// How many posts bear the title an insert here gives.
+async fn news(lab: &mut Lab) -> i64 {
+    let news: Vec<(i64,)> = lab
+        .rows("SELECT count(*) FROM post WHERE title = 'New'")
+        .await;
+    news[0].0
+}
+
+#[tokio::test]
+async fn a_row_is_kept_where_its_caller_may_create_it() {
+    let mut lab = Lab::holding(BLOG).await;
+    let own = unit(lab.pool(), ada(), async { post("own", 1).await }).await;
+    let own = own.expect("a row");
+    assert_eq!((own.org_id, own.author_id), (1, Some(1)));
+    assert_eq!(news(&mut lab).await, 1);
+    for (insert, refused) in [
+        (post("a", 5), &["author_id"][..]),
+        (post("b", 2), &["author_id"]),
+        (post("c", 1).set(Post::org_id, 2), &["org_id", "author_id"]),
+    ] {
+        let kept = unit(lab.pool(), ada(), async {
+            post("lost", 1).await?;
+            let mut said = forbidden(insert.await);
+            said.sort_unstable_by_key(|column| refused.iter().position(|one| one == column));
+            assert_eq!(said, refused);
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))));
+    }
+    assert_eq!(news(&mut lab).await, 1);
+    // Where no transaction holds them, it is refused alone.
+    let kept = unit_under(TransactionPolicy::Pool, lab.pool(), ada(), async {
+        assert_eq!(forbidden(post("d", 5).await), ["author_id"]);
+        post("beside", 1).await
+    });
+    kept.await.expect("a row");
+    assert_eq!(news(&mut lab).await, 2);
+    let everyones = unit(lab.pool(), For::Job, async {
+        let new = NewPost {
+            slug: "job".into(),
+            title: "New".into(),
+        };
+        let new = Repo::<Post>::insert_unscoped(new).set(Post::org_id, 2);
+        new.set(Post::id, 1).set(Post::author_id, None).await
+    });
+    let everyones = everyones.await.expect("a row");
+    assert_eq!((everyones.id, everyones.org_id), (1, 2));
+}
+
+/// The slug of a post of org 2, of one whose author is banned, of one by a deleted author.
+const UNREACHED: [&str; 3] = ["p210", "p150", "p120"];
+
+#[tokio::test]
+async fn a_row_met_is_answered_where_its_caller_reads_it_and_else_is_a_key_held() {
+    let mut lab = Lab::holding(BLOG).await;
+    let met = unit(lab.pool(), ada(), async {
+        let met = post("p110", 1).or_existing(Post::slug).await?;
+        let Insertion::Existing(met) = met else {
+            panic!("it was there");
+        };
+        // A row by a deleted author is read, and not one of another org.
+        let read = post("p120", 1).or_existing(Post::slug).await?;
+        assert!(matches!(read, Insertion::Existing(_)));
+        let fresh = post("p111", 1).or_existing(Post::slug).await?;
+        assert!(matches!(fresh, Insertion::New(_)), "{fresh:?}");
+        Ok(met)
+    });
+    let met = met.await.expect("the row");
+    assert_eq!((met.id, &*met.title), (110, "Post 110"));
+    let held = unit(lab.pool(), ada(), async {
+        post("p210", 1).or_existing(Post::slug).await
+    });
+    let Err(Failed::Repo(RepoError::UniqueViolation(held))) = held.await.map(drop) else {
+        panic!("as a plain insert says it");
+    };
+    assert_eq!(held.constraint(), Some("post_slug"));
+    assert_eq!(news(&mut lab).await, 1);
+}
+
+#[tokio::test]
+async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update() {
+    let mut lab = Lab::holding(BLOG).await;
+    let upsert = |slug, author| post(slug, author).or_update(Post::slug);
+    let done = unit(lab.pool(), ada(), async {
+        let fresh = upsert("fresh", 1).await?;
+        assert!(matches!(fresh, Upsertion::New(_)), "{fresh:?}");
+        upsert("p110", 1).await
+    });
+    let Upsertion::Updated(own) = done.await.expect("their own") else {
+        panic!("it was there");
+    };
+    assert_eq!((own.id, own.author_id, &*own.title), (110, Some(1), "New"));
+
+    for slug in UNREACHED {
+        let held = unit(lab.pool(), ada(), async {
+            let held = upsert(slug, 1).await.map(drop);
+            assert!(
+                matches!(held, Err(RepoError::UniqueViolation(_))),
+                "{held:?}"
+            );
+            Ok(())
+        });
+        assert!(matches!(held.await, Err(Failed::Unit(_))));
+    }
+    for (upsert, refused) in [
+        // The row it inserts, then the row it met.
+        (upsert("other", 5), "author_id"),
+        (upsert("p110", 1).set(Post::author_id, 5), "author_id"),
+        (upsert("p110", 1).set(Post::org_id, 2), "org_id"),
+    ] {
+        let kept = unit(lab.pool(), ada(), async {
+            assert_eq!(forbidden(upsert.await), [refused]);
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))));
+    }
+    // `fresh` and 110 alone.
+    assert_eq!(news(&mut lab).await, 2);
+
+    // Who creates posts of 1's and updates those of 3's leaves 130 to its author.
+    let apart = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Create, Post).when(Post::author_id.eq(1));
+            org.can(Update, Post).when(Post::author_id.eq(3));
+        }))
+    };
+    let done = unit(lab.pool(), apart(), async {
+        let own = upsert("own", 1).await?;
+        assert!(matches!(own, Upsertion::New(_)), "{own:?}");
+        upsert("p130", 1).await
+    });
+    let Upsertion::Updated(met) = done.await.expect("each by its own grant") else {
+        panic!("it was there");
+    };
+    assert_eq!((met.id, met.author_id, &*met.title), (130, Some(3), "New"));
+    let refused = unit(lab.pool(), apart(), async { upsert("theirs", 3).await });
+    let Err(Failed::Repo(refused)) = refused.await.map(drop) else {
+        panic!("they create none of 3's");
+    };
+    assert_eq!(forbidden::<()>(Err(refused)), ["author_id"]);
+    let reads = For::Caller(ability(|rules| {
+        rules.tenant(1).can((Read, Create), Post);
+    }));
+    let held = unit(lab.pool(), reads, async { upsert("p110", 1).await });
+    let held = held.await.map(drop);
+    assert!(
+        matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
+        "{held:?}"
+    );
+}

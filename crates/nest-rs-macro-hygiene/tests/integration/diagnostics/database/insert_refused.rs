@@ -1,6 +1,8 @@
-//! An insert takes the struct of its entity, whole, and computes nothing from a row.
+//! An insert takes the struct of its entity, whole, and computes nothing from a row; one its caller
+//! is granted leaves its key, its dates and what is granted out of that struct.
 
-use nest_rs::database::__private::{Insert, Json, Timestamp};
+use nest_rs::database::__private::{Json, Timestamp};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::entity;
 
 #[entity]
@@ -13,6 +15,8 @@ pub struct User {
 #[entity]
 pub struct Post {
     pub id: i64,
+    #[column(tenant)]
+    pub org_id: i64,
     pub title: String,
     #[column(default)]
     pub views: i64,
@@ -22,15 +26,23 @@ pub struct Post {
 
 fn copy(post: Post, new: NewPost) {
     let _ = NewPost { title: "A".into() };
-    let _ = Insert::unscoped(post);
-    let new = Insert::unscoped(new);
+    let _ = NewPost { org_id: 7, ..new.clone() };
+    let _ = Repo::<Post>::insert(post);
+    let _ = Repo::<NewPost>::all();
+    let new = Repo::insert(new);
     let _ = new.set(Post::views, Post::views + 1);
 }
 
+fn date(new: NewPost, then: Timestamp) {
+    let _ = Repo::insert_unscoped(new.clone()).set(Post::created_at, then);
+    let _ = Repo::insert(new.clone()).set(Post::created_at, then);
+    let _ = Repo::insert(new).set(Post::id, 7);
+}
+
 fn meet(new: NewPost) {
-    let _ = Insert::unscoped(new.clone()).set(Post::preferences.path("a"), "b");
-    let _ = Insert::unscoped(new.clone()).or_existing(User::email);
-    let _ = Insert::unscoped(new).or_existing("title");
+    let _ = Repo::insert(new.clone()).set(Post::preferences.path("a"), "b");
+    let _ = Repo::insert(new.clone()).or_existing(User::email);
+    let _ = Repo::insert(new).or_existing("title");
 }
 
 fn main() {}

@@ -121,13 +121,7 @@ mod field;
 #[cfg(feature = "postgres")]
 mod finite;
 #[cfg(feature = "postgres")]
-mod insert;
-#[cfg(feature = "postgres")]
-mod insert_or_existing;
-#[cfg(feature = "postgres")]
-mod insert_or_update;
-#[cfg(feature = "postgres")]
-mod insertion;
+mod insertable;
 #[cfg(feature = "postgres")]
 mod inventory;
 #[cfg(feature = "postgres")]
@@ -193,10 +187,6 @@ mod unit_transaction;
 #[cfg(feature = "postgres")]
 mod unit_turn;
 #[cfg(feature = "postgres")]
-mod update;
-#[cfg(feature = "postgres")]
-mod upsertion;
-#[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
 mod value;
@@ -252,10 +242,7 @@ pub mod __private {
         field::{
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
         },
-        insert::{Insert, Insertable},
-        insert_or_existing::InsertOrExisting,
-        insert_or_update::InsertOrUpdate,
-        insertion::Insertion,
+        insertable::Insertable,
         inventory::LinkedEntity,
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
@@ -286,8 +273,6 @@ pub mod __private {
         unique_key::UniqueKey,
         unit_of_work::DatabaseUnitOfWork,
         unit_turn::UnitTurn,
-        update::{Set, Unset, Update},
-        upsertion::Upsertion,
         url::DatabaseUrl,
         value::{
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,

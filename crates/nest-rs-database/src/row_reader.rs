@@ -44,6 +44,15 @@ impl RowReader<'_> {
         read.map_err(|holds| self.bound.unreadable(place, holds))
     }
 
+    /// Whether its caller may leave the row as a write left it, which its statement judged beside
+    /// its columns: it may, where nothing was asked of it.
+    pub fn is_kept(&mut self) -> Result<bool, EngineError> {
+        if self.place < self.bound.answers().count() {
+            return self.read();
+        }
+        Ok(true)
+    }
+
     /// Whether the next `count` columns are all null, read past where they are.
     pub(crate) fn passes_nulls(&mut self, count: usize) -> bool {
         let null = |value: &Value| matches!(value, Value::Null(_));

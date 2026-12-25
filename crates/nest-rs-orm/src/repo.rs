@@ -3,11 +3,14 @@
 use std::marker::PhantomData;
 
 use nest_rs_authz::{Action, ActionMarker};
-use nest_rs_database::__private::{Entity, SoftDeletable};
+use nest_rs_database::__private::{Condition, Entity, Insertable, SoftDeletable};
 
 use crate::error::RepoError;
+use crate::repo_insert::{Granted, RepoInsert};
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
+use crate::repo_update::RepoUpdate;
+use crate::repo_update_many::RepoUpdateMany;
 
 /// The rows of `E`, in the unit of work running here: those its caller's rules let through, or,
 /// where the word of a method ends in `unscoped`, everyone's. A row deleted is in neither, but
@@ -16,6 +19,11 @@ use crate::repo_select::RepoSelect;
 /// Its caller is the one the unit's ability speaks for. Where no rule of theirs opens the entity,
 /// or nothing says who they are, no row is reached, which is said once per entity at `warn`; and
 /// a job, which works for no one, is refused what it does not say `unscoped`.
+///
+/// A write is judged by the statement that writes: it finds rows its caller may write, and leaves
+/// rows they may write still, or it is [`Forbidden`](RepoError::Forbidden) and undone. Refused, or
+/// dropped before it answered, it leaves its unit able only to roll back: a caller goes on past
+/// one in an [`atomic`](fn@nest_rs_database::atomic) block.
 pub struct Repo<E>(PhantomData<fn() -> E>);
 
 impl<E: Entity> Repo<E> {
@@ -63,5 +71,39 @@ impl<E: Entity> Repo<E> {
 
     fn readable() -> RepoSelect<E> {
         RepoSelect::new(RepoScope::Caller(Action::Read))
+    }
+
+    /// `new` becomes a row of its caller's: what they are granted fills the columns `new` has not,
+    /// their org's among them, and the row meets their `Create` grants or is not kept.
+    pub fn insert(new: impl Insertable<Entity = E>) -> RepoInsert<E, Granted> {
+        RepoInsert::new(RepoScope::Caller(Action::Create), new)
+    }
+
+    /// `new` becomes a row, whoever asks: for one written before anyone is known (the user a
+    /// first sign-in makes) and for a job that works for no one. It says each column marked
+    /// `granted` or `tenant` itself, by `.set`.
+    pub fn insert_unscoped(new: impl Insertable<Entity = E>) -> RepoInsert<E, ()> {
+        RepoInsert::new(RepoScope::Everyone, new)
+    }
+
+    /// The row whose key is `id`, for its caller to change where they may.
+    pub fn update(id: E::Key) -> RepoUpdate<E> {
+        RepoUpdate::new(RepoScope::Caller(Action::Update), id)
+    }
+
+    /// The live row whose key is `id`, whoever asks: for a job that works for no one, and for
+    /// what an app keeps on a row whatever its caller may do (when they were last seen).
+    pub fn update_unscoped(id: E::Key) -> RepoUpdate<E> {
+        RepoUpdate::new(RepoScope::Everyone, id)
+    }
+
+    /// The rows meeting `condition` that its caller may change, all of them or none.
+    pub fn update_many(condition: Condition<E>) -> RepoUpdateMany<E> {
+        RepoUpdateMany::new(RepoScope::Caller(Action::Update), condition)
+    }
+
+    /// Every live row meeting `condition`, whoever asks: for a job that works for no one.
+    pub fn update_many_unscoped(condition: Condition<E>) -> RepoUpdateMany<E> {
+        RepoUpdateMany::new(RepoScope::Everyone, condition)
     }
 }

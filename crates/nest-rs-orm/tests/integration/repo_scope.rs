@@ -1,28 +1,20 @@
 //! Covers `src/repo_scope.rs`: what holds a statement to its caller's rows, read off the unit it
 //! runs in, and what is said where nothing does.
 
-use nest_rs_authz::{Delete, Manage, Read, Update};
+use nest_rs_authz::__private::{AmbientAbility, RowRules};
+use nest_rs_authz::{AbilityBuilder, Delete, Manage, Read, Update};
+use nest_rs_database::__private::Value;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_testing::LogCapture;
 
-use crate::CLOSED;
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability, unit};
-
-/// A pool nothing here asks a connection of.
-fn pool() -> DatabasePool {
-    let config = DatabaseConfig {
-        url: CLOSED.into(),
-        ..DatabaseConfig::default()
-    };
-    DatabasePool::new(&config).expect("a URL it takes")
-}
+use crate::blog::{Author, Failed, For, Post, PostStatus, ability};
+use crate::unserved;
 
 /// What the statement of `select` asks of a row, in a unit of `of`'s: nothing where it says no
 /// `WHERE`.
 async fn asked(of: For, select: RepoSelect<Post>) -> Result<(String, Vec<Value>), Failed> {
-    let written = unit(&pool(), of, async { select.statement() }).await?;
+    let written = unserved(of, async { select.statement() }).await?;
     let asked = written.text().split_once(" WHERE ");
     let asked = asked.map_or("", |(_, asked)| asked);
     Ok((asked.to_owned(), written.values().to_vec()))
@@ -110,8 +102,7 @@ async fn an_entity_no_rule_opens_answers_no_row_and_is_said_once() {
     assert_eq!(line.field("action").as_deref(), Some("read"));
 
     // Nothing is sent: no server listens there.
-    let pool = pool();
-    let read = unit(&pool, caller(), async {
+    let read = unserved(caller(), async {
         let none = Repo::<Author>::all().await?;
         assert!(none.is_empty());
         Repo::<Author>::find_by_id(1).await
@@ -122,8 +113,8 @@ async fn an_entity_no_rule_opens_answers_no_row_and_is_said_once() {
 
 #[tokio::test]
 async fn a_request_nobody_is_known_in_answers_no_row_and_a_job_is_refused() {
-    let (pool, logs) = (pool(), LogCapture::install());
-    let none = unit(&pool, For::Nobody, Repo::<Post>::all()).await;
+    let logs = LogCapture::install();
+    let none = unserved(For::Nobody, Repo::<Post>::all()).await;
     assert!(none.expect("an answer").is_empty());
     let line = logs.expect_one(
         ORM,
@@ -132,7 +123,7 @@ async fn a_request_nobody_is_known_in_answers_no_row_and_a_job_is_refused() {
     assert_eq!(line.field("entity").as_deref(), Some("post"));
     assert_eq!(line.field("scope").as_deref(), Some("request"));
 
-    let refused = unit(&pool, For::Job, Repo::<Post>::all()).await;
+    let refused = unserved(For::Job, Repo::<Post>::all()).await;
     let Err(Failed::Repo(refused @ RepoError::Other { .. })) = refused else {
         panic!("a job works for no one: {refused:?}");
     };
@@ -140,13 +131,31 @@ async fn a_request_nobody_is_known_in_answers_no_row_and_a_job_is_refused() {
     let every = asked(For::Job, Repo::unscoped()).await;
     assert_eq!(text(every), LIVE);
     // One working for a caller reads as they do.
-    let narrowed = unit(&pool, For::Job, async {
+    let narrowed = unserved(For::Job, async {
         let ability = ability(|rules| drop(rules.tenant(7).can(Read, Post)));
         let select = async { Repo::<Post>::scoped(Read).statement() };
         nest_rs_authz::with_ability(ability.into(), select).await
     });
     let narrowed = narrowed.await.expect("a statement");
     assert_eq!(narrowed.values(), [Value::BigInt(7)]);
+}
+
+#[tokio::test]
+async fn a_visitors_read_that_no_unit_names_answers_no_row_and_says_so() {
+    let logs = LogCapture::install();
+    let mut visitor = AbilityBuilder::new();
+    RowRules::of(&mut visitor).can(Read, Post);
+    let visitor = visitor.build_visitor().expect("rules as they are meant");
+    let read = unserved(For::Nobody, async {
+        let held = AmbientAbility::new(visitor).into();
+        nest_rs_core::with_ambient(held, Repo::<Post>::all()).await
+    });
+    assert!(read.await.expect("an answer").is_empty());
+    let line = logs.expect_one(
+        ORM,
+        "a visitor's read outside the unit naming it — denying all rows",
+    );
+    assert_eq!(line.level, "warn");
 }
 
 #[tokio::test]

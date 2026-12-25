@@ -130,8 +130,21 @@ impl Lease {
         self.checked(statement, read, one).await
     }
 
+    /// How many rows `statement` writes, and how many of them are not kept, where it asks.
+    pub async fn wrote(&mut self, statement: Statement) -> Result<(u64, u64), EngineError> {
+        if !statement.tallies() {
+            return Ok((self.run(&statement).await?, 0));
+        }
+        let read = |row: &mut RowReader<'_>| {
+            let (wrote, refused) = (row.read::<i64>()?, row.read::<i64>()?);
+            Ok((wrote.unsigned_abs(), refused.unsigned_abs()))
+        };
+        let tally = self.answered(statement, read).await?.pop();
+        Ok(tally.unwrap_or_default())
+    }
+
     /// What `read` makes of the one row of `entity` that `statement` inserts.
-    pub(crate) async fn inserted<T>(
+    pub async fn inserted<T>(
         &mut self,
         statement: Statement,
         entity: &'static EntityInfo,
@@ -163,16 +176,16 @@ impl Lease {
     }
 
     /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.
-    pub(crate) async fn in_transaction<T>(
+    pub async fn in_transaction<T, E: From<EngineError>>(
         &mut self,
-        work: impl AsyncFnOnce(&mut Self) -> Result<T, EngineError>,
-    ) -> Result<T, EngineError> {
+        work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         if self.transaction != Transaction::Closed {
             return work(self).await;
         }
         self.open().await?;
         match work(self).await {
-            Ok(done) => self.end(true).await.map(|()| done),
+            Ok(done) => Ok(self.end(true).await.map(|()| done)?),
             Err(met) => {
                 drop(self.end(false).await);
                 Err(met)

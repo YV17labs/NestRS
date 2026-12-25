@@ -8,8 +8,7 @@ use std::str::FromStr;
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Date, Decimal, Entity, ErrorClass, Insert, Json, Lease, LocalDateTime, Time,
-    Timestamp,
+    Condition, Date, Decimal, Entity, ErrorClass, Json, Lease, LocalDateTime, Time, Timestamp,
 };
 use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
@@ -18,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::harness::{OnLease as _, empty, execute, pool};
+use crate::on_pool::OnPool as _;
 
 #[column_type(String)]
 #[derive(PartialEq)]
@@ -201,7 +201,7 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
         no_small: Some(-7),
         ..rows[0].clone().into()
     };
-    let copy = Insert::unscoped(copy).run(&mut lease).await;
+    let copy = Repo::insert_unscoped(copy).run(&pool).await;
     let copy = copy.expect("it is written");
     let expected = Kinds {
         id: copy.id,

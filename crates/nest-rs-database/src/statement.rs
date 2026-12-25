@@ -226,6 +226,13 @@ impl Statement {
         &self.text
     }
 
+    /// Whether it answers how many rows it wrote and how many of them are not kept, and none of
+    /// the rows.
+    pub(crate) fn tallies(&self) -> bool {
+        let tally = |bound: &Binding| bound.read.is_none() && !bound.beside.is_empty();
+        self.bound.as_ref().is_some_and(tally)
+    }
+
     /// The values bound, in the order of the text.
     pub fn values(&self) -> &[Value] {
         self.bound.as_ref().map_or(&[], |bound| &bound.values)

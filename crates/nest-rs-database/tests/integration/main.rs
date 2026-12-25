@@ -22,6 +22,8 @@ mod json_path;
 mod lease;
 mod literal;
 mod module;
+#[path = "../harness/on_pool.rs"]
+mod on_pool;
 mod order;
 mod outbox;
 mod pool;

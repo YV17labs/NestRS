@@ -1,13 +1,16 @@
-//! [`RowFilter`] — which rows of a table a statement reaches.
+//! [`RowFilter`] — which rows of a table a statement reaches, and what it may leave of them.
 
+use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
 
-/// Which rows of a table a statement reaches: what every function writing the name of one asks
-/// for, so that none is read, joined or written without it.
+/// Which rows of a table a statement reaches, and what those a write leaves meet: what every
+/// function writing the name of one asks for, so that none is read, joined or written without it.
 #[derive(Clone)]
 pub struct RowFilter {
     pub(crate) own: ErasedCondition,
+    /// What a row a write leaves meets: `own`, where nothing else is said.
+    left: Option<ErasedCondition>,
     pub(crate) deleted: Deleted,
     pub(crate) reaches: Reaches,
 }
@@ -41,8 +44,17 @@ impl RowFilter {
     pub fn scoped(own: ErasedCondition, reaches: Reaches) -> Self {
         Self {
             own,
+            left: None,
             deleted: Deleted::Hidden,
             reaches,
+        }
+    }
+
+    /// The same rows, those a write leaves meeting `left`, and not what they are reached by.
+    pub fn leaving(self, left: ErasedCondition) -> Self {
+        Self {
+            left: Some(left),
+            ..self
         }
     }
 
@@ -70,6 +82,17 @@ impl RowFilter {
     /// Whether no row meets it.
     pub fn is_never(&self) -> bool {
         self.own.is_never()
+    }
+
+    /// The columns of a row a write leaves that say whether it is kept.
+    pub fn judged_by(&self) -> Vec<ColumnName> {
+        self.left.as_ref().unwrap_or(&self.own).columns()
+    }
+
+    /// What a row a write leaves meets, apart from what it is reached by.
+    pub(crate) fn split(mut self) -> (Self, ErasedCondition) {
+        let left = self.left.take().unwrap_or_else(|| self.own.clone());
+        (self, left)
     }
 }
 

@@ -62,14 +62,14 @@ impl Changeset {
     }
 
     /// Every column `others` sets becomes what it says.
-    pub(crate) fn put_all(&mut self, others: Self) {
+    pub fn put_all(&mut self, others: Self) {
         for Change { column, to, .. } in others.changes {
             self.put(column, to);
         }
     }
 
     /// The columns of `entity` at `places` become this instant.
-    pub(crate) fn stamp(&mut self, entity: &EntityInfo, places: impl IntoIterator<Item = usize>) {
+    pub fn stamp(&mut self, entity: &EntityInfo, places: impl IntoIterator<Item = usize>) {
         let now = Timestamp::now();
         for place in places {
             self.put(
@@ -80,14 +80,20 @@ impl Changeset {
     }
 
     /// `what` becomes `value`, where there is one.
-    pub(crate) fn set_if_some<E, R, V, S>(
-        &mut self,
-        what: impl Settable<E, R, V, S>,
-        value: Option<V>,
-    ) {
+    pub fn set_if_some<E, R, V, S>(&mut self, what: impl Settable<E, R, V, S>, value: Option<V>) {
         if let Some(value) = value {
             what.set(value, self);
         }
+    }
+
+    /// `column` becomes `value`, whatever was said of it before.
+    pub fn fill(&mut self, column: ColumnName, value: Value) {
+        self.put(column, Expr::Value(value));
+    }
+
+    /// `column` becomes what the insert it stands beside gives it.
+    pub fn bring(&mut self, column: ColumnName) {
+        self.put(column, Expr::Given(column));
     }
 
     /// `what` becomes `value`, as an insert sets it.
@@ -116,7 +122,8 @@ impl Changeset {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether it sets nothing.
+    pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
 
@@ -151,7 +158,7 @@ impl Changeset {
     }
 
     /// The columns it sets, each once.
-    pub(crate) fn columns(&self) -> Vec<ColumnName> {
+    pub fn columns(&self) -> Vec<ColumnName> {
         let mut columns = Vec::new();
         for Change { column, .. } in &self.changes {
             if !columns.contains(column) {
@@ -159,5 +166,19 @@ impl Changeset {
             }
         }
         columns
+    }
+
+    /// Of the columns an insert sets, those its caller chose: neither the key, which addresses the
+    /// row, nor a null, which a member an input did not carry is too.
+    pub fn chosen(&self, entity: &EntityInfo) -> Vec<ColumnName> {
+        let key = |column| {
+            entity
+                .key
+                .iter()
+                .any(|&place| entity.columns[place].name == column)
+        };
+        let changes = self.changes.iter();
+        let chosen = changes.filter(|change| !change.is_null() && !key(change.column));
+        chosen.map(|change| change.column).collect()
     }
 }

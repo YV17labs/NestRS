@@ -5,20 +5,21 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Delete, Read};
-use nest_rs_database::__private::{Entity, Statement, Value};
-use nest_rs_orm::__private::{Repo, RepoSelect};
+use nest_rs_authz::{Create, Delete, Read, Update};
+use nest_rs_database::__private::{Condition, Entity, Statement, Value};
+use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, RepoSelect, RepoUpdateMany};
+use nest_rs_orm_macros::expression;
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, For, Post, ability, unit};
+use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
 use crate::lab::Lab;
 
 /// What the people of an org may do: the posts of an author of theirs who is not banned are
-/// theirs too to delete.
+/// theirs to write too.
 fn rules(rules: &mut RowRules<'_>, org: i64) {
     let mut org = rules.tenant(org);
     org.can(Read, (Author, Post, Comment));
-    org.can(Delete, Post)
+    org.can((Create, Update, Delete), Post)
         .when(Post::author.has(Author::banned.eq(false)));
 }
 
@@ -30,6 +31,8 @@ fn told(statement: &Statement) -> String {
             Value::BigInt(number) => number.to_string(),
             Value::Bool(held) => held.to_string(),
             Value::Text(text) => format!("'{text}'"),
+            Value::Label(_, label) => format!("'{label}'"),
+            Value::Timestamp(at) => format!("'{at}'"),
             other => panic!("no path binds {other:?}"),
         };
         text = text.replace(&format!("${}::", place + 1), &format!("{value}::"));
@@ -49,77 +52,115 @@ fn filters(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// The rows one path answers a caller of org 1, and how many filters it holds.
+/// One path to a row, for a caller of org 1: what it sends in each of its cases, how many filters
+/// that holds, and the rows the first of them answers, where they are said.
 struct Path {
     said: &'static str,
-    text: String,
-    answers: Vec<i64>,
+    cases: Vec<String>,
     filters: usize,
+    answers: &'static [i64],
 }
 
-async fn path<E: Entity>(
+/// Those `sends` answers in a unit of that caller's.
+async fn cases(
+    lab: &Lab,
+    sends: impl FnOnce() -> Result<Vec<Statement>, RepoError> + Send,
+) -> Vec<String> {
+    let caller = For::Caller(ability(|of| rules(of, 1)));
+    let sent = unit(lab.pool(), caller, async { sends() }).await;
+    sent.expect("statements").iter().map(told).collect()
+}
+
+async fn read<E: Entity>(
     lab: &Lab,
     said: &'static str,
     select: RepoSelect<E>,
-    (filters, answers): (usize, &[i64]),
+    (filters, answers): (usize, &'static [i64]),
 ) -> Path {
-    let caller = For::Caller(ability(|of| rules(of, 1)));
-    let written = unit(&lab.pool(), caller, async { select.statement() }).await;
     Path {
         said,
-        text: told(&written.expect("a statement")),
-        answers: answers.to_vec(),
+        cases: cases(lab, || Ok(vec![select.statement()?])).await,
         filters,
+        answers,
     }
 }
 
-async fn answered(lab: &mut Lab, text: &str) -> Vec<i64> {
-    let rows: Vec<(i64,)> = lab.rows(text).await;
-    let mut ids: Vec<i64> = rows.into_iter().map(|(id,)| id).collect();
-    ids.sort_unstable();
-    ids
+/// What `text` answers, each row whole, or that the server refuses it: nothing of it is kept.
+async fn answered(lab: &mut Lab, text: &str) -> Vec<Vec<String>> {
+    let rows = lab.tried(text).await;
+    let mut rows = rows.unwrap_or_else(|refused| vec![vec![refused]]);
+    rows.sort_unstable();
+    rows
 }
 
+/// Each filter `path` holds that none of its cases misses when it is taken away.
+async fn unmissed(lab: &mut Lab, path: Path, report: &mut String) {
+    let first = &path.cases[0];
+    let found = filters(first);
+    assert_eq!(found.len(), path.filters, "{}: {first}", path.said);
+    if !path.answers.is_empty() {
+        let rows = answered(lab, first).await;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| row[0].parse().expect("an id"))
+            .collect();
+        assert_eq!(ids, path.answers, "{}: {first}", path.said);
+    }
+    for (place, filter) in found.into_iter().enumerate() {
+        let mut missed = false;
+        for case in &path.cases {
+            let at = filters(case).swap_remove(place);
+            let without = format!("{}true{}", &case[..at.start], &case[at.end..]);
+            missed |= answered(lab, &without).await != answered(lab, case).await;
+        }
+        if !missed {
+            let _ = writeln!(report, "{}: `{}` {place}", path.said, &first[filter]);
+        }
+    }
+}
+
+fn unbanned() -> Condition<Post> {
+    Post::author.has(Author::banned.eq(false))
+}
+
+fn by_others() -> Condition<Post> {
+    Post::author.has(Author::id.ne(1) & Author::id.ne(5))
+}
+
+fn any_of<const N: usize>(ids: [i64; N]) -> Condition<Post> {
+    let ids = ids.map(|id| Post::id.eq(id)).into_iter();
+    ids.reduce(|a, b| a | b).expect("a condition")
+}
+
+const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
+
 #[tokio::test]
-async fn every_table_a_path_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
     let mut lab = Lab::holding(BLOG).await;
-    let unbanned = || Post::author.has(Author::banned.eq(false));
-    let by_others = || Post::author.has(Author::id.ne(1) & Author::id.ne(5));
-    let any_of = |ids: [i64; 3]| {
-        ids.map(|id| Post::id.eq(id))
-            .into_iter()
-            .reduce(|a, b| a | b)
-    };
-    let any_of = any_of([110, 111, 210]).expect("a condition");
-    let posts: &[i64] = &[100, 110, 120, 130, 140, 150];
-    let (read, every) = (|| Repo::<Post>::scoped(Read), Repo::<Post>::unscoped);
+    let (posts, every) = (|| Repo::<Post>::scoped(Read), Repo::<Post>::unscoped);
+    let last = posts().order_by(Post::id.desc()).limit(1);
+    let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
     let paths = [
-        path(&lab, "all", read(), (2, posts)).await,
-        path(
+        read(&lab, "all", posts(), (2, POSTS)).await,
+        read(&lab, "one", last, (2, &[150])).await,
+        read(
             &lab,
-            "one",
-            read().order_by(Post::id.desc()).limit(1),
-            (2, &[150]),
+            "any of",
+            posts().filter(any_of([110, 111, 210])),
+            (2, &[110]),
         )
         .await,
-        path(&lab, "any of", read().filter(any_of), (2, &[110])).await,
-        path(&lab, "a relation", read().filter(unbanned()), (4, &[110])).await,
+        read(&lab, "a relation", posts().filter(unbanned()), (4, &[110])).await,
         // An author of another org, or deleted, is no author to its reader.
-        path(
+        read(
             &lab,
             "none related",
-            read().filter(!by_others()),
-            (4, posts),
+            posts().filter(!by_others()),
+            (4, POSTS),
         )
         .await,
-        path(
-            &lab,
-            "a relation of a relation",
-            Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned())),
-            (6, &[1100]),
-        )
-        .await,
-        path(
+        read(&lab, "a relation of a relation", comments, (6, &[1100])).await,
+        read(
             &lab,
             "with the deleted",
             Repo::<Post>::with_tombstones(Read),
@@ -127,15 +168,15 @@ async fn every_table_a_path_names_holds_the_filter_of_its_tenant_and_of_its_live
         )
         .await,
         // The relation is the grant's own, held to live rows alone.
-        path(
+        read(
             &lab,
             "to delete",
             Repo::<Post>::scoped(Delete),
             (2, &[110, 111, 130, 131]),
         )
         .await,
-        path(&lab, "unscoped", every(), (1, &[])).await,
-        path(
+        read(&lab, "unscoped", every(), (1, &[])).await,
+        read(
             &lab,
             "unscoped, a relation",
             every().filter(!by_others()),
@@ -145,23 +186,103 @@ async fn every_table_a_path_names_holds_the_filter_of_its_tenant_and_of_its_live
     ];
     let mut report = String::new();
     for path in paths {
-        let answers = answered(&mut lab, &path.text).await;
-        if !path.answers.is_empty() {
-            assert_eq!(answers, path.answers, "{}: {}", path.said, path.text);
-        }
-        let filters = filters(&path.text);
-        assert_eq!(filters.len(), path.filters, "{}: {}", path.said, path.text);
-        for filter in filters {
-            let (before, after) = (&path.text[..filter.start], &path.text[filter.end..]);
-            let without = format!("{before}true{after}");
-            if answered(&mut lab, &without).await == answers {
-                let _ = writeln!(
-                    report,
-                    "{}: nothing misses `{}`",
-                    path.said, &path.text[filter]
-                );
-            }
-        }
+        unmissed(&mut lab, path, &mut report).await;
     }
-    assert!(report.is_empty(), "{report}");
+    assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// A post of `org` by `author`, inserted by one of org 1.
+fn inserted(slug: &str, org: i64, author: i64) -> RepoInsert<Post> {
+    let new = NewPost {
+        slug: slug.into(),
+        title: "New".into(),
+    };
+    let new = Repo::insert(new).set(Post::status, PostStatus::Draft);
+    new.set(Post::org_id, org).set(Post::author_id, author)
+}
+
+/// The rows a write finds, in each of its cases; what it leaves of them; and, in an upsert, what
+/// it would insert.
+#[tokio::test]
+async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    // 110 is by `ada`, 120 by `bob`, deleted, 130 by `eve`, of org 2, 111 deleted, 210 org 2's.
+    let change = |id| Repo::<Post>::update(id).set(Post::title, "New");
+    let update = cases(&lab, || {
+        let found = [110, 111, 120, 210].map(|id| change(id).statement());
+        let left = [
+            change(110).set(Post::org_id, 2).statement(),
+            change(110).set(Post::author_id, 2).statement(),
+        ];
+        let sent = found
+            .into_iter()
+            .chain(left)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let update = update.await;
+    let many = cases(&lab, || {
+        // 130 would be given to org 2, and 110 to `bob`.
+        let moved = |rows: RepoUpdateMany<Post>| {
+            let org =
+                expression!("CASE WHEN {Post::id} = 130 THEN 2 ELSE {Post::org_id} END" as i64);
+            let by = expression!(
+                "CASE WHEN {Post::id} = 110 THEN 2 ELSE {Post::author_id} END" as Option<i64>
+            );
+            let moved = rows.set(Post::org_id, org).set(Post::author_id, by);
+            moved.statement()
+        };
+        let every = || Repo::<Post>::update_many(any_of([110, 111, 120, 130, 210]));
+        let first = every().order_by(Post::id.asc()).limit(9);
+        let sent = [moved(every())?, moved(first)?];
+        Ok(sent.into_iter().flatten().collect())
+    });
+    let mut many = many.await;
+    let bounded = many.pop().expect("two of them");
+    let insert = cases(&lab, || {
+        [(1, 1), (2, 1), (1, 2)]
+            .map(|(org, by)| inserted("new", org, by).statement())
+            .into_iter()
+            .collect()
+    });
+    let insert = insert.await;
+    let upsert = cases(&lab, || {
+        let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
+        let told = [("new", 1, 1), ("new", 2, 1), ("new", 1, 2), ("p110", 1, 1)];
+        let told = told.map(|(slug, org, by)| met(slug, org, by).statement());
+        // The post of another org's, of a deleted author's, and given away.
+        let own = || met("p110", 1, 1).set(Post::title, "New");
+        let others = ["p210", "p120"].map(|slug| met(slug, 1, 1).statement());
+        let given = [
+            own().set(Post::org_id, 2).statement(),
+            own().set(Post::author_id, 2).statement(),
+        ];
+        let deleted = met("p111", 1, 1).statement();
+        let sent = told.into_iter().chain(others).chain(given);
+        sent.chain([deleted]).collect()
+    });
+    let mut upsert = upsert.await;
+    // 111 is met where an index of every row stands beside the one of the live ones.
+    let deleted = upsert.pop().expect("the last of them");
+    upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
+    let path = |said, cases, filters| Path {
+        said,
+        cases,
+        filters,
+        answers: &[],
+    };
+    let paths = [
+        // What it finds: three filters. What it leaves: two.
+        path("update", update, 5),
+        path("update many", many, 5),
+        path("update the first", vec![bounded], 5),
+        path("insert", insert, 2),
+        // Its key's index, what it finds, what it inserts, what it leaves.
+        path("upsert", upsert, 8),
+    ];
+    let mut report = String::new();
+    for path in paths {
+        unmissed(&mut lab, path, &mut report).await;
+    }
+    assert!(report.is_empty(), "nothing misses:\n{report}");
 }

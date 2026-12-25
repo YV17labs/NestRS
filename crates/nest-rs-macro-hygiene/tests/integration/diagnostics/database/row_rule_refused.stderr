@@ -1,0 +1,115 @@
+error[E0423]: cannot find value `NewPost` in this scope
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:27:23
+   |
+14 | #[entity]
+   | --------- `NewPost` defined here
+...
+27 |     rules.can(Create, NewPost);
+   |                       ^^^^^^^ help: use struct literal syntax instead: `NewPost { title: val }`
+   |
+   = note: a struct named `NewPost` exists in another namespace
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:24:32
+   |
+24 |     rules.can(Read, Post).when(Country::name.eq("France"));
+   |                           ---- ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<Country>`
+   |                           |
+   |                           arguments to this method are incorrect
+   |
+   = note: expected struct `Condition<Post>`
+              found struct `Condition<Country>`
+note: method defined here
+  --> $WORKSPACE/crates/nest-rs-authz/src/row_rules.rs
+   |
+   |     pub fn when(mut self, condition: Condition<E>) -> Self {
+   |            ^^^^
+
+error[E0277]: `(nest_rs::database::__private::Column<Post, std::string::String>, nest_rs::database::__private::Column<Country, std::string::String>)` names no columns of `Post`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:25:27
+   |
+25 |     rules.can(Read, Post).fields((Post::title, Country::name));
+   |                           ^^^^^^ ---------------------------- `(nest_rs::database::__private::Column<Post, std::string::String>, nest_rs::database::__private::Column<Country, std::string::String>)` doesn't satisfy the trait bound
+   |                           |
+   |                           unsatisfied trait bound
+   |
+   = help: the trait `nest_rs::database::__private::ColumnList<Post>` is not implemented for `(nest_rs::database::__private::Column<Post, std::string::String>, nest_rs::database::__private::Column<Country, std::string::String>)`
+   = note: write one, `Post::title`, or a tuple of them, `(Post::title, Post::body)`
+note: required by a bound in `nest_rs::authz::__private::RowRuleSpec::<'_, E, A>::fields`
+  --> $WORKSPACE/crates/nest-rs-authz/src/row_rules.rs
+   |
+   | impl<E: Entity, A> RowRuleSpec<'_, E, A> {
+...
+   |     pub fn fields(mut self, columns: impl ColumnList<E>) -> Self {
+   |                                           ^^^^^^^^^^^^^ required by this bound in `RowRuleSpec::<'_, E, A>::fields`
+
+error[E0277]: a rule for `(nest_rs::authz::Read, nest_rs::authz::Update)` says no `from`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:26:37
+   |
+26 |     rules.can((Read, Update), Post).from(Post::title.eq("draft"));
+   |                                     ^^^^ starts from no row to leave another
+   |
+   = help: the trait `nest_rs_authz::row_rules::StartsFrom` is not implemented for `(nest_rs::authz::Read, nest_rs::authz::Update)`
+   = note: what a row is before an update goes in a rule for `Update` alone, `can(Update, Post).from(…)`; what it is whatever is done to it goes in `when`
+help: the trait `nest_rs_authz::row_rules::StartsFrom` is implemented for `nest_rs::authz::Update`
+  --> $WORKSPACE/crates/nest-rs-authz/src/row_rules.rs
+   |
+   | impl StartsFrom for Update {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs::authz::__private::RowRuleSpec::<'_, E, A, K>::from`
+  --> $WORKSPACE/crates/nest-rs-authz/src/row_rules.rs
+   |
+   | impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
+...
+   |     pub fn from(mut self, condition: Condition<E>) -> Self
+   |     where
+   |         A: StartsFrom,
+   |            ^^^^^^^^^^ required by this bound in `RowRuleSpec::<'_, E, A, K>::from`
+
+error[E0599]: no method named `when` found for unit type `()` in the current scope
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:28:38
+   |
+28 |     rules.can(Read, (Post, Country)).when(Post::title.eq("draft"));
+   |                                      ^^^^ method not found in `()`
+
+error[E0277]: `Country` names no tenant
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:29:25
+   |
+29 |     rules.tenant(7_i64).can(Read, Country);
+   |                         ^^^ no column says whose its rows are
+   |
+help: the trait `nest_rs::database::__private::Tenanted` is not implemented for `Country`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:9:1
+   |
+ 9 | pub struct Country {
+   | ^^^^^^^^^^^^^^^^^^
+   = note: mark that column `#[column(tenant)]`, or grant it past the tenant, on the builder itself: every tenant's rows are then read
+help: the trait `nest_rs::database::__private::Tenanted` is implemented for `Post`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:18:17
+   |
+14 | #[entity]
+   | --------- in this attribute macro expansion
+...
+18 |     pub org_id: i64,
+   |                 ^^^
+   = note: required for `nest_rs::authz::__private::OfTenant<i64>` to implement `nest_rs::authz::__private::Opening<Country>`
+   = note: required for `nest_rs::database::__private::Subject<Country>` to implement `nest_rs::authz::__private::Subjects<nest_rs::authz::__private::OfTenant<i64>>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Post as Tenanted>::Tenant == &str`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:30:27
+   |
+30 |     rules.tenant("seven").can(Read, Post);
+   |                           ^^^ type mismatch resolving `<Post as Tenanted>::Tenant == &str`
+   |
+note: expected this to be `&str`
+  --> tests/integration/diagnostics/database/row_rule_refused.rs:18:17
+   |
+14 | #[entity]
+   | --------- in this attribute macro expansion
+...
+18 |     pub org_id: i64,
+   |                 ^^^
+   = note: required for `nest_rs::authz::__private::OfTenant<&str>` to implement `nest_rs::authz::__private::Opening<Post>`
+   = note: required for `nest_rs::database::__private::Subject<Post>` to implement `nest_rs::authz::__private::Subjects<nest_rs::authz::__private::OfTenant<&str>>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

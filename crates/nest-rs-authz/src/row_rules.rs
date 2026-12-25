@@ -4,10 +4,12 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
 
-use nest_rs_database::__private::{Condition, Entity, ErasedCondition, Subject, Tenanted};
+use nest_rs_database::__private::{
+    ColumnList, Condition, Entity, ErasedCondition, Subject, Tenanted,
+};
 use nest_rs_guards::Scope;
 
-use crate::action::{Action, Actions};
+use crate::action::{Action, Actions, Update};
 use crate::builder::{AbilityBuilder, Can, Cannot};
 use crate::row_rule::RowRule;
 
@@ -63,39 +65,37 @@ impl<'a> RowRules<'a> {
 
 impl<O> RowRules<'_, O> {
     /// Grant `actions`, one or a tuple of them, on `subjects`: one entity, whose rule
-    /// [`when`](RowRuleSpec::when) narrows, or a tuple of them, each granted whole.
-    pub fn can<S: Subjects<O>>(&mut self, actions: impl Actions, subjects: S) -> S::Grant<'_> {
+    /// [`when`](RowRuleSpec::when) and [`fields`](RowRuleSpec::fields) narrow, or a tuple of
+    /// them, each granted whole.
+    pub fn can<A: Actions, S: Subjects<O>>(&mut self, actions: A, subjects: S) -> S::Grant<'_, A> {
         subjects.granted(self, actions.list())
     }
 
     /// Deny `actions` on the rows of `subject` its [`when`](RowRuleSpec::when) keeps, whatever
     /// grant reaches them.
-    pub fn cannot<E: Entity>(
+    pub fn cannot<A: Actions, E: Entity>(
         &mut self,
-        actions: impl Actions,
+        actions: A,
         subject: Subject<E>,
-    ) -> RowRuleSpec<'_, E, Cannot>
+    ) -> RowRuleSpec<'_, E, A, Cannot>
     where
         O: Opening<E>,
     {
         self.rule(actions.list(), subject, true)
     }
 
-    fn rule<E, K>(
+    fn rule<E, A, K>(
         &mut self,
         actions: Vec<Action>,
         _: Subject<E>,
         inverted: bool,
-    ) -> RowRuleSpec<'_, E, K>
+    ) -> RowRuleSpec<'_, E, A, K>
     where
         E: Entity,
         O: Opening<E>,
     {
         RowRuleSpec {
-            rule: RowRule {
-                inverted,
-                when: self.opening.rows(),
-            },
+            rule: RowRule::new(inverted, self.opening.rows()),
             builder: self.builder,
             actions,
             scopes: Vec::new(),
@@ -110,22 +110,30 @@ impl<O> RowRules<'_, O> {
     note = "it names an entity, `Post`, whose rows it narrows, or several it grants whole, `(Post, Tag)`"
 )]
 pub trait Subjects<O> {
-    /// What narrows it: nothing, where it names several.
-    type Grant<'a>
+    /// What narrows its grant of `A`: nothing, where it names several.
+    type Grant<'a, A>
     where
         O: 'a;
 
-    /// Its grant of `actions`, in `rules`.
-    fn granted<'a>(self, rules: &'a mut RowRules<'_, O>, actions: Vec<Action>) -> Self::Grant<'a>;
+    /// Its grant of `actions`, those `A` names, in `rules`.
+    fn granted<'a, A>(
+        self,
+        rules: &'a mut RowRules<'_, O>,
+        actions: Vec<Action>,
+    ) -> Self::Grant<'a, A>;
 }
 
 impl<E: Entity, O: Opening<E>> Subjects<O> for Subject<E> {
-    type Grant<'a>
-        = RowRuleSpec<'a, E>
+    type Grant<'a, A>
+        = RowRuleSpec<'a, E, A>
     where
         O: 'a;
 
-    fn granted<'a>(self, rules: &'a mut RowRules<'_, O>, actions: Vec<Action>) -> Self::Grant<'a> {
+    fn granted<'a, A>(
+        self,
+        rules: &'a mut RowRules<'_, O>,
+        actions: Vec<Action>,
+    ) -> Self::Grant<'a, A> {
         rules.rule(actions, self, false)
     }
 }
@@ -134,16 +142,16 @@ macro_rules! several {
     ($first:ident $($rest:ident)*) => {
         #[diagnostic::do_not_recommend]
         impl<O, $first: Subjects<O>, $($rest: Subjects<O>),*> Subjects<O> for ($first, $($rest,)*) {
-            type Grant<'a>
+            type Grant<'a, Of>
                 = ()
             where
                 O: 'a;
 
             #[expect(non_snake_case, reason = "each part goes by its type's own letter")]
-            fn granted(self, rules: &mut RowRules<'_, O>, actions: Vec<Action>) {
+            fn granted<Of>(self, rules: &mut RowRules<'_, O>, actions: Vec<Action>) {
                 let ($first, $($rest,)*) = self;
-                $(drop($rest.granted(rules, actions.clone()));)*
-                drop($first.granted(rules, actions));
+                $(drop($rest.granted::<Of>(rules, actions.clone()));)*
+                drop($first.granted::<Of>(rules, actions));
             }
         }
         several!($($rest)*);
@@ -153,17 +161,17 @@ macro_rules! several {
 
 several!(A B C D E F G H I J K L M N P Q);
 
-/// One rule being written on the rows of `E`, a grant ([`Can`]) or a denial ([`Cannot`]): it
-/// joins its ability where its statement ends.
-pub struct RowRuleSpec<'a, E: Entity, K = Can> {
+/// One rule for `A` being written on the rows of `E`, a grant ([`Can`]) or a denial ([`Cannot`]):
+/// it joins its ability where its statement ends.
+pub struct RowRuleSpec<'a, E: Entity, A, K = Can> {
     builder: &'a mut AbilityBuilder,
     actions: Vec<Action>,
     rule: RowRule,
     scopes: Vec<Scope>,
-    of: PhantomData<fn() -> (E, K)>,
+    of: PhantomData<(E, A, K)>,
 }
 
-impl<E: Entity, K> RowRuleSpec<'_, E, K> {
+impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
     /// For the rows meeting `condition` alone; said more than once, those meeting each.
     pub fn when(mut self, condition: Condition<E>) -> Self {
         let held = std::mem::replace(&mut self.rule.when, ErasedCondition::always());
@@ -172,7 +180,40 @@ impl<E: Entity, K> RowRuleSpec<'_, E, K> {
     }
 }
 
-impl<E: Entity> RowRuleSpec<'_, E> {
+/// The action a rule says [`from`](RowRuleSpec::from) of: the one that starts from a row and leaves
+/// another.
+#[diagnostic::on_unimplemented(
+    message = "a rule for `{Self}` says no `from`",
+    label = "starts from no row to leave another",
+    note = "what a row is before an update goes in a rule for `Update` alone, `can(Update, Post).from(…)`; what it is whatever is done to it goes in `when`"
+)]
+pub trait StartsFrom {}
+
+impl StartsFrom for Update {}
+
+impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
+    /// For the updates of a row meeting `condition` as it stands before them, which may leave it
+    /// out of `condition`, where [`when`](Self::when) holds of both.
+    pub fn from(mut self, condition: Condition<E>) -> Self
+    where
+        A: StartsFrom,
+    {
+        let held = std::mem::replace(&mut self.rule.from, ErasedCondition::always());
+        self.rule.from = ErasedCondition::all(vec![held, condition.into()]);
+        self
+    }
+}
+
+impl<E: Entity, A> RowRuleSpec<'_, E, A> {
+    /// Of `columns` alone: what a reply says of a row, and what a write may set. Said more than
+    /// once, those each names.
+    pub fn fields(mut self, columns: impl ColumnList<E>) -> Self {
+        let mut named = Vec::new();
+        columns.name(&mut named);
+        self.rule.keep(named);
+        self
+    }
+
     /// Where the caller's credential carries `scope` alone, as
     /// [`RuleSpec::requires_scope`](crate::RuleSpec::requires_scope) says.
     pub fn requires_scope(mut self, scope: Scope) -> Self {
@@ -181,7 +222,7 @@ impl<E: Entity> RowRuleSpec<'_, E> {
     }
 }
 
-impl<E: Entity, K> Drop for RowRuleSpec<'_, E, K> {
+impl<E: Entity, A, K> Drop for RowRuleSpec<'_, E, A, K> {
     fn drop(&mut self) {
         let entity = TypeId::of::<E>();
         for &action in &self.actions {
@@ -203,14 +244,14 @@ impl<E: Entity, K> Drop for RowRuleSpec<'_, E, K> {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_database::__private::{Criteria, RowFilter, Statement, Value};
+    use nest_rs_database::__private::{Changeset, Criteria, RowFilter, Statement, Value};
     use nest_rs_orm_macros::entity;
     use nest_rs_testing::LogCapture;
 
     use super::*;
     use crate::ability::Ability;
     use crate::action::{Create, Delete, Manage, Read, Update};
-    use crate::row_rule::row_condition;
+    use crate::row_rule::{pinned_columns, row_condition, written_rows};
 
     #[expect(dead_code, reason = "its rules are read, never a row")]
     #[entity]
@@ -262,6 +303,32 @@ mod tests {
 
     fn asked(ability: &Ability, action: Action) -> Option<String> {
         asked_of::<Widget>(ability, action)
+    }
+
+    /// What an update setting `columns` finds and what it leaves, as SQL says them, or the columns
+    /// no grant permits.
+    fn written(ability: &Ability, columns: impl ColumnList<Widget>) -> Result<String, String> {
+        let (entity, mut set) = (Widget::info(), Vec::new());
+        columns.name(&mut set);
+        let rows = written_rows(ability, Action::Update, entity, &set, |_| {
+            ErasedCondition::always()
+        });
+        let rows = rows.map_err(|refused| {
+            let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
+            refused.join(", ")
+        })?;
+        let mut sold = Changeset::default();
+        sold.set(Widget::sold, true);
+        let rows = rows.expect("a grant opens it");
+        let update = Statement::update(entity, rows, Criteria::default(), sold);
+        let asked = update.text().split_once(" WHERE ").expect("a filter").1;
+        let (found, left) = asked.split_once(" RETURNING ").expect("a row");
+        let left = left
+            .split_once(r#"t1."sold", "#)
+            .map_or("", |(_, left)| left);
+        Ok(format!("{found} -> {left}")
+            .replace("t1.", "")
+            .replace('"', ""))
     }
 
     const CLASS: TypeId = TypeId::of::<Widget>();
@@ -419,6 +486,133 @@ mod tests {
         let opens = ability(|rules| drop(rules.can(Read, Widget).when(Widget::id.eq(1))));
         assert_eq!(missing(&withheld.intersection(&opens)), [AUDIT]);
         assert!(missing(&withheld.intersection(&ability(|_| {}))).is_empty());
+    }
+
+    #[test]
+    fn a_grant_permits_the_columns_each_of_its_fields_names() {
+        let ability = ability(|rules| {
+            let mut org = rules.tenant(7);
+            org.can(Update, Widget)
+                .fields((Widget::sold, Widget::org_id))
+                .fields((Widget::sold, Widget::id));
+        });
+        assert!(written(&ability, Widget::sold).is_ok());
+        let refused = written(&ability, (Widget::id, Widget::sold, Widget::org_id));
+        assert_eq!(refused, Err("id, org_id".to_owned()));
+    }
+
+    #[test]
+    fn a_grant_of_the_action_permits_what_the_wildcards_leaves_out() {
+        let ability = ability(|rules| {
+            let mut org = rules.tenant(7);
+            org.can(Manage, Widget).fields(Widget::sold);
+            org.can(Update, Widget).fields(Widget::org_id);
+        });
+        assert!(written(&ability, (Widget::sold, Widget::org_id)).is_ok());
+        assert_eq!(written(&ability, Widget::id), Err("id".to_owned()));
+    }
+
+    #[test]
+    fn a_fresh_row_is_held_to_the_one_value_its_grants_give_a_column() {
+        let held = |ability: &Ability| -> Vec<(String, String)> {
+            let pinned = pinned_columns(ability, Widget::info());
+            let told = pinned.into_iter().map(|(column, value)| match value {
+                Value::BigInt(number) => (column.to_string(), number.to_string()),
+                Value::Bool(held) => (column.to_string(), held.to_string()),
+                other => panic!("no rule here compares {other:?}"),
+            });
+            let mut told: Vec<_> = told.collect();
+            told.sort_unstable();
+            told
+        };
+        let of = |rules: fn(&mut RowRules<'_>)| ability(rules);
+        let said = |held: Vec<(String, String)>| -> String {
+            let told = held
+                .iter()
+                .map(|(column, value)| format!("{column}={value}"));
+            told.collect::<Vec<_>>().join(" ")
+        };
+        for (rules, expected) in [
+            // The wildcard's hold it as a create's do, and no other action's; one that leaves a
+            // column free takes nothing back.
+            (
+                (|rules| {
+                    rules.tenant(7).can(Create, Widget);
+                    rules.can(Manage, Widget).when(Widget::sold.eq(true));
+                    rules.can(Update, Widget).when(Widget::id.eq(1));
+                }) as fn(&mut RowRules<'_>),
+                "org_id=7 sold=true",
+            ),
+            // Two values are none, nor is what is not one value; what is beside them is.
+            (
+                |rules| {
+                    let mut org = rules.tenant(7);
+                    org.can(Create, Widget).when(Widget::id.eq(1));
+                    org.can(Create, Widget).when(Widget::id.eq(2));
+                },
+                "org_id=7",
+            ),
+            (
+                |rules| {
+                    let mut org = rules.tenant(7);
+                    org.can(Create, Widget).when(Widget::id.eq(1));
+                    org.can(Create, Widget).when(Widget::id.lt(9));
+                },
+                "org_id=7",
+            ),
+            (
+                |rules| {
+                    let mut org = rules.tenant(7);
+                    let one = org.can(Create, Widget).when(Widget::id.eq(1));
+                    drop(one.when(Widget::id.eq(2)));
+                },
+                "org_id=7",
+            ),
+            (
+                |rules| {
+                    let some = Widget::sold.eq(true) | Widget::id.lt(9);
+                    rules.tenant(7).can(Create, Widget).when(some);
+                },
+                "org_id=7",
+            ),
+            // A denial holds a row to nothing.
+            (
+                |rules| {
+                    rules.can(Create, Widget);
+                    rules.cannot(Create, Widget).when(Widget::sold.eq(true));
+                },
+                "",
+            ),
+        ] {
+            assert_eq!(said(held(&of(rules))), expected);
+        }
+        let mine = of(|rules| drop(rules.tenant(7).can(Create, Widget)));
+        let theirs = of(|rules| drop(rules.can(Create, Widget).when(Widget::sold.eq(true))));
+        let apart = of(|rules| drop(rules.tenant(8).can(Create, Widget)));
+        assert_eq!(
+            said(held(&mine.intersection(&theirs))),
+            "org_id=7 sold=true"
+        );
+        assert_eq!(said(held(&mine.intersection(&apart))), "");
+    }
+
+    #[test]
+    fn a_write_both_sides_grant_sets_what_both_permit_of_the_rows_each_starts_from() {
+        let mine = ability(|rules| {
+            let grant = rules.can(Update, Widget).from(Widget::sold.eq(false));
+            drop(grant.fields((Widget::sold, Widget::org_id)));
+        });
+        let theirs = ability(|rules| {
+            let grant = rules.can(Manage, Widget).when(Widget::id.lt(9));
+            drop(grant.fields(Widget::sold));
+        });
+        for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
+            let both = one.intersection(other);
+            let expected = "(id < $2::bigint AND sold = $3::boolean) \
+                            -> ((id < $4::bigint AND old.sold = $5::boolean)) IS TRUE";
+            assert_eq!(written(&both, Widget::sold).as_deref(), Ok(expected));
+            assert_eq!(written(&both, Widget::org_id), Err("org_id".to_owned()));
+        }
     }
 
     #[test]

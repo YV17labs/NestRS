@@ -1,8 +1,10 @@
 //! The insert that meets a row: the index it names, and what it is never sent for.
 
-use nest_rs_database::__private::{Insert, Statement, Timestamp, Value};
+use nest_rs_database::__private::{Statement, Timestamp, Value};
+use nest_rs_orm::__private::{Repo, RepoInsert};
 use nest_rs_orm_macros::entity;
 
+use crate::on_pool::OnPool as _;
 use crate::postgres_peer::PostgresPeer;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -26,8 +28,8 @@ struct Country {
     name: String,
 }
 
-fn post() -> Insert<Post> {
-    Insert::unscoped(NewPost {
+fn post() -> RepoInsert<Post, ()> {
+    Repo::insert_unscoped(NewPost {
         email: "a@b.c".into(),
         slug: "a".into(),
     })
@@ -51,17 +53,26 @@ fn refused(statement: &Statement) -> Option<&'static str> {
 #[test]
 fn the_index_named_is_the_one_of_the_live_rows() {
     const LIVE: &str = r#" WHERE t1."deleted_at" IS NULL DO NOTHING"#;
-    let email = post().or_existing(Post::email).statement();
+    let email = post()
+        .or_existing(Post::email)
+        .statement()
+        .expect("nobody's rules are read");
     assert_eq!(clause(&email), format!(r#" ("email"){LIVE}"#));
     let slug = post().set(Post::org_id, 7);
-    let slug = slug.or_existing((Post::slug, Post::org_id)).statement();
+    let slug = slug
+        .or_existing((Post::slug, Post::org_id))
+        .statement()
+        .expect("nobody's rules are read");
     assert_eq!(clause(&slug), format!(r#" ("slug", "org_id"){LIVE}"#));
     let country = NewCountry {
         code: "FR".into(),
         name: "France".into(),
     };
-    let code = Insert::unscoped(country).or_existing(Country::code);
-    assert_eq!(clause(&code.statement()), r#" ("code") DO NOTHING"#);
+    let code = Repo::insert_unscoped(country).or_existing(Country::code);
+    assert_eq!(
+        clause(&code.statement().expect("nobody's rules are read")),
+        r#" ("code") DO NOTHING"#
+    );
     assert_eq!(refused(&email).or(refused(&slug)), None);
 }
 
@@ -73,25 +84,37 @@ fn an_upsert_is_one_statement_whatever_it_sets() {
     // Another index, of every row, may find a deleted one.
     const MET: &str = r#" WHERE t1."deleted_at" IS NULL"#;
     let met = || post().set(Post::org_id, 7).or_update(Post::email);
-    let given = met().statement();
+    let given = met().statement().expect("nobody's rules are read");
     let set = r#"UPDATE SET "org_id" = excluded."org_id", "slug" = excluded."slug""#;
     assert_eq!(clause(&given), format!("{LIVE}{set}{MET}"));
     assert!(given.text().ends_with(r#", old."id" IS NULL"#));
 
     let said = met().set(Post::ratio, Post::ratio + Post::ratio.given());
     let set = r#"UPDATE SET "ratio" = (t1."ratio" + (excluded."ratio"))"#;
-    assert_eq!(clause(&said.statement()), format!("{LIVE}{set}{MET}"));
+    assert_eq!(
+        clause(&said.statement().expect("nobody's rules are read")),
+        format!("{LIVE}{set}{MET}")
+    );
 
-    let nothing = met().set_if_some(Post::slug, None::<String>).statement();
+    let nothing = met()
+        .set_if_some(Post::slug, None::<String>)
+        .statement()
+        .expect("nobody's rules are read");
     assert_eq!(clause(&nothing), format!("{LIVE}NOTHING"));
 }
 
 #[test]
 fn a_row_is_met_by_what_no_two_hold_alike_and_the_insert_gives() {
-    let slug = post().or_existing(Post::slug).statement();
+    let slug = post()
+        .or_existing(Post::slug)
+        .statement()
+        .expect("nobody's rules are read");
     let why = refused(&slug).expect("two rows may hold one slug");
     assert!(why.contains("names none of them"), "{why}");
-    let left = post().or_existing((Post::org_id, Post::slug)).statement();
+    let left = post()
+        .or_existing((Post::org_id, Post::slug))
+        .statement()
+        .expect("nobody's rules are read");
     let why = refused(&left).expect("the database gives the organisation");
     assert!(why.contains("give it with `.set`"), "{why}");
 }
@@ -105,18 +128,23 @@ fn a_row_inserted_deleted_meets_none() {
         since().or_existing(Post::email).statement(),
         since().or_update(Post::email).statement(),
     ] {
+        let met = met.expect("nobody's rules are read");
         let why = refused(&met).expect("it meets no row");
         assert!(why.contains("insert it alone"), "{why}");
     }
-    let live = deleted(None).or_existing(Post::email).statement();
-    assert_eq!(refused(&live).or(refused(&since().statement())), None);
+    for sent in [
+        deleted(None).or_existing(Post::email).statement(),
+        since().statement(),
+    ] {
+        assert_eq!(refused(&sent.expect("nobody's rules are read")), None);
+    }
 }
 
 /// Refused on the day a row is met, it would pass every test that meets none.
 #[tokio::test]
 async fn what_an_upsert_sets_is_refused_before_a_row_is_met() {
     let peer = PostgresPeer::start().await;
-    let mut lease = peer.pool().lease().await.expect("a connection");
+    let pool = peer.pool();
     let met = || post().or_update(Post::email);
     for (met, said) in [
         (
@@ -128,7 +156,7 @@ async fn what_an_upsert_sets_is_refused_before_a_row_is_met() {
             "`Post.ratio` is not written: a number is a NaN",
         ),
     ] {
-        let refused = met.run(&mut lease).await.map(drop);
+        let refused = met.run(&pool).await.map(drop);
         let refused = refused.expect_err(said).to_string();
         assert!(refused.starts_with(said), "{refused}");
     }

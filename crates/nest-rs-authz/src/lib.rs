@@ -108,7 +108,7 @@ pub mod __private {
     #[cfg(feature = "orm")]
     pub use crate::{
         action::Actions,
-        row_rule::row_condition,
+        row_rule::{pinned_columns, row_condition, written_rows},
         row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };
     pub use inventory;

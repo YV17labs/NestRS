@@ -1,12 +1,13 @@
 //! A row changed on a real server: what each word computes, and what is answered.
 
-use nest_rs_database::__private::{ErrorClass, Insert, Json, Update};
-use nest_rs_orm::__private::Repo;
+use nest_rs_database::__private::{Entity as _, Json};
+use nest_rs_orm::__private::{Repo, RepoError};
 use nest_rs_orm_macros::entity;
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::harness::{Address, NewPost, OnLease as _, Post, Preferences, define, new, posts};
+use crate::on_pool::OnPool as _;
 
 fn preferring(theme: &str, retries: u8) -> Option<Json<Preferences>> {
     let theme = theme.into();
@@ -18,8 +19,11 @@ async fn an_update_answers_the_live_row_as_it_leaves_it() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
-    let row = Insert::unscoped(new("a")).run(lease).await.expect("a row");
-    let post = || Update::<Post>::unscoped(row.id);
+    let row = Repo::insert_unscoped(new("a"))
+        .run(&pool)
+        .await
+        .expect("a row");
+    let post = || Repo::<Post>::update_unscoped(row.id);
 
     let nice = || Address {
         street: "1 rue".into(),
@@ -33,9 +37,9 @@ async fn an_update_answers_the_live_row_as_it_leaves_it() {
         .set(Post::preferences.path("theme"), "dark")
         .set(Post::preferences.path("retries"), 2)
         .set(Post::billing, nice())
-        .run(lease)
+        .run(&pool)
         .await;
-    let changed = changed.expect("it runs").expect("the live row");
+    let changed = changed.expect("the live row");
     let expected = Post {
         votes: 3,
         title: "a".into(),
@@ -48,28 +52,27 @@ async fn an_update_answers_the_live_row_as_it_leaves_it() {
     assert_eq!(changed, expected);
     assert!(changed.updated_at > row.updated_at);
 
-    let moved = post().set(Post::billing.city, "Lyon").run(lease).await;
-    let moved = moved.expect("it runs").expect("the live row");
+    let moved = post().set(Post::billing.city, "Lyon").run(&pool).await;
+    let moved = moved.expect("the live row");
     assert_eq!(moved.billing.map(|at| at.city), Some("Lyon".into()));
     let lowered = || post().set(Post::billing.city, Post::billing.city.ignore_case());
-    let moved = lowered().run(lease).await.expect("it runs");
-    let moved = moved.expect("the live row").billing;
-    assert_eq!(moved.map(|at| at.city), Some("lyon".into()));
-    let emptied = post().set(Post::billing, None).run(lease).await;
-    let emptied = emptied.expect("it runs").expect("the live row");
+    let moved = lowered().run(&pool).await.expect("the live row");
+    assert_eq!(moved.billing.map(|at| at.city), Some("lyon".into()));
+    let emptied = post().set(Post::billing, None).run(&pool).await;
+    let emptied = emptied.expect("the live row");
     assert_eq!(emptied.billing, None);
-    let missing = lowered().run(lease).await.expect("it runs");
-    let emptied = missing.expect("the live row");
+    let emptied = lowered().run(&pool).await.expect("the live row");
     assert_eq!(emptied.billing, None, "a missing group stays one");
 
-    let still = post().set_if_some(Post::title, None::<String>).run(lease);
-    assert_eq!(still.await.expect("it reads"), Some(emptied));
+    let still = post().set_if_some(Post::title, None::<String>).run(&pool);
+    assert_eq!(still.await.expect("it reads"), emptied);
 
-    let nobody = Update::<Post>::unscoped(Uuid::now_v7()).set(Post::votes, 1);
-    assert_eq!(nobody.run(lease).await.expect("it runs"), None);
+    let nobody = Repo::<Post>::update_unscoped(Uuid::now_v7()).set(Post::votes, 1);
+    let none = nobody.run(&pool).await;
+    assert!(matches!(none, Err(RepoError::NotFound)), "{none:?}");
     define(lease, "UPDATE post SET deleted_at = now()").await;
-    let deleted = post().set(Post::votes, 1).run(lease).await;
-    assert_eq!(deleted.expect("it runs"), None);
+    let deleted = post().set(Post::votes, 1).run(&pool).await;
+    assert!(matches!(deleted, Err(RepoError::NotFound)), "{deleted:?}");
 }
 
 /// Another reading of `post`, whose votes are no text.
@@ -89,18 +92,23 @@ async fn a_write_its_field_would_not_read_back_changes_nothing_and_names_it() {
         preferences: preferring("light", 1),
         ..new("a")
     };
-    let row = Insert::unscoped(given).run(lease).await.expect("a row");
-    let post = || Update::<Post>::unscoped(row.id);
+    let row = Repo::insert_unscoped(given)
+        .run(&pool)
+        .await
+        .expect("a row");
+    let post = || Repo::<Post>::update_unscoped(row.id);
     for (place, value) in [("retries", 300), ("theme", 1)] {
-        let refused = post().set(Post::preferences.path(place), value).run(lease);
+        let refused = post().set(Post::preferences.path(place), value).run(&pool);
         let refused = refused.await.expect_err("no `Preferences`");
-        assert_eq!(refused.class(), ErrorClass::Unreadable);
         let said = refused.to_string();
         assert!(said.starts_with("`Post.preferences` reads jsonb"), "{said}");
         assert!(said.contains(place) && !said.contains("300"), "{said}");
     }
-    let worded = Update::<Worded>::unscoped(row.id).set(Worded::votes, "1");
-    let refused = worded.run(lease).await.expect_err("a number");
+    let worded = Repo::<Worded>::update_unscoped(row.id).set(Worded::votes, "1");
+    let worded = worded.statement().expect("nobody's rules are read");
+    let worded = worded.expect("every live row is reached");
+    let refused = lease.one(worded, Worded::info(), Worded::read).await;
+    let refused = refused.map(drop).expect_err("a number");
     assert_eq!(
         refused.to_string(),
         "`Worded.votes` reads text, and its column holds another type"
@@ -125,11 +133,11 @@ async fn an_update_by_a_key_two_rows_hold_changes_neither() {
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
     for slug in ["a", "b"] {
-        let row = Insert::unscoped(new(slug)).run(lease).await;
+        let row = Repo::insert_unscoped(new(slug)).run(&pool).await;
         row.expect("a row");
     }
-    let both = Update::<Unkeyed>::unscoped(7).set(Unkeyed::title, "Over");
-    let refused = both.run(lease).await.expect_err("two rows");
+    let both = Repo::<Unkeyed>::update_unscoped(7).set(Unkeyed::title, "Over");
+    let refused = both.run(&pool).await.expect_err("two rows");
     assert_eq!(
         refused.to_string(),
         "several rows of `Unkeyed` hold the key it is found by, so the write is not kept"
@@ -149,10 +157,11 @@ struct Loose {
 #[tokio::test]
 async fn a_path_makes_the_objects_leading_to_it_where_a_null_or_nothing_stands() {
     let (_database, pool) = posts().await;
-    let mut lease = pool.lease().await.expect("a connection");
-    let lease = &mut lease;
-    let row = Insert::unscoped(new("a")).run(lease).await.expect("a row");
-    let row = || Update::<Loose>::unscoped(row.id);
+    let row = Repo::insert_unscoped(new("a"))
+        .run(&pool)
+        .await
+        .expect("a row");
+    let row = || Repo::<Loose>::update_unscoped(row.id);
     let path = |keys| Loose::preferences.path(keys);
     for (stands, becomes) in [
         (
@@ -170,14 +179,14 @@ async fn a_path_makes_the_objects_leading_to_it_where_a_null_or_nothing_stands()
     ] {
         let said = format!("{stands:?}");
         let set = row().set(Loose::preferences, stands.map(Json));
-        set.run(lease).await.expect("a document");
+        set.run(&pool).await.expect("a document");
         let set = row().set(path("a.b.c"), 1).set(path("a.d"), 2);
-        let set = set.set(path("counts.2026"), 3).run(lease).await;
-        let set = set.expect(&said).expect("the live row");
+        let set = set.set(path("counts.2026"), 3).run(&pool).await;
+        let set = set.expect(&said);
         assert_eq!(set.preferences.map(|held| held.0), Some(becomes), "{said}");
     }
-    let set = row().set(path("counts"), 7).run(lease).await;
+    let set = row().set(path("counts"), 7).run(&pool).await;
     set.expect("a number stands there");
-    let under = row().set(path("counts.2026"), 3).run(lease).await;
+    let under = row().set(path("counts.2026"), 3).run(&pool).await;
     under.map(drop).expect_err("a number holds nothing");
 }

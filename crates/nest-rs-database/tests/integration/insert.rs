@@ -1,7 +1,8 @@
 //! The statement an insert writes: what its struct gives, and what fills each other column.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Column, Insert, Statement, Timestamp, Value};
+use nest_rs_database::__private::{Column, Entity, Statement, Timestamp, Value};
+use nest_rs_orm::__private::{Repo, RepoInsert};
 use nest_rs_orm_macros::{column_enum, column_group, column_type, entity};
 use uuid::Uuid;
 
@@ -41,6 +42,17 @@ struct Post {
 
 const COLUMNS: &str = r#"("id", "title", "org_id", "status", "views", "ref", "billing_street", "billing_floor", "token", "folded", "created_at", "updated_at", "deleted_at")"#;
 
+/// The statement an insert sends.
+trait Sent {
+    fn sent(self) -> Statement;
+}
+
+impl<E: Entity> Sent for RepoInsert<E, ()> {
+    fn sent(self) -> Statement {
+        self.statement().expect("nobody's rules are read")
+    }
+}
+
 fn new() -> NewPost {
     NewPost {
         title: "A".into(),
@@ -67,7 +79,7 @@ fn given(statement: &Statement) -> Vec<Option<Value>> {
 
 #[test]
 fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
-    let filled = Insert::unscoped(new()).statement();
+    let filled = Repo::insert_unscoped(new()).sent();
     let [id, title, org_id, status, views, rest @ ..] = &given(&filled)[..] else {
         panic!("thirteen columns");
     };
@@ -75,8 +87,9 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
         panic!("a key: {id:?}");
     };
     assert_eq!(id.get_version_num(), 7);
-    assert!(filled.text().contains(r#"$3::text::"post_status""#));
-    assert_eq!((org_id, views), (&None, &None), "the database's to give");
+    assert!(filled.text().contains(r#"$4::text::"post_status""#));
+    assert_eq!(views, &None, "the database's to give");
+    assert!(matches!(org_id, Some(Value::Refused(_, why)) if why.contains("say it with `.set`")));
     assert!(matches!(title, Some(Value::Text(title)) if title == "A"));
     assert!(matches!(status, Some(Value::Label(_, "draft"))));
     let [
@@ -102,7 +115,7 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
 
     let (key, long_ago) = (Uuid::nil(), "2020-01-01T00:00:00Z".parse::<Timestamp>());
     let long_ago = long_ago.expect("an instant");
-    let said = Insert::unscoped(new())
+    let said = Repo::insert_unscoped(new())
         .set(Post::id, key)
         .set(Post::org_id, key)
         .set(Post::status, Status::Published)
@@ -120,7 +133,7 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
                 floor: None,
             },
         )
-        .statement();
+        .sent();
     let said = given(&said);
     assert_eq!(said[0], Some(Value::Uuid(key)));
     assert_eq!(said[1], Some(Value::Text("C".into())));
@@ -159,12 +172,12 @@ fn a_key_is_the_insert_s_or_the_database_s_and_one_marked_is_the_app_s() {
         id: 33,
         changes: 2,
     };
-    let written = Insert::unscoped(country).statement();
+    let written = Repo::insert_unscoped(country).sent();
     let row = [Value::Text("FR".into()), Value::BigInt(33), Value::Int(2)];
     assert_eq!(written.values(), row);
     let _: Column<Country, i64> = Country::id;
 
-    let counted = Insert::unscoped(NewCounter {}).statement();
+    let counted = Repo::insert_unscoped(NewCounter {}).sent();
     assert!(counted.text().contains("VALUES (DEFAULT, DEFAULT)"));
 }
 
@@ -193,11 +206,11 @@ struct Ticket {
 
 #[test]
 fn a_key_whose_type_refuses_the_one_minted_is_not_left_to_the_database() {
-    let ticket = Insert::unscoped(NewTicket {}).statement();
+    let ticket = Repo::insert_unscoped(NewTicket {}).sent();
     assert!(matches!(ticket.values(), [Value::Refused(_, why)] if why.contains("column(key)")));
     let id = TicketId::try_from(Uuid::from_u128(4 << 76)).expect("a v4");
-    let given = Insert::unscoped(NewTicket {}).set(Ticket::id, id);
-    assert!(matches!(given.statement().values(), [Value::Uuid(_)]));
+    let given = Repo::insert_unscoped(NewTicket {}).set(Ticket::id, id);
+    assert!(matches!(given.sent().values(), [Value::Uuid(_)]));
 }
 
 /// An entity a macro writes, whose tokens are of two places.
@@ -218,7 +231,7 @@ tally!(Tally, SEVEN);
 
 #[test]
 fn a_default_a_macro_is_handed_fills_its_column() {
-    let tally = Insert::unscoped(NewTally {}).statement();
+    let tally = Repo::insert_unscoped(NewTally {}).sent();
     assert_eq!(tally.values(), [Value::Int(7)]);
 }
 
@@ -242,7 +255,7 @@ fn a_row_is_copied_into_a_new_one() {
         title: "Copy".into(),
         ..row.into()
     };
-    let copied = given(&Insert::unscoped(copy).statement());
+    let copied = given(&Repo::insert_unscoped(copy).sent());
     assert_ne!(
         copied[0],
         Some(Value::Uuid(Uuid::nil())),

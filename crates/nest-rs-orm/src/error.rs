@@ -13,9 +13,19 @@ use nest_rs_database::AtomicError;
 #[non_exhaustive]
 pub enum RepoError {
     /// The row a write addressed is gone, or outside the caller's scope: which of the two, its
-    /// caller is never told.
+    /// caller is never told. A line at `warn` says it of one that stands.
     #[error("the row is gone, or outside the caller's scope")]
     NotFound,
+    /// The write is not its caller's to do: it sets a column no grant of theirs permits, leaves one
+    /// they grant undecided, or would leave a row where their rules let none be. Nothing of it is
+    /// kept, and its unit commits nothing after it.
+    #[error("{}", not_theirs(.columns))]
+    #[non_exhaustive]
+    Forbidden {
+        /// The columns that say so, as their table names them, never one its caller did not set:
+        /// none where no grant opens the entity to them.
+        columns: Vec<String>,
+    },
     /// A unique key refused the write.
     #[error("{0}")]
     UniqueViolation(Diagnostics),
@@ -40,6 +50,13 @@ pub enum RepoError {
         #[doc(hidden)]
         __said: Arc<str>,
     },
+}
+
+fn not_theirs(columns: &[String]) -> String {
+    match columns {
+        [] => "the caller may not write the row".to_owned(),
+        columns => format!("the caller may not write {}", columns.join(", ")),
+    }
 }
 
 impl RepoError {

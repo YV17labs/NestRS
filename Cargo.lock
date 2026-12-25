@@ -2717,6 +2717,7 @@ dependencies = [
  "figment",
  "jsonwebtoken",
  "nest-rs-authn-macros",
+ "nest-rs-authz",
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-graphql",

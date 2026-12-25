@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "7.0.15"
+version = "7.0.16"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"

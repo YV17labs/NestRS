@@ -7,8 +7,8 @@ use nest_rs_core::{Container, Correlation, Posture, Problem, code, current_reque
 use nest_rs_http::__private::{CanonicalHost, framework_sentence};
 use nest_rs_http::ResponseError as _;
 use nest_rs_http::{
-    Body, BoxEndpoint, DetachedWork, Endpoint, Method, Request, Response, Result,
-    StatusCode, header, normalize_error_response,
+    Body, BoxEndpoint, DetachedWork, Endpoint, Method, Request, Response, Result, StatusCode,
+    header, normalize_error_response,
 };
 use rmcp::ServerHandler;
 use rmcp::model::{ClientJsonRpcMessage, ClientRequest};

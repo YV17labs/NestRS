@@ -427,7 +427,10 @@ dependency cycle.** What they guarantee:
   fields under the very same ability share and no other's keys join.
 - **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
   a unit whose request ran under another factory's): the unit keeps what both grant,
-  since a patch opens nothing. The ability says whose policy defined it.
+  since a patch opens nothing. The ability holds the set of policies applied to it, one
+  of which changes nothing again, and keeps what it was narrowed to under each further
+  one (`narrowing.rs`), so every row under a policy shares one ability and one set of
+  loaders; `with_ability` keeps the set, and a visitor's is narrowed to visitor rules.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

@@ -15,7 +15,10 @@ use std::task::{Context as TaskContext, Poll};
 use async_graphql::futures_util::Stream;
 use async_graphql::parser::types::Field;
 use async_graphql::registry::Registry;
-use async_graphql::{ContextSelectionSet, OutputType, Positioned, ServerResult, Value};
+use async_graphql::{
+    ContainerType, Context, ContextSelectionSet, ObjectType, OutputType, Positioned, ServerResult,
+    Value,
+};
 use nest_rs_core::__private::{AnswerContext, RefusedAnswer, answering};
 
 use crate::root_fields::{file_below_root, root_site};
@@ -72,6 +75,16 @@ impl<T: OutputType> OutputType for FieldAnswer<T> {
         Err(ctx.set_error_path(answered.into_server_error(field.pos)))
     }
 }
+
+/// A flattened field's answer (`#[graphql(flatten)]`): each field it lends its parent resolves
+/// under the unit that built it.
+impl<T: ContainerType> ContainerType for FieldAnswer<T> {
+    async fn resolve_field(&self, ctx: &Context<'_>) -> ServerResult<Option<Value>> {
+        self.unit.scope(self.value.resolve_field(ctx)).await
+    }
+}
+
+impl<T: ObjectType> ObjectType for FieldAnswer<T> {}
 
 pin_project_lite::pin_project! {
     /// What a `#[subscription]` streams: each poll under what its opening's unit

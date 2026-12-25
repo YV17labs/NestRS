@@ -12,8 +12,8 @@ use nest_rs_core::{
     AmbientValue, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
     interceptor, module,
 };
-use nest_rs_graphql::async_graphql::SimpleObject;
 use nest_rs_graphql::async_graphql::dataloader::DataLoader;
+use nest_rs_graphql::async_graphql::{OutputType as _, SimpleObject};
 use nest_rs_graphql::{
     GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
@@ -141,6 +141,12 @@ impl Interceptor for Tenant {
     }
 }
 
+/// A rack's label, its fields lent to the rack.
+#[derive(SimpleObject)]
+struct Plate {
+    engraved: Widget,
+}
+
 #[derive(SimpleObject, Clone)]
 #[graphql(complex)]
 struct Rack {
@@ -198,6 +204,20 @@ impl RacksResolver {
     async fn nameless_gear(&self, parent: &Rack) -> Widget {
         let _ = parent;
         gear()
+    }
+
+    #[field_resolver]
+    #[graphql(flatten)]
+    #[use_guards(NamelessGuard)]
+    async fn plate(&self, parent: &Rack) -> Plate {
+        let _ = parent;
+        Plate { engraved: gear() }
+    }
+
+    #[field_resolver]
+    async fn sizes(&self, parent: &Rack) -> &'static [&'static str] {
+        let _ = parent;
+        &["small", "large"]
     }
 
     /// The rows it reads, as SQL.
@@ -318,5 +338,22 @@ async fn an_ability_narrowed_around_a_unit_leaves_its_host_s_policy_on() {
         )
         .await,
         json!({ "data": { "tenantRack": { "namelessGear": { "id": 1, "name": null } } } }),
+    );
+}
+
+/// A flattened object's fields answer under the policy of the field that built it, and a
+/// field may answer what lives as long as the program.
+#[tokio::test]
+async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
+    assert_eq!(
+        query(
+            &app().await,
+            "reader",
+            "{ racks(n: 1) { engraved { id name } sizes } }"
+        )
+        .await,
+        json!({ "data": { "racks": [
+            { "engraved": { "id": 1, "name": null }, "sizes": ["small", "large"] },
+        ] } }),
     );
 }

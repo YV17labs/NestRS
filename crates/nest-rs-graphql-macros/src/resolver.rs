@@ -1781,6 +1781,27 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
         .collect()
 }
 
+/// Whether `ty` holds a `&'static [&_]`, which rustc proves no `Send` future of behind a
+/// wrapper (E0477): a field answers it bare, so what it selects below resolves under what
+/// resolves the field, never under its own guards' ability.
+fn holds_static_references(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(lent) => {
+            lent.lifetime
+                .as_ref()
+                .is_some_and(|of| of.ident == "static")
+                && matches!(&*lent.elem, Type::Slice(slice) if matches!(&*slice.elem, Type::Reference(_)))
+        }
+        Type::Path(path) => path.path.segments.iter().any(|segment| {
+            matches!(&segment.arguments, PathArguments::AngleBracketed(generics)
+            if generics.args.iter().any(|arg| {
+                matches!(arg, GenericArgument::Type(ty) if holds_static_references(ty))
+            }))
+        }),
+        _ => false,
+    }
+}
+
 /// Build a field resolver's `#[ComplexObject]` method, the parent as `&self`,
 /// run through its site. Owned args become GraphQL field arguments,
 /// `&`-reference args are injected, a `&DataLoader<L>` reads the request's
@@ -1873,7 +1894,12 @@ fn field_method(
 
     let generics = &sig.generics;
     let where_clause = &sig.generics.where_clause;
-    let output = root_output(sig, RootKind::Query);
+    let value = returned(sig).value();
+    let bare = holds_static_references(&value);
+    let output = match bare {
+        true => parse_quote!(-> ::nest_rs_graphql::async_graphql::Result<#value>),
+        false => root_output(sig, RootKind::Query),
+    };
     let site = site_ref(self_ty, method_name);
     let resolver = host.call("from_container", Some(quote!(__container)));
     let site_kind = ChainSite::Field.path();
@@ -1890,6 +1916,14 @@ fn field_method(
         ),
         RootKind::Query,
     );
+    let answer = match bare {
+        true => call,
+        false => quote! {
+            ::core::result::Result::map(#call, |__answer| {
+                ::nest_rs_graphql::__private::FieldAnswer::new(__answer)
+            })
+        },
+    };
     let method = quote! {
         #(#deleg_attrs)*
         async fn #method_name #generics (
@@ -1908,9 +1942,7 @@ fn field_method(
                 #(#validate_prelude)*
                 #(#dep_bindings)*
                 let __resolver = #resolver;
-                ::core::result::Result::map(#call, |__answer| {
-                    ::nest_rs_graphql::__private::FieldAnswer::new(__answer)
-                })
+                #answer
             })
             .await
         }

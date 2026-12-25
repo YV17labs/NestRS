@@ -695,7 +695,8 @@ impl ProfilesResolver {
   it reads the resolver's `#[meta]`.
 - Its parent is the wire row judged for the caller, a withheld column reading
   `None`. A row it answers is
-  [judged where it is built](/authz/#every-shape-holds-only-what-the-row-holds);
+  [judged where it is built](/authz/#every-shape-holds-only-what-the-row-holds), and
+  resolved under the ability that judged it;
   a column read off a whole `Model` is
   [the body's own line](/authz/#what-stays-the-bodys-own-line).
 - A parent judged for someone else refuses the field `INTERNAL`, one the caller

@@ -172,6 +172,9 @@ and copy them only into a workspace that was not scaffolded.
 | `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
 | `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
 
+A resolver, a tool or a gateway's message whose own `AuthzGuard` names another policy
+answers what both policies grant.
+
 A handler **without** the authz module imported has no request `Ability`, and every
 path fails closed: an `#[authorize]` gate refuses the boot, and a `Repo` read on the
 request-scoped executor renders `1 = 0`, zero rows plus a `warn` naming the entity
@@ -1045,9 +1048,9 @@ async fn post_published(&self) -> impl Stream<Item = Post> {
 - a `#[field_resolver]` whose parent is such a row, or one the caller may not read,
   refuses before it runs, as the parent's own columns refuse, so nothing it derives
   from the parent ships;
-- a GraphQL root field's answer resolves under the ability its own unit judged its
-  rows by — the one its request carried, or the one the field's own guards attached
-  where the request carried none — and so do the field resolvers below it, the
+- a GraphQL field's answer, root or nested, resolves under the ability its own unit
+  judged its rows by — the one its request carried, or the one the field's own guards
+  attached or narrowed it to — and so do the field resolvers below it, the
   batches its relations read and a subscription's items: `AuthzGuard` bound on the
   field answers as it does bound at `/graphql`'s request;
 - a push to other connections (`WsServer`'s `broadcast`, `emit_to`, `emit`) refuses

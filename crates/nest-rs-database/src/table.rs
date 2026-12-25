@@ -107,8 +107,8 @@ impl Statement {
         sql.reads(&texts.columns);
         sql.push(&texts.from);
         let conditions = std::mem::take(&mut criteria.conditions);
-        held(entity, filter, conditions, " WHERE ", &mut sql);
-        criteria.write_order(entity, &mut sql);
+        held(entity, &filter, conditions, " WHERE ", &mut sql);
+        ordered(entity, &filter, criteria, &mut sql);
         sql.ended(Kind::Read, "SELECT")
     }
 
@@ -117,7 +117,7 @@ impl Statement {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
         sql.answers(SqlType::Bool);
         sql.push(&texts(entity).from);
-        held(entity, filter, asked.conditions, " WHERE ", &mut sql);
+        held(entity, &filter, asked.conditions, " WHERE ", &mut sql);
         sql.push(")");
         sql.ended(Kind::Read, "SELECT")
     }
@@ -157,7 +157,7 @@ fn live_among(
     joint: &'static str,
     sql: &mut Sql,
 ) {
-    held(entity, RowFilter::unscoped(), Vec::new(), joint, sql);
+    held(entity, &RowFilter::unscoped(), Vec::new(), joint, sql);
     sql.push(" AND (");
     sql.push(&texts(entity).key);
     sql.push(concat!(")", operator!("="), "ANY (SELECT * FROM "));
@@ -186,25 +186,81 @@ fn unnested(lists: impl IntoIterator<Item = Value>, sql: &mut Sql) {
 /// first of what is asked: every statement finding rows of a table goes through here.
 fn held(
     entity: &'static EntityInfo,
-    filter: RowFilter,
+    filter: &RowFilter,
     conditions: Vec<Node>,
     mut joint: &'static str,
     sql: &mut Sql,
 ) {
-    let mut asked = |sql: &mut Sql| sql.push(std::mem::replace(&mut joint, " AND "));
-    if let Some((place, stamped)) = entity.deleted_at.zip(filter.deleted.asked()) {
-        asked(sql);
+    if reached(entity, filter, joint, sql) {
+        joint = " AND ";
+    }
+    // What stands beside what can fail stays in sight of the indexes.
+    let apart = |node: Node| match node.can_fail() {
+        true => node.operands(),
+        false => vec![node],
+    };
+    let conditions = conditions.into_iter().flat_map(apart);
+    let (fallible, sure): (Vec<_>, Vec<_>) = conditions.partition(Node::can_fail);
+    sql.reaching(filter.reaches, |sql| {
+        for condition in sure {
+            sql.push(joint);
+            condition.write(sql);
+            joint = " AND ";
+        }
+        if !fallible.is_empty() {
+            sql.push(joint);
+            shielded(entity, filter, sql, |sql| Node::All(fallible).write(sql));
+        }
+    });
+}
+
+/// Keep to the rows `filter` reaches, `joint` standing before what it asks, and answer whether it
+/// asks something.
+fn reached(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    mut joint: &'static str,
+    sql: &mut Sql,
+) -> bool {
+    let stamped = entity.deleted_at.zip(filter.deleted.asked());
+    if let Some((place, stamped)) = stamped {
+        sql.push(joint);
         sql.column(entity.columns[place].name);
         sql.push(stamped);
+        joint = " AND ";
     }
-    if !filter.own.is_always() {
-        asked(sql);
-        sql.reaching(live_alone, |sql| filter.own.0.write(sql));
+    let own = !filter.own.is_always();
+    if own {
+        sql.push(joint);
+        sql.reaching(live_alone, |sql| filter.own.0.clone().write(sql));
     }
-    sql.reaching(filter.reaches, |sql| {
-        for condition in conditions {
-            asked(sql);
-            condition.write(sql);
+    own || stamped.is_some()
+}
+
+/// What `write` writes, which a row can fail, computed of those `filter` reaches alone: the server
+/// asks what it likes first, and an error of a row its caller may not read would tell of it.
+fn shielded(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    sql: &mut Sql,
+    write: impl FnOnce(&mut Sql),
+) {
+    if filter.own.is_always() {
+        return write(sql);
+    }
+    reached(entity, filter, "CASE WHEN ", sql);
+    sql.push(" THEN ");
+    write(sql);
+    sql.push(" END");
+}
+
+/// Write the order of `asked` and how many of the rows `filter` reaches it wants.
+fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql: &mut Sql) {
+    asked.write_order(entity, sql, |by, sql| {
+        if by.can_fail() {
+            shielded(entity, filter, sql, |sql| by.write(sql));
+        } else {
+            by.write(sql);
         }
     });
 }
@@ -226,7 +282,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         sql.column(entity.columns[entity.key[0]].name);
         sql.push(operator!("="));
         sql.off(points, |sql| sql.column(key));
-        held(entity, filter, vec![condition], " AND ", sql);
+        held(entity, &filter, vec![condition], " AND ", sql);
     });
     sql.push(")");
 }
@@ -273,7 +329,7 @@ impl Statement {
         sets(entity, changes, &mut sql);
         // Of the live ones, though its index holds no other: one of every row may stand beside it.
         let (met, updated) = met.split();
-        held(entity, met, Vec::new(), " WHERE ", &mut sql);
+        held(entity, &met, Vec::new(), " WHERE ", &mut sql);
         sql.push(" RETURNING ");
         sql.reads(&texts.columns);
         sql.push(", ");
@@ -304,7 +360,7 @@ impl Statement {
         let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
         sets(entity, changes, &mut sql);
         let (filter, left) = filter.split();
-        held(entity, filter, asked.conditions, " WHERE ", &mut sql);
+        held(entity, &filter, asked.conditions, " WHERE ", &mut sql);
         answering(entity, left, "UPDATE", sql)
     }
 
@@ -497,7 +553,7 @@ fn kept_to(
             sql.push(" nestrs_met WHERE ");
             sql.push(&texts(entity).met);
         }
-        Some((filter, conditions)) => held(entity, filter, conditions, " WHERE ", sql),
+        Some((filter, conditions)) => held(entity, &filter, conditions, " WHERE ", sql),
     }
 }
 
@@ -523,8 +579,8 @@ fn found(
         sql.push("WITH nestrs_met AS MATERIALIZED (SELECT ");
         sql.push(&texts.key);
         sql.push(&texts.from);
-        held(entity, filter, conditions, " WHERE ", sql);
-        asked.write_order(entity, sql);
+        held(entity, &filter, conditions, " WHERE ", sql);
+        ordered(entity, &filter, asked, sql);
         sql.push(lock);
         sql.push(")");
         joint = ", ";
@@ -621,7 +677,7 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
         // What the index of the live rows says of itself, by which the server finds it.
         held(
             entity,
-            RowFilter::unscoped(),
+            &RowFilter::unscoped(),
             Vec::new(),
             " WHERE ",
             &mut sql,

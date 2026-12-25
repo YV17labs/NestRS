@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::changeset::Changeset;
 use crate::column::Column;
 use crate::comparison::Given;
-use crate::condition::{Condition, Unequal};
+use crate::condition::{Condition, Node, Unequal};
 use crate::expression::{Expr, Expression};
 use crate::json::{self, Document};
 use crate::settable::Settable;
@@ -179,7 +179,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         });
         let document: Expr = self.document.into();
         let slots = vec![document.clone(), Expr::Value(held)];
-        let holds = Condition::written(&["", operator!("@>"), ""], slots);
+        let holds = Condition::new(Node::Sure(&["", operator!("@>"), ""], slots));
         holds.false_of_a_null(document, self.nullable)
     }
 
@@ -188,14 +188,14 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let path = format!("strict $ ? (@.{} {op} $v)", self.joined());
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let document: Expr = self.document.into();
-        let past = Condition::written(
+        let past = Condition::new(Node::Sure(
             &["pg_catalog.jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
             vec![
                 document.clone(),
                 Expr::Value(Value::Text(path)),
                 Expr::Value(vars),
             ],
-        );
+        ));
         past.false_of_a_null(document, self.nullable)
     }
 }
@@ -227,7 +227,7 @@ macro_rules! documents {
                     concat!(")", operator!("="), "'object'"),
                 ];
                 let slots = vec![document.clone(), key, document.clone()];
-                let has = Condition::written(texts, slots);
+                let has = Condition::new(Node::Sure(texts, slots));
                 has.false_of_a_null(document, T::NULLABLE)
             }
         }

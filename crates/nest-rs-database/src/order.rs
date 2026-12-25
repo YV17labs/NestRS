@@ -6,7 +6,6 @@ use crate::column::Column;
 use crate::comparison::{Given, list};
 use crate::expression::{Expr, Expression};
 use crate::settable::InGroup;
-use crate::sql::Sql;
 use crate::value::{ColumnType, Ordered, Ranked};
 
 /// The rows of `E` in the order of a column or of an expression. `N` is [`Said`] once it
@@ -62,14 +61,6 @@ pub struct Order {
     pub(crate) by: Expr,
     pub(crate) descending: bool,
     pub(crate) nulls: &'static str,
-}
-
-impl Order {
-    pub(crate) fn write(self, sql: &mut Sql) {
-        self.by.write(sql);
-        sql.push(if self.descending { " DESC" } else { " ASC" });
-        sql.push(self.nulls);
-    }
 }
 
 impl<E, N> OrderBy<E, N> {

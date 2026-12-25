@@ -99,6 +99,7 @@ impl Node {
                 right.columns(columns);
             }
             Self::Null(held, _) | Self::Holds(held) => held.columns(columns),
+            Self::Sure(_, slots) => slots.iter().for_each(|slot| slot.columns(columns)),
             Self::All(nodes) | Self::Any(nodes) => {
                 nodes.iter().for_each(|node| node.columns(columns));
             }

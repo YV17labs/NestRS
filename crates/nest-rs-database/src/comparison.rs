@@ -218,6 +218,18 @@ fn escaped(text: String) -> String {
     escaped
 }
 
+const NOTHING_ESCAPED: &str = "a pattern ends with a `\\`, which escapes the letter after it";
+
+/// `pattern`, refused where the server would fail on the rows it follows up to its end.
+fn as_written(pattern: String) -> Expr {
+    let escapes = pattern.len() - pattern.trim_end_matches('\\').len();
+    Expr::Value(if escapes % 2 == 0 {
+        Value::Text(pattern)
+    } else {
+        Value::Refused(SqlType::Text, NOTHING_ESCAPED)
+    })
+}
+
 /// A value a `P` may stand in: a part in a text, an item in an array.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` is neither a text nor an array, which `contains` looks in",
@@ -243,7 +255,7 @@ impl<T: Listed, P: Given<T>> Containing<P> for Vec<T> {
 
 /// That the array `held` holds every item of `items`.
 fn holds_all<E>(held: Expr, items: Expr) -> Condition<E> {
-    Condition::written(&["", operator!("@>"), ""], vec![held, items])
+    Condition::new(Node::Sure(&["", operator!("@>"), ""], vec![held, items]))
 }
 
 macro_rules! comparisons {
@@ -372,7 +384,8 @@ macro_rules! comparisons {
                 self,
                 values: impl IntoIterator<Item: Given<<T::Scalar as Array>::Item>>,
             ) -> Condition<E> {
-                Condition::written(&["", operator!("&&"), ""], vec![self.into(), list(values)])
+                let slots = vec![self.into(), list(values)];
+                Condition::new(Node::Sure(&["", operator!("&&"), ""], slots))
             }
 
             /// How many items it holds; null where it is null.
@@ -441,12 +454,12 @@ macro_rules! comparisons {
 
             /// It follows `pattern`, taken as written.
             pub fn like(self, pattern: impl Given<String>) -> Condition<E> {
-                compare(self, Op::Like, value(pattern))
+                compare(self, Op::Like, as_written(pattern.given()))
             }
 
             /// It follows `pattern`, taken as written, whatever the case.
             pub fn ilike(self, pattern: impl Given<String>) -> Condition<E> {
-                compare(self, Op::ILike, value(pattern))
+                compare(self, Op::ILike, as_written(pattern.given()))
             }
 
             /// It in lower case, as is whatever it is compared with.

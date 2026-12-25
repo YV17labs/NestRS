@@ -173,6 +173,10 @@ pub struct RowRuleSpec<'a, E: Entity, A, K = Can> {
 
 impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
     /// For the rows meeting `condition` alone; said more than once, those meeting each.
+    ///
+    /// It says which rows are reached, so it is asked of any row of the table: one written in SQL
+    /// that fails on a single row, `condition!("1 / {Post::votes} > 0")` on a zero, fails every
+    /// statement its ability holds.
     pub fn when(mut self, condition: Condition<E>) -> Self {
         let held = std::mem::replace(&mut self.rule.when, ErasedCondition::always());
         self.rule.when = ErasedCondition::all(vec![held, condition.into()]);

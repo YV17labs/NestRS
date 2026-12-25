@@ -84,6 +84,65 @@ async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_grants_own_is_li
     );
 }
 
+/// The server asks what it likes first: an error of a row its caller may not read would tell of it.
+#[tokio::test]
+async fn what_a_row_can_fail_is_asked_of_those_its_caller_reads_alone() {
+    let caller = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(7);
+            org.can(Read, (Post, Author));
+        }))
+    };
+    let posts = || Repo::<Post>::scoped(Read);
+    let sum = || (Post::id + 1).gt(2);
+    let shield = |org: u8, asked: &str, bound: &str| {
+        format!(
+            r#"CASE WHEN {LIVE} AND t1."org_id" = ${org}::bigint THEN {asked} > {bound}::bigint END"#
+        )
+    };
+    let shielded = shield(2, r#"(t1."id" + ($3::bigint))"#, "$4");
+    for (select, expected) in [
+        (posts().filter(sum()), shielded.clone()),
+        (posts().filter(!sum()), {
+            let negated = shielded.replace("THEN ", "THEN NOT (");
+            negated.replace(" END", ") END")
+        }),
+        // What cannot fail beside it stays bare, for an index of its own to find the rows.
+        (
+            posts().filter(sum() & Post::slug.eq("a")),
+            format!(
+                r#"t1."slug" = $2::text AND {}"#,
+                shield(3, r#"(t1."id" + ($4::bigint))"#, "$5")
+            ),
+        ),
+        (
+            posts()
+                .filter(Post::slug.like("a%"))
+                .filter(Post::author_id.is_in([1, 2])),
+            r#"t1."slug" ~~ $2::text AND t1."author_id" = ANY($3::bigint[])"#.to_owned(),
+        ),
+        (
+            posts().filter(Post::author.has((Author::id + 1).gt(2))),
+            format!(
+                r#"CASE WHEN {LIVE} AND t1."org_id" = $2::bigint THEN EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = t1."author_id" AND t2."deleted_at" IS NULL AND t2."org_id" = $3::bigint AND {}) END"#,
+                shield(4, r#"(t2."id" + ($5::bigint))"#, "$6").replace("t1.", "t2.")
+            ),
+        ),
+    ] {
+        let expected = format!(r#"{LIVE} AND t1."org_id" = $1::bigint AND {expected}"#);
+        assert_eq!(text(asked(caller(), select).await), expected);
+    }
+    let ordered = posts().order_by((Post::id + 1).desc());
+    let ordered = text(asked(caller(), ordered).await);
+    let (_, order) = ordered.split_once(" ORDER BY ").expect("an order");
+    let by = r#"CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::bigint THEN (t1."id" + ($3::bigint)) END DESC, t1."id" DESC"#;
+    assert_eq!(order, by);
+    // One who reads every row learns nothing of them by an error.
+    let every = text(asked(For::Job, Repo::unscoped().filter(sum())).await);
+    let bare = format!(r#"{LIVE} AND (t1."id" + ($1::bigint)) > $2::bigint"#);
+    assert_eq!(every, bare);
+}
+
 #[tokio::test]
 async fn an_entity_no_rule_opens_answers_no_row_and_is_said_once() {
     let logs = LogCapture::install();

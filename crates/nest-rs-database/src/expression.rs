@@ -44,6 +44,16 @@ impl Expr {
         }
     }
 
+    /// Whether computing it of a row may fail: what a source writes may, and what it adds up.
+    pub(crate) fn can_fail(&self) -> bool {
+        match self {
+            Self::Value(_) | Self::Column(_) | Self::Given(_) => false,
+            Self::Caseless(held) => held.can_fail(),
+            Self::Position(list, held) => list.can_fail() || held.can_fail(),
+            Self::Written(..) => true,
+        }
+    }
+
     /// Say in `columns` each one it is computed from.
     pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
         match self {

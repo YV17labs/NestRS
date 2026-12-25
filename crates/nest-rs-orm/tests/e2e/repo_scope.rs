@@ -10,7 +10,7 @@ use nest_rs_database::__private::{Condition, Entity, Statement, Value};
 use nest_rs_orm::__private::{
     Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, unqualified,
 };
-use nest_rs_orm_macros::expression;
+use nest_rs_orm_macros::{condition, expression};
 
 use crate::BLOG;
 use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
@@ -325,4 +325,90 @@ async fn every_table_a_delete_names_holds_the_filter_of_its_tenant_and_of_its_li
         }
     }
     assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// The posts of org 1's authors, whom the server joins to them: it asks first what a caller does of
+/// each post.
+fn of_its_authors(rules: &mut RowRules<'_>) {
+    rules.can(Read, (Author, Comment));
+    let own = Post::author.has(Author::org_id.eq(1));
+    rules.can((Read, Update, Delete), Post).when(own);
+}
+
+/// What fails on the posts 130 and 131, by `eve`, of org 2.
+fn failing() -> Condition<Post> {
+    condition!("1 / (({Post::id} - 130) * ({Post::id} - 131)) = 0")
+}
+
+#[tokio::test]
+async fn a_row_its_caller_may_not_reach_fails_nothing_they_ask() {
+    let lab = Lab::holding(BLOG).await;
+    let own = || For::Caller(ability(of_its_authors));
+    let read = unit(lab.pool(), own(), async {
+        let posts = Repo::<Post>::scoped(Read).filter(failing()).all().await?;
+        let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(failing()));
+        Ok((posts.len(), comments.all().await?.len()))
+    });
+    assert_eq!(read.await.expect("answers"), (4, 8));
+    let write = unit(lab.pool(), own(), async {
+        let changed = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
+        let first = Repo::<Post>::update_many(failing()).set(Post::title, "Own");
+        Ok([
+            changed.await?,
+            first.order_by(Post::id.asc()).limit(1).await?,
+            Repo::<Post>::soft_delete_many(failing()).await?,
+            Repo::<Post>::restore_many(failing()).await?,
+            Repo::<Post>::delete_many(failing()).await?,
+        ])
+    });
+    assert_eq!(write.await.expect("writes"), [4, 1, 4, 8, 8]);
+}
+
+/// The server puts the rows of a table in an order before it joins them, where it finds that cheap.
+#[tokio::test]
+async fn a_row_its_caller_may_not_reach_fails_no_order_they_ask() {
+    let mut lab = Lab::holding(BLOG).await;
+    let name: Vec<(String,)> = lab.rows("SELECT current_database()::text").await;
+    for cheap in [
+        "parallel_setup_cost = 0",
+        "parallel_tuple_cost = 0",
+        "min_parallel_table_scan_size = 0",
+    ] {
+        let database = &name[0].0;
+        lab.execute(&format!("ALTER DATABASE \"{database}\" SET {cheap}"))
+            .await;
+    }
+    lab.execute("ANALYZE").await;
+    let own = For::Caller(ability(of_its_authors));
+    let first = unit(lab.pool(), own, async {
+        let by = expression!("1 / ({Post::id} - 130)" as i64);
+        Repo::<Post>::scoped(Read).order_by(by.asc()).one().await
+    });
+    assert_eq!(first.await.expect("rows").map(|post| post.id), Some(110));
+}
+
+/// A comparison of a column finds its rows by the column's index, and what can fail beside it, or
+/// alone, by the tenant's.
+#[tokio::test]
+async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
+    let mut lab = Lab::holding(BLOG).await;
+    let posts = Repo::<Post>::scoped;
+    let read = cases(&lab, || {
+        let by_slug = posts(Read).filter(Post::slug.eq("p110") & failing());
+        Ok(vec![
+            posts(Read).filter(failing()).statement()?,
+            by_slug.statement()?,
+        ])
+    });
+    let read = read.await;
+    lab.execute("SET enable_seqscan = off").await;
+    for (index, column, text) in [
+        ("the_tenants", "org_id", &read[0]),
+        ("the_columns", "slug", &read[1]),
+    ] {
+        lab.execute(&format!("CREATE INDEX {index} ON post ({column})"))
+            .await;
+        let plan = lab.tried(&format!("EXPLAIN {text}")).await.expect("a plan");
+        assert!(plan.concat().concat().contains(index), "{plan:#?}");
+    }
 }

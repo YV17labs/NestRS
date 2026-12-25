@@ -72,8 +72,14 @@ impl Criteria {
     }
 
     /// Write its order, which the columns of the key none of its orders names close, in the last
-    /// one's direction, then how many: nothing where neither was asked.
-    pub(crate) fn write_order(mut self, entity: &EntityInfo, sql: &mut Sql) {
+    /// one's direction, then how many: nothing where neither was asked. `write` writes what it goes
+    /// by.
+    pub(crate) fn write_order(
+        mut self,
+        entity: &EntityInfo,
+        sql: &mut Sql,
+        write: impl Fn(Expr, &mut Sql),
+    ) {
         if let Some(descending) = self.orders.last().map(|last| last.descending) {
             for place in entity.key {
                 let key = entity.columns[*place].name;
@@ -90,7 +96,9 @@ impl Criteria {
         let mut joint = " ORDER BY ";
         for order in self.orders {
             sql.push(joint);
-            order.write(sql);
+            write(order.by, sql);
+            sql.push(if order.descending { " DESC" } else { " ASC" });
+            sql.push(order.nulls);
             joint = ", ";
         }
         for (word, rows) in [(" LIMIT ", self.limit), (" OFFSET ", self.offset)] {

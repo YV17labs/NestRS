@@ -75,6 +75,8 @@ pub(crate) enum Node {
     Null(Expr, bool),
     /// One that is true by itself.
     Holds(Expr),
+    /// The same, of texts of this crate no row can fail.
+    Sure(&'static [&'static str], Vec<Expr>),
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
@@ -122,11 +124,6 @@ impl<E> Condition<E> {
             node,
             of: PhantomData,
         }
-    }
-
-    /// The one `texts` write, one of `slots` standing between each and the next.
-    pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>) -> Self {
-        Self::new(Node::Holds(Expr::Written(texts, slots)))
     }
 
     /// The same, and false where `held` is null, of which SQL answers nothing: `!` before it
@@ -194,10 +191,7 @@ impl Node {
     /// What meets each of `nodes`, a group of them counting for those it holds: how many calls
     /// said them changes nothing.
     pub(crate) fn all(nodes: impl IntoIterator<Item = Self>) -> Self {
-        let nodes = nodes.into_iter().flat_map(|node| match node {
-            Self::All(nodes) => nodes,
-            node => vec![node],
-        });
+        let nodes = nodes.into_iter().flat_map(Self::operands);
         Self::one_or(nodes.filter(|node| !node.is_always()).collect(), Self::All)
     }
 
@@ -214,6 +208,28 @@ impl Node {
         match nodes.len() {
             1 => nodes.remove(0),
             _ => group(nodes),
+        }
+    }
+
+    /// Those a row meets it by meeting each of.
+    pub(crate) fn operands(self) -> Vec<Self> {
+        match self {
+            Self::All(nodes) => nodes,
+            node => vec![node],
+        }
+    }
+
+    /// Whether asking it of a row may fail, which would tell of one its caller may not read.
+    pub(crate) fn can_fail(&self) -> bool {
+        match self {
+            Self::Compare(left, _, right) | Self::Distinct(left, right) => {
+                left.can_fail() || right.can_fail()
+            }
+            Self::Null(held, _) | Self::Holds(held) => held.can_fail(),
+            Self::Sure(_, slots) => slots.iter().any(Expr::can_fail),
+            Self::All(nodes) | Self::Any(nodes) => nodes.iter().any(Self::can_fail),
+            Self::Not(node) | Self::OfOld(node) => node.can_fail(),
+            Self::Related(related) => related.condition.can_fail(),
         }
     }
 
@@ -242,6 +258,7 @@ impl Node {
                 sql.push(if null { " IS NULL" } else { " IS NOT NULL" });
             }
             Self::Holds(held) => held.write(sql),
+            Self::Sure(texts, slots) => Expr::Written(texts, slots).write(sql),
             Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
             Self::Not(node) => {

@@ -51,6 +51,23 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
     (unqualified(past), statement.values().to_vec())
 }
 
+/// The server would fail on the texts it follows up to there, and on them alone.
+#[test]
+fn a_pattern_ending_with_an_escape_of_nothing_is_refused() {
+    for (pattern, taken) in [
+        (r"a\\", true),
+        (r"a\", false),
+        (r"\\\", false),
+        ("a%", true),
+    ] {
+        for asked in [Post::title.like(pattern), Post::title.ilike(pattern)] {
+            let (_, values) = written([asked]);
+            let refused = matches!(values[0], Value::Refused(SqlType::Text, _));
+            assert_eq!(refused, !taken, "{pattern}");
+        }
+    }
+}
+
 #[test]
 fn a_condition_is_one_operand_and_every_value_is_bound() {
     let one = Value::BigInt(1);

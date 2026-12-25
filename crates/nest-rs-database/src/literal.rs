@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use crate::comparison::Compared;
-use crate::condition::Condition;
+use crate::condition::{Condition, Node};
 use crate::expression::{Expr, Expression};
 use crate::value::ColumnType;
 
@@ -33,7 +33,7 @@ impl<E> Literal<E> {
 
     /// The condition it writes.
     pub fn condition(self) -> Condition<E> {
-        Condition::written(self.texts, self.slots)
+        Condition::new(Node::Holds(Expr::Written(self.texts, self.slots)))
     }
 
     /// The value it writes, which a field of type `T` would read.

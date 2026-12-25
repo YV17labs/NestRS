@@ -108,7 +108,7 @@ async fn publish(&self, post: Authorized<Update, PostEntity>) -> Result<Json<Pos
 | `#[meta]` | host or method | Attaches a typed value a layer reads (repeatable) | [Execution context](/fundamentals/execution-context/#reading-what-the-site-declared) |
 | `#[derive(Layer)]` | struct | Marks your guard, interceptor, exception filter or global pipe | [Guards](/guards/) |
 | `#[layer]` | struct, beside `#[derive(Layer)]` | Orders the layer in its site by `priority`, lower first | [Interceptors](/fundamentals/interceptors/) |
-| `#[interceptor(stage = unit)]` | struct | Runs your interceptor around the guards of every call | [Interceptors](/fundamentals/interceptors/#running-at-the-unit-stage) |
+| `#[interceptor(stage = unit)]` | struct | Runs your interceptor around the guards of every call, or of one edge's with `view = HttpView` | [Interceptors](/fundamentals/interceptors/#running-at-the-unit-stage) |
 
 ## Authentication
 

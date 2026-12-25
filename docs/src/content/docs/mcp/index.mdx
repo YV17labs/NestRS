@@ -635,16 +635,15 @@ impl PostsTool {
 }
 ```
 
-`cx.switch_to::<McpView>()` answers the JSON-RPC method, the router serving it,
-the tool, prompt or template it names, and its host. `PostPublishExceptionFilter` reads
-`PublishError` as its type and may answer a problem; a filter answers what the
-client reads, never whether the operation failed, so its unit of work rolls back
-either way.
+A layer [naming `McpView`](/fundamentals/interceptors/#naming-its-edge) reads, with
+`cx.view()`, the JSON-RPC method, the router serving it, the tool, prompt or template it
+names, and its host. `PostPublishExceptionFilter` reads `PublishError` as its type and may
+answer a problem; a filter answers what the client reads, never whether the operation
+failed, so its unit of work rolls back either way.
 
-An `#[interceptor(stage = unit)]` serving MCP runs once around every request,
-before rmcp decodes it; its `Layer::serves` reads the unit,
-`nest_rs::mcp::unit::OPERATION`. Every operation's layers are composed at boot,
-so one no module provides fails the boot.
+An `#[interceptor(stage = unit, view = McpView)]` runs once around every request, before
+rmcp decodes it. Every operation's layers are composed at boot, so one no module provides
+fails the boot.
 
 ### Resolving a request-scoped provider
 

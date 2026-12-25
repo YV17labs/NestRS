@@ -1296,6 +1296,15 @@ A developer runs it on their own machine, like every other provider
   A `Config` implemented on a struct without the decorator states it by hand.
   **Breaking** for an `impl ProviderResidency` written beside a `#[config]`, and for such an
   `impl Config` without one (upgrading, step 37).
+- **An interceptor or an exception filter written for one edge names its view**,
+  `impl Interceptor<HttpView> for …`, and the compiler refuses it on another edge's host, where
+  it ran and found nothing to read. `cx.view()` is that edge's view, with no `Option`. One
+  naming no view runs on every edge. `Layer::serves` is gone, and the app's list says the
+  edge, `GlobalInterceptors<(AuditHttpInterceptor,), HttpView>`, as
+  `#[interceptor(stage = unit, view = HttpView)]` does.
+  ([Naming its edge](https://nestrs.dev/main/fundamentals/interceptors/#naming-its-edge))
+  **Breaking** for an `impl Layer` writing `serves`; a layer writing none compiles as it was
+  (upgrading, step 39).
 
 ### Security
 

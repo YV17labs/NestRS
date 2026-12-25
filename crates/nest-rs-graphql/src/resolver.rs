@@ -907,7 +907,6 @@ pub(crate) fn build_schema(
     )
     .data(container.clone())
     .data(crate::field_spellings::FieldSpellings::default())
-    .data(Arc::clone(&loaders))
     .extension(crate::request_extension::RequestExtensionFactory::new(
         loaders, config,
     ));

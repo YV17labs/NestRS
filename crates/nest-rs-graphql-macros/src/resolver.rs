@@ -687,15 +687,7 @@ fn field_site(site: &FieldSite<'_>) -> TokenStream2 {
     })
 }
 
-/// The return type of the method the expansion emits: always
-/// `async_graphql::Result<T>`, so the pipeline's failure never bounds the
-/// developer's error.
-fn wrapper_output(sig: &Signature) -> syn::ReturnType {
-    let value = returned(sig).value();
-    parse_quote!(-> ::nest_rs_graphql::async_graphql::Result<#value>)
-}
-
-/// What a root field's wrapper answers: its value as a `FieldAnswer`, resolved
+/// What a field's wrapper answers: its value as a `FieldAnswer`, resolved
 /// under the unit that built it, a `#[subscription]` each item it streams. A
 /// stream a type names is wrapped as it is, `FieldAnswers<S>`: its item read
 /// through `Stream` here, a type that is no stream would fail this signature,
@@ -1444,7 +1436,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             };
             let body = quote! {
                 ::core::result::Result::map(#body, |__answer| {
-                    ::nest_rs_graphql::__private::#answer::new(__answer, #site)
+                    ::nest_rs_graphql::__private::#answer::new(__answer)
                 })
             };
             let pipe_prelude = piped.iter().map(|pa| {
@@ -1467,22 +1459,9 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 }),
             );
             // Read inside the unit, so what its own guards attached judges the
-            // rows its batches build. A subscription's stream may borrow its
-            // loader past the opening, so it reads the request's, whose batches
-            // carry its unit's values too: its operation holds no other root field,
-            // a second refused before either opens.
-            let own_loaders = !loaders.is_empty() && root_kind != RootKind::Subscription;
-            let unit_loaders = own_loaders.then(|| {
-                quote! {
-                    let __nestrs_loaders = ::nest_rs_graphql::__private::UnitLoaders::of(#gctx);
-                }
-            });
+            // rows its batches build.
             let loader_prelude = loaders.iter().map(|(ident, loader)| {
-                if own_loaders {
-                    quote!(let #ident = __nestrs_loaders.get::<#loader>(#gctx)?;)
-                } else {
-                    quote!(let #ident = ::nest_rs_graphql::__private::seeded_loader::<#loader>(#gctx)?;)
-                }
+                quote!(let #ident = ::nest_rs_graphql::__private::seeded_loader::<#loader>(#gctx)?;)
             });
             // Bare on purpose: `graphql` is an inert helper the `#[Object]` derive
             // strips, not a path to resolve.
@@ -1519,7 +1498,6 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                     #run(#site, #gctx, #site_kind, move || async move {
                         #(#tail_prelude)*
                         #(#validate_prelude)*
-                        #unit_loaders
                         #(#loader_prelude)*
                         #bind_prelude
                         #(#pipe_prelude)*
@@ -1803,6 +1781,27 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
         .collect()
 }
 
+/// Whether `ty` holds a `&'static [&_]`, which rustc proves no `Send` future of behind a
+/// wrapper (E0477): a field answers it bare, so what it selects below resolves under what
+/// resolves the field, never under its own guards' ability.
+fn holds_static_references(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(lent) => {
+            lent.lifetime
+                .as_ref()
+                .is_some_and(|of| of.ident == "static")
+                && matches!(&*lent.elem, Type::Slice(slice) if matches!(&*slice.elem, Type::Reference(_)))
+        }
+        Type::Path(path) => path.path.segments.iter().any(|segment| {
+            matches!(&segment.arguments, PathArguments::AngleBracketed(generics)
+            if generics.args.iter().any(|arg| {
+                matches!(arg, GenericArgument::Type(ty) if holds_static_references(ty))
+            }))
+        }),
+        _ => false,
+    }
+}
+
 /// Build a field resolver's `#[ComplexObject]` method, the parent as `&self`,
 /// run through its site. Owned args become GraphQL field arguments,
 /// `&`-reference args are injected, a `&DataLoader<L>` reads the request's
@@ -1895,7 +1894,12 @@ fn field_method(
 
     let generics = &sig.generics;
     let where_clause = &sig.generics.where_clause;
-    let output = wrapper_output(sig);
+    let value = returned(sig).value();
+    let bare = holds_static_references(&value);
+    let output = match bare {
+        true => parse_quote!(-> ::nest_rs_graphql::async_graphql::Result<#value>),
+        false => root_output(sig, RootKind::Query),
+    };
     let site = site_ref(self_ty, method_name);
     let resolver = host.call("from_container", Some(quote!(__container)));
     let site_kind = ChainSite::Field.path();
@@ -1912,6 +1916,14 @@ fn field_method(
         ),
         RootKind::Query,
     );
+    let answer = match bare {
+        true => call,
+        false => quote! {
+            ::core::result::Result::map(#call, |__answer| {
+                ::nest_rs_graphql::__private::FieldAnswer::new(__answer)
+            })
+        },
+    };
     let method = quote! {
         #(#deleg_attrs)*
         async fn #method_name #generics (
@@ -1930,7 +1942,7 @@ fn field_method(
                 #(#validate_prelude)*
                 #(#dep_bindings)*
                 let __resolver = #resolver;
-                #call
+                #answer
             })
             .await
         }
@@ -2292,7 +2304,7 @@ mod tests {
             "async_graphql :: Result < :: nest_rs_graphql :: __private :: FieldAnswer < Thing > , >",
             "async_graphql :: Result < impl :: nest_rs_graphql :: async_graphql :: futures_util :: \
              Stream < Item = :: nest_rs_graphql :: __private :: FieldAnswer < i32 > , > , >",
-            "async_graphql :: Result < String >",
+            "async_graphql :: Result < :: nest_rs_graphql :: __private :: FieldAnswer < String > , >",
         ] {
             assert!(
                 expanded.contains(wrapped),

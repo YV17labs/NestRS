@@ -2,6 +2,7 @@
 //! the [`Ability`] the enforcement layers read. Generic over
 //! the app's [`AbilityFactory`].
 
+use std::any::TypeId;
 use std::sync::Arc;
 
 use nest_rs_core::__private::MetaValue;
@@ -11,7 +12,9 @@ use nest_rs_core::{
 use nest_rs_guards::__private::anonymous_denial;
 use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardPhase, PrincipalClaim};
 
+use crate::context::AmbientAbility;
 use crate::gate::reason;
+use crate::narrowing::Caller;
 use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 
 /// Bind after the auth guard: `#[use_guards(AuthnGuard, AbilityGuard<AuthzAbility>)]`.
@@ -75,22 +78,22 @@ fn states_no_posture(_cx: &UnitContext<'_>) -> bool {
     false
 }
 
-/// `built` attached for the rest of the unit. A malformed rule fails construction
-/// (fail-closed): the unit is denied rather than handed an ability whose denial
-/// evaporates.
-fn attach(
+/// A malformed rule fails construction (fail-closed): the unit is denied rather
+/// than handed an ability whose denial evaporates.
+fn misconfigured(malformed: MalformedRuleError) -> Denial {
+    Denial::internal("authorization rules are misconfigured")
+        .with_reason(reason::RULES_MISCONFIGURED)
+        .with_source(malformed)
+}
+
+/// `built` attached for the rest of the unit.
+fn attach<F: AbilityFactory>(
     cx: &mut UnitContext<'_>,
     built: Result<Ability, MalformedRuleError>,
 ) -> Result<(), Denial> {
-    match built {
-        Ok(ability) => {
-            cx.attach(crate::context::AmbientAbility::new(ability));
-            Ok(())
-        }
-        Err(err) => Err(Denial::internal("authorization rules are misconfigured")
-            .with_reason(reason::RULES_MISCONFIGURED)
-            .with_source(err)),
-    }
+    let ability = Arc::new(built.map_err(misconfigured)?);
+    cx.attach(AmbientAbility::under(ability, vec![TypeId::of::<F>()]));
+    Ok(())
 }
 
 /// Layer-System impl — bound after the authentication guard, on a host or in an
@@ -108,23 +111,44 @@ impl<F: AbilityFactory> Guard for AbilityGuard<F> {
             // work: its absence is a wiring defect.
             None => return Err(MissingAmbientError::of::<F::Actor>().into()),
         };
-        attach(cx, built)
+        attach::<F>(cx, built)
     }
 
     /// Read the ability the unit's request attached; a visitor's reaches no
     /// federation root field, which states no posture its grant could answer to.
-    /// With none, a `#[public]` unit takes its actor's rules or the visitor's, as a
-    /// `#[public]` route does; any other is refused, for what its request ran.
+    /// One holding no rule of this guard's policy is narrowed to what that policy
+    /// allows too, a visitor's to its visitor rules. With none, a `#[public]` unit
+    /// takes its actor's rules or the visitor's, as a `#[public]` route does; any
+    /// other is refused, for what its request ran.
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
-        if let Some(ability) = crate::context::carried(cx) {
+        let held = cx.ambient::<AmbientAbility>();
+        if let Some((held, ability)) = held.and_then(|held| held.ability().map(|own| (held, own))) {
             if ability.is_visitor() && states_no_posture(cx) {
                 return Err(anonymous_denial());
             }
+            let policy = TypeId::of::<F>();
+            if held.holds(policy) {
+                return Ok(());
+            }
+            let caller = Caller {
+                actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
+                scopes: cx.ambient::<GrantedScopes>(),
+            };
+            let visits = ability.is_visitor() || cx.reflector().posture() == Posture::Public;
+            if caller.actor.is_none() && !visits {
+                return Err(anonymous_denial());
+            }
+            let narrowed = held
+                .narrowed_by(&ability, policy, caller, || {
+                    self.actor(cx).unwrap_or_else(|| self.visitor())
+                })
+                .map_err(misconfigured)?;
+            cx.__attach_shared(narrowed);
             return Ok(());
         }
         if cx.reflector().posture() == Posture::Public {
             let built = self.actor(cx).unwrap_or_else(|| self.visitor());
-            return attach(cx, built);
+            return attach::<F>(cx, built);
         }
         let refused = Denial::unauthorized(match cx.edge() {
             _ if cx.ambient::<F::Actor>().is_some() => {
@@ -210,7 +234,7 @@ mod tests {
     use nest_rs_http::Request;
 
     use super::*;
-    use crate::__private::{AmbientAbility, install_ability};
+    use crate::__private::install_ability;
     use crate::{Ability, AbilityBuilder, Action};
 
     mod post {

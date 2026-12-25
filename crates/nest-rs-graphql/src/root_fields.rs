@@ -120,7 +120,7 @@ pub fn file_below_root<T>(
 
 /// The site of the root field the field `ctx` resolves sits under, where its
 /// operation dispatched one.
-pub fn root_site(ctx: &Context<'_>) -> Option<&'static Site> {
+pub fn root_site<T>(ctx: &ContextBase<'_, T>) -> Option<&'static Site> {
     let mut root = None;
     let mut node = ctx.path_node.as_ref();
     while let Some(at) = node {

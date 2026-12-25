@@ -1,5 +1,6 @@
 //! Mirror tests for `src/guard.rs`; each file covers one of the guard's four
-//! entries and is gated on the feature that compiles it.
+//! entries and is gated on the feature that compiles it, `narrowed.rs` a unit under several
+//! policies.
 
 #[cfg(feature = "graphql")]
 mod graphql;
@@ -7,6 +8,8 @@ mod graphql;
 mod http;
 #[cfg(feature = "mcp")]
 mod mcp;
+#[cfg(feature = "graphql")]
+mod narrowed;
 #[cfg(feature = "ws")]
 mod ws;
 
@@ -39,4 +42,14 @@ fn assert_refused_at_the_request(boot: nest_rs_core::anyhow::Result<impl Sized>,
     assert!(refused.contains("`401`"), "{refused}");
     assert!(refused.contains("at its request"), "{refused}");
     assert!(refused.contains("AbilityGuard"), "{refused}");
+}
+
+/// A widget, judged where the running unit builds it.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+fn gear() -> crate::widget::Widget {
+    crate::widget::Widget::from(&crate::widget::Model {
+        id: 1,
+        name: "gear".into(),
+        secret: "s".into(),
+    })
 }

@@ -6,7 +6,7 @@
 use std::any::TypeId;
 
 use nest_rs_core::{Edge, Failure, Posture, ServedAddress, UnitContext};
-use nest_rs_guards::__private::UNAUTHENTICATED;
+use nest_rs_guards::__private::{NoCredential, UNAUTHENTICATED};
 use nest_rs_guards::Denial;
 
 use crate::{Ability, Action, ActionMarker, Subject};
@@ -241,13 +241,16 @@ pub fn class_gate<A: ActionMarker, S: Subject>(cx: &mut UnitContext<'_>) -> Resu
         return Err(Denial::internal(NO_AMBIENT_ABILITY).into());
     };
     let posture = cx.reflector().posture();
-    decide(&ability, A::ACTION, TypeId::of::<S>(), posture).map_err(|(why, denial)| {
-        warn_denied(Refusal {
-            reason: Some(why),
-            ..Refusal::of_unit(cx).declaring::<A, S>()
-        });
-        Failure::from(denial)
-    })?;
+    let anonymous = ability.is_visitor() || cx.ambient::<NoCredential>().is_some();
+    decide(&ability, A::ACTION, TypeId::of::<S>(), posture, anonymous).map_err(
+        |(why, denial)| {
+            warn_denied(Refusal {
+                reason: Some(why),
+                ..Refusal::of_unit(cx).declaring::<A, S>()
+            });
+            Failure::from(denial)
+        },
+    )?;
     if S::__ROWS && ability.is_visitor() {
         cx.attach(crate::context::VisitorReadNamed);
     }
@@ -255,14 +258,16 @@ pub fn class_gate<A: ActionMarker, S: Subject>(cx: &mut UnitContext<'_>) -> Resu
 }
 
 /// Whether `ability` grants `action` on the class `subject` at a site of
-/// `posture`: the refusal's reason and its [`Denial`] otherwise.
+/// `posture`: the refusal's reason and its [`Denial`] otherwise. An `anonymous` caller
+/// is refused off a `#[public]` one, whatever the ability grants.
 pub(crate) fn decide(
     ability: &Ability,
     action: Action,
     subject: TypeId,
     posture: Posture,
+    anonymous: bool,
 ) -> Result<(), (&'static str, Denial)> {
-    if ability.is_visitor() && posture != Posture::Public {
+    if anonymous && posture != Posture::Public {
         return Err((
             reason::ANONYMOUS_CALLER,
             Denial::unauthorized(UNAUTHENTICATED),

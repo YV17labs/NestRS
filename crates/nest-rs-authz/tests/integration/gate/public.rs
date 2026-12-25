@@ -668,9 +668,8 @@ async fn a_batch_a_subscriptions_own_guard_judges_streams_its_row() {
     );
 }
 
-/// A subscription's opening reads the request's loaders, since its operation holds
-/// one root field: a second, whose own guard attaches an ability of its own, would
-/// join its batch. It is refused before either opens, and no row is judged.
+/// A subscription opens one stream: a second root field, whose own guard would attach an
+/// ability of its own, is refused before either opens, and no row is judged.
 #[tokio::test]
 async fn a_subscription_selecting_two_own_guarded_roots_is_refused_before_either_opens() {
     let logs = LogCapture::install();

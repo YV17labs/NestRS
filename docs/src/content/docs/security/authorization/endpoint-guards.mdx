@@ -40,6 +40,9 @@ was not scaffolded.
 | `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
 | `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
 
+A resolver, a tool or a gateway's message whose own `AbilityGuard` names another policy
+answers what both policies grant.
+
 Each adapter imports the module its edge needs — `UsersHttpModule` and
 `UsersWsModule` import `AuthzModule`, `UsersGraphqlModule` imports
 `AuthzGraphqlModule` — so the app lists the adapters it serves and nothing

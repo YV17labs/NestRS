@@ -9,11 +9,11 @@ use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Delete
 use nest_rs_core::{Layer, async_trait, injectable, module};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::EndpointGuards;
-use nest_rs_mcp::{McpAccess, McpError, McpModule, McpView, mcp, tools};
+use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::{LogCapture, TestApp, mcp::call_tool};
 
-use super::{assert_refused_at_the_request, rules_read};
-use crate::widget;
+use super::{assert_refused_at_the_request, gear, rules_read};
+use crate::widget::{self, Widget};
 
 const PATH: &str = "/mcp/guard";
 
@@ -373,4 +373,75 @@ async fn an_operation_stating_no_posture_whose_ability_guard_sits_at_the_unit_al
         TestApp::for_module::<UndeclaredAtTheUnitModule>().await,
         "UndeclaredAtTheUnitTool::listed",
     );
+}
+
+/// Reads a widget, and withholds its name.
+#[injectable]
+#[derive(Default)]
+struct UnnamedRules;
+
+impl AbilityFactory for UnnamedRules {
+    type Actor = Actor;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, widget::Entity)
+            .fields([widget::Column::Id]);
+    }
+}
+
+type UnnamedGuard = AbilityGuard<UnnamedRules>;
+
+#[mcp(path = "/mcp/guard")]
+#[derive(Clone, Default)]
+struct WholeTool;
+
+#[tools]
+impl WholeTool {
+    /// The widget, its name included.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Result<Json<Widget>, McpError> {
+        Ok(Json(gear()))
+    }
+}
+
+#[mcp(path = "/mcp/guard")]
+#[use_guards(UnnamedGuard)]
+#[derive(Clone, Default)]
+struct UnnamedTool;
+
+#[tools]
+impl UnnamedTool {
+    /// The widget, its name withheld.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn unnamed(&self) -> Result<Json<Widget>, McpError> {
+        Ok(Json(gear()))
+    }
+}
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+    WholeTool,
+    UnnamedTool,
+])]
+struct UnnamedModule;
+
+/// Its endpoint's policy reads the name, and so does the path's other host.
+#[tokio::test]
+async fn a_column_a_host_s_policy_withholds_is_withheld_whatever_its_request_ran() {
+    let app = TestApp::for_module::<UnnamedModule>()
+        .await
+        .expect("a host binding its own policy boots");
+
+    let whole = call_tool(app.http(), PATH, "whole", None).await;
+    assert!(whole.contains(r#""name":"gear""#), "{whole}");
+    let unnamed = call_tool(app.http(), PATH, "unnamed", None).await;
+    assert!(unnamed.contains(r#""name":null"#), "{unnamed}");
 }

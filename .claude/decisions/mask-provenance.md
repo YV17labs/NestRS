@@ -662,3 +662,21 @@ its status alone. `HttpRouteMeta::names_an_entity()` stays, the document's `403`
 - **A literal the macro writes**: a test asserting it would copy it (`testing.md`, the shared
   constant), where an exported macro is one place the expansion and the suites read.
 - **The sentence on the object's description**: it would not say which property.
+
+## 2026-12-25 — a host's policy narrows its request's, a nested field's included
+
+An `AbilityGuard` at a unit took whatever ability its request had attached, so a host naming a
+narrower policy than its endpoint's answered under the wider one. Each ability now holds
+the set of policies applied to it: a guard over one of them changes nothing, and one over
+another narrows what it finds to what both grant, once, the narrowed ability kept on the one it
+narrows for the caller it was built for. Remembering the last policy alone intersected again at
+each field whose hosts alternate two, multiplying the grants, and opened a loader set a row.
+A `#[field_resolver]` runs its host's guards too, so what a root field had is every field's: its
+answer is a `FieldAnswer`, and its loaders are those of its judgement (`JudgedLoaders`), one set
+for the fields of an operation under the very same ability, in place of one for each root field.
+A subscription reads them too: they live as long as its operation.
+A `#[field_resolver]` answering `&'static [&'static T]` is the one left bare, rustc proving no
+`Send` future of it behind a wrapper (E0477): what it selects resolves under its parent's ability.
+
+**Refused on this line: the host's own policy in place of its request's.** It opens what the
+endpoint refuses, which no patch does.

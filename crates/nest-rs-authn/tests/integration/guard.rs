@@ -784,15 +784,20 @@ mod graphql {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
+    use nest_rs_authn::{AuthError, AuthnGuard, Strategy};
+    use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read};
     use nest_rs_core::{Layer, UnitContext, injectable, module};
     use nest_rs_graphql::async_graphql::{Result as GraphqlResult, SimpleObject};
     use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
     use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
-    use nest_rs_http::{EndpointGuards, HeaderName, HttpModule, HttpView, StatusCode, header};
+    use nest_rs_http::{
+        EndpointGuards, HeaderName, HttpModule, HttpView, Request, StatusCode, header,
+    };
+    use nest_rs_testing::ws::{WsApp, WsFrame};
     use nest_rs_testing::{LogCapture, TestApp, TestResponse};
 
     use super::{
-        BearerAuthn, BearerStrategy, REACHED, StalledAuthn, StalledStrategy,
+        BearerAuthn, BearerStrategy, REACHED, StalledAuthn, StalledStrategy, Who,
         assert_refused_at_the_bound, assert_the_strategy_was_waited_out, edge,
         within_twice_the_bound,
     };
@@ -1005,6 +1010,208 @@ mod graphql {
                 .is_some_and(|sdl| sdl.contains("Widget")),
             "a caller the guard identified reads it: {router}",
         );
+    }
+
+    /// Reads a partner's key, and names whoever holds it by the type the bearer's does.
+    #[injectable]
+    #[derive(Default)]
+    struct KeyStrategy;
+
+    #[async_trait]
+    impl Strategy for KeyStrategy {
+        type Principal = Who;
+
+        async fn authenticate(&self, req: &mut Request) -> Result<Who, AuthError> {
+            match req.header("x-api-key") {
+                None => Err(AuthError::MissingCredentials),
+                Some(_) => Ok(Who("a partner")),
+            }
+        }
+    }
+
+    type KeyAuthn = AuthnGuard<KeyStrategy>;
+
+    #[module(
+        imports = [BearerSubgraphModule],
+        providers = [
+            KeyStrategy,
+            KeyAuthn,
+            nest_rs_guards::GlobalGuards<(BearerAuthn, KeyAuthn)>,
+        ],
+    )]
+    struct TwoCredentialsSubgraphApp;
+
+    /// As a route under the two guards does, whatever type their principals share.
+    #[tokio::test]
+    async fn a_gated_field_asks_for_each_credential_its_pool_reads() {
+        let app = TestApp::for_module::<TwoCredentialsSubgraphApp>()
+            .await
+            .expect("a subgraph under two strategies boots");
+        let bearer = (header::AUTHORIZATION, "Bearer good");
+        let key = (HeaderName::from_static("x-api-key"), "k");
+
+        for alone in [&bearer, &key] {
+            let refused = sdl_answer(&app, &[alone]).await;
+            assert_anonymous_refused(&refused, "_service");
+        }
+        let both = sdl_answer(&app, &[&bearer, &key]).await;
+        assert!(both["data"]["_service"]["sdl"].is_string(), "{both}");
+    }
+
+    /// Exports every gauge.
+    #[nest_rs_authz::subject]
+    struct Exporting;
+
+    #[injectable]
+    #[derive(Default)]
+    struct ExportRules;
+
+    impl AbilityFactory for ExportRules {
+        type Actor = Who;
+
+        fn define(&self, _who: &Who, ability: &mut AbilityBuilder) {
+            ability.can(Action::Read, Exporting);
+        }
+
+        fn define_visitor(&self, ability: &mut AbilityBuilder) {
+            ability.can(Action::Read, Exporting);
+        }
+    }
+
+    type ExportGuard = AbilityGuard<ExportRules>;
+
+    #[derive(SimpleObject)]
+    #[graphql(crate = "::nest_rs_graphql::async_graphql")]
+    struct Gauge {
+        id: i32,
+    }
+
+    #[resolver]
+    struct GaugesResolver;
+
+    #[operations]
+    impl GaugesResolver {
+        #[query]
+        #[authorize(Read, Exporting)]
+        async fn gauge(&self) -> i32 {
+            1
+        }
+
+        #[query]
+        #[public(Read, Exporting)]
+        async fn open_gauge(&self) -> i32 {
+            1
+        }
+
+        #[entity]
+        #[authorize(Read, Exporting)]
+        async fn find_gauge_by_id(&self, id: i32) -> GraphqlResult<Gauge> {
+            Ok(Gauge { id })
+        }
+    }
+
+    #[module(
+        imports = [subgraph()],
+        providers = [
+            BearerStrategy,
+            BearerAuthn,
+            KeyStrategy,
+            KeyAuthn,
+            ExportRules,
+            ExportGuard,
+            GaugesResolver,
+            EndpointGuards<GraphqlView, (BearerAuthn, KeyAuthn, ExportGuard)>,
+        ],
+    )]
+    struct TwoCredentialsEndpointApp;
+
+    const ENTITIES: &str = "{ _entities(representations: [{ __typename: \"Gauge\", id: 7 }]) { ... on Gauge { id } } }";
+
+    /// The endpoint's guards never run at its fields, so the class gate refuses what they found.
+    #[tokio::test]
+    async fn a_gated_field_asks_for_each_credential_its_endpoint_reads() {
+        let app = TestApp::for_module::<TwoCredentialsEndpointApp>()
+            .await
+            .expect("an endpoint under two strategies boots");
+        let bearer = (header::AUTHORIZATION, "Bearer good");
+        let key = (HeaderName::from_static("x-api-key"), "k");
+
+        for alone in [&bearer, &key] {
+            let refused = answer(&app, "{ gauge }", &[alone]).await;
+            assert_anonymous_refused(&refused, "gauge");
+            let refused = answer(&app, ENTITIES, &[alone]).await;
+            assert_eq!(
+                refused["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+                "{refused}"
+            );
+            let open = answer(&app, "{ openGauge }", &[alone]).await;
+            assert_eq!(open["data"]["openGauge"], 1, "{open}");
+        }
+        let both = answer(&app, "{ gauge }", &[&bearer, &key]).await;
+        assert_eq!(both["data"]["gauge"], 1, "{both}");
+        let both = answer(&app, ENTITIES, &[&bearer, &key]).await;
+        assert_eq!(both["data"]["_entities"][0]["id"], 7, "{both}");
+    }
+
+    /// `query` over a graphql-ws socket opened with `headers`.
+    async fn answer_on_a_socket(app: &WsApp, headers: &[(&str, &str)]) -> serde_json::Value {
+        let mut opening = app
+            .socket("/graphql")
+            .header("sec-websocket-protocol", "graphql-transport-ws");
+        for (name, value) in headers {
+            opening = opening.header(name, *value);
+        }
+        let mut socket = opening.connect().await;
+        socket.send_text(r#"{"type":"connection_init"}"#).await;
+        let WsFrame::Text(_ack) = socket.next_frame().await.expect("the ack") else {
+            panic!("graphql-ws acknowledges in text");
+        };
+        socket
+            .send_text(r#"{"type":"subscribe","id":"1","payload":{"query":"{ gauge }"}}"#)
+            .await;
+        let WsFrame::Text(next) = socket.next_frame().await.expect("an answer") else {
+            panic!("graphql-ws answers in text");
+        };
+        serde_json::from_str(&next).expect("a graphql-ws message is JSON")
+    }
+
+    #[tokio::test]
+    async fn a_gated_field_asks_a_socket_for_each_credential_its_endpoint_reads() {
+        let app = TestApp::builder()
+            .module::<TwoCredentialsEndpointApp>()
+            .build_ws()
+            .await
+            .expect("an endpoint under two strategies boots");
+
+        let refused = answer_on_a_socket(&app, &[("authorization", "Bearer good")]).await;
+        assert_eq!(
+            refused["payload"]["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+            "{refused}"
+        );
+        let both = [("authorization", "Bearer good"), ("x-api-key", "k")];
+        let both = answer_on_a_socket(&app, &both).await;
+        assert_eq!(both["payload"]["data"]["gauge"], 1, "{both}");
+    }
+
+    async fn sdl_answer(app: &TestApp, headers: &[&(HeaderName, &str)]) -> serde_json::Value {
+        answer(app, SDL, headers).await
+    }
+
+    /// `query` over `/graphql`, asked with `headers`.
+    async fn answer(
+        app: &TestApp,
+        query: &str,
+        headers: &[&(HeaderName, &str)],
+    ) -> serde_json::Value {
+        let mut request = app.http().post("/graphql");
+        for (name, value) in headers {
+            request = request.header(name, *value);
+        }
+        let answered = request
+            .body_json(&serde_json::json!({ "query": query }))
+            .send()
+            .await;
+        answered.json().await.value().deserialize()
     }
 
     /// The reference composition lists no pool: `/graphql`'s `EndpointGuards` admit

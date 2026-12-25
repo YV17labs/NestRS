@@ -1,8 +1,9 @@
 //! The caller's [`Ability`] as a value of the ambient context: the ability
 //! guard attaches it for the unit, `nest-rs-seaorm`'s `Repo` reads it back.
 
+use std::any::TypeId;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nest_rs_core::__private::ReadsWithheld;
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
@@ -10,21 +11,50 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
+use crate::narrowing::Narrowing;
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
-/// wider one there. `None` where [`with_ability`] had nothing to narrow.
-pub struct AmbientAbility(Option<Arc<Ability>>);
+/// wider one there.
+pub struct AmbientAbility {
+    /// `None` where [`with_ability`] had nothing to narrow.
+    pub(crate) held: Option<Arc<Ability>>,
+    /// The policies whose rules it holds; none where none said so, as in a test.
+    pub(crate) policies: Vec<TypeId>,
+    /// What it is narrowed to under each further policy, kept so that every unit
+    /// one policy narrows holds one ability, and one set of loaders.
+    #[cfg_attr(
+        not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
+        expect(
+            dead_code,
+            reason = "only an ability guard narrows, and it takes an edge"
+        )
+    )]
+    pub(crate) narrowings: Mutex<Vec<Narrowing>>,
+}
 
 impl AmbientAbility {
-    /// `ability`, held as the ability guard attaches the caller's.
+    /// `ability`, held as a guard attaches the caller's, whatever policy an ability guard
+    /// reading it decides under.
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
-        Self(Some(ability.into()))
+        Self {
+            held: Some(ability.into()),
+            policies: Vec::new(),
+            narrowings: Mutex::default(),
+        }
+    }
+
+    /// `ability`, holding the rules of `policies`.
+    pub(crate) fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+        Self {
+            policies,
+            ..Self::new(ability)
+        }
     }
 
     /// The ability held, or `None` where nothing was narrowed.
     pub fn ability(&self) -> Option<Arc<Ability>> {
-        self.0.clone()
+        self.held.clone()
     }
 }
 
@@ -47,7 +77,14 @@ impl AmbientValue for AmbientAbility {
         };
         match current_ability() {
             Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
-            Some(held) => Some(Arc::new(Self::new(held.intersection(&captured)))),
+            Some(held) => {
+                let mut policies = self.policies.clone();
+                policies.extend(policies_held());
+                Some(Arc::new(Self::under(
+                    Arc::new(held.intersection(&captured)),
+                    policies,
+                )))
+            }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
     }
@@ -62,7 +99,7 @@ pub(crate) fn installed() -> Option<Arc<Ability>> {
 /// a wire row checks it at every column it writes.
 pub(crate) fn installed_id() -> Option<u64> {
     nest_rs_core::ambient::<AmbientAbility>()?
-        .0
+        .held
         .as_deref()
         .map(Ability::id)
 }
@@ -127,9 +164,22 @@ impl AmbientValue for VisitorReadNamed {}
 /// ```
 pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Output = F::Output> {
     nest_rs_core::__private::with_ambient_from(
-        move || Arc::new(AmbientAbility(narrowed(ability))),
+        move || {
+            Arc::new(AmbientAbility {
+                held: narrowed(ability),
+                policies: policies_held(),
+                narrowings: Mutex::default(),
+            })
+        },
         fut,
     )
+}
+
+/// The policies of the ability the running unit holds.
+fn policies_held() -> Vec<TypeId> {
+    nest_rs_core::ambient::<AmbientAbility>()
+        .map(|held| held.policies.clone())
+        .unwrap_or_default()
 }
 
 /// What [`with_ability`] installs where it runs: the intersection with the

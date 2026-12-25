@@ -240,6 +240,13 @@ pub const UNAUTHENTICATED: &str = "unauthenticated";
 /// The reason a denial of a caller no principal backs names.
 pub const ANONYMOUS_CALLER: &str = "anonymous_caller";
 
+/// On a request in band where a strategy found no credential: a gated unit it carries
+/// refuses its caller, as a route under that strategy's guard does, whatever principal
+/// another one attached.
+pub struct NoCredential;
+
+impl nest_rs_core::AmbientValue for NoCredential {}
+
 /// The refusal of a caller no principal backs.
 pub fn anonymous_denial() -> Denial {
     Denial::unauthorized(UNAUTHENTICATED).with_reason(ANONYMOUS_CALLER)

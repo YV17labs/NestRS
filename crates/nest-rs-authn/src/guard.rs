@@ -2,7 +2,6 @@
 
 use std::any::TypeId;
 use std::future::Future;
-use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -12,7 +11,7 @@ use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
 };
-use nest_rs_guards::__private::anonymous_denial;
+use nest_rs_guards::__private::{NoCredential, anonymous_denial};
 use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::__private::RejectedCredential;
 use nest_rs_http::HttpView;
@@ -91,12 +90,6 @@ impl<S: Strategy> ProviderResidency for AuthnGuard<S> {
     const SINGLETON: bool = true;
 }
 
-/// On a request in band where `S` found no credential: a gated unit it carries refuses its
-/// caller, as a route under this guard does, whatever principal another strategy attached.
-struct NoCredentialFor<S>(PhantomData<fn() -> S>);
-
-impl<S: Strategy> AmbientValue for NoCredentialFor<S> {}
-
 impl<S: Strategy> AuthnGuard<S> {
     /// Construct with an already-resolved strategy (container or tests). A
     /// guard built by hand and seeded declares no net: the boot holds budgets
@@ -146,7 +139,7 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
             }
             Verdict::Refused(AuthError::MissingCredentials) if posture == Posture::InBand => {
                 tracing::debug!(target: crate::TARGET, strategy = short_type_name::<S>(), "anonymous request on an in-band endpoint");
-                cx.attach(NoCredentialFor::<S>(PhantomData));
+                cx.attach(NoCredential);
                 Ok(())
             }
             Verdict::Refused(error) if is_public => {
@@ -191,7 +184,7 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
         'u: 'fut,
         Self: 'fut,
     {
-        let unmet = cx.ambient::<NoCredentialFor<S>>().is_some();
+        let unmet = cx.ambient::<NoCredential>().is_some();
         if unmet && cx.reflector().posture() == Posture::Gated {
             return Box::pin(std::future::ready(Err(anonymous_denial())));
         }

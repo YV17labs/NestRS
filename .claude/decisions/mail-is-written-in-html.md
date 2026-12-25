@@ -36,12 +36,14 @@ crates.io on 2026-12-25:
 | A wrong name | the template's line | the derive, no place in the template | in Rust | when the mail is sent |
 | `href="{{ url }}"` holding `javascript:` | refused | written | written | written |
 | An element left open, a value in `style` | refused | in silence | the second in silence | in silence |
-| Crates new to an app that sends mail | none | 7 | 4 | 1 |
+| Crates the engine brings to an app that sends mail | none | 7 | 4 | 1 |
 | `cargo check` of 20 mails | 76 ms, 73 as text | 30 ms | 20 ms | 15 ms |
 
 - **Our checks before askama**: they read elements, positions and styles, which no engine
   knows, so the file would be read twice, by two grammars. The 50 ms between the columns is
   what linking `nest-rs-mail` costs a mail in text too.
+- **`html5gum`** (MIT) is the one crate added, whatever the engine: it reads the text off the
+  page as the HTML standard cuts it, which a reader of ours would do less exactly.
 - **`css-inline`** stands on `cssparser` and `selectors`, both MPL-2.0, which `deny.toml`
   refuses, and works as each mail is sent.
 - **MJML in the framework**: its export is a page of its own, and an app that wants it

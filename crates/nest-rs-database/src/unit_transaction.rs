@@ -407,7 +407,7 @@ impl Begun {
                     "transaction rolled back by closing its connection; nothing it wrote stands",
                 ),
                 On::Level(around) => {
-                    around.lease().leave();
+                    around.lease().leave(met.class().may_clear());
                     around.unsettled(transport, &met);
                     return Ended::Refused(met);
                 }
@@ -459,7 +459,7 @@ impl Drop for Begun {
                  statement drains",
             ),
             On::Level(around) => {
-                around.lease().leave();
+                around.lease().leave(false);
                 match around.on {
                     On::Lease(_) => tracing::warn!(
                         target: ORM,

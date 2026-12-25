@@ -379,6 +379,26 @@ async fn a_block_the_server_does_not_settle_leaves_what_it_sits_in_able_only_to_
     }
 }
 
+/// Everything it holds is undone as the connection goes, and another run may be answered.
+#[tokio::test]
+async fn a_connection_lost_as_a_block_settles_is_worth_another_run() {
+    for (kept, end) in [
+        (true, "RELEASE SAVEPOINT nestrs_atomic_1"),
+        (false, "ROLLBACK TO SAVEPOINT nestrs_atomic_1"),
+    ] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![(end, Reply::Lost)]);
+        let unit = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+            let block = atomic(async {
+                write().await;
+                kept.then_some(()).ok_or(AtomicError::Escaped)
+            });
+            block.await.is_err()
+        });
+        assert!(unit.await.is_err_and(|why| why.retryable), "{end}");
+    }
+}
+
 /// Neither its unit's deadline, which it may be answered past, nor a caller gone cuts a commit, or
 /// what it held, which may still ask the pool for a connection as it closes.
 #[tokio::test]

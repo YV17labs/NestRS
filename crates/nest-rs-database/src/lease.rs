@@ -214,11 +214,11 @@ impl Lease {
     }
 
     /// Leave the level open last as it stands on the server: what is around it can only roll
-    /// back, which undoes it too.
-    pub(crate) fn leave(&mut self) {
+    /// back, which undoes it too; `clears` as [`condemn`](Self::condemn) says.
+    pub(crate) fn leave(&mut self, clears: bool) {
         if let Some(around) = self.around.pop() {
             self.transaction = around;
-            self.condemn(false);
+            self.condemn(clears);
         }
     }
 

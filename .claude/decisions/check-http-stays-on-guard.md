@@ -226,3 +226,55 @@ Left: an `Ambient` behind a type alias is not read off its spelling, on any edge
 What the 2026-11-05 entry left is closed: "`federation: true` is the line that opens it" put the opening on the line that turns federation on, so no line said the SDL was public. Seen: a subgraph under a rate limit alone booted and answered `_service` to a caller with no credential. The boot now reads `_service`'s stage, the pool and the request's `EndpointGuards`, and refuses a subgraph none of whose guards identifies or authorizes a caller (`identifies`), naming the guard to add and the one opening, `GraphqlConfig::federation_sdl`, a `Surface`, the vocabulary the configuration already reads for what a deployment opens to anyone: `Closed` by default, `Open` (`<PREFIX>_GRAPHQL__FEDERATION_SDL=true`) for a subgraph only its router reaches, said at `warn` outside a development or test profile, `ByProfile` for a router run beside it in development alone. Where a guard identifies the caller it decides whatever the key says. `_entities` needs nothing new: each `#[entity]` states its posture, and an `#[authorize]` one with no ability guard already refuses the boot. Decided on Security; the developer's cost is one line, read at the first boot, in development as in production.
 
 **Refused: `ByProfile` by default**, the shape introspection takes. Introspection is a development tool; an anonymous SDL is a deployment's posture, and a subgraph met first in production would refuse there rather than at its developer's first run. **Refused: a variant of `federation`** (`Federation::Subgraph` and an open one): it would move the variable's `true` to a word, and the opening stays a separate, greppable line.
+
+## 2026-12-25 — a guard on a gateway decides its connection, then each of its messages
+
+A gateway's guards ran once, at the upgrade, whose `#[meta]` is the gateway's own. Two lines
+refusing a member on a controller, a resolver and an MCP host, `#[use_guards(RolesGuard)]` on
+the struct and `#[meta(Roles(&["admin"]))]` beside one method, served that member on a gateway,
+and a `Throttle` beside a message was counted by nothing. No line said so. Security decided it,
+and one logic on every edge:
+
+- **A guard on a gateway decides the connection, then each of its messages.** `check_http`
+  keeps the connection. One declaring `GuardFor<WsView>` then runs `check` on each message,
+  after the pool and ahead of the message's own: once wherever else it is bound, and at each
+  place under `#[force_guards]`, as on a route. One declaring `GuardFor<HttpView>` alone
+  decides the connection alone.
+- **`#[gateway]` asks each guard's type which it is** (`GuardProbe`). It reads a declaration,
+  never whether `check` was overridden, which the 2026-10-30 entry says Rust cannot tell.
+  `AuthnGuard` keeps to the request: a message carries no credential, and the connection
+  carries who is calling.
+- **The boot refuses a message whose own `#[meta]` a guard of its gateway may read and no guard
+  deciding the message may**, naming the guard, the message and the line.
+- **One question says who may read a `#[meta]`**, `Guard::__may_read_meta`, asked with what one
+  level declares. An app's guard may read any, since only the app knows; `ThrottlerGuard` a
+  `Throttle`, and the framework's other guards none. An `#[entity]` folds the pooled guards
+  answering yes, where 7.0.12 folded the whole pool: a pooled rate limit then counted each
+  reference under a `#[meta]` it never reads.
+- **A rate limit on a gateway counts what it decides**: a client network's upgrades, then each
+  event's messages on each connection.
+
+Measured: 10 to 11 ns a message under `AuthnGuard, AuthzGuard`.
+
+**Refused.**
+
+- **Deciding a message only where it declares a `#[meta]`**, as the pool does at an `#[entity]`.
+  One line would mean two things. 7.x takes it, a patch changing no more than the hole, and
+  leaves a guard the message lists too where the message lists it.
+- **The refusal alone.** A `#[meta]` may be an interceptor's, and a boot reads declarations.
+- **Refusing whichever other guard decides the message.** It stopped correct apps: an API key at
+  the upgrade, and the role guard beside the message or the limiter in the pool.
+- **Owing both views at `#[gateway]`.** It refuses `#[use_guards(AuthnGuard, AuthzGuard)]`.
+- **Running the `check` of a guard declaring the request alone.** It reads a view the message
+  does not have.
+- **Exempting a guard from the refusal by its phase or its principal.** One that identifies its
+  caller and reads a role would stay silent.
+- **Folding the pool at a `#[field_resolver]` whose resolver declares a `#[meta]`.** A pooled
+  rate limit counted each parent row, and an app's own pooled authentication guard refused the
+  fields beneath a `#[public]` query. The guard is bound on the resolver, as NestJS runs none on
+  a field by default.
+
+Left: where another guard that may read the `#[meta]` decides the message, nobody can tell
+whether it does, so the boot says nothing. A guard an `EndpointGuards` alone lists decides the
+request and no operation, by the 2026-11-05 entry, so a `#[meta]` beside one is read by no guard
+of that list.

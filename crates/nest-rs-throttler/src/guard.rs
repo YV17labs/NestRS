@@ -123,8 +123,9 @@ mod reason {
 ///   under this boot's id, so no replica and no restart shares its bucket, nor
 ///   does a connection opened once another closed, its registry handing a number
 ///   out once. A reconnect is a new connection and a new bucket, so the limit
-///   bounds one socket: what meters the upgrade is under [Metering the request
-///   that carries an operation][throttler#metering-the-request-that-carries-an-operation].
+///   bounds one socket. On a gateway the guard counts the upgrade too, by the
+///   client's network; what else meters one is under [Metering the request that
+///   carries an operation][throttler#metering-the-request-that-carries-an-operation].
 ///   The guard draws that id from the system's random source, and a source
 ///   giving no bytes fails the boot.
 ///

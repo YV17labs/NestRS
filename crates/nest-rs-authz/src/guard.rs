@@ -188,8 +188,8 @@ impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for Aut
 #[cfg(feature = "graphql")]
 impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_graphql::GraphqlView> for AuthzGuard<F> {}
 
-/// And WebSocket messages, for the same reason: `check` refuses a gated message
-/// whose connection never authenticated.
+/// And WebSocket messages, for the same reason: bound on a gateway or beside a
+/// message, `check` refuses a gated one whose connection never authenticated.
 #[cfg(feature = "ws")]
 impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_ws::WsView> for AuthzGuard<F> {}
 

@@ -253,11 +253,11 @@ pub trait Guard: Layer {
 /// decorator emits for the guards bound at its site.
 ///
 /// `V` is an edge's view: the HTTP edge's for a `#[controller]`, a `#[routes]`
-/// verb and a `#[gateway]` (whose guards run on the upgrade, an HTTP `GET`),
-/// GraphQL's for a `#[resolver]`, WebSocket's for a `#[subscribe_message]`,
-/// MCP's for an `#[mcp]` host or an operation `#[tools]` declares. A crate
-/// whose guard serves several edges declares each one behind that edge's
-/// feature, one line each.
+/// verb and a `#[gateway]` (whose guards decide the upgrade, an HTTP `GET`),
+/// GraphQL's for a `#[resolver]`, WebSocket's for a `#[subscribe_message]` and
+/// for a gateway's guard that decides its messages too, MCP's for an `#[mcp]`
+/// host or an operation `#[tools]` declares. A crate whose guard serves several
+/// edges declares each one behind that edge's feature, one line each.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not declare that it checks `{V}` units",
     label = "bound at a site whose units are `{V}`",

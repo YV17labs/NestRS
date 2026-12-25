@@ -168,7 +168,7 @@ and copy them only into a workspace that was not scaffolded.
 
 | Module | Provides | What runs at the request |
 |--------|----------|--------------------------|
-| `AuthzModule` | `AuthzGuard` | The route's own guards, on each HTTP request; a gateway's, on its upgrade, whose ability crosses the connection into each message |
+| `AuthzModule` | `AuthzGuard` | The route's own guards, on each HTTP request; a gateway's, on its upgrade, whose ability crosses the connection into each message, where `AuthzGuard` reads it |
 | `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
 | `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
 
@@ -1271,13 +1271,13 @@ an HTTP adapter does:
 pub struct UsersWsModule;
 ```
 
-The guards run once on the upgrade, an HTTP `GET`, after the browser origin is
-checked, and the access graph validates them like any HTTP binding: omit
-`AuthzModule` and the guards are unreachable, so the boot fails. The ability they
-attach crosses the connection into every message and stays off a connection hook's
-reads, which no posture names; the gateway runs each message as a unit of work of
-its own — a transaction opened on its first query, committed unless the reply is an
-error frame — with no shared state across messages:
+The guards decide the upgrade, an HTTP `GET`, after the browser origin is checked,
+then `AuthzGuard` each message, and the access graph validates them like any HTTP
+binding: omit `AuthzModule` and the guards are unreachable, so the boot fails. The
+ability they attach crosses the connection into every message and stays off a
+connection hook's reads, which no posture names; the gateway runs each message as
+a unit of work of its own — a transaction opened on its first query, committed
+unless the reply is an error frame — with no shared state across messages:
 
 ```rust title="crates/features/src/chat/ws/gateway.rs"
 #[gateway(path = "/ws")]
@@ -1293,10 +1293,6 @@ impl ChatGateway {
     }
 }
 ```
-
-Those are real HTTP guards on a real `GET`, so they declare `GuardFor<HttpView>`,
-which `#[gateway]` emits, and `GuardFor<WsView>` is what a guard bound beside a
-`#[subscribe_message]` owes instead.
 
 A message needs no posture of its own under
 the upgrade's guards, one no guard identifying a caller covers says `#[public]` or

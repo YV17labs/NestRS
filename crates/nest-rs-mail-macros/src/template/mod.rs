@@ -61,16 +61,20 @@ pub(crate) fn html(
         fields,
         known,
         read: Vec::new(),
+        files: Vec::new(),
         raw: String::new(),
+        named: 0,
     };
     let written = written(file, &templates, &mut writer);
     let written = written.map_err(|refused| syn::Error::new(key, refused.to_string()))?;
+    let places = writer.places();
     // Read by rustc too, so that a change to one builds the mail again.
     let files = templates.read.take();
     let files = files.iter().map(|path| path.display().to_string());
     Ok(Html {
         code: quote_spanned!(span=> {
             #(const _: &[u8] = ::core::include_bytes!(#files);)*
+            #places
             let mut page = ::nest_rs_mail::__private::MailPage::default();
             #written
             page
@@ -102,6 +106,14 @@ impl Templates {
     /// The template `name`, one every mail of the crate reads.
     fn shared(&self, name: &str) -> io::Result<Rc<File>> {
         self.open(&self.root.join("src/mails").join(name))
+    }
+
+    /// The template `name` beside `file`, or a shared one.
+    fn find(&self, file: &File, name: &str) -> io::Result<Rc<File>> {
+        match self.open(&file.path.with_file_name(name)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => self.shared(name),
+            beside => beside,
+        }
     }
 
     /// `name` in the folder of the file `key` stands in. An editor names no file: there it
@@ -160,10 +172,12 @@ fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<T
         }
     };
     let mut reader = Reader {
+        find: &|file, name| templates.find(file, name),
         inner: vec![file, Rc::clone(&layout)],
         styles: Vec::new(),
         files: Vec::new(),
         at: 0,
+        is_branch: false,
     };
     let mut nodes = reader.read(ours("frame.html", include_str!("frame.html")))?;
     if !reader.inner.is_empty() {
@@ -228,11 +242,13 @@ mod tests {
                 span,
                 fields: "`PostMail`: its one field is `name`".to_owned(),
                 known: vec![Known {
-                    name: "name".to_owned(),
+                    names: vec!["name".to_owned()],
                     read: quote!(&mail.name),
                 }],
                 read: Vec::new(),
+                files: Vec::new(),
                 raw: String::new(),
+                named: 0,
             };
             let file = templates.open(&self.0.path().join("src/posts/post.html"));
             let written = super::written(file.expect("a template"), &templates, &mut writer);
@@ -400,15 +416,86 @@ mod tests {
                 "a field is read here, by its name",
                 "1:4",
             ),
+            // What is asked, and what is gone over.
             (
-                "{% if name %}x",
-                "a template writes the mail's fields",
+                "{% if name and nmae %}{% endif %}",
+                "`nmae` is no field",
+                "1:16",
+            ),
+            (
+                "{% if name > %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:13",
+            ),
+            (
+                "{% if name.len() > 1 %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:15",
+            ),
+            (
+                "{% if name && name %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:12",
+            ),
+            (
+                "{% if (name %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:12",
+            ),
+            (
+                "{% if name == 'x %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:15",
+            ),
+            (
+                "{% if 'x' %}{% endif %}",
+                "an `{% if %}` asks a field",
+                "1:10",
+            ),
+            (
+                "{% for (a, b) in name %}{% endfor %}",
+                "a loop is written",
+                "1:8",
+            ),
+            (
+                "{% for a in name.b() %}{% endfor %}",
+                "a field is read here",
+                "1:13",
+            ),
+            (
+                "{% if name %}<p>",
+                "`<p>` is not closed before the end",
+                "1:14",
+            ),
+            (
+                "{% if name %}",
+                "`{% if name %}` is not closed before the end",
                 "1:1",
             ),
             (
-                "<p title=\"{% if name %}\">x</p>",
-                "a template writes the mail's fields",
-                "1:11",
+                "<p>{% if name %}</p>{% endif %}",
+                "`{% if name %}` is not closed before `</p>`, line 1",
+                "1:4",
+            ),
+            (
+                "{% unless name %}",
+                "`{% unless name %}` closes nothing here",
+                "1:1",
+            ),
+            (
+                "{%{ if name %}x{% endif %}",
+                "`{%{ if name %}` closes nothing here",
+                "1:1",
+            ),
+            (
+                "{% include \"x.html\" %}",
+                "a template beside this one, or in `src/mails`",
+                "1:12",
+            ),
+            (
+                "{% include \"post.html\" %}",
+                "this template would include itself",
+                "1:12",
             ),
             // Styles.
             (
@@ -465,6 +552,11 @@ mod tests {
                 "<style media=\"print\">p { color: red }</style>",
                 "a `<style>` says all it does between its tags",
                 "1:15",
+            ),
+            (
+                "{% if name %}<style>p { color: red }</style>{% endif %}",
+                "a `<style>` holds for the whole mail",
+                "1:14",
             ),
             (
                 "<style>p color: red</style>",

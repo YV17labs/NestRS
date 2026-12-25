@@ -1,6 +1,9 @@
 //! A mail written in HTML: what its template says of each value, read back by the tokenizer
 //! of the HTML standard.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use html5gum::{Token, Tokenizer};
 use nest_rs_core::Secret;
 use nest_rs_mail::{MailMessage, mail};
@@ -154,37 +157,60 @@ fn a_link_goes_where_a_reader_may_follow_it() {
     }
 }
 
-struct Line {
-    what: &'static str,
+struct Post<'a> {
+    title: Cow<'a, str>,
     place: (u32, f64),
-    r#type: Box<str>,
+    is_read: bool,
+    excerpt: Option<Arc<String>>,
+    tags: Vec<&'a str>,
 }
 
-#[mail(subject = "Order {number}", html)]
-struct OrderMail<'a> {
-    number: u32,
-    line: &'a Line,
-    note: &'a str,
+#[mail(subject = "Your week", html)]
+struct DigestMail<'a> {
+    name: &'a str,
+    note: Option<Cow<'a, str>>,
+    posts: Arc<[Post<'a>]>,
 }
 
 #[test]
-fn a_value_is_written_as_its_type_says_it() {
-    let line = Line {
-        what: "Tea & cups",
-        place: (2, 24.5),
-        r#type: "drink".into(),
+fn a_template_shows_what_its_values_ask() {
+    let post = |title: &'static str, rank, is_read| Post {
+        title: title.into(),
+        place: (rank, f64::from(rank) / 3.0),
+        is_read,
+        excerpt: Some(Arc::new(format!("On {title}."))),
+        tags: if is_read {
+            vec!["one", "two"]
+        } else {
+            Vec::new()
+        },
     };
-    let mail = OrderMail {
-        number: 42,
-        line: &line,
-        note: "<b>Fragile</b>",
+    let written = |note: Option<&'static str>, posts: Vec<Post<'static>>| {
+        let mail = DigestMail {
+            name: "Ada",
+            note: note.map(Into::into),
+            posts: posts.into(),
+        };
+        mail.to(TO).expect("a mail").text().to_owned()
     };
-    let mail = mail.to(TO).expect("a mail");
+    let posts = vec![
+        post("Tea", 1, true),
+        post("Cups", 2, false),
+        post("Milk", 3, false),
+    ];
     assert_eq!(
-        mail.text(),
-        "Order 42, 00042\n\nTea & cups, drink: 2 for 24.50\n\nFragile, once <b>Fragile</b>"
+        written(Some("Hello"), posts),
+        "Your week, Ada\n\nHello\n\n123\n\n1. Tea, first, 0.3\n\nOn Tea.\n\none, two\n\n\
+         2. Cups, 0.7\n\nno tag\n\n3. Milk, new, 1.0\n\nno tag\n\nWritten for Ada."
     );
-    assert!(html(&mail).contains("<b>Fragile</b>, once &lt;b&gt;Fragile&lt;/b&gt;</p>"));
+    assert_eq!(
+        written(None, vec![post("Cups", 2, false)]),
+        "Your week, Ada\n\nNo note.\n\n1\n\n1. Cups, new, 0.7\n\nno tag\n\nWritten for Ada."
+    );
+    assert_eq!(
+        written(None, Vec::new()),
+        "Your week, Ada\n\nNobody wrote, Ada."
+    );
 }
 
 #[mail(subject = "Reset your password", html, secrets(link))]

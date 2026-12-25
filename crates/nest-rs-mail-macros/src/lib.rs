@@ -47,6 +47,13 @@ mod template;
 /// - `{{ name }}` and `{{ user.name }}` write a field as its `Display` does, `{{ total:.2 }}`
 ///   with two digits after its point;
 /// - `{{ body|safe }}` writes HTML the app made, the one value written as it stands;
+/// - `{% if note %}…{% elif count > 1 %}…{% else %}…{% endif %}` asks a `bool`, whether an
+///   `Option`, a text or a list holds something, or how two values compare, under `not`,
+///   `and` and `or`. Inside it, `{{ note }}` is what the `Option` holds;
+/// - `{% for post in posts %}…{% else %}…{% endfor %}` goes over a `Vec`, a slice or an
+///   array, `loop.index`, `loop.first` and `loop.last` saying where a row stands;
+/// - `{% include "footer.html" %}` stands for another template, beside this one or in
+///   `src/mails/`;
 /// - `{# a note #}` is not sent.
 ///
 /// A value stands among an element's words, or between the quotes of an attribute saying

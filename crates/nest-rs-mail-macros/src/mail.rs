@@ -334,11 +334,12 @@ impl MailArgs {
             .map(|it| it.rendered("header", &secrets));
         Ok(quote!(
             let subject = #subject;
+            let unsubscribe: ::core::option::Option<::std::string::String> = #unsubscribe;
             ::core::result::Result::Ok(::nest_rs_mail::__private::MailParts {
                 html: #html,
                 subject,
                 text: #text,
-                unsubscribe: #unsubscribe,
+                unsubscribe,
                 in_reply_to: #in_reply_to,
                 headers: ::std::vec![#((#names, #values)),*],
                 attachments: #files,
@@ -346,25 +347,28 @@ impl MailArgs {
         ))
     }
 
-    /// What a template reads: the mail's subject, for its layout, then each field, a
-    /// secret as what it holds.
+    /// What a template reads: what the mail says of itself, for its layout, then each
+    /// field, a secret as what it holds.
     fn read(&self, known: &Known<'_>) -> Vec<template::Known> {
-        let subject = template::Known {
-            name: "subject".to_owned(),
-            read: quote!(&subject),
-        };
+        let own = ["subject", "unsubscribe"].map(|name| {
+            let read = Ident::new(name, Span::call_site());
+            template::Known {
+                names: vec![name.to_owned()],
+                read: quote!(&#read),
+            }
+        });
         let fields = known.fields.iter().map(|field| {
             let name = field.unraw();
             let is_secret = self.secrets.iter().any(|secret| secret.unraw() == name);
             template::Known {
-                name: name.to_string(),
+                names: vec![name.to_string()],
                 read: match is_secret {
                     true => quote!(::nest_rs_mail::__private::revealed(&mail.#field)),
                     false => quote!(&mail.#field),
                 },
             }
         });
-        std::iter::once(subject).chain(fields).collect()
+        own.into_iter().chain(fields).collect()
     }
 
     /// Refuse a header no mail adds, and one named twice.

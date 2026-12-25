@@ -43,11 +43,12 @@ pub struct HygieneAnswerMail<'a> {
     pub photos: Vec<MailAttachment>,
 }
 
-#[mail(subject = "Your report", html, secrets(link))]
-pub struct HygieneReportMail<'a> {
+#[mail(subject = "Your week", html, secrets(link))]
+pub struct HygieneDigestMail<'a> {
     pub name: &'a str,
     pub link: Secret<String>,
-    pub post: HygienePost<'a>,
+    pub note: Option<String>,
+    pub posts: Vec<HygienePost<'a>>,
     pub report: MailAttachment,
 }
 
@@ -72,13 +73,14 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 6], MailError> {
         terms: None,
         photos: Vec::new(),
     };
-    let report = HygieneReportMail {
+    let digest = HygieneDigestMail {
         name: "Ada",
         link: "https://acme.test".into(),
-        post: HygienePost {
+        note: None,
+        posts: vec![HygienePost {
             title: "Engines",
             score: 0.5,
-        },
+        }],
         report: MailAttachment::new("report.pdf", "%PDF"),
     };
     Ok([
@@ -87,6 +89,6 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 6], MailError> {
         HygieneNoticeMail.to(address)?,
         reset.to(address)?,
         answer.to(address)?,
-        report.to(address)?,
+        digest.to(address)?,
     ])
 }

@@ -1,0 +1,11 @@
+<h1>Your week{% if name %}, {{ name }}{% endif %}</h1>
+{% if note %}<p>{{ note }}</p>{% elif posts %}<p>No note.</p>{% endif %}
+{% if posts %}{% for post in posts %}{{ loop.index }}{% endfor %}{% endif %}
+{% for post in posts %}
+  <p>{{ loop.index }}. {{ post.title }}{% if post.place.0 == 1 %}, first{% elif not post.is_read and (post.place.0 >= 3 or loop.last) %}, new{% endif %}, {{ post.place.1:.1 }}</p>
+  {% if post.excerpt and post.is_read %}<p>{{ post.excerpt }}</p>{% endif %}
+  {% for name in post.tags %}{{ name }}{% if not loop.last %}, {% endif %}{% else %}no tag{% endfor %}
+{% else %}
+  <p>Nobody wrote, {{ name }}.</p>
+{% endfor %}
+{% include "2nd-end.html" %}

@@ -1,16 +1,20 @@
 //! The code writing a template: what it says itself in as few texts as it can, and each
 //! value read off the mail as its own type.
 
-use proc_macro2::{Ident, Literal, Span, TokenStream};
-use quote::{ToTokens as _, format_ident, quote_spanned};
+use std::rc::Rc;
 
-use super::expression::Value;
-use super::file::{At, Read};
-use super::html::{Element, Node, Piece};
+use proc_macro2::{Ident, Literal, Span, TokenStream};
+use quote::{ToTokens as _, format_ident, quote, quote_spanned};
+use syn::Lifetime;
+
+use super::expression::{Asked, Path, Side, Value};
+use super::file::{At, File, Read};
+use super::html::{Element, Node, Piece, Rows};
 
 /// A name a template may read, and the code borrowing it.
+#[derive(Clone)]
 pub(crate) struct Known {
-    pub(crate) name: String,
+    pub(crate) names: Vec<String>,
     pub(crate) read: TokenStream,
 }
 
@@ -24,8 +28,13 @@ pub(crate) struct Writer {
     pub(crate) known: Vec<Known>,
     /// The fields read.
     pub(crate) read: Vec<String>,
+    /// Each template a value is read in, what its places are named by, and what is read
+    /// there.
+    pub(crate) files: Vec<(Rc<File>, Ident, Vec<Need>)>,
     /// HTML the next statement writes.
     pub(crate) raw: String,
+    /// How many names the code gave out.
+    pub(crate) named: usize,
 }
 
 impl Writer {
@@ -41,6 +50,26 @@ impl Writer {
                     code.extend(quote_spanned!(self.span=> #raw page.#method(&#text);));
                 }
                 Node::Element(element) => code.extend(self.element(element)?),
+                Node::If(arms, otherwise) => {
+                    code.extend(self.said());
+                    let shown = Lifetime::new(&format!("'{}", self.name("shown")), self.span);
+                    let mut either = TokenStream::new();
+                    for (asked, nodes) in arms {
+                        let known = self.known.len();
+                        let asked = self.asked(asked)?;
+                        let nodes = self.block(nodes)?;
+                        self.known.truncate(known);
+                        let nodes = quote_spanned!(self.span=> #nodes break #shown;);
+                        // One in another, where a crate of an older edition chains none.
+                        either.extend(asked.iter().rfold(
+                            nodes,
+                            |inside, asked| quote_spanned!(self.span=> if #asked { #inside }),
+                        ));
+                    }
+                    let otherwise = self.block(otherwise)?;
+                    code.extend(quote_spanned!(self.span=> #shown: { #either #otherwise }));
+                }
+                Node::For(rows) => code.extend(self.rows(rows)?),
             }
         }
         Ok(code)
@@ -53,6 +82,52 @@ impl Writer {
             return TokenStream::new();
         }
         quote_spanned!(self.span=> page.raw(#raw);)
+    }
+
+    /// The body of a branch: all it says, and nothing of what stands around it.
+    fn block(&mut self, nodes: &[Node]) -> Read<TokenStream> {
+        let code = self.nodes(nodes)?;
+        let raw = self.said();
+        Ok(quote!(#code #raw))
+    }
+
+    fn rows(&mut self, rows: &Rows) -> Read<TokenStream> {
+        let list = self.reads(Need::List, &rows.rows)?;
+        let (all, at, row) = (self.name("rows"), self.name("at"), self.name("row"));
+        let raw = self.said();
+        let known = self.known.len();
+        let own = [
+            vec![rows.row.clone()],
+            loop_name("first"),
+            loop_name("last"),
+            loop_name("index"),
+        ];
+        let read = [
+            quote!(#row),
+            quote!(&(#at == 0)),
+            quote!(&(#at + 1 == #all.len())),
+            quote!(&(#at + 1)),
+        ];
+        let own = own.into_iter().zip(read);
+        self.known
+            .extend(own.map(|(names, read)| Known { names, read }));
+        let body = self.block(&rows.body)?;
+        self.known.truncate(known);
+        let otherwise = self.block(&rows.otherwise)?;
+        Ok(quote_spanned!(self.span=>
+            #raw
+            match #list {
+                #all => {
+                    for (#at, #row) in #all.iter().enumerate() { #body }
+                    if #all.is_empty() { #otherwise }
+                }
+            }
+        ))
+    }
+
+    fn name(&mut self, word: &str) -> Ident {
+        self.named += 1;
+        format_ident!("{word}{}", self.named, span = self.span)
     }
 
     fn element(&mut self, element: &Element) -> Read<TokenStream> {
@@ -131,25 +206,248 @@ impl Writer {
 
     /// `value` as `Display` writes it.
     fn text(&mut self, value: &Value) -> Read<TokenStream> {
-        let name = &value.names[0];
-        let known = self.known.iter().rfind(|known| known.name == *name);
-        let Some(mut read) = known.map(|known| known.read.clone()) else {
-            let said = format!("`{name}` is no field of {}", self.fields);
-            return Err(value.at.refused(said));
-        };
-        self.read.push(name.clone());
-        for name in &value.names[1..] {
-            let name: TokenStream = match name.parse::<usize>() {
-                Ok(place) => Literal::usize_unsuffixed(place).into_token_stream(),
-                Err(_) => Ident::new_raw(name, self.span).into_token_stream(),
-            };
-            read = quote_spanned!(self.span=> &(#read).#name);
-        }
-        let read = quote_spanned!(self.key=> ::nest_rs_mail::__private::shown(#read));
+        let read = self.reads(Need::Text, &value.path)?;
         if value.spec.is_empty() {
             return Ok(read);
         }
         let format = format!("{{:{}}}", value.spec);
         Ok(quote_spanned!(self.span=> ::core::format_args!(#format, #read)))
     }
+
+    /// What an `if` asks, each condition it holds to at once, a field it knows to be given
+    /// bound to what it holds.
+    fn asked(&mut self, asked: &Asked) -> Read<Vec<TokenStream>> {
+        Ok(match asked {
+            Asked::And(one, other) => {
+                let mut all = self.asked(one)?;
+                all.extend(self.asked(other)?);
+                all
+            }
+            Asked::Holds(path) => {
+                let read = self.reads(Need::Condition, path)?;
+                let given = self.name("given");
+                self.known.push(Known {
+                    names: path.names.clone(),
+                    read: quote!(#given),
+                });
+                vec![quote_spanned!(self.span=> let ::core::option::Option::Some(#given) = #read)]
+            }
+            asked => vec![self.holds(asked)?],
+        })
+    }
+
+    /// Whether `asked` holds.
+    fn holds(&mut self, asked: &Asked) -> Read<TokenStream> {
+        Ok(match asked {
+            Asked::Holds(path) => {
+                let read = self.reads(Need::Condition, path)?;
+                quote_spanned!(self.span=> #read.is_some())
+            }
+            Asked::Not(asked) => {
+                let holds = self.holds(asked)?;
+                quote_spanned!(self.span=> !(#holds))
+            }
+            Asked::And(one, other) => {
+                let (one, other) = (self.holds(one)?, self.holds(other)?);
+                quote_spanned!(self.span=> (#one) && (#other))
+            }
+            Asked::Or(one, other) => {
+                let (one, other) = (self.holds(one)?, self.holds(other)?);
+                quote_spanned!(self.span=> (#one) || (#other))
+            }
+            Asked::Compared(left, mark, right) => {
+                let (left, right) = (self.side(left)?, self.side(right)?);
+                let mark: TokenStream = mark.parse().unwrap_or_default();
+                quote_spanned!(self.span=> #left #mark #right)
+            }
+        })
+    }
+
+    fn side(&mut self, side: &Side) -> Read<TokenStream> {
+        Ok(match side {
+            Side::Said(said) => said.to_token_stream(),
+            Side::Field(path) => {
+                let read = self.field(path)?;
+                quote_spanned!(self.span=> *#read)
+            }
+        })
+    }
+
+    /// `path` read as `need`, refused where its type is none.
+    fn reads(&mut self, need: Need, path: &Path) -> Read<TokenStream> {
+        let read = self.field(path)?;
+        let (name, line, column) = self.place(&path.at);
+        let file = self.files.iter_mut().find(|(_, known, _)| *known == name);
+        if let Some((.., needs)) = file.filter(|(.., needs)| !needs.contains(&need)) {
+            needs.push(need);
+        }
+        let reads = format_ident!("{name}_{}", need.name(), span = self.key);
+        Ok(quote_spanned!(self.key=> #reads::<#line, #column, _>(#read)))
+    }
+
+    /// The code borrowing `path`: the longest name known it opens with, then each field.
+    fn field(&mut self, path: &Path) -> Read<TokenStream> {
+        let opens = |known: &&Known| path.names.starts_with(&known.names);
+        // Of those as long, the innermost, which `max_by_key` keeps.
+        let known = self
+            .known
+            .iter()
+            .filter(opens)
+            .max_by_key(|known| known.names.len());
+        let Some(Known { names, mut read }) = known.cloned() else {
+            let said = format!("`{}` is no field of {}", path.names[0], self.fields);
+            return Err(path.at.refused(said));
+        };
+        self.read.push(path.names[0].clone());
+        for name in &path.names[names.len()..] {
+            let (place, line, column) = self.place(&path.at);
+            let name: TokenStream = match name.parse::<usize>() {
+                Ok(place) => Literal::usize_unsuffixed(place).into_token_stream(),
+                Err(_) => Ident::new_raw(name, self.span).into_token_stream(),
+            };
+            read = quote_spanned!(self.span=>
+                &(#place::<#line, #column, _> { __nestrs_read: #read }).#name
+            );
+        }
+        Ok(read)
+    }
+
+    /// What `at` is said by in the code: `digest_html`, for `digest.html`, its line and its
+    /// column.
+    fn place(&mut self, at: &At) -> (Ident, Literal, Literal) {
+        let (line, column) = at.line_column();
+        let (line, column) = (
+            Literal::usize_unsuffixed(line),
+            Literal::usize_unsuffixed(column),
+        );
+        if let Some((_, name, _)) = self
+            .files
+            .iter()
+            .find(|(file, ..)| file.path == at.file.path)
+        {
+            return (name.clone(), line, column);
+        }
+        let name = at
+            .file
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let mut name = name.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        // Two templates of one name stand in two folders, and no name opens with a digit.
+        while name.starts_with(|c: char| c.is_ascii_digit())
+            || self.files.iter().any(|(_, known, _)| *known == name)
+        {
+            name.insert(0, '_');
+        }
+        let name = Ident::new(&name, self.span);
+        self.files
+            .push((Rc::clone(&at.file), name.clone(), Vec::new()));
+        (name, line, column)
+    }
+
+    /// The items by which rustc says where a template reads what it cannot.
+    pub(crate) fn places(&self) -> TokenStream {
+        let places = self.files.iter().map(|(file, name, needs)| {
+            let reads = needs.iter().map(|need| need.read(file, name, self.span));
+            quote_spanned! {self.span=>
+                struct #name<const LINE: u32, const COLUMN: u32, T> {
+                    __nestrs_read: T,
+                }
+
+                impl<const LINE: u32, const COLUMN: u32, T: ::core::ops::Deref> ::core::ops::Deref
+                    for #name<LINE, COLUMN, T>
+                {
+                    type Target = T::Target;
+
+                    fn deref(&self) -> &T::Target {
+                        &self.__nestrs_read
+                    }
+                }
+
+                #(#reads)*
+            }
+        });
+        places.collect()
+    }
+}
+
+/// What a template reads a value for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Need {
+    Text,
+    Condition,
+    List,
+}
+
+impl Need {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text => "writes",
+            Self::Condition => "asks",
+            Self::List => "goes_over",
+        }
+    }
+
+    /// The function reading a value so in `file`, which its errors call `name`: what it
+    /// refuses of a type, and where.
+    fn read(self, file: &File, name: &Ident, span: Span) -> TokenStream {
+        let (message, note) = match self {
+            Self::Text => (
+                "`{Self}` cannot be written in a mail",
+                "a value is written as its `Display` says it: an `Option` inside an `{% if %}` \
+                 of its own, and a `Secret` once `secrets(…)` names it",
+            ),
+            Self::Condition => (
+                "`{Self}` is no condition of a mail",
+                "an `{% if %}` asks a `bool`, or whether an `Option`, a text or a list holds \
+                 something: a number is compared, `{% if count > 0 %}`",
+            ),
+            Self::List => (
+                "`{Self}` is no list of a mail",
+                "a `{% for %}` goes over a `Vec`, a slice or an array",
+            ),
+        };
+        let (bound, given, read) = match self {
+            Self::Text => (
+                quote_spanned!(span=> ::core::fmt::Display),
+                quote_spanned!(span=> impl ::core::fmt::Display + '_),
+                quote_spanned!(span=> value),
+            ),
+            Self::Condition => (
+                quote_spanned!(span=> ::nest_rs_mail::__private::Condition),
+                quote_spanned!(span=> ::core::option::Option<&T::Held>),
+                quote_spanned!(span=> value.held()),
+            ),
+            Self::List => (
+                quote_spanned!(span=> ::nest_rs_mail::__private::List),
+                quote_spanned!(span=> &[T::Row]),
+                quote_spanned!(span=> value.rows()),
+            ),
+        };
+        let does = self.name().replace('_', " ");
+        let label = format!("{}:{{LINE}}:{{COLUMN}} {does} it", file.path.display());
+        let name = format_ident!("{name}_{}", self.name(), span = span);
+        quote_spanned! {span=>
+            #[diagnostic::on_unimplemented(message = #message, label = #label, note = #note)]
+            trait #name<const LINE: u32, const COLUMN: u32>: #bound {}
+
+            #[diagnostic::do_not_recommend]
+            impl<const LINE: u32, const COLUMN: u32, T: #bound + ?::core::marker::Sized>
+                #name<LINE, COLUMN> for T
+            {
+            }
+
+            fn #name<const LINE: u32, const COLUMN: u32, T>(value: &T) -> #given
+            where
+                T: #name<LINE, COLUMN> + ?::core::marker::Sized,
+            {
+                #read
+            }
+        }
+    }
+}
+
+fn loop_name(name: &str) -> Vec<String> {
+    vec!["loop".to_owned(), name.to_owned()]
 }

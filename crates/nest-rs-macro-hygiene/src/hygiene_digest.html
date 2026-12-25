@@ -1,0 +1,8 @@
+<h1>Hello {{ name }}</h1>
+{% if note %}<p>{{ note }}</p>{% elif posts and name != "" %}<p>No note.</p>{% endif %}
+{% for post in posts %}
+  <p>{{ loop.index }}. {{ post.title }}, {{ post.score:.1 }}</p>
+{% else %}
+  <p>Nobody wrote.</p>
+{% endfor %}
+<a class="button" href="{{ link }}">Read them</a>

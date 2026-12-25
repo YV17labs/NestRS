@@ -1,10 +1,10 @@
-//! A template read as a tree: each element closed where it was opened, and a value
-//! standing only where it can write nothing but itself.
+//! A template read as a tree: each element closed where it was opened, each branch ending
+//! where it began, and a value standing only where it can write nothing but itself.
 
 use std::rc::Rc;
 
 use super::css::{self, Style};
-use super::expression::{self, Value};
+use super::expression::{self, Asked, Path, Value};
 use super::file::{At, File, Read, Refused};
 
 pub(crate) enum Node {
@@ -12,6 +12,17 @@ pub(crate) enum Node {
     Raw(String),
     Value(Value),
     Element(Element),
+    /// Each condition and what it shows, then what none of them does.
+    If(Vec<(Asked, Vec<Self>)>, Vec<Self>),
+    For(Rows),
+}
+
+/// `{% for row in rows %}`: what each row shows, then what none does.
+pub(crate) struct Rows {
+    pub(crate) row: String,
+    pub(crate) rows: Path,
+    pub(crate) body: Vec<Node>,
+    pub(crate) otherwise: Vec<Node>,
 }
 
 pub(crate) struct Element {
@@ -54,14 +65,14 @@ const VALUED: &str = "alt aria-label bgcolor colspan datetime dir height href la
 
 const FRAMED: &str = "the framework writes it around every mail";
 
-const TAG: &str = "a template writes the mail's fields, `{{ name }}`, and asks nothing of them";
-
 pub(crate) fn is_among(names: &str, name: &str) -> bool {
     names.split_whitespace().any(|known| known == name)
 }
 
 /// Reads a template and the ones inside it.
-pub(crate) struct Reader {
+pub(crate) struct Reader<'a> {
+    /// The template of a name, sought from the one including it.
+    pub(crate) find: &'a dyn Fn(&File, &str) -> std::io::Result<Rc<File>>,
     /// The templates inside the one read, the next one last: each `{{ content }}` is one.
     pub(crate) inner: Vec<Rc<File>>,
     /// What each `<style>` holds, and how deep its template stands in others.
@@ -69,20 +80,27 @@ pub(crate) struct Reader {
     /// The templates being read, the innermost last.
     pub(crate) files: Vec<Rc<File>>,
     pub(crate) at: usize,
+    /// Whether what is read stands in a branch or a loop of its file.
+    pub(crate) is_branch: bool,
 }
 
-impl Reader {
+impl Reader<'_> {
     /// Every node of `file`.
     pub(crate) fn read(&mut self, file: Rc<File>) -> Read<Vec<Node>> {
         self.files.push(file);
-        let resumed = std::mem::replace(&mut self.at, 0);
+        let (at, is_branch) = (self.at, self.is_branch);
+        (self.at, self.is_branch) = (0, false);
         let (nodes, stop) = self.nodes()?;
         self.files.pop();
-        self.at = resumed;
+        (self.at, self.is_branch) = (at, is_branch);
         if stop.said().is_empty() {
             return Ok(nodes);
         }
-        Err(stop.refused(format!("`{}` closes nothing here", stop.said())))
+        Err(stop.refused(format!(
+            "`{}` closes nothing here: a mail's tags are `if`, `elif`, `else`, `endif`, `for`, \
+             `endfor` and `include`",
+            stop.said()
+        )))
     }
 
     fn file(&self) -> &Rc<File> {
@@ -136,7 +154,15 @@ impl Reader {
                         None => nodes.push(Node::Value(expression::value(&value)?)),
                     }
                 }
-                [b'{', b'%', ..] => return Err(self.until("{%", "%}")?.refused(TAG)),
+                [b'{', b'%', ..] => {
+                    let tag = self.until("{%", "%}")?;
+                    match word(&tag) {
+                        "if" => nodes.push(self.branch(&tag)?),
+                        "for" => nodes.push(self.rows(&tag)?),
+                        "include" => nodes.extend(self.included(&tag)?),
+                        _ => return Ok((nodes, tag)),
+                    }
+                }
                 [b'<', b'/', ..] => return Ok((nodes, self.until("</", ">")?)),
                 [b'<', b'!', ..] => nodes.extend(self.comment()?),
                 [b'<', ..] => nodes.extend(self.element()?.map(Node::Element)),
@@ -161,9 +187,68 @@ impl Reader {
             return Ok(None);
         }
         if said.contains("{{") || said.contains("{%") {
-            return Err(comment.refused("a comment Outlook reads holds no value"));
+            return Err(comment.refused("a comment Outlook reads holds no value and no tag"));
         }
         Ok(Some(Node::Raw(said.to_owned())))
+    }
+
+    /// The nodes of a branch, as [`nodes`](Self::nodes) reads them.
+    fn inner(&mut self) -> Read<(Vec<Node>, At)> {
+        let is_branch = std::mem::replace(&mut self.is_branch, true);
+        let nodes = self.nodes()?;
+        self.is_branch = is_branch;
+        Ok(nodes)
+    }
+
+    fn branch(&mut self, opened: &At) -> Read<Node> {
+        let (mut arms, mut otherwise) = (Vec::new(), None);
+        let mut asked = Some(after(opened));
+        loop {
+            let (nodes, stop) = self.inner()?;
+            match asked.take() {
+                Some(at) => arms.push((expression::asked(&at)?, nodes)),
+                None => otherwise = Some(nodes),
+            }
+            match (word(&stop), &otherwise) {
+                ("endif", _) => return Ok(Node::If(arms, otherwise.unwrap_or_default())),
+                ("elif", None) => asked = Some(after(&stop)),
+                ("else", None) => {}
+                _ => return Err(unclosed(opened, &stop)),
+            }
+        }
+    }
+
+    fn rows(&mut self, opened: &At) -> Read<Node> {
+        let (row, rows) = expression::rows(&after(opened))?;
+        let (body, mut stop) = self.inner()?;
+        let mut otherwise = Vec::new();
+        if word(&stop) == "else" {
+            (otherwise, stop) = self.inner()?;
+        }
+        if word(&stop) != "endfor" {
+            return Err(unclosed(opened, &stop));
+        }
+        Ok(Node::For(Rows {
+            row,
+            rows,
+            body,
+            otherwise,
+        }))
+    }
+
+    fn included(&mut self, tag: &At) -> Read<Vec<Node>> {
+        let name = after(tag);
+        let named = name.said().trim_matches(['"', '\'']);
+        let said = "a template beside this one, or in `src/mails`, is named here";
+        if named.contains(['/', '\\']) {
+            return Err(name.refused(said));
+        }
+        let file = (self.find)(self.file(), named)
+            .map_err(|error| name.refused(format!("{said}: {error}")))?;
+        if self.files.iter().any(|open| open.path == file.path) {
+            return Err(name.refused("this template would include itself"));
+        }
+        self.read(file)
     }
 
     fn element(&mut self) -> Read<Option<Element>> {
@@ -218,6 +303,12 @@ impl Reader {
                 return Err(says
                     .at
                     .refused("a `<style>` says all it does between its tags, `@media` included"));
+            }
+            if self.is_branch {
+                return Err(whole.refused(
+                    "a `<style>` holds for the whole mail: a class is chosen by an `{% if %}` \
+                     around the element",
+                ));
             }
             self.at = start;
             let mut style = self.until(whole.said(), "</style>")?;
@@ -307,7 +398,8 @@ fn pieces(name: &str, at: &At) -> Read<Vec<Piece>> {
         let whole = at.part(open, close + 2);
         if !is_among(VALUED, name) {
             return Err(whole.refused(format!(
-                "`{name}` holds no value: what it says is written as the mail is compiled"
+                "`{name}` holds no value: a style or a class is chosen by an `{{% if %}}` around \
+                 the element"
             )));
         }
         let value = expression::value(&inside(&whole))?;
@@ -321,7 +413,7 @@ fn pieces(name: &str, at: &At) -> Read<Vec<Piece>> {
         read = close + 2;
     }
     if said[read..].contains("{%") {
-        return Err(at.refused(TAG));
+        return Err(at.refused("a tag stands around an element, never inside one"));
     }
     if read < said.len() {
         pieces.push(Piece::Raw(said[read..].to_owned()));
@@ -376,6 +468,13 @@ fn word(tag: &At) -> &str {
         .unwrap_or_default()
 }
 
+/// What follows the word `tag` opens with.
+fn after(tag: &At) -> At {
+    let inside = inside(tag);
+    let length = word(tag).len();
+    inside.part(length, inside.said().len())
+}
+
 fn unclosed(opened: &At, stop: &At) -> Refused {
     let before = match stop.said() {
         "" => "the end of the file".to_owned(),
@@ -390,6 +489,11 @@ impl Node {
         match self {
             Self::Raw(_) | Self::Value(_) => Vec::new(),
             Self::Element(element) => element.children.iter_mut().collect(),
+            Self::If(arms, otherwise) => {
+                let arms = arms.iter_mut().map(|(_, nodes)| nodes);
+                arms.chain([otherwise]).collect()
+            }
+            Self::For(rows) => vec![&mut rows.body, &mut rows.otherwise],
         }
     }
 }

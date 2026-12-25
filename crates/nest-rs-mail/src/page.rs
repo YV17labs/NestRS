@@ -1,10 +1,108 @@
-//! What the code of a template writes.
+//! What the code of a template writes, and what it asks of each value it reads.
 
+use std::borrow::Cow;
 use std::fmt::{self, Display, Write as _};
+use std::sync::Arc;
 
 use url::Url;
 
 use crate::MailError;
+
+/// What `{% if value %}` asks.
+pub trait Condition {
+    /// What it holds.
+    type Held: ?Sized;
+
+    /// What it holds, where there is something to say of it.
+    fn held(&self) -> Option<&Self::Held>;
+}
+
+impl Condition for bool {
+    type Held = Self;
+
+    fn held(&self) -> Option<&Self> {
+        self.then_some(self)
+    }
+}
+
+impl<T> Condition for Option<T> {
+    type Held = T;
+
+    fn held(&self) -> Option<&T> {
+        self.as_ref()
+    }
+}
+
+/// `$type` holds something unless it is empty.
+macro_rules! held_unless_empty {
+    ($([$($generic:tt)*] $type:ty),* $(,)?) => {$(
+        impl<$($generic)*> Condition for $type {
+            type Held = Self;
+
+            fn held(&self) -> Option<&Self> {
+                (!self.is_empty()).then_some(self)
+            }
+        }
+    )*};
+}
+
+held_unless_empty!([] str, [] String, ['c] Cow<'c, str>, [T] [T], [T] Vec<T>);
+
+/// What `{% for row in value %}` goes over.
+pub trait List {
+    /// One row of it.
+    type Row;
+
+    /// Each row, in its order.
+    fn rows(&self) -> &[Self::Row];
+}
+
+impl<T> List for [T] {
+    type Row = T;
+
+    fn rows(&self) -> &[T] {
+        self
+    }
+}
+
+impl<T> List for Vec<T> {
+    type Row = T;
+
+    fn rows(&self) -> &[T] {
+        self
+    }
+}
+
+impl<T, const N: usize> List for [T; N] {
+    type Row = T;
+
+    fn rows(&self) -> &[T] {
+        self
+    }
+}
+
+/// `$type` is read as what it borrows, or shares.
+macro_rules! read_through {
+    ($($type:ty),*) => {$(
+        impl<T: Condition + ?Sized> Condition for $type {
+            type Held = T::Held;
+
+            fn held(&self) -> Option<&T::Held> {
+                (**self).held()
+            }
+        }
+
+        impl<T: List + ?Sized> List for $type {
+            type Row = T::Row;
+
+            fn rows(&self) -> &[T::Row] {
+                (**self).rows()
+            }
+        }
+    )*};
+}
+
+read_through!(&T, Box<T>, Arc<T>);
 
 /// A stretch of an address: what the template says, or a value it writes there.
 #[expect(missing_docs, reason = "the sentence above says both")]

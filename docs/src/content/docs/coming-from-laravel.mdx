@@ -93,11 +93,16 @@ before the body: a post the caller may not update answers `403`.
 | `@if`, `@foreach`, `@include` in one | [`{% if %}`, `{% for %}`, `{% include %}`](/mail/templates/#asking-repeating-including) |
 | `x-mail::button`, `x-mail::panel`, `x-mail::table` | [the classes `button`, `panel`, `table`](/mail/templates/#using-the-classes-that-come-with-it) |
 | a published mail theme and layout | [`src/mails/layout.html`](/mail/templates/#giving-every-mail-the-apps-look) |
+| `{{ $message->embed('logo.png') }}`, `embedData()` | [`<img src="logo.png">`](/mail/templates/#showing-an-image), and `src="{{ code }}"` over a field |
+| `Mail::to(…)->locale('fr')` | [`subject("en" = "…", "fr" = "…")`](/mail/templates/#writing-in-several-languages) and the field `language` |
+| `make:mail` | [`nestrs g mail`](/cli/#adding-a-mail) |
+| a mailable returned from a route, `render()` | [`preview`](/mail/templates/#looking-at-a-mail), from a test |
 | a mailable's `text:` view | [read off the HTML](/mail/templates/#the-plain-text-version), or `text = "…"` |
 | `Mail::to(…)->queue()`, `->send()` | [a push on `MailQueue`](/mail/#sending-from-a-unit), [`Mailer::send`](/mail/#sending-at-once) |
 | a mailable's `attachments()`, `Attachment::fromStorage()` | [a field holding a `MailAttachment`](/mail/#carrying-files), `MailAttachment::stored` |
 | a mailable's `headers()` | [`headers(…)`, `in_reply_to`](/mail/#writing-headers), and `unsubscribe` |
 | `reply_to` in `config/mail.php` | [`<PREFIX>_MAIL__REPLY_TO`](/mail/#adding-copies-and-a-reply-address) |
+| the `log` transport | [`<PREFIX>_MAIL__URL=file:///`](/mail/#reading-mails-in-development), each mail a page to open |
 | `Mail::fake()` | [`mail_capture()`](/mail/#testing) |
 | `Mail::mailer('postmark')` | [`Mailer<Newsletter>`](/mail/several-mailers/), a marker naming it |
 | the `failover` transport | [`<PREFIX>_MAIL__FALLBACK`](/mail/several-mailers/#naming-a-fallback) |

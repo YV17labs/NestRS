@@ -220,6 +220,7 @@ that exists ([Adding an edge to a port](#adding-an-edge-to-a-port)).
 | `nestrs g schedule <name>` | scheduled tasks, `schedule/tasks.rs` |
 | `nestrs g events <name>` | an event listener, `events/listener.rs`, and its event where the port publishes none |
 | `nestrs g entity <feature>[/<name>]` | one `#[expose]` entity in a feature |
+| `nestrs g mail <feature>/<name>` | [a mail](#adding-a-mail) in a feature: its struct, its HTML and a test that draws it |
 | `nestrs g auth` | the app's `authn/` and `authz/`, and `dev_token/`, the development token route, once per workspace |
 | `nestrs g migration <name>` | a SeaORM migration, registered in `lib.rs` and `migrator.rs` |
 
@@ -398,6 +399,20 @@ service.
 Where a registered migration creates the table, the next steps name its file
 instead of `g migration`. A `crates/migrations/src/lib.rs` that is there and
 cannot be read refuses the run, naming it, and nothing is written.
+
+### Adding a mail
+
+`g mail` writes a mail in a feature that exists: its struct, the
+[HTML](/mail/templates/) beside it and a test that draws it for your browser:
+
+```bash
+nestrs g mail posts/post_published    # → PostPublishedMail, in posts/mails/post_published.rs
+nestrs g mail --layout                # → src/mails/layout.html, around every mail
+```
+
+It turns on the feature `mail`, and wires nothing: the next steps say how to look at the mail
+and how to send it. A feature whose one mail is in `mail.rs` refuses a second: move it to
+`mails/<name>.rs` first, with its HTML.
 
 An adapter generated afterwards reads the same shape: `g mcp` and `g graphql`
 gate on `crate::posts::Entity`, the first entity, with no `#[capability]`
@@ -705,6 +720,7 @@ any page.
 | A generator outside a workspace | refused: every generator needs the layout `nestrs new` writes |
 | A reserved name (`apps`, `main`, `service`, `oauth`, …) | refused by `nestrs new` and `nestrs generate` ([the reserved vocabulary](/architecture/#what-a-folder-may-not-be-called)) |
 | A generator over a module that already has its file, declared or not | ``module `entity` already exists at <path>``, and nothing is written: declare yours in `mod.rs`, rename it or delete it |
+| `g mail` in a feature whose mail is in `mail.rs` | refused, naming the file to move and where |
 | An adapter over a port whose `mod.rs` holds the name of a type it writes | refused, naming that type's file |
 | A `nestrs_` migration other than `nestrs_outbox` and `nestrs_schedule_claims`, or a table taking that prefix | refused: the prefix is the framework's |
 | `nestrs docs` on another line than the project's | empty stdout, naming the CLI to install and the upgrade guides that print |

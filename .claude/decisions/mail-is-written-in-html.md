@@ -55,13 +55,62 @@ crates.io on 2026-12-25:
 
 - No mail was looked at in Outlook, Gmail, Yahoo or Apple Mail: what they do is read in
   caniemail's data. Closing it is one mail of each kind sent to an inbox of each.
-- A template created is seen once a Rust file of its crate is saved, and an error of type
+- A template, a translation or an image created is seen once a Rust file of its crate is saved, and an error of type
   names the template's line without drawing it (`upstream/rustc.md`).
 - A rule in `@media` stays in the head with `!important`, so it wins over an element's own
   style.
 - A page of its own is said without its `<style>`: words a class hides there are in the text.
 - Gmail shows the first 102 KB of a mail, which nothing checks.
 - `safe` is trusted.
+- A pushed mail holds about 1.5 MiB of images and files, a job's 2 MiB once written: a larger one
+  is stored, or an address.
+- An image is hashed at each mail made, 0.3 ms a megabyte.
+- `preview` names a stored image without showing it: nothing reads the storage there.
+- The layout is not mirrored for a language written from right to left: an app writes
+  `layout.ar.html` with `dir="rtl"`.
+
+## 2026-12-25 — a mail in its reader's language
+
+- **The languages are listed on `subject`**, `subject("en" = "…", "fr" = "…")`, the mail's own
+  first, so each missing translation is a compile error, and so is a translation no `subject`
+  names. Found by what stands in the folder alone, a file forgotten would be a mail in the
+  wrong language, in silence.
+- **The field `language` says which is read**: the reader's, else the next wider, else the first
+  (RFC 4647 §3.4). It is a field like any other, since the worker sending the mail knows no
+  request's language.
+- **What a mail includes falls back to the file with no language**, its layout and its images
+  too: a footer without words has one file. A mail's own page never does.
+- **A field one language writes and another does not is not refused**: it can be meant, and
+  `preview` shows it.
+
+## 2026-12-25 — an image travels with the mail
+
+- **`<img src="logo.png">` names a file, and `src="{{ code }}"` a field holding a
+  `MailAttachment`**: the word HTML has, no function to call and no `cid:` to write. Each goes
+  in a `multipart/related` beside the page (RFC 2387, RFC 2392), under an identifier read off
+  its content, so one image shown twice is carried once.
+- **A PNG, a JPEG or a GIF, told by its first bytes**, a file as the mail is compiled and a field
+  as it is made: a name can say what the file is not, and the large clients show neither every
+  WebP nor an SVG. A stored one is told by its name's type, since nothing reads it before the
+  mail leaves.
+- **`alt` and `width` are required**: the first is the image's words in the text, and Outlook
+  draws every pixel of an image with no second.
+- **An image under an `{% if %}` that says no is sent nowhere**, neither shown nor as a file: its
+  field is one the template writes.
+
+## 2026-12-25 — a mail is looked at in a folder
+
+- **`file:///` keeps each mail as a page and its `.eml`, in a folder, in place of a route of the
+  app**: a route serves every mail of the machine, a reset link included, to whatever reaches its
+  port, and the worker, which sends, may serve nothing. The folder is its user's alone, and a
+  page runs nothing: its policy lets no script in, and each mail stands in a sandboxed frame.
+- **`preview` draws one mail from a test**, on the same page, so a mail is looked at before
+  anything sends it, and with no app running.
+- **The page is a browser's, and no client's**: it says what the mail holds, never what Outlook
+  makes of it.
+- **`nestrs g mail` writes the struct, its HTML and that test**, and refuses a feature whose one
+  mail is in `mail.rs`: moving it is three lines of work, and a promotion as `g entity` has is
+  some 500 lines.
 
 Held by the unit tests of `crates/nest-rs-mail-macros/src/template/`, by
 `crates/nest-rs-mail`'s suites and by the diagnostics of `crates/nest-rs-macro-hygiene`.

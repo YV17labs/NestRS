@@ -8,7 +8,7 @@ use std::task::Poll;
 
 use nest_rs_core::__private::{TenantId, field, short_type_name, shorten};
 use nest_rs_core::{
-    AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
+    AmbientValue, Container, ContainerBuilder, Discoverable, Handler, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
 };
 use nest_rs_guards::__private::anonymous_denial;
@@ -192,6 +192,10 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
 
     fn produced_principal(&self) -> Option<PrincipalClaim> {
         Some(PrincipalClaim::of::<S::Principal>())
+    }
+
+    fn __reads_own_meta(&self, _handler: &Handler) -> bool {
+        false
     }
 
     /// `503` on every route, `#[public]` included: a credential the strategy

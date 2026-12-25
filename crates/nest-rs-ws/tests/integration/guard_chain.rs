@@ -579,8 +579,8 @@ mod at_a_message_declaring_meta {
     };
     use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
     use nest_rs_http::HttpView;
-    use nest_rs_testing::TestApp;
     use nest_rs_testing::ws::{WsApp, WsSocket};
+    use nest_rs_testing::{LogCapture, TestApp};
     use nest_rs_ws::{WsModule, WsView, gateway, messages};
     use serde_json::{Value, json};
 
@@ -698,6 +698,36 @@ mod at_a_message_declaring_meta {
             "no `#[meta]` of its own",
         );
         assert_eq!(answer(&mut socket, "audited").await, json!(2));
+    }
+
+    #[tokio::test]
+    async fn the_boot_names_a_guard_no_message_asks_about_its_meta() {
+        let logs = LogCapture::install();
+        let (_app, _socket) = connected().await;
+        let named: Vec<_> = logs
+            .find(
+                "nest_rs::layers",
+                "a guard on the gateway is not asked about the `#[meta]` beside a message, so a \
+                 role or a limit declared there protects nothing: declare `GuardFor<WsView>` for \
+                 a guard that reads one",
+            )
+            .into_iter()
+            .map(|line| {
+                (
+                    line.level.to_string(),
+                    line.field("guard"),
+                    line.field("site"),
+                )
+            })
+            .collect();
+        let line = |event: &str| {
+            (
+                "warn".to_owned(),
+                Some("ConnectionGuard".to_owned()),
+                Some(format!("RolesGateway::{event}")),
+            )
+        };
+        assert_eq!(named, [line("audited"), line("kick")]);
     }
 }
 

@@ -99,6 +99,7 @@ pub fn message_guard_stage(
     };
     let guards = compose_site_chain(container, &site, sources, GlobalBucket::Fold)
         .inspect_err(report_unresolved)?;
+    warn_unasked(&site, &readers, &guards);
     let class_gated = declared.gate.is_some();
     validate_carried_unit(
         &site,
@@ -125,6 +126,28 @@ pub fn message_guard_stage(
         gate: declared.gate,
         withheld: declared.withheld,
     })))
+}
+
+/// Name each of the gateway's guards, the `readers` of the `#[meta]` the message `site`
+/// names declares, that is not among the `guards` deciding it: a role or a limit declared
+/// there protects nothing.
+fn warn_unasked(
+    site: &str,
+    readers: &[ResolvedLayer<dyn Guard>],
+    guards: &[ResolvedLayer<dyn Guard>],
+) {
+    for reader in readers {
+        if !guards.iter().any(|guard| guard.type_id == reader.type_id) {
+            tracing::warn!(
+                target: nest_rs_core::target::LAYERS,
+                site,
+                guard = shorten(reader.name),
+                "a guard on the gateway is not asked about the `#[meta]` beside a message, so a \
+                 role or a limit declared there protects nothing: declare `GuardFor<WsView>` for \
+                 a guard that reads one",
+            );
+        }
+    }
 }
 
 /// A message's guards, then its class gate, as the pipeline runs a site's

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::css::{self, Style};
 use super::expression::{self, Value};
 use super::file::{At, File, Read, Refused};
 
@@ -16,6 +17,8 @@ pub(crate) enum Node {
 pub(crate) struct Element {
     pub(crate) name: String,
     pub(crate) attributes: Vec<Attribute>,
+    /// What the mail's styles say of it.
+    pub(crate) style: Style,
     /// `None` where HTML closes it by itself, `<br>`.
     pub(crate) children: Option<Vec<Node>>,
 }
@@ -39,7 +42,7 @@ const VOID: &str = "br col hr img link meta wbr";
 /// What a mail is written with: what every large client shows (caniemail.com).
 const ELEMENTS: &str = "a abbr b blockquote br caption cite code col colgroup dd del div dl dt em \
                         h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s small span strong \
-                        sub sup table tbody td tfoot th thead time tr u ul var wbr";
+                        style sub sup table tbody td tfoot th thead time tr u ul var wbr";
 
 /// What no client runs, and a server may refuse a mail for.
 const REFUSED: &str = "applet audio base button embed form frame frameset iframe input math object \
@@ -57,29 +60,42 @@ pub(crate) fn is_among(names: &str, name: &str) -> bool {
     names.split_whitespace().any(|known| known == name)
 }
 
-/// Reads a template.
+/// Reads a template and the ones inside it.
 pub(crate) struct Reader {
-    pub(crate) file: Rc<File>,
+    /// The templates inside the one read, the next one last: each `{{ content }}` is one.
+    pub(crate) inner: Vec<Rc<File>>,
+    /// What each `<style>` holds, and how deep its template stands in others.
+    pub(crate) styles: Vec<(usize, At)>,
+    /// The templates being read, the innermost last.
+    pub(crate) files: Vec<Rc<File>>,
     pub(crate) at: usize,
 }
 
 impl Reader {
-    /// Every node of the file.
-    pub(crate) fn read(&mut self) -> Read<Vec<Node>> {
+    /// Every node of `file`.
+    pub(crate) fn read(&mut self, file: Rc<File>) -> Read<Vec<Node>> {
+        self.files.push(file);
+        let resumed = std::mem::replace(&mut self.at, 0);
         let (nodes, stop) = self.nodes()?;
+        self.files.pop();
+        self.at = resumed;
         if stop.said().is_empty() {
             return Ok(nodes);
         }
         Err(stop.refused(format!("`{}` closes nothing here", stop.said())))
     }
 
+    fn file(&self) -> &Rc<File> {
+        &self.files[self.files.len() - 1]
+    }
+
     fn rest(&self) -> &str {
-        &self.file.text[self.at..]
+        &self.file().text[self.at..]
     }
 
     /// The next `length` bytes, read past.
     fn take(&mut self, length: usize) -> At {
-        let (file, start) = (Rc::clone(&self.file), self.at);
+        let (file, start) = (Rc::clone(self.file()), self.at);
         self.at += length;
         let end = self.at;
         At { file, start, end }
@@ -114,12 +130,16 @@ impl Reader {
                 [b'{', b'#', ..] => drop(self.until("{#", "#}")?),
                 [b'{', b'{', ..] => {
                     let value = inside(&self.until("{{", "}}")?);
-                    nodes.push(Node::Value(expression::value(&value)?));
+                    let is_content = value.said() == "content";
+                    match self.inner.pop_if(|_| is_content) {
+                        Some(content) => nodes.extend(self.read(content)?),
+                        None => nodes.push(Node::Value(expression::value(&value)?)),
+                    }
                 }
                 [b'{', b'%', ..] => return Err(self.until("{%", "%}")?.refused(TAG)),
                 [b'<', b'/', ..] => return Ok((nodes, self.until("</", ">")?)),
                 [b'<', b'!', ..] => nodes.extend(self.comment()?),
-                [b'<', ..] => nodes.push(Node::Element(self.element()?)),
+                [b'<', ..] => nodes.extend(self.element()?.map(Node::Element)),
                 [_, words @ ..] => {
                     let end = words.iter().position(|byte| matches!(byte, b'<' | b'{'));
                     let words = self.take(1 + end.unwrap_or(words.len()));
@@ -146,7 +166,7 @@ impl Reader {
         Ok(Some(Node::Raw(said.to_owned())))
     }
 
-    fn element(&mut self) -> Read<Element> {
+    fn element(&mut self) -> Read<Option<Element>> {
         let start = self.at;
         let rest = &self.rest()[1..];
         let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | ':'));
@@ -165,10 +185,10 @@ impl Reader {
                  for it"
             )));
         }
-        if is_among("body head html title", &name) {
+        if !self.file().is_free && is_among("body head html title", &name) {
             return Err(opened.refused(FRAMED));
         }
-        if !is_among(ELEMENTS, &name) {
+        if !self.file().is_free && !is_among(ELEMENTS, &name) {
             return Err(opened.refused(format!(
                 "a mail holds no `<{name}>`, which Gmail, Outlook or Yahoo drops, its style \
                  with it: a `<div>` holds a block, and a `<span>` some words"
@@ -193,6 +213,25 @@ impl Reader {
             end: self.at,
             ..opened
         };
+        if name == "style" {
+            if let Some(says) = attributes.iter().find(|it| it.name != "type") {
+                return Err(says
+                    .at
+                    .refused("a `<style>` says all it does between its tags, `@media` included"));
+            }
+            self.at = start;
+            let mut style = self.until(whole.said(), "</style>")?;
+            (style.start, style.end) = (whole.end, style.end - "</style>".len());
+            if let Some(at) = style.said().find("{{").or_else(|| style.said().find("{%")) {
+                let value = style.part(at, at + 2);
+                return Err(
+                    value.refused("a style holds no value: it is written as the mail is compiled")
+                );
+            }
+            self.styles
+                .push((self.files.len(), css::without_comments(&style)));
+            return Ok(None);
+        }
         let mut children = None;
         if !is_among(VOID, &name) {
             let (nodes, stop) = self.nodes()?;
@@ -201,11 +240,13 @@ impl Reader {
             }
             children = Some(nodes);
         }
-        Ok(Element {
+        let style = Style::default();
+        Ok(Some(Element {
             name,
             attributes,
+            style,
             children,
-        })
+        }))
     }
 
     fn attribute(&mut self, element: &At) -> Read<Attribute> {
@@ -341,4 +382,22 @@ fn unclosed(opened: &At, stop: &At) -> Refused {
         said => format!("`{said}`, line {}", stop.line_column().0),
     };
     opened.refused(format!("`{}` is not closed before {before}", opened.said()))
+}
+
+impl Node {
+    /// Each run of nodes it holds.
+    pub(crate) fn runs(&mut self) -> Vec<&mut Vec<Self>> {
+        match self {
+            Self::Raw(_) | Self::Value(_) => Vec::new(),
+            Self::Element(element) => element.children.iter_mut().collect(),
+        }
+    }
+}
+
+impl Element {
+    /// The attribute `name`, taken out.
+    pub(crate) fn take(&mut self, name: &str) -> Option<Attribute> {
+        let at = self.attributes.iter().position(|it| it.name == name)?;
+        Some(self.attributes.remove(at))
+    }
 }

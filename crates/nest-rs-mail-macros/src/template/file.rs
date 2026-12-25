@@ -5,10 +5,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 /// A template as read.
+#[derive(Clone)]
 pub(crate) struct File {
     /// Its path as rustc prints one, from the folder cargo runs it in.
     pub(crate) path: PathBuf,
     pub(crate) text: String,
+    /// Whether it may write what no mail does: the framework's frame.
+    pub(crate) is_free: bool,
 }
 
 /// A stretch of a template.
@@ -28,6 +31,21 @@ pub(crate) struct Refused {
 pub(crate) type Read<T> = Result<T, Refused>;
 
 impl At {
+    pub(crate) fn whole(file: &Rc<File>) -> Self {
+        Self {
+            file: Rc::clone(file),
+            start: 0,
+            end: file.text.len(),
+        }
+    }
+
+    pub(crate) fn start(file: &Rc<File>) -> Self {
+        Self {
+            end: 0,
+            ..Self::whole(file)
+        }
+    }
+
     /// What stands there.
     pub(crate) fn said(&self) -> &str {
         &self.file.text[self.start..self.end]

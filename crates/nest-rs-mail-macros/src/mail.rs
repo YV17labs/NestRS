@@ -346,8 +346,8 @@ impl MailArgs {
         ))
     }
 
-    /// What a template reads: the mail's subject, then each field, a secret as what it
-    /// holds.
+    /// What a template reads: the mail's subject, for its layout, then each field, a
+    /// secret as what it holds.
     fn read(&self, known: &Known<'_>) -> Vec<template::Known> {
         let subject = template::Known {
             name: "subject".to_owned(),

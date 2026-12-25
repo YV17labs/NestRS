@@ -55,9 +55,21 @@ mod template;
 /// it is one part of it, percent-encoded. An address of another scheme is refused, when
 /// the template is compiled or the mail made.
 ///
-/// Each element is closed where it was opened. A script is refused, and so are the element a
-/// large mail client drops and a field the mail has not: a refusal names the line and the
-/// column of the template.
+/// Each element is closed where it was opened. A script is refused, and so are the element
+/// and the style a large mail client drops, and a field the mail has not: a refusal names
+/// the line and the column of the template.
+///
+/// # Its styles
+///
+/// A template stands in the framework's layout, whose classes are `button`, `panel`,
+/// `table`, `small` and `preheader`, the words a mailbox shows after the subject. Its own
+/// `<style>` names an element, a class, an id, or what stands in one, `.total td`. Each
+/// style is written on the elements it names, since some clients drop a `<style>`: only
+/// `@media`, `:hover` and the like stay in the mail's head.
+///
+/// An app's own `src/mails/layout.html` stands in place of the framework's, `{{ content }}`
+/// where each mail goes. Its `:root { --brand: #7c3aed; }` is the color of buttons and
+/// links.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

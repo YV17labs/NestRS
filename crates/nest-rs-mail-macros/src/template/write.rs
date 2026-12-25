@@ -68,6 +68,7 @@ impl Writer {
             });
             self.raw += "\"";
         }
+        self.raw += &element.style.said();
         self.raw += ">";
         if let Some(children) = &element.children {
             code.extend(self.nodes(children)?);

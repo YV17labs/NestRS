@@ -1,11 +1,13 @@
 //! The HTML a mail is written in: a template beside it, read, checked and turned into the
 //! code writing it as the mail is compiled, so nothing of it is parsed when one is sent.
 
+mod css;
 mod expression;
 mod file;
 mod html;
 mod write;
 
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -14,7 +16,8 @@ use nest_rs_codegen::snake_case;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote_spanned;
 
-use file::{File, Read};
+use css::Sheet;
+use file::{At, File, Read};
 use html::Reader;
 pub(crate) use write::Known;
 use write::Writer;
@@ -40,8 +43,12 @@ pub(crate) fn html(
     let refuse = |said: String| syn::Error::new(key, format!("#[mail] `html`: {said}"));
     let named = mail.to_string();
     let name = snake_case(named.strip_suffix("Mail").unwrap_or(&named)) + ".html";
-    let beside = beside(key, &name);
-    let file = open(&beside).map_err(|error| {
+    let templates = Templates {
+        root: root(),
+        read: RefCell::default(),
+    };
+    let beside = templates.beside(key, &name);
+    let file = templates.open(&beside).map_err(|error| {
         let beside = beside.display();
         refuse(format!("`{mail}` is written in `{beside}`: {error}"))
     })?;
@@ -55,14 +62,14 @@ pub(crate) fn html(
         read: Vec::new(),
         raw: String::new(),
     };
-    let written =
-        written(&file, &mut writer).map_err(|refused| syn::Error::new(key, refused.to_string()))?;
-    let path = std::path::absolute(&file.path).unwrap_or_default();
-    let path = path.display().to_string();
+    let written = written(file, &templates, &mut writer);
+    let written = written.map_err(|refused| syn::Error::new(key, refused.to_string()))?;
+    // Read by rustc too, so that a change to one builds the mail again.
+    let files = templates.read.take();
+    let files = files.iter().map(|path| path.display().to_string());
     Ok(Html {
         code: quote_spanned!(span=> {
-            // Read by rustc too, so that a change to it builds the mail again.
-            const _: &[u8] = ::core::include_bytes!(#path);
+            #(const _: &[u8] = ::core::include_bytes!(#files);)*
             let mut page = ::nest_rs_mail::__private::MailPage::default();
             #written
             page
@@ -71,23 +78,41 @@ pub(crate) fn html(
     })
 }
 
-fn open(path: &Path) -> io::Result<Rc<File>> {
-    let text = std::fs::read_to_string(path)?;
-    Ok(Rc::new(File {
-        path: path.to_owned(),
-        text: text.trim_start_matches('\u{feff}').to_owned(),
-    }))
+/// The templates on the disk.
+struct Templates {
+    /// The crate they are of.
+    root: PathBuf,
+    /// Each one read, by its whole path.
+    read: RefCell<Vec<PathBuf>>,
 }
 
-/// `name` in the folder of the file `key` stands in. An editor names no file: there it is
-/// the first one so named in the crate.
-fn beside(key: Span, name: &str) -> PathBuf {
-    if let Some(file) = key.unwrap().local_file() {
-        return file.with_file_name(name);
+impl Templates {
+    fn open(&self, path: &Path) -> io::Result<Rc<File>> {
+        let text = std::fs::read_to_string(path)?;
+        let text = text.trim_start_matches('\u{feff}').to_owned();
+        self.read.borrow_mut().push(std::path::absolute(path)?);
+        Ok(Rc::new(File {
+            path: path.to_owned(),
+            is_free: false,
+            text,
+        }))
     }
-    let folders = [root().join("src"), root().join("tests")];
-    let sought = folders.iter().find_map(|folder| sought(folder, name));
-    sought.unwrap_or_else(|| name.into())
+
+    /// The template `name`, one every mail of the crate reads.
+    fn shared(&self, name: &str) -> io::Result<Rc<File>> {
+        self.open(&self.root.join("src/mails").join(name))
+    }
+
+    /// `name` in the folder of the file `key` stands in. An editor names no file: there it
+    /// is the first one so named in the crate.
+    fn beside(&self, key: Span, name: &str) -> PathBuf {
+        if let Some(file) = key.unwrap().local_file() {
+            return file.with_file_name(name);
+        }
+        let folders = [self.root.join("src"), self.root.join("tests")];
+        let sought = folders.iter().find_map(|folder| sought(folder, name));
+        sought.unwrap_or_else(|| name.into())
+    }
 }
 
 fn sought(folder: &Path, name: &str) -> Option<PathBuf> {
@@ -113,16 +138,57 @@ fn root() -> PathBuf {
     root.strip_prefix(here).unwrap_or(root).to_owned()
 }
 
-fn written(file: &Rc<File>, writer: &mut Writer) -> Read<TokenStream> {
-    let file = Rc::clone(file);
-    let nodes = Reader { file, at: 0 }.read()?;
+/// A template of the framework's own.
+fn ours(name: &str, text: &str) -> Rc<File> {
+    Rc::new(File {
+        path: name.into(),
+        text: text.to_owned(),
+        is_free: true,
+    })
+}
+
+fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<TokenStream> {
+    let layout = match templates.shared("layout.html") {
+        Ok(layout) => layout,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            ours("layout.html", include_str!("layout.html"))
+        }
+        Err(error) => {
+            let said = format!("the layout around it, `src/mails/layout.html`: {error}");
+            return Err(At::start(&file).refused(said));
+        }
+    };
+    let mut reader = Reader {
+        inner: vec![file, Rc::clone(&layout)],
+        styles: Vec::new(),
+        files: Vec::new(),
+        at: 0,
+    };
+    let mut nodes = reader.read(ours("frame.html", include_str!("frame.html")))?;
+    if !reader.inner.is_empty() {
+        let said = "a layout writes `{{ content }}` once, where each mail stands";
+        return Err(At::start(&layout).refused(said));
+    }
+    let mut sheet = Sheet::default();
+    let base = At::whole(&ours("base.css", include_str!("base.css")));
+    sheet.read(&css::without_comments(&base), "")?;
+    // The mail's stand over its layout's, wherever the layout writes its own.
+    reader.styles.sort_by_key(|(depth, _)| *depth);
+    for (_, style) in &reader.styles {
+        sheet.read(style, "")?;
+    }
+    sheet.dress(&mut nodes, &mut Vec::new())?;
+
     let mut code = quote_spanned!(writer.span=>
         page.raw(#HEAD);
         page.text(&subject);
     );
-    writer.raw = "</title>\n</head>\n<body>\n".to_owned();
+    writer.raw = match sheet.head()? {
+        nothing if nothing.is_empty() => "</title>\n</head>\n".to_owned(),
+        head => format!("</title>\n<style>\n{head}</style>\n</head>\n"),
+    };
     code.extend(writer.nodes(&nodes)?);
-    writer.raw += "</body>\n</html>\n";
+    writer.raw += "</html>\n";
     code.extend(writer.said());
     Ok(code)
 }
@@ -133,6 +199,48 @@ mod tests {
     use quote::quote;
 
     use super::*;
+
+    /// A crate of its own, `files` in it, its mail `src/posts/post.html`.
+    struct Crate(tempfile::TempDir);
+
+    impl Crate {
+        fn holding(files: &[(&str, &str)]) -> Self {
+            let root = tempfile::tempdir().expect("a folder");
+            for (path, text) in files {
+                let path = root.path().join(path);
+                std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+                std::fs::write(path, text).expect("written");
+            }
+            Self(root)
+        }
+
+        /// The HTML its mail says itself, or what it is refused for.
+        fn written(&self) -> Result<String, String> {
+            let templates = Templates {
+                root: self.0.path().to_owned(),
+                read: RefCell::default(),
+            };
+            let span = Span::call_site();
+            let mut writer = Writer {
+                key: span,
+                span,
+                fields: "`PostMail`: its one field is `name`".to_owned(),
+                known: vec![Known {
+                    name: "name".to_owned(),
+                    read: quote!(&mail.name),
+                }],
+                read: Vec::new(),
+                raw: String::new(),
+            };
+            let file = templates.open(&self.0.path().join("src/posts/post.html"));
+            let written = super::written(file.expect("a template"), &templates, &mut writer);
+            let root = format!("{}/", self.0.path().display());
+            match written {
+                Ok(code) => Ok(said(code)),
+                Err(refused) => Err(refused.to_string().replace(&root, "")),
+            }
+        }
+    }
 
     /// Every text `code` holds.
     fn said(code: TokenStream) -> String {
@@ -145,28 +253,8 @@ mod tests {
         words.collect()
     }
 
-    /// The HTML a mail whose template is `html` says itself, or what it is refused for.
     fn written(html: &str) -> Result<String, String> {
-        let span = Span::call_site();
-        let mut writer = Writer {
-            key: span,
-            span,
-            fields: "`PostMail`: its one field is `name`".to_owned(),
-            known: vec![Known {
-                name: "name".to_owned(),
-                read: quote!(&mail.name),
-            }],
-            read: Vec::new(),
-            raw: String::new(),
-        };
-        let file = Rc::new(File {
-            path: "src/posts/post.html".into(),
-            text: html.to_owned(),
-        });
-        match super::written(&file, &mut writer) {
-            Ok(code) => Ok(said(code)),
-            Err(refused) => Err(refused.to_string()),
-        }
+        Crate::holding(&[("src/posts/post.html", html)]).written()
     }
 
     #[test]
@@ -181,9 +269,19 @@ mod tests {
                 "1:4",
             ),
             (
+                "<p style=\"color: {{ name }}\">x</p>",
+                "`style` holds no value",
+                "1:18",
+            ),
+            (
                 "<p class=\"{{ name }}\">x</p>",
                 "`class` holds no value",
                 "1:11",
+            ),
+            (
+                "<style>\np { color: {{ name }}; }</style>",
+                "a style holds no value",
+                "2:12",
             ),
             (
                 "<!--[if mso]>{{ name }}<![endif]-->",
@@ -267,6 +365,11 @@ mod tests {
             ),
             ("{{ name", "`}}` never ends what is opened here", "1:1"),
             (
+                "x<style>",
+                "`</style>` never ends what is opened here",
+                "1:2",
+            ),
+            (
                 "<p title=\"{{ name\">x</p>",
                 "`}}` never ends what is opened here",
                 "1:11",
@@ -304,6 +407,67 @@ mod tests {
                 "<p title=\"{% if name %}\">x</p>",
                 "a template writes the mail's fields",
                 "1:11",
+            ),
+            // Styles.
+            (
+                "<p class=\"buton\">x</p>",
+                "no style is written for the class `buton`",
+                "1:11",
+            ),
+            (
+                "<style>p:first-child { color: red }</style>",
+                "`p:first-child` is more than a style of a mail names",
+                "1:8",
+            ),
+            (
+                "<style>p > b { color: red }</style>",
+                "`>` is more than a style of a mail names",
+                "1:8",
+            ),
+            (
+                "<style>p { display: flex }</style>",
+                "Gmail, Outlook or Yahoo reads no `display: flex`",
+                "1:12",
+            ),
+            (
+                "<p style=\"position: absolute\">x</p>",
+                "Gmail, Outlook or Yahoo reads no `position`",
+                "1:11",
+            ),
+            (
+                "<style>p { background: url( 'bg.png') }</style>",
+                "a mail stands on no site",
+                "1:12",
+            ),
+            (
+                "<style>p { color }</style>",
+                "a style is written `property: value;`",
+                "1:12",
+            ),
+            (
+                "<style>p { color: var(--ink) }</style><p>x</p>",
+                "no `:root` gives `--ink` a value",
+                "1:12",
+            ),
+            (
+                "<style>:root { --a: var(--b); --b: var(--a) }\np { color: var(--a) }</style><p>x</p>",
+                "no `:root` gives `--a` a value",
+                "2:5",
+            ),
+            (
+                "<style>@media (prefers-color-scheme: dark) { :root { --ink: red } }</style>",
+                "Gmail, Outlook or Yahoo reads no `--ink`",
+                "1:54",
+            ),
+            (
+                "<style media=\"print\">p { color: red }</style>",
+                "a `<style>` says all it does between its tags",
+                "1:15",
+            ),
+            (
+                "<style>p color: red</style>",
+                "a rule says what it sets between braces",
+                "1:8",
             ),
         ] {
             let refused = written(html).expect_err(html);
@@ -356,6 +520,105 @@ mod tests {
             refused,
             "`nmae` is no field of `PostMail`: its one field is `name`\n \
              --> src/posts/post.html:2:13\n  |\n2 | <p>Hello {{ nmae }}</p>\n  |             ^^^^"
+        );
+    }
+
+    #[test]
+    fn a_style_is_written_on_what_it_names() {
+        let own = "<style>\
+            /* { A comment } */ .a { color: red } p { color: blue; margin: 1px } #x { color: green }\
+            .b .a { color: gold } .c.a { color: teal } .i { color: pink !important }\
+            :root { --text: var(--ink); --ink: navy } .v { color: var(--text) }</style>";
+        for (html, said) in [
+            // The sheet of the framework stands under the mail's.
+            ("<b class=\"a\">x</b>", "<b style=\"color:red\">"),
+            ("<p>x</p>", "color:blue;margin:1px\">x</p>"),
+            // What wins: a class over an element, an id over both, what the element says
+            // over all, and what is important over that.
+            ("<p class=\"a\">x</p>", "margin:1px;color:red\">x</p>"),
+            (
+                "<b id=\"x\" class=\"a\">x</b>",
+                "<b id=\"x\" style=\"color:green\">",
+            ),
+            (
+                "<b class=\"a\" style=\"color: black\">x</b>",
+                "<b style=\"color:black\">",
+            ),
+            (
+                "<b class=\"i\" style=\"color: black\">x</b>",
+                "<b style=\"color:pink\">",
+            ),
+            // What stands in another, and what is two at once.
+            (
+                "<div class=\"b\"><i><b class=\"a\">x</b></i></div>",
+                "<b style=\"color:gold\">",
+            ),
+            ("<b class=\"a c\">x</b>", "<b style=\"color:teal\">"),
+            ("<b class=\"v\">x</b>", "<b style=\"color:navy\">"),
+            // An `align` is no weaker than the sheet.
+            (
+                "<table class=\"table\"><tr><th align=\"right\">x</th></tr></table>",
+                "text-align:right\">x</th>",
+            ),
+            (
+                "<table><tr><th align=\"right\" style=\"text-align: left\">x</th></tr></table>",
+                "text-align:left\">x</th>",
+            ),
+        ] {
+            let page = written(&format!("{own}{html}")).expect(html);
+            assert!(page.contains(said), "{html}: {page}");
+            assert!(!page.contains(" class=\"a"), "{html}: {page}");
+        }
+    }
+
+    #[test]
+    fn what_no_element_says_stays_in_the_head() {
+        let page = written(
+            "<style>.a:hover { color: red } @media (max-width: 9px) { .a { color: blue } }</style>\
+             <b class=\"a small\">x</b>",
+        );
+        let page = page.expect("a page");
+        assert!(page.contains(".a:hover{color:red !important;}\n"), "{page}");
+        assert!(
+            page.contains("@media (max-width: 9px){.a{color:blue !important;}}\n"),
+            "{page}"
+        );
+        assert!(
+            page.contains("<b class=\"a\" style=\"font-size:13px;color:#52525b\">"),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn a_layout_stands_around_the_mails_of_its_crate() {
+        let files = |layout| {
+            Crate::holding(&[
+                (
+                    "src/posts/post.html",
+                    "<style>p { color: red }</style><p>One</p>",
+                ),
+                ("src/mails/layout.html", layout),
+            ])
+        };
+        let page = files(
+            "<b>Acme</b>{{ content }}<i>End</i><style>p { color: blue } b { color: blue }</style>",
+        );
+        let page = page.written().expect("a page");
+        assert!(!page.contains("class=\"card\""), "{page}");
+        // The mail's own style stands over its layout's.
+        assert!(
+            page.contains("<b style=\"color:blue\">Acme</b><p"),
+            "{page}"
+        );
+        assert!(page.contains("color:red\">One</p><i>End</i>"), "{page}");
+        let refused = files("<b>Acme</b>").written().expect_err("no content");
+        assert!(
+            refused.starts_with("a layout writes `{{ content }}` once"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("--> src/mails/layout.html:1:1"),
+            "{refused}"
         );
     }
 }

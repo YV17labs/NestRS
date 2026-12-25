@@ -573,6 +573,18 @@ pub(crate) fn open_client(
     }
 }
 
+/// `error`, a refused `AUTH` said without the server's reply: one that does not
+/// know the command quotes its arguments back, the password among them.
+pub(crate) fn unquoted(error: redis::RedisError) -> redis::RedisError {
+    if error.kind() != redis::ErrorKind::AuthenticationFailed {
+        return error;
+    }
+    redis::RedisError::from((
+        redis::ErrorKind::AuthenticationFailed,
+        "Password authentication failed",
+    ))
+}
+
 /// What one failed dial or proof of `instance`'s link met: a refusal every
 /// attempt would repeat, or a failure that may clear.
 pub(crate) fn classify(
@@ -581,6 +593,7 @@ pub(crate) fn classify(
     endpoint: &str,
     database: i64,
 ) -> Attempt<redis::RedisError, RedisError> {
+    let source = unquoted(source);
     if ClientTls::negotiation_failed(&source) {
         return Attempt::Refused(RedisError::TlsRefused {
             reason: tls::remedy(instance, &source),
@@ -672,7 +685,7 @@ pub(crate) async fn answered<T, F>(
 where
     F: Future<Output = Result<T, redis::RedisError>>,
 {
-    bounded(instance, budget, call).await?
+    bounded(instance, budget, call).await?.map_err(unquoted)
 }
 
 /// Whether an attempt failed in a way every attempt will repeat.
@@ -732,6 +745,7 @@ pub(crate) async fn dial(
     client
         .get_multiplexed_async_connection_with_config(&config)
         .await
+        .map_err(unquoted)
 }
 
 /// How every socket a client of this crate opens is set: a command is written

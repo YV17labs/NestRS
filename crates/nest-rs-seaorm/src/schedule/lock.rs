@@ -4,7 +4,8 @@
 //!
 //! A named escape of `Repo` (`data-layer.md`): framework statements on a
 //! framework table, on the pool and never in a caller's transaction, so a
-//! claim commits whatever the unit around the caller does.
+//! claim commits whatever the unit around the caller does, their arguments cast
+//! as that file asks (CVE-2018-1058).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,12 +64,12 @@ const PROOF: &str = r#"SELECT current_setting('transaction_read_only') = 'on' AS
     COALESCE(has_table_privilege(claims, 'INSERT'), false) AS may_insert,
     COALESCE(has_table_privilege(claims, 'UPDATE'), false) AS may_update,
     COALESCE(has_table_privilege(claims, 'DELETE'), false) AS may_delete,
-    (SELECT quote_ident(resolved.nspname)
+    (SELECT quote_ident(resolved.nspname::text)
        FROM pg_catalog.pg_class AS claimed
        JOIN pg_catalog.pg_namespace AS resolved ON resolved.oid = claimed.relnamespace
       WHERE claimed.oid = claims) AS open_schema,
     (SELECT CASE WHEN has_schema_privilege(reached.oid, 'USAGE') THEN NULL
-                 ELSE quote_ident(reached.nspname) END
+                 ELSE quote_ident(reached.nspname::text) END
        FROM regexp_matches(current_setting('search_path'), $1, 'g')
             WITH ORDINALITY AS path(entry, nth)
        JOIN pg_catalog.pg_namespace AS reached ON reached.oid = CASE
@@ -199,7 +200,7 @@ const CLAIM: &str = "WITH pruned AS ( \
      ORDER BY expires_at LIMIT 100 \
      FOR UPDATE SKIP LOCKED)) \
      INSERT INTO nestrs_schedule_claims AS held (token, claimed_by, run, expires_at) \
-     VALUES ($1, $2, $3, now() + $4::bigint * interval '1 millisecond') \
+     VALUES ($1, $2, $3, now() + $4::bigint::float8 * interval '1 millisecond') \
      ON CONFLICT (token) DO UPDATE SET claimed_by = EXCLUDED.claimed_by, run = EXCLUDED.run, \
      claimed_at = now(), expires_at = EXCLUDED.expires_at \
      WHERE held.expires_at <= now() \

@@ -1314,6 +1314,15 @@ A developer runs it on their own machine, like every other provider
   empty, or slashes alone, with `StorageError::InvalidArgument`, before anything is sent;
   `list("")` still lists everything.
   ([Storage](https://nestrs.dev/main/storage/#listing-and-deleting))
+- **No statement of the framework calls what another role left on the app's
+  `search_path`.** Postgres prefers the function or the operator that takes the arguments
+  exactly as given, wherever it stands on that path (CVE-2018-1058). A role that may create
+  in one of its schemas, every role in the `public` of a database upgraded from Postgres 14
+  or older, could have its own code run as the app's role: as a unit kept its jobs in the
+  outbox, as the relay filed them, as a job claimed an occurrence through Postgres, and at
+  the boot. Each argument now has the type the server's own takes. A query of your own is
+  still open to it: take the right back
+  ([Who may create in the database](https://nestrs.dev/main/security/threat-model/#what-the-framework-does-not-do)).
 - **A field holding what the container provides is refused without `#[inject]`.** Held by
   value, bare or in an `Option`, a provider, a `#[config]` or a type a framework module
   provides was filled with its `Default` in silence: a config blind to its environment, a

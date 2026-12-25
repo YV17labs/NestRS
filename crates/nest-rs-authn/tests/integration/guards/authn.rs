@@ -981,6 +981,59 @@ mod graphql {
         );
     }
 
+    #[derive(SimpleObject)]
+    #[graphql(crate = "::nest_rs_graphql::async_graphql", complex)]
+    struct Gadget {
+        id: i32,
+    }
+
+    #[resolver]
+    struct GadgetResolver;
+
+    #[operations]
+    impl GadgetResolver {
+        #[query]
+        #[public]
+        async fn gadget(&self) -> GraphqlResult<Gadget> {
+            Ok(Gadget { id: 7 })
+        }
+    }
+
+    /// Its `#[meta]` calls the pool to its fields.
+    #[resolver]
+    #[meta("read by another guard")]
+    struct GadgetNotesResolver;
+
+    #[operations]
+    impl GadgetNotesResolver {
+        #[field_resolver]
+        async fn note(&self, parent: &Gadget) -> String {
+            format!("note of {}", parent.id)
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule],
+        providers = [
+            BearerStrategy, BearerAuthn, GadgetResolver, GadgetNotesResolver,
+            nest_rs_guards::GlobalGuards<(BearerAuthn,)>,
+        ],
+    )]
+    struct GadgetApp;
+
+    /// Who is calling is the root field's question, and its posture admits a caller with
+    /// no credential.
+    #[tokio::test]
+    async fn a_field_beneath_a_public_query_answers_an_anonymous_caller_whatever_its_resolver_declares()
+     {
+        let app = TestApp::for_module::<GadgetApp>().await.expect("boots");
+        let answered = subgraph_answer(&app, "{ gadget { note } }", None).await;
+        assert_eq!(
+            answered["data"]["gadget"]["note"], "note of 7",
+            "{answered}"
+        );
+    }
+
     #[tokio::test]
     async fn an_anonymous_caller_is_refused_the_sdl_under_a_pooled_authn_guard() {
         let logs = LogCapture::install();

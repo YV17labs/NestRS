@@ -10,7 +10,8 @@ pub(crate) struct File {
     /// Its path as rustc prints one, from the folder cargo runs it in.
     pub(crate) path: PathBuf,
     pub(crate) text: String,
-    /// Whether it may write what no mail does: the framework's frame.
+    /// Whether what a mail client drops is left to who wrote it: a page of its own, and
+    /// the framework's frame.
     pub(crate) is_free: bool,
 }
 

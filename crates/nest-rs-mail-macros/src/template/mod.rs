@@ -29,6 +29,8 @@ pub(crate) struct Html {
     pub(crate) read: Vec<String>,
 }
 
+const DOCTYPE: &str = "<!doctype";
+
 /// What opens each mail, up to its title. Outlook draws an image at its size once told how
 /// many points an inch holds.
 const HEAD: &str = include_str!("head.html");
@@ -96,9 +98,10 @@ impl Templates {
         let text = std::fs::read_to_string(path)?;
         let text = text.trim_start_matches('\u{feff}').to_owned();
         self.read.borrow_mut().push(std::path::absolute(path)?);
+        let start = text.trim_start().get(..DOCTYPE.len());
         Ok(Rc::new(File {
             path: path.to_owned(),
-            is_free: false,
+            is_free: start.is_some_and(|start| start.eq_ignore_ascii_case(DOCTYPE)),
             text,
         }))
     }
@@ -161,6 +164,7 @@ fn ours(name: &str, text: &str) -> Rc<File> {
 }
 
 fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<TokenStream> {
+    let is_page = file.is_free;
     let layout = match templates.shared("layout.html") {
         Ok(layout) => layout,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -173,12 +177,19 @@ fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<T
     };
     let mut reader = Reader {
         find: &|file, name| templates.find(file, name),
-        inner: vec![file, Rc::clone(&layout)],
+        inner: Vec::new(),
         styles: Vec::new(),
         files: Vec::new(),
         at: 0,
         is_branch: false,
     };
+    if is_page {
+        let nodes = reader.read(file)?;
+        let mut code = writer.nodes(&nodes)?;
+        code.extend(writer.said());
+        return Ok(code);
+    }
+    reader.inner = vec![file, Rc::clone(&layout)];
     let mut nodes = reader.read(ours("frame.html", include_str!("frame.html")))?;
     if !reader.inner.is_empty() {
         let said = "a layout writes `{{ content }}` once, where each mail stands";

@@ -55,7 +55,8 @@ const ELEMENTS: &str = "a abbr b blockquote br caption cite code col colgroup dd
                         h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s small span strong \
                         style sub sup table tbody td tfoot th thead time tr u ul var wbr";
 
-/// What no client runs, and a server may refuse a mail for.
+/// What a page of its own holds no more than a mail does: no client runs it, and a server
+/// may refuse a mail for it.
 const REFUSED: &str = "applet audio base button embed form frame frameset iframe input math object \
                        script select svg template textarea video";
 
@@ -63,7 +64,8 @@ const REFUSED: &str = "applet audio base button embed form frame frameset iframe
 const VALUED: &str = "alt aria-label bgcolor colspan datetime dir height href lang rowspan src \
                       start title width";
 
-const FRAMED: &str = "the framework writes it around every mail";
+const FRAMED: &str = "the framework writes it around every mail: a page of its own opens with \
+                      `<!doctype html>`, before anything else";
 
 pub(crate) fn is_among(names: &str, name: &str) -> bool {
     names.split_whitespace().any(|known| known == name)
@@ -175,11 +177,14 @@ impl Reader<'_> {
         }
     }
 
-    /// A comment, dropped with what it holds unless Outlook reads it.
+    /// A comment, dropped with what it holds unless Outlook reads it; a page's doctype.
     fn comment(&mut self) -> Read<Option<Node>> {
         if !self.rest().starts_with("<!--") {
             let declared = self.until("<!", ">")?;
-            return Err(declared.refused(FRAMED));
+            return match self.file().is_free {
+                true => Ok(Some(Node::Raw(declared.said().to_owned()))),
+                false => Err(declared.refused(FRAMED)),
+            };
         }
         let comment = self.until("<!--", "-->")?;
         let said = comment.said();
@@ -299,12 +304,14 @@ impl Reader<'_> {
             ..opened
         };
         if name == "style" {
-            if let Some(says) = attributes.iter().find(|it| it.name != "type") {
+            let is_free = self.file().is_free;
+            let says = attributes.iter().find(|it| it.name != "type");
+            if let Some(says) = says.filter(|_| !is_free) {
                 return Err(says
                     .at
                     .refused("a `<style>` says all it does between its tags, `@media` included"));
             }
-            if self.is_branch {
+            if self.is_branch && !is_free {
                 return Err(whole.refused(
                     "a `<style>` holds for the whole mail: a class is chosen by an `{% if %}` \
                      around the element",
@@ -319,9 +326,19 @@ impl Reader<'_> {
                     value.refused("a style holds no value: it is written as the mail is compiled")
                 );
             }
-            self.styles
-                .push((self.files.len(), css::without_comments(&style)));
-            return Ok(None);
+            if !is_free {
+                self.styles
+                    .push((self.files.len(), css::without_comments(&style)));
+                return Ok(None);
+            }
+            let children = Some(vec![Node::Raw(style.said().to_owned())]);
+            let style = Style::default();
+            return Ok(Some(Element {
+                name,
+                attributes,
+                style,
+                children,
+            }));
         }
         let mut children = None;
         if !is_among(VOID, &name) {

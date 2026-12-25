@@ -77,6 +77,9 @@ mod template;
 /// An app's own `src/mails/layout.html` stands in place of the framework's, `{{ content }}`
 /// where each mail goes. Its `:root { --brand: #7c3aed; }` is the color of buttons and
 /// links.
+///
+/// A template opening with `<!doctype html>` is a page of its own, written by another tool:
+/// nothing stands around it, and its styles stay where they are.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

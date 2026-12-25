@@ -213,6 +213,19 @@ fn a_template_shows_what_its_values_ask() {
     );
 }
 
+#[mail(subject = "Exported", html)]
+struct ExportedMail {
+    name: &'static str,
+}
+
+#[test]
+fn a_page_another_engine_wrote_leaves_as_it_stands() {
+    let mail = ExportedMail { name: "<b>" }.to(TO).expect("a mail");
+    let template = include_str!("exported.html");
+    assert_eq!(html(&mail), template.replace("{{ name }}", "&lt;b&gt;"));
+    assert_eq!(mail.text(), "<b>");
+}
+
 #[mail(subject = "Reset your password", html, secrets(link))]
 struct ResetMail {
     link: Secret<String>,

@@ -611,30 +611,28 @@ const PARSE_ERROR: &str = "Parse error";
 /// JSON-RPC 2.0's words for JSON that is no request object (§5.1).
 const INVALID_REQUEST: &str = "Invalid Request";
 
-/// How rmcp 3.11 opens its refusal of a body it cannot read as a JSON-RPC
-/// message, serde's error after it.
-const UNREAD_MESSAGE: &str = "fail to deserialize request body ";
+/// How rmcp opens its refusal of a body it cannot read as a JSON-RPC message,
+/// each with its code, serde's error after it.
+const UNREAD_MESSAGES: [(ErrorCode, &str); 2] = [
+    (ErrorCode::PARSE_ERROR, "Parse error: "),
+    (ErrorCode::INVALID_REQUEST, "Invalid request: "),
+];
 
-/// How rmcp words JSON that is none of a message's shapes: it reads every
-/// message through one untagged enum, so JSON of any other shape is said alike.
-const NO_MESSAGE_SHAPE: &str = "unrecognized JSON-RPC message";
-
-/// The JSON-RPC error answering a body rmcp's transport could not read as a
-/// message, when `text` is rmcp's refusal of one: JSON-RPC 2.0 §5.1's parse
-/// error for a body that is not JSON, its invalid request for JSON that is no
-/// message, each in its code's words under the `INVALID_ARGUMENT` class.
-pub(crate) fn unread_message(text: &str) -> Option<McpError> {
-    let decoded = text.strip_prefix(UNREAD_MESSAGE)?;
-    let (refused, said) = if decoded.starts_with(NO_MESSAGE_SHAPE) {
-        (ErrorCode::INVALID_REQUEST, INVALID_REQUEST)
-    } else {
-        (ErrorCode::PARSE_ERROR, PARSE_ERROR)
-    };
-    Some(McpError::new(
-        refused,
-        said,
-        ClassData::of(code::INVALID_ARGUMENT).into_data(),
-    ))
+/// `error` in its code's words under the `INVALID_ARGUMENT` class, when it is
+/// rmcp's refusal of a body it could not read as a message: JSON-RPC 2.0
+/// §5.1's parse error for a body that is not JSON, its invalid request for
+/// JSON that is no message.
+pub(crate) fn unread_message(error: &McpError) -> Option<McpError> {
+    UNREAD_MESSAGES
+        .iter()
+        .any(|(code, opening)| error.code == *code && error.message.starts_with(opening))
+        .then(|| {
+            McpError::new(
+                error.code,
+                said_by_code(error.code).unwrap_or(INVALID_REQUEST),
+                ClassData::of(code::INVALID_ARGUMENT).into_data(),
+            )
+        })
 }
 
 /// What a JSON-RPC error `code` says: JSON-RPC 2.0's words for its own codes
@@ -727,16 +725,17 @@ pub(crate) enum McpPostureError {
 /// MCP's words for a resource the server cannot read.
 const RESOURCE_NOT_FOUND: &str = "Resource not found";
 
-/// rmcp 3.11's answer to a session it does not hold, word for word.
+/// rmcp's answer to a session it does not hold, word for word.
 pub(crate) const SESSION_NOT_FOUND: &str = "Not Found: Session not found";
 
-/// rmcp 3.11's streamable-HTTP refusals written as text, word for word, that
+/// rmcp's streamable-HTTP refusals written as text, word for word, that
 /// quote nothing the request carried: what a client needs to fix its call.
-const TRANSPORT_SENTENCES: [&str; 14] = [
+const TRANSPORT_SENTENCES: [&str; 15] = [
     "Not Acceptable: Client must accept both application/json and text/event-stream",
     "Not Acceptable: Client must accept text/event-stream",
     "Unsupported Media Type: Content-Type must be application/json",
     "Bad Request: Session ID is required",
+    "Bad Request: duplicate Mcp-Session-Id header",
     SESSION_NOT_FOUND,
     "Bad Request: Invalid MCP-Protocol-Version header encoding",
     "Bad Request: Invalid Host header encoding",
@@ -752,7 +751,7 @@ const TRANSPORT_SENTENCES: [&str; 14] = [
 /// rmcp's refusal of a body past the cap, the configured cap between the two.
 const TOO_LARGE: (&str, &str) = ("Payload Too Large: request body exceeds ", " bytes");
 
-/// rmcp 3.11's JSON-RPC refusals, word for word, that quote nothing the request
+/// rmcp's JSON-RPC refusals, word for word, that quote nothing the request
 /// carried.
 const TRANSPORT_MESSAGES: [&str; 8] = [
     "Invalid Request: MCP-Protocol-Version header is not valid UTF-8",
@@ -1105,49 +1104,27 @@ mod tests {
         }
     }
 
-    /// rmcp's refusal of a body it cannot read as a message, as its
-    /// transport words it for each body, is read by the category serde gives
-    /// the failure: a syntax error is no JSON, any other is JSON of no
-    /// message's shape. Its sentence, which may quote the body, is never kept.
+    /// rmcp's sentence, which may quote the body, is never kept; a refusal of
+    /// another kind under the same codes is not a body's.
     #[test]
-    fn an_unread_message_is_said_by_the_category_of_its_failure() {
-        use rmcp::model::ClientJsonRpcMessage;
-
-        for body in [
-            "{ not json",
-            r#"{"jsonrpc":"2.0","id":7,"method":"marked""#,
-            r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"} trailing"#,
-            r#"[7, "tools/call", {"name": "marked"}]"#,
-            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":["marked"]}"#,
-            r#""marked""#,
-            "null",
-            r#"{"marked": true}"#,
+    fn an_unread_message_is_said_by_its_code() {
+        for (code, sent, said) in [
+            (ErrorCode::PARSE_ERROR, "Parse error: marked", PARSE_ERROR),
+            (
+                ErrorCode::INVALID_REQUEST,
+                "Invalid request: marked",
+                INVALID_REQUEST,
+            ),
         ] {
-            let failed = serde_json::from_slice::<ClientJsonRpcMessage>(body.as_bytes())
-                .expect_err("no message");
-            let syntax = failed.classify() != serde_json::error::Category::Data;
-            let refused =
-                unread_message(&format!("{UNREAD_MESSAGE}{failed}")).expect("rmcp's refusal");
-            let (code, said) = if syntax {
-                (ErrorCode::PARSE_ERROR, PARSE_ERROR)
-            } else {
-                (ErrorCode::INVALID_REQUEST, INVALID_REQUEST)
-            };
-            assert_eq!(
-                (refused.code, refused.message.as_ref()),
-                (code, said),
-                "{body}"
-            );
+            let refused = unread_message(&McpError::new(code, sent, None)).expect("rmcp's refusal");
+            assert_eq!((refused.code, refused.message.as_ref()), (code, said));
             assert_eq!(
                 refused.data,
                 Some(serde_json::json!({ "code": "INVALID_ARGUMENT" })),
-                "{body}",
             );
         }
-        assert!(
-            unread_message("Unsupported Media Type: Content-Type must be application/json")
-                .is_none()
-        );
+        let header = "Invalid Request: MCP-Protocol-Version header is not valid UTF-8";
+        assert!(unread_message(&McpError::new(ErrorCode::INVALID_REQUEST, header, None)).is_none());
     }
 
     #[test]

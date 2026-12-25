@@ -5,7 +5,7 @@ members = [
 ]
 
 [workspace.package]
-version = "7.0.15"
+version = "7.0.16"
 edition = "2024"
 license = "MIT"
 rust-version = "1.100"
@@ -16,7 +16,7 @@ homepage = "https://nestrs.dev"
 # `public`: a public dependency, whose types reach the public API, so its major
 # (a 0.x's minor) moves only with a nestrs major; every other library is private
 # and wrapped (.claude/decisions/public-dependencies.md).
-tokio = { version = "1.54", features = ["full"] }  # public
+tokio = { version = "1.55", features = ["full"] }  # public
 tokio-util = { version = "0.7", features = ["rt", "io"] }  # public
 
 tracing = "0.1"  # public
@@ -71,15 +71,15 @@ async-compression = { version = "0.4", features = ["tokio", "brotli", "deflate",
 rustls = "0.23"  # public in nest-rs-testing alone
 rustls-native-certs = "0.8"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 
 object_store = { version = "0.14", features = ["aws"] }
-http = "1.5"  # public
+http = "1.6"  # public
 
 http-body = "1.1"  # public
 http-body-util = "0.1"
 headers = "0.4"
-hyper = { version = "1.12", features = ["server", "http1", "http2"] }
+hyper = { version = "1.13", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 h2 = "0.4"
 
@@ -115,7 +115,7 @@ constant_time_eq = "0.6"
 validator = { version = "0.21", features = ["derive"] }  # public
 # `fast-rng`: an id a request mints draws from the thread's ChaCha, not a
 # syscall (`nest-rs-core`'s `trace_context` bench).
-uuid = { version = "1.29", features = ["v4", "v7", "serde", "fast-rng"] }  # public
+uuid = { version = "1.30", features = ["v4", "v7", "serde", "fast-rng"] }  # public
 url = "2.5"
 
 # Public. `=`: sea-orm's types are `Repo`'s API, so even a minor is a reviewed
@@ -142,7 +142,7 @@ trybuild = "1.0"
 
 flate2 = "1.1"
 
-rmcp = { version = "3.11", features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }  # public
+rmcp = { version = "3.17", features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }  # public
 schemars = { version = "1.2", features = ["uuid1", "chrono04"] }  # public
 
 croner = { version = "4.0", default-features = false }
@@ -200,49 +200,49 @@ rust-embed = { version = "8.14", features = ["debug-embed"] }  # public
 
 # `=`: macro expansions and sibling crates call `__private`, which semver does
 # not cover.
-nest-rs-core = { version = "=7.0.15", path = "crates/nest-rs-core" }
-nest-rs-authn = { version = "=7.0.15", path = "crates/nest-rs-authn" }
-nest-rs-authn-macros = { version = "=7.0.15", path = "crates/nest-rs-authn-macros" }
-nest-rs-throttler = { version = "=7.0.15", path = "crates/nest-rs-throttler" }
-nest-rs-config = { version = "=7.0.15", path = "crates/nest-rs-config" }
-nest-rs-config-macros = { version = "=7.0.15", path = "crates/nest-rs-config-macros" }
-nest-rs-events = { version = "=7.0.15", path = "crates/nest-rs-events" }
-nest-rs-events-macros = { version = "=7.0.15", path = "crates/nest-rs-events-macros" }
-nest-rs-authz = { version = "=7.0.15", path = "crates/nest-rs-authz" }
-nest-rs-authz-macros = { version = "=7.0.15", path = "crates/nest-rs-authz-macros" }
-nest-rs-codegen = { version = "=7.0.15", path = "crates/nest-rs-codegen" }
-nest-rs-core-macros = { version = "=7.0.15", path = "crates/nest-rs-core-macros" }
-nest-rs-graphql = { version = "=7.0.15", path = "crates/nest-rs-graphql" }
-nest-rs-graphql-macros = { version = "=7.0.15", path = "crates/nest-rs-graphql-macros" }
-nest-rs-guards = { version = "=7.0.15", path = "crates/nest-rs-guards" }
-nest-rs-health = { version = "=7.0.15", path = "crates/nest-rs-health" }
-nest-rs-health-macros = { version = "=7.0.15", path = "crates/nest-rs-health-macros" }
-nest-rs-http = { version = "=7.0.15", path = "crates/nest-rs-http" }
-nest-rs-http-macros = { version = "=7.0.15", path = "crates/nest-rs-http-macros" }
-nest-rs-mcp = { version = "=7.0.15", path = "crates/nest-rs-mcp" }
-nest-rs-mcp-macros = { version = "=7.0.15", path = "crates/nest-rs-mcp-macros" }
-nest-rs-openapi = { version = "=7.0.15", path = "crates/nest-rs-openapi" }
-nest-rs-database = { version = "=7.0.15", path = "crates/nest-rs-database" }
-nest-rs-seaorm = { version = "=7.0.15", path = "crates/nest-rs-seaorm" }
-nest-rs-seaorm-macros = { version = "=7.0.15", path = "crates/nest-rs-seaorm-macros" }
-nest-rs-pipes = { version = "=7.0.15", path = "crates/nest-rs-pipes" }
-nest-rs-queue = { version = "=7.0.15", path = "crates/nest-rs-queue" }
-nest-rs-queue-macros = { version = "=7.0.15", path = "crates/nest-rs-queue-macros" }
-nest-rs-redis = { version = "=7.0.15", path = "crates/nest-rs-redis" }
-nest-rs-schedule = { version = "=7.0.15", path = "crates/nest-rs-schedule" }
-nest-rs-schedule-macros = { version = "=7.0.15", path = "crates/nest-rs-schedule-macros" }
-nest-rs-server-timing = { version = "=7.0.15", path = "crates/nest-rs-server-timing" }
-nest-rs-oauth-client = { version = "=7.0.15", path = "crates/nest-rs-oauth-client" }
-nest-rs-oauth-server = { version = "=7.0.15", path = "crates/nest-rs-oauth-server" }
-nest-rs-oauth-resource = { version = "=7.0.15", path = "crates/nest-rs-oauth-resource" }
-nest-rs-social = { version = "=7.0.15", path = "crates/nest-rs-social" }
-nest-rs-opentelemetry = { version = "=7.0.15", path = "crates/nest-rs-opentelemetry" }
-nest-rs-reqwest = { version = "=7.0.15", path = "crates/nest-rs-reqwest", default-features = false }
-nest-rs-testing = { version = "=7.0.15", path = "crates/nest-rs-testing" }
-nest-rs-storage = { version = "=7.0.15", path = "crates/nest-rs-storage" }
-nest-rs-static-files = { version = "=7.0.15", path = "crates/nest-rs-static-files" }
-nest-rs-ws = { version = "=7.0.15", path = "crates/nest-rs-ws" }
-nest-rs-ws-macros = { version = "=7.0.15", path = "crates/nest-rs-ws-macros" }
+nest-rs-core = { version = "=7.0.16", path = "crates/nest-rs-core" }
+nest-rs-authn = { version = "=7.0.16", path = "crates/nest-rs-authn" }
+nest-rs-authn-macros = { version = "=7.0.16", path = "crates/nest-rs-authn-macros" }
+nest-rs-throttler = { version = "=7.0.16", path = "crates/nest-rs-throttler" }
+nest-rs-config = { version = "=7.0.16", path = "crates/nest-rs-config" }
+nest-rs-config-macros = { version = "=7.0.16", path = "crates/nest-rs-config-macros" }
+nest-rs-events = { version = "=7.0.16", path = "crates/nest-rs-events" }
+nest-rs-events-macros = { version = "=7.0.16", path = "crates/nest-rs-events-macros" }
+nest-rs-authz = { version = "=7.0.16", path = "crates/nest-rs-authz" }
+nest-rs-authz-macros = { version = "=7.0.16", path = "crates/nest-rs-authz-macros" }
+nest-rs-codegen = { version = "=7.0.16", path = "crates/nest-rs-codegen" }
+nest-rs-core-macros = { version = "=7.0.16", path = "crates/nest-rs-core-macros" }
+nest-rs-graphql = { version = "=7.0.16", path = "crates/nest-rs-graphql" }
+nest-rs-graphql-macros = { version = "=7.0.16", path = "crates/nest-rs-graphql-macros" }
+nest-rs-guards = { version = "=7.0.16", path = "crates/nest-rs-guards" }
+nest-rs-health = { version = "=7.0.16", path = "crates/nest-rs-health" }
+nest-rs-health-macros = { version = "=7.0.16", path = "crates/nest-rs-health-macros" }
+nest-rs-http = { version = "=7.0.16", path = "crates/nest-rs-http" }
+nest-rs-http-macros = { version = "=7.0.16", path = "crates/nest-rs-http-macros" }
+nest-rs-mcp = { version = "=7.0.16", path = "crates/nest-rs-mcp" }
+nest-rs-mcp-macros = { version = "=7.0.16", path = "crates/nest-rs-mcp-macros" }
+nest-rs-openapi = { version = "=7.0.16", path = "crates/nest-rs-openapi" }
+nest-rs-database = { version = "=7.0.16", path = "crates/nest-rs-database" }
+nest-rs-seaorm = { version = "=7.0.16", path = "crates/nest-rs-seaorm" }
+nest-rs-seaorm-macros = { version = "=7.0.16", path = "crates/nest-rs-seaorm-macros" }
+nest-rs-pipes = { version = "=7.0.16", path = "crates/nest-rs-pipes" }
+nest-rs-queue = { version = "=7.0.16", path = "crates/nest-rs-queue" }
+nest-rs-queue-macros = { version = "=7.0.16", path = "crates/nest-rs-queue-macros" }
+nest-rs-redis = { version = "=7.0.16", path = "crates/nest-rs-redis" }
+nest-rs-schedule = { version = "=7.0.16", path = "crates/nest-rs-schedule" }
+nest-rs-schedule-macros = { version = "=7.0.16", path = "crates/nest-rs-schedule-macros" }
+nest-rs-server-timing = { version = "=7.0.16", path = "crates/nest-rs-server-timing" }
+nest-rs-oauth-client = { version = "=7.0.16", path = "crates/nest-rs-oauth-client" }
+nest-rs-oauth-server = { version = "=7.0.16", path = "crates/nest-rs-oauth-server" }
+nest-rs-oauth-resource = { version = "=7.0.16", path = "crates/nest-rs-oauth-resource" }
+nest-rs-social = { version = "=7.0.16", path = "crates/nest-rs-social" }
+nest-rs-opentelemetry = { version = "=7.0.16", path = "crates/nest-rs-opentelemetry" }
+nest-rs-reqwest = { version = "=7.0.16", path = "crates/nest-rs-reqwest", default-features = false }
+nest-rs-testing = { version = "=7.0.16", path = "crates/nest-rs-testing" }
+nest-rs-storage = { version = "=7.0.16", path = "crates/nest-rs-storage" }
+nest-rs-static-files = { version = "=7.0.16", path = "crates/nest-rs-static-files" }
+nest-rs-ws = { version = "=7.0.16", path = "crates/nest-rs-ws" }
+nest-rs-ws-macros = { version = "=7.0.16", path = "crates/nest-rs-ws-macros" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

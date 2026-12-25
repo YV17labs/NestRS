@@ -610,10 +610,10 @@ fn header_value(value: &str) -> Option<HeaderValue> {
 }
 
 /// An upload's attributes, typed `content_type`: refused before any backend
-/// when it holds a control byte other than HTAB, which RFC 9110 §5.5 admits in
-/// a field value. object_store panics on every other one when it signs the
-/// request (`.claude/upstream/object_store.md`), and CR or LF would inject a
-/// header.
+/// when it holds anything but visible ASCII, spaces and HTAB, which no header
+/// built from text carries: object_store fails on it, or panics, as it signs
+/// the request (`.claude/upstream/object_store.md`), and CR or LF would inject
+/// a header.
 fn upload_attributes(content_type: &str) -> Result<Attributes> {
     if content_type
         .bytes()
@@ -622,6 +622,12 @@ fn upload_attributes(content_type: &str) -> Result<Attributes> {
         return Err(StorageError::Unsignable {
             argument: "content_type",
             reason: "holds a control character",
+        });
+    }
+    if !content_type.is_ascii() {
+        return Err(StorageError::Unsignable {
+            argument: "content_type",
+            reason: "holds a character outside ASCII",
         });
     }
     let mut attributes = Attributes::new();
@@ -1328,6 +1334,9 @@ mod tests {
                 .await
                 .expect("answer the first request");
             tls.flush().await.expect("send the answer");
+            // A paused clock jumps to the budget as soon as nothing is ready, so
+            // the client reads the status first.
+            tokio::time::sleep(Duration::from_millis(50)).await;
             tokio::time::pause();
             std::future::pending::<()>().await;
             drop(tls);
@@ -1858,7 +1867,7 @@ mod tests {
     /// Each case's panic is caught, so every upload object_store panics on, or
     /// a store holds, is named rather than ending the test at the first.
     #[tokio::test]
-    async fn an_upload_whose_type_holds_a_control_byte_is_refused_before_either_store() {
+    async fn an_upload_whose_type_no_header_carries_is_refused_before_either_store() {
         use futures_util::FutureExt;
         use std::panic::AssertUnwindSafe;
 
@@ -1868,6 +1877,7 @@ mod tests {
             "text/html\r\nx-injected: yes",
             "audio/\u{7f}mpeg",
             "audio/mpeg\u{0}",
+            "audio/mpég",
         ] {
             for (store, storage) in [("s3", &s3), ("memory", &memory)] {
                 for streamed in [false, true] {
@@ -1883,7 +1893,7 @@ mod tests {
                         )) => {
                             let printed = nest_rs_testing::printed(&refused);
                             assert!(!printed.contains("presign"), "{printed}");
-                            for part in ["x-injected", "mpeg"] {
+                            for part in ["x-injected", "mpeg", "mpég"] {
                                 assert!(
                                     !content_type.contains(part) || !printed.contains(part),
                                     "{content_type:?}: the value is described, never quoted: \
@@ -1911,16 +1921,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_upload_whose_type_holds_no_control_byte_reaches_either_store() {
+    async fn an_upload_whose_type_a_header_carries_reaches_either_store() {
         let (heard, s3, memory) = both_stores().await;
         let sent = || heard.0.lock().expect("the heard").len();
-        for content_type in [
-            "text/csv; charset=utf-8",
-            "audio/mpég",
-            "",
-            " audio/mpeg",
-            "audio/\tmpeg",
-        ] {
+        for content_type in ["text/csv; charset=utf-8", "", " audio/mpeg", "audio/\tmpeg"] {
             for streamed in [false, true] {
                 let before = sent();
                 let uploaded = upload(&s3, streamed, content_type).await;

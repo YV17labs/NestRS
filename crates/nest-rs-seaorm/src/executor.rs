@@ -252,6 +252,12 @@ impl LazyTransaction {
         record_failure(&self.poisoned, result)
     }
 
+    /// What a failed statement left this transaction, for a block whose own
+    /// settle failed on it.
+    pub(crate) fn poisoned(&self) -> &AtomicU8 {
+        &self.poisoned
+    }
+
     /// Leave the boundary unable to commit, whatever a statement says next: an
     /// atomic block left its savepoint in a state nothing can vouch for, or an
     /// update wrote a row its caller's grants refuse, or that nobody judged.

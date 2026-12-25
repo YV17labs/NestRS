@@ -319,3 +319,25 @@ async fn what_a_block_on_the_pool_held_runs_though_its_caller_is_cut_as_it_commi
         wait_until(Duration::from_secs(5), || ran.load(Ordering::SeqCst)).await;
     }
 }
+
+/// The server undid all of it with the connection, so a body that swallowed a
+/// block's settling is worth another run, as one that swallowed a statement is.
+#[tokio::test]
+async fn a_connection_lost_as_a_block_settles_is_worth_another_run() {
+    let logs = LogCapture::install();
+    let lost = |statement: &str| match statement {
+        "RELEASE SAVEPOINT nestrs_atomic_1" => Reply::Lost,
+        _ => Reply::Done,
+    };
+    let told = job_on(TransactionPolicy::PerUnit, lost, async {
+        write().await?;
+        let _swallowed = atomic(write()).await.expect_err("its RELEASE is lost");
+        Ok(())
+    })
+    .await
+    .expect_err("nothing the unit wrote stands")
+    .expect("the body succeeded");
+    assert!(told.retryable, "{told:?}");
+    let said = "an atomic block's savepoint could not be settled; its unit cannot commit";
+    assert_eq!(logs.find(nest_rs_seaorm::target::ORM, said).len(), 1);
+}

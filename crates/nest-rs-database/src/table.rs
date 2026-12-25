@@ -158,15 +158,25 @@ fn live_among(
     sql: &mut Sql,
 ) {
     held(entity, &RowFilter::unscoped(), Vec::new(), joint, sql);
-    sql.push(" AND (");
-    sql.push(&texts(entity).key);
-    sql.push(concat!(")", operator!("="), "ANY (SELECT * FROM "));
-    let parts = entity.key.iter().enumerate().map(|(part, place)| {
-        let part = keys.iter().filter_map(|key| key.get(part).cloned());
-        Value::List(&entity.columns[*place].sql, part.collect())
-    });
-    unnested(parts, sql);
-    sql.push(")");
+    let mut lists = Vec::new();
+    for (part, place) in entity.key.iter().enumerate() {
+        let column = &entity.columns[*place];
+        let list = keys.iter().filter_map(|key| key.get(part).cloned());
+        lists.push(Value::List(&column.sql, list.collect()));
+        sql.push(" AND ");
+        sql.column(column.name);
+        sql.push(concat!(operator!("="), "ANY("));
+        sql.bind(lists[part].clone());
+        sql.push(")");
+    }
+    if lists.len() > 1 {
+        sql.push(" AND ((");
+        sql.push(&texts(entity).key);
+        sql.push(concat!(")", operator!("="), "ANY (SELECT * FROM "));
+        unnested(lists, sql);
+        // The server then hashes them once, and never joins them, which may read them for each row.
+        sql.push(")) IS TRUE");
+    }
 }
 
 /// Write the rows that `lists` hold side by side, a column for each. `unnest` takes any array, so

@@ -335,6 +335,25 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     );
 }
 
+/// The server, told that no row is live, would take its whole list again for each it reads: half a
+/// minute here, where one list takes a tenth of a second.
+#[tokio::test]
+async fn as_many_rows_as_there_are_come_back_as_fast_as_they_went() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "DELETE FROM comment;
+         INSERT INTO comment (org_id, post_id, body) SELECT 1, 110, 'a' FROM generate_series(1, 20000)",
+    )
+    .await;
+    done(&lab, Repo::<Post>::soft_delete_unscoped(110)).await;
+    lab.execute("ANALYZE").await;
+    let restored = done(&lab, Repo::<Post>::restore_unscoped(110));
+    let restored = tokio::time::timeout(Duration::from_secs(10), restored).await;
+    restored.expect("in less than ten seconds");
+    let live = "(SELECT count(*) FROM comment WHERE post_id = 110 AND deleted_at IS NULL) = 20000";
+    assert!(lab.is(live).await);
+}
+
 #[tokio::test]
 async fn many_rows_are_deleted_or_none_and_given_back_as_many_as_are_asked() {
     let mut lab = Lab::holding(BLOG).await;

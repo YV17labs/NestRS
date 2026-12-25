@@ -21,7 +21,7 @@ use crate::context::held_by;
 use crate::document_cost::{self, DocumentLimits};
 use crate::field_collection;
 use crate::filed_facts::FiledFacts;
-use crate::loader::LoaderSeeds;
+use crate::loader::{JudgedLoaders, LoaderSeeds};
 use crate::operation_units::{OperationRefusal, selected_operation};
 use crate::own_key::OwnKey;
 use crate::redact::unparsed;
@@ -140,6 +140,7 @@ impl Extension for RequestExtension {
             ctx,
             self.seeds
                 .seed(request)
+                .data(JudgedLoaders::new(Arc::clone(&self.seeds)))
                 .data(Arc::new(FiledFacts::default())),
         )
         .await

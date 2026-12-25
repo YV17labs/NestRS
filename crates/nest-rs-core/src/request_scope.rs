@@ -360,6 +360,15 @@ impl AnswerContext {
         self.0.is_none()
     }
 
+    /// Whether `other` captured the very values this did.
+    pub fn alike(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(held), Some(other)) => held.alike(other),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Run `fut` with what was captured merged over the running unit's values.
     pub fn scope<F: Future>(&self, fut: F) -> impl Future<Output = F::Output> + use<F> {
         let added = self.0.clone();

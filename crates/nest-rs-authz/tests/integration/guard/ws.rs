@@ -9,8 +9,8 @@ use nest_rs_http::HttpView;
 use nest_rs_testing::{LogCapture, TestApp};
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
 
-use super::{assert_refused_at_the_request, rules_read};
-use crate::widget;
+use super::{assert_refused_at_the_request, gear, rules_read};
+use crate::widget::{self, Widget};
 use crate::ws::message_as;
 
 const PATH: &str = "/ws/guard/visitor";
@@ -192,4 +192,65 @@ async fn the_boot_names_a_guard_of_the_request_beside_the_ability_guard_over_a_m
         .map(|line| line.field("guard"))
         .collect();
     assert_eq!(named, [Some("ActorGuard".to_owned())]);
+}
+
+/// Reads a widget, and withholds its name.
+#[injectable]
+#[derive(Default)]
+struct UnnamedRules;
+
+impl AbilityFactory for UnnamedRules {
+    type Actor = Actor;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, widget::Entity)
+            .fields([widget::Column::Id]);
+    }
+}
+
+type UnnamedGuard = AbilityGuard<UnnamedRules>;
+
+#[gateway(path = "/ws/guard/unnamed")]
+#[use_guards(ActorGuard, AuthzGuard)]
+struct UnnamedGateway;
+
+#[messages]
+impl UnnamedGateway {
+    #[subscribe_message("whole")]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Widget {
+        gear()
+    }
+
+    #[subscribe_message("unnamed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(UnnamedGuard)]
+    async fn unnamed(&self) -> Widget {
+        gear()
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [Rules, UnnamedRules, ActorGuard, AuthzGuard, UnnamedGuard, UnnamedGateway],
+)]
+struct UnnamedModule;
+
+/// Its gateway's policy reads the name, and so does the message beside it.
+#[tokio::test]
+async fn a_column_a_message_s_policy_withholds_is_withheld_whatever_its_gateway_s_reads() {
+    let app = TestApp::builder()
+        .module::<UnnamedModule>()
+        .build_ws()
+        .await
+        .expect("a message binding its own policy boots");
+
+    let whole = message_as(&app, "/ws/guard/unnamed", None, "whole").await;
+    assert_eq!(whole["data"]["name"], "gear", "{whole}");
+    let unnamed = message_as(&app, "/ws/guard/unnamed", None, "unnamed").await;
+    assert_eq!(unnamed["data"]["id"], 1, "{unnamed}");
+    assert!(unnamed["data"]["name"].is_null(), "{unnamed}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
 }

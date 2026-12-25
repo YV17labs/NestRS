@@ -40,3 +40,13 @@ fn assert_refused_at_the_request(boot: nest_rs_core::anyhow::Result<impl Sized>,
     assert!(refused.contains("at its request"), "{refused}");
     assert!(refused.contains("AbilityGuard"), "{refused}");
 }
+
+/// A widget, judged where the running unit builds it.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+fn gear() -> crate::widget::Widget {
+    crate::widget::Widget::from(&crate::widget::Model {
+        id: 1,
+        name: "gear".into(),
+        secret: "s".into(),
+    })
+}

@@ -73,6 +73,14 @@ callers must clear; the method's doc is the authority, not this list.
   `ExecutorScope::Job` — a job unit opened on a task spawned off a request —
   is read as an escape.
 
+**A statement the framework writes calls the server's own functions and
+operators alone.** Postgres prefers a nearer match another role left on the
+app's `search_path` (CVE-2018-1058), so each argument is cast to the very type
+the server's own takes, and a function taking any type says `pg_catalog.`; the
+path stays as the app set it, for its own triggers. A new statement joins
+`nest-rs-seaorm`'s e2e `search_path`, with a trap for each function and operator it
+calls.
+
 **No public function widens the unit it runs in.**
 `nest_rs::authz::with_ability` only narrows — the intersection with the
 ability the unit holds, the given one in a job, which holds none, nothing in

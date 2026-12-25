@@ -5,7 +5,8 @@
 //!
 //! The store is a named escape of `Repo` (`data-layer.md`): framework
 //! statements on a framework table, joining the transaction the unit already
-//! holds, never a developer's row.
+//! holds, never a developer's row, their arguments cast as that file asks
+//! (CVE-2018-1058).
 
 use std::any::Any;
 use std::sync::Arc;
@@ -42,8 +43,8 @@ const ROWS_PER_INSERT: usize = 1000;
 /// with what is left of its delay and how long ago it was written, on the
 /// database's clock.
 const CLAIM: &str = "SELECT seq, queue, job_id, sealed, unique_key, attempts, \
-     (EXTRACT(EPOCH FROM GREATEST(due_at - now(), interval '0')) * 1000)::bigint AS due_in_ms, \
-     (EXTRACT(EPOCH FROM GREATEST(now() - written_at, interval '0')) * 1000)::bigint AS waited_ms \
+     (EXTRACT(EPOCH FROM GREATEST(due_at - now(), interval '0')) * 1000::numeric)::bigint AS due_in_ms, \
+     (EXTRACT(EPOCH FROM GREATEST(now() - written_at, interval '0')) * 1000::numeric)::bigint AS waited_ms \
      FROM nestrs_outbox \
      WHERE next_attempt_at <= now() \
      ORDER BY seq \
@@ -264,7 +265,7 @@ impl OutboxClaim for SeaOrmClaim {
                 retry
                     .iter()
                     .map(|(seq, wait)| format!(
-                        "({seq}::bigint, {}::bigint)",
+                        "({seq}::bigint, {}::float8)",
                         i64::try_from(wait.as_millis()).unwrap_or(i64::MAX)
                     ))
                     .collect::<Vec<_>>()
@@ -317,7 +318,7 @@ where
             }
             // The statement's own clock, the nearest to the commit it can read.
             sql.push_str(&format!(
-                "(${}, ${}, ${}, ${}, clock_timestamp() + ${}::bigint * interval '1 millisecond')",
+                "(${}, ${}, ${}, ${}, clock_timestamp() + ${}::bigint::float8 * interval '1 millisecond')",
                 at + 1,
                 at + 2,
                 at + 3,
@@ -443,7 +444,7 @@ pub(crate) mod tests {
         };
         assert!(
             statement.sql.ends_with(
-                "($6, $7, $8, $9, clock_timestamp() + $10::bigint * interval '1 millisecond')"
+                "($6, $7, $8, $9, clock_timestamp() + $10::bigint::float8 * interval '1 millisecond')"
             ),
             "{}",
             statement.sql

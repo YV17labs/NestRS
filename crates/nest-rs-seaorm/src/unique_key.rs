@@ -44,6 +44,8 @@ pub(crate) struct UniqueKeys(HashMap<(String, String, String), Vec<String>>);
 /// One row per key column, in the key's order: `$1` the registered tables, `$2`
 /// their schemas, `''` for a table the search path finds. A violation reports a
 /// partition and the partition's index, so `pg_inherits` is walked from each.
+/// `unnest` takes any array, so an `unnest(int2[])` another role left on the app's
+/// search path would be nearer than the server's own (CVE-2018-1058).
 #[cfg(any(feature = "http", feature = "graphql"))]
 const CATALOG: &str = r#"
 WITH RECURSIVE registered AS (
@@ -64,7 +66,7 @@ JOIN pg_index x ON x.indrelid = registered.table_oid
 JOIN pg_class t ON t.oid = x.indrelid
 JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_class i ON i.oid = x.indexrelid
-CROSS JOIN LATERAL unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
+CROSS JOIN LATERAL pg_catalog.unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
 WHERE x.indisunique
   AND x.indexprs IS NULL

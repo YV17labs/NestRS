@@ -155,7 +155,7 @@ nest-rs-authz = { path = "../nest-rs-authz", features = ["graphql", "ws", "mcp"]
 # certificate of the Postgres double the pool must refuse to log in to;
 # `queue` arms the outbox of a test app binding a queue backend, as the relay
 # does at boot.
-nest-rs-testing = { path = "../nest-rs-testing", features = ["http", "orm", "queue", "tls", "ws"] }
+nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "http", "orm", "queue", "tls", "ws"] }
 # The pool's default budget is pinned below the authentication guard's net.
 nest-rs-authn = { path = "../nest-rs-authn" }
 # The `executor` e2e emits under a caller's own transaction, a live `BEGIN`: the

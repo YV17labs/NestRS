@@ -447,9 +447,13 @@ dependency cycle.** What they guarantee:
   guards attached an ability its request does not carry, the batch carries it too,
   and the field reads the loaders of its judgement (`JudgedLoaders`), which the
   fields under the very same ability share and no other's keys join.
-- **A guard over another policy narrows the ability it finds** (`AuthzGuard<F>` at
-  a unit whose request ran under another factory's): the unit keeps what both grant,
-  so a host opens nothing its endpoint refuses. The ability says whose policy defined it.
+- **A guard over another policy narrows the ability it finds** (`AuthzGuard<F>` at a
+  unit whose request ran under another factory's): the unit keeps what both grant, so a
+  host opens nothing its endpoint refuses. The ability holds the set of policies applied
+  to it, one of which changes nothing again, and keeps what it was narrowed to under
+  each further one (`narrowing.rs`), so every row under a policy shares one ability and
+  one set of loaders; `with_ability` keeps the set, and a visitor's is narrowed to
+  visitor rules.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

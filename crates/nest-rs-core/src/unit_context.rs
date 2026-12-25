@@ -32,7 +32,7 @@ use crate::served_address::ServedAddress;
 /// names none.
 #[derive(RefCast)]
 #[repr(transparent)]
-pub struct UnitContext<'a, V: ?Sized = AnyView> {
+pub struct UnitContext<'a, V: ?Sized = EveryEdge> {
     unit: Dispatched<'a>,
     seen_as: PhantomData<fn(&V)>,
 }
@@ -281,7 +281,7 @@ pub trait UnitView: Any + Send {
 
 /// The units of every edge: what a layer naming no view runs on, and what
 /// [`UnitContext<'_>`](UnitContext) reads a unit as.
-pub struct AnyView {
+pub struct EveryEdge {
     /// Unsized, so the compiler holds it apart from every edge's view and a
     /// layer naming none is one of each.
     _units: [()],

@@ -17,7 +17,7 @@ error[E0277]: `HttpConfig` is not an edge's view
 note: required by a bound in `nest_rs::core::Interceptor`
   --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
    |
-   | pub trait Interceptor<V: UnitsOf + ?Sized = AnyView>: Layer {
+   | pub trait Interceptor<V: UnitsOf + ?Sized = EveryEdge>: Layer {
    |                          ^^^^^^^ required by this bound in `Interceptor`
 
 error[E0277]: `HttpConfig` is not an edge's view
@@ -39,5 +39,5 @@ error[E0277]: `HttpConfig` is not an edge's view
 note: required by a bound in `nest_rs::core::ExceptionFilter`
   --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
    |
-   | pub trait ExceptionFilter<V: UnitsOf + ?Sized = AnyView>: Layer {
+   | pub trait ExceptionFilter<V: UnitsOf + ?Sized = EveryEdge>: Layer {
    |                              ^^^^^^^ required by this bound in `ExceptionFilter`

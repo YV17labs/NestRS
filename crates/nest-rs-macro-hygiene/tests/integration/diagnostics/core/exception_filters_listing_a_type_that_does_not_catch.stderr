@@ -17,7 +17,7 @@ help: the trait `nest_rs_core::exception_filter::ListedExceptionFilter` is not i
 note: required by a bound in `GlobalExceptionFilters`
   --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
    |
-   | pub struct GlobalExceptionFilters<F, V = AnyView>(PhantomData<fn(&V) -> F>)
+   | pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
    | where
    |     F: GlobalExceptionFilterList<V>,
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalExceptionFilters`

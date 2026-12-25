@@ -60,7 +60,7 @@ view of the edge it is written for:
 
 ```rust title="nest_rs::core::Interceptor"
 #[async_trait]
-pub trait Interceptor<V = AnyView>: Layer {
+pub trait Interceptor<V = EveryEdge>: Layer {
     async fn intercept(&self, cx: &mut UnitContext<'_, V>, next: Next<'_>) -> Outcome;
 }
 ```

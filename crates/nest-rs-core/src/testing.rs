@@ -20,7 +20,7 @@ use crate::interceptor::{Interceptor, InterceptorSpec, Next};
 use crate::layer::Layer;
 use crate::operation_log::{__private::declare_unit, Kind, Unit};
 use crate::outcome::{__private::settled, Failure, Outcome};
-use crate::unit_context::{AnyView, EdgeView, UnitContext, UnitView};
+use crate::unit_context::{EdgeView, EveryEdge, UnitContext, UnitView};
 
 /// Makes a double a test provides by hand the provider a pool's entry must be:
 /// registering nothing, it leaves what the test provided standing.
@@ -39,17 +39,17 @@ pub(crate) use provided_by_hand;
 
 /// `I`, naming no view, as a site binds it.
 pub(crate) fn interceptor<I: Interceptor>() -> InterceptorSpec {
-    crate::interceptor::interceptor::<AnyView, I>()
+    crate::interceptor::interceptor::<EveryEdge, I>()
 }
 
 /// `F`, naming no view, as a site binds it.
 pub(crate) fn exception_filter<F: ExceptionFilter>() -> ExceptionFilterSpec {
-    crate::exception_filter::exception_filter::<AnyView, F>()
+    crate::exception_filter::exception_filter::<EveryEdge, F>()
 }
 
 /// `I`, naming no view, brought at the unit stage.
 pub(crate) fn register_interceptor<I: Interceptor>(builder: ContainerBuilder) -> ContainerBuilder {
-    crate::interceptor::__private::register_interceptor::<AnyView, I>(builder)
+    crate::interceptor::__private::register_interceptor::<EveryEdge, I>(builder)
 }
 
 /// The unit the fake edge dispatches.

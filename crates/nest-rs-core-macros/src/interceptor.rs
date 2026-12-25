@@ -13,7 +13,7 @@ use crate::injectable::{InjectableScope, provider};
 pub(crate) fn interceptor(args: TokenStream, input: TokenStream) -> TokenStream {
     let expanded = parse_view(args.into()).and_then(|view| {
         let item = parse_provider_host(input.into())?;
-        let view = view.map_or_else(|| quote!(::nest_rs_core::AnyView), |view| quote!(#view));
+        let view = view.map_or_else(|| quote!(::nest_rs_core::EveryEdge), |view| quote!(#view));
         let registered = quote! {
             ::nest_rs_core::__private::register_interceptor::<#view, Self>(builder)
         };

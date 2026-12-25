@@ -13,10 +13,10 @@ use crate::interceptor::{Interceptor, Next};
 use crate::layer::Layer;
 use crate::operation_log::Unit;
 use crate::outcome::{Failure, Outcome};
-use crate::unit_context::{AnyView, EdgeView, UnitContext};
+use crate::unit_context::{EdgeView, EveryEdge, UnitContext};
 
 /// The units a layer runs on, by the view its impl names: one edge's, or, when
-/// it names none, every edge's ([`AnyView`]). Sealed.
+/// it names none, every edge's ([`EveryEdge`]). Sealed.
 // The words of [`EdgeView`], which rustc says in place of these where the bound
 // is a struct's.
 #[diagnostic::on_unimplemented(
@@ -33,7 +33,7 @@ pub trait UnitsOf: sealed::Sealed + 'static {
     fn named<'c, 'a>(cx: &'c mut UnitContext<'a>) -> Option<&'c mut UnitContext<'a, Self>>;
 }
 
-impl UnitsOf for AnyView {
+impl UnitsOf for EveryEdge {
     fn holds(_: Unit) -> bool {
         true
     }
@@ -54,10 +54,10 @@ impl<V: EdgeView> UnitsOf for V {
 }
 
 mod sealed {
-    use crate::unit_context::{AnyView, EdgeView};
+    use crate::unit_context::{EdgeView, EveryEdge};
 
     pub trait Sealed {}
-    impl Sealed for AnyView {}
+    impl Sealed for EveryEdge {}
     impl<V: EdgeView> Sealed for V {}
 }
 

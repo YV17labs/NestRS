@@ -270,7 +270,7 @@ mod tests {
     };
     use crate::unit_context::new_unit_context;
     use crate::{
-        AmbientValue, AnyView, Caught, ExceptionFilter, Interceptor, Layer, Next, async_trait,
+        AmbientValue, Caught, EveryEdge, ExceptionFilter, Interceptor, Layer, Next, async_trait,
     };
 
     struct UnitStage;
@@ -1014,7 +1014,7 @@ mod tests {
             .provide(Declining);
         let builder = declare_global::<dyn ErasedExceptionFilter, ExceptionFilterSpec>(
             builder,
-            std::any::TypeId::of::<AnyView>(),
+            std::any::TypeId::of::<EveryEdge>(),
             filters.into_iter().map(|spec| spec.0).collect(),
             Vec::new(),
         );

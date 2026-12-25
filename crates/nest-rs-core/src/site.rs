@@ -464,7 +464,7 @@ mod tests {
         JobView, RUN, Recording, SEND, exception_filter, interceptor, provided_by_hand,
         register_interceptor,
     };
-    use crate::{AnyView, Caught, ExceptionFilter, Next, Outcome, UnitContext, async_trait};
+    use crate::{Caught, EveryEdge, ExceptionFilter, Next, Outcome, UnitContext, async_trait};
 
     struct First;
     struct Second;
@@ -499,7 +499,7 @@ mod tests {
     fn app_lists(builder: ContainerBuilder, specs: Vec<InterceptorSpec>) -> ContainerBuilder {
         declare_global::<dyn Interceptor, InterceptorSpec>(
             builder,
-            TypeId::of::<AnyView>(),
+            TypeId::of::<EveryEdge>(),
             specs.into_iter().map(|spec| spec.0).collect(),
             Vec::new(),
         )

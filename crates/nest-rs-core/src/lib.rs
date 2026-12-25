@@ -253,7 +253,7 @@ pub use wiring::WiringContribution;
 // An app names none of these, and rustc's errors do: beneath `__private` it
 // would print their whole path.
 #[doc(hidden)]
-pub use unit_context::{AnyView, EdgeView};
+pub use unit_context::{EdgeView, EveryEdge};
 #[doc(hidden)]
 pub use viewed::UnitsOf;
 

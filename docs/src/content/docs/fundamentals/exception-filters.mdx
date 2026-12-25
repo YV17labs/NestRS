@@ -134,7 +134,7 @@ reaches it:
 
 ```rust title="nest_rs::core::ExceptionFilter"
 #[async_trait]
-pub trait ExceptionFilter<V = AnyView>: Layer {
+pub trait ExceptionFilter<V = EveryEdge>: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
     /// client's middlewares' failure under the umbrella's `reqwest` feature, a

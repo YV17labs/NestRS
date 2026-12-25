@@ -17,7 +17,7 @@ use crate::layer_chain::__private::{GlobalLayer, ResolvedLayer};
 use crate::layer_chain::LayerSpec;
 use crate::outcome::{Failure, Outcome, Settled};
 use crate::problem::Problem;
-use crate::unit_context::{AnyView, EdgeView, UnitContext};
+use crate::unit_context::{EdgeView, EveryEdge, UnitContext};
 use crate::viewed::{UnitsOf, Viewed};
 
 /// Answers a unit that failed with its [`Exception`](Self::Exception), found
@@ -63,7 +63,7 @@ use crate::viewed::{UnitsOf, Viewed};
             `GlobalExceptionFilters<(…), HttpView>`"
 )]
 #[async_trait]
-pub trait ExceptionFilter<V: UnitsOf + ?Sized = AnyView>: Layer {
+pub trait ExceptionFilter<V: UnitsOf + ?Sized = EveryEdge>: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
     /// client's middlewares' failure under the umbrella's `reqwest` feature, a
@@ -206,7 +206,7 @@ fn layer_spec<V: UnitsOf + ?Sized, F: ExceptionFilter<V>>()
 /// # Ok(())
 /// # }
 /// ```
-pub struct GlobalExceptionFilters<F, V = AnyView>(PhantomData<fn(&V) -> F>)
+pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
 where
     F: GlobalExceptionFilterList<V>,
     V: UnitsOf + ?Sized;
@@ -223,7 +223,7 @@ where
             catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — \
             beside `Layer`"
 )]
-pub trait ListedExceptionFilter<V: UnitsOf + ?Sized = AnyView>: ExceptionFilter<V> {}
+pub trait ListedExceptionFilter<V: UnitsOf + ?Sized = EveryEdge>: ExceptionFilter<V> {}
 
 #[diagnostic::do_not_recommend]
 impl<V: UnitsOf + ?Sized, F: ExceptionFilter<V>> ListedExceptionFilter<V> for F {}
@@ -237,7 +237,7 @@ impl<V: UnitsOf + ?Sized, F: ExceptionFilter<V>> ListedExceptionFilter<V> for F 
             HttpView>`",
     note = "a list is a tuple of one to eight exception filters, and one alone keeps its comma"
 )]
-pub trait GlobalExceptionFilterList<V: ?Sized = AnyView>: listed::Listed<V> + 'static {
+pub trait GlobalExceptionFilterList<V: ?Sized = EveryEdge>: listed::Listed<V> + 'static {
     /// Each filter's spec, in order.
     #[doc(hidden)]
     fn __specs() -> Vec<LayerSpec<dyn __private::ErasedExceptionFilter>>;
@@ -372,7 +372,7 @@ mod tests {
             type_id: TypeId::of::<F>(),
             name: type_name::<F>(),
             source: LayerSite::Method,
-            layer: Arc::new(Viewed::<AnyView, F>::new(Arc::new(filter))),
+            layer: Arc::new(Viewed::<EveryEdge, F>::new(Arc::new(filter))),
         }
     }
 

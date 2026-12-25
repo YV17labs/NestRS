@@ -14,10 +14,10 @@ attribute. `impl Interceptor` names none and runs on every edge, as every layer 
 writes a line for it, and one that read its view by hand loses some. Correctness decided.
 
 - One blanket impl makes a layer naming no view one of every view, which coherence allows
-  because `AnyView`, the default no app writes, is unsized and no edge's view is.
-- `AnyView`, `UnitsOf` and `EdgeView` are `#[doc(hidden)]` at the crate's root rather than under
+  because `EveryEdge`, the default no app writes, is unsized and no edge's view is.
+- `EveryEdge`, `UnitsOf` and `EdgeView` are `#[doc(hidden)]` at the crate's root rather than under
   `__private`: rustc prints the path it finds, and an error reading
-  `nest_rs::core::__private::AnyView` sends its reader to a door that is closed.
+  `nest_rs::core::__private::EveryEdge` sends its reader to a door that is closed.
 - An app's list is of one set of units, `GlobalInterceptors<(…)>` or
   `GlobalInterceptors<(…), HttpView>`, each declared once. It is filtered as a site is composed,
   so a layer of one edge costs the others nothing.

@@ -113,7 +113,7 @@ macro_rules! __global_layer_pool {
         }
     };
     (@units $view:ident) => { ::std::any::TypeId::of::<$view>() };
-    (@units) => { ::std::any::TypeId::of::<$crate::AnyView>() };
+    (@units) => { ::std::any::TypeId::of::<$crate::EveryEdge>() };
     (@specs [$($view:ident)?] $spec:ident [$($made:expr,)*];) => { ::std::vec![$($made),*] };
     (@specs [$($view:ident)?] $spec:ident [$($made:expr,)*]; $head:ident $($tail:ident)*) => {
         $crate::__global_layer_pool!(

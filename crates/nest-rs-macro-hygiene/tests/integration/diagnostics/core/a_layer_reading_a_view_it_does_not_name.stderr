@@ -17,11 +17,11 @@ note: required by a bound in `UnitContext::<'_, V>::view`
    |         Self: NamesAView<View = V>,
    |               ^^^^^^^^^^^^^^^^^^^^ required by this bound in `UnitContext::<'_, V>::view`
 
-error[E0599]: no method named `response` found for reference `&AnyView` in the current scope
+error[E0599]: no method named `response` found for reference `&EveryEdge` in the current scope
   --> tests/integration/diagnostics/core/a_layer_reading_a_view_it_does_not_name.rs:15:27
    |
 15 |         let _ = cx.view().response();
-   |                           ^^^^^^^^ method not found in `&AnyView`
+   |                           ^^^^^^^^ method not found in `&EveryEdge`
 
 error[E0277]: this layer names no edge's view, so its context has none to read
   --> tests/integration/diagnostics/core/a_layer_reading_a_view_it_does_not_name.rs:28:20

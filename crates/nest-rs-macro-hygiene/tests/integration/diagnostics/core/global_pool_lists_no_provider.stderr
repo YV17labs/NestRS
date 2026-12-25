@@ -24,7 +24,7 @@ help: the trait `Discoverable` is not implemented for `Audit`
 note: required by a bound in `GlobalInterceptors`
   --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
    |
-   | pub struct GlobalInterceptors<I, V = AnyView>(PhantomData<fn(&V) -> I>)
+   | pub struct GlobalInterceptors<I, V = EveryEdge>(PhantomData<fn(&V) -> I>)
    | where
    |     I: GlobalInterceptorList<V>,
    |        ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalInterceptors`

@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex};
 
 use nest_rs_core::__private::InjectedFactory;
 use nest_rs_core::{
-    AccessGraphError, App, Caught, Container, ContainerBuilder, Discoverable, ExceptionFilter,
-    GlobalExceptionFilters, GlobalInterceptors, Interceptor, LateOptionalDependencyError, Layer,
-    MissingDependencyError, Next, Outcome, OverriddenDependencyError, ProviderCycleError,
-    ReachableProviders, Registering, ScopeViolationError, ScopedLayerError, UnbuiltCause,
-    UnbuiltProviderError, UnitContext, async_trait, hooks, injectable, module,
+    AccessGraphError, App, Caught, Container, ContainerBuilder, Discoverable, Edge, EdgeView,
+    ExceptionFilter, GlobalExceptionFilters, GlobalInterceptors, Interceptor,
+    LateOptionalDependencyError, Layer, MissingDependencyError, Next, Outcome,
+    OverriddenDependencyError, ProviderCycleError, ReachableProviders, Registering,
+    ScopeViolationError, ScopedLayerError, UnbuiltCause, UnbuiltProviderError, UnitContext,
+    UnitView, async_trait, hooks, injectable, module,
 };
 
 use crate::refused_boot;
@@ -229,6 +230,61 @@ struct ListsItInTwoPools;
 async fn a_layer_two_lists_name_registers_once() {
     let app = booted::<ListsItInTwoPools>().await;
     assert!(app.container().get::<InTwoPools>().is_some());
+}
+
+struct JobView;
+impl EdgeView for JobView {
+    const EDGE: Edge = Edge::Queue;
+}
+impl UnitView for JobView {}
+
+layer!(ListedByBoth);
+
+#[module(providers = [
+    GlobalInterceptors<(ListedByBoth,)>,
+    GlobalInterceptors<(ListedByBoth,), JobView>,
+])]
+struct ListsBothUnits;
+
+#[module(providers = [GlobalInterceptors<(ListedByBoth, ListedByBoth)>])]
+struct ListsEveryEdge;
+
+#[module(providers = [GlobalInterceptors<(ListedByBoth, ListedByBoth), JobView>])]
+struct ListsJobs;
+
+#[tokio::test]
+async fn a_list_is_declared_once_for_the_units_it_runs_on() {
+    booted::<ListsBothUnits>().await;
+
+    for (second, named) in [
+        (
+            App::builder()
+                .module::<ListsBothUnits>()
+                .module::<ListsEveryEdge>(),
+            [
+                "`GlobalInterceptors<(ListedByBoth,)>` in `ListsBothUnits`",
+                "`GlobalInterceptors<(ListedByBoth, ListedByBoth)>` in `ListsEveryEdge`",
+            ],
+        ),
+        (
+            App::builder()
+                .module::<ListsBothUnits>()
+                .module::<ListsJobs>(),
+            [
+                "`GlobalInterceptors<(ListedByBoth,), JobView>` in `ListsBothUnits`",
+                "`GlobalInterceptors<(ListedByBoth, ListedByBoth), JobView>` in `ListsJobs`",
+            ],
+        ),
+    ] {
+        let Err(refused) = second.build().await else {
+            panic!("one of two lists of the same units would run without the other");
+        };
+        let said = format!("{refused:#}");
+        assert!(said.contains("declared twice"), "{said}");
+        for named in named {
+            assert!(said.contains(named), "{named} in {said}");
+        }
+    }
 }
 
 layer!(InnerLayer);

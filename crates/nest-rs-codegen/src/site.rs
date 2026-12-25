@@ -16,6 +16,9 @@ pub struct SiteItems<'a> {
     pub self_ty: &'a Type,
     /// The dispatched method, which names every item.
     pub method: &'a syn::Ident,
+    /// The edge's view of the unit, the one its layers are held to:
+    /// `::nest_rs_<edge>::<Edge>View`.
+    pub view: TokenStream,
     /// The method's `#[cfg]` conditions, on every item.
     pub cfgs: &'a [TokenStream],
     /// The interceptors the host binds around each of its units, a `Vec`
@@ -52,6 +55,7 @@ pub fn site_items(site: &SiteItems<'_>) -> TokenStream {
     let SiteItems {
         self_ty,
         method,
+        view,
         cfgs,
         host_interceptors,
         host_exception_filters,
@@ -64,8 +68,8 @@ pub fn site_items(site: &SiteItems<'_>) -> TokenStream {
     let name = site_const_ident("site", method);
     let layers_fn = site_fn_ident("layers", method);
     let handler = handler_ref(self_ty, method);
-    let method_interceptors = interceptor_specs(interceptors);
-    let method_exception_filters = exception_filter_specs(exception_filters);
+    let method_interceptors = interceptor_specs(interceptors, view);
+    let method_exception_filters = exception_filter_specs(exception_filters, view);
     let (guards_fn, guard_stage) = match guards {
         Some(SiteGuards { build, declaration }) => {
             let guards_fn = site_fn_ident("guards", method);
@@ -150,6 +154,7 @@ mod tests {
         SiteItems {
             self_ty,
             method,
+            view: quote!(EdgeView),
             cfgs: &[],
             host_interceptors: quote!(Host::interceptors()),
             host_exception_filters: quote!(Host::filters()),
@@ -179,7 +184,7 @@ mod tests {
         let emitted = site_items(&site(&ty, &method, &timing, None)).to_string();
         for part in [
             "host_interceptors : Host :: interceptors ()",
-            "method_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < Timing > ()]",
+            "method_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < EdgeView , Timing > ()]",
             "host_exception_filters : Host :: filters ()",
             "method_exception_filters : :: std :: vec ! []",
             "global : GLOBAL",

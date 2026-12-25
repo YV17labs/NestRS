@@ -10,10 +10,7 @@
 
 use std::sync::Arc;
 
-use nest_rs_core::operation_log::Unit;
-use nest_rs_core::{
-    Edge, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor,
-};
+use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor};
 use nest_rs_guards::{RequiredScopes, Scope};
 use nest_rs_http::challenge::{BEARER, NoBearerChallenge};
 use nest_rs_http::{HeaderMap, HeaderValue, HttpView, Response, StatusCode, header};
@@ -24,23 +21,18 @@ use crate::metadata::ProtectedResourceMetadata;
 /// Infra interceptor brought by
 /// [`OAuthResourceModule`](crate::OAuthResourceModule), at the unit stage of
 /// every HTTP unit, around its guards.
-#[interceptor(stage = unit)]
+#[interceptor(stage = unit, view = HttpView)]
+#[derive(Layer)]
 pub(crate) struct OAuthResourceChallengeInterceptor {
     #[inject]
     metadata: Arc<ProtectedResourceMetadata>,
 }
 
-impl Layer for OAuthResourceChallengeInterceptor {
-    fn serves(&self, unit: Unit) -> bool {
-        unit.edge() == Some(Edge::Http)
-    }
-}
-
 #[async_trait]
-impl Interceptor for OAuthResourceChallengeInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for OAuthResourceChallengeInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        if let Some(response) = HttpView::of(cx)?.response_mut() {
+        if let Some(response) = cx.view_mut().response_mut() {
             self.stamp(response);
         }
         outcome

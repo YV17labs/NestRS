@@ -1,0 +1,83 @@
+error[E0277]: `AuditInterceptor` is not an interceptor of `EventsView` units
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:43:20
+   |
+43 | #[use_interceptors(AuditInterceptor)]
+   |                    ^^^^^^^^^^^^^^^^ bound at a site whose units are `EventsView`
+   |
+   = note: write `impl Interceptor<EventsView> for AuditInterceptor`, or `impl Interceptor for AuditInterceptor` to run on every edge's units — `async fn intercept(&self, cx: &mut UnitContext<'_, EventsView>, next: Next<'_>) -> Outcome` — beside `Layer`
+   = note: one written for a single edge is bound to its units: on a host of that edge, in `GlobalInterceptors<(…), HttpView>`, or by `#[interceptor(stage = unit, view = HttpView)]`
+help: the trait `Interceptor<EventsView>` is not implemented for `AuditInterceptor`
+      but trait `Interceptor<HttpView>` is implemented for it
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:16:1
+   |
+16 | impl Interceptor<HttpView> for AuditInterceptor {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `HttpView`, found `EventsView`
+note: required by a bound in `nest_rs::core::__private::interceptor`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   | pub fn interceptor<V: UnitsOf + ?Sized, I: Interceptor<V>>() -> InterceptorSpec {
+   |                                            ^^^^^^^^^^^^^^ required by this bound in `interceptor`
+
+error[E0277]: `AuditInterceptor` is not an interceptor of `EventsView` units
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:47:24
+   |
+47 |     #[use_interceptors(AuditInterceptor)]
+   |                        ^^^^^^^^^^^^^^^^ bound at a site whose units are `EventsView`
+   |
+   = note: write `impl Interceptor<EventsView> for AuditInterceptor`, or `impl Interceptor for AuditInterceptor` to run on every edge's units — `async fn intercept(&self, cx: &mut UnitContext<'_, EventsView>, next: Next<'_>) -> Outcome` — beside `Layer`
+   = note: one written for a single edge is bound to its units: on a host of that edge, in `GlobalInterceptors<(…), HttpView>`, or by `#[interceptor(stage = unit, view = HttpView)]`
+help: the trait `Interceptor<EventsView>` is not implemented for `AuditInterceptor`
+      but trait `Interceptor<HttpView>` is implemented for it
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:16:1
+   |
+16 | impl Interceptor<HttpView> for AuditInterceptor {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `HttpView`, found `EventsView`
+note: required by a bound in `nest_rs::core::__private::interceptor`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   | pub fn interceptor<V: UnitsOf + ?Sized, I: Interceptor<V>>() -> InterceptorSpec {
+   |                                            ^^^^^^^^^^^^^^ required by this bound in `interceptor`
+
+error[E0277]: `ConflictExceptionFilter` is not an exception filter of `EventsView` units
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:44:25
+   |
+44 | #[use_exception_filters(ConflictExceptionFilter)]
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^ bound at a site whose units are `EventsView`
+   |
+   = note: write `impl ExceptionFilter<EventsView> for ConflictExceptionFilter`, or `impl ExceptionFilter for ConflictExceptionFilter` to answer every edge's units — `type Exception`, the error it catches (`dyn Error + Send + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_, EventsView>) -> Caught` — beside `Layer`
+   = note: one written for a single edge is bound to its units: on a host of that edge, or in `GlobalExceptionFilters<(…), HttpView>`
+help: the trait `ExceptionFilter<EventsView>` is not implemented for `ConflictExceptionFilter`
+      but trait `ExceptionFilter<HttpView>` is implemented for it
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:27:1
+   |
+27 | impl ExceptionFilter<HttpView> for ConflictExceptionFilter {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `HttpView`, found `EventsView`
+note: required by a bound in `nest_rs::core::__private::exception_filter`
+  --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
+   |
+   | pub fn exception_filter<V: UnitsOf + ?Sized, F: ExceptionFilter<V>>() -> ExceptionFilterSpec {
+   |                                                 ^^^^^^^^^^^^^^^^^^ required by this bound in `exception_filter`
+
+error[E0277]: `ConflictExceptionFilter` is not an exception filter of `EventsView` units
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:48:29
+   |
+48 |     #[use_exception_filters(ConflictExceptionFilter)]
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^ bound at a site whose units are `EventsView`
+   |
+   = note: write `impl ExceptionFilter<EventsView> for ConflictExceptionFilter`, or `impl ExceptionFilter for ConflictExceptionFilter` to answer every edge's units — `type Exception`, the error it catches (`dyn Error + Send + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_, EventsView>) -> Caught` — beside `Layer`
+   = note: one written for a single edge is bound to its units: on a host of that edge, or in `GlobalExceptionFilters<(…), HttpView>`
+help: the trait `ExceptionFilter<EventsView>` is not implemented for `ConflictExceptionFilter`
+      but trait `ExceptionFilter<HttpView>` is implemented for it
+  --> tests/integration/diagnostics/events/layers_of_another_edge_on_a_listener.rs:27:1
+   |
+27 | impl ExceptionFilter<HttpView> for ConflictExceptionFilter {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `HttpView`, found `EventsView`
+note: required by a bound in `nest_rs::core::__private::exception_filter`
+  --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
+   |
+   | pub fn exception_filter<V: UnitsOf + ?Sized, F: ExceptionFilter<V>>() -> ExceptionFilterSpec {
+   |                                                 ^^^^^^^^^^^^^^^^^^ required by this bound in `exception_filter`

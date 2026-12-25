@@ -78,14 +78,13 @@ pub(crate) fn controller(args: TokenStream, input: TokenStream) -> TokenStream {
     let injected_optional = injected_optional_fns(&opt_keys, &opt_names);
     let injected_remedies = injected_remedies_fn(&remedies);
 
-    let interceptor_specs = interceptor_specs(&interceptors);
+    let view = quote!(::nest_rs_http::HttpView);
+    let interceptor_specs = interceptor_specs(&interceptors, &view);
     let guard_specs = scoped_specs(&guards, quote!(dyn ::nest_rs_guards::Guard));
-    let capability_bounds = guard_capability_bounds(
-        guards.iter(),
-        quote!(::nest_rs_guards::GuardFor<::nest_rs_http::HttpView>),
-    );
+    let capability_bounds =
+        guard_capability_bounds(guards.iter(), quote!(::nest_rs_guards::GuardFor<#view>));
     let pipe_specs = scoped_specs(&pipes, quote!(dyn ::nest_rs_pipes::GlobalPipe));
-    let exception_filter_specs = exception_filter_specs(&exception_filters);
+    let exception_filter_specs = exception_filter_specs(&exception_filters, &view);
 
     let residency = pair::HTTP.host_residency(&name, &item.generics);
     let host_fns = host_trait_fns();

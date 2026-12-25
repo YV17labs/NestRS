@@ -1,11 +1,10 @@
 //! [`EventsView`] — what a layer reads of the listener call it runs around,
 //! and how it skips one.
 
-use nest_rs_core::{Settled, UnitView};
+use nest_rs_core::{Edge, EdgeView, Settled, UnitView};
 
-/// The events edge's view of one listener call, reached through
-/// [`UnitContext::switch_to`](nest_rs_core::UnitContext::switch_to): the event
-/// it was emitted for and the listener it calls.
+/// The events edge's view of one listener call, which a layer written for them
+/// names: the event it was emitted for and the listener it calls.
 ///
 /// A layer settles the call without running it through [`skip`](Self::skip):
 ///
@@ -18,11 +17,10 @@ use nest_rs_core::{Settled, UnitView};
 /// struct BackfillingInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for BackfillingInterceptor {
-///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-///         if let Some(call) = cx.switch_to_mut::<EventsView>()
-///             && call.listener().starts_with("AuditListener::")
-///         {
+/// impl Interceptor<EventsView> for BackfillingInterceptor {
+///     async fn intercept(&self, cx: &mut UnitContext<'_, EventsView>, next: Next<'_>) -> Outcome {
+///         let call = cx.view_mut();
+///         if call.listener().starts_with("AuditListener::") {
 ///             return Ok(call.skip());
 ///         }
 ///         next.run(cx).await
@@ -59,6 +57,10 @@ impl EventsView {
     pub fn skip(&mut self) -> Settled {
         nest_rs_core::__private::settled()
     }
+}
+
+impl EdgeView for EventsView {
+    const EDGE: Edge = Edge::Events;
 }
 
 impl UnitView for EventsView {}

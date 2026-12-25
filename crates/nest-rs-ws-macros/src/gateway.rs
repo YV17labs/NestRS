@@ -71,8 +71,10 @@ pub(crate) fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
     let injected_remedies = injected_remedies_fn(&remedies);
 
     let edge_guard_specs = scoped_specs(&guards, quote!(dyn ::nest_rs_guards::Guard));
-    let interceptor_specs = interceptor_specs(&interceptors);
-    let exception_filter_specs = exception_filter_specs(&exception_filters);
+    // They run around each message, never around the upgrade.
+    let view = quote!(::nest_rs_ws::WsView);
+    let interceptor_specs = interceptor_specs(&interceptors, &view);
+    let exception_filter_specs = exception_filter_specs(&exception_filters, &view);
     let pipe_specs = scoped_specs(&pipes, quote!(dyn ::nest_rs_ws::__private::GlobalPipe));
     // The upgrade is an HTTP `GET`: a gateway-scope guard declares
     // `GuardFor<HttpView>`, not the `GuardFor<WsView>` per-event ones owe.

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_graphql::parser::types::OperationType;
-use nest_rs_core::{ServedAddress, UnitView};
+use nest_rs_core::{Edge, EdgeView, ServedAddress, UnitView};
 use nest_rs_http::CarriedView;
 
 use crate::filed_facts::FiledFacts;
@@ -33,6 +33,10 @@ pub struct GraphqlView {
     role: FieldRole,
     /// What the operation already filed, for a unit run once per parent.
     filed: Option<Arc<FiledFacts>>,
+}
+
+impl EdgeView for GraphqlView {
+    const EDGE: Edge = Edge::Graphql;
 }
 
 impl UnitView for GraphqlView {

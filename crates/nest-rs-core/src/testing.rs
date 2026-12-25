@@ -11,13 +11,16 @@ use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 
+use crate::container::ContainerBuilder;
 use crate::dispatch::{BoxFuture, GuardStage, Tail};
+use crate::edge::Edge;
+use crate::exception_filter::{ExceptionFilter, ExceptionFilterSpec};
 use crate::handler::{Handler, HandlerDeclaration, MetaLevels, Posture, declare_handler};
+use crate::interceptor::{Interceptor, InterceptorSpec, Next};
 use crate::layer::Layer;
 use crate::operation_log::{__private::declare_unit, Kind, Unit};
 use crate::outcome::{__private::settled, Failure, Outcome};
-use crate::unit_context::{UnitContext, UnitView};
-use crate::{Interceptor, Next};
+use crate::unit_context::{AnyView, EdgeView, UnitContext, UnitView};
 
 /// Makes a double a test provides by hand the provider a pool's entry must be:
 /// registering nothing, it leaves what the test provided standing.
@@ -34,11 +37,26 @@ macro_rules! provided_by_hand {
 }
 pub(crate) use provided_by_hand;
 
+/// `I`, naming no view, as a site binds it.
+pub(crate) fn interceptor<I: Interceptor>() -> InterceptorSpec {
+    crate::interceptor::interceptor::<AnyView, I>()
+}
+
+/// `F`, naming no view, as a site binds it.
+pub(crate) fn exception_filter<F: ExceptionFilter>() -> ExceptionFilterSpec {
+    crate::exception_filter::exception_filter::<AnyView, F>()
+}
+
+/// `I`, naming no view, brought at the unit stage.
+pub(crate) fn register_interceptor<I: Interceptor>(builder: ContainerBuilder) -> ContainerBuilder {
+    crate::interceptor::__private::register_interceptor::<AnyView, I>(builder)
+}
+
 /// The unit the fake edge dispatches.
 pub(crate) const MESSAGE: Unit =
     declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
 
-/// A unit of another edge, which a layer may decline to serve.
+/// A unit of another edge.
 pub(crate) const JOB: Unit = declare_unit(
     "nest-rs-queue",
     "nest_rs::queue",
@@ -75,7 +93,20 @@ pub(crate) static RUN: Handler = declare_handler::<Jobs>(HandlerDeclaration {
 #[derive(Default)]
 pub(crate) struct TrailView(Mutex<Vec<String>>);
 
+impl EdgeView for TrailView {
+    const EDGE: Edge = Edge::Ws;
+}
+
 impl UnitView for TrailView {}
+
+/// The other edge's view.
+pub(crate) struct JobView;
+
+impl EdgeView for JobView {
+    const EDGE: Edge = Edge::Queue;
+}
+
+impl UnitView for JobView {}
 
 impl TrailView {
     pub(crate) fn new() -> Self {
@@ -105,7 +136,6 @@ pub(crate) fn record(cx: &UnitContext<'_>, step: impl Into<String>) {
 pub(crate) struct Recording<M> {
     name: &'static str,
     priority: i8,
-    serves: Option<Unit>,
     marker: PhantomData<fn() -> M>,
 }
 
@@ -116,7 +146,6 @@ impl<M> Recording<M> {
         Self {
             name,
             priority: 0,
-            serves: None,
             marker: PhantomData,
         }
     }
@@ -124,23 +153,11 @@ impl<M> Recording<M> {
     pub(crate) const fn with_priority(self, priority: i8) -> Self {
         Self { priority, ..self }
     }
-
-    /// Serving `unit` alone.
-    pub(crate) const fn serving(self, unit: Unit) -> Self {
-        Self {
-            serves: Some(unit),
-            ..self
-        }
-    }
 }
 
 impl<M: 'static> Layer for Recording<M> {
     fn priority(&self) -> i8 {
         self.priority
-    }
-
-    fn serves(&self, unit: Unit) -> bool {
-        self.serves.is_none_or(|served| served == unit)
     }
 }
 

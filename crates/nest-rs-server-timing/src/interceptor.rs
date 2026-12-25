@@ -2,10 +2,8 @@ use std::time::Instant;
 
 use nest_rs_config::ConfigModule;
 use nest_rs_core::__private::register_interceptor;
-use nest_rs_core::operation_log::Unit;
 use nest_rs_core::{
-    ContainerBuilder, Discoverable, Edge, Interceptor, Layer, Next, Outcome, UnitContext,
-    async_trait,
+    ContainerBuilder, Discoverable, Interceptor, Layer, Next, Outcome, UnitContext, async_trait,
 };
 use nest_rs_guards::__private::RefusalMark;
 use nest_rs_http::{HeaderName, HttpView, StatusCode};
@@ -41,19 +39,14 @@ fn streams_events(response: &nest_rs_http::Response) -> bool {
 
 /// The unit-stage interceptor timing every HTTP unit — a route, a self-mount's
 /// request, what the router answers itself — its refusals aside.
+#[derive(Layer)]
 pub(crate) struct ServerTimingInterceptor;
 
-impl Layer for ServerTimingInterceptor {
-    fn serves(&self, unit: Unit) -> bool {
-        unit.edge() == Some(Edge::Http)
-    }
-}
-
 #[async_trait]
-impl Interceptor for ServerTimingInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for ServerTimingInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let timings = Timings::default();
-        HttpView::of(cx)?
+        cx.view_mut()
             .request_mut()
             .extensions_mut()
             .insert(timings.clone());
@@ -67,7 +60,7 @@ impl Interceptor for ServerTimingInterceptor {
         if refused.is_marked() {
             return outcome;
         }
-        let Some(response) = HttpView::of(cx)?.response_mut() else {
+        let Some(response) = cx.view_mut().response_mut() else {
             return outcome;
         };
         if UNTIMED.contains(&response.status()) || streams_events(response) {
@@ -103,7 +96,7 @@ impl Discoverable for ServerTimingInterceptor {
         if !config.enabled.is_open() {
             return builder;
         }
-        register_interceptor::<Self>(builder.provide(ServerTimingInterceptor))
+        register_interceptor::<HttpView, Self>(builder.provide(ServerTimingInterceptor))
     }
 }
 

@@ -182,6 +182,7 @@ mod type_name;
 pub mod unit;
 mod unit_context;
 mod uri;
+mod viewed;
 mod way_down;
 mod wiring;
 
@@ -246,7 +247,8 @@ pub use trace_context::{
     current_tracestate,
 };
 pub use transport::{Listening, MAX_STOP_BOUND, Transport, TransportContribution};
-pub use unit_context::{Peer, UnitContext, UnitView};
+pub use unit_context::{AnyView, EdgeView, Peer, UnitContext, UnitView};
+pub use viewed::UnitsOf;
 pub use wiring::WiringContribution;
 
 #[doc(hidden)]
@@ -700,8 +702,7 @@ pub use nest_rs_core_macros::interceptor;
 /// Implement [`Layer`](trait@Layer) — the trait every layer family extends —
 /// so a guard, an interceptor, an exception filter or a global pipe writes
 /// only its family's trait. `#[layer(priority = …)]` orders it within one
-/// site of its stage, lower first; a layer choosing the units it serves
-/// ([`Layer::serves`]) writes the impl by hand.
+/// site of its stage, lower first.
 ///
 /// ```
 /// use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};

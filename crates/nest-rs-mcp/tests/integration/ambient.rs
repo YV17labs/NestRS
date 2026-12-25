@@ -51,18 +51,13 @@ impl GuardFor<HttpView> for Attaching {}
 
 /// Around every HTTP unit, the `/mcp` request among them: runs the rest of it
 /// with a [`Tenant`] ambient.
-#[interceptor(stage = unit)]
+#[interceptor(stage = unit, view = HttpView)]
+#[derive(Layer)]
 struct Tenancy;
 
-impl Layer for Tenancy {
-    fn serves(&self, unit: nest_rs_core::operation_log::Unit) -> bool {
-        unit.edge() == Some(nest_rs_core::Edge::Http)
-    }
-}
-
 #[async_trait]
-impl Interceptor for Tenancy {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for Tenancy {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         nest_rs_core::with_ambient(Arc::new(Tenant("acme")), next.run(cx)).await
     }
 }

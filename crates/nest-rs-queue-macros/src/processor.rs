@@ -136,6 +136,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         let site = ProviderSite {
             self_ty: &self_ty,
             method: &method.sig.ident,
+            view: quote!(::nest_rs_queue::QueueView),
             host: &host_layers,
             method_layers: &method_layers,
             cfgs: &cfgs,

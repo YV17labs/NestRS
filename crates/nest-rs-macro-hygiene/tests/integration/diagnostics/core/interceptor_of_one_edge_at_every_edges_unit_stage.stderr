@@ -1,0 +1,21 @@
+error[E0277]: `AuditInterceptor` is not an interceptor of `AnyView` units
+  --> tests/integration/diagnostics/core/interceptor_of_one_edge_at_every_edges_unit_stage.rs:7:1
+   |
+ 7 | #[interceptor(stage = unit)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ bound at a site whose units are `AnyView`
+   |
+   = note: write `impl Interceptor<AnyView> for AuditInterceptor`, or `impl Interceptor for AuditInterceptor` to run on every edge's units — `async fn intercept(&self, cx: &mut UnitContext<'_, AnyView>, next: Next<'_>) -> Outcome` — beside `Layer`
+   = note: one written for a single edge is bound to its units: on a host of that edge, in `GlobalInterceptors<(…), HttpView>`, or by `#[interceptor(stage = unit, view = HttpView)]`
+help: the trait `Interceptor<AnyView>` is not implemented for `AuditInterceptor`
+      but trait `Interceptor<HttpView>` is implemented for it
+  --> tests/integration/diagnostics/core/interceptor_of_one_edge_at_every_edges_unit_stage.rs:12:1
+   |
+12 | impl Interceptor<HttpView> for AuditInterceptor {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `HttpView`, found `AnyView`
+note: required by a bound in `nest_rs::core::__private::register_interceptor`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   |     pub fn register_interceptor<V: UnitsOf + ?Sized, I: Interceptor<V>>(
+   |                                                         ^^^^^^^^^^^^^^ required by this bound in `register_interceptor`
+   = note: this error originates in the attribute macro `interceptor` (in Nightly builds, run with -Z macro-backtrace for more info)

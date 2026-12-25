@@ -10,6 +10,7 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use crate::container::Container;
+use crate::operation_log::Unit;
 
 /// One layer a site or the app-wide pool declares: the `TypeId` a chain dedups
 /// on, the type's name for diagnostics, and a `resolve` fn that recovers the
@@ -19,11 +20,15 @@ pub struct LayerSpec<L: ?Sized> {
     pub type_id: TypeId,
     /// The layer type's name, for boot logs and fail-secure diagnostics.
     pub name: &'static str,
+    /// Whether it runs on `unit`, read once as an app-wide list is composed
+    /// for a site: a layer written for one edge costs the others nothing.
+    pub(crate) runs_on: fn(Unit) -> bool,
     resolve: fn(&Container) -> Option<Arc<L>>,
 }
 
 impl<L: ?Sized> LayerSpec<L> {
-    /// Build a spec from its `type_id`, `name` and `resolve` fn.
+    /// Build a spec from its `type_id`, `name` and `resolve` fn, running on
+    /// every unit.
     pub fn new(
         type_id: TypeId,
         name: &'static str,
@@ -32,8 +37,14 @@ impl<L: ?Sized> LayerSpec<L> {
         Self {
             type_id,
             name,
+            runs_on: |_| true,
             resolve,
         }
+    }
+
+    /// The same layer, on the units `runs_on` names alone.
+    pub(crate) fn running_on(self, runs_on: fn(Unit) -> bool) -> Self {
+        Self { runs_on, ..self }
     }
 
     /// Resolve the layer instance from the live container, or `None` if its
@@ -55,16 +66,18 @@ impl<L: ?Sized> LayerSpec<L> {
 macro_rules! __global_layer_pool {
     (
         pool: $pool:ident,
-        list: $list:ident,
+        $(view: $view:ident: $views:path,)?
+        list: $list:path,
         sealed: $sealed:path,
         layer: $layer:ty,
         each: $bound:path => $spec:ident $(,)?
     ) => {
         $crate::__global_layer_pool!(
-            @lists $list, $sealed, $layer, $bound, $spec; A, B, C, D, E, F, G, H
+            @lists [$($view: $views)?], $list, $sealed, $layer, $bound, $spec;
+            A, B, C, D, E, F, G, H
         );
 
-        impl<L: $list> $crate::Discoverable for $pool<L> {
+        impl<L: $list $(, $view: $views + ?Sized)?> $crate::Discoverable for $pool<L $(, $view)?> {
             fn injected() -> ::std::vec::Vec<::std::any::TypeId> {
                 $crate::__private::PoolReport::of(&L::__providers()).injected
             }
@@ -92,24 +105,40 @@ macro_rules! __global_layer_pool {
             fn register(builder: $crate::ContainerBuilder) -> $crate::ContainerBuilder {
                 $crate::__private::declare_global::<$layer, Self>(
                     builder,
+                    $crate::__global_layer_pool!(@units $($view)?),
                     L::__specs(),
                     L::__providers(),
                 )
             }
         }
     };
-    (@lists $list:ident, $sealed:path, $layer:ty, $bound:path, $spec:ident;) => {};
+    (@units $view:ident) => { ::std::any::TypeId::of::<$view>() };
+    (@units) => { ::std::any::TypeId::of::<$crate::AnyView>() };
+    (@specs [$($view:ident)?] $spec:ident [$($made:expr,)*];) => { ::std::vec![$($made),*] };
+    (@specs [$($view:ident)?] $spec:ident [$($made:expr,)*]; $head:ident $($tail:ident)*) => {
+        $crate::__global_layer_pool!(
+            @specs [$($view)?] $spec [$($made,)* $spec::<$($view,)? $head>(),]; $($tail)*
+        )
+    };
     (
-        @lists $list:ident, $sealed:path, $layer:ty, $bound:path, $spec:ident;
-        $head:ident $(, $tail:ident)*
+        @lists [$($view:ident: $views:path)?], $list:path, $sealed:path, $layer:ty, $bound:path,
+        $spec:ident;
+    ) => {};
+    (
+        @lists [$($view:ident: $views:path)?], $list:path, $sealed:path, $layer:ty, $bound:path,
+        $spec:ident; $head:ident $(, $tail:ident)*
     ) => {
-        impl<$head: $bound $(, $tail: $bound)*> $sealed for ($head, $($tail,)*) {}
+        impl<$($view: $views + ?Sized,)? $head: $bound $(, $tail: $bound)*> $sealed
+            for ($head, $($tail,)*) {}
 
-        impl<$head: $bound + $crate::Discoverable $(, $tail: $bound + $crate::Discoverable)*> $list
-            for ($head, $($tail,)*)
+        impl<
+            $($view: $views + ?Sized,)?
+            $head: $bound + $crate::Discoverable
+            $(, $tail: $bound + $crate::Discoverable)*
+        > $list for ($head, $($tail,)*)
         {
             fn __specs() -> ::std::vec::Vec<$crate::LayerSpec<$layer>> {
-                ::std::vec![$spec::<$head>() $(, $spec::<$tail>())*]
+                $crate::__global_layer_pool!(@specs [$($view)?] $spec []; $head $($tail)*)
             }
 
             fn __providers() -> ::std::vec::Vec<$crate::__private::PooledProvider> {
@@ -120,7 +149,9 @@ macro_rules! __global_layer_pool {
             }
         }
 
-        $crate::__global_layer_pool!(@lists $list, $sealed, $layer, $bound, $spec; $($tail),*);
+        $crate::__global_layer_pool!(
+            @lists [$($view: $views)?], $list, $sealed, $layer, $bound, $spec; $($tail),*
+        );
     };
 }
 
@@ -163,6 +194,9 @@ pub(crate) mod __private {
         declared_by: &'static str,
         /// The module whose providers registered the declaration.
         listed_by: Option<&'static str>,
+        /// The units its layers run on: every edge's, or one's, declared once
+        /// each.
+        units: TypeId,
         specs: Vec<LayerSpec<L>>,
     }
 
@@ -304,9 +338,10 @@ pub(crate) mod __private {
     /// Attach the app-wide pool of `L` that the declaration `D` lists — what a
     /// `Global*` provider's `register` does — and its check at the wiring step.
     /// `providers` are its layers, which the boot registers where nothing else
-    /// in the app did.
+    /// in the app did, and `units` names the view of the units they run on.
     pub fn declare_global<L: GlobalLayer + ?Sized, D: 'static>(
         builder: ContainerBuilder,
+        units: TypeId,
         specs: Vec<LayerSpec<L>>,
         providers: Vec<PooledProvider>,
     ) -> ContainerBuilder {
@@ -322,6 +357,7 @@ pub(crate) mod __private {
             .attach_meta::<D, GlobalPool<L>>(GlobalPool {
                 declared_by,
                 listed_by,
+                units,
                 specs,
             })
             .provide_meta(pooled)
@@ -471,10 +507,20 @@ pub(crate) mod __private {
     pub fn resolve_global_layers<L: GlobalLayer + ?Sized>(
         container: &Container,
     ) -> Vec<ResolvedLayer<L>> {
+        resolve_global_layers_on(container, |_| true)
+    }
+
+    /// The layers of `L`'s app-wide pools `runs` keeps, resolved: the pools in
+    /// the order their root lists them, each in its own.
+    pub(crate) fn resolve_global_layers_on<L: GlobalLayer + ?Sized>(
+        container: &Container,
+        runs: impl Fn(&LayerSpec<L>) -> bool,
+    ) -> Vec<ResolvedLayer<L>> {
         Discovery::new(container)
             .meta::<GlobalPool<L>>()
             .iter()
             .flat_map(|found| found.meta.specs.iter())
+            .filter(|spec| runs(spec))
             .filter_map(|spec| {
                 spec.resolve(container).map(|layer| ResolvedLayer {
                     type_id: spec.type_id,
@@ -524,7 +570,13 @@ pub(crate) mod __private {
                 }
             }
         }
-        if let [first, second, ..] = declared.as_slice() {
+        let twice = declared.iter().enumerate().find_map(|(at, second)| {
+            let first = declared[..at]
+                .iter()
+                .find(|first| first.meta.units == second.meta.units)?;
+            Some((first, second))
+        });
+        if let Some((first, second)) = twice {
             anyhow::bail!(
                 "the app-wide {kind} pool is declared twice, by `{first}` in {first_module} and \
                  `{second}` in {second_module}: an app declares it once, in the module it boots",

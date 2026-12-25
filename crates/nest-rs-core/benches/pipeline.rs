@@ -27,9 +27,9 @@ use nest_rs_core::__private::{
 use nest_rs_core::LayerSite;
 use nest_rs_core::operation_log::Kind;
 use nest_rs_core::{
-    AmbientValue, Caught, Container, Continuation, Correlation, ExceptionFilter, Failure, Handler,
-    Interceptor, Layer, Next, Outcome, Posture, RequestContinuation, TaskContext, UnitContext,
-    UnitView, ambient, async_trait, with_ambient,
+    AmbientValue, AnyView, Caught, Container, Continuation, Correlation, ExceptionFilter, Failure,
+    Handler, Interceptor, Layer, Next, Outcome, Posture, RequestContinuation, TaskContext,
+    UnitContext, UnitView, ambient, async_trait, with_ambient,
 };
 
 struct Bench;
@@ -113,24 +113,27 @@ impl ExceptionFilter for Decline {
 
 fn a_filter() -> SiteLayers {
     SiteLayers {
-        method_exception_filters: vec![exception_filter::<Decline>()],
+        method_exception_filters: vec![exception_filter::<AnyView, Decline>()],
         ..SiteLayers::default()
     }
 }
 
 fn one_interceptor() -> SiteLayers {
     SiteLayers {
-        method_exception_filters: vec![exception_filter::<Decline>()],
-        method_interceptors: vec![interceptor::<Pass<0>>()],
+        method_exception_filters: vec![exception_filter::<AnyView, Decline>()],
+        method_interceptors: vec![interceptor::<AnyView, Pass<0>>()],
         ..SiteLayers::default()
     }
 }
 
 fn three_interceptors() -> SiteLayers {
     SiteLayers {
-        method_exception_filters: vec![exception_filter::<Decline>()],
-        host_interceptors: vec![interceptor::<Pass<0>>()],
-        method_interceptors: vec![interceptor::<Pass<1>>(), interceptor::<Pass<2>>()],
+        method_exception_filters: vec![exception_filter::<AnyView, Decline>()],
+        host_interceptors: vec![interceptor::<AnyView, Pass<0>>()],
+        method_interceptors: vec![
+            interceptor::<AnyView, Pass<1>>(),
+            interceptor::<AnyView, Pass<2>>(),
+        ],
         ..SiteLayers::default()
     }
 }

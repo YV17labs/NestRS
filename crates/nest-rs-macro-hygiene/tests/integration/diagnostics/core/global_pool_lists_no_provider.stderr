@@ -15,14 +15,16 @@ help: the trait `Discoverable` is not implemented for `Audit`
              AuthzGuard<F>
              DevelopmentOnlyGuard
              EndpointGuards<V, G>
-             GlobalExceptionFilters<L>
+             GlobalExceptionFilters<L, V>
              GlobalGuards<L>
-             GlobalInterceptors<L>
+             GlobalInterceptors<L, V>
              GlobalPipes<L>
            and $N others
    = note: required for `(Audit,)` to implement `GlobalInterceptorList`
 note: required by a bound in `GlobalInterceptors`
   --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
    |
-   | pub struct GlobalInterceptors<I: GlobalInterceptorList>(PhantomData<fn() -> I>);
-   |                                  ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalInterceptors`
+   | pub struct GlobalInterceptors<I, V = AnyView>(PhantomData<fn(&V) -> I>)
+   | where
+   |     I: GlobalInterceptorList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalInterceptors`

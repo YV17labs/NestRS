@@ -134,6 +134,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         let site = ProviderSite {
             self_ty: &self_ty,
             method: &method_ident,
+            view: quote!(::nest_rs_schedule::ScheduleView),
             host: &host_layers,
             method_layers: &method_layers,
             cfgs: &cfgs,

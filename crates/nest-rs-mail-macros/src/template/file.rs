@@ -1,5 +1,6 @@
 //! A template's file, and a place in it, said as rustc says one.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -30,6 +31,29 @@ pub(crate) struct Refused {
 }
 
 pub(crate) type Read<T> = Result<T, Refused>;
+
+/// All a mail's templates do wrong, said at once.
+#[derive(Default)]
+pub(crate) struct Refusals(RefCell<Vec<String>>);
+
+impl Refusals {
+    /// Keep `refused`, once: a style is read at each element it names.
+    pub(crate) fn say(&self, refused: &Refused) {
+        let (refused, mut kept) = (refused.to_string(), self.0.borrow_mut());
+        if !kept.contains(&refused) {
+            kept.push(refused);
+        }
+    }
+
+    /// What `read` holds, or nothing with its refusal kept.
+    pub(crate) fn kept<T>(&self, read: Read<T>) -> Option<T> {
+        read.map_err(|refused| self.say(&refused)).ok()
+    }
+
+    pub(crate) fn take(&self) -> Vec<String> {
+        self.0.take()
+    }
+}
 
 impl At {
     pub(crate) fn whole(file: &Rc<File>) -> Self {

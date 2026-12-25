@@ -266,6 +266,17 @@ impl MailArgs {
         let mut written = Vec::new();
         for (key, literal) in self.literals() {
             let fields = known.written(key, literal, &mut refusals);
+            for name in placeholder::doubled(literal) {
+                if known.field(&name).is_some() {
+                    refusals.push(syn::Error::new(
+                        literal.span(),
+                        format!(
+                            "#[mail] `{key}` writes `{{{{ {name} }}}}` as these words: a field is \
+                             written `{{{name}}}` here"
+                        ),
+                    ));
+                }
+            }
             let words = placeholder::words(literal);
             if key == "text" && !is_valid_mail_text(&words) {
                 refusals.push(syn::Error::new(literal.span(), invalid_mail_text()));
@@ -291,11 +302,15 @@ impl MailArgs {
             let html = template::html(&known.mail, key, self.read(&known), known.said());
             refusals.handle(html)
         });
-        let shown: Vec<&Ident> = html
-            .iter()
-            .flat_map(|html| &html.read)
-            .filter_map(|name| known.field(name))
-            .collect();
+        let shown: Vec<&Ident> = match &html {
+            Some(html) => {
+                let read = html.read.iter().filter_map(|name| known.field(name));
+                read.collect()
+            }
+            // Refused already, so nothing is said of what it would have read.
+            None if self.html.is_some() => known.fields.clone(),
+            None => Vec::new(),
+        };
         let secrets = self.secrets(&known, &written, &shown, &mut refusals);
         refusals.finish()?;
 

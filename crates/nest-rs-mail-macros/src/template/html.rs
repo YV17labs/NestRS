@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::css::{self, Style};
 use super::expression::{self, Asked, Path, Value};
-use super::file::{At, File, Read, Refused};
+use super::file::{At, File, Read, Refusals, Refused};
 
 pub(crate) enum Node {
     /// HTML as the template writes it.
@@ -67,6 +67,46 @@ const VALUED: &str = "alt aria-label bgcolor colspan datetime dir height href la
 const FRAMED: &str = "the framework writes it around every mail: a page of its own opens with \
                       `<!doctype html>`, before anything else";
 
+const HTML: &str = "HTML the app made is written `{{ body|safe }}`";
+const LOOP: &str = "a loop is written `{% for post in posts %}…{% endfor %}`";
+const CONDITION: &str = "a condition is written `{% if note %}…{% endif %}`";
+const ELIF: &str = "another condition is written `{% elif count > 1 %}`";
+const LAYOUT: &str = "a mail stands in the layout, `src/mails/layout.html`, where it writes \
+                      `{{ content }}`";
+
+/// What other engines write, its spaces left out, and what is written here.
+const ELSEWHERE: [(&str, &str); 15] = [
+    ("{{{", HTML),
+    ("{!!", HTML),
+    ("{{#each", LOOP),
+    ("@foreach(", LOOP),
+    ("{{#", CONDITION),
+    ("@if(", CONDITION),
+    (
+        "{{/",
+        "a condition ends with `{% endif %}`, and a loop with `{% endfor %}`",
+    ),
+    (
+        "{{>",
+        "another template is written `{% include \"footer.html\" %}`",
+    ),
+    ("{{!", "a note is written `{# a note #}`"),
+    // But a bare `{% else %}`.
+    ("{%else", ELIF),
+    ("{%elsif", ELIF),
+    ("{%extends", LAYOUT),
+    ("{%block", LAYOUT),
+    ("{%endblock", LAYOUT),
+    (
+        "{%set",
+        "what is worked out is another field of the mail, set in Rust",
+    ),
+];
+
+pub(crate) const WHOLE: &str = "a whole page, `<!doctype html>` first, stands in no other: the \
+                                framework writes the doctype, the `<html>` and the `<body>` \
+                                around it";
+
 pub(crate) fn is_among(names: &str, name: &str) -> bool {
     names.split_whitespace().any(|known| known == name)
 }
@@ -84,6 +124,10 @@ pub(crate) struct Reader<'a> {
     pub(crate) at: usize,
     /// Whether what is read stands in a branch or a loop of its file.
     pub(crate) is_branch: bool,
+    /// The fields of the mail.
+    pub(crate) fields: &'a [String],
+    /// What is refused and read past.
+    pub(crate) refusals: &'a Refusals,
 }
 
 impl Reader<'_> {
@@ -131,6 +175,55 @@ impl Reader<'_> {
         self.at += self.rest().len() - self.rest().trim_start().len();
     }
 
+    /// The tag or the value `open`, which stands next, opens and `close` ends, or nothing
+    /// where it is another engine's.
+    fn tag(&mut self, open: &str, close: &str) -> Read<Option<At>> {
+        let tag = self.until(open, close)?;
+        if self.is_elsewhere(&tag) {
+            return Ok(None);
+        }
+        if tag.said()[2..].starts_with('-') || tag.said()[..tag.said().len() - 2].ends_with('-') {
+            let said = "a tag is written without a dash: HTML reads any spaces as one";
+            self.refusals.say(&tag.refused(said));
+        }
+        Ok(Some(tag))
+    }
+
+    /// Whether `at` opens with what another engine writes, then refused.
+    fn is_elsewhere(&self, at: &At) -> bool {
+        let said: String = at.said().split_whitespace().collect();
+        let mut known = ELSEWHERE.iter();
+        let known = known.find(|(mark, _)| said.starts_with(mark));
+        let known = known.filter(|_| !matches!(said.as_str(), "{%else%}" | "{%else-%}"));
+        if let Some((_, here)) = known {
+            self.refusals.say(&at.refused(*here));
+        }
+        known.is_some()
+    }
+
+    /// Refuse what `words` writes as itself and was meant to write a value.
+    fn check(&self, words: &At) {
+        let said = words.said();
+        for (open, _) in said.match_indices(['{', '@']) {
+            let left = &said[open..];
+            let named = left.strip_prefix('{').and_then(|it| it.split_once('}'));
+            let named = named.map(|(named, _)| (named, named.split(':').next().unwrap_or(named)));
+            match named {
+                Some((all, name)) if self.fields.iter().any(|field| field == name.trim()) => {
+                    let at = words.part(open, open + all.len() + 2);
+                    self.refusals.say(&at.refused(format!(
+                        "`{}` is sent as these words: a field is written `{{{{ {} }}}}`",
+                        at.said(),
+                        name.trim()
+                    )));
+                }
+                _ => {
+                    self.is_elsewhere(&words.part(open, said.len()));
+                }
+            }
+        }
+    }
+
     /// All of what `open`, which stands next, opens and `close` ends.
     fn until(&mut self, open: &str, close: &str) -> Read<At> {
         let end = self.rest()[open.len()..].find(close);
@@ -149,18 +242,26 @@ impl Reader<'_> {
                 [] => return Ok((nodes, self.take(0))),
                 [b'{', b'#', ..] => drop(self.until("{#", "#}")?),
                 [b'{', b'{', ..] => {
-                    let value = inside(&self.until("{{", "}}")?);
+                    let Some(value) = self.tag("{{", "}}")? else {
+                        continue;
+                    };
+                    let value = inside(&value);
                     let is_content = value.said() == "content";
                     match self.inner.pop_if(|_| is_content) {
                         Some(content) => nodes.extend(self.read(content)?),
-                        None => nodes.push(Node::Value(expression::value(&value)?)),
+                        None => {
+                            let value = self.refusals.kept(expression::value(&value));
+                            nodes.extend(value.map(Node::Value));
+                        }
                     }
                 }
                 [b'{', b'%', ..] => {
-                    let tag = self.until("{%", "%}")?;
+                    let Some(tag) = self.tag("{%", "%}")? else {
+                        continue;
+                    };
                     match word(&tag) {
                         "if" => nodes.push(self.branch(&tag)?),
-                        "for" => nodes.push(self.rows(&tag)?),
+                        "for" => nodes.extend(self.rows(&tag)?),
                         "include" => nodes.extend(self.included(&tag)?),
                         _ => return Ok((nodes, tag)),
                     }
@@ -171,6 +272,7 @@ impl Reader<'_> {
                 [_, words @ ..] => {
                     let end = words.iter().position(|byte| matches!(byte, b'<' | b'{'));
                     let words = self.take(1 + end.unwrap_or(words.len()));
+                    self.check(&words);
                     nodes.push(Node::Raw(words.said().to_owned()));
                 }
             }
@@ -181,18 +283,19 @@ impl Reader<'_> {
     fn comment(&mut self) -> Read<Option<Node>> {
         if !self.rest().starts_with("<!--") {
             let declared = self.until("<!", ">")?;
-            return match self.file().is_free {
-                true => Ok(Some(Node::Raw(declared.said().to_owned()))),
-                false => Err(declared.refused(FRAMED)),
-            };
+            if !self.file().is_free {
+                self.refusals.say(&declared.refused(FRAMED));
+            }
+            return Ok(Some(Node::Raw(declared.said().to_owned())));
         }
         let comment = self.until("<!--", "-->")?;
         let said = comment.said();
         if !said.starts_with("<!--[if") && !said.starts_with("<!--<![endif]") {
             return Ok(None);
         }
-        if said.contains("{{") || said.contains("{%") {
-            return Err(comment.refused("a comment Outlook reads holds no value and no tag"));
+        if ["{{", "{%", "{#"].iter().any(|open| said.contains(open)) {
+            let said = "a comment Outlook reads holds no value, no tag and no note";
+            self.refusals.say(&comment.refused(said));
         }
         Ok(Some(Node::Raw(said.to_owned())))
     }
@@ -207,24 +310,28 @@ impl Reader<'_> {
 
     fn branch(&mut self, opened: &At) -> Read<Node> {
         let (mut arms, mut otherwise) = (Vec::new(), None);
-        let mut asked = Some(after(opened));
+        let mut asked = Some(self.asked(opened));
         loop {
             let (nodes, stop) = self.inner()?;
             match asked.take() {
-                Some(at) => arms.push((expression::asked(&at)?, nodes)),
+                Some(asked) => arms.extend(asked.map(|asked| (asked, nodes))),
                 None => otherwise = Some(nodes),
             }
             match (word(&stop), &otherwise) {
                 ("endif", _) => return Ok(Node::If(arms, otherwise.unwrap_or_default())),
-                ("elif", None) => asked = Some(after(&stop)),
+                ("elif", None) => asked = Some(self.asked(&stop)),
                 ("else", None) => {}
                 _ => return Err(unclosed(opened, &stop)),
             }
         }
     }
 
-    fn rows(&mut self, opened: &At) -> Read<Node> {
-        let (row, rows) = expression::rows(&after(opened))?;
+    fn asked(&self, tag: &At) -> Option<Asked> {
+        self.refusals.kept(expression::asked(&after(tag)))
+    }
+
+    fn rows(&mut self, opened: &At) -> Read<Option<Node>> {
+        let rows = self.refusals.kept(expression::rows(&after(opened)));
         let (body, mut stop) = self.inner()?;
         let mut otherwise = Vec::new();
         if word(&stop) == "else" {
@@ -233,19 +340,26 @@ impl Reader<'_> {
         if word(&stop) != "endfor" {
             return Err(unclosed(opened, &stop));
         }
-        Ok(Node::For(Rows {
-            row,
-            rows,
-            body,
-            otherwise,
+        Ok(rows.map(|(row, rows)| {
+            Node::For(Rows {
+                row,
+                rows,
+                body,
+                otherwise,
+            })
         }))
     }
 
+    /// The nodes of the template `tag` includes, none where it is refused.
     fn included(&mut self, tag: &At) -> Read<Vec<Node>> {
-        let name = after(tag);
+        let file = self.refusals.kept(self.sought(&after(tag)));
+        file.map_or(Ok(Vec::new()), |file| self.read(file))
+    }
+
+    fn sought(&self, name: &At) -> Read<Rc<File>> {
         let named = name.said().trim_matches(['"', '\'']);
-        let said = "a template beside this one, or in `src/mails`, is named here";
-        if named.contains(['/', '\\']) {
+        let said = "a template beside this one, or in `src/mails`, is named here, `footer.html`";
+        if named.contains(['/', '\\']) || !named.ends_with(".html") {
             return Err(name.refused(said));
         }
         let file = (self.find)(self.file(), named)
@@ -253,7 +367,15 @@ impl Reader<'_> {
         if self.files.iter().any(|open| open.path == file.path) {
             return Err(name.refused("this template would include itself"));
         }
-        self.read(file)
+        if file.is_free {
+            return Err(name.refused(WHOLE));
+        }
+        // Read as what it stands in is.
+        let is_free = self.file().is_free;
+        Ok(Rc::new(File {
+            is_free,
+            ..File::clone(&file)
+        }))
     }
 
     fn element(&mut self) -> Read<Option<Element>> {
@@ -264,25 +386,27 @@ impl Reader<'_> {
         let opened = self.take(1 + length);
         let name = opened.said()[1..].to_ascii_lowercase();
         if name.is_empty() {
-            return Err(opened.refused(
+            self.refusals.say(&opened.refused(
                 "`<` opens an element, whose name follows it and is no value's: the character is \
                  written `&lt;`",
             ));
+            return Ok(None);
         }
-        if is_among(REFUSED, &name) {
-            return Err(opened.refused(format!(
+        let (is_free, is_refused) = (self.file().is_free, is_among(REFUSED, &name));
+        let refused = match name.as_str() {
+            _ if is_refused => Some(format!(
                 "a mail holds no `<{name}>`: no client runs one, and a server may refuse a mail \
                  for it"
-            )));
-        }
-        if !self.file().is_free && is_among("body head html title", &name) {
-            return Err(opened.refused(FRAMED));
-        }
-        if !self.file().is_free && !is_among(ELEMENTS, &name) {
-            return Err(opened.refused(format!(
+            )),
+            _ if is_free || is_among(ELEMENTS, &name) => None,
+            "body" | "head" | "html" | "title" => Some(FRAMED.to_owned()),
+            _ => Some(format!(
                 "a mail holds no `<{name}>`, which Gmail, Outlook or Yahoo drops, its style \
                  with it: a `<div>` holds a block, and a `<span>` some words"
-            )));
+            )),
+        };
+        if let Some(said) = refused {
+            self.refusals.say(&opened.refused(said));
         }
         let mut attributes: Vec<Attribute> = Vec::new();
         self.space();
@@ -291,12 +415,21 @@ impl Reader<'_> {
                 continue;
             }
             let attribute = self.attribute(&opened)?;
+            self.space();
+            let Some(attribute) = attribute else { continue };
             if attributes.iter().any(|it| it.name == attribute.name) {
                 let said = format!("`{}` says `{}` twice", opened.said(), attribute.name);
-                return Err(attribute.at.refused(said));
+                self.refusals.say(&attribute.at.refused(said));
+                continue;
             }
             attributes.push(attribute);
-            self.space();
+        }
+        if is_refused {
+            // What it holds is no HTML of a mail, a script's last of all.
+            let close = format!("</{name}>");
+            let end = self.rest().to_ascii_lowercase().find(&close);
+            self.at += end.map_or(0, |end| end + close.len());
+            return Ok(None);
         }
         let whole = At {
             start,
@@ -304,41 +437,33 @@ impl Reader<'_> {
             ..opened
         };
         if name == "style" {
-            let is_free = self.file().is_free;
-            let says = attributes.iter().find(|it| it.name != "type");
-            if let Some(says) = says.filter(|_| !is_free) {
-                return Err(says
-                    .at
-                    .refused("a `<style>` says all it does between its tags, `@media` included"));
+            self.at = start;
+            let mut style = self.until(whole.said(), "</style>")?;
+            (style.start, style.end) = (whole.end, style.end - "</style>".len());
+            let plain = css::plain(&style, self.refusals);
+            if is_free {
+                return Ok(Some(Element {
+                    name,
+                    attributes,
+                    style: Style::default(),
+                    children: Some(vec![Node::Raw(style.said().to_owned())]),
+                }));
             }
-            if self.is_branch && !is_free {
-                return Err(whole.refused(
+            if let Some(says) = attributes.iter().find(|it| it.name != "type") {
+                self.refusals.say(
+                    &says.at.refused(
+                        "a `<style>` says all it does between its tags, `@media` included",
+                    ),
+                );
+            }
+            if self.is_branch {
+                self.refusals.say(&whole.refused(
                     "a `<style>` holds for the whole mail: a class is chosen by an `{% if %}` \
                      around the element",
                 ));
             }
-            self.at = start;
-            let mut style = self.until(whole.said(), "</style>")?;
-            (style.start, style.end) = (whole.end, style.end - "</style>".len());
-            if let Some(at) = style.said().find("{{").or_else(|| style.said().find("{%")) {
-                let value = style.part(at, at + 2);
-                return Err(
-                    value.refused("a style holds no value: it is written as the mail is compiled")
-                );
-            }
-            if !is_free {
-                self.styles
-                    .push((self.files.len(), css::without_comments(&style)));
-                return Ok(None);
-            }
-            let children = Some(vec![Node::Raw(style.said().to_owned())]);
-            let style = Style::default();
-            return Ok(Some(Element {
-                name,
-                attributes,
-                style,
-                children,
-            }));
+            self.styles.push((self.files.len(), plain));
+            return Ok(None);
         }
         let mut children = None;
         if !is_among(VOID, &name) {
@@ -357,7 +482,8 @@ impl Reader<'_> {
         }))
     }
 
-    fn attribute(&mut self, element: &At) -> Read<Attribute> {
+    /// The attribute standing next, or nothing where it is refused and read past.
+    fn attribute(&mut self, element: &At) -> Read<Option<Attribute>> {
         let rest = self.rest();
         let end = rest.find(|c: char| c.is_whitespace() || "=>/\"'<{".contains(c));
         let named = self.take(end.unwrap_or(rest.len()));
@@ -369,28 +495,39 @@ impl Reader<'_> {
                 element.said()
             )));
         }
-        if name.starts_with("on") {
-            return Err(named.refused(format!(
+        let refused = match name.as_str() {
+            "classname" => Some("HTML's own word is `class`".to_owned()),
+            _ if name.starts_with("on") => Some(format!(
                 "`{name}` holds a script, which no mail client runs"
-            )));
+            )),
+            _ => None,
+        };
+        let is_refused = refused.is_some();
+        if let Some(said) = refused {
+            self.refusals.say(&named.refused(said));
         }
         self.space();
         if !self.takes("=") {
-            let value = Vec::new();
-            return Ok(Attribute {
-                name,
-                at: named,
-                value,
-            });
+            let (at, value) = (named, Vec::new());
+            return Ok((!is_refused).then_some(Attribute { name, at, value }));
         }
         self.space();
-        let Some(quote) = ["\"", "'"]
-            .into_iter()
-            .find(|quote| self.rest().starts_with(quote))
-        else {
-            return Err(named.refused(format!(
-                "`{name}` is written between quotes, `{name}=\"…\"`"
-            )));
+        let quote = match self.rest().as_bytes().first() {
+            Some(b'"') => "\"",
+            Some(b'\'') => "'",
+            _ => {
+                if !is_refused {
+                    self.refusals.say(&named.refused(format!(
+                        "`{name}` is written between quotes, `{name}=\"…\"`"
+                    )));
+                }
+                if self.rest().starts_with("{{") {
+                    self.until("{{", "}}")?;
+                }
+                let end = self.rest().find(|c: char| c.is_whitespace() || c == '>');
+                self.at += end.unwrap_or_default();
+                return Ok(None);
+            }
         };
         let whole = self.until(quote, quote)?;
         let at = At {
@@ -398,50 +535,56 @@ impl Reader<'_> {
             end: whole.end - 1,
             ..whole
         };
-        let value = pieces(&name, &at)?;
-        Ok(Attribute { name, at, value })
+        if is_refused {
+            return Ok(None);
+        }
+        let value = self.refusals.kept(self.pieces(&name, &at));
+        Ok(value.map(|value| Attribute { name, at, value }))
     }
-}
 
-/// What the attribute `name` says at `at`, its values apart.
-fn pieces(name: &str, at: &At) -> Read<Vec<Piece>> {
-    let said = at.said();
-    let (mut pieces, mut read) = (Vec::new(), 0);
-    while let Some(open) = said[read..].find("{{").map(|open| read + open) {
-        let Some(close) = said[open..].find("}}").map(|close| open + close) else {
-            let opened = at.part(open, open + 2);
-            return Err(opened.refused("`}}` never ends what is opened here"));
-        };
-        let whole = at.part(open, close + 2);
-        if !is_among(VALUED, name) {
-            return Err(whole.refused(format!(
-                "`{name}` holds no value: a style or a class is chosen by an `{{% if %}}` around \
-                 the element"
-            )));
+    /// What the attribute `name` says at `at`, its values apart.
+    fn pieces(&self, name: &str, at: &At) -> Read<Vec<Piece>> {
+        let said = at.said();
+        let (mut pieces, mut read) = (Vec::new(), 0);
+        while let Some(open) = said[read..].find("{{").map(|open| read + open) {
+            let Some(close) = said[open..].find("}}").map(|close| open + close) else {
+                let opened = at.part(open, open + 2);
+                return Err(opened.refused("`}}` never ends what is opened here"));
+            };
+            let whole = at.part(open, close + 2);
+            if !is_among(VALUED, name) {
+                return Err(whole.refused(format!(
+                    "`{name}` holds no value: a style or a class is chosen by an `{{% if %}}` \
+                     around the element"
+                )));
+            }
+            let value = expression::value(&inside(&whole))?;
+            if value.is_safe {
+                return Err(whole.refused("`safe` writes HTML, which no attribute holds"));
+            }
+            pieces.extend(self.words(at, read, open));
+            pieces.push(Piece::Value(value));
+            read = close + 2;
         }
-        let value = expression::value(&inside(&whole))?;
-        if value.is_safe {
-            return Err(whole.refused("`safe` writes HTML, which no attribute holds"));
+        pieces.extend(self.words(at, read, said.len()));
+        if said.contains("{%") || said.contains("{#") {
+            return Err(at.refused("a tag or a note stands around an element, never inside one"));
         }
-        if open > read {
-            pieces.push(Piece::Raw(said[read..open].to_owned()));
+        if is_among("href src", name) && adds_to_host(&pieces) {
+            return Err(at.refused(
+                "a value stands against the host here, which it could make another site's: it is \
+                 written after a `/`, or before a `.`",
+            ));
         }
-        pieces.push(Piece::Value(value));
-        read = close + 2;
+        Ok(pieces)
     }
-    if said[read..].contains("{%") {
-        return Err(at.refused("a tag stands around an element, never inside one"));
+
+    /// What an attribute writes itself from `start` to `end`.
+    fn words(&self, at: &At, start: usize, end: usize) -> Option<Piece> {
+        self.check(&at.part(start, end));
+        let said = &at.said()[start..end];
+        (!said.is_empty()).then(|| Piece::Raw(said.to_owned()))
     }
-    if read < said.len() {
-        pieces.push(Piece::Raw(said[read..].to_owned()));
-    }
-    if is_among("href src", name) && adds_to_host(&pieces) {
-        return Err(at.refused(
-            "a value stands against the host here, which it could make another site's: it is \
-             written after a `/`, or before a `.`",
-        ));
-    }
-    Ok(pieces)
 }
 
 /// Whether a value adds to the host the template names: `https://acme.test{{ path }}` leads to
@@ -468,9 +611,12 @@ fn adds_to_host(pieces: &[Piece]) -> bool {
     after.any(|after| after.starts_with(goes_on)) || named != host && named.ends_with(goes_on)
 }
 
-/// What stands between the braces of `whole`.
+/// What stands between the braces of `whole`, without the dash another engine writes there.
 fn inside(whole: &At) -> At {
-    whole.part(2, whole.said().len() - 2)
+    let said = &whole.said()[2..whole.said().len() - 2];
+    let start = 2 + usize::from(said.starts_with('-'));
+    let end = 2 + said.len() - usize::from(said.ends_with('-'));
+    whole.part(start, end.max(start))
 }
 
 /// The word a tag opens with, `if`, `/p` for `</p>`, and nothing at the end of a file.
@@ -480,6 +626,7 @@ fn word(tag: &At) -> &str {
     let said = said.unwrap_or_default();
     let said = said.strip_suffix("%}").or(said.strip_suffix('>'));
     said.unwrap_or_default()
+        .trim_start_matches('-')
         .split_whitespace()
         .next()
         .unwrap_or_default()

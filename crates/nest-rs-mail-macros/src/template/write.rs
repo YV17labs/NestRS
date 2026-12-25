@@ -8,7 +8,7 @@ use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::Lifetime;
 
 use super::expression::{Asked, Path, Side, Value};
-use super::file::{At, File, Read};
+use super::file::{At, File, Read, Refusals};
 use super::html::{Element, Node, Piece, Rows};
 
 /// A name a template may read, and the code borrowing it.
@@ -37,44 +37,56 @@ pub(crate) struct Writer {
     pub(crate) raw: String,
     /// How many names the code gave out.
     pub(crate) named: usize,
+    pub(crate) refusals: Refusals,
 }
 
 impl Writer {
-    pub(crate) fn nodes(&mut self, nodes: &[Node]) -> Read<TokenStream> {
+    /// The code of each of `nodes`, without the ones refused.
+    pub(crate) fn nodes(&mut self, nodes: &[Node]) -> TokenStream {
         let mut code = TokenStream::new();
         for node in nodes {
-            match node {
-                Node::Raw(raw) => self.raw += raw,
-                Node::Value(value) => {
-                    let method = format_ident!("{}", if value.is_safe { "safe" } else { "text" });
-                    let text = self.text(value)?;
-                    let raw = self.said();
-                    code.extend(quote_spanned!(self.span=> #raw page.#method(&#text);));
-                }
-                Node::Element(element) => code.extend(self.element(element)?),
-                Node::If(arms, otherwise) => {
-                    code.extend(self.said());
-                    let shown = Lifetime::new(&format!("'{}", self.name("shown")), self.span);
-                    let mut either = TokenStream::new();
-                    for (asked, nodes) in arms {
-                        let known = self.known.len();
-                        let asked = self.asked(asked)?;
-                        let nodes = self.block(nodes)?;
-                        self.known.truncate(known);
-                        let nodes = quote_spanned!(self.span=> #nodes break #shown;);
-                        // One in another, where a crate of an older edition chains none.
-                        either.extend(asked.iter().rfold(
-                            nodes,
-                            |inside, asked| quote_spanned!(self.span=> if #asked { #inside }),
-                        ));
-                    }
-                    let otherwise = self.block(otherwise)?;
-                    code.extend(quote_spanned!(self.span=> #shown: { #either #otherwise }));
-                }
-                Node::For(rows) => code.extend(self.rows(rows)?),
-            }
+            let known = self.known.len();
+            let read = self.node(node);
+            self.known.truncate(known);
+            code.extend(self.refusals.kept(read));
         }
-        Ok(code)
+        code
+    }
+
+    fn node(&mut self, node: &Node) -> Read<TokenStream> {
+        Ok(match node {
+            Node::Raw(raw) => {
+                self.raw += raw;
+                TokenStream::new()
+            }
+            Node::Value(value) => {
+                let method = format_ident!("{}", if value.is_safe { "safe" } else { "text" });
+                let text = self.text(value)?;
+                let raw = self.said();
+                quote_spanned!(self.span=> #raw page.#method(&#text);)
+            }
+            Node::Element(element) => self.element(element),
+            Node::If(arms, otherwise) => {
+                let raw = self.said();
+                let shown = Lifetime::new(&format!("'{}", self.name("shown")), self.span);
+                let mut either = TokenStream::new();
+                for (asked, nodes) in arms {
+                    let known = self.known.len();
+                    let asked = self.asked(asked)?;
+                    let nodes = self.block(nodes);
+                    self.known.truncate(known);
+                    let nodes = quote_spanned!(self.span=> #nodes break #shown;);
+                    // One in another, where a crate of an older edition chains none.
+                    either.extend(asked.iter().rfold(
+                        nodes,
+                        |inside, asked| quote_spanned!(self.span=> if #asked { #inside }),
+                    ));
+                }
+                let otherwise = self.block(otherwise);
+                quote_spanned!(self.span=> #raw #shown: { #either #otherwise })
+            }
+            Node::For(rows) => self.rows(rows)?,
+        })
     }
 
     /// The statement writing the HTML said since the last one.
@@ -87,10 +99,10 @@ impl Writer {
     }
 
     /// The body of a branch: all it says, and nothing of what stands around it.
-    fn block(&mut self, nodes: &[Node]) -> Read<TokenStream> {
-        let code = self.nodes(nodes)?;
+    fn block(&mut self, nodes: &[Node]) -> TokenStream {
+        let code = self.nodes(nodes);
         let raw = self.said();
-        Ok(quote!(#code #raw))
+        quote!(#code #raw)
     }
 
     fn rows(&mut self, rows: &Rows) -> Read<TokenStream> {
@@ -116,9 +128,9 @@ impl Writer {
             read,
             is_field: false,
         }));
-        let body = self.block(&rows.body)?;
+        let body = self.block(&rows.body);
         self.known.truncate(known);
-        let otherwise = self.block(&rows.otherwise)?;
+        let otherwise = self.block(&rows.otherwise);
         Ok(quote_spanned!(self.span=>
             #raw
             match #list {
@@ -135,26 +147,27 @@ impl Writer {
         format_ident!("{word}{}", self.named, span = self.span)
     }
 
-    fn element(&mut self, element: &Element) -> Read<TokenStream> {
+    fn element(&mut self, element: &Element) -> TokenStream {
         let name = &element.name;
         let mut code = TokenStream::new();
         self.raw += &format!("<{name}");
         for attribute in &element.attributes {
             self.raw += &format!(" {}=\"", attribute.name);
             let is_address = matches!(attribute.name.as_str(), "background" | "href" | "src");
-            code.extend(match is_address {
-                true => self.address(&attribute.at, &attribute.value)?,
-                false => self.pieces(&attribute.value)?,
-            });
+            let read = match is_address {
+                true => self.address(&attribute.at, &attribute.value),
+                false => self.pieces(&attribute.value),
+            };
+            code.extend(self.refusals.kept(read));
             self.raw += "\"";
         }
         self.raw += &element.style.said();
         self.raw += ">";
         if let Some(children) = &element.children {
-            code.extend(self.nodes(children)?);
+            code.extend(self.nodes(children));
             self.raw += &format!("</{name}>");
         }
-        Ok(code)
+        code
     }
 
     fn pieces(&mut self, pieces: &[Piece]) -> Read<TokenStream> {
@@ -178,7 +191,7 @@ impl Writer {
         let opens = pieces.first().is_some_and(|piece| match piece {
             Piece::Raw(raw) => ["https://", "http://", "mailto:", "tel:"]
                 .into_iter()
-                .any(|scheme| raw.starts_with(scheme)),
+                .any(|scheme| raw.starts_with(scheme) && !raw.starts_with(&format!("{scheme}/"))),
             Piece::Value(_) => true,
         });
         if !opens {

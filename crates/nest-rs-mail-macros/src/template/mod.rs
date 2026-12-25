@@ -18,7 +18,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote_spanned;
 
 use css::Sheet;
-use file::{At, File, Read};
+use file::{At, File, Refusals};
 use html::Reader;
 pub(crate) use write::Known;
 use write::Writer;
@@ -66,9 +66,15 @@ pub(crate) fn html(
         files: Vec::new(),
         raw: String::new(),
         named: 0,
+        refusals: Refusals::default(),
     };
-    let written = written(file, &templates, &mut writer);
-    let written = written.map_err(|refused| syn::Error::new(key, refused.to_string()))?;
+    let written = written(file, &templates, &mut writer).map_err(|refused| {
+        let mut all = nest_rs_codegen::Refusals::default();
+        for said in refused {
+            all.push(syn::Error::new(key, said));
+        }
+        all.finish().err().unwrap_or_else(|| refuse(String::new()))
+    })?;
     let places = writer.places();
     // Read by rustc too, so that a change to one builds the mail again.
     let files = templates.read.take();
@@ -163,18 +169,40 @@ fn ours(name: &str, text: &str) -> Rc<File> {
     })
 }
 
-fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<TokenStream> {
+/// The code of `file` in its layout, or all that is refused of them.
+fn written(
+    file: Rc<File>,
+    templates: &Templates,
+    writer: &mut Writer,
+) -> Result<TokenStream, Vec<String>> {
+    let code = page(file, templates, writer);
+    match (code, writer.refusals.take()) {
+        (Some(code), refused) if refused.is_empty() => Ok(code),
+        (_, refused) => Err(refused),
+    }
+}
+
+/// The code of a page, or nothing where one of its templates cannot be read to its end.
+fn page(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Option<TokenStream> {
+    let refusals = &writer.refusals;
     let is_page = file.is_free;
     let layout = match templates.shared("layout.html") {
+        Ok(layout) if layout.is_free && !is_page => {
+            refusals.say(&At::start(&layout).refused(html::WHOLE));
+            return None;
+        }
         Ok(layout) => layout,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             ours("layout.html", include_str!("layout.html"))
         }
         Err(error) => {
             let said = format!("the layout around it, `src/mails/layout.html`: {error}");
-            return Err(At::start(&file).refused(said));
+            refusals.say(&At::start(&file).refused(said));
+            return None;
         }
     };
+    let fields = writer.known.iter().filter(|known| known.is_field);
+    let fields: Vec<String> = fields.flat_map(|known| known.names.clone()).collect();
     let mut reader = Reader {
         find: &|file, name| templates.find(file, name),
         inner: Vec::new(),
@@ -182,42 +210,47 @@ fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<T
         files: Vec::new(),
         at: 0,
         is_branch: false,
+        fields: &fields,
+        refusals,
     };
     if is_page {
-        let nodes = reader.read(file)?;
-        let mut code = writer.nodes(&nodes)?;
+        let nodes = refusals.kept(reader.read(file))?;
+        let mut code = writer.nodes(&nodes);
         code.extend(writer.said());
-        return Ok(code);
+        return Some(code);
     }
     reader.inner = vec![file, Rc::clone(&layout)];
-    let mut nodes = reader.read(ours("frame.html", include_str!("frame.html")))?;
-    if !reader.inner.is_empty() {
+    let nodes = reader.read(ours("frame.html", include_str!("frame.html")));
+    let nodes = refusals.kept(nodes);
+    if nodes.is_some() && !reader.inner.is_empty() {
         let said = "a layout writes `{{ content }}` once, where each mail stands";
-        return Err(At::start(&layout).refused(said));
+        refusals.say(&At::start(&layout).refused(said));
     }
-    let mut sheet = Sheet::default();
+    let mut sheet = Sheet::new(refusals);
     let base = At::whole(&ours("base.css", include_str!("base.css")));
-    sheet.read(&css::without_comments(&base), "")?;
+    sheet.read(&css::plain(&base, refusals), "");
     // The mail's stand over its layout's, wherever the layout writes its own.
     reader.styles.sort_by_key(|(depth, _)| *depth);
     for (_, style) in &reader.styles {
-        sheet.read(style, "")?;
+        sheet.read(style, "");
     }
-    sheet.dress(&mut nodes, &mut Vec::new())?;
+    let mut nodes = nodes?;
+    sheet.dress(&mut nodes, &mut Vec::new());
     outlook::tell(&mut nodes);
 
     let mut code = quote_spanned!(writer.span=>
         page.raw(#HEAD);
         page.text(&subject);
     );
-    writer.raw = match sheet.head()? {
+    let head = match sheet.head() {
         nothing if nothing.is_empty() => "</title>\n</head>\n".to_owned(),
         head => format!("</title>\n<style>\n{head}</style>\n</head>\n"),
     };
-    code.extend(writer.nodes(&nodes)?);
+    writer.raw = head;
+    code.extend(writer.nodes(&nodes));
     writer.raw += "</html>\n";
     code.extend(writer.said());
-    Ok(code)
+    Some(code)
 }
 
 #[cfg(test)]
@@ -261,14 +294,13 @@ mod tests {
                 files: Vec::new(),
                 raw: String::new(),
                 named: 0,
+                refusals: Refusals::default(),
             };
             let file = templates.open(&self.0.path().join("src/posts/post.html"));
             let written = super::written(file.expect("a template"), &templates, &mut writer);
             let root = format!("{}/", self.0.path().display());
-            match written {
-                Ok(code) => Ok(said(code)),
-                Err(refused) => Err(refused.to_string().replace(&root, "")),
-            }
+            let refused = |refused: Vec<String>| refused.join("\n\n").replace(&root, "");
+            written.map(said).map_err(refused)
         }
     }
 
@@ -291,7 +323,7 @@ mod tests {
     fn what_a_template_does_wrong_is_refused_where_it_stands() {
         for (html, said, at) in [
             // Where no value stands.
-            ("<p>\n<{{ name }}>", "`<` opens an element", "2:1"),
+            ("<p>x</p>\n<{{ name }}>", "`<` opens an element", "2:1"),
             ("<p {{ name }}>x</p>", "`<p` is still open here", "1:4"),
             (
                 "<p title={{ name }}>x</p>",
@@ -509,6 +541,109 @@ mod tests {
                 "this template would include itself",
                 "1:12",
             ),
+            // What another engine writes.
+            (
+                "{{#if name}}x",
+                "a condition is written `{% if note %}",
+                "1:1",
+            ),
+            (
+                "{{#each names}}x",
+                "a loop is written `{% for post in posts %}",
+                "1:1",
+            ),
+            ("x{{/if}}", "a condition ends with `{% endif %}`", "1:2"),
+            (
+                "{{{ name }}}",
+                "HTML the app made is written `{{ body|safe }}`",
+                "1:1",
+            ),
+            (
+                "{!! $name !!}",
+                "HTML the app made is written `{{ body|safe }}`",
+                "1:1",
+            ),
+            (
+                "{{> footer}}",
+                "another template is written `{% include",
+                "1:1",
+            ),
+            ("{{!-- x --}}", "a note is written `{# a note #}`", "1:1"),
+            ("{{- name -}}", "a tag is written without a dash", "1:1"),
+            ("{{ name -}}", "a tag is written without a dash", "1:1"),
+            (
+                "{%- if name %}x{% elif name %}y{% endif %}",
+                "a tag is written without a dash",
+                "1:1",
+            ),
+            (
+                "{% extends \"a.html\" %}",
+                "a mail stands in the layout",
+                "1:1",
+            ),
+            ("{% block a %}x", "a mail stands in the layout", "1:1"),
+            (
+                "{% set a = 1 %}",
+                "what is worked out is another field",
+                "1:1",
+            ),
+            (
+                "x @if ($name) y",
+                "a condition is written `{% if note %}",
+                "1:3",
+            ),
+            (
+                "@foreach($a as $b)",
+                "a loop is written `{% for post in posts %}",
+                "1:1",
+            ),
+            (
+                "{% if name %}x{% else if name %}y{% else %}z{% endif %}",
+                "another condition is written `{% elif count > 1 %}`",
+                "1:15",
+            ),
+            (
+                "{% if name %}x{% elsif name %}y{% endif %}",
+                "another condition is written `{% elif count > 1 %}`",
+                "1:15",
+            ),
+            (
+                "{% for a in name %}x{% else x %}y{% endfor %}",
+                "another condition is written `{% elif count > 1 %}`",
+                "1:21",
+            ),
+            (
+                "<p className=\"small\">x</p>",
+                "HTML's own word is `class`",
+                "1:4",
+            ),
+            ("Hi {name}", "`{name}` is sent as these words", "1:4"),
+            (
+                "<a href=\"https://a.test/{ name:.2 }\">x</a>",
+                "`{ name:.2 }` is sent as these words",
+                "1:25",
+            ),
+            // What is sent, and was not meant to be.
+            (
+                "<!--[if mso]>{# a note #}<![endif]-->",
+                "a comment Outlook reads holds no value",
+                "1:1",
+            ),
+            (
+                "<p title=\"{# a note #}\">x</p>",
+                "a tag or a note stands around an element",
+                "1:11",
+            ),
+            (
+                "{% include \"footer\" %}",
+                "a template beside this one, or in `src/mails`, is named here",
+                "1:12",
+            ),
+            (
+                "<a href=\"https:///acme.test\">x</a>",
+                "a mail stands on no site",
+                "1:10",
+            ),
             // Styles.
             (
                 "<p class=\"buton\">x</p>",
@@ -556,9 +691,9 @@ mod tests {
                 "2:5",
             ),
             (
-                "<style>@media (prefers-color-scheme: dark) { :root { --ink: red } }</style>",
+                "<style>@media (prefers-color-scheme: dark) { p { --ink: red } }</style>",
                 "Gmail, Outlook or Yahoo reads no `--ink`",
-                "1:54",
+                "1:50",
             ),
             (
                 "<style media=\"print\">p { color: red }</style>",
@@ -581,7 +716,49 @@ mod tests {
             assert!(sentence.starts_with(said), "{html}: {sentence}");
             let place = place.lines().next().unwrap_or_default().trim_start();
             assert_eq!(place, format!("--> src/posts/post.html:{at}"), "{html}");
+            assert_eq!(refused.matches("--> ").count(), 1, "alone: {refused}");
         }
+    }
+
+    #[test]
+    fn a_template_s_mistakes_are_said_at_once() {
+        let refused = written(
+            "<style>p { float: left; color: var(--ink) } a > .b { color: red } p { flex: 1 }</style>\n\
+             <section onclick=\"x\" lang=en title={{ name }}>{{ nmae }}{{ name|upper }}</section>\n\
+             <script>if (a < b) { '</p>' }</script><p class=\"b buton\" class=\"c\">Hello {name}</p>\n\
+             {% if name + 1 %}{{ name }}{% else if name %}{{ nmae }}{% endif %}\n\
+             {% for row in rows() %}{{ row.a }}{% endfor %}{% include \"none.html\" %}\n\
+             <a href=\"/a\" title=\"{{ name.a() }}\">x</a>",
+        );
+        let refused = refused.expect_err("all it does wrong");
+        let said = refused
+            .split("\n\n")
+            .map(|one| one.split(['\n', ':']).next().unwrap_or_default());
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [
+                "a mail holds no `<section>`, which Gmail, Outlook or Yahoo drops, its style with it",
+                "`onclick` holds a script, which no mail client runs",
+                "`lang` is written between quotes, `lang=\"…\"`",
+                "`title` is written between quotes, `title=\"…\"`",
+                "`safe` is the one filter, for HTML the app made",
+                "a mail holds no `<script>`",
+                "`<p` says `class` twice",
+                "`{name}` is sent as these words",
+                "an `{% if %}` asks a field, compared or not, `count > 1`, under `not`, `and` and `or`",
+                "another condition is written `{% elif count > 1 %}`",
+                "a field is read here, by its name",
+                "a template beside this one, or in `src/mails`, is named here, `footer.html`",
+                "a field is read here, by its name",
+                "Gmail, Outlook or Yahoo reads no `float`",
+                "`>` is more than a style of a mail names",
+                "Gmail, Outlook or Yahoo reads no `flex`",
+                "no style is written for the class `buton`",
+                "no `",
+                "`nmae` is no field of `PostMail`",
+                "a mail stands on no site",
+            ]
+        );
     }
 
     #[test]
@@ -661,6 +838,18 @@ mod tests {
             ),
             ("<b class=\"a c\">x</b>", "<b style=\"color:teal\">"),
             ("<b class=\"v\">x</b>", "<b style=\"color:navy\">"),
+            (
+                "<b style=\"color: var(--no, rgb(1, 2, 3)) \">x</b>",
+                "<b style=\"color:rgb(1, 2, 3)\">",
+            ),
+            (
+                "<b style=\"color: var(--ink, red)\">x</b>",
+                "<b style=\"color:navy\">",
+            ),
+            (
+                "<b style=\"font-family: &quot;A &amp; B&quot;; color: red\">x</b>",
+                "<b style=\"font-family:'A &amp; B';color:red\">",
+            ),
             // An `align` is no weaker than the sheet.
             (
                 "<table class=\"table\"><tr><th align=\"right\">x</th></tr></table>",
@@ -737,6 +926,52 @@ mod tests {
         assert!(
             refused.contains("--> src/mails/layout.html:1:1"),
             "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_whole_page_stands_in_no_other() {
+        const PAGE: &str = "<!doctype html><html><body>{{ content }}</body></html>";
+        let of = |post, layout| {
+            let files = [
+                ("src/posts/post.html", post),
+                ("src/mails/layout.html", layout),
+            ];
+            let files = [&files[..], &[("src/mails/page.html", PAGE)]].concat();
+            Crate::holding(&files).written()
+        };
+        for (post, layout, at) in [
+            ("x", PAGE, "src/mails/layout.html:1:1"),
+            (
+                "{% include \"page.html\" %}",
+                "{{ content }}",
+                "src/posts/post.html:1:12",
+            ),
+            (
+                "<!doctype html>{% include \"page.html\" %}",
+                "{{ content }}",
+                "src/posts/post.html:1:27",
+            ),
+        ] {
+            let refused = of(post, layout).expect_err(post);
+            assert!(
+                refused.starts_with("a whole page, `<!doctype html>` first"),
+                "{refused}"
+            );
+            assert!(refused.contains(at), "{refused}");
+        }
+        // What stands in a page of its own is written as freely as it is.
+        let part = "<style>.a { display: grid }</style><main class=\"a\">x</main>";
+        let page = Crate::holding(&[
+            (
+                "src/posts/post.html",
+                "<!doctype html>{% include \"part.html\" %}",
+            ),
+            ("src/posts/part.html", part),
+        ]);
+        assert_eq!(
+            page.written().as_deref(),
+            Ok(format!("<!doctype html>{part}").as_str())
         );
     }
 }

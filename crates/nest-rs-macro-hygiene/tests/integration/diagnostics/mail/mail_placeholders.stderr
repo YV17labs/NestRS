@@ -27,3 +27,9 @@ error: #[mail] `text` writes `{name}`, which is no field of `MaintenanceMail`: i
    |
 12 | #[mail(subject = "Hello", text = "Hello {name}")]
    |                                  ^^^^^^^^^^^^^^
+
+error: #[mail] `subject` writes `{{ name }}` as these words: a field is written `{name}` here
+  --> tests/integration/diagnostics/mail/mail_placeholders.rs:15:18
+   |
+15 | #[mail(subject = "Hello {{ name }}", text = "Hello {{{name}}}, {{x}}")]
+   |                  ^^^^^^^^^^^^^^^^^^

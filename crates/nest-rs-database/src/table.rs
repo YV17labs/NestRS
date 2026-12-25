@@ -122,6 +122,20 @@ impl Statement {
         sql.ended(Kind::Read, "SELECT")
     }
 
+    /// The one answering whether a live row of `entity` that `asked` asks for stands out of the
+    /// reach of `filter`.
+    pub fn hidden(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT EXISTS (SELECT 1");
+        sql.answers(SqlType::Bool);
+        sql.push(&texts(entity).from);
+        let live = RowFilter::unscoped();
+        held(entity, &live, asked.conditions, " WHERE ", &mut sql);
+        sql.push(" AND NOT (");
+        judged(filter.own, &mut sql);
+        sql.push("))");
+        sql.ended(Kind::Read, "SELECT")
+    }
+
     /// The one answering whether a live row of `entity`, its key one of `keys`, points by the
     /// relation of `over` to a deleted one. Where none does, those they point to stay live until the
     /// transaction ends.

@@ -115,6 +115,39 @@ async fn a_row_met_is_answered_where_its_caller_reads_it_and_else_is_a_key_held(
     assert_eq!(news(&mut lab).await, 1);
 }
 
+/// Beside each insert of a post `met`, another caller holds its slug, and has let go of it by the
+/// read: this many times.
+const TAKEN: &str = "CREATE SEQUENCE takes;
+CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+IF pg_trigger_depth() = 1 AND nextval('takes') <= TIMES THEN
+INSERT INTO post SELECT (jsonb_populate_record(post, jsonb_build_object('id', 999, 'slug', 'met'))).*
+FROM post WHERE id = 110;
+END IF; RETURN NULL; END $$;
+CREATE FUNCTION gone() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+IF pg_trigger_depth() = 1 THEN DELETE FROM post WHERE id = 999; END IF; RETURN NULL; END $$;
+CREATE TRIGGER taken BEFORE INSERT ON post EXECUTE FUNCTION taken();
+CREATE TRIGGER gone AFTER INSERT ON post EXECUTE FUNCTION gone();";
+
+#[tokio::test]
+async fn a_row_met_that_is_gone_by_the_read_is_asked_for_once_more() {
+    for (times, new) in [("1", true), ("9", false)] {
+        let mut lab = Lab::holding(BLOG).await;
+        lab.execute(&TAKEN.replace("TIMES", times)).await;
+        let met = unit(lab.pool(), ada(), async {
+            post("met", 1).or_existing(Post::slug).await
+        });
+        let met = met.await;
+        if new {
+            assert!(matches!(met, Ok(Insertion::New(_))), "{met:?}");
+        } else {
+            // Another run may be answered, and the key is no longer held.
+            let refused = matches!(met, Err(Failed::Repo(RepoError::SerializationFailure(_))));
+            assert!(refused, "{met:?}");
+        }
+        assert_eq!(news(&mut lab).await, i64::from(new));
+    }
+}
+
 #[tokio::test]
 async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update() {
     let mut lab = Lab::holding(BLOG).await;

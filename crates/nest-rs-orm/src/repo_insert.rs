@@ -157,7 +157,8 @@ impl<E: Entity, W> RepoInsert<E, W> {
     }
 
     /// Insert it, unless a live row holds what it gives `key`: that one is then answered as it
-    /// stands, where its caller reaches it by `action`.
+    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
+    /// key free: all of it is asked for once more, then left to another run.
     pub(crate) async fn run_or_read(
         self,
         key: &[ColumnName],
@@ -167,20 +168,27 @@ impl<E: Entity, W> RepoInsert<E, W> {
         let (entity, (allowed, row)) = (E::info(), self.row()?);
         let (reached, mut held) = (self.scope.by(action).filter(entity)?, Criteria::default());
         held.holding(&row, key);
-        let insert = Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
         let work = async |lease: &mut Lease| {
-            if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
-                return self.kept(new).map(Insertion::New);
+            for _ in 0..2 {
+                let insert =
+                    Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
+                if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
+                    return self.kept(new).map(Insertion::New);
+                }
+                let met = Statement::rows(entity, reached.clone(), held.clone());
+                if let Some(met) = lease.one(met, entity, E::read).await? {
+                    return Ok(Insertion::Existing(met));
+                }
+                let hidden = Statement::hidden(entity, reached.clone(), held.clone());
+                let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
+                if hidden.contains(&true) {
+                    // The plain insert says which key it broke.
+                    let plain = Statement::insert(entity, allowed, row);
+                    let new = lease.inserted(plain, entity, judged::<E>).await?;
+                    return self.kept(new).map(Insertion::New);
+                }
             }
-            let met = Statement::rows(entity, reached, held);
-            if let Some(met) = lease.one(met, entity, E::read).await? {
-                return Ok(Insertion::Existing(met));
-            }
-            // No row its caller reaches holds the key, or none does since: the plain insert says
-            // what kept it out.
-            let plain = Statement::insert(entity, allowed, row);
-            let new = lease.inserted(plain, entity, judged::<E>).await?;
-            self.kept(new).map(Insertion::New)
+            Err(entity.unmet().into())
         };
         write.run(work).await
     }

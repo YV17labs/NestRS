@@ -161,6 +161,7 @@ async fn a_row_gone_before_it_is_read_is_inserted_in_the_one_transaction() {
         "BEGIN",
         "INSERT post",
         "SELECT post",
+        "SELECT post",
         "INSERT post",
         "COMMIT",
     ];
@@ -310,7 +311,8 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
         assert_eq!(refused.to_string(), said);
     }
 
-    // An index of every row, which the deleted one still holds: no live row is met.
+    // An index of every row, which the deleted one still holds: no live row is met, as where one
+    // let go of its key.
     define(
         lease,
         "UPDATE post SET deleted_at = now(); DROP INDEX post_email;
@@ -320,10 +322,14 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
     let again = || Repo::unscoped().insert(new("a"));
     let read = again().or_existing(Post::email).run(&pool).await.map(drop);
     let changed = again().or_update(Post::email).set(Post::title, "Over");
-    for met in [read, changed.run(&pool).await.map(drop)] {
-        let met = met.expect_err("no index of the live rows is there");
-        assert!(matches!(met, RepoError::UniqueViolation(_)), "{met}");
-    }
+    let read = read.expect_err("no index of the live rows is there");
+    assert!(read.to_string().contains("another index"), "{read}");
+    let changed = changed.run(&pool).await.map(drop);
+    let changed = changed.expect_err("no index of the live rows is there");
+    assert!(
+        matches!(changed, RepoError::UniqueViolation(_)),
+        "{changed}"
+    );
     let live = Repo::<Post>::unscoped().limit(None).all_on(lease).await;
     assert_eq!(live.expect("it reads"), []);
 }

@@ -708,6 +708,24 @@ mod at_each_message {
     #[module(imports = [WsModule], providers = [ConnectionGuard, UnreadGateway])]
     struct UnreadModule;
 
+    /// The guard reading the role stands beside the message.
+    #[gateway(path = "/ws/read")]
+    #[use_guards(ConnectionGuard)]
+    struct ReadGateway;
+
+    #[messages]
+    impl ReadGateway {
+        #[subscribe_message("kick")]
+        #[use_guards(RoleGuard)]
+        #[meta(Needs("admin"))]
+        async fn kick(&self) -> &'static str {
+            "kicked"
+        }
+    }
+
+    #[module(imports = [WsModule], providers = [ConnectionGuard, RoleGuard, ReadGateway])]
+    struct ReadModule;
+
     async fn connected<M: nest_rs_core::Module + 'static>(path: &str) -> (WsApp, WsSocket) {
         let app = TestApp::builder()
             .module::<M>()
@@ -753,6 +771,12 @@ mod at_each_message {
     async fn a_guard_declaring_the_request_alone_decides_the_connection_and_no_message() {
         let (_app, mut socket) = connected::<ConnectionModule>("/ws/connection").await;
         assert_eq!(answer(&mut socket, "say").await, json!("said"));
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_own_guard_may_read_its_meta_boots_whatever_its_gateway_binds() {
+        let (_app, mut socket) = connected::<ReadModule>("/ws/read").await;
+        assert_eq!(answer(&mut socket, "kick").await["code"], "FORBIDDEN");
     }
 
     #[tokio::test]

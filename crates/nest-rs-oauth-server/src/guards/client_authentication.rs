@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use nest_rs_authn::__private::{Verdict, authenticate, check_unit};
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, Strategy};
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{
     ChallengeScheme, Container, ContainerBuilder, DenialDocument, Discoverable, Layer, Net,
     ProviderResidency, UnitContext, async_trait,
@@ -209,8 +210,8 @@ impl<S: Strategy> Guard for ClientAuthenticationGuard<S> {
         Some(PrincipalClaim::of::<S::Principal>())
     }
 
-    fn __reads_no_meta(&self) -> bool {
-        true
+    fn __may_read_meta(&self, _declared: &[MetaValue]) -> bool {
+        false
     }
 
     /// On every route, `#[public]` included: `400` and `401`, a client refused

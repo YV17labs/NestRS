@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use nest_rs_core::__private::{
-    ClassGate, GuardStage, Pending, ResolvedLayer, declares_own_meta, new_unit_context,
+    ClassGate, GuardStage, Pending, ResolvedLayer, meta_levels, new_unit_context,
     report_unresolved, shorten, take_pending,
 };
 use nest_rs_core::{Container, Failure, Handler, LayerSite, Peer, Posture, UnitContext};
@@ -104,10 +104,13 @@ pub fn message_guard_stage(
         upgrade_chain,
     )
     .map_err(nest_rs_core::anyhow::Error::msg)?;
-    if declares_own_meta(handler) {
-        upgrade_chain()
-            .and_then(|upgrade| validate_meta_asked(&site, &upgrade, &guards))
-            .map_err(nest_rs_core::anyhow::Error::msg)?;
+    let own = &meta_levels(handler).method;
+    let may_read = |entry: &ResolvedLayer<dyn Guard>| entry.layer.__may_read_meta(own);
+    if !guards.iter().any(may_read) {
+        let upgrade = upgrade_chain().map_err(nest_rs_core::anyhow::Error::msg)?;
+        if let Some(unasked) = upgrade.into_iter().find(may_read) {
+            return Err(unread_meta(&site, &unasked));
+        }
     }
     let public = handler.posture() == Posture::Public;
     let needed = NeededPrincipal::carried(public, &declared.ambient, &guards, upgrade_chain)
@@ -127,30 +130,17 @@ pub fn message_guard_stage(
     })))
 }
 
-/// Refuse the message `site` names, declaring a `#[meta]`, where a guard of its gateway's
-/// `upgrade` that may read one is not among the `guards` deciding the message: a role or a
-/// limit declared there would protect nothing, and read as if it did.
-fn validate_meta_asked(
-    site: &str,
-    upgrade: &[ResolvedLayer<dyn Guard>],
-    guards: &[ResolvedLayer<dyn Guard>],
-) -> Result<(), String> {
-    let decides = |entry: &ResolvedLayer<dyn Guard>| {
-        guards.iter().any(|guard| guard.type_id == entry.type_id)
-    };
-    let Some(unasked) = upgrade
-        .iter()
-        .find(|entry| !decides(entry) && !entry.layer.__reads_no_meta())
-    else {
-        return Ok(());
-    };
+/// The refusal of the message `site` names, whose `#[meta]` the guard `unasked` of its
+/// gateway may read and no guard deciding the message does: a role or a limit declared
+/// there would protect nothing, and read as if it did.
+fn unread_meta(site: &str, unasked: &ResolvedLayer<dyn Guard>) -> nest_rs_core::anyhow::Error {
     let guard = shorten(unasked.name);
-    Err(format!(
+    nest_rs_core::anyhow::anyhow!(
         "{site} declares `#[meta]`, and `{guard}` on its gateway is never asked about it: the guard \
          declares `GuardFor<HttpView>` alone, so it decides the connection and no message — \
          declare `impl GuardFor<WsView> for {guard} {{}}`, its `check` then deciding each \
          message, or answering `Ok(())` where it has nothing to decide"
-    ))
+    )
 }
 
 /// A message's guards, then its class gate, as the pipeline runs a site's

@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use nest_rs_core::__private::{TenantId, field, short_type_name, shorten};
+use nest_rs_core::__private::{MetaValue, TenantId, field, short_type_name, shorten};
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
@@ -194,8 +194,8 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
         Some(PrincipalClaim::of::<S::Principal>())
     }
 
-    fn __reads_no_meta(&self) -> bool {
-        true
+    fn __may_read_meta(&self, _declared: &[MetaValue]) -> bool {
+        false
     }
 
     /// `503` on every route, `#[public]` included: a credential the strategy

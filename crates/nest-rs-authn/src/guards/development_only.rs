@@ -2,6 +2,7 @@
 //! serves, and the refused boot of any other process listing it.
 
 use nest_rs_config::Environment;
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{Layer, UnitContext, async_trait, hooks, injectable};
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::HttpView;
@@ -81,8 +82,8 @@ impl Guard for DevelopmentOnlyGuard {
         Err(Denial::forbidden("development-only route").with_reason("outside_development"))
     }
 
-    fn __reads_no_meta(&self) -> bool {
-        true
+    fn __may_read_meta(&self, _declared: &[MetaValue]) -> bool {
+        false
     }
 
     fn denial_statuses(&self, _public: bool) -> &'static [u16] {

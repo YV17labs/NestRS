@@ -187,6 +187,13 @@ pub struct MetaValue {
     type_name: &'static str,
 }
 
+impl MetaValue {
+    /// Whether the value is an `M`.
+    pub fn is<M: Any>(&self) -> bool {
+        self.value.is::<M>()
+    }
+}
+
 /// What a decorator declares about one dispatch site, written into a `static`.
 pub struct HandlerDeclaration {
     /// The unit the site runs as.
@@ -222,14 +229,9 @@ pub fn host_type_name(handler: &Handler) -> &'static str {
     (handler.host_type_name)()
 }
 
-/// Whether `handler` declares a `#[meta]`, its method's or its host's.
-pub fn declares_meta(handler: &Handler) -> bool {
-    declares_own_meta(handler) || !handler.levels().host.is_empty()
-}
-
-/// Whether the method of `handler` declares a `#[meta]`, whatever its host declares.
-pub fn declares_own_meta(handler: &Handler) -> bool {
-    !handler.levels().method.is_empty()
+/// The `#[meta]` values `handler` declares, its method's apart from its host's.
+pub fn meta_levels(handler: &Handler) -> &MetaLevels {
+    handler.levels()
 }
 
 /// One `#[meta]` value as a level holds it: shared by every unit its site
@@ -345,30 +347,6 @@ mod tests {
         let all: Vec<&Throttle> = CREATE.reflector().get_all::<Throttle>().collect();
         assert_eq!(all, [&Throttle(10), &Throttle(100)]);
         assert_eq!(CREATE.reflector().get_all::<u8>().count(), 0);
-    }
-
-    #[test]
-    fn a_site_declares_meta_on_its_method_or_on_its_host() {
-        const fn declaring(meta: fn() -> MetaLevels) -> Handler {
-            declare_handler::<PostsController>(HandlerDeclaration {
-                unit: REQUEST,
-                host_name: "PostsController",
-                method: "list",
-                address: "/posts",
-                posture: Posture::Gated,
-                meta,
-            })
-        }
-
-        assert!(declares_meta(&declaring(|| MetaLevels {
-            host: vec![meta_value(Throttle(100))],
-            method: Vec::new(),
-        })));
-        assert!(declares_meta(&declaring(|| MetaLevels {
-            host: Vec::new(),
-            method: vec![meta_value(Throttle(10))],
-        })));
-        assert!(!declares_meta(&declaring(MetaLevels::default)));
     }
 
     #[test]

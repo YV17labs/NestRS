@@ -1126,7 +1126,7 @@ mod graphql {
         use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
         use nest_rs_guards::GlobalGuards;
         use nest_rs_testing::TestApp;
-        use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
+        use nest_rs_throttler::{Throttle, ThrottlerConfig, ThrottlerGuard, ThrottlerModule};
         use serde_json::json;
 
         use crate::guard::{RecordedKeys, generous, recorded};
@@ -1167,6 +1167,25 @@ mod graphql {
             }
         }
 
+        /// The resolver of its `#[entity]` pins the budget.
+        #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+        struct Dial {
+            id: i32,
+        }
+
+        #[resolver]
+        #[meta(Throttle::per_minute(1))]
+        struct DialsResolver;
+
+        #[operations]
+        impl DialsResolver {
+            #[entity]
+            #[public]
+            async fn find_dial_by_id(&self, id: i32) -> Dial {
+                Dial { id }
+            }
+        }
+
         #[module(
             imports = [
                 GraphqlModule::for_root(GraphqlConfig {
@@ -1176,12 +1195,80 @@ mod graphql {
                 }),
                 ThrottlerModule::for_root(generous()),
             ],
-            providers = [WidgetsResolver],
+            providers = [WidgetsResolver, DialsResolver],
         )]
         struct SubgraphModule;
 
         #[module(imports = [SubgraphModule], providers = [GlobalGuards<(ThrottlerGuard,)>])]
         struct ThrottledSubgraphApp;
+
+        /// Its `#[entity]` declares what another layer reads.
+        #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+        struct Page {
+            id: i32,
+        }
+
+        /// As `Page`, the guard bound on its `#[entity]` too.
+        #[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+        struct Draft {
+            id: i32,
+        }
+
+        #[resolver]
+        struct PagesResolver;
+
+        #[operations]
+        impl PagesResolver {
+            #[entity]
+            #[public]
+            #[meta("read by another layer")]
+            async fn find_page_by_id(&self, id: i32) -> Page {
+                Page { id }
+            }
+
+            #[entity]
+            #[public]
+            #[meta("read by another layer")]
+            #[use_guards(ThrottlerGuard)]
+            async fn find_draft_by_id(&self, id: i32) -> Draft {
+                Draft { id }
+            }
+        }
+
+        #[module(
+            imports = [
+                GraphqlModule::for_root(GraphqlConfig {
+                    federation: true,
+                    federation_sdl: nest_rs_config::Surface::Open,
+                    ..GraphqlConfig::default()
+                }),
+                ThrottlerModule::for_root(ThrottlerConfig::default()),
+            ],
+            providers = [WidgetsResolver, PagesResolver, GlobalGuards<(ThrottlerGuard,)>],
+        )]
+        struct PagesApp;
+
+        #[tokio::test]
+        async fn a_pooled_guard_counts_an_entity_call_once_unless_a_limit_is_declared_or_bound_there()
+         {
+            let app = TestApp::for_module::<PagesApp>().await.expect("boots");
+            let referenced = async |entity: &str| {
+                let reps: Vec<_> = (0..70)
+                    .map(|id| format!(r#"{{ __typename: "{entity}", id: {id} }}"#))
+                    .collect();
+                let (reps, selection) = (reps.join(", "), format!("... on {entity} {{ id }}"));
+                super::document(
+                    &app,
+                    &format!("{{ _entities(representations: [{reps}]) {{ {selection} }} }}"),
+                )
+                .await
+            };
+
+            let pages = referenced("Page").await;
+            assert!(pages.contains("\"id\":69"), "one call, under 60: {pages}");
+            let drafts = referenced("Draft").await;
+            assert!(drafts.contains("Too Many Requests"), "{drafts}");
+        }
 
         const REFERENCE: &str =
             "query($reps: [_Any!]!) { _entities(representations: $reps) { ... on Widget { id } } }";
@@ -1241,10 +1328,12 @@ mod graphql {
                 let widget = reference("Widget").await;
                 assert!(widget.contains("\"id\":1"), "under the default: {widget}");
             }
-            let gauge = reference("Gauge").await;
-            assert!(gauge.contains("\"id\":1"), "{gauge}");
-            let again = reference("Gauge").await;
-            assert!(again.contains("Too Many Requests"), "{again}");
+            for entity in ["Gauge", "Dial"] {
+                let first = reference(entity).await;
+                assert!(first.contains("\"id\":1"), "{entity}: {first}");
+                let again = reference(entity).await;
+                assert!(again.contains("Too Many Requests"), "{entity}: {again}");
+            }
         }
 
         #[tokio::test]
@@ -1664,9 +1753,12 @@ mod ws {
     use nest_rs_core::__private::{
         HandlerDeclaration, MetaLevels, declare_handler, new_unit_context,
     };
-    use nest_rs_core::{Handler, Peer, Posture, UnitView, module};
+    use nest_rs_core::{
+        Handler, Layer, Peer, Posture, UnitContext, UnitView, async_trait, injectable, module,
+    };
     use nest_rs_guards::__private::Refused;
-    use nest_rs_guards::{Denial, Guard};
+    use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
+    use nest_rs_http::HttpView;
     use nest_rs_testing::TestApp;
     use nest_rs_throttler::{Throttle, ThrottlerGuard, ThrottlerModule};
     use nest_rs_ws::{WsModule, gateway, messages};
@@ -1751,6 +1843,40 @@ mod ws {
         providers = [WholeGateway],
     )]
     struct WholeGatewayModule;
+
+    /// Admits a connection, deciding no message.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct ApiKeyGuard;
+
+    #[async_trait]
+    impl Guard for ApiKeyGuard {
+        async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Ok(())
+        }
+    }
+
+    impl GuardFor<HttpView> for ApiKeyGuard {}
+
+    #[gateway(path = "/ws/keyed")]
+    #[use_guards(ApiKeyGuard)]
+    struct KeyedGateway;
+
+    #[messages]
+    impl KeyedGateway {
+        #[subscribe_message("tick")]
+        #[public]
+        #[meta(Throttle::per_minute(1))]
+        async fn tick(&self) -> &'static str {
+            "ok"
+        }
+    }
+
+    #[module(
+        imports = [WsModule, ThrottlerModule::for_root(generous())],
+        providers = [ApiKeyGuard, KeyedGateway, GlobalGuards<(ThrottlerGuard,)>],
+    )]
+    struct KeyedApp;
 
     #[module(
         imports = [
@@ -1849,6 +1975,24 @@ mod ws {
         other.send("tick", serde_json::Value::Null).await;
         let refused = other.next_envelope().await;
         assert_eq!(refused["data"]["error"], "Too Many Requests", "{refused}");
+
+        app.shutdown().await.expect("the transport stops cleanly");
+    }
+
+    #[tokio::test]
+    async fn a_pooled_guard_reads_the_limit_beside_a_message_whatever_its_gateway_binds() {
+        let app = TestApp::builder()
+            .module::<KeyedApp>()
+            .build_ws()
+            .await
+            .expect("the pool reads the message's limit, so nothing is left unread");
+        let mut socket = app.socket("/ws/keyed").connect().await;
+        for answer in ["ok", "RATE_LIMITED"] {
+            socket.send("tick", serde_json::Value::Null).await;
+            let frame = socket.next_envelope().await;
+            let data = &frame["data"];
+            assert_eq!(data.get("code").unwrap_or(data), answer, "{frame}");
+        }
 
         app.shutdown().await.expect("the transport stops cleanly");
     }

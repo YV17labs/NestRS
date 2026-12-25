@@ -48,8 +48,8 @@ mod template;
 ///   with two digits after its point;
 /// - `{{ body|safe }}` writes HTML the app made, the one value written as it stands;
 /// - `{% if note %}…{% elif count > 1 %}…{% else %}…{% endif %}` asks a `bool`, whether an
-///   `Option`, a text or a list holds something, or how two values compare, under `not`,
-///   `and` and `or`. Inside it, `{{ note }}` is what the `Option` holds;
+///   `Option`, a text or a list holds something, or how two values compare, a whole number
+///   with a number of any type, under `not`, `and` and `or`. Inside it, `{{ note }}` is what the `Option` holds;
 /// - `{% for post in posts %}…{% else %}…{% endfor %}` goes over a `Vec`, a slice or an
 ///   array, `loop.index`, `loop.first` and `loop.last` saying where a row stands;
 /// - `{% include "footer.html" %}` stands for another template, beside this one or in
@@ -64,7 +64,7 @@ mod template;
 ///
 /// Each element is closed where it was opened. A script is refused, and so are the element
 /// and the style a large mail client drops, and a field the mail has not: a refusal names
-/// the line and the column of the template.
+/// the line and the column of the template, and all of them are said at once.
 ///
 /// # Its styles
 ///
@@ -72,11 +72,15 @@ mod template;
 /// `table`, `small` and `preheader`, the words a mailbox shows after the subject. Its own
 /// `<style>` names an element, a class, an id, or what stands in one, `.total td`. Each
 /// style is written on the elements it names, since some clients drop a `<style>`: only
-/// `@media`, `:hover` and the like stay in the mail's head.
+/// `@media`, `:hover` and the like stay in the mail's head, where they win over the rest. An
+/// `align` a cell says itself stands over the sheet.
 ///
 /// An app's own `src/mails/layout.html` stands in place of the framework's, `{{ content }}`
 /// where each mail goes. Its `:root { --brand: #7c3aed; }` is the color of buttons and
-/// links.
+/// links; `var(--accent, red)` reads a variable no `:root` may give.
+///
+/// Outlook for Windows, which pads cells alone, reads a table of one cell around a padded
+/// `<div>` and spaces around a padded link's words, in comments no other client reads.
 ///
 /// A template opening with `<!doctype html>` is a page of its own, written by another tool:
 /// nothing stands around it, and its styles stay where they are.

@@ -2,7 +2,7 @@
 title: Signing your mails
 description: "Sign each mail with DKIM: make the key, publish its record, change it without a gap, and name where a mail that could not be delivered returns."
 sidebar:
-  order: 2
+  order: 3
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -101,8 +101,8 @@ way is verified by it.
 
 ### Knowing what is signed
 
-The signature covers the text, the files and the headers a reader or their provider acts
-on:
+The signature covers the HTML, the text, the files and the headers a reader or their
+provider acts on:
 
 ```text
 From  To  Cc  Subject  Date  Reply-To  Message-ID  In-Reply-To  References

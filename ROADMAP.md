@@ -205,7 +205,7 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 |---|---|---|---|---|---|
 | 2 | Distributed locks | `nest-rs-locks`, plus Valkey and SeaORM bindings | 25–40 h | — | Proposed |
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
-| 4 | Mail | `nest-rs-mail` | 25–40 h | — | In progress, `feat/mail-carries-files` |
+| 4 | Mail | `nest-rs-mail` | 10–15 h | — | In progress |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
 | 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
@@ -300,8 +300,10 @@ Ours are held to semver from their first release: each design is settled before 
   several mailers, each with its server and its queue, and one takes over from another; a staging deployment sends to
   one address; `Mailer::check` asks the server; two events say how a mail ended. A mail carries files, made by the app
   or read from its storage, an invitation, a one-click unsubscribe link, its thread and any other header.
-- **What remains**, all of it before the item leaves this file: HTML templates with their layout, locale, derived text
-  part and preview; inline images; a link read out of a mail by the test double.
+  It is written in HTML, in a template compiled with the app, with its layout, its styles and its plain text, and a test
+  follows its links.
+- **What remains**, all of it before the item leaves this file: a mail in its reader's language; images sent with the
+  mail; a folder of pages to look at in development, and `nestrs g mail`.
 - **What it serves**:
   - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
     a crash after the commit**: sent from a unit, it rides the queue's outbox;

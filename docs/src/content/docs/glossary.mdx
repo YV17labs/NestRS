@@ -109,7 +109,7 @@ Each term of these docs in one line, with a link to the page that holds it.
 - **[Processor](/queue/)** — the queue host, whose `#[process]` methods consume jobs.
 - **[Tasks](/schedule/)** — the schedule host, whose methods fire on a clock.
 - **[Tool](/mcp/)** — the MCP host, whose `#[tool]` methods a model calls.
-- **[Mail](/mail/)** — a struct under `#[mail]`, whose subject, text and headers write its fields, and whose other fields are its files.
+- **[Mail](/mail/)** — a struct under `#[mail]` and the HTML file named after it, which write its fields; its other fields are its files.
 - **[Mail transport](/mail/writing-a-transport/)** — what hands a mail to a mail server:
   SMTP, or a vendor's own way.
 - **[Mailer](/mail/several-mailers/)** — what sends a mail through one server; an app opens

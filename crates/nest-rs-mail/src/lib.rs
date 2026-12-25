@@ -46,6 +46,7 @@ mod message;
 mod message_id;
 mod module;
 mod oauth;
+mod plain;
 #[cfg(feature = "queue")]
 mod queue;
 mod redirect;

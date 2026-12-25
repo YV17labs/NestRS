@@ -5,6 +5,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
+use nest_rs_mail::__private::{MailParts, addressed};
 use nest_rs_mail::{MailAttachment, MailConfig, Mailbox, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
@@ -419,6 +420,59 @@ async fn an_invitation_stands_beside_the_text_and_a_calendar_somebody_wrote_amon
         ["text/plain; charset=utf-8", "text/calendar; charset=utf-8"],
         "what somebody wrote speaks for nobody"
     );
+}
+
+/// What each part of `data` is, the parts of one inside it between parentheses.
+fn tree(data: &str) -> String {
+    let (head, _) = data.split_once("\r\n\r\n").expect("a body");
+    let head = head.replace("\r\n ", " ");
+    let kind = head
+        .lines()
+        .find_map(|line| line.strip_prefix("Content-Type: "));
+    let kind = kind
+        .and_then(|kind| kind.split(';').next())
+        .expect("a type");
+    if !kind.starts_with("multipart/") {
+        return kind.to_owned();
+    }
+    let parts = parts(data).into_iter();
+    let parts = parts.map(|(head, body)| tree(&format!("{head}\r\n\r\n{body}")));
+    format!("{kind}({})", parts.collect::<Vec<_>>().join(", "))
+}
+
+#[tokio::test]
+async fn a_mail_s_html_stands_after_its_text_and_both_before_its_files() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let invite = MailAttachment::invitation("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n");
+    for (attachments, said) in [
+        (vec![], "multipart/alternative(text/plain, text/html)"),
+        (
+            vec![MailAttachment::new("a.pdf", "x")],
+            "multipart/mixed(multipart/alternative(text/plain, text/html), application/pdf)",
+        ),
+        (
+            vec![invite],
+            "multipart/mixed(multipart/alternative(text/plain, text/html, text/calendar), \
+             application/ics)",
+        ),
+    ] {
+        let parts = MailParts {
+            html: Some("<p>Hello Zo\u{e9}, both parts say it.</p>\n".to_owned()),
+            attachments,
+            ..MailParts::default()
+        };
+        let mail = addressed("BothMail", "ada@home.test", parts).expect("a mail");
+        mailer.send(mail).await.expect("accepted");
+        let data = peer.messages().pop().expect("a mail").data;
+        assert_eq!(tree(&data), said);
+        assert!(data.lines().all(|line| line.len() <= 76), "{data}");
+        assert!(
+            data.contains("Content-Type: text/html; charset=utf-8"),
+            "{data}"
+        );
+    }
 }
 
 #[mail(subject = "Dots", text = "first\n.\n..second\n.")]

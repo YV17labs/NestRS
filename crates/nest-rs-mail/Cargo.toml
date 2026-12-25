@@ -37,6 +37,8 @@ nest-rs-config = { workspace = true, features = ["tls"] }
 # The address grammar, the RFC 5322 message and each SMTP command as written.
 # Private: none of its types stands in this crate's API.
 lettre.workspace = true
+# The text of a mail written in HTML, read off it.
+html5gum.workspace = true
 # What signs a mail with DKIM: the framework's one crypto provider, under the text a
 # signature is written in.
 aws-lc-rs.workspace = true

@@ -292,6 +292,7 @@ impl MailArgs {
             .map(|it| it.rendered("header", &secrets));
         Ok(quote! {
             ::nest_rs_mail::__private::MailParts {
+                html: ::core::option::Option::None,
                 subject: #subject,
                 text: #text,
                 unsubscribe: #unsubscribe,

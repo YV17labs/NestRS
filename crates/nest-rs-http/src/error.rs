@@ -11,11 +11,13 @@ use std::time::Duration;
 use http::{Extensions, StatusCode, Version};
 
 use nest_rs_config::Namespaced as _;
-use nest_rs_core::__private::Withheld;
+use nest_rs_core::__private::{Withheld, find_in_chain};
 use nest_rs_core::{DecodeError, Problem, ServedAddress, ToProblem, code};
+use nest_rs_guards::Denial;
 
 use crate::HttpConfig;
 use crate::endpoint_guards::NO_GUARD_REMEDY;
+use crate::guard_stage::denial_response;
 use crate::headers::one_of;
 use crate::origin::OriginScheme;
 use crate::problem::{ProblemDetails, problem_response, refusal_response, status_of};
@@ -531,12 +533,12 @@ impl HttpError {
     /// The response [`answer_at`](Self::answer_at) renders, from a borrow,
     /// filing nothing.
     pub(crate) fn rendered_ref(&self) -> Response {
-        let problem = self
-            .chain()
-            .and_then(nest_rs_core::__private::find_in_chain::<Problem>);
-        let mut response = match problem {
-            Some(problem) => problem_response(problem),
-            None => self.0.cause.rendered(self.0.status),
+        let denial = self.chain().and_then(find_in_chain::<Denial>);
+        let problem = self.chain().and_then(find_in_chain::<Problem>);
+        let mut response = match (denial, problem) {
+            (Some(denial), _) => denial_response(denial),
+            (None, Some(problem)) => problem_response(problem),
+            (None, None) => self.0.cause.rendered(self.0.status),
         };
         response.extensions_mut().extend(self.0.extensions.clone());
         response

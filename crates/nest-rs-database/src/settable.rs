@@ -14,7 +14,7 @@ use crate::value::{ColumnType, Scalar, Value};
     message = "a write of `{E}` does not set a `{Self}` to a `{V}`",
     label = "no such write",
     note = "a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand",
-    note = "the key, `created_at`, `updated_at` and `deleted_at` are set by an `insert_unscoped` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes"
+    note = "the key, `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes"
 )]
 pub trait Settable<E, R, V, S> {
     /// Say so in `changes`.

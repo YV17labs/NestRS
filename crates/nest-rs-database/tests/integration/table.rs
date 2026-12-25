@@ -36,13 +36,13 @@ const AUDITS: &str = r#"SELECT t1."id", t1."deleted_at" FROM "audit" AS t1"#;
 
 #[test]
 fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value() {
-    let invoices = Repo::<Invoice>::unscoped;
-    let posts = Repo::<Post>::unscoped;
+    let invoices = || Repo::<Invoice>::unscoped().limit(None);
+    let posts = || Repo::<Post>::unscoped().limit(None);
     for (statement, text, values) in [
         (invoices().statement().unwrap(), INVOICES.to_owned(), vec![]),
         (posts().statement().unwrap(), POSTS.to_owned(), vec![]),
         (
-            Repo::<Audit>::unscoped().statement().unwrap(),
+            Repo::<Audit>::unscoped().limit(None).statement().unwrap(),
             AUDITS.to_owned(),
             vec![],
         ),

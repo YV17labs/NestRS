@@ -42,10 +42,10 @@ fn texts(values: &[&str]) -> Value {
 
 /// What a select filtered by each of `conditions` writes past its live rows.
 fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (String, Vec<Value>) {
-    let all = Repo::<E>::unscoped();
+    let all = Repo::<E>::unscoped().limit(None);
     let select = conditions.into_iter().fold(all, RepoSelect::filter);
     let statement = select.statement().unwrap();
-    let head = Repo::<E>::unscoped().statement().unwrap();
+    let head = Repo::<E>::unscoped().limit(None).statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its live rows");
     (unqualified(past), statement.values().to_vec())

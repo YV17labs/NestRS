@@ -9,15 +9,15 @@ error[E0308]: mismatched types
    = note: expected struct `Condition<Post>`
               found struct `Condition<Comment>`
 note: method defined here
-  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_unscoped.rs
    |
-   |     pub fn filter(mut self, condition: Condition<E>) -> Self {
+   |     pub fn filter(self, condition: Condition<E>) -> RepoSelect<E> {
    |            ^^^^^^
-note: the `filter` call is resolved to the method in `nest_rs_orm::__private::RepoSelect<E>`, shadowing the method of the same name on trait `std::iter::Iterator`
+note: the `filter` call is resolved to the method in `nest_rs_orm::__private::RepoUnscoped<E>`, shadowing the method of the same name on trait `std::iter::Iterator`
   --> tests/integration/diagnostics/database/condition_on_another_entity.rs:19:38
    |
 19 |     let _ = Repo::<Post>::unscoped().filter(Comment::post_id.eq(1));
-   |                                      ^^^^^^ refers to `nest_rs_orm::__private::RepoSelect::<E>::filter`
+   |                                      ^^^^^^ refers to `nest_rs_orm::__private::RepoUnscoped::<E>::filter`
    = note: additionally, there are 4 other available methods that aren't in scope
 help: you might have meant to call one of the other methods; you can use the fully-qualified path to call one of them explicitly
    |
@@ -43,7 +43,7 @@ error[E0277]: `nest_rs::database::__private::Column<Post, nest_rs::database::__p
    |                              |
    |                              required by a bound introduced by this call
    |
-   = note: a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`
+   = note: a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`
 help: the trait `Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
       but trait `Compared<Post, i64>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs

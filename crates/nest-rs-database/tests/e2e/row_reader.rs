@@ -201,7 +201,7 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
         no_small: Some(-7),
         ..rows[0].clone().into()
     };
-    let copy = Repo::insert_unscoped(copy).run(&pool).await;
+    let copy = Repo::unscoped().insert(copy).run(&pool).await;
     let copy = copy.expect("it is written");
     let expected = Kinds {
         id: copy.id,
@@ -210,7 +210,10 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
         ..rows[0].clone()
     };
     assert_eq!(copy, expected);
-    let kept = Repo::unscoped().find_on(copy.id, &mut lease).await;
+    let kept = Repo::unscoped()
+        .limit(None)
+        .find_on(copy.id, &mut lease)
+        .await;
     assert_eq!(kept.expect("it reads"), Some(expected));
 }
 
@@ -259,10 +262,10 @@ misread! {
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
-    let read = Repo::<E>::unscoped().all_on(lease).await;
+    let read = Repo::<E>::unscoped().limit(None).all_on(lease).await;
     let refused = read.map(drop).expect_err("its field does not read it");
     assert_eq!(refused.class(), ErrorClass::Unreadable);
-    let reading = Repo::<Reading>::unscoped().one_on(lease).await;
+    let reading = Repo::<Reading>::unscoped().limit(None).one_on(lease).await;
     let reading = reading.expect("the lease goes on").expect("the one there");
     assert_eq!(reading.id, 1);
     refused.to_string()
@@ -387,12 +390,18 @@ async fn a_deleted_row_is_never_read() {
     .await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let posts = Repo::<Post>::unscoped().all_on(&mut lease).await;
+    let posts = Repo::<Post>::unscoped()
+        .limit(None)
+        .all_on(&mut lease)
+        .await;
     let posts = posts.expect("it reads");
     let posts = posts.iter().map(|post| (post.id, post.deleted_at));
     assert_eq!(posts.collect::<Vec<_>>(), [(2, None)]);
     execute(&database, "UPDATE post SET deleted_at = now()").await;
-    let post = Repo::<Post>::unscoped().one_on(&mut lease).await;
+    let post = Repo::<Post>::unscoped()
+        .limit(None)
+        .one_on(&mut lease)
+        .await;
     assert!(post.expect("it reads").is_none());
 }
 
@@ -587,7 +596,7 @@ async fn a_row_is_found_by_every_column_of_its_key() {
     let logs = LogCapture::install();
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let tags = Repo::<PostTag>::unscoped;
+    let tags = || Repo::<PostTag>::unscoped().limit(None);
     let found = tags().find_on((1, "sql".into()), &mut lease).await;
     assert!(found.expect("it reads").expect("the one there").pinned);
     let line = logs.expect_one(ORM, "statement");
@@ -608,7 +617,7 @@ async fn an_order_answers_its_nulls_where_it_says_and_its_ties_by_the_key() {
     let database = items().await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let items = Repo::<Item>::unscoped;
+    let items = || Repo::<Item>::unscoped().limit(None);
     // Two rows hold one nick, whatever its case.
     let nick = || Item::nick.ignore_case();
     let selects: Vec<(RepoSelect<Item>, [i64; 3])> = vec![

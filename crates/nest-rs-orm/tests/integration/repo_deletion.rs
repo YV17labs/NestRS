@@ -65,7 +65,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
         "{back}"
     );
     // None points to a vote, which nothing is asked of but to be deleted.
-    let votes = Repo::soft_delete_many_unscoped(Vote::post_id.eq(9));
+    let votes = Repo::unscoped().soft_delete_many(Vote::post_id.eq(9));
     assert_eq!(
         sent(For::Job, votes).await,
         format!(
@@ -108,5 +108,8 @@ async fn a_delete_its_caller_may_not_do_sends_nothing() {
     let Err(Failed::Repo(refused)) = job else {
         panic!("a job works for no one: {job:?}");
     };
-    assert!(refused.to_string().contains("`unscoped`"), "{refused}");
+    assert!(
+        refused.to_string().contains("`Repo::<Post>::unscoped()`"),
+        "{refused}"
+    );
 }

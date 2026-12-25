@@ -198,7 +198,7 @@ async fn a_null_is_a_column_its_caller_writes_where_they_say_it() {
 /// Left to the database, one that may be null would be so, and nobody told.
 #[tokio::test]
 async fn an_insert_nobody_is_granted_says_each_column_a_grant_would_fill() {
-    let new = || Repo::<Post>::insert_unscoped(new()).set(Post::org_id, 8);
+    let new = || Repo::<Post>::unscoped().insert(new()).set(Post::org_id, 8);
     for (insert, unsaid) in [(new(), true), (new().set(Post::author_id, None), false)] {
         let sent = unserved(For::Job, async { insert.statement() }).await;
         let sent = sent.expect("a statement");
@@ -252,5 +252,8 @@ async fn an_insert_its_caller_may_not_do_sends_nothing_and_its_unit_commits_noth
     let Err(Failed::Repo(refused @ RepoError::Other { .. })) = job.map(drop) else {
         panic!("a job works for no one");
     };
-    assert!(refused.to_string().contains("`unscoped`"), "{refused}");
+    assert!(
+        refused.to_string().contains("`Repo::<Post>::unscoped()`"),
+        "{refused}"
+    );
 }

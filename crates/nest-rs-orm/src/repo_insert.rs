@@ -21,7 +21,7 @@ use crate::repo_write::{RepoWrite, judged};
 /// What a grant asks of any other column is judged of the row and never written. Awaited, it
 /// answers the row as the database keeps it.
 ///
-/// `W` is `()` where `insert_unscoped` makes it: its key and its dates may then be said.
+/// `W` is `()` where `Repo::<Post>::unscoped()` makes it: its key and its dates may then be said.
 ///
 /// ```
 /// use nest_rs_database::__private::Timestamp;
@@ -37,7 +37,7 @@ use crate::repo_write::{RepoWrite, judged};
 ///     created_at: Timestamp,
 /// }
 ///
-/// let post = Repo::<Post>::insert_unscoped(NewPost { title: "Rust".into() });
+/// let post = Repo::<Post>::unscoped().insert(NewPost { title: "Rust".into() });
 /// assert_eq!(
 ///     post.statement().unwrap().text(),
 ///     concat!(
@@ -58,8 +58,8 @@ pub struct RepoInsert<E, W = Granted> {
 /// That an insert is held to its caller's grants, who then says neither its key nor its dates.
 pub struct Granted;
 
-const UNSAID: &str = "what its caller is granted fills it, and an `insert_unscoped` has no caller: \
-                      say it with `.set`";
+const UNSAID: &str = "what its caller is granted fills it, and an insert of \
+                      `Repo::<Post>::unscoped()` has none: say it with `.set`";
 
 impl<E: Entity, W> RepoInsert<E, W> {
     pub(crate) fn new(scope: RepoScope, new: impl Insertable<Entity = E>) -> Self {

@@ -82,8 +82,8 @@ async fn a_delete_erases_a_row_of_its_callers_and_says_nothing_of_any_other() {
     );
 
     let refused = unit(lab.pool(), For::Job, async {
-        Repo::<Post>::delete_unscoped(120).await?;
-        held(Repo::<Author>::delete_unscoped(3).await, "post", None);
+        Repo::<Post>::unscoped().delete(120).await?;
+        held(Repo::<Author>::unscoped().delete(3).await, "post", None);
         Ok(())
     });
     assert!(matches!(refused.await, Err(Failed::Unit(_))));
@@ -171,16 +171,16 @@ async fn a_row_two_deletes_take_comes_back_once_both_are_undone() {
     for deleted in [[110, 130], [130, 110]] {
         for restored in [[110, 130], [130, 110]] {
             for id in deleted {
-                done(&lab, Repo::<Post>::soft_delete_unscoped(id)).await;
+                done(&lab, Repo::<Post>::unscoped().soft_delete(id)).await;
             }
-            done(&lab, Repo::<Post>::restore_unscoped(restored[0])).await;
+            done(&lab, Repo::<Post>::unscoped().restore(restored[0])).await;
             let back = ids(
                 &mut lab,
                 "comment WHERE id IN (1, 2) AND deleted_at IS NULL",
             )
             .await;
             assert_eq!(back, [0; 0], "{deleted:?}, then {restored:?}");
-            done(&lab, Repo::<Post>::restore_unscoped(restored[1])).await;
+            done(&lab, Repo::<Post>::unscoped().restore(restored[1])).await;
             assert_eq!(
                 comments(&mut lab).await,
                 before,
@@ -191,10 +191,10 @@ async fn a_row_two_deletes_take_comes_back_once_both_are_undone() {
     // One call deletes both, and each comes back alone, or with the other.
     let both = || Post::id.eq(110) | Post::id.eq(130);
     for restored in [&[110, 130][..], &[130, 110], &[]] {
-        let deleted = Repo::<Post>::soft_delete_many_unscoped(both());
+        let deleted = Repo::<Post>::unscoped().soft_delete_many(both());
         assert_eq!(done(&lab, deleted.into_future()).await, 2);
         for (place, id) in restored.iter().enumerate() {
-            done(&lab, Repo::<Post>::restore_unscoped(*id)).await;
+            done(&lab, Repo::<Post>::unscoped().restore(*id)).await;
             let back = ids(
                 &mut lab,
                 "comment WHERE id IN (1, 2) AND deleted_at IS NULL",
@@ -202,7 +202,7 @@ async fn a_row_two_deletes_take_comes_back_once_both_are_undone() {
             .await;
             assert_eq!(back.len(), 2 * place, "{restored:?}");
         }
-        let left = Repo::<Post>::restore_many_unscoped(both() & Post::deleted_at.is_not_null());
+        let left = Repo::<Post>::unscoped().restore_many(both() & Post::deleted_at.is_not_null());
         let left = done(&lab, left.into_future()).await;
         assert_eq!(left, 2 - restored.len() as u64);
         assert_eq!(comments(&mut lab).await, before, "{restored:?}");
@@ -220,7 +220,7 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     .await;
     let refused = unit(lab.pool(), For::Job, async {
         let said = held(
-            Repo::<Author>::soft_delete_unscoped(3).await,
+            Repo::<Author>::unscoped().soft_delete(3).await,
             "post",
             Some("author_id"),
         );
@@ -245,10 +245,10 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     for erased in [false, true] {
         let refused = unit(lab.pool(), For::Job, async {
             if erased {
-                Repo::<Report>::delete_unscoped(2).await?;
-                held(Repo::<Post>::delete_unscoped(130).await, "report", None);
+                Repo::<Report>::unscoped().delete(2).await?;
+                held(Repo::<Post>::unscoped().delete(130).await, "report", None);
             } else {
-                let refused = Repo::<Post>::soft_delete_unscoped(130).await;
+                let refused = Repo::<Post>::unscoped().soft_delete(130).await;
                 held(refused, "report", Some("post_id"));
             }
             Ok(())
@@ -257,11 +257,11 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     }
 
     done(&lab, async {
-        Repo::<Report>::soft_delete_unscoped(2).await?;
+        Repo::<Report>::unscoped().soft_delete(2).await?;
         for id in [130, 230] {
-            Repo::<Post>::soft_delete_unscoped(id).await?;
+            Repo::<Post>::unscoped().soft_delete(id).await?;
         }
-        Repo::<Author>::soft_delete_unscoped(3).await
+        Repo::<Author>::unscoped().soft_delete(3).await
     })
     .await;
     assert!(
@@ -278,8 +278,8 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
     // The vote of 3's went with them, and another on the same post is its own to give back, whatever
     // was written there by hand: 4 is deleted, and their vote is not.
     done(&lab, async {
-        Repo::<Vote>::soft_delete_unscoped((110, 1)).await?;
-        Repo::<Vote>::restore_unscoped((110, 1)).await
+        Repo::<Vote>::unscoped().soft_delete((110, 1)).await?;
+        Repo::<Vote>::unscoped().restore((110, 1)).await
     })
     .await;
     assert!(
@@ -303,12 +303,12 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
         let refused = unit(lab.pool(), For::Job, async {
             let refused = match table {
                 "post" => held(
-                    Repo::<Post>::restore_unscoped(130).await,
+                    Repo::<Post>::unscoped().restore(130).await,
                     table,
                     Some("author_id"),
                 ),
                 _ => held(
-                    Repo::<Comment>::restore_unscoped(1300).await,
+                    Repo::<Comment>::unscoped().restore(1300).await,
                     table,
                     Some("post_id"),
                 ),
@@ -323,8 +323,8 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
         assert!(matches!(refused.await, Err(Failed::Unit(_))));
     }
     done(&lab, async {
-        Repo::<Author>::restore_unscoped(3).await?;
-        Repo::<Post>::restore_unscoped(130).await
+        Repo::<Author>::unscoped().restore(3).await?;
+        Repo::<Post>::unscoped().restore(130).await
     })
     .await;
     // Its key was emptied for good.
@@ -345,9 +345,9 @@ async fn as_many_rows_as_there_are_come_back_as_fast_as_they_went() {
          INSERT INTO comment (org_id, post_id, body) SELECT 1, 110, 'a' FROM generate_series(1, 20000)",
     )
     .await;
-    done(&lab, Repo::<Post>::soft_delete_unscoped(110)).await;
+    done(&lab, Repo::<Post>::unscoped().soft_delete(110)).await;
     lab.execute("ANALYZE").await;
-    let restored = done(&lab, Repo::<Post>::restore_unscoped(110));
+    let restored = done(&lab, Repo::<Post>::unscoped().restore(110));
     let restored = tokio::time::timeout(Duration::from_secs(10), restored).await;
     restored.expect("in less than ten seconds");
     let live = "(SELECT count(*) FROM comment WHERE post_id = 110 AND deleted_at IS NULL) = 20000";
@@ -362,7 +362,7 @@ async fn a_delete_names_the_entity_pointing_to_its_rows_that_has_no_table() {
     let refused = unit(
         lab.pool(),
         For::Job,
-        Repo::<Post>::soft_delete_unscoped(110),
+        Repo::<Post>::unscoped().soft_delete(110),
     );
     let Err(Failed::Repo(refused)) = refused.await else {
         panic!("its votes are nowhere");
@@ -398,7 +398,7 @@ async fn many_rows_are_deleted_or_none_and_given_back_as_many_as_are_asked() {
 
     // 1 and 3 have posts, and 5 has one; 2 and 4 are deleted already.
     let refused = unit(lab.pool(), For::Job, async {
-        let every = Repo::<Author>::soft_delete_many_unscoped(Author::id.gt(0));
+        let every = Repo::<Author>::unscoped().soft_delete_many(Author::id.gt(0));
         held(every.await, "post", Some("author_id"));
         Ok(())
     });

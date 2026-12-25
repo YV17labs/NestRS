@@ -22,8 +22,8 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
     define(lease, "ALTER TABLE post ALTER ratio SET DEFAULT 'NaN'").await;
-    let insert = || Repo::insert_unscoped(new("a"));
-    let rows = Repo::<Post>::unscoped;
+    let insert = || Repo::unscoped().insert(new("a"));
+    let rows = || Repo::<Post>::unscoped().limit(None);
 
     assert_eq!(
         unread(insert(), lease).await,
@@ -34,7 +34,7 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     lease.run(&Statement::begin()).await.expect("it opens");
     let kept = inserted(insert().set(Post::ratio, 0.5), lease).await;
     kept.expect("its fields read it");
-    unread(Repo::insert_unscoped(new("b")), lease).await;
+    unread(Repo::unscoped().insert(new("b")), lease).await;
     let undone = lease.run(&Statement::commit()).await;
     let undone = undone.expect_err("one of its rows is missing");
     assert_eq!(undone.class(), ErrorClass::TransactionAborted);

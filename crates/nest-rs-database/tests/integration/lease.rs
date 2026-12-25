@@ -209,7 +209,7 @@ impl Step {
             }
             Self::Unwritable => {
                 let new = NewPost { title: "\0".into() };
-                let insert = Repo::insert_unscoped(new).statement();
+                let insert = Repo::unscoped().insert(new).statement();
                 let insert = insert.expect("nobody's rules are read");
                 let refused = lease.inserted(insert, Post::info(), Post::read).await;
                 let refused = refused.map(drop);

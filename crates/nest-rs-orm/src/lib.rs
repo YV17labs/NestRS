@@ -16,6 +16,7 @@ mod repo_insert_or_existing;
 mod repo_insert_or_update;
 mod repo_scope;
 mod repo_select;
+mod repo_unscoped;
 mod repo_update;
 mod repo_update_many;
 mod repo_write;
@@ -37,6 +38,7 @@ pub mod __private {
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
     pub use crate::repo_select::RepoSelect;
+    pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
     #[cfg(feature = "test-support")]

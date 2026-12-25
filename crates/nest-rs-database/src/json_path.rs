@@ -91,7 +91,7 @@ in_document!(NumberInDocument: i8, i16, i32, i64, f32, f64);
 ///     preferences: Json<Preferences>,
 /// }
 ///
-/// let dark = Repo::<Reader>::update_unscoped(7).set(Reader::preferences.path("theme"), "dark");
+/// let dark = Repo::<Reader>::unscoped().update(7).set(Reader::preferences.path("theme"), "dark");
 /// ```
 pub struct JsonPath<E, D> {
     document: D,

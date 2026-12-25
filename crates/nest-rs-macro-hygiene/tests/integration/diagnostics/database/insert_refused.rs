@@ -34,7 +34,7 @@ fn copy(post: Post, new: NewPost) {
 }
 
 fn date(new: NewPost, then: Timestamp) {
-    let _ = Repo::insert_unscoped(new.clone()).set(Post::created_at, then);
+    let _ = Repo::unscoped().insert(new.clone()).set(Post::created_at, then);
     let _ = Repo::insert(new.clone()).set(Post::created_at, then);
     let _ = Repo::insert(new).set(Post::id, 7);
 }

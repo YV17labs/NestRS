@@ -144,7 +144,10 @@ const POSTS: &[i64] = &[100, 110, 120, 130, 140, 150];
 #[tokio::test]
 async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
     let mut lab = Lab::holding(BLOG).await;
-    let (posts, every) = (|| Repo::<Post>::scoped(Read), Repo::<Post>::unscoped);
+    let (posts, every) = (
+        || Repo::<Post>::scoped(Read),
+        || Repo::<Post>::unscoped().limit(None),
+    );
     let last = posts().order_by(Post::id.desc()).limit(1);
     let comments = Repo::<Comment>::scoped(Read).filter(Comment::post.has(unbanned()));
     let paths = [

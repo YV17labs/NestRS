@@ -70,7 +70,7 @@ fn set(statement: &Statement) -> (String, &[Value]) {
 
 #[test]
 fn a_column_becomes_a_value_or_what_the_database_computes() {
-    let post = || Repo::<Post>::update_unscoped(7);
+    let post = || Repo::<Post>::unscoped().update(7);
     let text = |text: &str| Value::Text(text.into());
     let json = |text: &str| Value::Json(text.into());
     for (update, written, values) in [
@@ -148,7 +148,9 @@ fn a_column_becomes_a_value_or_what_the_database_computes() {
 
 #[test]
 fn an_update_nothing_is_set_on_reads_the_row_and_stamps_nothing() {
-    let absent = Repo::<Post>::update_unscoped(7).set_if_some(Post::title, None::<String>);
+    let absent = Repo::<Post>::unscoped()
+        .update(7)
+        .set_if_some(Post::title, None::<String>);
     let read = absent.sent();
     assert!(read.text().starts_with("SELECT "), "{}", read.text());
     assert!(unqualified(read.text()).ends_with(&format!("{LIVE}1::bigint")));
@@ -160,7 +162,9 @@ fn a_document_is_set_whole_or_by_its_places() {
     let whole = Json(Preferences {
         theme: "dark".into(),
     });
-    let post = Repo::<Post>::update_unscoped(7).set(Post::preferences.path("theme"), "light");
+    let post = Repo::<Post>::unscoped()
+        .update(7)
+        .set(Post::preferences.path("theme"), "light");
     let whole = post.set(Post::preferences, whole);
     let both = whole.set(Post::preferences.path("theme"), "light").sent();
     let (written, values) = set(&both);
@@ -174,12 +178,16 @@ fn a_document_is_set_whole_or_by_its_places() {
 /// The other group missing, this one would lose one of its members, or all it has.
 #[test]
 fn a_member_of_an_optional_group_is_computed_from_its_own_group_and_no_other() {
-    let sibling = Repo::<Post>::update_unscoped(7).set(Post::quota.used, Post::quota.limit - 1);
+    let sibling = Repo::<Post>::unscoped()
+        .update(7)
+        .set(Post::quota.used, Post::quota.limit - 1);
     let sibling = sibling.sent();
     let computed = r#""quota_used" = (t1."quota_limit" - ($1::bigint))"#;
     let set_to = [Value::BigInt(1)];
     assert_eq!(set(&sibling), (computed.to_owned(), &set_to[..]));
-    let elsewhere = Repo::<Post>::update_unscoped(7).set(Post::quota.used, Post::spent.used + 1);
+    let elsewhere = Repo::<Post>::unscoped()
+        .update(7)
+        .set(Post::quota.used, Post::spent.used + 1);
     let elsewhere = elsewhere.sent();
     let (_, values) = set(&elsewhere);
     assert!(

@@ -19,7 +19,7 @@ use crate::error::RepoError;
 pub(crate) enum RepoScope {
     /// Those its caller may reach by an action.
     Caller(Action),
-    /// Everyone's, which a method says in its name.
+    /// Everyone's, which `Repo::<Post>::unscoped()` says.
     Everyone,
 }
 
@@ -56,7 +56,7 @@ impl RepoScope {
         let Self::Caller(action) = self else {
             return Ok(Some(RowFilter::unscoped()));
         };
-        let reached = match caller()? {
+        let reached = match caller(entity)? {
             Some(ability) => written_rows(&ability, action, entity, columns, readable),
             None => Ok(None),
         };
@@ -187,15 +187,16 @@ fn readable(entity: &'static EntityInfo) -> ErasedCondition {
     reached(Action::Read, entity).unwrap_or_else(|_| ErasedCondition::never())
 }
 
-const NOBODY: &str = "a job works for no one, so nothing says which rows it reaches: name the \
-                      `unscoped` form of what it asks, or run it under `with_ability`";
-
 /// What the caller of the unit running here may do, none where nothing says who they are. A job
 /// has none, and is refused.
-fn caller() -> Result<Option<Arc<Ability>>, RepoError> {
+fn caller(entity: &EntityInfo) -> Result<Option<Arc<Ability>>, RepoError> {
     let ability = current_ability();
     if ability.is_none() && current_executor_scope() == Some(ExecutorScope::Job) {
-        return Err(RepoError::other(NOBODY));
+        let name = entity.name;
+        return Err(RepoError::other(format!(
+            "a job works for no one, so nothing says which rows it reaches: ask \
+             `Repo::<{name}>::unscoped()`, or run it under `with_ability`"
+        )));
     }
     Ok(ability)
 }
@@ -203,7 +204,7 @@ fn caller() -> Result<Option<Arc<Ability>>, RepoError> {
 /// What a row of `entity` meets for the caller of the unit running here to reach it by
 /// `action`: nothing does where no rule of theirs says so.
 fn reached(action: Action, entity: &'static EntityInfo) -> Result<ErasedCondition, RepoError> {
-    let held = caller()?.and_then(|ability| row_condition(&ability, action, entity));
+    let held = caller(entity)?.and_then(|ability| row_condition(&ability, action, entity));
     Ok(held.unwrap_or_else(|| {
         denying_all_rows(action, entity);
         ErasedCondition::never()

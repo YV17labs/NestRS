@@ -78,7 +78,7 @@ async fn a_row_is_kept_where_its_caller_may_create_it() {
             slug: "job".into(),
             title: "New".into(),
         };
-        let new = Repo::<Post>::insert_unscoped(new).set(Post::org_id, 2);
+        let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 2);
         new.set(Post::id, 1).set(Post::author_id, None).await
     });
     let everyones = everyones.await.expect("a row");

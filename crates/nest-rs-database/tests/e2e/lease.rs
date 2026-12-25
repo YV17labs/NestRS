@@ -87,7 +87,10 @@ async fn with_no_pooler_a_statement_with_values_is_prepared_once_per_connection(
         let notes = Repo::<Note>::unscoped().filter(Note::id.eq(id));
         assert!(notes.all_on(&mut lease).await.expect("it reads").is_empty());
     }
-    let held = Repo::<Prepared>::unscoped().statement().unwrap();
+    let held = Repo::<Prepared>::unscoped()
+        .limit(None)
+        .statement()
+        .unwrap();
     // The two reads share one, and the count itself is the other.
     assert_eq!(lease.run(&held).await.expect("it reads"), 2);
 }
@@ -112,22 +115,31 @@ async fn behind_a_pooler_a_read_runs_in_a_transaction_of_its_own_or_in_the_one_o
     let mut lease = pool.lease().await.expect("a connection");
     let mut past = 0;
 
-    let note = Repo::<Note>::unscoped().one_on(&mut lease).await;
+    let note = Repo::<Note>::unscoped()
+        .limit(None)
+        .one_on(&mut lease)
+        .await;
     let note = note.expect("it reads").expect("the one there");
     assert_eq!((note.id, note.title.as_str()), (1, "First"));
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "COMMIT"]);
 
-    let counted = Repo::<Note>::unscoped().statement().unwrap();
+    let counted = Repo::<Note>::unscoped().limit(None).statement().unwrap();
     assert_eq!(lease.run(&counted).await.expect("it reads"), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "COMMIT"]);
 
-    let unread = Repo::<Tagged>::unscoped().all_on(&mut lease).await;
+    let unread = Repo::<Tagged>::unscoped()
+        .limit(None)
+        .all_on(&mut lease)
+        .await;
     let unread = unread.map(drop).expect_err("no field reads it");
     assert_eq!(unread.class(), ErrorClass::Unreadable);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "ROLLBACK"]);
 
     lease.run(&Statement::begin()).await.expect("it opens");
-    let notes = Repo::<Note>::unscoped().all_on(&mut lease).await;
+    let notes = Repo::<Note>::unscoped()
+        .limit(None)
+        .all_on(&mut lease)
+        .await;
     assert_eq!(notes.expect("it reads").len(), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note"]);
 }

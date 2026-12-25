@@ -23,7 +23,7 @@ struct Typed {
 
 #[test]
 fn a_literal_stands_between_its_parentheses_and_binds_every_value() {
-    let posts = Repo::<Post>::unscoped;
+    let posts = || Repo::<Post>::unscoped().limit(None);
     let typed = Typed {
         title: "Rust".into(),
     };

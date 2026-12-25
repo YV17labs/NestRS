@@ -27,7 +27,7 @@ use crate::repo_write::RepoWrite;
 /// }
 ///
 /// let old = Notice::created_at.lt(Timestamp::now());
-/// let purge = Repo::<Notice>::delete_many_unscoped(old).limit(1_000);
+/// let purge = Repo::<Notice>::unscoped().delete_many(old).limit(1_000);
 /// assert_eq!(
 ///     purge.statement().unwrap().text(),
 ///     concat!(

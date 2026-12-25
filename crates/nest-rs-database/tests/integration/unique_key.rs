@@ -29,7 +29,7 @@ struct Country {
 }
 
 fn post() -> RepoInsert<Post, ()> {
-    Repo::insert_unscoped(NewPost {
+    Repo::unscoped().insert(NewPost {
         email: "a@b.c".into(),
         slug: "a".into(),
     })
@@ -68,7 +68,7 @@ fn the_index_named_is_the_one_of_the_live_rows() {
         code: "FR".into(),
         name: "France".into(),
     };
-    let code = Repo::insert_unscoped(country).or_existing(Country::code);
+    let code = Repo::unscoped().insert(country).or_existing(Country::code);
     assert_eq!(
         clause(&code.statement().expect("nobody's rules are read")),
         r#" ("code") DO NOTHING"#

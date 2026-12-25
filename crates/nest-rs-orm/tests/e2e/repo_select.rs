@@ -35,8 +35,11 @@ async fn each_org_reads_its_own_rows_and_the_deleted_ones_where_it_says_so() {
         assert_eq!(ids(&lab, of(org), Repo::scoped(Read)).await, live);
         assert_eq!(ids(&lab, of(org), Repo::with_tombstones(Read)).await, every);
         assert_eq!(ids(&lab, of(org), Repo::scoped(Delete)).await, every);
-        assert_eq!(ids(&lab, of(org), Repo::unscoped()).await.len(), 12);
-        let everyones = ids(&lab, of(org), Repo::with_tombstones_unscoped()).await;
+        assert_eq!(
+            ids(&lab, of(org), Repo::unscoped().limit(None)).await.len(),
+            12
+        );
+        let everyones = ids(&lab, of(org), Repo::unscoped().with_tombstones()).await;
         assert_eq!(everyones.len(), 24);
     }
 }

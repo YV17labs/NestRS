@@ -253,7 +253,7 @@ async fn many_rows_are_changed_or_none_and_as_many_as_are_asked() {
     assert_eq!(titles(&mut lab, told).await, changed);
 
     let every_org = unit(lab.pool(), For::Job, async {
-        let every = Repo::<Post>::update_many_unscoped(Post::author_id.eq(3));
+        let every = Repo::<Post>::unscoped().update_many(Post::author_id.eq(3));
         every.set(Post::title, "Eve").await
     });
     assert_eq!(every_org.await.expect("a count"), 2);

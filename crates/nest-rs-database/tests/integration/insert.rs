@@ -79,7 +79,7 @@ fn given(statement: &Statement) -> Vec<Option<Value>> {
 
 #[test]
 fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
-    let filled = Repo::insert_unscoped(new()).sent();
+    let filled = Repo::unscoped().insert(new()).sent();
     let [id, title, org_id, status, views, rest @ ..] = &given(&filled)[..] else {
         panic!("thirteen columns");
     };
@@ -115,7 +115,8 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
 
     let (key, long_ago) = (Uuid::nil(), "2020-01-01T00:00:00Z".parse::<Timestamp>());
     let long_ago = long_ago.expect("an instant");
-    let said = Repo::insert_unscoped(new())
+    let said = Repo::unscoped()
+        .insert(new())
         .set(Post::id, key)
         .set(Post::org_id, key)
         .set(Post::status, Status::Published)
@@ -172,12 +173,12 @@ fn a_key_is_the_insert_s_or_the_database_s_and_one_marked_is_the_app_s() {
         id: 33,
         changes: 2,
     };
-    let written = Repo::insert_unscoped(country).sent();
+    let written = Repo::unscoped().insert(country).sent();
     let row = [Value::Text("FR".into()), Value::BigInt(33), Value::Int(2)];
     assert_eq!(written.values(), row);
     let _: Column<Country, i64> = Country::id;
 
-    let counted = Repo::insert_unscoped(NewCounter {}).sent();
+    let counted = Repo::unscoped().insert(NewCounter {}).sent();
     assert!(counted.text().contains("VALUES (DEFAULT, DEFAULT)"));
 }
 
@@ -206,10 +207,10 @@ struct Ticket {
 
 #[test]
 fn a_key_whose_type_refuses_the_one_minted_is_not_left_to_the_database() {
-    let ticket = Repo::insert_unscoped(NewTicket {}).sent();
+    let ticket = Repo::unscoped().insert(NewTicket {}).sent();
     assert!(matches!(ticket.values(), [Value::Refused(_, why)] if why.contains("column(key)")));
     let id = TicketId::try_from(Uuid::from_u128(4 << 76)).expect("a v4");
-    let given = Repo::insert_unscoped(NewTicket {}).set(Ticket::id, id);
+    let given = Repo::unscoped().insert(NewTicket {}).set(Ticket::id, id);
     assert!(matches!(given.sent().values(), [Value::Uuid(_)]));
 }
 
@@ -231,7 +232,7 @@ tally!(Tally, SEVEN);
 
 #[test]
 fn a_default_a_macro_is_handed_fills_its_column() {
-    let tally = Repo::insert_unscoped(NewTally {}).sent();
+    let tally = Repo::unscoped().insert(NewTally {}).sent();
     assert_eq!(tally.values(), [Value::Int(7)]);
 }
 
@@ -255,7 +256,7 @@ fn a_row_is_copied_into_a_new_one() {
         title: "Copy".into(),
         ..row.into()
     };
-    let copied = given(&Repo::insert_unscoped(copy).sent());
+    let copied = given(&Repo::unscoped().insert(copy).sent());
     assert_ne!(
         copied[0],
         Some(Value::Uuid(Uuid::nil())),

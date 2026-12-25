@@ -46,8 +46,8 @@ async fn a_statement_is_held_to_what_its_action_grants_and_to_the_live_rows() {
         // A delete erases the row a soft delete stamped too.
         (Repo::scoped(Delete), draft),
         (Repo::with_tombstones(Read), org.to_owned()),
-        (Repo::unscoped(), LIVE.to_owned()),
-        (Repo::with_tombstones_unscoped(), String::new()),
+        (Repo::unscoped().limit(None), LIVE.to_owned()),
+        (Repo::unscoped().with_tombstones(), String::new()),
         // Every action at once: a row passes each, and no rule opens a create.
         (Repo::scoped(Manage), format!("{LIVE} AND FALSE")),
     ] {
@@ -186,8 +186,11 @@ async fn a_request_nobody_is_known_in_answers_no_row_and_a_job_is_refused() {
     let Err(Failed::Repo(refused @ RepoError::Other { .. })) = refused else {
         panic!("a job works for no one: {refused:?}");
     };
-    assert!(refused.to_string().contains("`unscoped`"), "{refused}");
-    let every = asked(For::Job, Repo::unscoped()).await;
+    assert!(
+        refused.to_string().contains("`Repo::<Post>::unscoped()`"),
+        "{refused}"
+    );
+    let every = asked(For::Job, Repo::unscoped().limit(None)).await;
     assert_eq!(text(every), LIVE);
     // One working for a caller reads as they do.
     let narrowed = unserved(For::Job, async {

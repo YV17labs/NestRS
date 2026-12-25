@@ -77,7 +77,7 @@ error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Co
    |
    = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs_orm::__private::Granted, nest_rs::database::__private::Expression<Post, i64>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an `insert_unscoped` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
 note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
   --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
@@ -96,7 +96,7 @@ error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Co
    |
    = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs_orm::__private::Granted, nest_rs::database::__private::Timestamp, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>`
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an `insert_unscoped` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
 note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
   --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
@@ -115,7 +115,7 @@ error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Co
    |
    = help: the trait `nest_rs::database::__private::Settable<Post, nest_rs_orm::__private::Granted, {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an `insert_unscoped` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
 note: required by a bound in `nest_rs_orm::__private::RepoInsert::<E, W>::set`
   --> $WORKSPACE/crates/nest-rs-orm/src/repo_insert.rs
    |
@@ -133,7 +133,7 @@ error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Js
    |                                       required by a bound introduced by this call
    |
    = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
-   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an `insert_unscoped` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+   = note: the key, `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
 help: the trait `Settable<Post, nest_rs_orm::__private::Granted, _, _>` is not implemented for `nest_rs::database::__private::JsonPath<Post, nest_rs::database::__private::Column<Post, nest_rs::database::__private::Json<Vec<std::string::String>>>>`
       but trait `Settable<Post, Post, _, _>` is implemented for it
   --> $WORKSPACE/crates/nest-rs-database/src/json_path.rs

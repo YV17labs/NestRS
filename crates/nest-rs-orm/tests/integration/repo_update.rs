@@ -66,7 +66,7 @@ async fn an_update_reaches_its_callers_rows_and_asks_the_same_of_those_it_leaves
         (of_seven(|rules| drop(rules.can(Manage, Post))), title()),
         (
             For::Job,
-            Repo::<Post>::update_unscoped(9).set(Post::title, "B"),
+            Repo::<Post>::unscoped().update(9).set(Post::title, "B"),
         ),
     ] {
         let sent = one(of, update).await.expect("a statement");
@@ -208,7 +208,10 @@ async fn an_update_its_caller_may_not_do_sends_nothing_and_only_a_refusal_ends_i
     let Failed::Repo(refused) = refused else {
         panic!("its own refusal: {refused:?}");
     };
-    assert!(refused.to_string().contains("`unscoped`"), "{refused}");
+    assert!(
+        refused.to_string().contains("`Repo::<Post>::unscoped()`"),
+        "{refused}"
+    );
 }
 
 #[tokio::test]
@@ -231,7 +234,11 @@ async fn many_rows_are_changed_by_one_statement_that_counts_those_it_may_not_lea
             r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {LIVE} AND t1."org_id" = $1::bigint AND t1."id" > $2::bigint ORDER BY t1."id" DESC LIMIT $3::bigint FOR NO KEY UPDATE), nestrs_left (kept) AS ({set}4::text, "updated_at" = $5::timestamptz FROM nestrs_met WHERE t1."id" = nestrs_met."id" RETURNING (t1."org_id" = $6::bigint) IS TRUE) SELECT count(*), count(*) FILTER (WHERE NOT kept) FROM nestrs_left"#
         )
     );
-    let every = || Repo::<Post>::update_many_unscoped(Post::id.gt(9)).set(Post::title, "B");
+    let every = || {
+        Repo::<Post>::unscoped()
+            .update_many(Post::id.gt(9))
+            .set(Post::title, "B")
+    };
     let sent = many(For::Job, every()).await;
     let plain =
         format!(r#", "updated_at" = $2::timestamptz WHERE {LIVE} AND t1."id" > $3::bigint"#);

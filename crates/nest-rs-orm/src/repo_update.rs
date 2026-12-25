@@ -27,7 +27,7 @@ use crate::repo_write::{RepoWrite, judged, unfound};
 ///     views: i64,
 /// }
 ///
-/// let seen = Repo::<Post>::update_unscoped(7).set(Post::views, Post::views + 1);
+/// let seen = Repo::<Post>::unscoped().update(7).set(Post::views, Post::views + 1);
 /// assert_eq!(
 ///     seen.statement()?.expect("a row to find").text(),
 ///     concat!(

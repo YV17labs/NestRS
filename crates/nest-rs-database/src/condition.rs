@@ -159,13 +159,7 @@ impl<E> BitAnd for Condition<E> {
     type Output = Self;
 
     fn bitand(self, other: Self) -> Self {
-        let of = |node| match node {
-            Node::All(nodes) => nodes,
-            node => vec![node],
-        };
-        let mut nodes = of(self.node);
-        nodes.extend(of(other.node));
-        Self::new(Node::All(nodes))
+        Self::new(Node::all([self.node, other.node]))
     }
 }
 
@@ -173,13 +167,7 @@ impl<E> BitOr for Condition<E> {
     type Output = Self;
 
     fn bitor(self, other: Self) -> Self {
-        let of = |node| match node {
-            Node::Any(nodes) => nodes,
-            node => vec![node],
-        };
-        let mut nodes = of(self.node);
-        nodes.extend(of(other.node));
-        Self::new(Node::Any(nodes))
+        Self::new(Node::any([self.node, other.node]))
     }
 }
 
@@ -201,6 +189,32 @@ impl Node {
             return Self::Compare(left.caseless(), op, right.caseless());
         }
         Self::Compare(left, op, right)
+    }
+
+    /// What meets each of `nodes`, a group of them counting for those it holds: how many calls
+    /// said them changes nothing.
+    pub(crate) fn all(nodes: impl IntoIterator<Item = Self>) -> Self {
+        let nodes = nodes.into_iter().flat_map(|node| match node {
+            Self::All(nodes) => nodes,
+            node => vec![node],
+        });
+        Self::one_or(nodes.filter(|node| !node.is_always()).collect(), Self::All)
+    }
+
+    /// The same, of what meets any of them.
+    pub(crate) fn any(nodes: impl IntoIterator<Item = Self>) -> Self {
+        let nodes = nodes.into_iter().flat_map(|node| match node {
+            Self::Any(nodes) => nodes,
+            node => vec![node],
+        });
+        Self::one_or(nodes.collect(), Self::Any)
+    }
+
+    fn one_or(mut nodes: Vec<Self>, group: fn(Vec<Self>) -> Self) -> Self {
+        match nodes.len() {
+            1 => nodes.remove(0),
+            _ => group(nodes),
+        }
     }
 
     /// One operand: a comparison, `TRUE`, `FALSE`, `NOT (…)` or a parenthesised group.

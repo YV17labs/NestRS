@@ -259,6 +259,7 @@ mod tests {
         id: i64,
         #[column(tenant)]
         org_id: i64,
+        buyer_id: Option<i64>,
         #[column(default)]
         sold: bool,
     }
@@ -360,7 +361,7 @@ mod tests {
                 .when(Widget::id.gt(1))
                 .when(Widget::sold.eq(false));
         });
-        let expected = " WHERE ((org_id = 7 AND id > 1) AND sold = false)";
+        let expected = " WHERE (org_id = 7 AND id > 1 AND sold = false)";
         assert_eq!(asked(&ability, Action::Read).as_deref(), Some(expected));
     }
 
@@ -581,6 +582,15 @@ mod tests {
                     rules.tenant(7).can(Create, Widget).when(some);
                 },
                 "org_id=7",
+            ),
+            // A value and that there is one are said in one call or in two.
+            (
+                |rules| {
+                    let mut org = rules.tenant(7);
+                    let one = org.can(Create, Widget).when(Widget::buyer_id.eq(1));
+                    drop(one.when(Widget::buyer_id.is_not_null()));
+                },
+                "buyer_id=1 org_id=7",
             ),
             // A denial holds a row to nothing.
             (

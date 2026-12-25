@@ -29,22 +29,12 @@ impl ErasedCondition {
 
     /// The one a row meets by meeting each of `conditions`.
     pub fn all(conditions: Vec<Self>) -> Self {
-        let nodes = conditions.into_iter().map(|condition| condition.0);
-        let mut nodes: Vec<Node> = nodes.filter(|node| !node.is_always()).collect();
-        Self(match nodes.len() {
-            1 => nodes.remove(0),
-            _ => Node::All(nodes),
-        })
+        Self(Node::all(conditions.into_iter().map(|held| held.0)))
     }
 
     /// The one a row meets by meeting any of `conditions`.
     pub fn any(conditions: Vec<Self>) -> Self {
-        let nodes = conditions.into_iter().map(|condition| condition.0);
-        let mut nodes: Vec<Node> = nodes.collect();
-        Self(match nodes.len() {
-            1 => nodes.remove(0),
-            _ => Node::Any(nodes),
-        })
+        Self(Node::any(conditions.into_iter().map(|held| held.0)))
     }
 
     /// The one a row meets by not meeting this: a null compared in it is met by neither.
@@ -82,7 +72,7 @@ impl ErasedCondition {
 }
 
 impl Node {
-    fn is_always(&self) -> bool {
+    pub(crate) fn is_always(&self) -> bool {
         match self {
             Self::All(nodes) => nodes.iter().all(Self::is_always),
             Self::Any(nodes) => nodes.iter().any(Self::is_always),

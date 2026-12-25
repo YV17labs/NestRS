@@ -94,7 +94,7 @@ async fn what_a_rule_says_from_is_asked_of_the_row_before_alone() {
     );
     assert_eq!(
         left,
-        r#", ((old."status" = $7::text AND NOT ((FALSE OR t1."id" = $8::bigint)))) IS TRUE"#
+        r#", ((old."status" = $7::text AND NOT (t1."id" = $8::bigint))) IS TRUE"#
     );
 }
 

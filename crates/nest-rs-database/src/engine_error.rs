@@ -26,8 +26,11 @@ pub enum ErrorClass {
     Unbounded,
     /// The server is older than the oldest the framework runs on.
     TooOld,
-    /// No connection of the pool's, or no turn of its unit's, came free in time.
+    /// No connection of the pool's came free in time.
     Exhausted,
+    /// Its unit of work runs one statement at a time, and another kept the turn too long: it was
+    /// never sent, and undoes nothing.
+    NoTurn,
     /// The pool is closed.
     Closed,
     /// The connection was lost before the answer came.
@@ -71,6 +74,7 @@ impl ErrorClass {
             Self::Unreachable
                 | Self::TooManyConnections
                 | Self::Exhausted
+                | Self::NoTurn
                 | Self::ConnectionLost
                 | Self::Unanswered
                 | Self::Contended

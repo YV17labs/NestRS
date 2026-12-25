@@ -6,6 +6,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use futures_util::poll;
 use nest_rs_core::__private::find_in_chain;
 use nest_rs_core::operation_log::{Kind, Unit};
@@ -297,13 +298,21 @@ async fn a_statement_whose_turn_does_not_come_is_refused_unsent_and_undoes_nothi
         let kept = UnitTurn::to_read().await.expect("a unit runs here");
         let began = Instant::now();
         let refused = asked().await.expect_err("its turn is kept");
-        assert_eq!(refused.class(), ErrorClass::Exhausted);
+        assert_eq!(refused.class(), ErrorClass::NoTurn);
         assert!(refused.to_string().contains("without being awaited"));
         assert!(began.elapsed() <= waits + Duration::from_millis(5));
-        // Its block neither.
+        // Its block neither, nor one in that, which undoes nothing of either.
+        let refused = async || {
+            let refused = write_alone().await.expect_err("its turn is kept");
+            assert_eq!(refused.class(), ErrorClass::NoTurn);
+        };
         let block = atomic(async {
-            let refused = asked().await.expect_err("its turn is kept");
-            assert_eq!(refused.class(), ErrorClass::Exhausted);
+            refused().await;
+            let nested = atomic(async {
+                refused().await;
+                Ok::<_, AtomicError>(())
+            });
+            nested.await.expect("it sent nothing");
             Ok::<_, AtomicError>(())
         });
         block.await.expect("it sent nothing");
@@ -317,6 +326,22 @@ async fn a_statement_whose_turn_does_not_come_is_refused_unsent_and_undoes_nothi
     assert_eq!(unit.await.expect("a unit that ends"), Ok(true));
     assert!(sent(&peer, "COMMIT"));
     assert!(!sent(&peer, "SELECT 1"));
+}
+
+/// Each waits for the one before it, and none for a turn that one statement keeps too long.
+#[tokio::test]
+async fn statements_sent_beside_one_another_each_have_their_turn_however_many() {
+    let clock = StillClock::hold();
+    let peer = PostgresPeer::start().await;
+    let late = Reply::Late(Duration::from_secs(10));
+    peer.script(|script| script.replies = vec![("SELECT 1", late)]);
+    let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async {
+        let beside = join_all((0..6).map(|_| asked()));
+        beside.await.iter().all(Result::is_ok)
+    }));
+    clock.until(|| sent(&peer, "SELECT 1")).await;
+    clock.advance_until(|| unit.is_finished()).await;
+    assert_eq!(unit.await.expect("a unit that ends"), Ok(true));
 }
 
 /// What a task it left running has in flight holds its turn.

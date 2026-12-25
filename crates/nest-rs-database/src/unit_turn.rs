@@ -72,7 +72,8 @@ impl UnitTurn {
     /// The connection its statement runs on: one of the pool's, or the one its transaction is
     /// open on, opened by the first statement that asks.
     pub async fn lease(&mut self) -> Result<&mut Lease, EngineError> {
-        match &mut self.on {
+        let Self { on, writing } = self;
+        match on {
             On::Pool { pool, lease } => match lease {
                 Some(lease) => Ok(lease),
                 None => Ok(lease.insert(Box::new(pool.lease().await?))),
@@ -80,7 +81,10 @@ impl UnitTurn {
             On::Transaction {
                 transaction,
                 stands,
-            } => transaction.begun(stands).await,
+            } => transaction.begun(stands).await.inspect_err(|met| {
+                // Never sent: the block goes on, and may ask again.
+                *writing &= met.class() != ErrorClass::NoTurn;
+            }),
         }
     }
 

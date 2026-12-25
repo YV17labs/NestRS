@@ -1,6 +1,7 @@
 //! [`UnitTransaction`] — the transaction a unit of work runs in, or an atomic block's level of
 //! one.
 
+use std::pin::pin;
 use std::sync::{Arc, Mutex as Registry, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -9,7 +10,7 @@ use nest_rs_core::{
 };
 use tokio::sync::{Mutex, OwnedMappedMutexGuard, OwnedMutexGuard, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use crate::__private::with_executor;
 use crate::atomic::AtomicBlock;
@@ -30,6 +31,8 @@ pub(crate) struct UnitTransaction {
     /// Its turn: a statement holds it while it runs, and a block nested in it from its first
     /// statement until it settles, since a statement sent beside one would undo with it.
     stands: Arc<Mutex<Stands>>,
+    /// When its turn was last taken.
+    taken: Registry<Instant>,
     /// `None` once it settles, and nothing more starts on it.
     after_commit: Registry<Option<Vec<Deferred>>>,
 }
@@ -84,6 +87,7 @@ impl UnitTransaction {
             around,
             transport,
             stands: Arc::new(Mutex::new(Stands::Unbegun { undone: None })),
+            taken: Registry::new(Instant::now()),
             after_commit: Registry::new(Some(Vec::new())),
         }
     }
@@ -92,15 +96,27 @@ impl UnitTransaction {
         self.transport
     }
 
-    /// Its turn, once whatever runs in it ended: waited for no longer than one statement may take,
-    /// since what holds it may be kept by the very caller that asks.
+    /// Its turn, after those who asked before: refused once one of them keeps it for longer than a
+    /// statement may take, since that one may be kept by the very caller that asks.
     pub(crate) async fn turn(&self) -> Result<OwnedMutexGuard<Stands>, EngineError> {
-        if let Ok(turn) = Arc::clone(&self.stands).try_lock_owned() {
-            return Ok(turn);
+        let wait = self.pool().pool().statement_wait();
+        let mut turn = pin!(Arc::clone(&self.stands).lock_owned());
+        let mut until = Instant::now() + wait;
+        loop {
+            if let Ok(turn) = timeout_at(until, turn.as_mut()).await {
+                *self.taken() = Instant::now();
+                return Ok(turn);
+            }
+            until = *self.taken() + wait;
+            if until <= Instant::now() {
+                return Err(EngineError::met(ErrorClass::NoTurn, NO_TURN));
+            }
         }
-        let turn = Arc::clone(&self.stands).lock_owned();
-        let turn = timeout(self.pool().pool().statement_wait(), turn).await;
-        turn.map_err(|_elapsed| EngineError::met(ErrorClass::Exhausted, NO_TURN))
+    }
+
+    /// Never held across an await.
+    fn taken(&self) -> std::sync::MutexGuard<'_, Instant> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The connection its statements run on, the transaction opened by the first.
@@ -124,6 +140,8 @@ impl UnitTransaction {
                     }
                     *stands = Stands::Begun(begun);
                 }
+                // One around it was refused its turn: nothing was sent, and each stands as it did.
+                Err(met) if met.class() == ErrorClass::NoTurn => return Err(met),
                 Err(met) => {
                     stands.condemn(repeats(met.class()));
                     return Err(met);
@@ -527,8 +545,8 @@ fn repeats(class: ErrorClass) -> bool {
 }
 
 const NO_TURN: &str = "its unit of work runs one statement at a time, and its turn did not come: \
-                       another one runs for too long, or a statement or an atomic block of the \
-                       unit is kept without being awaited";
+                       another one, or an atomic block of the unit, runs for too long, or is kept \
+                       without being awaited";
 
 fn outlived() -> EngineError {
     EngineError::met(

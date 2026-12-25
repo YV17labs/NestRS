@@ -24,8 +24,8 @@ const COMMIT_FAILED: &str = "the unit's transaction could not be committed";
 /// A unit of work on the pool, or in a transaction its first statement opens, committed where
 /// it succeeds and rolled back otherwise.
 ///
-/// Its statements run one at a time. One whose turn does not come within what a statement may take,
-/// the wait for the first one's connection included, is refused, and undoes nothing.
+/// Its statements run one at a time. Where one, or an atomic block, keeps the turn for longer than a
+/// statement may take, its wait for a connection included, the next is refused, and undoes nothing.
 ///
 /// A transaction settles on a task of its own, so an edge that stops waiting cuts no `COMMIT`,
 /// and the pool closes once every one of them ended.

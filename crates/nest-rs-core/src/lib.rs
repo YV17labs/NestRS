@@ -325,7 +325,7 @@ pub mod __private {
         set_span_rename, set_unit_end, str_eq, unit_opened_by,
     };
     pub use crate::outcome::__private::{
-        caught_problem, is_same_failure, is_unavailable, kept, settled,
+        caught_problem, is_refusal, is_same_failure, is_unavailable, kept, settled, unfiled,
     };
     pub use crate::panic::__private::{Unwound, unwound};
     pub use crate::param::{

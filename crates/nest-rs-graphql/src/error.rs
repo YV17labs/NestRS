@@ -33,7 +33,7 @@ use std::error::Error as StdError;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_graphql::{Error, ErrorExtensions, PathSegment, ServerError};
-use nest_rs_core::__private::{Withheld, caught_problem};
+use nest_rs_core::__private::{Withheld, caught_problem, unfiled};
 use nest_rs_core::{Failure, Problem, ServedAddress, ToProblem, code};
 use nest_rs_guards::{Denial, Scope};
 use nest_rs_pipes::PipeError;
@@ -289,14 +289,6 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    /// `error`, an answer that keeps nothing from its client.
-    fn said(error: Error) -> Self {
-        Self {
-            error,
-            withheld: None,
-        }
-    }
-
     /// `problem` as the answer to `error`, keeping what a `5xx` answer
     /// withholds: the chain the failure kept of its own (`kept`, `.opaque()`'s)
     /// at that `5xx`'s level, else `error`'s.
@@ -452,11 +444,14 @@ pub(crate) fn answer(failure: &Failure, reply: Option<Box<Reply>>) -> Reply {
     }
 }
 
-/// The edge's one rule for a failure nothing answered: a refusal as its
-/// denial, the vocabulary its chain carries, else the opaque answer.
+/// The edge's one rule for a failure nothing answered: a denial as one, the
+/// vocabulary its chain carries, else the opaque answer.
 fn unanswered(failure: &Failure) -> Reply {
     match failure.find::<Denial>() {
-        Some(denial) => Reply::said(denial_to_graphql_error(denial.clone())),
+        Some(denial) => Reply {
+            error: denial_to_graphql_error(denial.clone()),
+            withheld: unfiled(failure, denial.http_status()),
+        },
         None => chain_error(failure.error()),
     }
 }

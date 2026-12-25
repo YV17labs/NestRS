@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use http::{StatusCode, Version};
 use nest_rs_core::__private::{
-    RefusedAnswer, Shape, Tail, UnitChains, Withheld, caught_problem, dispatch, new_unit_context,
+    RefusedAnswer, Shape, Tail, UnitChains, Withheld, caught_problem, dispatch, is_refusal,
+    new_unit_context,
 };
 use nest_rs_core::{
     Failure, Handler, Outcome, Peer, Problem, ServedAddress, Settled, UnitContext, UnitView as _,
@@ -383,7 +384,7 @@ fn render(handler: &Handler, view: &mut HttpView, outcome: Outcome, version: Ver
 /// problem's, which says it all — or the chain `.opaque()` kept, read off the
 /// error the edge renders ([`crate::error::withheld_behind`]).
 fn withheld_behind(failure: &Failure, status: StatusCode) -> Option<Withheld> {
-    if !status.is_server_error() || failure.find::<Denial>().is_some() {
+    if !status.is_server_error() || is_refusal(failure) {
         return None;
     }
     crate::error::withheld_behind(failure.error(), status)

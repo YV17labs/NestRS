@@ -58,7 +58,7 @@ use std::error::Error as StdError;
 use std::future::Future;
 
 use nest_rs_core::__private::{
-    RefusedAnswer, SaidFailure, Withheld, caught_problem, find_in_chain,
+    RefusedAnswer, SaidFailure, Withheld, caught_problem, find_in_chain, unfiled,
 };
 use nest_rs_core::{Code, Failure, Handler, Problem, ServedAddress, ToProblem, code};
 use nest_rs_guards::{Denial, Scope};
@@ -471,11 +471,15 @@ pub(crate) fn answer(failure: &Failure, reply: Option<Box<Reply>>) -> McpError {
     }
 }
 
-/// The edge's one rule for a failure nothing answered: a refusal as its
-/// denial, the vocabulary its chain carries, else the opaque answer.
+/// The edge's one rule for a failure nothing answered: a denial as one, the
+/// vocabulary its chain carries, else the opaque answer.
 fn unanswered(failure: &Failure) -> McpError {
     match failure.find::<Denial>() {
-        Some(denial) => crate::guard::denial_to_mcp_error(denial.clone()),
+        Some(denial) => Reply {
+            error: crate::guard::denial_to_mcp_error(denial.clone()),
+            withheld: unfiled(failure, denial.http_status()),
+        }
+        .filed(),
         None => chain_error(failure.error()),
     }
 }

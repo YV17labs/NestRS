@@ -1,9 +1,11 @@
-//! The entities linked into the binary, and those of the modules an app imports.
+//! The entities linked into the binary, those of the modules an app imports, and the relations
+//! that point to each.
 
 use nest_rs_core::__private::ModuleFolders;
 use nest_rs_core::{Container, UngatedDiscoveryError};
 
 use crate::entity::EntityInfo;
+use crate::relation::RelationInfo;
 use crate::target::ORM;
 
 /// Link-time entry `#[entity]` submits: an app linking a module it does not import is not
@@ -34,4 +36,24 @@ pub(crate) fn imported_entities(
     }
     imported.sort_unstable_by_key(|entity| (entity.name, entity.origin));
     Ok(imported)
+}
+
+/// The relations through which a row may point to one of `entity`'s table, each key once, beside
+/// the entity it is one of. They are every linked entity's, whichever modules the app imports: their
+/// rows stand in its database all the same.
+pub fn pointing_to(entity: &EntityInfo) -> Vec<(&'static EntityInfo, &'static RelationInfo)> {
+    let mut pointing: Vec<(&EntityInfo, &RelationInfo)> = Vec::new();
+    for LinkedEntity(info) in nest_rs_core::inventory::iter::<LinkedEntity>() {
+        let from = info();
+        for relation in from.relations {
+            let key = |of: &EntityInfo, relation: &RelationInfo| of.columns[relation.key].name;
+            let known = pointing
+                .iter()
+                .any(|(of, by)| of.table == from.table && key(of, by) == key(from, relation));
+            if (relation.target)().table == entity.table && !known {
+                pointing.push((from, relation));
+            }
+        }
+    }
+    pointing
 }

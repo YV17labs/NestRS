@@ -116,6 +116,15 @@ impl EntityInfo {
         format!("{}.{field}{}", self.name, member.unwrap_or_default())
     }
 
+    /// Its relations to entities whose deleted rows stay.
+    pub fn over(&self) -> impl Iterator<Item = Over> + use<> {
+        self.relations.iter().filter_map(|relation| {
+            let target = (relation.target)();
+            let deleted = target.columns[target.deleted_at?].name;
+            Some((relation, deleted))
+        })
+    }
+
     /// Whether no two live rows hold the columns `names` alike, as the key or an index says.
     pub(crate) fn is_unique(&self, names: &[ColumnName]) -> bool {
         let unique = self.indexes.iter().filter(|index| index.unique);
@@ -135,6 +144,10 @@ pub struct IndexInfo {
     /// Whether no two live rows hold the same values.
     pub unique: bool,
 }
+
+/// A relation to an entity whose deleted rows stay, and the column of its table that says since when
+/// one is.
+pub type Over = (&'static RelationInfo, ColumnName);
 
 /// What an entity says of one column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,6 +14,7 @@ mod blog;
 #[path = "../harness/child.rs"]
 mod child;
 mod migrations;
+mod repo_deletion;
 mod repo_insert;
 mod repo_scope;
 mod repo_update;

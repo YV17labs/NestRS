@@ -100,8 +100,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let relations = relations.iter().map(|relation| &relation.info);
     let (vis, subject) = (&item.vis, quiet(entity));
     let subject_doc = format!("`{name}`, as a rule on its rows names it.");
-    let deletable = place(&columns, &format_ident!("deleted_at"))
-        .map(|_| quote!(impl ::nest_rs_database::__private::SoftDeletable for #entity {}));
+    let deletable = match stays(&columns) {
+        true => quote!(SoftDeletable),
+        false => quote!(Erased),
+    };
     let key_types = key.iter().map(|place| &columns[*place].ty);
     let key_type = match key.len() {
         1 => quote!(#(#key_types)*),
@@ -123,7 +125,8 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
             ::nest_rs_database::__private::Subject::__nestrs_named();
 
         #tenant
-        #deletable
+
+        impl ::nest_rs_database::__private::#deletable for #entity {}
 
         impl ::nest_rs_database::__private::Entity for #entity {
             type Key = #key_type;
@@ -430,6 +433,11 @@ pub(crate) fn place(columns: &[Column], name: &Ident) -> Option<usize> {
     columns
         .iter()
         .position(|column| column.ident.unraw() == name)
+}
+
+/// Whether a deleted row of the entity stays, `deleted_at` saying since when.
+pub(crate) fn stays(columns: &[Column]) -> bool {
+    place(columns, &format_ident!("deleted_at")).is_some()
 }
 
 /// The columns `item`'s fields declare, each `#[column]` taken off.

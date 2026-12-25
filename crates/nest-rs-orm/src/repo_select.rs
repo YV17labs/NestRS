@@ -2,6 +2,7 @@
 
 use std::marker::PhantomData;
 
+use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Condition, Criteria, Entity, NullsSaid, OrderBy, RowFilter, SoftDeletable, Statement, UnitTurn,
     keyed,
@@ -44,7 +45,8 @@ impl<E: Entity> RepoSelect<E> {
     pub(crate) fn new(scope: RepoScope) -> Self {
         Self {
             scope,
-            deleted: false,
+            // A delete erases a row a soft delete stamped too.
+            deleted: matches!(scope, RepoScope::Caller(Action::Delete)),
             asked: Criteria::default(),
             of: PhantomData,
         }

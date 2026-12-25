@@ -8,12 +8,13 @@ use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
 use crate::criteria::Criteria;
-use crate::entity::{ColumnInfo, EntityInfo};
+use crate::entity::{ColumnInfo, EntityInfo, Over};
 use crate::erased_condition::ErasedCondition;
-use crate::relation::Related;
+use crate::relation::{Related, RelationInfo};
 use crate::row_filter::{RowFilter, live_alone};
-use crate::sql::{ROW, Sql, quoted};
+use crate::sql::{ROW, Row, Sql, quoted};
 use crate::statement::{Kind, Statement};
+use crate::timestamp::Timestamp;
 use crate::value::{SqlType, Value};
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
@@ -36,6 +37,7 @@ struct Texts {
     /// Whether an upsert inserted the row it answers.
     inserted: String,
     update: String,
+    delete: String,
     /// The columns of its key.
     key: String,
     /// Whether a row is one of those locked under the name `nestrs_met`.
@@ -49,6 +51,13 @@ impl Table {
             name,
             texts: OnceLock::new(),
         }
+    }
+}
+
+/// Two entities may read the rows of one.
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
     }
 }
 
@@ -81,6 +90,7 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
             ),
             inserted: format!("old.\"{}\" IS NULL", entity.columns[entity.key[0]].name),
             update: format!("UPDATE {table} AS {ROW} SET "),
+            delete: format!("DELETE FROM {table} AS {ROW}"),
             key: key.join(", "),
             met: met.join(" AND "),
             table,
@@ -110,6 +120,65 @@ impl Statement {
         sql.push(")");
         sql.ended(Kind::Read, "SELECT")
     }
+
+    /// The one answering whether a live row of `entity`, its key one of `keys`, points by the
+    /// relation of `over` to a deleted one. Where none does, those they point to stay live until the
+    /// transaction ends.
+    pub fn dangling(entity: &'static EntityInfo, keys: &[Vec<Value>], over: Over) -> Self {
+        let (relation, deleted) = over;
+        let (target, head) = (
+            (relation.target)(),
+            "WITH nestrs_over AS MATERIALIZED (SELECT ",
+        );
+        let mut sql = Sql::starting(entity, entity.table.name, head);
+        sql.name(deleted);
+        sql.push(" FROM ");
+        let row = sql.table(&texts(target).table);
+        sql.push(" WHERE ");
+        sql.off(row, |sql| sql.column(target.columns[target.key[0]].name));
+        sql.push(" IN (SELECT ");
+        sql.column(entity.columns[relation.key].name);
+        sql.push(&texts(entity).from);
+        live_among(entity, keys, " WHERE ", &mut sql);
+        // What a soft delete takes of a row that others point to conflicts with it.
+        sql.push(") FOR KEY SHARE) SELECT EXISTS (SELECT 1 FROM nestrs_over WHERE ");
+        sql.name(deleted);
+        sql.push(" IS NOT NULL)");
+        sql.answers(SqlType::Bool);
+        sql.ended(Kind::Read, "SELECT")
+    }
+}
+
+/// Keep to the live rows of `entity` whose key is one of `keys`, a value for each of its columns.
+fn live_among(
+    entity: &'static EntityInfo,
+    keys: &[Vec<Value>],
+    joint: &'static str,
+    sql: &mut Sql,
+) {
+    held(entity, RowFilter::unscoped(), Vec::new(), joint, sql);
+    sql.push(" AND (");
+    sql.push(&texts(entity).key);
+    sql.push(") IN (SELECT * FROM ");
+    let parts = entity.key.iter().enumerate().map(|(part, place)| {
+        let part = keys.iter().filter_map(|key| key.get(part).cloned());
+        Value::List(&entity.columns[*place].sql, part.collect())
+    });
+    unnested(parts, sql);
+    sql.push(")");
+}
+
+/// Write the rows that `lists` hold side by side, a column for each. `unnest` takes any array, so
+/// one another role left on the app's search path would be nearer than the server's own
+/// (CVE-2018-1058).
+fn unnested(lists: impl IntoIterator<Item = Value>, sql: &mut Sql) {
+    let mut joint = "ROWS FROM (pg_catalog.unnest(";
+    for list in lists {
+        sql.push(joint);
+        sql.bind(list);
+        joint = "), pg_catalog.unnest(";
+    }
+    sql.push("))");
 }
 
 /// Keep to the rows `filter` reaches that meet each of `conditions`, `joint` standing before the
@@ -252,23 +321,11 @@ impl Statement {
         let mut sql = Sql::starting(entity, entity.table.name, "");
         let tallied = !left.is_always();
         // The lock an update of its own takes: a row pointing to one of them is not kept waiting.
-        let found = found(
-            entity,
-            filter,
-            asked,
-            " FOR NO KEY UPDATE",
-            tallied,
-            &mut sql,
-        );
+        let lock = asked.is_ordered().then_some(" FOR NO KEY UPDATE");
+        let apart = found(entity, filter, asked, lock, tallied, &mut sql);
         sql.push(&texts.update);
         sets(entity, changes, &mut sql);
-        match found {
-            None => {
-                sql.push(" FROM nestrs_met WHERE ");
-                sql.push(&texts.met);
-            }
-            Some((filter, conditions)) => held(entity, filter, conditions, " WHERE ", &mut sql),
-        }
+        kept_to(entity, apart, " FROM", &mut sql);
         if tallied {
             sql.push(" RETURNING ");
             judged(left, &mut sql);
@@ -276,23 +333,191 @@ impl Statement {
         }
         sql.ended(Kind::Write, "UPDATE")
     }
+
+    /// The one erasing the rows of `entity` that `filter` reaches and `asked` asks for: the foreign
+    /// keys of the tables pointing to it say what becomes of theirs.
+    pub fn delete(entity: &'static EntityInfo, filter: RowFilter, asked: Criteria) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let lock = asked.is_ordered().then_some(LOCKED);
+        let apart = found(entity, filter, asked, lock, false, &mut sql);
+        sql.push(&texts(entity).delete);
+        kept_to(entity, apart, " USING", &mut sql);
+        sql.ended(Kind::Write, "DELETE")
+    }
+
+    /// The one saying that the live rows of `entity` that `filter` reaches and `asked` asks for are
+    /// deleted since `at`. Where other rows are `pointing` to them, it answers the key of each, once
+    /// no transaction is left writing one more.
+    pub fn soft_delete(
+        entity: &'static EntityInfo,
+        filter: RowFilter,
+        asked: Criteria,
+        at: Timestamp,
+        pointing: bool,
+    ) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "");
+        // An update's own lock lets a row pointing to them in, which nothing would delete.
+        let lock = (pointing || asked.is_ordered()).then_some(LOCKED);
+        let apart = found(entity, filter, asked, lock, false, &mut sql);
+        sql.push(&texts(entity).update);
+        sets(entity, stamped(entity, Value::Timestamp(at), at), &mut sql);
+        kept_to(entity, apart, " FROM", &mut sql);
+        if pointing {
+            sql.push(" RETURNING ");
+            answer(&entity.columns[entity.key[0]], &mut sql);
+        }
+        sql.ended(Kind::Write, "UPDATE")
+    }
+
+    /// The one giving back, at `at`, the deleted rows of `entity` that `filter` reaches and `asked`
+    /// asks for. It answers the key of each, then since when it was deleted.
+    pub fn restore(
+        entity: &'static EntityInfo,
+        filter: RowFilter,
+        asked: Criteria,
+        at: Timestamp,
+    ) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "");
+        let lock = asked.is_ordered().then_some(LOCKED);
+        let apart = found(entity, filter, asked, lock, false, &mut sql);
+        given_back(entity, at, &mut sql);
+        kept_to(entity, apart, " FROM", &mut sql);
+        restored(entity, sql)
+    }
+
+    /// The one giving back, at `at`, the rows of `entity` whose `relation` points to one of `rows`,
+    /// each a key of one column, and that are deleted since the instant beside it. It answers them
+    /// as [`restore`](Self::restore) does.
+    pub fn restore_pointing(
+        entity: &'static EntityInfo,
+        relation: &RelationInfo,
+        rows: impl IntoIterator<Item = (Value, Timestamp)>,
+        at: Timestamp,
+    ) -> Self {
+        let rows = rows.into_iter();
+        let (keys, since) = rows
+            .map(|(key, since)| (key, Value::Timestamp(since)))
+            .unzip();
+        let mut sql = Sql::starting(entity, entity.table.name, "");
+        given_back(entity, at, &mut sql);
+        let key = &entity.columns[relation.key];
+        sql.push(" FROM ");
+        let undone = [
+            Value::List(&key.sql, keys),
+            Value::List(&SqlType::Timestamp, since),
+        ];
+        unnested(undone, &mut sql);
+        sql.push(" AS nestrs_undone (key, since) WHERE ");
+        sql.column(key.name);
+        sql.push(" = nestrs_undone.key");
+        if let Some(deleted) = entity.deleted_at {
+            sql.push(" AND ");
+            sql.column(entity.columns[deleted].name);
+            sql.push(" = nestrs_undone.since");
+        }
+        restored(entity, sql)
+    }
+
+    /// The one deleting again the live rows of `entity`, their key one of `keys`, that point by the
+    /// relation of `over` to a deleted one: since that one was, so that they come back with it.
+    pub fn held_back(entity: &'static EntityInfo, keys: &[Vec<Value>], over: Over) -> Self {
+        let (relation, deleted) = over;
+        let target = (relation.target)();
+        let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
+        if let Some(deleted) = entity.deleted_at {
+            sql.name(entity.columns[deleted].name);
+        }
+        sql.push(" = nestrs_over.since FROM (SELECT ");
+        sql.name(target.columns[target.key[0]].name);
+        sql.push(", ");
+        sql.name(deleted);
+        sql.push(" FROM ");
+        sql.table(&texts(target).table);
+        sql.push(") AS nestrs_over (key, since) WHERE nestrs_over.since IS NOT NULL AND ");
+        sql.column(entity.columns[relation.key].name);
+        sql.push(" = nestrs_over.key");
+        live_among(entity, keys, " AND ", &mut sql);
+        sql.ended(Kind::Write, "UPDATE")
+    }
 }
 
-/// Start a write of many rows: with those it finds locked under the name `nestrs_met`, where they
-/// are put in an order or counted off, and else with nothing, what finds them being handed back;
-/// then with the name its `tallied` answer is read by.
+/// Write that rows of `entity` are deleted no more, since `at`.
+fn given_back(entity: &'static EntityInfo, at: Timestamp, sql: &mut Sql) {
+    sql.push(&texts(entity).update);
+    let changes = stamped(entity, Value::Null(SqlType::Timestamp), at);
+    sets(entity, changes, sql);
+}
+
+/// The write `sql` is, answering the key of each row, then since when it was deleted.
+fn restored(entity: &'static EntityInfo, mut sql: Sql) -> Statement {
+    let mut joint = " RETURNING ";
+    for place in entity.key {
+        sql.push(joint);
+        answer(&entity.columns[*place], &mut sql);
+        joint = ", ";
+    }
+    if let Some(deleted) = entity.deleted_at {
+        sql.push(", ");
+        sql.off(Row::Old, |sql| answer(&entity.columns[deleted], sql));
+    }
+    sql.ended(Kind::Write, "UPDATE")
+}
+
+/// Write `column`, which each row it answers then holds.
+fn answer(column: &ColumnInfo, sql: &mut Sql) {
+    sql.answers(column.sql);
+    sql.column(column.name);
+    sql.push(column.sql.cast());
+}
+
+/// What a soft delete, or what undoes one, sets in a row of `entity` at `at`.
+fn stamped(entity: &'static EntityInfo, deleted: Value, at: Timestamp) -> Changeset {
+    let mut changes = Changeset::default();
+    if let Some(place) = entity.deleted_at {
+        changes.fill(entity.columns[place].name, deleted);
+    }
+    if let Some(place) = entity.updated_at {
+        changes.fill(entity.columns[place].name, Value::Timestamp(at));
+    }
+    changes
+}
+
+/// Keep a write to the rows [`found`]: the ones locked, whose name `joined` brings in, or those it
+/// left `apart`.
+fn kept_to(
+    entity: &'static EntityInfo,
+    apart: Option<(RowFilter, Vec<Node>)>,
+    joined: &'static str,
+    sql: &mut Sql,
+) {
+    match apart {
+        None => {
+            sql.push(joined);
+            sql.push(" nestrs_met WHERE ");
+            sql.push(&texts(entity).met);
+        }
+        Some((filter, conditions)) => held(entity, filter, conditions, " WHERE ", sql),
+    }
+}
+
+/// The lock a row erased takes, which one pointing to it waits for.
+const LOCKED: &str = " FOR UPDATE";
+
+/// Start a write of many rows: with those it finds locked under the name `nestrs_met`, where it
+/// takes a `lock` of them first, and else with nothing, what finds them being handed back; then
+/// with the name its `tallied` answer is read by.
 fn found(
     entity: &'static EntityInfo,
     filter: RowFilter,
     mut asked: Criteria,
-    lock: &'static str,
+    lock: Option<&'static str>,
     tallied: bool,
     sql: &mut Sql,
 ) -> Option<(RowFilter, Vec<Node>)> {
     let conditions = std::mem::take(&mut asked.conditions);
     let mut joint = "WITH ";
     let mut apart = None;
-    if asked.is_ordered() {
+    if let Some(lock) = lock {
         let texts = texts(entity);
         sql.push("WITH nestrs_met AS MATERIALIZED (SELECT ");
         sql.push(&texts.key);

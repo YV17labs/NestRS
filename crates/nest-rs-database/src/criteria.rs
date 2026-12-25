@@ -6,6 +6,7 @@ use crate::condition::{Condition, Node, Op};
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::order::Order;
+use crate::relation::RelationInfo;
 use crate::sql::Sql;
 use crate::value::Value;
 
@@ -30,6 +31,19 @@ impl Criteria {
     pub fn holding(&mut self, row: &Changeset, key: &[ColumnName]) {
         let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
         self.conditions.extend(row.given(key).map(held));
+    }
+
+    /// The rows of `entity` whose `relation` points to a row of one of `keys` too.
+    pub fn pointing(
+        &mut self,
+        entity: &'static EntityInfo,
+        relation: &RelationInfo,
+        keys: Vec<Value>,
+    ) {
+        let column = &entity.columns[relation.key];
+        let keys = Expr::Value(Value::List(&column.sql, keys));
+        let held = Node::compare(Expr::Column(column.name), Op::In, keys);
+        self.conditions.push(held);
     }
 
     /// The rows in `order`, those it leaves equal in the orders after it, then by the key.

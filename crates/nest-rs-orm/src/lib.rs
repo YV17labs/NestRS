@@ -9,6 +9,8 @@ mod error;
 mod insertion;
 mod migrations;
 mod repo;
+mod repo_delete_many;
+mod repo_deletion;
 mod repo_insert;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
@@ -30,6 +32,7 @@ pub mod __private {
     pub use crate::insertion::Insertion;
     pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run};
     pub use crate::repo::Repo;
+    pub use crate::repo_delete_many::RepoDeleteMany;
     pub use crate::repo_insert::{Granted, RepoInsert};
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;

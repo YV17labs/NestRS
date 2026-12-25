@@ -118,7 +118,7 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 29] = [
+    let cases: [Case; 30] = [
         (|_| {}, &[]),
         (
             |post| post.view = true,
@@ -269,6 +269,14 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         ),
         (|post| post.indexes[3].columns.push(None), &[]),
         (|post| post.indexes[2].live = Some("deleted_at".into()), &[]),
+        (
+            // A deletion looks through it for the deleted rows too, and so does its foreign key.
+            |post| post.indexes[3].live = Some("deleted_at".into()),
+            &[(
+                "Post.author_id: the index on (author_id) leaves the deleted rows out",
+                false,
+            )],
+        ),
         (
             |post| post.foreign_keys[0].on_delete = "restrict".into(),
             &[(

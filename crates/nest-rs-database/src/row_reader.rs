@@ -44,6 +44,14 @@ impl RowReader<'_> {
         read.map_err(|holds| self.bound.unreadable(place, holds))
     }
 
+    /// The next one, whatever it holds.
+    pub fn value(&mut self) -> Result<Value, EngineError> {
+        let place = self.place;
+        self.place += 1;
+        let value = self.values.next();
+        value.ok_or_else(|| self.bound.unreadable(place, "nothing"))
+    }
+
     /// Whether its caller may leave the row as a write left it, which its statement judged beside
     /// its columns: it may, where nothing was asked of it.
     pub fn is_kept(&mut self) -> Result<bool, EngineError> {

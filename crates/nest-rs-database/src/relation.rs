@@ -6,7 +6,9 @@ use std::marker::PhantomData;
 
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
+use crate::engine_error::{EngineError, ErrorClass, Names};
 use crate::entity::{Entity, EntityInfo};
+use crate::soft_deletable::Erased;
 use crate::value::{ColumnType, Scalar};
 
 /// The field of an entity that points to a row of `T`, through a column of its own.
@@ -91,15 +93,17 @@ pub(crate) struct Related {
     pub(crate) condition: Node,
 }
 
-/// What deleting a row does to the rows that point to it.
+/// What deleting a row does to the rows that point to it, whether it is erased or a soft delete
+/// stamps it.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnDelete {
-    /// They are deleted with it.
+    /// They are deleted as it is, and given back with it.
     Cascade,
-    /// Their key is emptied.
+    /// Their key is emptied, for good.
     SetNull,
-    /// It is refused while one points to it.
+    /// It is refused while a live one points to it, one that another key would delete with it
+    /// included, and while any does where it is erased.
     Restrict,
 }
 
@@ -112,6 +116,12 @@ impl fmt::Display for OnDelete {
             Self::Restrict => "restrict",
         })
     }
+}
+
+/// [`OnDelete::Cascade`], from an entity whose deleted rows are gone, once those of the one it
+/// points to are known to be.
+pub const fn cascade<R: Pointing<To: Erased>>() -> OnDelete {
+    OnDelete::Cascade
 }
 
 /// [`OnDelete::SetNull`], once a key of type `K` is known to be one that may be null.
@@ -138,4 +148,31 @@ pub struct RelationInfo {
     pub target: fn() -> &'static EntityInfo,
     /// What deleting the row it points to does.
     pub on_delete: OnDelete,
+}
+
+impl RelationInfo {
+    /// That a live row of `from`, the entity it is one of, points to one being deleted.
+    pub fn held(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&from.table, from.columns[self.key].name);
+        let said = format!("a row of `{table}` points to it by `{key}`: delete that one first");
+        self.broken(from, said)
+    }
+
+    /// That a row of `from` given back points to one that is deleted.
+    pub fn dangling(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
+        let said = format!(
+            "a row given back points by `{key}` to a deleted one of `{table}`: \
+                            restore that one first"
+        );
+        self.broken(from, said)
+    }
+
+    fn broken(&self, from: &EntityInfo, said: String) -> EngineError {
+        EngineError::met(ErrorClass::ForeignKeyViolation, said).naming(Names {
+            constraint: None,
+            table: Some(from.table.to_string().into()),
+            column: Some(from.columns[self.key].name.to_string().into()),
+        })
+    }
 }

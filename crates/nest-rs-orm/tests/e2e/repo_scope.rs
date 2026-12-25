@@ -7,7 +7,9 @@ use std::ops::Range;
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{Condition, Entity, Statement, Value};
-use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, RepoSelect, RepoUpdateMany};
+use nest_rs_orm::__private::{
+    Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany,
+};
 use nest_rs_orm_macros::expression;
 
 use crate::BLOG;
@@ -33,6 +35,7 @@ fn told(statement: &Statement) -> String {
             Value::Text(text) => format!("'{text}'"),
             Value::Label(_, label) => format!("'{label}'"),
             Value::Timestamp(at) => format!("'{at}'"),
+            Value::Null(_) => "NULL".to_owned(),
             other => panic!("no path binds {other:?}"),
         };
         text = text.replace(&format!("${}::", place + 1), &format!("{value}::"));
@@ -40,9 +43,13 @@ fn told(statement: &Statement) -> String {
     text
 }
 
-/// Where `text` holds a row to its tenant, or to being live.
+/// Where `text` holds a row to its tenant, or to being live, or deleted.
 fn filters(text: &str) -> Vec<Range<usize>> {
-    let ends = [r#"."deleted_at" IS NULL"#, r#"."org_id" = 1::bigint"#];
+    let ends = [
+        r#"."deleted_at" IS NULL"#,
+        r#"."deleted_at" IS NOT NULL"#,
+        r#"."org_id" = 1::bigint"#,
+    ];
     let mut found: Vec<_> = ends
         .iter()
         .flat_map(|end| text.match_indices(end))
@@ -283,6 +290,39 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let mut report = String::new();
     for path in paths {
         unmissed(&mut lab, path, &mut report).await;
+    }
+    assert!(report.is_empty(), "nothing misses:\n{report}");
+}
+
+/// The rows a delete finds, and those what undoes one does.
+#[tokio::test]
+async fn every_table_a_delete_names_holds_the_filter_of_its_tenant_and_of_its_live_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    type Way = fn(Condition<Post>) -> RepoDeleteMany<Post>;
+    let ways: [(_, Way, _, &'static [i64]); 3] = [
+        // One deleted already is erased too.
+        ("delete", Repo::<Post>::delete_many, 2, &[110, 111]),
+        ("soft delete", Repo::<Post>::soft_delete_many, 3, &[110]),
+        ("restore", Repo::<Post>::restore_many, 3, &[111]),
+    ];
+    let mut report = String::new();
+    for (said, way, filters, answers) in ways {
+        let sent = cases(&lab, || {
+            let every = || way(any_of([110, 111, 120, 121, 210, 211]));
+            let first = every().order_by(Post::id.asc()).limit(9);
+            Ok(vec![every().statement()?, first.statement()?])
+        });
+        for text in sent.await {
+            let found = text.split(" RETURNING ").next().expect("a statement");
+            let cases = vec![format!(r#"{found} RETURNING t1."id""#)];
+            let path = Path {
+                said,
+                cases,
+                filters,
+                answers,
+            };
+            unmissed(&mut lab, path, &mut report).await;
+        }
     }
     assert!(report.is_empty(), "nothing misses:\n{report}");
 }

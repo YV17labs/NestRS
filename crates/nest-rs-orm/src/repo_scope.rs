@@ -24,17 +24,12 @@ pub(crate) enum RepoScope {
 }
 
 impl RepoScope {
-    /// The live rows of `entity` it reaches in the unit running here, and for a delete the ones
-    /// deleted already.
+    /// The live rows of `entity` it reaches in the unit running here.
     pub(crate) fn filter(self, entity: &'static EntityInfo) -> Result<RowFilter, RepoError> {
         let Self::Caller(action) = self else {
             return Ok(RowFilter::unscoped());
         };
-        let filter = RowFilter::scoped(reached(action, entity)?, readable);
-        Ok(match action {
-            Action::Delete => filter.with_deleted(),
-            _ => filter,
-        })
+        Ok(RowFilter::scoped(reached(action, entity)?, readable))
     }
 
     /// The rows the same caller reaches by `action`.

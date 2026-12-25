@@ -20,6 +20,7 @@ mod child;
 mod lab;
 mod migrations;
 mod relay;
+mod repo_deletion;
 mod repo_insert;
 mod repo_scope;
 mod repo_select;

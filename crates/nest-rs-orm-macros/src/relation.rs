@@ -12,7 +12,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned as _;
 use syn::{Expr, Field, Fields, ItemStruct, Token, Type, Visibility};
 
-use crate::entity::{Column, place, quiet, taken};
+use crate::entity::{Column, place, quiet, stays, taken};
 
 /// Every key `#[relation]` takes.
 const RELATION: Grammar = Grammar::new("relation", &["key", "on_delete"]);
@@ -151,7 +151,8 @@ impl Relation {
         let at = Span::call_site().located_at(ty.span());
         let target = quote_spanned!(at=> ::nest_rs_database::__private::target::<#ty, #key_ty>());
         let on_delete = match on_delete {
-            "cascade" => quote!(OnDelete::Cascade),
+            "cascade" if stays(columns) => quote!(OnDelete::Cascade),
+            "cascade" => quote_spanned!(at=> cascade::<#ty>()),
             "set_null" => quote!(set_null::<#key_ty>()),
             _ => quote!(OnDelete::Restrict),
         };

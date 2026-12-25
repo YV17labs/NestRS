@@ -55,8 +55,9 @@ pub enum Differing {
     UnknownTenant(String),
     /// No index does what this one says.
     NoIndex(IndexShape),
-    /// The one index that does what this one says holds the live rows alone, which the entity
-    /// does not tell from the others.
+    /// The one index that does what this one says holds the live rows alone, and more is found by
+    /// it: the entity does not tell them from the others, or a relation's key is looked through for
+    /// each row that points to one deleted.
     LiveIndex(IndexShape),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
@@ -169,8 +170,14 @@ fn compared(
             met.push((None, Differing::UnknownRequired(name)));
         }
     }
-    let live_alone = |held: &IndexShape| held.live.as_deref().is_some_and(|by| place(by).is_none());
     for (at, index) in said.indexes.iter().enumerate() {
+        let mut keys = said.foreign_keys.iter().map(|key| &key.columns[0].0);
+        let of_relation = !index.unique && keys.any(|key| index.columns == [Some(key.clone())]);
+        let live_alone = |held: &IndexShape| {
+            held.live
+                .as_deref()
+                .is_some_and(|by| of_relation || place(by).is_none())
+        };
         let serving = held.indexes.iter().filter(|held| held.serves(index));
         let (live, whole): (Vec<_>, Vec<_>) = serving.partition(|held| live_alone(held));
         if whole

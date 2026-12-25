@@ -6,6 +6,8 @@ use nest_rs_authz::{Action, ActionMarker};
 use nest_rs_database::__private::{Condition, Entity, Insertable, SoftDeletable};
 
 use crate::error::RepoError;
+use crate::repo_delete_many::RepoDeleteMany;
+use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::{Granted, RepoInsert};
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
@@ -105,5 +107,109 @@ impl<E: Entity> Repo<E> {
     /// Every live row meeting `condition`, whoever asks: for a job that works for no one.
     pub fn update_many_unscoped(condition: Condition<E>) -> RepoUpdateMany<E> {
         RepoUpdateMany::new(RepoScope::Everyone, condition)
+    }
+
+    /// Erase the row whose key is `id`, deleted already or not, where its caller may delete it. The
+    /// foreign keys of the rows pointing to it say what becomes of them.
+    pub async fn delete(id: E::Key) -> Result<(), RepoError> {
+        let erased = RepoDeletion::Erase.of_one::<E>(RepoScope::Caller(Action::Delete), id);
+        erased.await.map(drop)
+    }
+
+    /// Erase the row whose key is `id`, deleted already or not, whoever asks.
+    pub async fn delete_unscoped(id: E::Key) -> Result<(), RepoError> {
+        let erased = RepoDeletion::Erase.of_one::<E>(RepoScope::Everyone, id);
+        erased.await.map(drop)
+    }
+
+    /// Erase the rows meeting `condition`, deleted already or not, that its caller may delete.
+    pub fn delete_many(condition: Condition<E>) -> RepoDeleteMany<E> {
+        let caller = RepoScope::Caller(Action::Delete);
+        RepoDeleteMany::new(caller, RepoDeletion::Erase, condition)
+    }
+
+    /// Erase every row meeting `condition`, deleted already or not, whoever asks: what a job purges.
+    pub fn delete_many_unscoped(condition: Condition<E>) -> RepoDeleteMany<E> {
+        RepoDeleteMany::new(RepoScope::Everyone, RepoDeletion::Erase, condition)
+    }
+}
+
+/// Of an entity with a `deleted_at`, a deleted row stays, and no read finds it. Its relations say
+/// what becomes of the rows that point to it, `on_delete`: those a `cascade` deletes with it are
+/// not asked whose they are, and come back with it.
+impl<E: Entity> Repo<E> {
+    /// Delete the row whose key is `id`, which stays, where its caller may: one deleted already is
+    /// left as it stands. Refused where a live row points to it by a key that says `restrict`.
+    pub async fn soft_delete(id: E::Key) -> Result<(), RepoError>
+    where
+        E: SoftDeletable,
+    {
+        let deleted = RepoDeletion::Stamp.of_one::<E>(RepoScope::Caller(Action::Delete), id);
+        deleted.await.map(drop)
+    }
+
+    /// Delete the row whose key is `id`, which stays, whoever asks.
+    pub async fn soft_delete_unscoped(id: E::Key) -> Result<(), RepoError>
+    where
+        E: SoftDeletable,
+    {
+        let deleted = RepoDeletion::Stamp.of_one::<E>(RepoScope::Everyone, id);
+        deleted.await.map(drop)
+    }
+
+    /// Delete the live rows meeting `condition` that its caller may, which stay: all of them, or
+    /// none where one is refused.
+    pub fn soft_delete_many(condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        let caller = RepoScope::Caller(Action::Delete);
+        RepoDeleteMany::new(caller, RepoDeletion::Stamp, condition)
+    }
+
+    /// Delete every live row meeting `condition`, which stay, whoever asks.
+    pub fn soft_delete_many_unscoped(condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        RepoDeleteMany::new(RepoScope::Everyone, RepoDeletion::Stamp, condition)
+    }
+
+    /// Give back the deleted row whose key is `id`, where its caller may delete it, and with it the
+    /// rows its own delete took: a live one is answered as it stands. Refused where it points to a
+    /// row that is deleted, and where a live one holds since a key no two do.
+    pub async fn restore(id: E::Key) -> Result<E, RepoError>
+    where
+        E: SoftDeletable,
+    {
+        let row = RepoDeletion::Restore.of_one(RepoScope::Caller(Action::Delete), id);
+        row.await?.ok_or(RepoError::NotFound)
+    }
+
+    /// Give back the deleted row whose key is `id`, and the rows its delete took, whoever asks.
+    pub async fn restore_unscoped(id: E::Key) -> Result<E, RepoError>
+    where
+        E: SoftDeletable,
+    {
+        let row = RepoDeletion::Restore.of_one(RepoScope::Everyone, id);
+        row.await?.ok_or(RepoError::NotFound)
+    }
+
+    /// Give back the deleted rows meeting `condition` that its caller may delete: all of them, or
+    /// none where one is refused.
+    pub fn restore_many(condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        let caller = RepoScope::Caller(Action::Delete);
+        RepoDeleteMany::new(caller, RepoDeletion::Restore, condition)
+    }
+
+    /// Give back every deleted row meeting `condition`, whoever asks.
+    pub fn restore_many_unscoped(condition: Condition<E>) -> RepoDeleteMany<E>
+    where
+        E: SoftDeletable,
+    {
+        RepoDeleteMany::new(RepoScope::Everyone, RepoDeletion::Restore, condition)
     }
 }

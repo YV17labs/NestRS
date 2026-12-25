@@ -55,7 +55,39 @@ pub(crate) struct Comment {
     pub(crate) post_id: i64,
     #[relation(on_delete = cascade)]
     pub(crate) post: BelongsTo<Post>,
+    pub(crate) reply_to: Option<i64>,
+    #[relation(key = reply_to, on_delete = cascade)]
+    pub(crate) replied: BelongsTo<Comment>,
+    pub(crate) pinned_by: Option<i64>,
+    #[relation(key = pinned_by, on_delete = set_null)]
+    pub(crate) pinner: BelongsTo<Author>,
     pub(crate) body: String,
+    pub(crate) deleted_at: Option<Timestamp>,
+}
+
+/// The one vote of an author on a post.
+#[entity]
+pub(crate) struct Vote {
+    #[column(key)]
+    pub(crate) post_id: i64,
+    #[relation(on_delete = cascade)]
+    pub(crate) post: BelongsTo<Post>,
+    #[column(key)]
+    pub(crate) author_id: i64,
+    #[relation(on_delete = cascade)]
+    pub(crate) author: BelongsTo<Author>,
+    pub(crate) deleted_at: Option<Timestamp>,
+}
+
+/// What someone said against a comment, whose post is kept while it stands.
+#[entity]
+pub(crate) struct Report {
+    pub(crate) id: i64,
+    pub(crate) comment_id: i64,
+    #[relation(on_delete = cascade)]
+    pub(crate) comment: BelongsTo<Comment>,
+    pub(crate) post_id: i64,
+    pub(crate) post: BelongsTo<Post>,
     pub(crate) deleted_at: Option<Timestamp>,
 }
 

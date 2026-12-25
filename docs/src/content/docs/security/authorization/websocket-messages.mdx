@@ -44,9 +44,9 @@ impl ChatGateway {
 ```
 
 `AuthnGuard` + `AuthzGuard` run at the upgrade — those are real HTTP
-guards on a real `GET`, so they declare `GuardFor<HttpView>`, not
-`GuardFor<WsView>`; `#[gateway]` emits that bound, and `GuardFor<WsView>` is
-what a guard bound beside a `#[subscribe_message]` owes instead.
+guards on a real `GET`, so they declare `GuardFor<HttpView>`, which `#[gateway]`
+emits; `GuardFor<WsView>` is what a guard bound beside a `#[subscribe_message]`
+owes instead.
 
 ## A posture per message
 

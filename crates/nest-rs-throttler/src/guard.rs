@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context as _;
-use nest_rs_core::__private::{host_type_name, retry_after_secs, shorten};
+use nest_rs_core::__private::{MetaValue, host_type_name, retry_after_secs, shorten};
 use nest_rs_core::{
     Edge, Handler, Layer, ServedAddress, Unanswered, UnitContext, UnitView, async_trait,
     injectable, within,
@@ -319,6 +319,10 @@ impl Guard for ThrottlerGuard {
             return Ok(());
         }
         Err(rate_limited(decision.retry_after, reason::LIMIT_EXCEEDED))
+    }
+
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        declared.iter().any(MetaValue::is::<Throttle>)
     }
 
     /// `429` on every route, `#[public]` included: over the limit, and for a

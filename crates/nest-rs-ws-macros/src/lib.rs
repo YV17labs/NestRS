@@ -23,7 +23,9 @@ mod messages;
 /// one whose upgrade runs a guard identifying its caller.
 ///
 /// `#[use_guards(...)]` on the struct = connection-level guards, run on the
-/// HTTP upgrade request so a rejected handshake never opens the socket.
+/// HTTP upgrade request so a rejected handshake never opens the socket, then on
+/// each message declaring a `#[meta]` they may read, for one declaring
+/// `GuardFor<WsView>`.
 /// `#[use_interceptors(...)]`, `#[use_exception_filters(...)]` and
 /// `#[use_pipes(...)]` on the struct run around, and over the `data` of, each
 /// of its messages. A `#[meta(EXPR)]` on the struct is declared for every
@@ -68,7 +70,7 @@ pub fn gateway(args: TokenStream, input: TokenStream) -> TokenStream {
 /// call.
 ///
 /// `#[use_guards(...)]` beside a handler binds for that message, deduped
-/// against the app's pool: the gateway's guards run at the upgrade.
+/// against the app's pool; one the gateway lists too runs in this place.
 /// `#[use_interceptors(...)]`, `#[use_exception_filters(...)]` and
 /// `#[use_pipes(...)]` beside it bind for it, deduped against the gateway's and
 /// the app's.

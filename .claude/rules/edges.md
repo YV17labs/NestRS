@@ -360,9 +360,9 @@ every unit, global and scoped together, outermost first:
 | HTTP self-mount's request | runs | the request stage: pool, the mount's guards, `EndpointGuards` | app | — | `/graphql`'s variables, a POST's or a graphql-ws operation's |
 | HTTP fallback (`404`, `405`) | runs | — | app | — | — |
 | GraphQL root field | — (its request ran it) | pool, resolver, field (`check`) | field, resolver, app | app, resolver, field | per argument |
-| `#[entity]` reached by `_entities` | — | resolver's, its own; the pool too where either says `#[meta]` | field, resolver, app | app, resolver, field | per argument |
+| `#[entity]` reached by `_entities` | — | the pool's that may read a `#[meta]` either says, resolver's, its own | field, resolver, app | app, resolver, field | per argument |
 | `#[field_resolver]` call | — | resolver's, its own | its own | its own | per argument |
-| WS message | runs | pool, message (`check`); the gateway's ran at the upgrade | message, gateway, app | app, gateway, message | the pool over `data`, `#[use_pipes]`, per argument |
+| WS message | runs | pool, the gateway's that may read a `#[meta]` it says, message (`check`); the gateway's ran at the upgrade | message, gateway, app | app, gateway, message | the pool over `data`, `#[use_pipes]`, per argument |
 | WS frame no handler reads (`_OTHER`) | runs | — | app | — | — |
 | WS connection hook | — | — (the upgrade's) | pending | pending | — |
 | MCP request (`mcp.operation`) | runs | — (the `/mcp` request's) | — | — | — |
@@ -490,8 +490,8 @@ the request ran. Each family subtracts the same bucket at the same places,
 and names where it ran: a `#[field_resolver]` — no unit, once per parent row —
 runs its resolver's and its own guards, and only the interceptors and
 exception filters declared on it, none of the app's nor its resolver's; an
-`#[entity]` runs its resolver's and its own too, and the pool again only to read a
-`#[meta]` either declares, once per representation; a
+`#[entity]` runs its resolver's and its own too, and again each pooled guard that may
+read a `#[meta]` either declares, once per representation; a
 `#[subscription]`'s layers run at its opening, never per item. A
 `#[field_resolver]` is grafted onto its parent at compile time, so the schema
 build refuses a served one whose resolver the app does not reach, by the parent's
@@ -550,9 +550,9 @@ subgraph whose request runs no such guard refuses the boot unless
 about `_entities`, with no `#[meta]` of an entity, or about the root field, so an
 `#[entity]` and a `#[field_resolver]` each compose what they and their resolver bind
 as if the app listed no pool (`GlobalBucket::Ignore`): a guard listed in both decides
-at both. An `#[entity]` with a `#[meta]`, its own or its resolver's, folds the pool
-again, to read it; a `#[field_resolver]` never does, since the pool would run once per
-parent row. A guard's `check` reads the field through `GraphqlView`, whose `role()` is
+at both. An `#[entity]` folds the pooled guards that may read a `#[meta]` it or its
+resolver declares (`GlobalBucket::Readers`, asked of `Guard::__may_read_meta`); a
+`#[field_resolver]` never folds one, since it would run once per parent row. A guard's `check` reads the field through `GraphqlView`, whose `role()` is
 `Federation` at the federation site: a refusal a guard can read, not a fabrication.
 
 **An `#[entity]` is a `#[query]` for posture, and stricter**, because the router

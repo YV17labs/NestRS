@@ -4,10 +4,10 @@
 use std::any::TypeId;
 
 use nest_rs_core::__private::{
-    ResolvedLayer, compose_chain, dedup_bucket, log_effective_chain, resolve_scoped,
+    MetaLevels, ResolvedLayer, compose_chain, dedup_bucket, log_effective_chain, meta_levels,
+    resolve_scoped,
 };
-use nest_rs_core::LayerSite;
-use nest_rs_core::{Container, UnresolvedLayerError};
+use nest_rs_core::{Container, Handler, LayerSite, UnresolvedLayerError};
 
 use crate::Guard;
 use crate::registry::{GuardSpec, resolve_global_guards};
@@ -15,7 +15,8 @@ use crate::registry::{GuardSpec, resolve_global_guards};
 /// The scope-tagged guard declarations of one operation site, as the decorator
 /// knows them.
 pub struct SiteChainSources {
-    /// `#[use_guards(...)]` on the provider — the resolver struct, the MCP host.
+    /// `#[use_guards(...)]` on the provider — the resolver struct, the MCP host, a
+    /// gateway's that check a message.
     pub provider: Vec<GuardSpec>,
     /// `#[use_guards(...)]` beside the operation.
     pub method: Vec<GuardSpec>,
@@ -23,19 +24,22 @@ pub struct SiteChainSources {
     pub force: Vec<TypeId>,
 }
 
-/// Whether a site composes the app-wide guard pool into its chain.
+/// What a site composes of the app-wide guard pool into its chain.
 ///
-/// An operation's does. One beneath a site that already ran it does only where it
-/// declares what the pool has yet to read.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// An operation takes it whole, and one beneath a site that already ran it what the pool
+/// has yet to read there, if anything.
+#[derive(Clone, Copy)]
 #[non_exhaustive]
-pub enum GlobalBucket {
+pub enum GlobalBucket<'a> {
     /// Fold the pool in, deduped against the narrower scopes.
     Fold,
     /// Compose as if the app listed none: the site in front of this one ran it, deciding
     /// about that site, so what the provider or the operation binds decides here, the pool
     /// listing it or not.
     Ignore,
+    /// As [`Ignore`](Self::Ignore), but for the guards that may read a `#[meta]` this
+    /// handler or its host declares, which the site in front of it has not.
+    Readers(&'a Handler),
 }
 
 /// Resolve, dedup and order one site's chain — an in-band operation's or a
@@ -50,9 +54,17 @@ pub fn compose_site_chain(
     sources: SiteChainSources,
     bucket: GlobalBucket,
 ) -> Result<Vec<ResolvedLayer<dyn Guard>>, UnresolvedLayerError> {
+    let pool = || dedup_bucket(resolve_global_guards(container));
     let global = match bucket {
         GlobalBucket::Ignore => Vec::new(),
-        GlobalBucket::Fold => dedup_bucket(resolve_global_guards(container)),
+        GlobalBucket::Fold => pool(),
+        GlobalBucket::Readers(handler) => {
+            let MetaLevels { host, method } = meta_levels(handler);
+            let may_read = |guard: &ResolvedLayer<dyn Guard>| {
+                guard.layer.__may_read_meta(method) || guard.layer.__may_read_meta(host)
+            };
+            pool().into_iter().filter(may_read).collect()
+        }
     };
     let provider = resolve_scoped(container, &sources.provider, LayerSite::Host, route_label)?;
     let method = resolve_scoped(container, &sources.method, LayerSite::Method, route_label)?;

@@ -1,24 +1,25 @@
 //! A gateway's guards: the upgrade's, run on the HTTP `GET` that opens a
-//! socket, and each message's guard stage — the app-wide pool and the
-//! message's own `#[use_guards]`, composed through the guards crate's
-//! site-chain composition, then the posture's class gate — run by the
-//! pipeline as its site's guard stage.
+//! socket, and each message's guard stage — the app-wide pool, the gateway's
+//! that read the message's own `#[meta]` and the message's `#[use_guards]`,
+//! composed through the guards crate's site-chain composition, then the
+//! posture's class gate — run by the pipeline as its site's guard stage.
 
 use std::any::TypeId;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use nest_rs_core::__private::{
-    ClassGate, GuardStage, Pending, ResolvedLayer, new_unit_context, report_unresolved, shorten,
-    take_pending,
+    ClassGate, GuardStage, Pending, ResolvedLayer, meta_levels, new_unit_context,
+    report_unresolved, shorten, take_pending,
 };
 use nest_rs_core::{Container, Failure, Handler, LayerSite, Peer, Posture, UnitContext};
 use nest_rs_guards::__private::{
     GlobalBucket, GuardSpec, NeededPrincipal, Refused, SiteChainSources, carried_stage_idle,
-    check_guards, client_message, compose_site_chain, denial_code, denial_of, denial_reason,
+    check_guards, client_message, compose_site_chain, denial_code, denial_of, denial_reason, guard,
     host_chain, identifying_guard, validate_carried_unit, validate_guard_chain,
 };
-use nest_rs_guards::{Denial, Guard};
+use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::__private::OriginRefused;
 
 use crate::envelope::{WsError, WsReply};
@@ -32,10 +33,34 @@ fn upgrade_site(path: &str) -> String {
     format!("the {path} gateway upgrade")
 }
 
+/// The guard `G` a gateway binds, asked by `#[gateway]` whether it checks a message. Its own
+/// item answers where it declares `GuardFor<WsView>`, and [`UndeclaredGuard`]'s where it does
+/// not: an inherent item wins over a trait's.
+pub struct GuardProbe<G>(PhantomData<fn() -> G>);
+
+impl<G: GuardFor<WsView> + 'static> GuardProbe<G> {
+    /// The guard's spec: its decision was written for a message.
+    pub fn __nestrs_spec() -> Option<GuardSpec> {
+        Some(guard::<G>())
+    }
+}
+
+/// What a [`GuardProbe`] answers of a guard that declares no message.
+pub trait UndeclaredGuard {
+    /// Nothing to run there.
+    fn __nestrs_spec() -> Option<GuardSpec> {
+        None
+    }
+}
+
+impl<G> UndeclaredGuard for GuardProbe<G> {}
+
 /// What a message's guard stage composes, as `#[messages]` collects it.
 pub struct MessageGuards {
     /// `#[use_guards]` on the gateway, which ran at the upgrade.
     pub upgrade: Vec<GuardSpec>,
+    /// Those of them that declare they check a message.
+    pub host: Vec<GuardSpec>,
     /// `#[use_guards]` beside the message, `#[force_guards]` included.
     pub method: Vec<GuardSpec>,
     /// `#[force_guards]`: the guards the message re-runs.
@@ -49,11 +74,12 @@ pub struct MessageGuards {
     pub ambient: Vec<TypeId>,
 }
 
-/// The guard stage of the message `handler` declares: the app-wide pool and
-/// the message's own guards, each once unless `#[force_guards]` replays one,
-/// then its class gate — `None` when it runs none, needs no principal and has
-/// nothing to withhold. The gateway's own guards ran at the upgrade, so a
-/// principal a guard here requires, or a `#[public]` message reads as an
+/// The guard stage of the message `handler` declares: the app-wide pool, the gateway's
+/// guards that check a message, may read a `#[meta]` this one declares, which their run
+/// at the upgrade held none of, and that it does not list, and the message's own, each
+/// once unless `#[force_guards]` replays one, then its class gate — `None` when it runs
+/// none, needs no principal and has nothing to withhold. The gateway's guards ran at the
+/// upgrade, so a principal a guard here requires, or a `#[public]` message reads as an
 /// `Ambient<P>`, may be theirs.
 pub fn message_guard_stage(
     container: &Container,
@@ -61,14 +87,30 @@ pub fn message_guard_stage(
     declared: MessageGuards,
 ) -> nest_rs_core::anyhow::Result<Option<Arc<dyn GuardStage>>> {
     let site = message_site(handler);
+    let upgrade_chain = || host_chain(container, &declared.upgrade, &site);
+    let own = &meta_levels(handler).method;
+    let may_read = |entry: &ResolvedLayer<dyn Guard>| entry.layer.__may_read_meta(own);
+    let mut readers = upgrade_chain().map_err(nest_rs_core::anyhow::Error::msg)?;
+    readers.retain(may_read);
+    let mut host = declared.host;
+    // One the message lists too runs where the message lists it.
+    host.retain(|spec| {
+        readers.iter().any(|entry| entry.type_id == spec.type_id)
+            && !declared
+                .method
+                .iter()
+                .any(|own| own.type_id == spec.type_id)
+    });
     let sources = SiteChainSources {
-        provider: Vec::new(),
+        provider: host,
         method: declared.method,
         force: declared.force,
     };
     let guards = compose_site_chain(container, &site, sources, GlobalBucket::Fold)
         .inspect_err(report_unresolved)?;
-    let upgrade_chain = || host_chain(container, &declared.upgrade, &site);
+    if !guards.iter().any(may_read) {
+        warn_unread(&site, &readers);
+    }
     let class_gated = declared.gate.is_some();
     validate_carried_unit(
         &site,
@@ -95,6 +137,22 @@ pub fn message_guard_stage(
         gate: declared.gate,
         withheld: declared.withheld,
     })))
+}
+
+/// Name each of the gateway's guards, the `readers` of the `#[meta]` the message `site`
+/// names declares, where no guard deciding the message may read one: a role or a limit
+/// declared there protects nothing.
+fn warn_unread(site: &str, readers: &[ResolvedLayer<dyn Guard>]) {
+    for reader in readers {
+        tracing::warn!(
+            target: nest_rs_core::target::LAYERS,
+            site,
+            guard = shorten(reader.name),
+            "a guard on the gateway is not asked about the `#[meta]` beside a message, so a role \
+             or a limit declared there protects nothing: declare `GuardFor<WsView>` for a guard \
+             that reads one",
+        );
+    }
 }
 
 /// A message's guards, then its class gate, as the pipeline runs a site's
@@ -359,6 +417,7 @@ mod tests {
             &SEND,
             MessageGuards {
                 upgrade: Vec::new(),
+                host: Vec::new(),
                 method: Vec::new(),
                 force: Vec::new(),
                 gate: None,

@@ -42,6 +42,17 @@ error[E0599]: no associated function or constant named `__nestrs_edge_guard_spec
   |
   = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
 
+error[E0599]: no associated function or constant named `__nestrs_gateway_guard_specs` found for struct `BareGateway` in the current scope
+ --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
+  |
+7 | struct BareGateway;
+  | ------------------ associated function or constant `__nestrs_gateway_guard_specs` not found for this struct
+8 |
+9 | #[messages]
+  | ^^^^^^^^^^^ associated function or constant not found in `BareGateway`
+  |
+  = note: this error originates in the attribute macro `messages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0599]: no associated function or constant named `PATH` found for struct `BareGateway` in the current scope
  --> tests/integration/diagnostics/ws/messages_on_a_struct_of_no_edge.rs:9:1
   |

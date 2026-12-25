@@ -506,7 +506,6 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
         arms.push(quote! { #(#cfgs)* #event => { #arm_body } });
     }
 
-    // Gateway-scope guards run on the HTTP upgrade, so they owe `HttpView`.
     let capability_bounds = guard_capability_bounds(
         conditional(&message_guards),
         quote!(::nest_rs_guards::GuardFor<::nest_rs_ws::WsView>),
@@ -751,6 +750,7 @@ fn message_site(site: &MessageSite<'_>) -> TokenStream2 {
             declaration: quote! {
                 ::nest_rs_ws::__private::MessageGuards {
                     upgrade: <#self_ty>::__nestrs_edge_guard_specs(),
+                    host: <#self_ty>::__nestrs_gateway_guard_specs(),
                     method: #method_guard_specs,
                     force: #force_typeids,
                     gate: #gate,

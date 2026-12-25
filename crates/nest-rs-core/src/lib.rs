@@ -279,7 +279,7 @@ pub mod __private {
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
     pub use crate::exception_filter::{ExceptionFilterSpec, exception_filter};
     pub use crate::handler::{
-        HandlerDeclaration, MetaLevels, MetaValue, declare_handler, declares_meta, host_type_name,
+        HandlerDeclaration, MetaLevels, MetaValue, declare_handler, host_type_name, meta_levels,
         meta_value,
     };
     pub use crate::host_runtime::{

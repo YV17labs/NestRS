@@ -6,6 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{DenialDocument, Layer, Posture, UnitContext, UnitView};
 
 use crate::denial::Denial;
@@ -189,6 +190,13 @@ pub trait Guard: Layer {
         self.__attaches_ability()
     }
 
+    /// Whether this guard may read a `#[meta]` of `declared`, what one level of a site
+    /// declares. An app's own may read any; the framework's say which they read.
+    #[doc(hidden)]
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        !declared.is_empty()
+    }
+
     /// The statuses [`check_http`](Self::check_http) can refuse a request
     /// with on a route that is `#[public]` (`public`) or not, each one a
     /// [`Denial::http_status`] or the status of the error a refusing guard
@@ -301,6 +309,10 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
     fn __attaches_ability_to(&self, posture: Posture) -> bool {
         (**self).__attaches_ability_to(posture)
+    }
+
+    fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {
+        (**self).__may_read_meta(declared)
     }
 
     fn denial_statuses(&self, public: bool) -> &'static [u16] {

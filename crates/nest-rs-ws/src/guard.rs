@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use nest_rs_core::__private::{
-    ClassGate, GuardStage, Pending, ResolvedLayer, new_unit_context, report_unresolved, shorten,
-    take_pending,
+    ClassGate, GuardStage, Pending, ResolvedLayer, meta_levels, new_unit_context,
+    report_unresolved, shorten, take_pending,
 };
 use nest_rs_core::{Container, Failure, Handler, LayerSite, Peer, Posture, UnitContext};
 use nest_rs_guards::__private::{
@@ -74,13 +74,13 @@ pub struct MessageGuards {
     pub ambient: Vec<TypeId>,
 }
 
-/// The guard stage of the message `handler` declares: the app-wide pool, the
-/// gateway's guards that check a message and read a `#[meta]` this one declares,
-/// which their run at the upgrade held none of, and the message's own, each once
-/// unless `#[force_guards]` replays one, then its class gate — `None` when it
-/// runs none, needs no principal and has nothing to withhold. The gateway's
-/// guards ran at the upgrade, so a principal a guard here requires, or a
-/// `#[public]` message reads as an `Ambient<P>`, may be theirs.
+/// The guard stage of the message `handler` declares: the app-wide pool, the gateway's
+/// guards that check a message, may read a `#[meta]` this one declares, which their run
+/// at the upgrade held none of, and that it does not list, and the message's own, each
+/// once unless `#[force_guards]` replays one, then its class gate — `None` when it runs
+/// none, needs no principal and has nothing to withhold. The gateway's guards ran at the
+/// upgrade, so a principal a guard here requires, or a `#[public]` message reads as an
+/// `Ambient<P>`, may be theirs.
 pub fn message_guard_stage(
     container: &Container,
     handler: &Handler,
@@ -88,10 +88,19 @@ pub fn message_guard_stage(
 ) -> nest_rs_core::anyhow::Result<Option<Arc<dyn GuardStage>>> {
     let site = message_site(handler);
     let upgrade_chain = || host_chain(container, &declared.upgrade, &site);
+    let own = &meta_levels(handler).method;
+    let may_read = |entry: &ResolvedLayer<dyn Guard>| entry.layer.__may_read_meta(own);
     let mut readers = upgrade_chain().map_err(nest_rs_core::anyhow::Error::msg)?;
-    readers.retain(|entry| entry.layer.__reads_own_meta(handler));
+    readers.retain(may_read);
     let mut host = declared.host;
-    host.retain(|spec| readers.iter().any(|entry| entry.type_id == spec.type_id));
+    // One the message lists too runs where the message lists it.
+    host.retain(|spec| {
+        readers.iter().any(|entry| entry.type_id == spec.type_id)
+            && !declared
+                .method
+                .iter()
+                .any(|own| own.type_id == spec.type_id)
+    });
     let sources = SiteChainSources {
         provider: host,
         method: declared.method,
@@ -99,7 +108,9 @@ pub fn message_guard_stage(
     };
     let guards = compose_site_chain(container, &site, sources, GlobalBucket::Fold)
         .inspect_err(report_unresolved)?;
-    warn_unasked(&site, &readers, &guards);
+    if !guards.iter().any(may_read) {
+        warn_unread(&site, &readers);
+    }
     let class_gated = declared.gate.is_some();
     validate_carried_unit(
         &site,
@@ -129,24 +140,18 @@ pub fn message_guard_stage(
 }
 
 /// Name each of the gateway's guards, the `readers` of the `#[meta]` the message `site`
-/// names declares, that is not among the `guards` deciding it: a role or a limit declared
-/// there protects nothing.
-fn warn_unasked(
-    site: &str,
-    readers: &[ResolvedLayer<dyn Guard>],
-    guards: &[ResolvedLayer<dyn Guard>],
-) {
+/// names declares, where no guard deciding the message may read one: a role or a limit
+/// declared there protects nothing.
+fn warn_unread(site: &str, readers: &[ResolvedLayer<dyn Guard>]) {
     for reader in readers {
-        if !guards.iter().any(|guard| guard.type_id == reader.type_id) {
-            tracing::warn!(
-                target: nest_rs_core::target::LAYERS,
-                site,
-                guard = shorten(reader.name),
-                "a guard on the gateway is not asked about the `#[meta]` beside a message, so a \
-                 role or a limit declared there protects nothing: declare `GuardFor<WsView>` for \
-                 a guard that reads one",
-            );
-        }
+        tracing::warn!(
+            target: nest_rs_core::target::LAYERS,
+            site,
+            guard = shorten(reader.name),
+            "a guard on the gateway is not asked about the `#[meta]` beside a message, so a role \
+             or a limit declared there protects nothing: declare `GuardFor<WsView>` for a guard \
+             that reads one",
+        );
     }
 }
 

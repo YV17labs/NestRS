@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{
     Edge, Layer, MissingAmbientError, Posture, UnitContext, async_trait, injectable,
 };
@@ -146,6 +147,10 @@ impl<F: AbilityFactory> Guard for AbilityGuard<F> {
     /// Its visitor branch decides a caller with none.
     fn expected_principal(&self) -> Option<PrincipalClaim> {
         Some(PrincipalClaim::of::<F::Actor>().or_visitor())
+    }
+
+    fn __may_read_meta(&self, _declared: &[MetaValue]) -> bool {
+        false
     }
 
     fn __attaches_ability(&self) -> bool {

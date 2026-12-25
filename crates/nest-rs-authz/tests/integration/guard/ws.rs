@@ -3,8 +3,10 @@
 //! the visitor's rules, and a gated one refuses the boot, posture stated or not.
 
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, AbilityGuard, Action, Delete, Read};
-use nest_rs_core::{AmbientValue, injectable, module};
-use nest_rs_testing::TestApp;
+use nest_rs_core::{AmbientValue, Layer, UnitContext, async_trait, injectable, module};
+use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
+use nest_rs_http::HttpView;
+use nest_rs_testing::{LogCapture, TestApp};
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
 
 use super::{assert_refused_at_the_request, rules_read};
@@ -137,4 +139,57 @@ async fn a_message_stating_no_posture_whose_ability_guard_sits_at_the_unit_alone
             .await,
         "UndeclaredAtTheUnitGateway::listed",
     );
+}
+
+/// Says who is calling at the upgrade, and decides no message.
+#[injectable]
+#[derive(Default, Layer)]
+struct ActorGuard;
+
+#[async_trait]
+impl Guard for ActorGuard {
+    fn phase(&self) -> GuardPhase {
+        GuardPhase::Authentication
+    }
+
+    fn produced_principal(&self) -> Option<PrincipalClaim> {
+        Some(PrincipalClaim::of::<Actor>())
+    }
+
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        cx.attach(Actor);
+        Ok(())
+    }
+}
+
+impl GuardFor<HttpView> for ActorGuard {}
+
+#[gateway(path = "/ws/guard/unread")]
+#[use_guards(ActorGuard, AuthzGuard)]
+struct UnreadGateway;
+
+#[messages]
+impl UnreadGateway {
+    #[subscribe_message("kick")]
+    #[meta("a role")]
+    async fn kick(&self) -> &'static str {
+        "kicked"
+    }
+}
+
+#[module(imports = [WsModule], providers = [Rules, ActorGuard, AuthzGuard, UnreadGateway])]
+struct UnreadModule;
+
+/// It reads no `#[meta]`, so it stands in for no guard that may.
+#[tokio::test]
+async fn the_boot_names_a_guard_of_the_request_beside_the_ability_guard_over_a_meta() {
+    let logs = LogCapture::install();
+    TestApp::for_module::<UnreadModule>().await.expect("boots");
+    let named: Vec<_> = logs
+        .events()
+        .into_iter()
+        .filter(|line| line.target == "nest_rs::layers" && line.level == "warn")
+        .map(|line| line.field("guard"))
+        .collect();
+    assert_eq!(named, [Some("ActorGuard".to_owned())]);
 }

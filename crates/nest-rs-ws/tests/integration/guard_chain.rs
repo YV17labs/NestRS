@@ -638,6 +638,21 @@ mod at_a_message_declaring_meta {
 
     impl GuardFor<HttpView> for ConnectionGuard {}
 
+    /// What `RoleGuard` reads at a message must be there by then.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct RoomGuard;
+
+    #[async_trait]
+    impl Guard for RoomGuard {
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            cx.attach(Decided { times: 10 });
+            Ok(())
+        }
+    }
+
+    impl GuardFor<WsView> for RoomGuard {}
+
     /// Its own `#[meta]` is what its guards read at the upgrade.
     #[gateway(path = "/ws/roles")]
     #[use_guards(ConnectionGuard, RoleGuard)]
@@ -658,6 +673,13 @@ mod at_a_message_declaring_meta {
             decided.times
         }
 
+        #[subscribe_message("room")]
+        #[use_guards(RoomGuard, RoleGuard)]
+        #[meta(Audited)]
+        async fn room(&self, decided: Ambient<Decided>) -> u8 {
+            decided.times
+        }
+
         #[subscribe_message("kick")]
         #[meta(Needs("admin"))]
         async fn kick(&self) -> &'static str {
@@ -665,7 +687,34 @@ mod at_a_message_declaring_meta {
         }
     }
 
-    #[module(imports = [WsModule], providers = [ConnectionGuard, RoleGuard, RolesGateway])]
+    struct Unread;
+
+    /// Under a guard of the connection alone.
+    #[gateway(path = "/ws/unread", namespace = Unread)]
+    #[use_guards(ConnectionGuard)]
+    struct UnreadGateway;
+
+    #[messages]
+    impl UnreadGateway {
+        #[subscribe_message("kick")]
+        #[public]
+        #[meta(Needs("admin"))]
+        async fn kick(&self) -> &'static str {
+            "kicked"
+        }
+
+        #[subscribe_message("read")]
+        #[use_guards(RoleGuard)]
+        #[meta(Needs("admin"))]
+        async fn read(&self) -> &'static str {
+            "read"
+        }
+    }
+
+    #[module(
+        imports = [WsModule],
+        providers = [ConnectionGuard, RoleGuard, RoomGuard, RolesGateway, UnreadGateway],
+    )]
     struct RolesModule;
 
     async fn connected() -> (WsApp, WsSocket) {
@@ -698,10 +747,15 @@ mod at_a_message_declaring_meta {
             "no `#[meta]` of its own",
         );
         assert_eq!(answer(&mut socket, "audited").await, json!(2));
+        assert_eq!(
+            answer(&mut socket, "room").await,
+            json!(11),
+            "after the guard listed ahead of it",
+        );
     }
 
     #[tokio::test]
-    async fn the_boot_names_a_guard_no_message_asks_about_its_meta() {
+    async fn the_boot_names_a_guard_over_a_meta_no_guard_deciding_the_message_may_read() {
         let logs = LogCapture::install();
         let (_app, _socket) = connected().await;
         let named: Vec<_> = logs
@@ -720,14 +774,12 @@ mod at_a_message_declaring_meta {
                 )
             })
             .collect();
-        let line = |event: &str| {
-            (
-                "warn".to_owned(),
-                Some("ConnectionGuard".to_owned()),
-                Some(format!("RolesGateway::{event}")),
-            )
-        };
-        assert_eq!(named, [line("audited"), line("kick")]);
+        let line = (
+            "warn".to_owned(),
+            Some("ConnectionGuard".to_owned()),
+            Some("UnreadGateway::kick".to_owned()),
+        );
+        assert_eq!(named, [line]);
     }
 }
 

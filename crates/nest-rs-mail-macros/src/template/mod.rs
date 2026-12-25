@@ -56,6 +56,7 @@ pub(crate) fn html(
         read: Vec::new(),
         images: Vec::new(),
     };
+    let mut unread = Vec::new();
     for (at, language) in languages.iter().enumerate() {
         let templates = Templates {
             root: root(),
@@ -67,6 +68,10 @@ pub(crate) fn html(
             _ => format!("{stem}.{language}.html"),
         };
         let beside = templates.beside(key, &name);
+        if at == 0 {
+            unread = translations(&beside, &stem);
+            unread.retain(|tag| !languages[1..].iter().any(|it| it.eq_ignore_ascii_case(tag)));
+        }
         let file = match templates.open(&beside) {
             Ok(file) => file,
             Err(error) => {
@@ -105,12 +110,49 @@ pub(crate) fn html(
         html.read.append(&mut writer.read);
         html.images.append(&mut writer.images);
     }
+    if unread
+        .iter()
+        .any(|tag| tag.eq_ignore_ascii_case(languages[0]))
+    {
+        refusals.say(format!(
+            "#[mail] `html`: the mail's own language, `{}`, is written in `{stem}.html`; the \
+             others say theirs, `{stem}.fr.html`",
+            languages[0]
+        ));
+    } else if !unread.is_empty() {
+        let own = Some(languages[0]).filter(|tag| !tag.is_empty());
+        let named = [own.unwrap_or("en")].into_iter();
+        let named = named.chain(languages[1..].iter().copied());
+        let named: Vec<&str> = named.chain(unread.iter().map(String::as_str)).collect();
+        refusals.say(format!(
+            "#[mail] `html`: `subject` names no `{}`, which `{mail}` is written in beside it: {}",
+            unread.join("`, no `"),
+            crate::mail::named(&named)
+        ));
+    }
     let mut refused = nest_rs_codegen::Refusals::default();
     for said in refusals.take() {
         refused.push(syn::Error::new(key, said));
     }
     refused.finish()?;
     Ok(html)
+}
+
+/// The languages the mail `stem`, written in `beside`, is written in there: `fr` for
+/// `welcome.fr.html`.
+fn translations(beside: &Path, stem: &str) -> Vec<String> {
+    let held = beside.parent().map(std::fs::read_dir);
+    let names = held.into_iter().flatten().flatten().flatten();
+    let names = names.filter_map(|held| held.file_name().into_string().ok());
+    let mut tags: Vec<String> = names
+        .filter_map(|name| {
+            let tag = name.strip_prefix(stem)?.strip_prefix('.')?;
+            tag.strip_suffix(".html").map(str::to_owned)
+        })
+        .filter(|tag| crate::mail::is_language(tag))
+        .collect();
+    tags.sort_unstable();
+    tags
 }
 
 /// The templates on the disk.

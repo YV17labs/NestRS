@@ -38,10 +38,34 @@ error: #[mail] `html`: `UntranslatedMail` is written in `$DIR/tests/integration/
 22 | #[mail(subject("en" = "Hello", "fr" = "Bonjour", "de" = "Hallo"), html)]
    |                                                                   ^^^^
 
-error: #[mail] `subject` takes a list — write `subject("en" = "Your post is published")`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:27:8
+error: #[mail] `html`: `subject` names no `fr`, no `pt-BR`, which `StrayMail` is written in beside it: `subject("en" = "…", "fr" = "…", "pt-BR" = "…")`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:27:27
    |
-27 | #[mail(subject(en = "Hello"), html)]
+27 | #[mail(subject = "Hello", html)]
+   |                           ^^^^
+
+error: #[mail] `html`: `OwnMail` is written in `$DIR/tests/integration/diagnostics/mail/own.html`: No such file or directory (os error 2)
+  --> tests/integration/diagnostics/mail/mail_languages.rs:30:33
+   |
+30 | #[mail(subject("en" = "Hello"), html)]
+   |                                 ^^^^
+
+error: #[mail] `html`: the mail's own language, `en`, is written in `own.html`; the others say theirs, `own.fr.html`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:30:33
+   |
+30 | #[mail(subject("en" = "Hello"), html)]
+   |                                 ^^^^
+
+error: #[mail] `text` is written in each language `subject` is, and in no other: `subject("en" = "…", "fr" = "…")`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:35:39
+   |
+35 | #[mail(subject = "Hello", text("en" = "Hello", "fr" = "Bonjour"))]
+   |                                       ^^^^^^^
+
+error: #[mail] `subject` takes a list — write `subject("en" = "Your post is published")`
+  --> tests/integration/diagnostics/mail/mail_languages.rs:38:8
+   |
+38 | #[mail(subject(en = "Hello"), html)]
    |        ^^^^^^^
 
 error[E0277]: `u32` says no language

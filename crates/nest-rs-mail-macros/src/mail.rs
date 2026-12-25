@@ -199,8 +199,14 @@ fn in_language<'a>(said: &'a [(String, LitStr)], tag: &str) -> Option<&'a LitStr
     known.map(|(_, literal)| literal)
 }
 
+/// The line naming each of `languages`, `subject("en" = "…", "fr" = "…")`.
+pub(crate) fn named(languages: &[&str]) -> String {
+    let each = languages.iter().map(|tag| format!("\"{tag}\" = \"…\""));
+    format!("`subject({})`", each.collect::<Vec<_>>().join(", "))
+}
+
 /// Whether `tag` is written as RFC 5646 (2.1) writes one, whatever language it names.
-fn is_language(tag: &str) -> bool {
+pub(crate) fn is_language(tag: &str) -> bool {
     let is_subtag = |it: &str| {
         (1..=8).contains(&it.len()) && it.bytes().all(|byte| byte.is_ascii_alphanumeric())
     };
@@ -352,15 +358,20 @@ impl MailArgs {
         if let Some((_, first)) = self.text.first()
             && [in_each, self.text.len()] != [self.subject.len(); 2]
         {
-            refusals.push(syn::Error::new(
-                first.span(),
-                "#[mail] `text` is written in each language `subject` is, and in no other",
-            ));
+            let mut said = "#[mail] `text` is written in each language `subject` is, and in no \
+                            other"
+                .to_owned();
+            if self.subject[0].0.is_empty() {
+                let languages: Vec<&str> = self.text.iter().map(|(tag, _)| tag.as_str()).collect();
+                said += &format!(": {}", named(&languages));
+            }
+            refusals.push(syn::Error::new(first.span(), said));
         }
-        // The field saying which language its reader reads, where there is a choice.
+        // The field saying which language its reader reads, one or several being written.
         let languages: Vec<&str> = self.subject.iter().map(|(tag, _)| tag.as_str()).collect();
         let is_translated = languages.len() > 1;
-        let reader = known.field("language").filter(|_| is_translated);
+        let is_named = languages.iter().any(|tag| !tag.is_empty());
+        let reader = known.field("language").filter(|_| is_named);
         if is_translated && reader.is_none() {
             refusals.push(syn::Error::new(
                 self.subject[0].1.span(),
@@ -426,7 +437,7 @@ impl MailArgs {
             Some(html) => quote!(::core::option::Option::Some(#html)),
             None => quote!(::core::option::Option::None),
         };
-        let language = reader.map(|name| {
+        let language = reader.filter(|_| is_translated).map(|name| {
             let at = Span::call_site().located_at(name.span());
             quote_spanned!(at=>
                 let language = ::nest_rs_mail::__private::language(&mail.#name, &[#(#languages),*]);

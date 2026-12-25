@@ -24,6 +24,17 @@ struct UntranslatedMail {
     language: String,
 }
 
+#[mail(subject = "Hello", html)]
+struct StrayMail;
+
+#[mail(subject("en" = "Hello"), html)]
+struct OwnMail {
+    language: String,
+}
+
+#[mail(subject = "Hello", text("en" = "Hello", "fr" = "Bonjour"))]
+struct PlainMail;
+
 #[mail(subject(en = "Hello"), html)]
 struct UnquotedMail;
 

@@ -233,6 +233,11 @@ struct CodeMail {
     code: u32,
 }
 
+#[mail(subject("en" = "One"), text("en" = "One"))]
+struct OneMail {
+    language: Option<String>,
+}
+
 #[test]
 fn a_mail_is_written_in_the_language_of_its_reader() {
     for (language, subject, said) in [
@@ -276,6 +281,10 @@ fn a_mail_is_written_in_the_language_of_its_reader() {
             "{page:?}"
         );
     }
+    // Its reader's, though it is written in one so far.
+    let language = Some("fr".to_owned());
+    let one = OneMail { language }.to(TO).expect("a mail");
+    assert_eq!((one.text(), one.attachments().len()), ("One", 0));
     for (language, said) in [("fr", "Votre code : 42"), ("en-GB", "Your code: 42")] {
         let language = language.to_owned();
         let mail = CodeMail { language, code: 42 }.to(TO).expect("a mail");

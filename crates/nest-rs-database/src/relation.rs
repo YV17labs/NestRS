@@ -108,13 +108,23 @@ pub enum OnDelete {
     Restrict,
 }
 
+impl OnDelete {
+    /// As a relation says it.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Self::Cascade => "cascade",
+            Self::SetNull => "set_null",
+            Self::Restrict => "restrict",
+        }
+    }
+}
+
 /// The database's words for it.
 impl fmt::Display for OnDelete {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Cascade => "cascade",
             Self::SetNull => "set null",
-            Self::Restrict => "restrict",
+            Self::Cascade | Self::Restrict => self.said(),
         })
     }
 }

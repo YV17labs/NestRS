@@ -5,6 +5,7 @@ use std::fmt;
 use nest_rs_core::__private::LineSafe;
 
 use crate::entity::EntityInfo;
+use crate::relation::{OnDelete, RelationInfo};
 use crate::sql::quoted;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
 
@@ -61,6 +62,9 @@ pub enum Differing {
     LiveIndex(IndexShape),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
+    /// Another entity of the table, this one, does the second where the row this column points to is
+    /// deleted, and the relation says the first.
+    UnlikeOnDelete(OnDelete, &'static str, OnDelete),
     /// The foreign key does the first where the row it points to is deleted, and the relation
     /// says the second.
     OnDelete(String, String),
@@ -82,6 +86,11 @@ pub fn differences(
     };
     let deleted_at = said(|entity| entity.deleted_at);
     let tenants = said(|entity| entity.tenant);
+    let of_the_table = |name: &str| -> Vec<&'static EntityInfo> {
+        let named = |held: &Option<TableShape>| held.as_ref().is_some_and(|held| held.name == name);
+        let of = entities.iter().zip(held).filter(|(_, held)| named(held));
+        of.map(|(entity, _)| *entity).collect()
+    };
     let met = entities.iter().zip(held).flat_map(|(entity, held)| {
         let of_one = match held {
             None => {
@@ -98,6 +107,7 @@ pub fn differences(
                     .filter(|(of, by)| *of == held.name && own.as_ref() != Some(by));
                 let other = others.next().map(|(_, by)| by.clone());
                 met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
+                met.extend(unlike(entity, &of_the_table(&held.name)));
                 met
             }
         };
@@ -108,6 +118,30 @@ pub fn differences(
         })
     });
     met.collect()
+}
+
+/// Each relation of `entity` by whose key one of `others`, the entities of its table, says that a
+/// delete does something else.
+fn unlike(
+    entity: &'static EntityInfo,
+    others: &[&'static EntityInfo],
+) -> Vec<(Option<usize>, Differing)> {
+    let key = |of: &EntityInfo, by: &RelationInfo| of.columns[by.key].name;
+    let mut met = Vec::new();
+    for own in entity.relations {
+        let unlike = others.iter().find_map(|other| {
+            let mut theirs = other.relations.iter();
+            let theirs = theirs
+                .find(|by| key(other, by) == key(entity, own) && by.on_delete != own.on_delete);
+            Some(Differing::UnlikeOnDelete(
+                own.on_delete,
+                other.name,
+                theirs?.on_delete,
+            ))
+        });
+        met.extend(unlike.map(|unlike| (Some(own.key), unlike)));
+    }
+    met
 }
 
 /// What `held` does not hold as `said`, each beside the place of the column it is about.
@@ -329,6 +363,13 @@ impl fmt::Display for Difference {
                 write!(f, "the {index} leaves the deleted rows out")
             }
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
+            Differing::UnlikeOnDelete(own, other, theirs) => write!(
+                f,
+                "its relation says `on_delete = {}`, and {other}'s, by the same column of the \
+                 same table, `{}`",
+                own.said(),
+                theirs.said()
+            ),
             Differing::OnDelete(held, said) => write!(
                 f,
                 "the foreign key is on delete {held}, and the relation says {said}"

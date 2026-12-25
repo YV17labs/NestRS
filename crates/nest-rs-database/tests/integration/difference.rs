@@ -88,6 +88,18 @@ struct Card {
     title: String,
 }
 
+/// It writes the rows of [`Post`] too, and says otherwise what becomes of one whose author goes.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity(table = "post")]
+struct Draft {
+    id: Uuid,
+    #[column(tenant)]
+    org_id: Uuid,
+    author_id: Uuid,
+    author: BelongsTo<User>,
+    deleted_at: Option<Timestamp>,
+}
+
 /// Each line met by `entities` where `tables` stand, and whether it refuses the boot.
 fn met(entities: &[&'static EntityInfo], tables: &[Option<TableShape>]) -> Vec<(String, bool)> {
     let met = differences(entities, "public", tables);
@@ -374,6 +386,35 @@ fn an_entity_leaving_out_what_says_a_row_is_deleted_or_whose_is_refused_beside_o
     assert_eq!(of(beside), [Some(true), Some(true)]);
     let alone = met(&[Card::info()], &[table()]);
     assert_eq!(of(alone), [Some(false), None]);
+}
+
+/// A delete reads the relations of the entities linked, and one of the two would decide for both.
+#[test]
+fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
+    let table = || Some(TableShape::from(Post::info()));
+    let said = |met: Vec<(String, bool)>| -> Vec<(String, bool)> {
+        let of_a_delete = met
+            .into_iter()
+            .filter(|(line, _)| line.contains("on_delete"));
+        of_a_delete.collect()
+    };
+    let line = |of, other, own, theirs| {
+        let line = format!(
+            "{of}.author_id: its relation says `on_delete = {own}`, and {other}'s, by the same \
+             column of the same table, `{theirs}`"
+        );
+        (line, true)
+    };
+    let both = met(&[Draft::info(), Post::info()], &[table(), table()]);
+    let expected = [
+        line("Draft", "Post", "restrict", "cascade"),
+        line("Post", "Draft", "cascade", "restrict"),
+    ];
+    assert_eq!(said(both), expected);
+    assert_eq!(
+        said(met(&[Post::info(), Post::info()], &[table(), table()])),
+        []
+    );
 }
 
 #[test]

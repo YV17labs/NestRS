@@ -280,8 +280,8 @@ its DTOs, since time's default serde is a tuple of nine integers and schemars
 1.2.3 has no `time` support, and chrono stays in every app with migrations.
 jiff, the advisory's other recommendation, is carried by neither sea-orm 2.0.4
 nor sqlx 0.9: it is the next nestrs major's target. `deny.toml` ignores RUSTSEC-2026-0543
-with this reason, and RUSTSEC-2026-0542, humantime, which object_store alone
-brings, with its own.
+with this reason; it ignored RUSTSEC-2026-0542, humantime, which object_store
+alone brought, until object_store 0.14.3 dropped it (2026-12-25).
 
 ## 2026-11-18 — a release candidate never holds a release
 

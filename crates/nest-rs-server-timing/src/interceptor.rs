@@ -19,9 +19,8 @@ const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
 /// Answers that never carry a timing: the refusal of a credential, of a proxy's
 /// credential and of a rate, where the time spent is an oracle (W3C Server
 /// Timing §4; `.claude/decisions/server-timing-exposure.md`). A refusal a unit
-/// inside the request answered within a `200` — a GraphQL or an MCP operation
-/// its guards refused — marks the request ([`RefusalMark`]) and goes untimed
-/// too.
+/// inside the request answered within a `200`, a GraphQL or an MCP operation's,
+/// marks the request ([`RefusalMark`]) and goes untimed too.
 const UNTIMED: [StatusCode; 4] = [
     StatusCode::UNAUTHORIZED,
     StatusCode::FORBIDDEN,

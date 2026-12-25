@@ -4,11 +4,15 @@
 //! writes no line of its own. A guard writing its decision once in `check`
 //! refuses an HTTP request with it too. The line names the guard as an app
 //! writes it and the unit by the coordinates its `mounted` line gives it, so
-//! the two join.
+//! the two join. A denial another layer raised is no guard's: its edge files it
+//! as any error a unit failed with.
 
 use nest_rs_core::__private::short_type_name;
 use nest_rs_core::operation_log::OTHER;
-use nest_rs_core::{Layer, Module, UnitContext, async_trait, injectable, module};
+use nest_rs_core::{
+    GlobalInterceptors, Interceptor, Layer, Module, Next, Outcome, UnitContext, async_trait,
+    injectable, module,
+};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
@@ -16,7 +20,7 @@ use nest_rs_http::{
     ApiVersioning, DEFAULT_VERSION_HEADER, HttpConfig, HttpModule, HttpView, Method, StatusCode,
     controller, routes,
 };
-use nest_rs_mcp::{McpError, McpView, mcp, tools};
+use nest_rs_mcp::{McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::mcp::{call_tool_statelessly, initialize_request, post_message};
 use nest_rs_testing::{CapturedEvent, LogCapture, TestApp};
 use nest_rs_ws::{WsModule, WsView, gateway, messages};
@@ -732,4 +736,133 @@ async fn a_unit_denial_names_the_path_served_under_the_global_prefix() {
         &[("path", "/api/mcp"), ("tool", "ping")],
     );
     assert_unit_line_at(&logs, nest_rs_mcp::unit::OPERATION.name(), "/api/mcp");
+}
+
+/// The ledger's outage, as a layer raises it: a `500` keeping its cause.
+fn ledger_down() -> Denial {
+    Denial::internal("the ledger did not answer")
+        .with_source(std::io::Error::other("connection refused"))
+}
+
+/// What the line filing [`ledger_down`] says.
+const LEDGER_DOWN: &str = "the ledger did not answer: connection refused";
+
+/// An interceptor failing every unit with a denial of its own.
+#[injectable]
+#[derive(Layer)]
+struct LedgerInterceptor;
+
+#[async_trait]
+impl Interceptor for LedgerInterceptor {
+    async fn intercept(&self, _cx: &mut UnitContext<'_>, _next: Next<'_>) -> Outcome {
+        Err(ledger_down().into())
+    }
+}
+
+/// A guard admitting every request but a route's, and refusing every unit, with
+/// the same denial.
+#[injectable]
+#[derive(Layer)]
+struct LedgerGuard;
+
+#[async_trait]
+impl Guard for LedgerGuard {
+    async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        match cx.handler().host_name() {
+            "DoorController" => Err(ledger_down()),
+            _ => Ok(()),
+        }
+    }
+
+    async fn check(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        Err(ledger_down())
+    }
+}
+
+#[module(
+    imports = [EveryEdgeModule, McpModule::for_root(McpAccess::Public)],
+    providers = [GlobalInterceptors<(LedgerInterceptor,)>],
+)]
+struct LedgerInterceptorModule;
+
+#[module(imports = [EveryEdgeModule], providers = [GlobalGuards<(LedgerGuard,)>])]
+struct LedgerGuardModule;
+
+/// The one line each edge files for [`ledger_down`], raised by the layer `M`
+/// pools: its message and its `error`, the route's first.
+async fn ledger_lines<M: Module + 'static>() -> [(String, Option<String>); 4] {
+    let logs = LogCapture::install();
+    let one_line = |seen: usize, edge: &str| {
+        let lines = filed_since(&logs, seen);
+        assert_eq!(lines.len(), 1, "{edge}: one denial, one line — {lines:#?}");
+        assert_eq!(lines[0].level, "error", "{edge}: a 500 is a defect");
+        (lines[0].message.clone(), lines[0].field("error"))
+    };
+
+    let app = TestApp::builder()
+        .module::<M>()
+        .build_ws()
+        .await
+        .expect("every edge serves");
+    let seen = filed(&logs);
+    let mut socket = app.socket("/ws/door").connect().await;
+    socket.send("ping", serde_json::json!({})).await;
+    socket.next_envelope().await;
+    let ws = one_line(seen, "a WS message");
+    drop(socket);
+    app.close().await;
+
+    let app = booted::<M>().await;
+    let seen = filed(&logs);
+    app.http()
+        .get("/door")
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    let http = one_line(seen, "a route");
+
+    let seen = filed(&logs);
+    app.http()
+        .post("/graphql")
+        .body_json(&serde_json::json!({ "query": "{ ping }" }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    let graphql = one_line(seen, "a GraphQL operation");
+
+    let seen = filed(&logs);
+    call_tool_statelessly(app.http(), "/mcp", "ping", None, &[], serde_json::json!({})).await;
+    let mcp = one_line(seen, "an MCP operation");
+
+    [http, graphql, ws, mcp]
+}
+
+/// No guard decided it, so nothing but its edge files it.
+#[tokio::test]
+async fn a_denial_an_interceptor_raises_is_filed_by_its_edge() {
+    let said = Some(LEDGER_DOWN.to_owned());
+    assert_eq!(
+        ledger_lines::<LedgerInterceptorModule>().await,
+        [
+            ("request failed".to_owned(), said.clone()),
+            ("graphql operation failed".to_owned(), said.clone()),
+            ("websocket message failed".to_owned(), said.clone()),
+            ("mcp operation failed".to_owned(), said),
+        ],
+    );
+}
+
+/// The same denial from a guard files the guard stage's line alone.
+#[tokio::test]
+async fn a_server_class_denial_a_guard_raises_is_filed_once() {
+    let said = Some(LEDGER_DOWN.to_owned());
+    assert_eq!(
+        ledger_lines::<LedgerGuardModule>().await,
+        [
+            ("guard denied the request".to_owned(), said.clone()),
+            ("guard denied the operation".to_owned(), said.clone()),
+            ("guard denied the message".to_owned(), said.clone()),
+            ("guard denied the operation".to_owned(), said),
+        ],
+    );
 }

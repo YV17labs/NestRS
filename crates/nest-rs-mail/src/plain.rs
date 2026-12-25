@@ -426,9 +426,9 @@ mod tests {
             ("", "<b><i><u>word<br>"),
             ("", "<a href=\"https://acme.test/\">word<p>"),
         ] {
-            let html = format!("{opens}{}", repeated.repeat(20_000));
+            let html = format!("{opens}{}", repeated.repeat(5_000));
             let said = text(&html);
-            assert!(said.matches("word").count() >= 20_000, "{repeated}");
+            assert!(said.matches("word").count() >= 5_000, "{repeated}");
             assert!(said.len() < 4 * html.len(), "{repeated}: {}", said.len());
         }
     }

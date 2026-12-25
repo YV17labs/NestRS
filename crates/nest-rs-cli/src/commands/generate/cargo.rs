@@ -58,6 +58,9 @@ pub(super) const OUTBOX: Dep = nest_rs(&["seaorm", "queue"]);
 // `nest_rs::seaorm` holds the occurrence lock's migration under `seaorm-schedule`.
 pub(super) const SCHEDULE_CLAIMS: Dep = nest_rs(&["seaorm-schedule"]);
 pub(super) const MCP: Dep = nest_rs(&["mcp"]);
+pub(super) const MAIL: Dep = nest_rs(&["mail"]);
+// What a generated mail's own test draws it with.
+pub(super) const TESTING: Dep = nest_rs(&["testing"]);
 pub(super) const AUTHN: Dep = nest_rs(&["authn"]);
 // The development token route answers `nest_rs::oauth::server`'s RFC 6749
 // §5.1 response.

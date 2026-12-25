@@ -201,6 +201,11 @@ pub enum CliError {
     )]
     InvalidEntityTarget(String),
 
+    #[error(
+        "`{0}` names no feature and no mail in it: write `<feature>/<name>`, `posts/post_published`"
+    )]
+    InvalidMailTarget(String),
+
     #[error("{0}")]
     InvalidFeatureName(String),
 

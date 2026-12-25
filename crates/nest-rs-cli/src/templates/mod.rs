@@ -9,6 +9,7 @@ pub(crate) mod crud;
 pub(crate) mod entity;
 pub(crate) mod feature;
 pub(crate) mod hello;
+pub(crate) mod mail;
 pub(crate) mod migration;
 pub(crate) mod resource;
 pub(crate) mod shared;

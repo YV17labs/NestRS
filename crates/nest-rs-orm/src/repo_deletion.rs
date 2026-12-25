@@ -103,8 +103,8 @@ impl RepoDeletion {
 }
 
 /// A soft delete, or what undoes one, going on from the rows its caller reaches to those that point
-/// to them, a depth at a time: all of it at one instant, by which the second finds what the first
-/// deleted, and none of what was deleted before.
+/// to them, then to those that point to these: all of it at one instant, by which the second finds
+/// what the first deleted, and none of what was deleted before.
 struct Walk<'l> {
     lease: &'l mut Lease,
     at: Timestamp,
@@ -125,49 +125,41 @@ impl Walk<'_> {
         entity: &'static EntityInfo,
         first: Statement,
     ) -> Result<u64, RepoError> {
-        let mut depth = Vec::new();
-        let count = self.stamped(entity, first, &mut depth).await?;
-        while !depth.is_empty() {
-            let mut follows = Vec::new();
-            for (entity, keys) in depth {
-                for (from, relation) in pointing_to(entity) {
-                    let mut asked = Criteria::default();
-                    asked.pointing(from, relation, keys.clone());
-                    follows.push((from, relation, asked));
-                }
-            }
-            // Asked first: a row that a cascade would take too holds the one it points to, as the
-            // server has it of a row erased.
-            for (from, relation, asked) in &follows {
-                if cascades(from, relation) || relation.on_delete == OnDelete::SetNull {
-                    continue;
-                }
-                let points = Statement::exists(from, RowFilter::unscoped(), asked.clone());
-                if self.holds(points).await? {
-                    return Err(relation.held(from).into());
-                }
-            }
-            depth = Vec::new();
-            for (from, relation, asked) in follows {
+        let mut taken = Vec::new();
+        let count = self.stamped(entity, first, &mut taken).await?;
+        let mut held = Vec::new();
+        while let Some((entity, keys)) = taken.pop() {
+            for (from, relation) in pointing_to(entity) {
+                let mut asked = Criteria::default();
+                asked.pointing(from, relation, keys.clone());
                 if cascades(from, relation) {
                     let every = RowFilter::unscoped();
                     let next = RepoDeletion::Stamp.statement(from, every, asked, self.at);
-                    self.stamped(from, next, &mut depth).await?;
+                    self.stamped(from, next, &mut taken).await?;
                 } else if relation.on_delete == OnDelete::SetNull {
                     self.emptied(from, relation, asked).await?;
+                } else {
+                    held.push((from, relation, asked));
                 }
+            }
+        }
+        // Asked last: a row deleted with the one it points to holds nothing.
+        for (from, relation, asked) in held {
+            let points = Statement::exists(from, RowFilter::unscoped(), asked);
+            if self.holds(points).await? {
+                return Err(relation.held(from).into());
             }
         }
         Ok(count)
     }
 
     /// Delete the rows of `entity` that `stamp` finds, answer how many they were, and leave the
-    /// keys of those that other rows point to in `depth`.
+    /// keys of those that other rows point to in `taken`.
     async fn stamped(
         &mut self,
         entity: &'static EntityInfo,
         stamp: Statement,
-        depth: &mut Vec<(&'static EntityInfo, Vec<Value>)>,
+        taken: &mut Vec<(&'static EntityInfo, Vec<Value>)>,
     ) -> Result<u64, RepoError> {
         if pointing_to(entity).is_empty() {
             return Ok(self.lease.run(&stamp).await?);
@@ -175,7 +167,7 @@ impl Walk<'_> {
         let keys = self.lease.answered(stamp, |row| row.value()).await?;
         let count = keys.len() as u64;
         if !keys.is_empty() {
-            depth.push((entity, keys));
+            taken.push((entity, keys));
         }
         Ok(count)
     }

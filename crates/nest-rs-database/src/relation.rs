@@ -102,8 +102,9 @@ pub enum OnDelete {
     Cascade,
     /// Their key is emptied, for good.
     SetNull,
-    /// It is refused while a live one points to it, one that another key would delete with it
-    /// included, and while any does where it is erased.
+    /// It is refused while a live one points to it, but one the same soft delete takes. Erased, it
+    /// is refused while any does, but one its server's cascades had reached as it asked: they may
+    /// have been about to reach another.
     Restrict,
 }
 

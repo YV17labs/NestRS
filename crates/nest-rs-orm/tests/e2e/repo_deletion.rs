@@ -10,7 +10,7 @@ use nest_rs_orm::__private::{Repo, RepoError};
 use tokio::sync::Notify;
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, Failed, For, Post, Vote, ability, unit};
+use crate::blog::{Author, Comment, Failed, For, Post, Report, Vote, ability, unit};
 use crate::lab::Lab;
 
 /// One of org 1, who deletes the posts of its authors no one banned, and its comments.
@@ -236,18 +236,28 @@ async fn a_row_another_points_to_is_held_or_let_go_as_its_key_says() {
         [1100, 1101]
     );
 
-    // One that a cascade would take with it holds a row all the same.
-    let report = "INSERT INTO report (id, comment_id, post_id) VALUES (1, 1300, 130)";
-    lab.execute(report).await;
-    let refused = unit(lab.pool(), For::Job, async {
-        let refused = Repo::<Post>::soft_delete_unscoped(130).await;
-        held(refused, "report", Some("post_id"));
-        Ok(())
-    });
-    assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    // 1 is taken with the post it holds, two cascades down, and 2 stands on another. An erase is
+    // refused by either: the server asks before its last cascade.
+    lab.execute(
+        "INSERT INTO report (id, comment_id, post_id) VALUES (1, 1300, 130), (2, 1100, 130)",
+    )
+    .await;
+    for erased in [false, true] {
+        let refused = unit(lab.pool(), For::Job, async {
+            if erased {
+                Repo::<Report>::delete_unscoped(2).await?;
+                held(Repo::<Post>::delete_unscoped(130).await, "report", None);
+            } else {
+                let refused = Repo::<Post>::soft_delete_unscoped(130).await;
+                held(refused, "report", Some("post_id"));
+            }
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
 
     done(&lab, async {
-        Repo::<Comment>::soft_delete_unscoped(1300).await?;
+        Repo::<Report>::soft_delete_unscoped(2).await?;
         for id in [130, 230] {
             Repo::<Post>::soft_delete_unscoped(id).await?;
         }

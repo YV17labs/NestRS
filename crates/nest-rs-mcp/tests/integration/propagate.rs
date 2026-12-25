@@ -2454,27 +2454,18 @@ static AROUND_OPERATIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Brought by its module, around every MCP operation: a unit-stage
 /// interceptor, outside the guards.
-#[nest_rs_core::interceptor(stage = unit)]
+#[nest_rs_core::interceptor(stage = unit, view = nest_rs_mcp::McpView)]
+#[derive(nest_rs_core::Layer)]
 struct OperationUnit;
 
-impl nest_rs_core::Layer for OperationUnit {
-    fn serves(&self, unit: nest_rs_core::operation_log::Unit) -> bool {
-        unit.edge() == Some(nest_rs_core::Edge::Mcp)
-    }
-}
-
 #[nest_rs_core::async_trait]
-impl nest_rs_core::Interceptor for OperationUnit {
+impl nest_rs_core::Interceptor<nest_rs_mcp::McpView> for OperationUnit {
     async fn intercept(
         &self,
-        cx: &mut nest_rs_core::UnitContext<'_>,
+        cx: &mut nest_rs_core::UnitContext<'_, nest_rs_mcp::McpView>,
         next: nest_rs_core::Next<'_>,
     ) -> nest_rs_core::Outcome {
-        let method = cx
-            .switch_to::<nest_rs_mcp::McpView>()
-            .expect("an MCP operation carries the MCP view")
-            .method()
-            .to_owned();
+        let method = cx.view().method().to_owned();
         AROUND_OPERATIONS.lock().expect("the log").push(method);
         next.run(cx).await
     }

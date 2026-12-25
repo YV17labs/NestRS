@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 
-use nest_rs_core::{Settled, UnitView};
+use nest_rs_core::{Edge, EdgeView, Settled, UnitView};
 
 use crate::Attempt;
 
-/// The queue edge's view of one job attempt, reached through
-/// [`UnitContext::switch_to`](nest_rs_core::UnitContext::switch_to): the
-/// attempt the method runs, the method running it, and the backend's own
-/// record id.
+/// The queue edge's view of one job attempt, which a layer written for jobs
+/// names: the attempt the method runs, the method running it, and the
+/// backend's own record id.
 ///
 /// A layer settles the job without running it through
 /// [`acknowledge`](Self::acknowledge) — the inbox pattern, keyed on the job's
@@ -28,11 +27,10 @@ use crate::Attempt;
 /// }
 ///
 /// #[async_trait]
-/// impl Interceptor for DeduplicatingInterceptor {
-///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-///         if let Some(job) = cx.switch_to_mut::<QueueView>()
-///             && !self.inbox.first_time(job.attempt().job_id()).await
-///         {
+/// impl Interceptor<QueueView> for DeduplicatingInterceptor {
+///     async fn intercept(&self, cx: &mut UnitContext<'_, QueueView>, next: Next<'_>) -> Outcome {
+///         let job = cx.view_mut();
+///         if !self.inbox.first_time(job.attempt().job_id()).await {
 ///             return Ok(job.acknowledge());
 ///         }
 ///         next.run(cx).await
@@ -84,6 +82,10 @@ impl QueueView {
     pub fn acknowledge(&mut self) -> Settled {
         nest_rs_core::__private::settled()
     }
+}
+
+impl EdgeView for QueueView {
+    const EDGE: Edge = Edge::Queue;
 }
 
 impl UnitView for QueueView {}

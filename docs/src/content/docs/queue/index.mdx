@@ -311,14 +311,11 @@ impl AudioProcessor {
 }
 ```
 
-A layer reads the attempt through `cx.switch_to::<QueueView>()`: `attempt()`,
-`processor()` and `backend_id()`. One returning `Ok(job.acknowledge())` settles
-the job done without running it, the inbox pattern. A job has no caller, so
-`#[use_guards]` beside `#[process]` is a compile error: guard where the work is
-produced.
-
-An app interceptor that means something for a request alone narrows itself with
-`Layer::serves`, reading the unit `nest_rs::queue::unit::JOB`.
+A layer of jobs [names `QueueView`](/fundamentals/interceptors/#naming-its-edge), and
+reads the attempt with `cx.view()`: `attempt()`, `processor()` and `backend_id()`. One
+returning `Ok(cx.view_mut().acknowledge())` settles the job done without running it, the
+inbox pattern. A job has no caller, so `#[use_guards]` beside `#[process]` is a compile
+error: guard where the work is produced.
 
 ### Running an attempt in one transaction
 

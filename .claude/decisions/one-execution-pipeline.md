@@ -408,3 +408,7 @@ gateway folding the gateway's own layers: a controller's layers do not run at a
 `404` either, and what a gateway binds is for the messages it declares. **Refused:**
 the client's event in `WsView::event`: a layer reads `_OTHER`, the word its line
 reads, and `data()` is there for one that means to look.
+
+**2026-12-25 — a layer names the view it reads.** `Layer::serves`, which the
+2026-10-11 entry says filters every app-wide list, is gone: the view a layer's `impl`
+names does, at compile time (`a-layer-names-the-view-it-reads.md`).

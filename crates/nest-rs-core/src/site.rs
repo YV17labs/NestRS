@@ -15,7 +15,7 @@ use crate::handler::Handler;
 use crate::interceptor::{Interceptor, InterceptorSpec, module_interceptors};
 use crate::layer::{Layer, LayerSite};
 use crate::layer_chain::__private::{
-    ResolvedLayer, compose_chain, resolve_global_layers, resolve_scoped,
+    ResolvedLayer, compose_chain, resolve_global_layers_on, resolve_scoped,
 };
 
 /// One dispatch site — a route, a message, an operation, an endpoint — as its
@@ -293,13 +293,13 @@ impl UnitChains {
         let bound = (declared.layers)();
 
         let unit_stage = if global.unit_stage {
+            let brought = module_interceptors(container);
             let mut stage = resolve_scoped(
                 container,
-                module_interceptors(container),
+                brought.into_iter().filter(|spec| (spec.runs_on)(unit)),
                 LayerSite::Global,
                 &label,
             )?;
-            stage.retain(|entry| entry.layer.serves(unit));
             // Stable: import order breaks a tie.
             stage.sort_by_key(|entry| entry.layer.priority());
             stage
@@ -309,8 +309,10 @@ impl UnitChains {
 
         let mut global_interceptors = Vec::new();
         if global.handler_stage {
-            global_interceptors.extend(resolve_global_layers::<dyn Interceptor>(container));
-            global_interceptors.retain(|entry| entry.layer.serves(unit));
+            global_interceptors.extend(resolve_global_layers_on::<dyn Interceptor>(
+                container,
+                |spec| (spec.runs_on)(unit),
+            ));
         }
         let mut handler_stage = compose_chain(
             global_interceptors,
@@ -339,10 +341,10 @@ impl UnitChains {
 
         let mut global_filters = Vec::new();
         if global.exception_filters {
-            global_filters.extend(resolve_global_layers::<dyn ErasedExceptionFilter>(
+            global_filters.extend(resolve_global_layers_on::<dyn ErasedExceptionFilter>(
                 container,
+                |spec| (spec.runs_on)(unit),
             ));
-            global_filters.retain(|entry| entry.layer.serves(unit));
         }
         let mut exception_filters = compose_chain(
             global_filters,
@@ -454,13 +456,15 @@ mod tests {
     use crate::Layer;
     use crate::container::ContainerBuilder;
     use crate::discoverable::Discoverable;
-    use crate::exception_filter::{GlobalExceptionFilters, exception_filter};
+    use crate::exception_filter::GlobalExceptionFilters;
     use crate::handler::{HandlerDeclaration, MetaLevels, declare_handler, meta_value};
-    use crate::interceptor::__private::register_interceptor;
-    use crate::interceptor::interceptor;
+    use crate::interceptor::{__private as brought, GlobalInterceptors};
     use crate::layer_chain::__private::declare_global;
-    use crate::testing::{JOB, RUN, Recording, SEND, provided_by_hand};
-    use crate::{Caught, ExceptionFilter, UnitContext, async_trait};
+    use crate::testing::{
+        JobView, RUN, Recording, SEND, exception_filter, interceptor, provided_by_hand,
+        register_interceptor,
+    };
+    use crate::{Caught, EveryEdge, ExceptionFilter, Next, Outcome, UnitContext, async_trait};
 
     struct First;
     struct Second;
@@ -495,6 +499,7 @@ mod tests {
     fn app_lists(builder: ContainerBuilder, specs: Vec<InterceptorSpec>) -> ContainerBuilder {
         declare_global::<dyn Interceptor, InterceptorSpec>(
             builder,
+            TypeId::of::<EveryEdge>(),
             specs.into_iter().map(|spec| spec.0).collect(),
             Vec::new(),
         )
@@ -577,46 +582,57 @@ mod tests {
         assert!(chains.handler_stage.is_empty());
     }
 
+    /// Written for one edge's jobs; `M` gives each one a type of its own.
+    #[derive(Layer)]
+    struct OnJobs<M: 'static>(std::marker::PhantomData<fn() -> M>);
+
+    provided_by_hand!(OnJobs<M>);
+
+    #[async_trait]
+    impl<M: 'static> Interceptor<JobView> for OnJobs<M> {
+        async fn intercept(&self, cx: &mut UnitContext<'_, JobView>, next: Next<'_>) -> Outcome {
+            next.run(cx).await
+        }
+    }
+
+    #[async_trait]
+    impl<M: 'static> ExceptionFilter<JobView> for OnJobs<M> {
+        type Exception = dyn std::error::Error + Send + Sync;
+
+        async fn catch(&self, _: &Self::Exception, _: &mut UnitContext<'_, JobView>) -> Caught {
+            Caught::Declined
+        }
+    }
+
     #[test]
-    fn an_app_wide_layer_serving_another_edge_is_left_out_and_one_bound_at_the_site_runs() {
+    fn an_app_wide_layer_written_for_one_edge_is_composed_on_its_units_alone() {
+        let on_jobs = std::marker::PhantomData;
         let builder = ContainerBuilder::default()
-            .provide(Recording::<First>::new("unit stage").serving(JOB))
-            .provide(Recording::<Second>::new("app").serving(JOB))
-            .provide(Recording::<Third>::new("bound").serving(JOB));
-        let builder = register_interceptor::<Recording<First>>(builder);
-        let container = app_lists(
-            builder,
-            vec![
-                interceptor::<Recording<Second>>(),
-                interceptor::<Recording<Third>>(),
-            ],
-        )
-        .build()
-        .expect("the container builds");
-        let layers = || SiteLayers {
-            method_interceptors: vec![interceptor::<Recording<Third>>()],
-            ..SiteLayers::default()
-        };
+            .provide(OnJobs::<First>(on_jobs))
+            .provide(OnJobs::<Second>(std::marker::PhantomData))
+            .provide(OnJobs::<Third>(std::marker::PhantomData))
+            .provide(Recording::<Fourth>::new("every edge"));
+        let builder = brought::register_interceptor::<JobView, OnJobs<First>>(builder);
+        let builder = GlobalInterceptors::<(OnJobs<Second>,), JobView>::register(builder);
+        let builder = GlobalInterceptors::<(Recording<Fourth>,)>::register(builder);
+        let container = GlobalExceptionFilters::<(OnJobs<Third>,), JobView>::register(builder)
+            .build()
+            .expect("the container builds");
+        let nothing_bound = declared(SiteLayers::default, GlobalLayers::ALL);
 
-        let message = composed(&container, &SEND, &declared(layers, GlobalLayers::ALL));
-        assert!(
-            message.unit_stage.is_empty(),
-            "it serves jobs, not messages"
-        );
-        assert_eq!(
-            names(&message.handler_stage),
-            ["Recording<Third>"],
-            "a layer a decorator binds runs where it is bound",
-        );
-        assert_eq!(message.handler_stage[0].source, LayerSite::Method);
+        let message = composed(&container, &SEND, &nothing_bound);
+        assert!(message.unit_stage.is_empty());
+        assert_eq!(names(&message.handler_stage), ["Recording<Fourth>"]);
+        assert!(message.exception_filters.is_empty());
 
-        let job = composed(&container, &RUN, &declared(layers, GlobalLayers::ALL));
-        assert_eq!(names(&job.unit_stage), ["Recording<First>"]);
+        let job = composed(&container, &RUN, &nothing_bound);
+        assert_eq!(names(&job.unit_stage), ["OnJobs<First>"]);
         assert_eq!(
             names(&job.handler_stage),
-            ["Recording<Second>", "Recording<Third>"],
+            ["OnJobs<Second>", "Recording<Fourth>"],
+            "in the order the root declares its lists",
         );
-        assert_eq!(job.handler_stage[1].source, LayerSite::Global);
+        assert_eq!(names(&job.exception_filters), ["OnJobs<Third>"]);
     }
 
     #[test]

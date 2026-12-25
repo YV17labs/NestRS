@@ -60,11 +60,13 @@ guard, filter or interceptor loop of its own.
    runs on: the crate's `__private::RUNTIME`.
 2. **A `unit.rs` and a view.** Each unit the edge opens is a `Unit` constant
    in the edge crate's `unit.rs` (`nest_rs_core::unit!`, named
-   `<edge>.<what>` on the crate's target), so its operation line, a layer's
-   `Layer::serves` and `cx.unit()` read one name. What a layer reads of the
-   unit is `<Edge>View`, in the edge crate's `view.rs`, implementing
-   `UnitView` and reached through `cx.switch_to::<<Edge>View>()`; a layer
-   answers or settles the unit through it, never through a slot of its own.
+   `<edge>.<what>` on the crate's target), so its operation line and `cx.unit()`
+   read one name. What a layer reads of the unit is `<Edge>View`, in the edge
+   crate's `view.rs`, implementing `UnitView` and `EdgeView`. An interceptor or an
+   exception filter of that edge names it in its `impl` and reads `cx.view()`, and
+   the compiler refuses it on another edge's host
+   (`.claude/decisions/a-layer-names-the-view-it-reads.md`); a guard, and a layer of
+   several edges, reads `cx.switch_to::<<Edge>View>()`. A layer answers or settles the unit through it, never through a slot of its own.
    The view of a unit a guard can refuse states where it is served
    (`UnitView::served_address`), in the fields of its `mounted` line, so a
    denial joins that line.
@@ -390,11 +392,13 @@ inside a unit of work. The view holds the request for the whole unit, so a
 layer reading it after the tail reads its head whole.
 `Layer::priority` orders within a stage's bucket, never across. **One spelling
 per stage**: an app-wide interceptor at the handler stage is
-`GlobalInterceptors` alone, the module the app boots', since a feature never
+`GlobalInterceptors` alone, the module the app boots', one list naming no view and
+one per view (`GlobalInterceptors<(…), HttpView>`), since a feature never
 chooses what covers every route, and a bare `#[interceptor]` is refused naming
 it; `#[interceptor(stage = unit)]` alone runs around the guards, brought by the
 import of its module — `Server-Timing`, the RFC 9728 challenge — so a capability
-adds no line to the root, and writing it is the visible opening.
+adds no line to the root, and writing it is the visible opening; `view = HttpView`
+beside it says the one edge it is for.
 
 - **A denial is answered by the guard stage**: exception filters do not see
   it, unit-stage interceptors observe it. **The posture's class gate runs with
@@ -409,8 +413,8 @@ adds no line to the root, and writing it is the visible opening.
   `Reflector`, never copied into the request a layer can write.
 - **Boot is fail-secure.** A global layer its declaring module does not
   reach fails the access graph, and a pool declared below the module the app
-  boots, twice, or (for guards) out of phase order fails the kernel's wiring
-  step naming it, in every app whatever it serves.
+  boots, twice (twice for one view, a list of interceptors or exception filters), or
+  (for guards) out of phase order fails the kernel's wiring step naming it, in every app whatever it serves.
   **No site runs without a layer it declares**: one composed at boot (a route, a
   gateway's upgrade and messages, a GraphQL field or an MCP operation `#[tools]` declares at
   the wiring step) fails the boot naming the layer and the site, one composed

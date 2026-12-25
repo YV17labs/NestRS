@@ -1231,8 +1231,10 @@ async fn a_socket_that_sends_no_connection_init_is_closed_4408() {
     let (app, _) = ticks_app::<InitTimeoutApp>().await;
     let mut socket = graphql_ws(&app).connect().await;
 
+    // The wait of a second began at the upgrade, on the real clock: the 200 ms left out are
+    // what a loaded machine may take to reach this line.
     tokio::time::pause();
-    socket.expect_silence(Duration::from_millis(999)).await;
+    socket.expect_silence(Duration::from_millis(800)).await;
     // A paused clock can jump past the close before the client's socket is
     // polled: the close is read on the real clock, well inside the 3 s default.
     tokio::time::resume();

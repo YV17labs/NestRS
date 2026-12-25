@@ -254,23 +254,24 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::__private::{exception_filter, interceptor};
     use crate::ambient::Pending;
     use crate::container::ContainerBuilder;
     use crate::discoverable::Discoverable;
     use crate::exception_filter::__private::ErasedExceptionFilter;
     use crate::exception_filter::{ExceptionFilterSpec, GlobalExceptionFilters};
-    use crate::interceptor::__private::register_interceptor;
     use crate::interceptor::GlobalInterceptors;
     use crate::layer_chain::__private::declare_global;
     use crate::outcome::__private::{is_refusal, settled, unfiled};
     use crate::site::{GlobalLayers, SiteDeclaration, SiteLayers};
     use crate::testing::{
         HandlerFailed, Recording, RecordingGuards, RecordingTail, Refused, SEND, TrailView,
-        provided_by_hand, record, recording_gate, run_counting,
+        exception_filter, interceptor, provided_by_hand, record, recording_gate,
+        register_interceptor, run_counting,
     };
     use crate::unit_context::new_unit_context;
-    use crate::{AmbientValue, Caught, ExceptionFilter, Interceptor, Layer, Next, async_trait};
+    use crate::{
+        AmbientValue, Caught, EveryEdge, ExceptionFilter, Interceptor, Layer, Next, async_trait,
+    };
 
     struct UnitStage;
     struct AppListed;
@@ -1013,6 +1014,7 @@ mod tests {
             .provide(Declining);
         let builder = declare_global::<dyn ErasedExceptionFilter, ExceptionFilterSpec>(
             builder,
+            std::any::TypeId::of::<EveryEdge>(),
             filters.into_iter().map(|spec| spec.0).collect(),
             Vec::new(),
         );

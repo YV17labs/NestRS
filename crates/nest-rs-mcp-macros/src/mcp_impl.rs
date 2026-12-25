@@ -1188,6 +1188,7 @@ fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -
         let site = site_items(&SiteItems {
             self_ty,
             method,
+            view: quote!(::nest_rs_mcp::McpView),
             cfgs,
             host_interceptors: quote!(<#self_ty>::__nestrs_mcp_host_interceptor_specs()),
             host_exception_filters: quote!(

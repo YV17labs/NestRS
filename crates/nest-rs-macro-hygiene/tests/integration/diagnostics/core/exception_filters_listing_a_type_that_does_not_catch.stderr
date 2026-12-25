@@ -1,20 +1,23 @@
-error[E0277]: `Forgetful` is not an exception filter
+error[E0277]: `Forgetful` is not an exception filter of the units it is listed for
   --> tests/integration/diagnostics/core/exception_filters_listing_a_type_that_does_not_catch.rs:10:34
    |
 10 | #[module(providers = [Forgetful, GlobalExceptionFilters<(Forgetful,)>])]
-   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ bound as an exception filter here
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ listed for the units of the view named here, every edge's when none is
    |
-help: the trait `nest_rs::core::ExceptionFilter` is not implemented for `Forgetful`
+help: the trait `nest_rs_core::exception_filter::ListedExceptionFilter` is not implemented for `Forgetful`
   --> tests/integration/diagnostics/core/exception_filters_listing_a_type_that_does_not_catch.rs:8:1
    |
  8 | struct Forgetful;
    | ^^^^^^^^^^^^^^^^
-   = note: implement `ExceptionFilter` for it — `type Exception`, the error it catches (`dyn Error + Send + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — beside `Layer`
-   = help: the following other types implement trait `GlobalExceptionFilterList`:
+   = note: written for one edge, it is listed with that edge's view: `GlobalExceptionFilters<(…), HttpView>`
+   = note: written for every edge, it is `impl ExceptionFilter for Forgetful` — `type Exception`, the error it catches (`dyn Error + Send + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — beside `Layer`
+   = help: the following other types implement trait `GlobalExceptionFilterList<V>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 8
    = note: required for `(Forgetful,)` to implement `GlobalExceptionFilterList`
 note: required by a bound in `GlobalExceptionFilters`
   --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
    |
-   | pub struct GlobalExceptionFilters<F: GlobalExceptionFilterList>(PhantomData<fn() -> F>);
-   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalExceptionFilters`
+   | pub struct GlobalExceptionFilters<F, V = EveryEdge>(PhantomData<fn(&V) -> F>)
+   | where
+   |     F: GlobalExceptionFilterList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalExceptionFilters`

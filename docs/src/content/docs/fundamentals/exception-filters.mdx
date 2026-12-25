@@ -134,7 +134,7 @@ reaches it:
 
 ```rust title="nest_rs::core::ExceptionFilter"
 #[async_trait]
-pub trait ExceptionFilter: Layer {
+pub trait ExceptionFilter<V = EveryEdge>: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
     /// client's middlewares' failure under the umbrella's `reqwest` feature, a
@@ -142,11 +142,16 @@ pub trait ExceptionFilter: Layer {
     /// failure.
     type Exception: Catch + ?Sized;
 
-    async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught;
+    async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_, V>) -> Caught;
 }
 ```
 
-This one answers `422` for a `DomainError`, and leaves every other failure its own answer:
+`V` is the view of the edge it is written for, [as an interceptor names
+it](/fundamentals/interceptors/#naming-its-edge): `impl ExceptionFilter<HttpView> for …`
+answers HTTP and compiles on no other edge, `impl ExceptionFilter for …` answers them all.
+
+This one answers a route's `DomainError` with a `422`, and leaves every other failure its
+own answer:
 
 ```rust title="crates/features/src/domain/error.rs"
 use nest_rs::core::{Problem, ToProblem};
@@ -162,26 +167,23 @@ impl ToProblem for DomainError {
 }
 ```
 
-```rust title="crates/features/src/domain/exception_filter.rs"
+```rust title="crates/features/src/domain/http/exception_filter.rs"
 use nest_rs::core::{Caught, ExceptionFilter, Layer, UnitContext, async_trait, injectable};
 use nest_rs::http::{HttpView, IntoResponse, ProblemDetails};
 
-use super::error::DomainError;
+use crate::domain::DomainError;
 
 #[injectable]
 #[derive(Layer)]
-pub struct DomainExceptionFilter;
+pub struct DomainHttpExceptionFilter;
 
 #[async_trait]
-impl ExceptionFilter for DomainExceptionFilter {
+impl ExceptionFilter<HttpView> for DomainHttpExceptionFilter {
     type Exception = DomainError;
 
-    async fn catch(&self, err: &DomainError, cx: &mut UnitContext<'_>) -> Caught {
+    async fn catch(&self, err: &DomainError, cx: &mut UnitContext<'_, HttpView>) -> Caught {
         let problem = ProblemDetails::unprocessable().with_detail(format!("caught: {err}"));
-        match HttpView::of(cx) {
-            Ok(view) => Caught::Answered(view.respond(problem.into_response())),
-            Err(_) => Caught::Declined,
-        }
+        Caught::Answered(cx.view_mut().respond(problem.into_response()))
     }
 }
 ```
@@ -193,7 +195,7 @@ impl ExceptionFilter for DomainExceptionFilter {
 | `Declined` | whatever the next filter answers, else the default |
 
 `ToProblem` is what lets a route return `DomainError`, and what it says is the default the
-filter replaces. `view.request()` reads the method, the headers and the extensions, all
+filter replaces. `cx.view().request()` reads the method, the headers and the extensions, all
 but the body the handler read, so a filter can answer in the media type the client
 accepts.
 
@@ -203,11 +205,12 @@ filter meets a policy's refusal alone.
 ### Binding a filter
 
 Beside a verb, on the host, or for the app with
-`GlobalExceptionFilters<(DomainExceptionFilter,)>` in the providers of the module it boots:
+`GlobalExceptionFilters<(DomainHttpExceptionFilter,), HttpView>` in the providers of the
+module it boots:
 
 ```rust title="crates/features/src/users/http/controller.rs"
 #[get("/domain")]
-#[use_exception_filters(DomainExceptionFilter)]
+#[use_exception_filters(DomainHttpExceptionFilter)]
 async fn domain(&self) -> Result<&'static str, DomainError> {
     Err(DomainError("boom".into()))
 }

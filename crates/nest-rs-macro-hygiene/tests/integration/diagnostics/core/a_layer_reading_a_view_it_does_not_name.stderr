@@ -1,0 +1,43 @@
+error[E0277]: this layer names no edge's view, so its context has none to read
+  --> tests/integration/diagnostics/core/a_layer_reading_a_view_it_does_not_name.rs:15:20
+   |
+15 |         let _ = cx.view().response();
+   |                    ^^^^ this context names no edge's view
+   |
+   = help: the trait `nest_rs_core::unit_context::NamesAView` is not implemented for `UnitContext<'_>`
+   = note: name the view in the `impl` and in the context: `impl Interceptor<HttpView> for …`, or `impl ExceptionFilter<HttpView> for …`, handed `cx: &mut UnitContext<'_, HttpView>`
+   = note: a guard, or a layer running on several edges, reads `cx.switch_to::<HttpView>()`, `None` on another edge
+note: required by a bound in `UnitContext::<'_, V>::view`
+  --> $WORKSPACE/crates/nest-rs-core/src/unit_context.rs
+   |
+   | impl<V: ?Sized> UnitContext<'_, V> {
+   |     /// The edge's view of the unit.
+   |     pub fn view(&self) -> &V
+   |     where
+   |         Self: NamesAView<View = V>,
+   |               ^^^^^^^^^^^^^^^^^^^^ required by this bound in `UnitContext::<'_, V>::view`
+
+error[E0599]: no method named `response` found for reference `&EveryEdge` in the current scope
+  --> tests/integration/diagnostics/core/a_layer_reading_a_view_it_does_not_name.rs:15:27
+   |
+15 |         let _ = cx.view().response();
+   |                           ^^^^^^^^ method not found in `&EveryEdge`
+
+error[E0277]: this layer names no edge's view, so its context has none to read
+  --> tests/integration/diagnostics/core/a_layer_reading_a_view_it_does_not_name.rs:28:20
+   |
+28 |         let _ = cx.view_mut();
+   |                    ^^^^^^^^ this context names no edge's view
+   |
+   = help: the trait `nest_rs_core::unit_context::NamesAView` is not implemented for `UnitContext<'_>`
+   = note: name the view in the `impl` and in the context: `impl Interceptor<HttpView> for …`, or `impl ExceptionFilter<HttpView> for …`, handed `cx: &mut UnitContext<'_, HttpView>`
+   = note: a guard, or a layer running on several edges, reads `cx.switch_to::<HttpView>()`, `None` on another edge
+note: required by a bound in `UnitContext::<'_, V>::view_mut`
+  --> $WORKSPACE/crates/nest-rs-core/src/unit_context.rs
+   |
+   | impl<V: ?Sized> UnitContext<'_, V> {
+...
+   |     pub fn view_mut(&mut self) -> &mut V
+   |     where
+   |         Self: NamesAView<View = V>,
+   |               ^^^^^^^^^^^^^^^^^^^^ required by this bound in `UnitContext::<'_, V>::view_mut`

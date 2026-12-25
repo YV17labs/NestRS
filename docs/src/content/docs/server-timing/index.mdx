@@ -68,6 +68,7 @@ The app that serves the routes imports the module:
 ```rust title="apps/api/src/module.rs (from the demo, abridged)"
 use nest_rs::core::{GlobalInterceptors, module};
 use nest_rs::health::HealthModule;
+use nest_rs::http::HttpView;
 use nest_rs::openapi::OpenApiModule;
 use nest_rs::redis::{RedisQueueModule, RedisScheduleModule};
 use nest_rs::seaorm::SeaOrmDatabaseModule;

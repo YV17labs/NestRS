@@ -1,10 +1,10 @@
-error: unknown #[interceptor] argument `order`; expected `stage`
+error: unknown #[interceptor] argument `order`; expected `stage` or `view`
   --> tests/integration/diagnostics/core/interceptor_unknown_argument.rs:11:15
    |
 11 | #[interceptor(order = 100)]
    |               ^^^^^
 
-error: unknown #[interceptor] argument `stag`; expected `stage`
+error: unknown #[interceptor] argument `stag`; expected `stage` or `view`
   --> tests/integration/diagnostics/core/interceptor_unknown_argument.rs:15:15
    |
 15 | #[interceptor(stag = unit, stage = unit)]

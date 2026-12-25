@@ -1342,6 +1342,7 @@ fn emitted_route(handler: &RouteHandler, self_ty: &Type) -> EmittedRoute {
     let items = site_items(&SiteItems {
         self_ty,
         method: method_name,
+        view: quote!(::nest_rs_http::HttpView),
         cfgs,
         host_interceptors: quote!(#host::interceptor_specs()),
         host_exception_filters: quote!(#host::exception_filter_specs()),

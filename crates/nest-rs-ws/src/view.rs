@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use nest_rs_core::__private::{Withheld, is_same_failure, kept};
-use nest_rs_core::{Failure, ServedAddress, Settled, UnitContext, UnitView};
+use nest_rs_core::{Edge, EdgeView, Failure, ServedAddress, Settled, UnitContext, UnitView};
 
 use crate::envelope::{Rendered, WsReply};
 
@@ -26,12 +26,9 @@ use crate::envelope::{Rendered, WsReply};
 /// struct MaintenanceInterceptor;
 ///
 /// #[async_trait]
-/// impl Interceptor for MaintenanceInterceptor {
-///     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-///         if let Some(message) = cx.switch_to_mut::<WsView>() {
-///             return Ok(message.respond(WsReply::error("down for maintenance")));
-///         }
-///         next.run(cx).await
+/// impl Interceptor<WsView> for MaintenanceInterceptor {
+///     async fn intercept(&self, cx: &mut UnitContext<'_, WsView>, _: Next<'_>) -> Outcome {
+///         Ok(cx.view_mut().respond(WsReply::error("down for maintenance")))
 ///     }
 /// }
 /// ```
@@ -54,6 +51,10 @@ pub struct WsView {
     /// client reads, never who failed, and a failure a layer raised in its
     /// place says it for itself.
     rendered: Option<(Failure, bool)>,
+}
+
+impl EdgeView for WsView {
+    const EDGE: Edge = Edge::Ws;
 }
 
 impl UnitView for WsView {

@@ -182,6 +182,7 @@ mod type_name;
 pub mod unit;
 mod unit_context;
 mod uri;
+mod viewed;
 mod way_down;
 mod wiring;
 
@@ -248,6 +249,13 @@ pub use trace_context::{
 pub use transport::{Listening, MAX_STOP_BOUND, Transport, TransportContribution};
 pub use unit_context::{Peer, UnitContext, UnitView};
 pub use wiring::WiringContribution;
+
+// An app names none of these, and rustc's errors do: beneath `__private` it
+// would print their whole path.
+#[doc(hidden)]
+pub use unit_context::{EdgeView, EveryEdge};
+#[doc(hidden)]
+pub use viewed::UnitsOf;
 
 #[doc(hidden)]
 pub mod __private {
@@ -700,8 +708,7 @@ pub use nest_rs_core_macros::interceptor;
 /// Implement [`Layer`](trait@Layer) — the trait every layer family extends —
 /// so a guard, an interceptor, an exception filter or a global pipe writes
 /// only its family's trait. `#[layer(priority = …)]` orders it within one
-/// site of its stage, lower first; a layer choosing the units it serves
-/// ([`Layer::serves`]) writes the impl by hand.
+/// site of its stage, lower first.
 ///
 /// ```
 /// use nest_rs_core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable};

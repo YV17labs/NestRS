@@ -13,8 +13,8 @@ use nest_rs_core::__private::{
 };
 use nest_rs_core::operation_log::Kind;
 use nest_rs_core::{
-    App, AppBuilder, GlobalInterceptors, Handler, Interceptor, Layer, Next, Outcome, Posture,
-    UnitContext, UnitView, async_trait, injectable, interceptor, module,
+    App, AppBuilder, Edge, EdgeView, GlobalInterceptors, Handler, Interceptor, Layer, Next,
+    Outcome, Posture, UnitContext, UnitView, async_trait, injectable, interceptor, module,
 };
 use nest_rs_testing::LogCapture;
 
@@ -76,6 +76,9 @@ struct AppListedModule;
 
 struct Jobs;
 struct JobView;
+impl EdgeView for JobView {
+    const EDGE: Edge = Edge::Queue;
+}
 impl UnitView for JobView {}
 
 static RUN: Handler = declare_handler::<Jobs>(HandlerDeclaration {
@@ -201,6 +204,63 @@ async fn an_interceptor_at_the_unit_stage_the_app_also_lists_runs_once() {
     let builder = App::builder().module::<ImportsTiming>();
     let app = boot(builder).await;
     assert_eq!(one_unit(&app).await, ["timing"]);
+}
+
+macro_rules! of_one_edge {
+    ($name:ident, $view:ty, $step:literal) => {
+        #[injectable]
+        #[derive(Layer)]
+        struct $name {
+            #[inject]
+            trail: Arc<Trail>,
+        }
+
+        #[async_trait]
+        impl Interceptor<$view> for $name {
+            async fn intercept(&self, cx: &mut UnitContext<'_, $view>, next: Next<'_>) -> Outcome {
+                self.trail.push($step);
+                next.run(cx).await
+            }
+        }
+    };
+}
+
+struct SocketView;
+impl EdgeView for SocketView {
+    const EDGE: Edge = Edge::Ws;
+}
+impl UnitView for SocketView {}
+
+of_one_edge!(OnJobs, JobView, "jobs");
+of_one_edge!(OnMessages, SocketView, "messages");
+
+#[module(
+    imports = [TrailModule],
+    providers = [
+        GlobalInterceptors<(AppListed,)>,
+        GlobalInterceptors<(OnJobs,), JobView>,
+        GlobalInterceptors<(OnMessages,), SocketView>,
+    ],
+)]
+struct ListsEveryEdgeFirst;
+
+#[module(
+    imports = [TrailModule],
+    providers = [
+        GlobalInterceptors<(OnMessages,), SocketView>,
+        GlobalInterceptors<(OnJobs,), JobView>,
+        GlobalInterceptors<(AppListed,)>,
+    ],
+)]
+struct ListsEveryEdgeLast;
+
+#[tokio::test]
+async fn one_edges_list_runs_on_its_units_alone_in_the_order_the_root_writes() {
+    let first = boot(App::builder().module::<ListsEveryEdgeFirst>()).await;
+    assert_eq!(one_unit(&first).await, ["app", "jobs"]);
+
+    let last = boot(App::builder().module::<ListsEveryEdgeLast>()).await;
+    assert_eq!(one_unit(&last).await, ["jobs", "app"]);
 }
 
 /// Counts the units it saw, on itself.

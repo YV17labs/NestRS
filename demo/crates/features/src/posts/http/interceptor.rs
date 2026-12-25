@@ -6,16 +6,12 @@ use nest_rs::http::HttpView;
 pub struct PostAuditHttpInterceptor;
 
 #[async_trait]
-impl Interceptor for PostAuditHttpInterceptor {
-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+impl Interceptor<HttpView> for PostAuditHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
         let outcome = next.run(cx).await;
-        let status = HttpView::of(cx)
-            .ok()
-            .and_then(|view| view.response())
-            .map(|resp| resp.status().as_u16());
         tracing::info!(
             target: crate::posts::TARGET,
-            status,
+            status = cx.view().response().map(|resp| resp.status().as_u16()),
             "post request audited",
         );
         outcome

@@ -23,6 +23,8 @@ pub struct ProviderSite<'a> {
     pub self_ty: &'a Type,
     /// The dispatched method.
     pub method: &'a syn::Ident,
+    /// The edge's view of the unit, as [`SiteItems::view`].
+    pub view: TokenStream,
     /// What the impl block bound, for every method on it.
     pub host: &'a Layers,
     /// What the method bound.
@@ -40,6 +42,7 @@ pub fn site_const(site: &ProviderSite<'_>) -> TokenStream {
     let ProviderSite {
         self_ty,
         method,
+        view,
         host,
         method_layers,
         cfgs,
@@ -47,9 +50,10 @@ pub fn site_const(site: &ProviderSite<'_>) -> TokenStream {
     site_items(&SiteItems {
         self_ty,
         method,
+        view: view.clone(),
         cfgs,
-        host_interceptors: interceptor_specs(&host.interceptors),
-        host_exception_filters: exception_filter_specs(&host.exception_filters),
+        host_interceptors: interceptor_specs(&host.interceptors, view),
+        host_exception_filters: exception_filter_specs(&host.exception_filters, view),
         interceptors: &method_layers.interceptors,
         exception_filters: &method_layers.exception_filters,
         global: quote!(::nest_rs_core::__private::GlobalLayers::ALL),
@@ -109,16 +113,17 @@ mod tests {
         let emitted = site_const(&ProviderSite {
             self_ty: &ty,
             method: &method,
+            view: quote!(EdgeView),
             host: &host,
             method_layers: &method_layers,
             cfgs: &[],
         })
         .to_string();
         for part in [
-            "host_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < Audit > ()]",
-            "method_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < Timing > ()]",
+            "host_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < EdgeView , Audit > ()]",
+            "method_interceptors : :: std :: vec ! [:: nest_rs_core :: __private :: interceptor :: < EdgeView , Timing > ()]",
             "host_exception_filters : :: std :: vec ! []",
-            "method_exception_filters : :: std :: vec ! [:: nest_rs_core :: __private :: exception_filter :: < Rejected > ()]",
+            "method_exception_filters : :: std :: vec ! [:: nest_rs_core :: __private :: exception_filter :: < EdgeView , Rejected > ()]",
             "GlobalLayers :: ALL",
             "< AudioProcessor > :: __NESTRS_HANDLER_TRANSCODE",
         ] {
@@ -134,6 +139,7 @@ mod tests {
         let site = ProviderSite {
             self_ty: &ty,
             method: &method,
+            view: quote!(EdgeView),
             host: &none,
             method_layers: &none,
             cfgs: &[],

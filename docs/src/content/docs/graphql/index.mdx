@@ -965,10 +965,10 @@ first:
 
 ```rust title="crates/features/src/posts/graphql/exception_filter.rs"
 #[async_trait]
-impl ExceptionFilter for PostIndexGraphqlExceptionFilter {
+impl ExceptionFilter<GraphqlView> for PostIndexGraphqlExceptionFilter {
     type Exception = IndexRefused;
 
-    async fn catch(&self, _: &IndexRefused, _: &mut UnitContext<'_>) -> Caught {
+    async fn catch(&self, _: &IndexRefused, _: &mut UnitContext<'_, GraphqlView>) -> Caught {
         Caught::Problem(Problem::new(409, code::CONFLICT).with_detail("the search index is busy"))
     }
 }

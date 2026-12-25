@@ -67,28 +67,21 @@ impl GuardFor<nest_rs_mcp::McpView> for Closed {}
 
 /// Around every request, outside any operation's site: what the request's own
 /// view says of each resource method.
-#[nest_rs_core::interceptor(stage = unit)]
-#[derive(Default)]
+#[nest_rs_core::interceptor(stage = unit, view = nest_rs_mcp::McpView)]
+#[derive(Default, Layer)]
 struct RequestViews {
     seen: Mutex<Vec<String>>,
 }
 
-impl Layer for RequestViews {
-    fn serves(&self, unit: nest_rs_core::operation_log::Unit) -> bool {
-        unit == nest_rs_mcp::unit::OPERATION
-    }
-}
-
 #[async_trait]
-impl nest_rs_core::Interceptor for RequestViews {
+impl nest_rs_core::Interceptor<nest_rs_mcp::McpView> for RequestViews {
     async fn intercept(
         &self,
-        cx: &mut nest_rs_core::UnitContext<'_>,
+        cx: &mut nest_rs_core::UnitContext<'_, nest_rs_mcp::McpView>,
         next: nest_rs_core::Next<'_>,
     ) -> nest_rs_core::Outcome {
-        if let Some(view) = cx.switch_to::<nest_rs_mcp::McpView>()
-            && view.method().starts_with("resources/")
-        {
+        let view = cx.view();
+        if view.method().starts_with("resources/") {
             self.seen.lock().expect("touched here alone").push(format!(
                 "{} {} {}",
                 view.method(),

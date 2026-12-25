@@ -20,14 +20,14 @@ const ENCODED: usize = 45;
 
 /// A mail as the server takes it: the envelope it is told, and the one text whose
 /// length is announced and which DATA hands over.
-pub(super) struct SmtpMail {
+pub(in crate::transports) struct SmtpMail {
     pub(super) envelope: Envelope,
     /// As RFC 5322 writes it, ended by CRLF.
-    pub(super) written: Vec<u8>,
+    pub(in crate::transports) written: Vec<u8>,
 }
 
 impl SmtpMail {
-    pub(super) fn of(delivery: &MailDelivery) -> Result<Self, MailError> {
+    pub(in crate::transports) fn of(delivery: &MailDelivery) -> Result<Self, MailError> {
         const UNWRITABLE: MailError =
             MailError::invalid("message", "cannot be written as an RFC 5322 message");
         let mail = delivery.as_written();

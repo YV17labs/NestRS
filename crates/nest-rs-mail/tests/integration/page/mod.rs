@@ -268,6 +268,13 @@ fn a_mail_is_written_in_the_language_of_its_reader() {
             (subject, said),
             "{language:?}"
         );
+        // Each is drawn for a browser on a page of its own.
+        let read = if subject.starts_with('B') { "fr" } else { "en" };
+        let page = nest_rs_mail::__private::preview(&mail).expect("drawn");
+        assert!(
+            page.ends_with(format!("mail/WelcomeMail.{read}.html")),
+            "{page:?}"
+        );
     }
     for (language, said) in [("fr", "Votre code : 42"), ("en-GB", "Your code: 42")] {
         let language = language.to_owned();

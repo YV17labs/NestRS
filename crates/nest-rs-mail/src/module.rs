@@ -20,8 +20,8 @@ use crate::instance::MailInstance;
 use crate::mailer::{self, OpenedMailer};
 use crate::signer::MailSigner;
 use crate::transport::SeatedTransport;
-use crate::transports::{MemoryTransport, SmtpTransport};
-use crate::{MailConfig, MailTransport, Mailer};
+use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
+use crate::{MailConfig, MailTransport, Mailer, TARGET};
 
 impl<I: Instance> CarriesRemedy for Mailer<I> {
     fn remedy() -> Cow<'static, str> {
@@ -96,6 +96,15 @@ impl<I: Instance> Module for MailModule<I> {
                     let transport: Arc<dyn MailTransport> =
                         match config.backend(&instance.reader())? {
                             Backend::Memory => Arc::new(MemoryTransport),
+                            Backend::File(folder) => {
+                                tracing::info!(
+                                    target: TARGET,
+                                    instance = instance.name(),
+                                    list = %folder.list().display(),
+                                    "every mail is kept in a folder, and none is sent",
+                                );
+                                Arc::new(FileTransport::new(folder))
+                            }
                             Backend::Smtp(server) => {
                                 Arc::new(SmtpTransport::new(server, config, instance)?)
                             }

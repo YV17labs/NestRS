@@ -36,8 +36,9 @@ pub struct MailConfig {
     /// unless the URL names one; `smtp://<host>` requires STARTTLS, on 587;
     /// `smtp://<host>?tls=none` is in plaintext, said at `warn` in a deployment
     /// whose server is off the loopback. The certificate and its host are always
-    /// verified. `memory:///` accepts every mail and sends none, in a declared
-    /// development or test profile alone. Blank is unset.
+    /// verified. In a declared development or test profile alone, `file:///` keeps each
+    /// mail in `target/mail/`, or in the folder it names, for a browser to show, and
+    /// `memory:///` keeps none. Blank is unset.
     pub url: String,
     /// Who a mail is from when it names no sender of its own, `ada@acme.test` or
     /// `Acme <no-reply@acme.test>`.
@@ -166,7 +167,7 @@ impl Config for MailConfig {
             Backend::parse(&set.value).map_err(|why| set.refuse(why.reason(env)))?;
         }
         let url = url.map_or(base.url, |set| set.value);
-        if Backend::parse(&url).is_ok_and(|named| named == Backend::Memory) {
+        if matches!(Backend::parse(&url), Ok(Backend::Memory | Backend::File(_))) {
             refuse_smtp_settings(env)?;
         }
         let username = env.setting(Self::USERNAME.key())?;
@@ -306,7 +307,7 @@ impl MailConfig {
             ConfigError::unset(
                 env.namespace(),
                 Self::URL.key(),
-                "a mail leaves through the server it names, or `memory:///` in development",
+                "a mail leaves through the server it names, or `file:///` in development",
             )
         })
     }
@@ -326,7 +327,8 @@ impl MailConfig {
             return Ok(None);
         };
         match &backend {
-            Backend::Memory => refuse_memory_deployed(env)?,
+            Backend::Memory => refuse_deployed(env, "memory, which accepts every mail")?,
+            Backend::File(_) => refuse_deployed(env, "a folder, which keeps every mail")?,
             Backend::Smtp(server) => {
                 if server.security == Security::Plaintext {
                     self.tls
@@ -427,7 +429,7 @@ pub(crate) fn resolve_credential(
     }
 }
 
-/// What a mailer reads of its mail server, and memory does not, two bounds aside.
+/// What a mailer reads of its mail server, and of no other URL, two bounds aside.
 const SMTP_KEYS: [&str; 18] = [
     MailConfig::HOSTNAME.key(),
     MailConfig::FALLBACK.key(),
@@ -449,11 +451,11 @@ const SMTP_KEYS: [&str; 18] = [
     MailConfig::MAX_CONNECTIONS.field().key(),
 ];
 
-/// Refuse a setting of a mail server the environment set beside `memory:///`, naming
-/// the first one set.
+/// Refuse a setting of a mail server the environment set beside a URL that names none,
+/// naming the first one set.
 fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
-    const UNREAD: &str = "is set beside `memory:///`, which sends nothing and reads none of it: \
-                          unset it, or name the mail server";
+    const UNREAD: &str = "is set beside a URL that sends nothing and reads none of it: unset it, \
+                          or name the mail server";
     for key in SMTP_KEYS {
         if let Some(set) = env.setting(key)? {
             return Err(set.refuse(UNREAD));
@@ -469,9 +471,9 @@ fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
     Ok(())
 }
 
-/// Refuse the transport that sends nothing outside a declared development or
-/// test profile: the app would answer that a mail left.
-fn refuse_memory_deployed(env: &ConfigService) -> nest_rs_config::Result<()> {
+/// Refuse a transport that sends nothing outside a declared development or test
+/// profile: the app would answer that a mail left.
+fn refuse_deployed(env: &ConfigService, named: &str) -> nest_rs_config::Result<()> {
     let environment = Environment::from_env();
     if !environment.is_deployed() {
         return Ok(());
@@ -479,9 +481,8 @@ fn refuse_memory_deployed(env: &ConfigService) -> nest_rs_config::Result<()> {
     Err(ConfigError::parse(
         env.var_name(MailConfig::URL.key()),
         format!(
-            "names memory, which accepts every mail and sends none — refused in a {} profile, \
-             and in one {} does not declare: name the mail server, `smtps://<host>` or \
-             `smtp://<host>`",
+            "names {named} and sends none — refused in a {} profile, and in one {} does not \
+             declare: name the mail server, `smtps://<host>` or `smtp://<host>`",
             environment.as_str(),
             Environment::var_name(),
         ),
@@ -547,31 +548,33 @@ mod tests {
     }
 
     #[test]
-    fn memory_is_refused_wherever_it_would_lose_a_mail_somebody_awaits() {
-        let memory = [("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
-        let built = MailConfig {
-            url: "memory:///".into(),
-            ..MailConfig::default()
-        };
-        for profile in ["development", "test"] {
-            under(Some(profile), || {
-                read(&memory).expect(profile);
-                assert_eq!(built.backend(&env()).expect(profile), Backend::Memory);
-            });
-        }
-        for profile in [Some("production"), Some("staging"), None] {
-            under(profile, || {
-                for refused in [
-                    read(&memory).expect_err("sends nothing"),
-                    built
-                        .backend(&env())
-                        .expect_err("sends nothing")
-                        .to_string(),
-                ] {
-                    assert!(refused.contains(&var_name("mail", "URL")), "{refused}");
-                    assert!(refused.contains("sends none"), "{refused}");
-                }
-            });
+    fn a_url_that_sends_nothing_is_refused_wherever_somebody_awaits_a_mail() {
+        for url in ["memory:///", "file:///srv/mails"] {
+            let set = [("FROM", "no-reply@acme.test"), ("URL", url)];
+            let built = MailConfig {
+                url: url.into(),
+                ..MailConfig::default()
+            };
+            for profile in ["development", "test"] {
+                under(Some(profile), || {
+                    read(&set).expect(profile);
+                    assert_eq!(built.backend(&env()).ok(), Backend::parse(url).ok());
+                });
+            }
+            for profile in [Some("production"), Some("staging"), None] {
+                under(profile, || {
+                    for refused in [
+                        read(&set).expect_err("sends nothing"),
+                        built
+                            .backend(&env())
+                            .expect_err("sends nothing")
+                            .to_string(),
+                    ] {
+                        assert!(refused.contains(&var_name("mail", "URL")), "{refused}");
+                        assert!(refused.contains("sends none"), "{refused}");
+                    }
+                });
+            }
         }
     }
 
@@ -665,7 +668,7 @@ mod tests {
                 for (key, value) in texts.into_iter().chain(bounds) {
                     let memory = [("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
                     let refused = read(&[memory[0], memory[1], (key, value)]).expect_err(key);
-                    assert!(refused.contains("is set beside `memory:///`"), "{refused}");
+                    assert!(refused.contains("is set beside a URL"), "{refused}");
                     assert!(refused.contains(&var_name("mail", key)), "{refused}");
                     assert!(!refused.contains("s3cr3t"), "{refused}");
                 }

@@ -77,6 +77,10 @@
             "Bash(gh run view *)",
             "Bash(gh run watch *)",
             "Bash(gh repo view *)",
+            "Bash(gh discussion create *)",
+            "Bash(gh discussion edit *)",
+            "Bash(gh discussion list *)",
+            "Bash(gh discussion view *)",
             "Workflow(feature)"
         ],
         "deny": [

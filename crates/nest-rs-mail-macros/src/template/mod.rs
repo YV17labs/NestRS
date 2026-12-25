@@ -458,13 +458,18 @@ mod tests {
             ),
             (
                 "<img alt=\"x\" width=\"9\" src=\"img/x.png\">",
-                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "an image beside this template, or in `src/mails`, is named here, a PNG",
                 "1:29",
             ),
             (
-                "<img src=\"x.webp\" alt=\"x\" width=\"9\">",
-                "an image beside this template, or in `src/mails`, is named here, a `png`",
-                "1:11",
+                "<img alt=\"x\" width=\"9\">",
+                "this image has no `src`, which names it",
+                "1:1",
+            ),
+            (
+                "<img src=\"https://a.test/x.png\" srcset=\"x2.png 2x\" alt=\"x\" width=\"9\">",
+                "no mail client reads `srcset`",
+                "1:33",
             ),
             (
                 "<img src=\"x.png\" alt=\"x\" width=\"9\">",
@@ -483,22 +488,22 @@ mod tests {
             ),
             (
                 "<img src=\"cid:logo.png\" alt=\"x\" width=\"9\">",
-                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "an image beside this template, or in `src/mails`, is named here, a PNG",
                 "1:11",
             ),
             (
                 "<img src=\"data:image/png;base64,AA\" alt=\"x\" width=\"9\">",
-                "an image beside this template, or in `src/mails`, is named here, a `png`",
+                "an image beside this template, or in `src/mails`, is named here, a PNG",
                 "1:11",
             ),
             (
                 "<img src=\"img-{{ name }}.png\" alt=\"x\" width=\"9\">",
-                "a mail stands on no site",
+                "no value names an image beside this template",
                 "1:11",
             ),
             (
                 "<img src=\"cid:{{ name }}\" alt=\"x\" width=\"9\">",
-                "a mail stands on no site",
+                "no value names an image beside this template",
                 "1:11",
             ),
             (
@@ -848,6 +853,30 @@ mod tests {
         }
     }
 
+    /// Whatever its name ends with, an image is what it holds.
+    #[test]
+    fn an_image_is_told_by_what_it_holds() {
+        let show = |name: &str, holds: &[u8]| {
+            let html = format!("<img src=\"{name}\" alt=\"x\" width=\"9\">");
+            let held = Crate::holding(&[("src/posts/post.html", &html)]);
+            std::fs::write(held.0.path().join("src/posts").join(name), holds).expect("written");
+            held.written()
+        };
+        for holds in [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff\xe0", b"GIF89a"] {
+            show("logo.webp", holds).expect("an image");
+        }
+        for (holds, is) in [
+            (&b""[..], "an empty file"),
+            (b"RIFF\0\0\0\0WEBPVP8 ", "a WebP"),
+            (b"<svg/>", "an SVG, or another text"),
+            (b"BM", "no such image"),
+        ] {
+            let refused = show("logo.png", holds).expect_err(is);
+            let said = format!("`logo.png` leads to {is}: every client shows");
+            assert!(refused.contains(&said), "{refused}");
+        }
+    }
+
     #[test]
     fn a_template_s_mistakes_are_said_at_once() {
         let refused = written(
@@ -878,8 +907,7 @@ mod tests {
                 "a field is read here, by its name",
                 "a template beside this one, or in `src/mails`, is named here, `footer.html`",
                 "a field is read here, by its name",
-                "an image beside this template, or in `src/mails`, is named here, a `png`, a `jpg` \
-                 or a `gif`, or its whole address, `https",
+                "an image beside this template, or in `src/mails`, is named here",
                 "this image has no `alt`, which says what it shows, to a reader shown no image and \
                  in the mail's text",
                 "this image has no `width`, which holds it to its size, or Outlook shows every \
@@ -1140,8 +1168,11 @@ mod tests {
         let mut held = Crate::holding(&[
             (
                 "src/posts/post.html",
-                "{% include \"one.html\" %}{% include \"two.html\" %}{% include \"three.html\" %}",
+                "{% include \"one.html\" %}{% include \"two.html\" %}{% include \"three.html\" %}\
+                 <img src=\"logo.gif\" alt=\"\" width=\"9\">",
             ),
+            ("src/posts/logo.gif", "GIF89a"),
+            ("src/mails/logo.pt.gif", "GIF89a"),
             ("src/posts/one.html", "one, "),
             ("src/mails/one.pt-BR.html", "um, "),
             ("src/posts/two.html", "two, "),
@@ -1160,6 +1191,13 @@ mod tests {
             held.1 = language;
             let page = held.written().expect(language);
             assert!(page.contains(said), "{language}: {page}");
+            let is_shown = |logo| page.contains(&format!("/src/{logo}.gif"));
+            let is_translated = language.starts_with("pt");
+            assert_eq!(
+                (is_shown("posts/logo"), is_shown("mails/logo.pt")),
+                (!is_translated, is_translated),
+                "{language}: {page}"
+            );
             let says = format!(" lang=\"{language}\"");
             let times = if language.is_empty() { 0 } else { 2 };
             assert_eq!(page.matches(&says).count(), times, "{language}: {page}");

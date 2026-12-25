@@ -469,7 +469,9 @@ impl Need {
             Self::Text => (
                 "`{Self}` cannot be written in a mail",
                 "a value is written as its `Display` says it: an `Option` inside an `{% if %}` \
-                 of its own, and a `Secret` once `secrets(…)` names it",
+                 of its own, and a `Secret` once `secrets(…)` names it. An image is shown by \
+                 `<img src=\"{{ code }}\" alt=\"…\" width=\"…\">`, and a file nothing writes is \
+                 attached",
             ),
             Self::Condition => (
                 "`{Self}` is no condition of a mail",
@@ -488,7 +490,7 @@ impl Need {
             Self::Image => (
                 "`{Self}` is no image of a mail",
                 "an `<img>` shows a `MailAttachment`, or the address of one: an `Option` inside \
-                 an `{% if %}` of its own",
+                 an `{% if %}` of its own, and each of a `Vec` inside a `{% for %}`",
             ),
             Self::Field => (
                 "`{Self}` may hold nothing, so no field of it is read here",

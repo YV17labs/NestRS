@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use nest_rs_codegen::__private::mail_image;
+
 use super::css::{self, Style};
 use super::expression::{self, Asked, Path, Value};
 use super::file::{At, File, Read, Refusals, Refused};
@@ -75,11 +77,12 @@ const ELEMENTS: &str = "a abbr address b blockquote br caption cite code col col
 const REFUSED: &str = "applet audio base button embed form frame frameset iframe input math object \
                        script select svg template textarea video";
 
-/// The images every large client shows, by what their names end with (caniemail.com).
-const IMAGES: &str = "gif jpeg jpg png";
-
-/// What an image says beside its `src`, and why.
-const UNSAID: [(&str, &str); 2] = [
+/// What an image says, and why.
+const UNSAID: [(&str, &str); 3] = [
+    (
+        "src",
+        "names it, `logo.png` beside this template, or is its whole address",
+    ),
     (
         "alt",
         "says what it shows, to a reader shown no image and in the mail's text",
@@ -563,15 +566,16 @@ impl Reader<'_> {
 
     /// The image `name`, shown at `at` by its file, which is sent with the mail.
     fn file_shown(&self, at: &At, name: &str) -> Read<Image> {
-        let kind = name.rsplit('.').next().unwrap_or_default();
         let said = "an image beside this template, or in `src/mails`, is named here";
-        if name.contains(['/', '\\', ':']) || !is_among(IMAGES, &kind.to_ascii_lowercase()) {
+        if name.contains(['/', '\\', ':']) {
             return Err(at.refused(format!(
-                "{said}, a `png`, a `jpg` or a `gif`, or its whole address, `https://` first"
+                "{said}, a PNG, a JPEG or a GIF, or its whole address, `https://` first"
             )));
         }
-        let path = (self.image)(self.file(), name);
-        let path = path.map_err(|error| at.refused(format!("{said}: {error}")))?;
+        let found = (self.image)(self.file(), name);
+        let read = found.and_then(|path| Ok((std::fs::read(&path)?, path)));
+        let (content, path) = read.map_err(|error| at.refused(format!("{said}: {error}")))?;
+        mail_image(&content).map_err(|why| at.refused(format!("`{name}` {why}")))?;
         Ok(Image::File(name.to_owned(), path))
     }
 
@@ -590,6 +594,10 @@ impl Reader<'_> {
         }
         let refused = match name.as_str() {
             "classname" => Some("HTML's own word is `class`".to_owned()),
+            "srcset" => Some(
+                "no mail client reads `srcset`: one image is twice as wide as its `width` says"
+                    .to_owned(),
+            ),
             _ if name.starts_with("on") => Some(format!(
                 "`{name}` holds a script, which no mail client runs"
             )),
@@ -651,6 +659,14 @@ impl Reader<'_> {
                     None => return Ok(Err(name)),
                     file => file,
                 }
+            }
+            [Piece::Raw(opens), _, ..] if is_image && !is_on_web(opens) => {
+                self.refusals.say(at.refused(
+                    "no value names an image beside this template: a `MailAttachment` is shown by \
+                     `src=\"{{ map }}\"`, and one of several files by an `{% if %}` around each \
+                     `<img>`",
+                ));
+                return Ok(Err(name));
             }
             _ => None,
         };

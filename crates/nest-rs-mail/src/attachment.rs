@@ -153,9 +153,22 @@ impl MailAttachment {
         }
     }
 
-    /// This file as an image its mail shows, named for good by what it holds, or by where
-    /// it is stored (RFC 2392).
-    pub(crate) fn shown(&self) -> Self {
+    /// The type of the image it is, or why no mail shows it: a stored one, not read yet, is
+    /// what its name says.
+    pub(crate) fn image_type(&self) -> Result<&str, &'static str> {
+        match (self.content(), self.content_type()) {
+            (Some(content), _) => image_type(content),
+            (None, named @ ("image/png" | "image/jpeg" | "image/gif")) => Ok(named),
+            (None, _) => Err(
+                "leads to a stored file whose type is no PNG, JPEG or GIF, which every client \
+                 shows",
+            ),
+        }
+    }
+
+    /// This file as an image of `content_type` its mail shows, named for good by what it
+    /// holds, or by where it is stored (RFC 2392).
+    pub(crate) fn shown(&self, content_type: &str) -> Self {
         let held = match &self.held {
             Held::Content(content) => content.as_slice(),
             Held::Key(text) | Held::Calendar(text) => text.as_bytes(),
@@ -167,6 +180,7 @@ impl MailAttachment {
             .collect();
         Self {
             content_id: Some(format!("{named}@image")),
+            content_type: content_type.to_owned(),
             ..self.clone()
         }
     }
@@ -227,6 +241,36 @@ impl MailAttachment {
             ));
         }
         Ok(())
+    }
+}
+
+/// The type of the image `content` is, or why no mail shows it: every large client shows
+/// three (caniemail.com), each told by the bytes it opens with.
+fn image_type(content: &[u8]) -> Result<&'static str, &'static str> {
+    match content {
+        [0x89, b'P', b'N', b'G', ..] => Ok("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Ok("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Ok("image/gif"),
+        [] => Err("leads to an empty file: every client shows a PNG, a JPEG or a GIF alone"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Err("leads to a WebP: every client shows a PNG, a JPEG or a GIF alone"),
+        [b'<', ..] => {
+            Err("leads to an SVG, or another text: every client shows a PNG, a JPEG or a GIF alone")
+        }
+        _ => Err("leads to no such image: every client shows a PNG, a JPEG or a GIF alone"),
     }
 }
 

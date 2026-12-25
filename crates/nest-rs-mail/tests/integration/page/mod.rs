@@ -299,11 +299,15 @@ fn an_image_a_template_shows_goes_with_the_mail_and_not_among_its_files() {
     let names = |files: &[MailAttachment]| -> Vec<String> {
         files.iter().map(|file| file.name().to_owned()).collect()
     };
-    let code = MailAttachment::new("code.png", "a code");
+    let code = MailAttachment::new("code", b"GIF89a a code");
     let mail = written(Some(code), "https://acme.test/map.webp").expect("a mail");
     assert_eq!(names(mail.attachments()), ["ticket.pdf"]);
-    assert_eq!(names(mail.images()), ["dot.gif", "code.png"], "each once");
-    assert_eq!(mail.images()[1].content(), Some(b"a code".as_slice()));
+    assert_eq!(names(mail.images()), ["dot.gif", "code"], "each once");
+    assert_eq!(
+        mail.images()[1].content(),
+        Some(b"GIF89a a code".as_slice())
+    );
+    assert_eq!(mail.images()[1].content_type(), "image/gif");
     assert_eq!(
         mail.text(),
         "Acme\n\nShow this code at the door.\n\nYour code The way there"
@@ -322,6 +326,13 @@ fn an_image_a_template_shows_goes_with_the_mail_and_not_among_its_files() {
     assert_eq!([logo, code], [&named[0], &named[1]], "each by its own name");
     assert_ne!(logo, code);
     assert_eq!(mail.attachments()[0].content_id(), None);
+    let stored = MailAttachment::stored("code.png", "codes/1");
+    let mail = written(Some(stored), "https://acme.test/map.webp").expect("a mail");
+    let page = nest_rs_mail::__private::preview(&mail).expect("drawn");
+    let page = std::fs::read_to_string(page).expect("a page");
+    let said = "<p>code.png, read from the storage as the mail leaves</p>";
+    assert!(page.contains(said), "{page}");
+    assert!(!page.contains("<p>dot.gif, read"), "{page}");
     let again = written(None, "https://acme.test/map.webp").expect("a mail");
     assert_eq!(names(again.images()), ["dot.gif"]);
     assert!(
@@ -335,11 +346,19 @@ fn an_image_a_template_shows_goes_with_the_mail_and_not_among_its_files() {
     };
     assert_eq!(
         refused(
-            MailAttachment::new("code.webp", "marked"),
+            MailAttachment::new("code.png", "RIFF0000WEBPmarked"),
             "https://acme.test"
         ),
-        "the mail's address at ticket.html:3 is an image's, and its file is no PNG, JPEG or \
-         GIF, which every client shows"
+        "the mail's address at ticket.html:3 leads to a WebP: every client shows a PNG, a JPEG \
+         or a GIF alone"
+    );
+    assert_eq!(
+        refused(
+            MailAttachment::stored("code.webp", "marked"),
+            "https://acme.test"
+        ),
+        "the mail's address at ticket.html:3 leads to a stored file whose type is no PNG, JPEG \
+         or GIF, which every client shows"
     );
     for address in [
         "javascript:marked",
@@ -430,7 +449,7 @@ struct FilesMail {
 
 #[test]
 fn a_file_a_template_only_asks_about_is_carried() {
-    let file = |name: &str| MailAttachment::new(name, b"x".to_vec());
+    let file = |name: &str| MailAttachment::new(name, b"GIF89a");
     let mail = FilesMail {
         is_late: true,
         pdf: Some(file("invoice.pdf")),

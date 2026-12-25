@@ -451,7 +451,7 @@ async fn an_image_stands_beside_the_html_showing_it() {
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
     let mail = ShownMail {
-        code: MailAttachment::new("c\u{f4}de.png", "a code"),
+        code: MailAttachment::new("c\u{f4}de.png", b"\x89PNG a code"),
         ticket: MailAttachment::new("ticket.pdf", "%PDF"),
     };
     let mail = mail.to("ada@home.test").expect("a mail");

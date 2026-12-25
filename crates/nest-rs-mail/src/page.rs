@@ -157,14 +157,10 @@ impl<T: Display + ?Sized> Image for T {
 /// One the mail carries.
 impl Image for MailAttachment {
     fn show(&self, page: &mut MailPage, part: &'static str) {
-        let kind = self.content_type().to_ascii_lowercase();
-        if !matches!(kind.as_str(), "image/png" | "image/jpeg" | "image/gif") {
-            page.refuse(MailError::invalid(
-                part,
-                "is an image's, and its file is no PNG, JPEG or GIF, which every client shows",
-            ));
-        }
-        let image = self.shown();
+        let image = match self.image_type() {
+            Ok(kind) => self.shown(kind),
+            Err(why) => return page.refuse(MailError::invalid(part, why)),
+        };
         let named = image.content_id().unwrap_or_default();
         page.html += &format!("cid:{named}");
         if page

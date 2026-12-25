@@ -115,7 +115,8 @@ pub(crate) fn page(mail: &MailMessage, sent: Option<&Sent<'_>>) -> String {
         }
     }
     page += &format!("<h2>Its text</h2>\n<pre>{}</pre>\n", escaped(mail.text()));
-    for file in mail.attachments() {
+    let unread = mail.images().iter().filter(|it| it.content().is_none());
+    for file in mail.attachments().iter().chain(unread) {
         let name = escaped(file.name());
         page += &match data(file) {
             Some(data) => {

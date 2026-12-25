@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_core::async_trait;
-use nest_rs_mail::__private::StoredFiles;
+use nest_rs_mail::__private::{MailPage, MailParts, StoredFiles, addressed};
 use nest_rs_mail::{
     MailAttachment, MailConfig, MailDelivery, MailError, MailMessage, MailRedirect, MailTransport,
     Mailer, TARGET, mail,
@@ -141,7 +141,15 @@ async fn the_files_of_a_mail_are_bounded_together_wherever_they_are() {
     };
     mailer.send(beside(5 * MIB)).await.expect("25 MiB");
     assert_eq!(transport.taken().len(), 1);
+    let mut page = MailPage::default();
+    let image = [b"GIF89a".to_vec(), vec![7; 25 * MIB]].concat();
+    page.image("image", &MailAttachment::new("map.gif", image));
+    let parts = MailParts {
+        html: Some(page),
+        ..MailParts::default()
+    };
     for past in [
+        addressed("MapMail", "ada@home.test", parts).expect("a mail"),
         beside(5 * MIB + 1),
         carrying(vec![MailAttachment::new("a", vec![7; 25 * MIB + 1])]),
     ] {

@@ -44,6 +44,20 @@ impl Expr {
         }
     }
 
+    /// Say in `columns` each one it is computed from.
+    pub(crate) fn columns(&self, columns: &mut Vec<ColumnName>) {
+        match self {
+            Self::Column(read) => columns.push(*read),
+            Self::Caseless(held) => held.columns(columns),
+            Self::Position(list, held) => {
+                list.columns(columns);
+                held.columns(columns);
+            }
+            Self::Written(_, slots) => slots.iter().for_each(|slot| slot.columns(columns)),
+            Self::Value(_) | Self::Given(_) => {}
+        }
+    }
+
     pub(crate) fn write(self, sql: &mut Sql) {
         match self {
             Self::Value(value) => sql.bind(value),
@@ -96,7 +110,7 @@ impl Expr {
 /// or what `expression!` writes in SQL, which goes wherever a column does.
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{entity, expression};
 ///
 /// #[entity]
@@ -109,7 +123,7 @@ impl Expr {
 /// let rank = expression!(
 ///     "rank() OVER (PARTITION BY {Post::author_id} ORDER BY {Post::votes} DESC)" as i64
 /// );
-/// let posts = Select::<Post>::unscoped().order_by(rank.asc()).statement();
+/// let posts = Repo::<Post>::unscoped().order_by(rank.asc()).statement().unwrap();
 /// assert!(posts.text().contains(r#"(PARTITION BY t1."author_id" ORDER BY t1."votes" DESC)"#));
 /// ```
 pub struct Expression<E, T> {

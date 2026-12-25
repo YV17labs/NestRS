@@ -19,6 +19,8 @@ use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
 use crate::grantable::Named;
 use crate::predicate::{OLD, Predicate, PredicateBuilder};
+#[cfg(feature = "orm")]
+use crate::row_rule::RowRule;
 use crate::{Grantable, Narrowable};
 
 /// Accumulates rules into an [`Ability`]. Handed to
@@ -70,6 +72,29 @@ impl AbilityBuilder {
             .copied()
             .filter(|&scope| !granted.iter().any(|carried| *carried == scope))
             .collect()
+    }
+
+    /// The words of the scopes the credential lacks of `required`, where it lacks any: a grant
+    /// of `action` on `class` requiring them is withheld, and remembered so the refusal can name
+    /// them. A denial requires none: withheld for a narrower token, it would widen it.
+    pub(crate) fn withheld(
+        &mut self,
+        action: Action,
+        class: TypeId,
+        required: &[Scope],
+    ) -> Option<String> {
+        let missing = self.missing_from_grant(required);
+        if missing.is_empty() {
+            return None;
+        }
+        let words = missing.join(" ");
+        self.ability.withhold(action, class, missing);
+        Some(words)
+    }
+
+    #[cfg(feature = "orm")]
+    pub(crate) fn add_row_rule(&mut self, action: Action, entity: TypeId, rule: RowRule) {
+        self.ability.add_row_rule(action, entity, rule);
     }
 
     /// Begin a grant: on an entity, narrowed with [`when`](RuleSpec::when) /
@@ -434,25 +459,19 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
             self.malformed(Defect::Uncontained(why));
         }
 
-        // A grant alone is withheld, and remembered so the refusal can name the
-        // scope: a denial withheld for a narrower token would widen it.
-        if !self.inverted {
-            let missing = self.builder.missing_from_grant(&self.required_scopes);
-            if !missing.is_empty() {
-                tracing::debug!(
-                    target: crate::TARGET,
-                    action = self.action.as_str(),
-                    entity = Named::of::<G>().entity,
-                    capability = Named::of::<G>().capability,
-                    scopes = missing.join(" "),
-                    reason = "missing_scope",
-                    "rule withheld",
-                );
-                self.builder
-                    .ability
-                    .withhold(self.action, TypeId::of::<G>(), missing);
-                return;
-            }
+        let class = TypeId::of::<G>();
+        let (action, required) = (self.action, &self.required_scopes);
+        if let Some(missing) = self.builder.withheld(action, class, required) {
+            tracing::debug!(
+                target: crate::TARGET,
+                action = action.as_str(),
+                entity = Named::of::<G>().entity,
+                capability = Named::of::<G>().capability,
+                scopes = missing,
+                reason = "missing_scope",
+                "rule withheld",
+            );
+            return;
         }
 
         // A condition holding for every row narrows nothing, so the class gate reads a

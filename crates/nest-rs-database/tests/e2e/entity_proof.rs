@@ -151,7 +151,7 @@ async fn an_app_starts_on_a_database_that_holds_what_its_entities_say() {
     assert_eq!(differences(&logs), [""; 0]);
     let of_none = logs.expect_one(ORM, "entities in no module's folder are not compared");
     let of_none = of_none.field("origins").expect("each of them");
-    assert!(of_none.contains("e2e::select::Post, "), "{of_none}");
+    assert!(of_none.contains("e2e::row_reader::Post, "), "{of_none}");
     assert!(!of_none.contains("entity_proof"), "{of_none}");
 }
 

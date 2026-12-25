@@ -1,7 +1,7 @@
 //! A select takes conditions on the entity it reads, and a column stands beside those of
 //! its own row alone.
 
-use nest_rs::database::__private::Select;
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::entity;
 
 #[entity]
@@ -16,6 +16,6 @@ pub struct Comment {
 }
 
 fn main() {
-    let _ = Select::<Post>::unscoped().filter(Comment::post_id.eq(1));
+    let _ = Repo::<Post>::unscoped().filter(Comment::post_id.eq(1));
     let _ = Comment::post_id.eq(Post::id);
 }

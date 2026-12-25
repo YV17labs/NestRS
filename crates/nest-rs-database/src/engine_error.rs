@@ -49,6 +49,10 @@ pub enum ErrorClass {
     Contended,
     /// Another row holds the same values of a key no two do.
     UniqueViolation,
+    /// A row points to none, or one still points to the row deleted.
+    ForeignKeyViolation,
+    /// A value is one its column, or a check of its table, does not take.
+    Rejected,
     /// The server refused it, and its code says why.
     Refused,
 }
@@ -72,13 +76,22 @@ impl ErrorClass {
 
 /// What the database, or the way to it, answered in place of what it was asked:
 /// never a value a row holds, nor a credential.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[error("{said}")]
 pub struct EngineError {
     class: ErrorClass,
     code: Option<Box<str>>,
+    names: Box<Names>,
     said: Cow<'static, str>,
     pub(crate) at: Option<At>,
+}
+
+/// What of the schema a server names in a refusal: never a value a row holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Names {
+    pub(crate) constraint: Option<Box<str>>,
+    pub(crate) table: Option<Box<str>>,
+    pub(crate) column: Option<Box<str>>,
 }
 
 /// Where in a statement a refusal points, which [`Statement::located`] makes a field.
@@ -98,6 +111,7 @@ impl EngineError {
         Self {
             class,
             code: None,
+            names: Box::default(),
             said: said.into(),
             at: None,
         }
@@ -109,8 +123,17 @@ impl EngineError {
         Self {
             class,
             code: Some(code.into()),
+            names: Box::default(),
             said: said.into(),
             at: None,
+        }
+    }
+
+    /// The same, `names` being what the server named.
+    pub(crate) fn naming(self, names: Names) -> Self {
+        Self {
+            names: Box::new(names),
+            ..self
         }
     }
 
@@ -149,5 +172,20 @@ impl EngineError {
     /// The server's own code, a SQLSTATE on Postgres (`23505`).
     pub fn code(&self) -> Option<&str> {
         self.code.as_deref()
+    }
+
+    /// The constraint the server named.
+    pub fn constraint(&self) -> Option<&str> {
+        self.names.constraint.as_deref()
+    }
+
+    /// The table the server named.
+    pub fn table(&self) -> Option<&str> {
+        self.names.table.as_deref()
+    }
+
+    /// The column the server named.
+    pub fn column(&self) -> Option<&str> {
+        self.names.column.as_deref()
     }
 }

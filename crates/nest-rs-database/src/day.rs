@@ -16,7 +16,8 @@ use crate::timestamp::Timestamp;
 /// A column of instants is compared with the range of its instants, which an index serves:
 ///
 /// ```
-/// use nest_rs_database::__private::{Date, Select, Timestamp};
+/// use nest_rs_database::__private::{Date, Timestamp};
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 ///
 /// #[entity]
@@ -26,7 +27,7 @@ use crate::timestamp::Timestamp;
 /// }
 ///
 /// let of_today = Order::placed_at.within(Date::today("Europe/Paris")?.instants());
-/// let orders = Select::<Order>::unscoped().filter(of_today);
+/// let orders = Repo::<Order>::unscoped().filter(of_today);
 ///
 /// let changed = "2026-03-29".parse::<Date>()?.in_zone("Europe/Paris")?;
 /// let instants = changed.instants();

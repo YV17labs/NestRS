@@ -4,7 +4,9 @@ use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
 use crate::expression::Expr;
-use crate::sql::Sql;
+use crate::relation::Related;
+use crate::sql::{Row, Sql};
+use crate::table;
 
 /// What a row of `E` meets: comparisons of its columns, joined with `&`, `|` and `!`. Rust
 /// keeps `&&` and `||` for a `bool`, which this is not.
@@ -13,7 +15,7 @@ use crate::sql::Sql;
 /// nothing beside it, a row's filter among them, can be left out by it.
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 ///
 /// #[entity]
@@ -24,7 +26,7 @@ use crate::sql::Sql;
 /// }
 ///
 /// let read = Post::title.starts_with("Rust") | Post::votes.gte(10);
-/// let posts = Select::<Post>::unscoped().filter(read).statement();
+/// let posts = Repo::<Post>::unscoped().filter(read).statement().unwrap();
 /// assert!(posts.text().ends_with(r#" WHERE (t1."title" LIKE $1::text OR t1."votes" >= $2::bigint)"#));
 /// ```
 ///
@@ -32,7 +34,7 @@ use crate::sql::Sql;
 /// time a text that would read a table or leave its parentheses:
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{condition, entity};
 ///
 /// #[entity]
@@ -45,7 +47,7 @@ use crate::sql::Sql;
 /// let found = condition!(
 ///     "to_tsvector('simple', {Post::body}) @@ plainto_tsquery('simple', {words})"
 /// );
-/// let posts = Select::<Post>::unscoped().filter(found).statement();
+/// let posts = Repo::<Post>::unscoped().filter(found).statement().unwrap();
 /// assert!(posts.text().ends_with("@@ plainto_tsquery('simple', ($1::text)))"));
 /// ```
 pub struct Condition<E> {
@@ -73,6 +75,10 @@ pub(crate) enum Node {
     All(Vec<Node>),
     Any(Vec<Node>),
     Not(Box<Node>),
+    /// That the row it points to is there, and meets a condition of its own.
+    Related(Box<Related>),
+    /// The same condition, asked of the row a write found, as it stood.
+    OfOld(Box<Node>),
 }
 
 #[derive(Clone, Copy)]
@@ -218,6 +224,8 @@ impl Node {
                 node.write(sql);
                 sql.push(")");
             }
+            Self::Related(related) => table::related(*related, sql),
+            Self::OfOld(node) => sql.off(Row::Old, |sql| node.write(sql)),
         }
     }
 }

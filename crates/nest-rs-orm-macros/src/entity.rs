@@ -26,6 +26,7 @@ const COLUMN: Grammar = Grammar::new(
         "name",
         "default",
         "granted",
+        "tenant",
         "generated",
         "unique",
         "index",
@@ -59,10 +60,18 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);
     let key = key(&item.ident, &columns, &mut refusals);
+    let tenant = tenant(&item.ident, &columns, &mut refusals);
     for column in &columns {
         column.filled_once(&mut refusals);
     }
     let [created_at, updated_at, deleted_at] = DATES.map(|(name, _)| dated(name, &columns));
+    let of_tenant = columns.iter().position(|column| column.tenant.is_some());
+    let of_tenant = match of_tenant {
+        Some(place) => quote!(::core::option::Option::Some(
+            ::nest_rs_database::__private::place(FIELDS, #place)
+        )),
+        None => quote!(::core::option::Option::None),
+    };
     let mut relations: Vec<Relation> = Vec::new();
     for field in fields {
         let read = Relation::read(field, &item.ident, &columns, &relations, &mut refusals);
@@ -85,7 +94,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let new = new_row(&item, &columns);
     let fills = columns.iter().filter_map(Column::fill);
     let infos = columns.iter().map(Column::info);
+    let related = relations
+        .iter()
+        .map(|relation| relation.constant(entity, &columns));
     let relations = relations.iter().map(|relation| &relation.info);
+    let (vis, subject) = (&item.vis, quiet(entity));
+    let subject_doc = format!("`{name}`, as a rule on its rows names it.");
+    let deletable = place(&columns, &format_ident!("deleted_at"))
+        .map(|_| quote!(impl ::nest_rs_database::__private::SoftDeletable for #entity {}));
     let key_types = key.iter().map(|place| &columns[*place].ty);
     let key_type = match key.len() {
         1 => quote!(#(#key_types)*),
@@ -99,7 +115,15 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
 
         impl #entity {
             #(#constants)*
+            #(#related)*
         }
+
+        #[doc = #subject_doc]
+        #vis const #subject: ::nest_rs_database::__private::Subject<#entity> =
+            ::nest_rs_database::__private::Subject::__nestrs_named();
+
+        #tenant
+        #deletable
 
         impl ::nest_rs_database::__private::Entity for #entity {
             type Key = #key_type;
@@ -108,6 +132,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 const FIELDS: &[::nest_rs_database::__private::FieldInfo] = &[#(#infos),*];
                 static INFO: ::nest_rs_database::__private::EntityInfo =
                     ::nest_rs_database::__private::EntityInfo {
+                        id: ::core::any::TypeId::of::<#entity>(),
                         name: #name,
                         origin: ::core::module_path!(),
                         table: ::nest_rs_database::__private::Table::new(#table),
@@ -118,6 +143,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                         created_at: #created_at,
                         updated_at: #updated_at,
                         deleted_at: #deleted_at,
+                        tenant: #of_tenant,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
                     };
@@ -354,7 +380,7 @@ pub(crate) struct Column {
     vis: Visibility,
     pub(crate) ty: Type,
     /// The column's own name.
-    name: String,
+    pub(crate) name: String,
     /// Marked `#[column(key)]`.
     key: bool,
     /// The key by its name, `id`, where no column is marked.
@@ -365,6 +391,8 @@ pub(crate) struct Column {
     default: Option<(Span, Option<Expr>)>,
     /// Where `granted` is written.
     granted: Option<Span>,
+    /// Where `tenant` is written.
+    tenant: Option<Span>,
     /// Where `generated` is written.
     generated: Option<Span>,
     /// Where `unique` is written.
@@ -438,7 +466,7 @@ impl Column {
         let ident = field.ident.clone()?;
         let mut name = (ident.unraw().to_string(), ident.span());
         let (mut key, mut generated, mut unique, mut index) = (false, None, None, None);
-        let (mut default, mut granted) = (None, None);
+        let (mut default, mut granted, mut tenant) = (None, None, None);
         if !taken(&mut field.attrs, "relation", refusals).is_empty() {
             refusals.push(syn::Error::new(
                 ident.span(),
@@ -461,6 +489,7 @@ impl Column {
                             }
                         }
                         "granted" => granted = Some(arg.ident().span()),
+                        "tenant" => tenant = Some(arg.ident().span()),
                         "generated" => generated = Some(arg.ident().span()),
                         "unique" => unique = Some(arg.ident().span()),
                         "index" => index = Some(arg.ident().span()),
@@ -494,6 +523,7 @@ impl Column {
             whole,
             default,
             granted,
+            tenant,
             generated,
             unique,
             index,
@@ -513,8 +543,13 @@ impl Column {
     fn said(&self) -> impl Iterator<Item = (&'static str, Span)> {
         let default = self.default.as_ref().map(|(at, _)| ("default", *at));
         let granted = self.granted.map(|at| ("granted", at));
+        let tenant = self.tenant.map(|at| ("tenant", at));
         let generated = self.generated.map(|at| ("generated", at));
-        default.into_iter().chain(granted).chain(generated)
+        default
+            .into_iter()
+            .chain(granted)
+            .chain(tenant)
+            .chain(generated)
     }
 
     /// What fills it in an insert, so that `New…` does not hold it.
@@ -612,7 +647,8 @@ impl Column {
     fn info(&self) -> TokenStream {
         let (field, name) = (self.ident.unraw().to_string(), &self.name);
         let (ty, at) = self.ty();
-        let (generated, granted) = (self.generated.is_some(), self.granted.is_some());
+        let generated = self.generated.is_some();
+        let granted = self.granted.is_some() || self.tenant.is_some();
         let filled = if self.id {
             quote_spanned! {at=> ::nest_rs_database::__private::counted(
                 <#ty as ::nest_rs_database::__private::Field>::MEMBERS
@@ -639,6 +675,35 @@ impl Column {
         let (ty, at) = self.ty();
         quote_spanned!(at=> <#ty as ::nest_rs_database::__private::Field>::read(row)?)
     }
+}
+
+/// What says whose a row is, by the column marked `tenant`, where one is.
+fn tenant(entity: &Ident, columns: &[Column], refusals: &mut Refusals) -> Option<TokenStream> {
+    let mut marked = columns.iter().filter(|column| column.tenant.is_some());
+    let tenant = marked.next()?;
+    for second in marked {
+        refusals.push(syn::Error::new(
+            second.tenant.unwrap_or_else(|| second.ident.span()),
+            format!(
+                "{}: `{}` belongs to the tenant of `{}` already, and a row has one — take it off",
+                site("column", Some("tenant")),
+                entity.unraw(),
+                tenant.ident.unraw(),
+            ),
+        ));
+    }
+    let (ident, (ty, at)) = (quiet(&tenant.ident), tenant.ty());
+    Some(quote_spanned! {at=>
+        impl ::nest_rs_database::__private::Tenanted for #entity {
+            type Tenant = <#ty as ::nest_rs_database::__private::ColumnType>::Scalar;
+
+            fn of_tenant(
+                tenant: Self::Tenant,
+            ) -> ::nest_rs_database::__private::Condition<Self> {
+                Self::#ident.eq(tenant)
+            }
+        }
+    })
 }
 
 /// The places of the key's columns: those marked, else the field `id`.

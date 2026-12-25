@@ -1,6 +1,7 @@
 //! The statement a select writes: its text, and the values bound beside it.
 
-use nest_rs_database::__private::{Select, Timestamp, Value};
+use nest_rs_database::__private::{Timestamp, Value};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -35,18 +36,18 @@ const AUDITS: &str = r#"SELECT t1."id", t1."deleted_at" FROM "audit" AS t1"#;
 
 #[test]
 fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value() {
-    let invoices = Select::<Invoice>::unscoped;
-    let posts = Select::<Post>::unscoped;
+    let invoices = Repo::<Invoice>::unscoped;
+    let posts = Repo::<Post>::unscoped;
     for (statement, text, values) in [
-        (invoices().statement(), INVOICES.to_owned(), vec![]),
-        (posts().statement(), POSTS.to_owned(), vec![]),
+        (invoices().statement().unwrap(), INVOICES.to_owned(), vec![]),
+        (posts().statement().unwrap(), POSTS.to_owned(), vec![]),
         (
-            Select::<Audit>::unscoped().statement(),
+            Repo::<Audit>::unscoped().statement().unwrap(),
             AUDITS.to_owned(),
             vec![],
         ),
         (
-            posts().offset(40).limit(20).statement(),
+            posts().offset(40).limit(20).statement().unwrap(),
             format!("{POSTS} LIMIT $1::bigint OFFSET $2::bigint"),
             vec![Value::BigInt(20), Value::BigInt(40)],
         ),
@@ -55,7 +56,8 @@ fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value
                 .limit(20)
                 .limit(None)
                 .offset(u64::MAX)
-                .statement(),
+                .statement()
+                .unwrap(),
             format!("{INVOICES} OFFSET $1::bigint"),
             vec![Value::BigInt(i64::MAX)],
         ),
@@ -63,7 +65,7 @@ fn a_select_writes_its_columns_its_table_and_its_live_rows_and_binds_every_value
         assert_eq!(statement.text(), text);
         assert_eq!(statement.values(), values);
     }
-    let page = invoices().limit(71_077).statement();
+    let page = invoices().limit(71_077).statement().unwrap();
     assert_eq!(page.to_string(), "SELECT billing.invoice");
     let printed = format!("{page:?}");
     assert!(printed.contains("[bigint]"), "{printed}");

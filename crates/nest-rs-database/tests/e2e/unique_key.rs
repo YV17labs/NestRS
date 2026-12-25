@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use nest_rs_database::__private::{
-    ErrorClass, Insert, Insertion, Lease, Select, Statement, Timestamp, Update, Upsertion,
+    ErrorClass, Insert, Insertion, Lease, Statement, Timestamp, Update, Upsertion,
 };
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::{entity, expression};
 use nest_rs_testing::LogCapture;
 use uuid::Uuid;
 
-use crate::harness::{NewPost, Post, define, new, posts, said};
+use crate::harness::{NewPost, OnLease as _, Post, define, new, posts, said};
 
 fn again(slug: &str) -> NewPost {
     NewPost {
@@ -309,6 +310,6 @@ async fn a_unique_violation_names_the_fields_and_never_what_they_hold() {
         let met = met.expect_err("no index of the live rows is there");
         assert_eq!(met.class(), ErrorClass::UniqueViolation, "{met}");
     }
-    let live = Select::<Post>::unscoped().all(lease).await;
+    let live = Repo::<Post>::unscoped().all_on(lease).await;
     assert_eq!(live.expect("it reads"), []);
 }

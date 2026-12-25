@@ -18,7 +18,7 @@ mod insert;
 mod json_path;
 mod lease;
 mod module;
-mod select;
+mod row_reader;
 mod unique_key;
 mod unit_of_work;
 mod update;

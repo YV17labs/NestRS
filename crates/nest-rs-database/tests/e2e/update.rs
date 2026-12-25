@@ -1,11 +1,12 @@
 //! A row changed on a real server: what each word computes, and what is answered.
 
-use nest_rs_database::__private::{ErrorClass, Insert, Json, Select, Update};
+use nest_rs_database::__private::{ErrorClass, Insert, Json, Update};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::entity;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::harness::{Address, NewPost, Post, Preferences, define, new, posts};
+use crate::harness::{Address, NewPost, OnLease as _, Post, Preferences, define, new, posts};
 
 fn preferring(theme: &str, retries: u8) -> Option<Json<Preferences>> {
     let theme = theme.into();
@@ -105,7 +106,7 @@ async fn a_write_its_field_would_not_read_back_changes_nothing_and_names_it() {
         "`Worded.votes` reads text, and its column holds another type"
     );
     assert_eq!(refused.code(), Some("42804"));
-    let kept = Select::unscoped().find_by_id(row.id, lease).await;
+    let kept = Repo::unscoped().find_on(row.id, lease).await;
     assert_eq!(kept.expect("it reads"), Some(row));
 }
 
@@ -133,8 +134,8 @@ async fn an_update_by_a_key_two_rows_hold_changes_neither() {
         refused.to_string(),
         "several rows of `Unkeyed` hold the key it is found by, so the write is not kept"
     );
-    let kept = Select::<Post>::unscoped().filter(Post::title.eq("First"));
-    assert_eq!(kept.all(lease).await.expect("it reads").len(), 2);
+    let kept = Repo::<Post>::unscoped().filter(Post::title.eq("First"));
+    assert_eq!(kept.all_on(lease).await.expect("it reads").len(), 2);
 }
 
 /// A document whose shape is the test's, in the column of [`Post::preferences`].

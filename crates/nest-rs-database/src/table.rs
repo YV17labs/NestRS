@@ -1,4 +1,5 @@
-//! [`Table`] — the table an entity's rows stand in, and the texts that read and write them.
+//! [`Table`] — the table an entity's rows stand in, and the statements that read and write
+//! them: nothing else writes its name, and none finds a row of it without a [`RowFilter`].
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -6,7 +7,10 @@ use std::sync::OnceLock;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
+use crate::criteria::Criteria;
 use crate::entity::{ColumnInfo, EntityInfo};
+use crate::relation::Related;
+use crate::row_filter::{RowFilter, live_alone};
 use crate::sql::{ROW, Sql, quoted};
 use crate::statement::{Kind, Statement};
 use crate::value::{SqlType, Value};
@@ -21,16 +25,16 @@ pub struct Table {
 /// The texts every statement of a table is made of, written once.
 #[derive(Debug)]
 struct Texts {
+    /// Its name, quoted, after its schema's.
+    table: String,
     /// The columns, as they are read.
     columns: String,
-    /// The rows read.
+    /// The table, as a statement of its own reads it.
     from: String,
     insert: String,
     /// Whether an upsert inserted the row it answers.
     inserted: String,
     update: String,
-    /// What keeps to the live rows.
-    live: String,
 }
 
 impl Table {
@@ -56,8 +60,6 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
         let names = entity.columns.iter().map(|column| column.name);
         let names: Vec<String> = names.map(|name| format!("\"{name}\"")).collect();
         let table = quoted(entity.table.name);
-        let live =
-            |place: usize| format!(" WHERE {ROW}.\"{}\" IS NULL", entity.columns[place].name);
         Texts {
             columns: columns.join(", "),
             from: format!(" FROM {table} AS {ROW}"),
@@ -67,31 +69,72 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
             ),
             inserted: format!(", old.\"{}\" IS NULL", entity.columns[entity.key[0]].name),
             update: format!("UPDATE {table} AS {ROW} SET "),
-            live: entity.deleted_at.map_or_else(String::new, live),
+            table,
         }
     })
 }
 
-/// The statement reading the live rows of `entity` that meet each of `conditions`.
-pub(crate) fn rows(entity: &'static EntityInfo, conditions: Vec<Node>) -> Sql {
-    let texts = texts(entity);
-    let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
-    sql.reads(&texts.columns);
-    sql.push(&texts.from);
-    live(entity, conditions, &mut sql);
-    sql
+impl Statement {
+    /// The one reading the rows of `entity` that `filter` reaches and `criteria` asks for.
+    pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut criteria: Criteria) -> Self {
+        let texts = texts(entity);
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        sql.reads(&texts.columns);
+        sql.push(&texts.from);
+        let conditions = std::mem::take(&mut criteria.conditions);
+        held(entity, filter, conditions, " WHERE ", &mut sql);
+        criteria.write_order(entity, &mut sql);
+        sql.ended(Kind::Read, "SELECT")
+    }
 }
 
-/// Keep to the live rows that meet each of `conditions`: every statement naming the table and
-/// finding rows in it goes through here.
-fn live(entity: &'static EntityInfo, conditions: Vec<Node>, sql: &mut Sql) {
-    sql.push(&texts(entity).live);
-    let mut joint = entity.deleted_at.map_or(" WHERE ", |_| " AND ");
-    for condition in conditions {
-        sql.push(joint);
-        condition.write(sql);
-        joint = " AND ";
+/// Keep to the rows `filter` reaches that meet each of `conditions`, `joint` standing before the
+/// first of what is asked: every statement finding rows of a table goes through here.
+fn held(
+    entity: &'static EntityInfo,
+    filter: RowFilter,
+    conditions: Vec<Node>,
+    mut joint: &'static str,
+    sql: &mut Sql,
+) {
+    let mut asked = |sql: &mut Sql| sql.push(std::mem::replace(&mut joint, " AND "));
+    if let Some((place, stamped)) = entity.deleted_at.zip(filter.deleted.asked()) {
+        asked(sql);
+        sql.column(entity.columns[place].name);
+        sql.push(stamped);
     }
+    if !filter.own.is_always() {
+        asked(sql);
+        sql.reaching(live_alone, |sql| filter.own.0.write(sql));
+    }
+    sql.reaching(filter.reaches, |sql| {
+        for condition in conditions {
+            asked(sql);
+            condition.write(sql);
+        }
+    });
+}
+
+/// Whether the row `related` points to is there, is one its reader may read, and meets its
+/// condition: false where it points to none.
+pub(crate) fn related(related: Related, sql: &mut Sql) {
+    let Related {
+        key,
+        target,
+        condition,
+    } = related;
+    let (entity, points) = (target(), sql.row());
+    let filter = RowFilter::scoped(sql.reaches()(entity), sql.reaches());
+    sql.push("EXISTS (SELECT 1 FROM ");
+    let row = sql.table(&texts(entity).table);
+    sql.push(" WHERE ");
+    sql.off(row, |sql| {
+        sql.column(entity.columns[entity.key[0]].name);
+        sql.push(" = ");
+        sql.off(points, |sql| sql.column(key));
+        held(entity, filter, vec![condition], " AND ", sql);
+    });
+    sql.push(")");
 }
 
 const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the columns of a \
@@ -133,12 +176,19 @@ pub(crate) fn insert_or_update(
     sql.push(" DO UPDATE SET ");
     sets(entity, changes, &mut sql);
     // Of the live ones, though its index holds no other: one of every row may stand beside it.
-    live(entity, Vec::new(), &mut sql);
+    held(
+        entity,
+        RowFilter::unscoped(),
+        Vec::new(),
+        " WHERE ",
+        &mut sql,
+    );
     sql.push(" RETURNING ");
     let texts = texts(entity);
     sql.reads(&texts.columns);
-    sql.answers(SqlType::Bool, &texts.inserted);
-    Statement::of(Kind::Write, "INSERT", sql)
+    sql.answers(SqlType::Bool);
+    sql.push(&texts.inserted);
+    sql.ended(Kind::Write, "INSERT")
 }
 
 /// The insert of `row`, a column it does not set being the database's to give, up to what it
@@ -177,21 +227,29 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
             sql.bind(Value::Refused(SqlType::Text, NO_KEY));
         }
         sql.push(")");
-        live(entity, Vec::new(), &mut sql);
+        // What the index of the live rows says of itself, by which the server finds it.
+        held(
+            entity,
+            RowFilter::unscoped(),
+            Vec::new(),
+            " WHERE ",
+            &mut sql,
+        );
     }
     sql
 }
 
-/// The statement setting `changes` on the live rows of `entity` that meet each of
-/// `conditions`.
+/// The statement setting `changes` on the rows of `entity` that `filter` reaches and that meet
+/// each of `conditions`.
 pub(crate) fn update(
     entity: &'static EntityInfo,
+    filter: RowFilter,
     changes: Changeset,
     conditions: Vec<Node>,
 ) -> Statement {
     let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
     sets(entity, changes, &mut sql);
-    live(entity, conditions, &mut sql);
+    held(entity, filter, conditions, " WHERE ", &mut sql);
     answered(entity, "UPDATE", sql)
 }
 
@@ -221,7 +279,7 @@ fn sets(entity: &EntityInfo, mut changes: Changeset, sql: &mut Sql) {
 fn answered(entity: &'static EntityInfo, operation: &'static str, mut sql: Sql) -> Statement {
     sql.push(" RETURNING ");
     sql.reads(&texts(entity).columns);
-    Statement::of(Kind::Write, operation, sql)
+    sql.ended(Kind::Write, operation)
 }
 
 /// What a statement reads `column` by. A native enum's is matched with its type as the

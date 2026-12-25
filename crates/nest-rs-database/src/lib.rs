@@ -75,6 +75,8 @@ mod changeset;
 #[cfg(feature = "postgres")]
 mod column;
 #[cfg(feature = "postgres")]
+mod column_list;
+#[cfg(feature = "postgres")]
 mod column_name;
 #[cfg(feature = "postgres")]
 mod comparison;
@@ -84,6 +86,8 @@ mod condition;
 mod config;
 #[cfg(feature = "postgres")]
 mod connection;
+#[cfg(feature = "postgres")]
+mod criteria;
 #[cfg(feature = "postgres")]
 mod date;
 #[cfg(feature = "postgres")]
@@ -106,6 +110,8 @@ mod engines;
 mod entity;
 #[cfg(feature = "postgres")]
 mod entity_proof;
+#[cfg(feature = "postgres")]
+mod erased_condition;
 mod error;
 mod executor;
 #[cfg(feature = "postgres")]
@@ -147,11 +153,13 @@ mod pool;
 #[cfg(feature = "postgres")]
 mod relation;
 #[cfg(feature = "postgres")]
+mod row_filter;
+#[cfg(feature = "postgres")]
 mod row_reader;
 #[cfg(feature = "postgres")]
-mod select;
-#[cfg(feature = "postgres")]
 mod settable;
+#[cfg(feature = "postgres")]
+mod soft_deletable;
 #[cfg(feature = "postgres")]
 mod sql;
 #[cfg(feature = "postgres")]
@@ -159,10 +167,14 @@ mod statement;
 #[cfg(feature = "postgres")]
 mod stored_as;
 #[cfg(feature = "postgres")]
+mod subject;
+#[cfg(feature = "postgres")]
 mod table;
 #[cfg(feature = "postgres")]
 mod table_shape;
 mod target;
+#[cfg(feature = "postgres")]
+mod tenanted;
 #[cfg(feature = "postgres")]
 mod text;
 #[cfg(feature = "postgres")]
@@ -218,10 +230,12 @@ pub mod __private {
     pub use crate::{
         changeset::Changeset,
         column::Column,
+        column_list::ColumnList,
         column_name::ColumnName,
         comparison::{Bounds, Compared, Containing, Given},
         condition::{Condition, Unequal},
         config::{DatabaseConfig, Pooler},
+        criteria::Criteria,
         date::Date,
         day::Day,
         decimal::Decimal,
@@ -230,9 +244,10 @@ pub mod __private {
         engine_error::{EngineError, ErrorClass},
         engines::MIGRATION_LOCK,
         entity::{
-            ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, WrittenAt, stamp,
+            ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, WrittenAt, keyed, stamp,
             written_at,
         },
+        erased_condition::ErasedCondition,
         expression::{Expression, generated},
         field::{
             Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
@@ -249,18 +264,22 @@ pub mod __private {
         local_date_time::LocalDateTime,
         minted::{Minted, counted},
         module::{DatabaseModule, DatabaseSetup},
-        order::{Nullable, Nulls, NullsSaid, OrderBy, Said, Unsaid},
+        order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
         relation::{
-            BelongsTo, Emptied, FoundBy, OnDelete, Pointing, RelationInfo, set_null, target,
+            BelongsTo, Emptied, FoundBy, OnDelete, Pointing, Relation, RelationInfo, set_null,
+            target,
         },
+        row_filter::{Reaches, RowFilter},
         row_reader::RowReader,
-        select::Select,
         settable::{InGroup, Kept, Settable},
+        soft_deletable::SoftDeletable,
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},
+        subject::Subject,
         table::Table,
         table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape},
+        tenanted::Tenanted,
         text::TextError,
         time::Time,
         timestamp::Timestamp,

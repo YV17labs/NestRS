@@ -32,6 +32,10 @@ mod grantable;
 mod guard;
 mod judged;
 mod predicate;
+#[cfg(feature = "orm")]
+mod row_rule;
+#[cfg(feature = "orm")]
+mod row_rules;
 
 /// This crate's span target.
 pub const TARGET: &str = "nest_rs::authz";
@@ -100,6 +104,12 @@ pub mod __private {
     pub use crate::judged::{
         Judged, JudgedRow, Judgement, PushedItem, PushedItemFallback, PushedRows, Refused,
         WireColumns, judge,
+    };
+    #[cfg(feature = "orm")]
+    pub use crate::{
+        action::Actions,
+        row_rule::row_condition,
+        row_rules::{Everyone, OfTenant, Opening, RowRuleSpec, RowRules, Subjects},
     };
     pub use inventory;
     pub use nest_rs_core::__private::{RefusedAnswer, WireRow};

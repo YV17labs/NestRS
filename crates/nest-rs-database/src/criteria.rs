@@ -1,0 +1,75 @@
+//! [`Criteria`] — what a caller asks of the rows a statement finds.
+
+use crate::condition::{Condition, Node};
+use crate::entity::EntityInfo;
+use crate::expression::Expr;
+use crate::order::Order;
+use crate::sql::Sql;
+use crate::value::Value;
+
+/// What a caller asks of the rows a statement finds, beside what filters them for it: what each
+/// meets, their order and how many.
+#[derive(Clone, Default)]
+pub struct Criteria {
+    pub(crate) conditions: Vec<Node>,
+    orders: Vec<Order>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+}
+
+impl Criteria {
+    /// The rows that meet `condition` too.
+    pub fn filter<E>(&mut self, condition: Condition<E>) {
+        self.conditions.push(condition.node);
+    }
+
+    /// The rows in `order`, those it leaves equal in the orders after it, then by the key.
+    pub fn order_by(&mut self, order: impl Into<Order>) {
+        self.orders.push(order.into());
+    }
+
+    /// At most `limit` rows; `None` for all of them.
+    pub fn limit(&mut self, limit: Option<u64>) {
+        self.limit = limit;
+    }
+
+    /// One row at most.
+    pub fn one(&mut self) {
+        self.limit = Some(self.limit.map_or(1, |limit| limit.min(1)));
+    }
+
+    /// Past the first `offset` rows; `None` for none skipped.
+    pub fn offset(&mut self, offset: Option<u64>) {
+        self.offset = offset;
+    }
+
+    /// Write its order, which the columns of the key none of its orders names close, in the last
+    /// one's direction, then how many: nothing where neither was asked.
+    pub(crate) fn write_order(mut self, entity: &EntityInfo, sql: &mut Sql) {
+        if let Some(descending) = self.orders.last().map(|last| last.descending) {
+            for place in entity.key {
+                let key = entity.columns[*place].name;
+                let named = |order: &Order| matches!(order.by, Expr::Column(name) if name == key);
+                if !self.orders.iter().any(named) {
+                    self.orders.push(Order {
+                        by: Expr::Column(key),
+                        descending,
+                        nulls: "",
+                    });
+                }
+            }
+        }
+        let mut joint = " ORDER BY ";
+        for order in self.orders {
+            sql.push(joint);
+            order.write(sql);
+            joint = ", ";
+        }
+        for (word, rows) in [(" LIMIT ", self.limit), (" OFFSET ", self.offset)] {
+            if let Some(rows) = rows {
+                sql.push(word);
+                sql.bind(Value::BigInt(i64::try_from(rows).unwrap_or(i64::MAX)));
+            }
+        }
+    }
+}

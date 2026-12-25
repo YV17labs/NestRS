@@ -28,6 +28,7 @@ struct Address {
 #[entity(unique(org_id, slug), index(org_id, title))]
 struct Post {
     id: Uuid,
+    #[column(tenant)]
     org_id: Uuid,
     title: String,
     slug: String,
@@ -79,7 +80,7 @@ struct Badge {
     rank: i32,
 }
 
-/// It reads the rows of [`Post`], and leaves out what says that one is deleted.
+/// It reads the rows of [`Post`], and leaves out what says that one is deleted, and whose it is.
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity(table = "post")]
 struct Card {
@@ -351,14 +352,20 @@ fn a_column_an_insert_leaves_to_the_database_is_one_it_fills() {
 }
 
 #[test]
-fn an_entity_leaving_out_what_says_a_row_is_deleted_is_refused_beside_one_that_says_it() {
+fn an_entity_leaving_out_what_says_a_row_is_deleted_or_whose_is_refused_beside_one_that_says_it() {
     let table = || Some(TableShape::from(Post::info()));
-    let line = r#"Card: no field is "deleted_at": it reads the deleted rows too"#;
-    let of = |met: Vec<(String, bool)>| met.into_iter().find(|(said, _)| said == line);
+    let lines = [
+        r#"Card: no field is "deleted_at": it reads the deleted rows too"#,
+        r#"Card: no field marked `tenant` is "org_id": it reads the rows of every tenant"#,
+    ];
+    let of = |met: Vec<(String, bool)>| {
+        let refuses = |line| met.iter().find(|(said, _)| said == line).map(|met| met.1);
+        lines.map(refuses)
+    };
     let beside = met(&[Card::info(), Post::info()], &[table(), table()]);
-    assert_eq!(of(beside), Some((line.to_owned(), true)));
+    assert_eq!(of(beside), [Some(true), Some(true)]);
     let alone = met(&[Card::info()], &[table()]);
-    assert_eq!(of(alone), Some((line.to_owned(), false)));
+    assert_eq!(of(alone), [Some(false), None]);
 }
 
 #[test]

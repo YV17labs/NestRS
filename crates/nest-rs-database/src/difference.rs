@@ -50,6 +50,9 @@ pub enum Differing {
     /// The table has this column, which says since when a row is deleted, and no field reads
     /// it: `true` where another entity of the table does.
     UnknownDeletedAt(String, bool),
+    /// Another entity of the table says whose tenant a row is by this column, and this one does
+    /// not.
+    UnknownTenant(String),
     /// No index does what this one says.
     NoIndex(IndexShape),
     /// The one index that does what this one says holds the live rows alone, which the entity
@@ -69,18 +72,33 @@ pub fn differences(
     schemas: &str,
     held: &[Option<TableShape>],
 ) -> Vec<Difference> {
-    let deleted_at = entities.iter().zip(held).filter_map(|(entity, held)| {
-        let column = &entity.columns[entity.deleted_at?];
-        Some((&*held.as_ref()?.name, column.name.to_string()))
-    });
-    let deleted_at: Vec<_> = deleted_at.collect();
+    let said = |place: fn(&EntityInfo) -> Option<usize>| -> Vec<(&str, String)> {
+        let said = entities.iter().zip(held).filter_map(|(entity, held)| {
+            let column = &entity.columns[place(entity)?];
+            Some((&*held.as_ref()?.name, column.name.to_string()))
+        });
+        said.collect()
+    };
+    let deleted_at = said(|entity| entity.deleted_at);
+    let tenants = said(|entity| entity.tenant);
     let met = entities.iter().zip(held).flat_map(|(entity, held)| {
         let of_one = match held {
             None => {
                 let named = entity.table.to_string().contains('.');
                 vec![(None, Differing::NoTable((!named).then(|| schemas.into())))]
             }
-            Some(held) => compared(&TableShape::from(*entity), held, &deleted_at),
+            Some(held) => {
+                let mut met = compared(&TableShape::from(*entity), held, &deleted_at);
+                let own = entity
+                    .tenant
+                    .map(|place| entity.columns[place].name.to_string());
+                let mut others = tenants
+                    .iter()
+                    .filter(|(of, by)| *of == held.name && own.as_ref() != Some(by));
+                let other = others.next().map(|(_, by)| by.clone());
+                met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
+                met
+            }
         };
         of_one.into_iter().map(|(column, what)| Difference {
             entity,
@@ -295,6 +313,10 @@ impl fmt::Display for Difference {
             Differing::UnknownDeletedAt(name, _) => {
                 write!(f, "no field is {name:?}: it reads the deleted rows too")
             }
+            Differing::UnknownTenant(name) => write!(
+                f,
+                "no field marked `tenant` is {name:?}: it reads the rows of every tenant"
+            ),
             Differing::NoIndex(index) => write!(f, "no {index}"),
             Differing::LiveIndex(index) => {
                 write!(f, "the {index} leaves the deleted rows out")

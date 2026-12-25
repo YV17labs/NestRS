@@ -1,8 +1,13 @@
 //! [`Sql`] — a statement being written.
 
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
+use std::mem;
+
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
-use crate::statement::{Binding, Mark};
+use crate::row_filter::{Reaches, live_alone};
+use crate::statement::{Binding, Kind, Mark, Statement};
 use crate::value::{SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
@@ -14,12 +19,37 @@ pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('.', "\".\""))
 }
 
-/// A text made of texts of the source and of `$n::type`, each value bound beside it:
-/// nothing here takes a text a caller built.
+/// The row a column is read off.
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    /// The one of the `n`th table the statement names, its own being the first.
+    Of(usize),
+    /// The one a write found, as it stood.
+    Old,
+}
+
+/// What a statement calls it.
+impl fmt::Display for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Of(table) => write!(f, "t{table}"),
+            Self::Old => f.write_str("old"),
+        }
+    }
+}
+
+/// A text made of texts of the source and of `$n::type`, each value bound beside it: nothing
+/// here takes a text a caller built.
 pub(crate) struct Sql {
-    pub(crate) collection: &'static str,
-    pub(crate) text: String,
-    pub(crate) bound: Binding,
+    collection: &'static str,
+    text: String,
+    bound: Binding,
+    /// The row its columns are read off here.
+    row: Row,
+    /// How many tables it names.
+    tables: usize,
+    /// What the rows of a table it reaches from here are held to.
+    reaches: Reaches,
     /// Whether an insert gives what `.given()` reads.
     gives: bool,
 }
@@ -45,7 +75,21 @@ impl Sql {
                 read: None,
                 beside: Vec::new(),
             },
+            row: Row::Of(1),
+            tables: 1,
+            reaches: live_alone,
             gives: false,
+        }
+    }
+
+    /// The statement it is, once written.
+    pub(crate) fn ended(self, kind: Kind, operation: &'static str) -> Statement {
+        Statement {
+            kind,
+            operation,
+            collection: Some(self.collection),
+            text: Cow::Owned(self.text),
+            bound: Some(self.bound),
         }
     }
 
@@ -59,10 +103,9 @@ impl Sql {
         self.push(columns);
     }
 
-    /// Write `value`, a `sql` each row it answers holds after its columns.
-    pub(crate) fn answers(&mut self, sql: SqlType, value: &'static str) {
+    /// Say that each row it answers holds a `sql` after its columns, which is written next.
+    pub(crate) fn answers(&mut self, sql: SqlType) {
         self.bound.beside.push(sql);
-        self.push(value);
     }
 
     /// Say that what follows is written into the column at `place`, or into none.
@@ -74,9 +117,10 @@ impl Sql {
         });
     }
 
-    /// Write the column `name` of the row read or written.
+    /// Write the column `name` of the row its columns are read off here.
     pub(crate) fn column(&mut self, name: ColumnName) {
-        self.text.push_str(&format!("{ROW}.\"{name}\""));
+        let row = self.row;
+        self.write(format_args!("{row}.\"{name}\""));
     }
 
     /// Say that an insert gives what `.given()` reads from here.
@@ -87,7 +131,7 @@ impl Sql {
     /// Write what the insert gives the column `name`, or refuse it where there is none.
     pub(crate) fn given(&mut self, name: ColumnName) {
         if self.gives {
-            self.text.push_str(&format!("excluded.\"{name}\""));
+            self.write(format_args!("excluded.\"{name}\""));
         } else {
             self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
         }
@@ -95,7 +139,40 @@ impl Sql {
 
     /// Write `name` alone, as the column a write sets is said.
     pub(crate) fn name(&mut self, name: ColumnName) {
-        self.text.push_str(&format!("\"{name}\""));
+        self.write(format_args!("\"{name}\""));
+    }
+
+    /// Write `table`, the name of one more, and what its rows are called: the row whose columns
+    /// are then read. `table.rs` alone asks for it.
+    pub(crate) fn table(&mut self, table: &'static str) -> Row {
+        self.tables += 1;
+        let row = Row::Of(self.tables);
+        self.write(format_args!("{table} AS {row}"));
+        row
+    }
+
+    /// The row its columns are read off here.
+    pub(crate) fn row(&self) -> Row {
+        self.row
+    }
+
+    /// What `write` writes, its columns read off `row`.
+    pub(crate) fn off(&mut self, row: Row, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.row, row);
+        write(self);
+        self.row = around;
+    }
+
+    /// What the rows of a table it reaches from here are held to.
+    pub(crate) fn reaches(&self) -> Reaches {
+        self.reaches
+    }
+
+    /// What `write` writes, the rows of a table it reaches being held to `reaches`.
+    pub(crate) fn reaching(&mut self, reaches: Reaches, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.reaches, reaches);
+        write(self);
+        self.reaches = around;
     }
 
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a
@@ -106,7 +183,11 @@ impl Sql {
         let refused = value.unwritable().map(|why| Value::Refused(sql, why));
         self.bound.values.push(refused.unwrap_or(value));
         let place = self.bound.values.len();
-        self.text
-            .push_str(&format!("${place}{}::{sql}", sql.cast()));
+        self.write(format_args!("${place}{}::{sql}", sql.cast()));
+    }
+
+    fn write(&mut self, text: fmt::Arguments<'_>) {
+        let written = self.text.write_fmt(text);
+        debug_assert!(written.is_ok(), "a text takes whatever it is given");
     }
 }

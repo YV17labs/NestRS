@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// The name of a column, `shipping_city` being the member `city` of the group `shipping`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ColumnName {
     pub(crate) column: &'static str,
     pub(crate) member: Option<&'static str>,

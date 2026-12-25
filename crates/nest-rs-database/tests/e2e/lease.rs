@@ -1,12 +1,11 @@
 //! Covers `src/lease.rs`: a transaction a real server undid is one the lease says so of.
 
-use nest_rs_database::__private::{
-    DatabaseConfig, DatabasePool, ErrorClass, Pooler, Select, Statement,
-};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, ErrorClass, Pooler, Statement};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::harness::{count, empty, execute, notes, pool, said};
+use crate::harness::{OnLease as _, count, empty, execute, notes, pool, said};
 
 const fn insert(text: &'static str) -> Statement {
     Statement::write("INSERT", Some("notes"), text)
@@ -85,10 +84,10 @@ async fn with_no_pooler_a_statement_with_values_is_prepared_once_per_connection(
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
     for id in 1..=2 {
-        let notes = Select::<Note>::unscoped().filter(Note::id.eq(id));
-        assert!(notes.all(&mut lease).await.expect("it reads").is_empty());
+        let notes = Repo::<Note>::unscoped().filter(Note::id.eq(id));
+        assert!(notes.all_on(&mut lease).await.expect("it reads").is_empty());
     }
-    let held = Select::<Prepared>::unscoped().statement();
+    let held = Repo::<Prepared>::unscoped().statement().unwrap();
     // The two reads share one, and the count itself is the other.
     assert_eq!(lease.run(&held).await.expect("it reads"), 2);
 }
@@ -113,22 +112,22 @@ async fn behind_a_pooler_a_read_runs_in_a_transaction_of_its_own_or_in_the_one_o
     let mut lease = pool.lease().await.expect("a connection");
     let mut past = 0;
 
-    let note = Select::<Note>::unscoped().one(&mut lease).await;
+    let note = Repo::<Note>::unscoped().one_on(&mut lease).await;
     let note = note.expect("it reads").expect("the one there");
     assert_eq!((note.id, note.title.as_str()), (1, "First"));
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "COMMIT"]);
 
-    let counted = Select::<Note>::unscoped().statement();
+    let counted = Repo::<Note>::unscoped().statement().unwrap();
     assert_eq!(lease.run(&counted).await.expect("it reads"), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "COMMIT"]);
 
-    let unread = Select::<Tagged>::unscoped().all(&mut lease).await;
+    let unread = Repo::<Tagged>::unscoped().all_on(&mut lease).await;
     let unread = unread.map(drop).expect_err("no field reads it");
     assert_eq!(unread.class(), ErrorClass::Unreadable);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note", "ROLLBACK"]);
 
     lease.run(&Statement::begin()).await.expect("it opens");
-    let notes = Select::<Note>::unscoped().all(&mut lease).await;
+    let notes = Repo::<Note>::unscoped().all_on(&mut lease).await;
     assert_eq!(notes.expect("it reads").len(), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note"]);
 }

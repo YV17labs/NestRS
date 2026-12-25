@@ -1,10 +1,11 @@
 //! [`Entity`] — a struct whose fields are a table's columns, and all it says of them.
 
+use std::any::TypeId;
 use std::fmt;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
-use crate::condition::{Node, Op};
+use crate::condition::{Condition, Node, Op};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::expression::Expr;
 use crate::field::{FieldInfo, place};
@@ -54,18 +55,24 @@ pub trait Entity: Sized + Send + Sync + 'static {
 }
 
 /// That a row of `E` is the one whose key is `id`.
-pub(crate) fn keyed<E: Entity>(id: E::Key) -> Vec<Node> {
+pub fn keyed<E: Entity>(id: E::Key) -> Condition<E> {
     let entity = E::info();
     let held = |(place, value): (&usize, Value)| {
         let column = Expr::Column(entity.columns[*place].name);
         Node::compare(column, Op::Eq, Expr::Value(value))
     };
-    entity.key.iter().zip(id.into_values()).map(held).collect()
+    let mut held: Vec<Node> = entity.key.iter().zip(id.into_values()).map(held).collect();
+    Condition::new(match held.len() {
+        1 => held.remove(0),
+        _ => Node::All(held),
+    })
 }
 
 /// All an entity says of its table.
 #[derive(Debug)]
 pub struct EntityInfo {
+    /// The struct itself, which a rule on its rows is kept by.
+    pub id: TypeId,
     /// The struct's name.
     pub name: &'static str,
     /// `module_path!()` where it is declared, which says the module it belongs to.
@@ -82,6 +89,8 @@ pub struct EntityInfo {
     pub updated_at: Option<usize>,
     /// The place of `deleted_at`, where a deleted row stays and is no longer read.
     pub deleted_at: Option<usize>,
+    /// The place of the column that says whose tenant a row is, where one does.
+    pub tenant: Option<usize>,
     /// Its indexes but its key's and its relations' keys': its columns' in their order,
     /// then its lists' as written.
     pub indexes: &'static [IndexInfo],

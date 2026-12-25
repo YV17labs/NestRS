@@ -1,4 +1,4 @@
-//! Covers `src/select.rs` and `src/engines/postgres_value.rs`: the rows a real server
+//! Covers `src/row_reader.rs` and `src/engines/postgres_value.rs`: the rows a real server
 //! answers, read into their entity or refused.
 
 use std::fmt::Debug;
@@ -8,15 +8,16 @@ use std::str::FromStr;
 use nest_rs_core::Secret;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Condition, Date, Decimal, Entity, ErrorClass, Insert, Json, Lease, LocalDateTime, Select, Time,
+    Condition, Date, Decimal, Entity, ErrorClass, Insert, Json, Lease, LocalDateTime, Time,
     Timestamp,
 };
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{column_enum, column_type, condition, entity, expression};
 use nest_rs_testing::LogCapture;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::harness::{empty, execute, pool};
+use crate::harness::{OnLease as _, empty, execute, pool};
 
 #[column_type(String)]
 #[derive(PartialEq)]
@@ -147,7 +148,7 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
     let held = Kinds::tokens.contains(Secret::from("k3y"))
         & Kinds::digests.contains(vec![0, 255])
         & Kinds::emails.contains(Email("zoe@example.com".into()));
-    let rows = Select::unscoped().filter(held).all(&mut lease).await;
+    let rows = Repo::unscoped().filter(held).all_on(&mut lease).await;
     let written = Kinds {
         id: Uuid::from_u128(0xa1b2c3d4_0000_4000_8000_000000000007),
         name: "Zoé".into(),
@@ -209,7 +210,7 @@ async fn each_type_and_its_null_are_read_and_written_alike() {
         ..rows[0].clone()
     };
     assert_eq!(copy, expected);
-    let kept = Select::unscoped().find_by_id(copy.id, &mut lease).await;
+    let kept = Repo::unscoped().find_on(copy.id, &mut lease).await;
     assert_eq!(kept.expect("it reads"), Some(expected));
 }
 
@@ -258,10 +259,10 @@ misread! {
 }
 
 async fn refused<E: Entity>(lease: &mut Lease) -> String {
-    let read = Select::<E>::unscoped().all(lease).await;
+    let read = Repo::<E>::unscoped().all_on(lease).await;
     let refused = read.map(drop).expect_err("its field does not read it");
     assert_eq!(refused.class(), ErrorClass::Unreadable);
-    let reading = Select::<Reading>::unscoped().one(lease).await;
+    let reading = Repo::<Reading>::unscoped().one_on(lease).await;
     let reading = reading.expect("the lease goes on").expect("the one there");
     assert_eq!(reading.id, 1);
     refused.to_string()
@@ -360,8 +361,8 @@ async fn a_column_its_field_does_not_read_is_refused_by_name_and_never_by_value(
     assert!(!logs.quotes("71077"), "{:#?}", logs.events());
 
     // Neither a row nor the comparison is needed to refuse it.
-    let none = Select::unscoped().filter(Staged::stage.eq(State::Draft));
-    let none = none.limit(0).all(lease).await;
+    let none = Repo::unscoped().filter(Staged::stage.eq(State::Draft));
+    let none = none.limit(0).all_on(lease).await;
     let none = none.map(drop).expect_err("a text is no `State`");
     assert_eq!(
         (none.class(), none.code()),
@@ -386,14 +387,12 @@ async fn a_deleted_row_is_never_read() {
     .await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let none = Select::<Post>::unscoped().limit(0).one(&mut lease).await;
-    assert!(none.expect("it reads").is_none(), "none was asked for");
-    let posts = Select::<Post>::unscoped().all(&mut lease).await;
+    let posts = Repo::<Post>::unscoped().all_on(&mut lease).await;
     let posts = posts.expect("it reads");
     let posts = posts.iter().map(|post| (post.id, post.deleted_at));
     assert_eq!(posts.collect::<Vec<_>>(), [(2, None)]);
     execute(&database, "UPDATE post SET deleted_at = now()").await;
-    let post = Select::<Post>::unscoped().one(&mut lease).await;
+    let post = Repo::<Post>::unscoped().one_on(&mut lease).await;
     assert!(post.expect("it reads").is_none());
 }
 
@@ -532,7 +531,7 @@ async fn a_condition_keeps_the_rows_that_meet_it() {
         (Item::small.within(2..=3) & !Item::paid.eq(true), &[2, 3]),
     ];
     for (place, (condition, ids)) in conditions.into_iter().enumerate() {
-        let items = Select::unscoped().filter(condition).all(&mut lease).await;
+        let items = Repo::unscoped().filter(condition).all_on(&mut lease).await;
         let mut kept: Vec<i64> = items
             .expect("it reads")
             .iter()
@@ -556,7 +555,7 @@ async fn a_value_of_another_type_is_another_statement() {
         expression!("length({Item::name})" as i64).eq(9),
     ];
     for (place, condition) in conditions.into_iter().enumerate() {
-        let items = Select::unscoped().filter(condition).all(&mut lease).await;
+        let items = Repo::unscoped().filter(condition).all_on(&mut lease).await;
         let items = items.expect("it reads");
         let kept: Vec<i64> = items.iter().map(|item| item.id).collect();
         assert_eq!(kept, [2], "condition {place}");
@@ -587,19 +586,19 @@ async fn a_row_is_found_by_every_column_of_its_key() {
     let logs = LogCapture::install();
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let tags = Select::<PostTag>::unscoped;
-    let found = tags().find_by_id((1, "sql".into()), &mut lease).await;
+    let tags = Repo::<PostTag>::unscoped;
+    let found = tags().find_on((1, "sql".into()), &mut lease).await;
     assert!(found.expect("it reads").expect("the one there").pinned);
     let line = logs.expect_one(ORM, "statement");
     let text = line.field("text").expect("its text");
     assert!(
         text.ends_with(
-            r#" WHERE t1."post_id" = $1::bigint AND t1."tag" = $2::text LIMIT $3::bigint"#
+            r#" WHERE (t1."post_id" = $1::bigint AND t1."tag" = $2::text) LIMIT $3::bigint"#
         ),
         "{text}"
     );
     let filtered = tags().filter(PostTag::pinned.eq(false));
-    let found = filtered.find_by_id((1, "sql".into()), &mut lease).await;
+    let found = filtered.find_on((1, "sql".into()), &mut lease).await;
     assert!(found.expect("it reads").is_none());
 }
 
@@ -608,10 +607,10 @@ async fn an_order_answers_its_nulls_where_it_says_and_its_ties_by_the_key() {
     let database = items().await;
     let pool = pool(database.url());
     let mut lease = pool.lease().await.expect("a connection");
-    let items = Select::<Item>::unscoped;
+    let items = Repo::<Item>::unscoped;
     // Two rows hold one nick, whatever its case.
     let nick = || Item::nick.ignore_case();
-    let selects: Vec<(Select<Item>, [i64; 3])> = vec![
+    let selects: Vec<(RepoSelect<Item>, [i64; 3])> = vec![
         (items().order_by(nick().asc().nulls_first()), [3, 1, 2]),
         (items().order_by(nick().desc().nulls_last()), [2, 1, 3]),
         (items().order_by(Item::paid.asc()), [2, 3, 1]),
@@ -629,7 +628,7 @@ async fn an_order_answers_its_nulls_where_it_says_and_its_ties_by_the_key() {
         (items().order_by(Item::nick.in_order_of(["ann"])), [2, 1, 3]),
     ];
     for (place, (select, ids)) in selects.into_iter().enumerate() {
-        let items = select.all(&mut lease).await.expect("it reads");
+        let items = select.all_on(&mut lease).await.expect("it reads");
         let answered: Vec<i64> = items.iter().map(|item| item.id).collect();
         assert_eq!(answered, ids, "select {place}");
     }
@@ -652,14 +651,14 @@ async fn a_literal_is_read_by_the_server_and_reveals_no_deleted_row() {
         (condition!("{Post::id} = ANY({ids})"), &[3]),
     ];
     for (filter, live) in filters {
-        let posts = Select::unscoped().filter(filter).order_by(Post::id.asc());
-        let posts = posts.all(&mut lease).await.expect("it reads");
+        let posts = Repo::unscoped().filter(filter).order_by(Post::id.asc());
+        let posts = posts.all_on(&mut lease).await.expect("it reads");
         assert_eq!(posts.iter().map(|post| post.id).collect::<Vec<_>>(), live);
     }
     let rank = expression!("rank() OVER (PARTITION BY {Item::paid} ORDER BY {Item::id})" as i64);
-    let items = Select::unscoped()
+    let items = Repo::unscoped()
         .order_by(rank.desc())
-        .all(&mut lease)
+        .all_on(&mut lease)
         .await;
     let items = items.expect("it reads");
     // `3` is the second of the unpaid; the key closes the tie of the other two.

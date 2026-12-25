@@ -14,6 +14,8 @@ use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 use crate::action::Action;
 use crate::error::ColumnsRefusedError;
 use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+#[cfg(feature = "orm")]
+use crate::row_rule::{RowRule, RowRuleSet};
 
 /// The `(entity, action)` pairs whose pushed rows an undecidable rule already
 /// refused, so a stream refusing every item files one line, not one per item.
@@ -293,6 +295,9 @@ pub struct Ability {
     /// [`RuleSpec::requires_scope`]: crate::RuleSpec::requires_scope
     withheld: HashMap<(Action, TypeId), Vec<Vec<Scope>>>,
     visitor: bool,
+    /// The rules on the entities the framework's own ORM reads.
+    #[cfg(feature = "orm")]
+    pub(crate) rows: RowRuleSet,
 }
 
 /// The next [`Ability::id`]: never `0`, and never one an earlier ability held.
@@ -305,8 +310,17 @@ impl Default for Ability {
             rules: HashMap::new(),
             withheld: HashMap::new(),
             visitor: false,
+            #[cfg(feature = "orm")]
+            rows: RowRuleSet::default(),
         }
     }
+}
+
+/// What a class is asked of a rule on it, whichever ORM reads its rows.
+struct RuleShape {
+    inverted: bool,
+    /// Whether some row does not meet it.
+    narrowed: bool,
 }
 
 impl Ability {
@@ -317,6 +331,11 @@ impl Ability {
 
     pub(crate) fn add_rule(&mut self, action: Action, class: TypeId, rule: Rule) {
         self.rules.entry((action, class)).or_default().push(rule);
+    }
+
+    #[cfg(feature = "orm")]
+    pub(crate) fn add_row_rule(&mut self, action: Action, entity: TypeId, rule: RowRule) {
+        self.rows.add(action, entity, rule);
     }
 
     /// Record that a grant was withheld for lack of `scopes`. The grant itself
@@ -414,6 +433,8 @@ impl Ability {
     pub(crate) fn intersection(&self, other: &Ability) -> Ability {
         let mut both = Ability {
             visitor: self.visitor || other.visitor,
+            #[cfg(feature = "orm")]
+            rows: self.rows.intersection(&other.rows),
             ..Ability::default()
         };
         let keys: HashSet<(Action, TypeId)> = self
@@ -491,15 +512,37 @@ impl Ability {
             .flatten()
     }
 
+    /// The shape of each rule a concrete `action` reads on `class`.
+    fn shapes_for(&self, action: Action, class: TypeId) -> impl Iterator<Item = RuleShape> {
+        let rules = self.rules_for(action, class).map(|rule| RuleShape {
+            inverted: rule.inverted,
+            narrowed: rule.when.is_some(),
+        });
+        #[cfg(feature = "orm")]
+        let rules = rules.chain(self.rows.of(action, class).map(|rule| RuleShape {
+            inverted: rule.inverted,
+            narrowed: rule.narrowed(),
+        }));
+        rules
+    }
+
+    /// Whether some rule names `action` itself on `class`, and not the wildcard alone.
+    fn names(&self, action: Action, class: TypeId) -> bool {
+        let named = self.rules.contains_key(&(action, class));
+        #[cfg(feature = "orm")]
+        let named = named || self.rows.names(action, class);
+        named
+    }
+
     /// The concrete actions a site gated on `action` holds a caller to. All four
     /// for [`Action::Manage`], but where no rule names one of them: each then
     /// reads the wildcard's rules alike, and `Read` says it for the others.
-    fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
+    pub(crate) fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
         match action {
             Action::Manage
                 if !Action::CONCRETE
                     .iter()
-                    .any(|&concrete| self.rules.contains_key(&(concrete, class))) =>
+                    .any(|&concrete| self.names(concrete, class)) =>
             {
                 &[Action::Read]
             }
@@ -520,8 +563,8 @@ impl Ability {
     pub fn can_class(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().all(|&action| {
             let mut granted = false;
-            for rule in self.rules_for(action, class) {
-                if rule.inverted && rule.when.is_none() {
+            for rule in self.shapes_for(action, class) {
+                if rule.inverted && !rule.narrowed {
                     return false;
                 }
                 granted |= !rule.inverted;
@@ -534,8 +577,8 @@ impl Ability {
     /// matches every row, so no grant and no scope lifts it.
     pub(crate) fn denied_outright(&self, action: Action, class: TypeId) -> bool {
         self.actions_at_site(action, class).iter().any(|&action| {
-            self.rules_for(action, class)
-                .any(|rule| rule.inverted && rule.when.is_none())
+            self.shapes_for(action, class)
+                .any(|rule| rule.inverted && !rule.narrowed)
         })
     }
 

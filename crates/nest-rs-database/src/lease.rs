@@ -15,7 +15,7 @@ use crate::connection::Connection;
 use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::entity::{Entity, EntityInfo};
+use crate::entity::EntityInfo;
 use crate::pool::Shared;
 use crate::row_reader::{self, RowReader};
 use crate::statement::{Kind, Statement};
@@ -102,25 +102,24 @@ impl Lease {
         self.read(&Arc::new(statement.clone()), counted).await
     }
 
-    /// The rows of `E` that `statement` answers.
-    pub(crate) async fn rows<E: Entity>(
+    /// What `read` makes of each row `statement` answers.
+    pub async fn answered<T>(
         &mut self,
         statement: Statement,
-    ) -> Result<Vec<E>, EngineError> {
-        let read = |answer| row_reader::rows(answer, E::info(), E::read);
-        self.read(&Arc::new(statement), read).await
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+    ) -> Result<Vec<T>, EngineError> {
+        self.checked(statement, read, Ok).await
     }
 
     /// What `read` makes of the one row of `entity` that `statement` finds by a key, where there
     /// is one. Where the table lets several hold it, that is refused, and none is written.
-    pub(crate) async fn one<T>(
+    pub async fn one<T>(
         &mut self,
         statement: Statement,
         entity: &'static EntityInfo,
         read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<Option<T>, EngineError> {
-        let read = |answer| {
-            let mut rows = row_reader::rows(answer, entity, read)?;
+        let one = |mut rows: Vec<T>| {
             if rows.len() > 1 {
                 let name = entity.name;
                 let said = format!("several rows of `{name}` hold the key it is found by");
@@ -128,7 +127,7 @@ impl Lease {
             }
             Ok(rows.pop())
         };
-        self.read(&Arc::new(statement), read).await
+        self.checked(statement, read, one).await
     }
 
     /// What `read` makes of the one row of `entity` that `statement` inserts.
@@ -138,18 +137,29 @@ impl Lease {
         entity: &'static EntityInfo,
         read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let none = || {
-            let said = format!(
-                "a trigger of its table kept the row of `{}` out",
-                entity.name
-            );
-            EngineError::met(ErrorClass::Refused, said)
+        let one = |mut rows: Vec<T>| {
+            rows.pop().ok_or_else(|| {
+                let name = entity.name;
+                let said = format!("a trigger of its table kept the row of `{name}` out");
+                EngineError::met(ErrorClass::Refused, said)
+            })
         };
-        let read = |answer| {
-            let mut rows = row_reader::rows(answer, entity, read)?;
-            rows.pop().ok_or_else(none)
+        self.checked(statement, read, one).await
+    }
+
+    /// What `check` makes of the rows `statement` answers, each as `read` reads it.
+    async fn checked<T, A>(
+        &mut self,
+        statement: Statement,
+        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
+        check: impl FnOnce(Vec<T>) -> Result<A, EngineError>,
+    ) -> Result<A, EngineError> {
+        let statement = Arc::new(statement);
+        let read = |answer| match &statement.bound {
+            Some(bound) => check(row_reader::rows(answer, bound, read)?),
+            None => check(Vec::new()),
         };
-        self.read(&Arc::new(statement), read).await
+        self.read(&statement, read).await
     }
 
     /// What `work` answers in the transaction open, or in one of its own, kept where it is `Ok`.

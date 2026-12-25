@@ -3,10 +3,11 @@
 use std::marker::PhantomData;
 
 use crate::changeset::Changeset;
-use crate::condition::Node;
+use crate::criteria::Criteria;
 use crate::engine_error::EngineError;
 use crate::entity::{Entity, keyed};
 use crate::lease::Lease;
+use crate::row_filter::RowFilter;
 use crate::settable::Settable;
 use crate::statement::Statement;
 use crate::table;
@@ -36,7 +37,7 @@ use crate::table;
 /// ```
 #[must_use = "nothing is written until something is set, and it runs"]
 pub struct Update<E, S = Unset> {
-    found: Vec<Node>,
+    found: Criteria,
     changes: Changeset,
     of: PhantomData<fn() -> (E, S)>,
 }
@@ -51,12 +52,14 @@ impl<E: Entity> Update<E> {
     /// The live row whose key is `id`, whoever asks: which rows a caller may update comes with
     /// `Repo`.
     pub fn unscoped(id: E::Key) -> Self {
-        Self::of(keyed::<E>(id), Changeset::default())
+        let mut found = Criteria::default();
+        found.filter(keyed::<E>(id));
+        Self::of(found, Changeset::default())
     }
 }
 
 impl<E: Entity, S> Update<E, S> {
-    fn of(found: Vec<Node>, changes: Changeset) -> Self {
+    fn of(found: Criteria, changes: Changeset) -> Self {
         Self {
             found,
             changes,
@@ -85,12 +88,12 @@ impl<E: Entity> Update<E, Set> {
     /// The statement that updates it, or reads it where nothing is set: `updated_at` is then
     /// left as it stands too.
     pub fn statement(mut self) -> Statement {
-        let entity = E::info();
+        let (entity, filter) = (E::info(), RowFilter::unscoped());
         if self.changes.is_empty() {
-            return Statement::select(table::rows(entity, self.found));
+            return Statement::rows(entity, filter, self.found);
         }
         self.changes.stamp(entity, entity.updated_at);
-        table::update(entity, self.changes, self.found)
+        table::update(entity, filter, self.changes, self.found.conditions)
     }
 
     /// Update it, and answer it as it then stands, or `None` where no live row is found.

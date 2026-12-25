@@ -1,9 +1,11 @@
-//! [`BelongsTo`] — the row of another entity a column points to, and what deleting that
-//! row does.
+//! [`BelongsTo`] — the row of another entity a column points to, what a condition asks of it,
+//! and what deleting it does.
 
 use std::fmt;
 use std::marker::PhantomData;
 
+use crate::column_name::ColumnName;
+use crate::condition::{Condition, Node};
 use crate::entity::{Entity, EntityInfo};
 use crate::value::{ColumnType, Scalar};
 
@@ -40,6 +42,53 @@ where
     <R::To as Entity>::Key: FoundBy<K::Scalar>,
 {
     <R::To as Entity>::info
+}
+
+/// A relation of `E`, which a condition asks something of: `R` is what it points through.
+pub struct Relation<E, R> {
+    key: ColumnName,
+    of: PhantomData<fn() -> (E, R)>,
+}
+
+impl<E, R> Relation<E, R> {
+    /// The one through the column `key`, which `#[entity]` alone writes, having checked it.
+    #[doc(hidden)]
+    pub const fn __nestrs_named(key: &'static str) -> Self {
+        Self {
+            key: ColumnName::new(key),
+            of: PhantomData,
+        }
+    }
+}
+
+impl<E, R> Clone for Relation<E, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<E, R> Copy for Relation<E, R> {}
+
+impl<E, T: Entity> Relation<E, BelongsTo<T>> {
+    /// The rows that point to one of `T` meeting `condition`: a live one, which their reader may
+    /// read. It is true or false of every row, one that points to none having none.
+    pub fn has(self, condition: Condition<T>) -> Condition<E> {
+        Condition::new(Node::Related(Box::new(Related {
+            key: self.key,
+            target: T::info,
+            condition: condition.node,
+        })))
+    }
+}
+
+/// The row a column points to, and what is asked of it.
+#[derive(Clone)]
+pub(crate) struct Related {
+    /// The column pointing to it.
+    pub(crate) key: ColumnName,
+    /// Its entity, whose key is one column.
+    pub(crate) target: fn() -> &'static EntityInfo,
+    pub(crate) condition: Node,
 }
 
 /// What deleting a row does to the rows that point to it.

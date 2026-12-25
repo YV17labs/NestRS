@@ -1,7 +1,8 @@
 //! What each condition writes, always one operand, and the values bound beside it.
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Date, Entity, Select, SqlType, Timestamp, Value};
+use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -41,10 +42,10 @@ fn texts(values: &[&str]) -> Value {
 
 /// What a select filtered by each of `conditions` writes past its live rows.
 fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (String, Vec<Value>) {
-    let all = Select::<E>::unscoped();
-    let select = conditions.into_iter().fold(all, Select::filter);
-    let statement = select.statement();
-    let head = Select::<E>::unscoped().statement();
+    let all = Repo::<E>::unscoped();
+    let select = conditions.into_iter().fold(all, RepoSelect::filter);
+    let statement = select.statement().unwrap();
+    let head = Repo::<E>::unscoped().statement().unwrap();
     let past = statement.text().strip_prefix(head.text());
     let past = past.expect("the select of its live rows");
     (past.to_owned(), statement.values().to_vec())

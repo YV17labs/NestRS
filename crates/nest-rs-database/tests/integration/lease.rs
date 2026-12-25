@@ -9,8 +9,10 @@ use std::time::Duration;
 use nest_rs_core::client_operation::{ClientOperation, DB_QUERY_SUMMARY};
 use nest_rs_database::__private::target::{DATABASE, ORM};
 use nest_rs_database::__private::{
-    Condition, DatabaseConfig, DatabasePool, ErrorClass, Insert, Lease, Select, Statement,
+    Condition, DatabaseConfig, DatabasePool, EngineError, Entity as _, ErrorClass, Insert, Lease,
+    Statement,
 };
+use nest_rs_orm::__private::{Repo, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::LogCapture;
 
@@ -163,9 +165,15 @@ struct Post {
 }
 
 /// A read binding one value more than a statement carries.
-fn crowded() -> Select<Post> {
+fn crowded() -> RepoSelect<Post> {
     let ids = (0..65_536).map(|id| Post::id.eq(id));
-    Select::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
+    Repo::unscoped().filter(ids.fold(Condition::never(), |any, one| any | one))
+}
+
+/// What `select` reads on `lease`.
+async fn read(select: RepoSelect<Post>, lease: &mut Lease) -> Result<Vec<Post>, EngineError> {
+    let statement = select.statement().expect("everyone's rows");
+    lease.answered(statement, Post::read).await
 }
 
 /// Whether anything `peer` was sent was prepared, as whatever holds a value is.
@@ -194,7 +202,7 @@ impl Step {
             Self::Read => READ,
             Self::Write => WRITE,
             Self::Crowded => {
-                let refused = crowded().all(lease).await.map(drop);
+                let refused = read(crowded(), lease).await.map(drop);
                 let refused = refused.expect_err("it holds too much").class();
                 assert_eq!(refused, ErrorClass::TooLarge);
                 assert!(!refused.may_clear());
@@ -264,7 +272,7 @@ async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
         Post::title.is_in(["a", &marked]),
         condition!("lower({Post::title}) = {marked}"),
     ] {
-        let refused = Select::<Post>::unscoped().filter(asked).one(&mut lease);
+        let refused = read(Repo::unscoped().filter(asked), &mut lease);
         let refused = refused.await.map(drop).expect_err("no text holds it");
         assert_eq!(refused.class(), ErrorClass::Unwritable);
         assert!(!refused.class().may_clear());

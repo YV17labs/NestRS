@@ -17,7 +17,7 @@ use sqlx::{
 
 use crate::config::{DatabaseConfig, Pooler};
 use crate::engine::{Answer, Catalog, Engine, Ran, Session};
-use crate::engine_error::{At, EngineError, ErrorClass};
+use crate::engine_error::{At, EngineError, ErrorClass, Names};
 use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::statement::Statement;
@@ -296,9 +296,14 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
         (_, "40001" | "40P01") => ErrorClass::Conflict,
         (_, "57014") => ErrorClass::Cancelled,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
+        // The second is what `ON DELETE RESTRICT` raises.
+        (_, "23503" | "23001") => ErrorClass::ForeignKeyViolation,
+        // A null, a check, and the class of what no column holds.
+        (_, "23502" | "23514") => ErrorClass::Rejected,
+        (_, code) if code.starts_with("22") => ErrorClass::Rejected,
         _ => ErrorClass::Refused,
     };
-    let names: Vec<String> = [
+    let said: Vec<String> = [
         ("constraint", server.constraint()),
         ("table", server.table()),
         ("column", server.column()),
@@ -306,8 +311,9 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     .into_iter()
     .filter_map(|(what, name)| Some(format!("{what} {:?}", name?)))
     .collect();
-    let names = (!names.is_empty()).then(|| format!(" on {}", names.join(", ")));
-    let refused = EngineError::refused(class, server.code(), &names.unwrap_or_default());
+    let said = (!said.is_empty()).then(|| format!(" on {}", said.join(", ")));
+    let refused = EngineError::refused(class, server.code(), &said.unwrap_or_default());
+    let refused = refused.naming(named(server));
     match (server.code(), server.position()) {
         // Another type, one of the same kind, no such type, no such schema.
         ("42804" | "42846" | "42704" | "3F000", Some(PgErrorPosition::Original(at))) => {
@@ -318,6 +324,14 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
 }
 
 const UNIQUE_VIOLATION: &str = "23505";
+
+fn named(server: &PgDatabaseError) -> Names {
+    Names {
+        constraint: server.constraint().map(Into::into),
+        table: server.table().map(Into::into),
+        column: server.column().map(Into::into),
+    }
+}
 
 /// That another row of `entity` holds the same values of a unique key, by the fields they are
 /// in: the server's detail names their columns, `Key (org_id, slug)=(…)`, then quotes the
@@ -345,11 +359,8 @@ fn held_alike(met: &SqlxError, entity: &EntityInfo) -> Option<EngineError> {
         ": another row holds the same {}",
         fields.collect::<Vec<_>>().join(" and ")
     );
-    Some(EngineError::refused(
-        ErrorClass::UniqueViolation,
-        UNIQUE_VIOLATION,
-        &said,
-    ))
+    let refused = EngineError::refused(ErrorClass::UniqueViolation, UNIQUE_VIOLATION, &said);
+    Some(refused.naming(named(server)))
 }
 
 fn server(met: &SqlxError) -> Option<&PgDatabaseError> {

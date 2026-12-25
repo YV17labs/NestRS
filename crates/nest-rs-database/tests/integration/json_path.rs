@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Json, Select, SqlType, Value};
+use nest_rs_database::__private::{Condition, Json, SqlType, Value};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::{column_type, condition, entity};
 use serde::{Deserialize, Serialize};
 
@@ -95,7 +96,7 @@ fn a_path_is_bound_and_never_written() {
         ),
     ];
     for (condition, operand, values) in conditions {
-        let statement = Select::unscoped().filter(condition).statement();
+        let statement = Repo::unscoped().filter(condition).statement().unwrap();
         let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &*values));
     }
@@ -166,7 +167,7 @@ fn what_a_document_could_not_give_back_is_refused_wherever_it_stands() {
         ),
     ];
     for (place, (condition, has_one)) in conditions.into_iter().enumerate() {
-        let statement = Select::unscoped().filter(condition).statement();
+        let statement = Repo::unscoped().filter(condition).statement().unwrap();
         let written = statement.values().last();
         let sent = matches!(written, Some(Value::Json(_)));
         let refused = matches!(written, Some(Value::Refused(SqlType::Json, _)));
@@ -211,7 +212,7 @@ fn a_type_stored_as_a_document_is_asked_through_its_paths() {
         ),
     ];
     for (condition, operand, value) in conditions {
-        let statement = Select::unscoped().filter(condition).statement();
+        let statement = Repo::unscoped().filter(condition).statement().unwrap();
         let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
         assert_eq!((written, statement.values()), (operand, &[value][..]));
     }
@@ -242,7 +243,7 @@ fn a_secret_is_refused_whichever_way_its_document_is_bound() {
             ),
         ];
         conditions.map(|(way, condition)| {
-            let statement = Select::unscoped().filter(condition).statement();
+            let statement = Repo::unscoped().filter(condition).statement().unwrap();
             (way, statement.values()[0].clone())
         })
     };

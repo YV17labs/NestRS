@@ -54,7 +54,8 @@ pub(crate) fn kept(value: &impl Serialize) -> Value {
 /// is rounded, as serde_json reads it: keep it as a `Decimal`, which is a text there.
 ///
 /// ```
-/// use nest_rs_database::__private::{Json, Select};
+/// use nest_rs_database::__private::Json;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;
 /// use serde::{Deserialize, Serialize};
 ///
@@ -74,7 +75,7 @@ pub(crate) fn kept(value: &impl Serialize) -> Value {
 ///
 /// let dark = User::preferences.path("theme").eq("dark");
 /// let few = User::preferences.path("retries").lt(3);
-/// let users = Select::<User>::unscoped().filter(dark & few).statement();
+/// let users = Repo::<User>::unscoped().filter(dark & few).statement().unwrap();
 /// assert!(users.text().contains(r#"t1."preferences" @> ($1::jsonb)"#));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

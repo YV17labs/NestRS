@@ -15,7 +15,8 @@ use crate::value::{ColumnType, Equal, Scalar, SqlType, Value};
 /// A value kept in one column or in several, never null.
 ///
 /// ```
-/// use nest_rs_database::__private::{Entity, Select};
+/// use nest_rs_database::__private::Entity;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{column_group, entity};
 ///
 /// #[column_group]
@@ -34,7 +35,7 @@ use crate::value::{ColumnType, Equal, Scalar, SqlType, Value};
 /// assert_eq!(Customer::info().columns[2].name.to_string(), "shipping_city");
 ///
 /// let near = Customer::shipping.city.eq("Lyon") & Customer::billing.is_null();
-/// let near = Select::<Customer>::unscoped().filter(near).statement();
+/// let near = Repo::<Customer>::unscoped().filter(near).statement().unwrap();
 /// assert!(near.text().contains(r#"t1."shipping_city" = $1::text"#));
 /// ```
 #[diagnostic::on_unimplemented(

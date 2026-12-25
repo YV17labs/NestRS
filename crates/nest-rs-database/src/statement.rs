@@ -5,7 +5,6 @@ use std::fmt;
 
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
-use crate::sql::Sql;
 use crate::table;
 use crate::value::{SqlType, Value};
 
@@ -67,7 +66,7 @@ impl Binding {
         if self.read.is_some() && place < self.entity.columns.len() {
             return self.entity.unreadable(place, holds);
         }
-        let said = format!("what a statement computes beside a row holds {holds}");
+        let said = format!("what the statement computes beside a row holds {holds}");
         EngineError::met(ErrorClass::Unreadable, said)
     }
 }
@@ -112,22 +111,6 @@ impl Statement {
             collection,
             text: Cow::Borrowed(text),
             bound: None,
-        }
-    }
-
-    /// The select `sql` holds.
-    pub(crate) fn select(sql: Sql) -> Self {
-        Self::of(Kind::Read, "SELECT", sql)
-    }
-
-    /// The one `sql` holds.
-    pub(crate) fn of(kind: Kind, operation: &'static str, sql: Sql) -> Self {
-        Self {
-            kind,
-            operation,
-            collection: Some(sql.collection),
-            text: Cow::Owned(sql.text),
-            bound: Some(sql.bound),
         }
     }
 

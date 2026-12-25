@@ -1,8 +1,7 @@
 //! What a field standing over several columns says of each, and asks of them together.
 
-use nest_rs_database::__private::{
-    BelongsTo, Condition, Entity as _, IndexInfo, Select, Timestamp, Value,
-};
+use nest_rs_database::__private::{BelongsTo, Condition, Entity as _, IndexInfo, Timestamp, Value};
+use nest_rs_orm::__private::Repo;
 use nest_rs_orm_macros::{column_enum, column_group, column_type, entity};
 
 #[column_group]
@@ -75,8 +74,8 @@ fn a_group_is_its_columns() {
         ),
     ];
     for (condition, operand, values) in conditions {
-        let select = Select::unscoped().order_by(Customer::billing.city.asc().nulls_last());
-        let statement = select.filter(condition).statement();
+        let select = Repo::unscoped().order_by(Customer::billing.city.asc().nulls_last());
+        let statement = select.filter(condition).statement().unwrap();
         let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
         let (written, _) = written.split_once(" ORDER BY ").expect("an order");
         assert_eq!((written, statement.values()), (operand, &*values));
@@ -119,7 +118,7 @@ struct Place {
 fn a_member_s_type_bears_any_name() {
     let north = Place::at.north.eq(named_as_a_parameter::N::North);
     let east = Place::at.east.contains("st");
-    let statement = Select::unscoped().filter(north & east).statement();
+    let statement = Repo::unscoped().filter(north & east).statement().unwrap();
     let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
     assert_eq!(
         written,
@@ -161,8 +160,8 @@ fn a_field_after_a_group_is_still_its_own_column() {
         ]
     );
 
-    let orders = Select::<Order>::unscoped().order_by(Order::email.asc());
-    let statement = orders.statement();
+    let orders = Repo::<Order>::unscoped().order_by(Order::email.asc());
+    let statement = orders.statement().unwrap();
     let (_, written) = statement.text().split_once(" WHERE ").expect("a filter");
     assert_eq!(
         written,

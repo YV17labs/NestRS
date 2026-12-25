@@ -18,7 +18,7 @@ use crate::value::{
 /// valid.
 ///
 /// ```
-/// use nest_rs_database::__private::Select;
+/// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::{column_type, entity};
 ///
 /// #[column_type(String)]
@@ -39,8 +39,8 @@ use crate::value::{
 /// }
 ///
 /// let email = Email::try_from(String::from("zoe@example.com"))?;
-/// let users = Select::<User>::unscoped().filter(User::email.eq(email));
-/// assert!(users.statement().text().ends_with(r#" WHERE t1."email" = $1::text"#));
+/// let users = Repo::<User>::unscoped().filter(User::email.eq(email));
+/// assert!(users.statement().unwrap().text().ends_with(r#" WHERE t1."email" = $1::text"#));
 ///
 /// let refused = serde_json::from_str::<Email>(r#""zoe""#).unwrap_err();
 /// assert!(refused.to_string().starts_with("this is no `Email`"));

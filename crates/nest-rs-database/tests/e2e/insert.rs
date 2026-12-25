@@ -1,8 +1,9 @@
 //! A row inserted on a real server is kept as its fields read it, or not at all.
 
-use nest_rs_database::__private::{EngineError, ErrorClass, Insert, Select, Statement};
+use nest_rs_database::__private::{EngineError, ErrorClass, Insert, Statement};
+use nest_rs_orm::__private::Repo;
 
-use crate::harness::{Post, define, new, posts};
+use crate::harness::{OnLease as _, Post, define, new, posts};
 
 fn unread(refused: Result<Post, EngineError>) -> String {
     refused
@@ -18,13 +19,13 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     let lease = &mut lease;
     define(lease, "ALTER TABLE post ALTER ratio SET DEFAULT 'NaN'").await;
     let insert = || Insert::unscoped(new("a"));
-    let rows = Select::<Post>::unscoped;
+    let rows = Repo::<Post>::unscoped;
 
     assert_eq!(
         unread(insert().run(lease).await),
         "`Post.ratio` reads double precision, and its column holds a NaN, so the write is not kept"
     );
-    assert_eq!(rows().all(lease).await.expect("it reads"), []);
+    assert_eq!(rows().all_on(lease).await.expect("it reads"), []);
 
     lease.run(&Statement::begin()).await.expect("it opens");
     let kept = insert().set(Post::ratio, 0.5).run(lease).await;
@@ -33,7 +34,7 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     let undone = lease.run(&Statement::commit()).await;
     let undone = undone.expect_err("one of its rows is missing");
     assert_eq!(undone.class(), ErrorClass::TransactionAborted);
-    assert_eq!(rows().all(lease).await.expect("it reads"), []);
+    assert_eq!(rows().all_on(lease).await.expect("it reads"), []);
 
     define(
         lease,

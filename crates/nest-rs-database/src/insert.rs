@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Node, Op};
+use crate::criteria::Criteria;
 use crate::engine_error::EngineError;
 use crate::entity::Entity;
 use crate::expression::Expr;
@@ -12,6 +13,7 @@ use crate::insert_or_existing::InsertOrExisting;
 use crate::insert_or_update::InsertOrUpdate;
 use crate::insertion::Insertion;
 use crate::lease::Lease;
+use crate::row_filter::RowFilter;
 use crate::settable::Settable;
 use crate::statement::Statement;
 use crate::table;
@@ -130,8 +132,9 @@ impl<E: Entity> Insert<E> {
         let (entity, row) = (E::info(), self.row());
         // A null equals nothing, so an insert holding one in its key meets no row.
         let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
-        let held = row.given(key).map(held).collect();
-        let met = Statement::select(table::rows(entity, held));
+        let mut met = Criteria::default();
+        met.conditions.extend(row.given(key).map(held));
+        let met = Statement::rows(entity, RowFilter::unscoped(), met);
         let insert = table::insert_unless_met(entity, row.clone(), key);
         lease
             .in_transaction(async |lease: &mut Lease| {

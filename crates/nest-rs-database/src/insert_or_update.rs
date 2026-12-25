@@ -105,7 +105,7 @@ impl<E: Entity> InsertOrUpdate<E> {
         }
         let read = |row: &mut RowReader<'_>| {
             let read = E::read(row)?;
-            let inserted = row.beside::<bool>()?;
+            let inserted = row.read::<bool>()?;
             Ok((if inserted {
                 Upsertion::New
             } else {

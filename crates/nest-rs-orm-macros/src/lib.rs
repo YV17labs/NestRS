@@ -38,7 +38,7 @@ mod relation;
 /// and `#[column(name = "updated_at")]`.
 ///
 /// Beside `Post` stands `NewPost`, what an insert takes: every column but the key `id`, the
-/// three dates and those marked `default`, `granted` or `generated`. The insert's `.set`
+/// three dates and those marked `default`, `granted`, `tenant` or `generated`. The insert's `.set`
 /// reaches each one left out, but a generated one. `NewPost::from(post)` copies a row, and
 /// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
@@ -58,6 +58,8 @@ mod relation;
 ///   table's own default fills it, or the value does, computed at each insert.
 /// - `granted` — an insert leaves the column out: what its caller is granted fills it, which
 ///   comes with `Repo`, and `.set` does until then.
+/// - `tenant` — the row belongs to the tenant this column names, which an insert leaves out as
+///   one `granted`: a rule written on that tenant reaches its rows alone. A row has one.
 /// - `generated` — the database computes the column: it is read, never written, so it is
 ///   none a delete writes (`deleted_at`, the key of a relation saying `set_null`).
 /// - `unique`, `index` — no two live rows hold the same value, or rows are found fast by it.
@@ -74,10 +76,12 @@ mod relation;
 /// - `on_delete = cascade` — deleting the row pointed to deletes this one; `set_null`
 ///   empties the key instead, and `restrict`, when unsaid, refuses to delete it.
 ///
-/// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column, under
-/// the field's name and visibility: a method of the entity cannot take a column's name. Any
-/// other derive stands under `#[entity]`: above it, it would read the relations, which are
-/// taken off.
+/// The entity gets `Clone` and `Debug`, as `NewPost` does, and one constant per column and per
+/// relation, under the field's name and visibility: a method of the entity cannot take a
+/// column's name. A condition asks something of the row a relation points to,
+/// `Post::author.has(User::banned.eq(false))`. `Post` is a value too, which a rule on its rows
+/// names. Any other derive stands under `#[entity]`: above it, it would read the relations,
+/// which are taken off.
 #[proc_macro_attribute]
 pub fn entity(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entity::entity(args.into(), input.into())).into()

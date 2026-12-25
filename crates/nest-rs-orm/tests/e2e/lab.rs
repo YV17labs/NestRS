@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use nest_rs_config::{ConfigService, Environment};
 use nest_rs_core::EnvPrefix;
-use nest_rs_database::__private::{DatabaseConfig, DirectDialer};
-use nest_rs_orm::__private::{TestDatabase, Waits};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, DirectDialer};
+use nest_rs_orm::__private::{Migration, TestDatabase, Waits};
 use nest_rs_testing::{load_project_env, url_as, wait_for};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Executor as _, FromRow};
@@ -50,10 +50,20 @@ SELECT line FROM (
 
 impl Lab {
     pub(crate) async fn new() -> Self {
-        let database = TestDatabase::create_with(server(), &[]).await;
+        Self::holding(&[]).await
+    }
+
+    /// One holding what `list` makes.
+    pub(crate) async fn holding(list: &'static [Migration]) -> Self {
+        let database = TestDatabase::create_with(server(), list).await;
         let database = database.expect("a database of the test's own");
         let session = session(database.url()).await;
         Self { session, database }
+    }
+
+    /// The pool of an app on it.
+    pub(crate) fn pool(&self) -> DatabasePool {
+        DatabasePool::new(&at(self.url())).expect("a URL it takes")
     }
 
     pub(crate) fn url(&self) -> &str {

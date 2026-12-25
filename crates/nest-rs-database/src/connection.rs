@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use nest_rs_core::{SHUTDOWN_SETTLE_TIMEOUT, Unanswered, contained_panic, within};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use crate::engine::{Answer, Catalog, Ran, Session};
 use crate::engine_error::{EngineError, ErrorClass};
@@ -30,8 +30,22 @@ pub(crate) struct Connection {
 enum Held {
     Here(Box<dyn Session>),
     /// Its caller gave up on a statement, which ends without it and gives the session back.
-    Ending(oneshot::Receiver<Box<dyn Session>>),
+    Ending(Ending),
     Closed,
+}
+
+/// A statement its caller gave up on, until the server answered it.
+struct Ending {
+    statement: Arc<Statement>,
+    started: Instant,
+    ran: oneshot::Receiver<Result<Ran, EngineError>>,
+}
+
+/// A statement that failed once its caller gave up on it.
+pub(crate) struct GivenUp {
+    pub(crate) statement: Arc<Statement>,
+    pub(crate) started: std::time::Instant,
+    pub(crate) met: EngineError,
 }
 
 impl Connection {
@@ -77,37 +91,50 @@ impl Connection {
     }
 
     /// Run `statement`, for `wait` at most. Dropped before it answers, it ends all the same,
-    /// within that wait and while this connection is held, and the next one waits for it.
+    /// within that wait and while this connection is held: [`given_up`](Self::given_up) says how,
+    /// and is asked before the next one runs.
     pub(crate) async fn run(
         &mut self,
         statement: &Arc<Statement>,
         wait: Duration,
     ) -> Result<Answer, EngineError> {
-        let until = Instant::now() + wait;
-        let session = self.session(until).await?;
+        let session = self.session()?;
+        let started = Instant::now();
         let mut running = Running {
             ran: session.run(Arc::clone(statement)),
-            until,
+            statement,
+            started,
+            until: started + wait,
             session: &mut self.session,
             ended: false,
         };
-        let ran = ended(until, &mut running.ran).await;
+        let ran = ended(running.until, &mut running.ran).await;
         running.ended = true;
         drop(running);
         let (session, answer) = ran?;
-        if !answer.as_ref().is_err_and(lost) {
-            self.session = Held::Here(session);
-            self.answered = Instant::now();
-        }
-        answer
+        self.kept(session, answer)
     }
 
-    /// Wait for the end of a statement its caller gave up on: whether the connection is open.
-    pub(crate) async fn settled(&mut self, wait: Duration) -> bool {
-        let session = self.session(Instant::now() + wait).await;
-        let open = session.is_ok();
-        self.session = session.map_or(Held::Closed, Held::Here);
-        open
+    /// Wait, for `wait` at most, for the end of a statement its caller gave up on, and answer how
+    /// it failed, where it did.
+    pub(crate) async fn given_up(&mut self, wait: Duration) -> Option<GivenUp> {
+        let Held::Ending(ending) = &mut self.session else {
+            return None;
+        };
+        // Awaited where it stands: a caller giving up here loses nothing of it.
+        let ran = match timeout(wait, &mut ending.ran).await {
+            Ok(ran) => ran.unwrap_or_else(|_| Err(gone())),
+            Err(_) => Err(EngineError::unanswered()),
+        };
+        let (statement, started) = (Arc::clone(&ending.statement), ending.started.into_std());
+        self.session = Held::Closed;
+        let answer = ran.and_then(|(session, answer)| self.kept(session, answer));
+        let met = answer.err()?;
+        Some(GivenUp {
+            statement,
+            started,
+            met,
+        })
     }
 
     /// What the database holds under the table of each of `entities`, read for `wait` at most.
@@ -134,27 +161,25 @@ impl Connection {
         }
     }
 
-    /// Its session, out of it, once the server answered what it was asked before.
-    async fn session(&mut self, until: Instant) -> Result<Box<dyn Session>, EngineError> {
-        if let Held::Ending(ending) = &mut self.session {
-            // Awaited where it stands: a caller giving up here loses nothing of it.
-            let ended = tokio::time::timeout_at(until, ending).await;
-            self.session = match ended {
-                Ok(Ok(session)) => Held::Here(session),
-                Ok(Err(_)) => Held::Closed,
-                Err(_) => {
-                    self.session = Held::Closed;
-                    return Err(EngineError::unanswered());
-                }
-            };
-        }
+    /// Its session, out of it.
+    fn session(&mut self) -> Result<Box<dyn Session>, EngineError> {
         match mem::replace(&mut self.session, Held::Closed) {
             Held::Here(session) => Ok(session),
-            _ => Err(EngineError::met(
-                ErrorClass::ConnectionLost,
-                "the connection was lost with an earlier statement",
-            )),
+            _ => Err(gone()),
         }
+    }
+
+    /// `answer`, its `session` back in this connection where there is more to say on it.
+    fn kept<T>(
+        &mut self,
+        session: Box<dyn Session>,
+        answer: Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        if !answer.as_ref().is_err_and(lost) {
+            self.session = Held::Here(session);
+            self.answered = Instant::now();
+        }
+        answer
     }
 
     /// One exchange with the server. The session leaves the connection for its length
@@ -165,16 +190,17 @@ impl Connection {
         wait: Duration,
         ask: impl for<'s> FnOnce(&'s mut dyn Session) -> BoxFuture<'s, Result<T, EngineError>>,
     ) -> Result<T, EngineError> {
-        let until = Instant::now() + wait;
-        let mut session = self.session(until).await?;
-        let left = until.saturating_duration_since(Instant::now());
-        let answer = answered(left, ask(&mut *session)).await;
-        if !answer.as_ref().is_err_and(lost) {
-            self.session = Held::Here(session);
-            self.answered = Instant::now();
-        }
-        answer
+        let mut session = self.session()?;
+        let answer = answered(wait, ask(&mut *session)).await;
+        self.kept(session, answer)
     }
+}
+
+fn gone() -> EngineError {
+    EngineError::met(
+        ErrorClass::ConnectionLost,
+        "the connection was lost with an earlier statement",
+    )
 }
 
 /// Whether `met` leaves nothing of its connection to speak on.
@@ -188,6 +214,8 @@ fn lost(met: &EngineError) -> bool {
 /// A statement running on the session it took out of a connection.
 struct Running<'a> {
     ran: BoxFuture<'static, Ran>,
+    statement: &'a Arc<Statement>,
+    started: Instant,
     until: Instant,
     session: &'a mut Held,
     ended: bool,
@@ -202,18 +230,18 @@ impl Drop for Running<'_> {
         };
         let (ran, until) = (mem::replace(&mut self.ran, pending().boxed()), self.until);
         let (mut back, ending) = oneshot::channel();
-        *self.session = Held::Ending(ending);
+        *self.session = Held::Ending(Ending {
+            statement: Arc::clone(self.statement),
+            started: self.started,
+            ran: ending,
+        });
         runtime.spawn(async move {
             let ran = tokio::select! {
                 biased;
                 () = back.closed() => return,
                 ran = ended(until, ran) => ran,
             };
-            if let Ok((session, answer)) = ran
-                && !answer.as_ref().is_err_and(lost)
-            {
-                drop(back.send(session));
-            }
+            drop(back.send(ran));
         });
     }
 }

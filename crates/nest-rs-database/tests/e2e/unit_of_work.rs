@@ -15,7 +15,7 @@ use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
     after_commit, atomic, current_executor, run_unit,
 };
-use nest_rs_testing::{EphemeralDatabase, LogCapture, wait_for};
+use nest_rs_testing::{CapturedEvent, EphemeralDatabase, LogCapture, wait_for};
 use tokio::time::timeout;
 
 use crate::harness::{LONG, asked, count, execute, notes, pool, said};
@@ -31,6 +31,11 @@ const INSERT: Statement = insert("INSERT INTO notes DEFAULT VALUES");
 const TAKEN: Statement = insert("INSERT INTO notes VALUES (1000)");
 /// What waits for as long as [`given_up`] keeps it.
 const WAIT: Statement = Statement::read("SELECT", None, "SELECT pg_advisory_xact_lock_shared(7)");
+const WAIT_TO_FAIL: Statement = Statement::read(
+    "SELECT",
+    None,
+    "SELECT 1 / count(*) FILTER (WHERE false) FROM pg_advisory_xact_lock_shared(7)",
+);
 const WAIT_TO_INSERT: Statement =
     insert("INSERT INTO notes SELECT 77 FROM pg_advisory_xact_lock_shared(7)");
 
@@ -299,6 +304,51 @@ async fn a_read_given_up_on_leaves_its_unit_whole_and_a_write_does_not() {
     .await
     .expect("the block rolled back alone");
     assert_eq!(kept(&pool).await, 3);
+}
+
+#[tokio::test]
+async fn a_read_given_up_on_that_fails_undoes_what_it_ran_in_and_no_more() {
+    let database = notes().await;
+    let (pool, logs) = (pool(database.url()), LogCapture::install());
+
+    let cut = unit(&pool, PerUnit, async {
+        write(&INSERT).await?;
+        given_up(&database, read(&WAIT_TO_FAIL)).await;
+        Ok(())
+    });
+    let Err(Failed::Unit(why)) = cut.await else {
+        panic!("the server undid what it wrote")
+    };
+    assert!(!why.retryable);
+    assert_eq!(kept(&pool).await, 0);
+    let failed = |line: &CapturedEvent| {
+        line.field("error")
+            .is_some_and(|error| error.contains("22012"))
+    };
+    let failed = logs.find(ORM, "statement").into_iter().filter(failed);
+    assert_eq!(failed.count(), 1, "said as any statement that fails");
+
+    unit(&pool, PerUnit, async {
+        write(&INSERT).await?;
+        let block = atomic(async {
+            write(&INSERT).await?;
+            given_up(&database, read(&WAIT_TO_FAIL)).await;
+            Ok::<_, Failed>(())
+        });
+        let block = block.await;
+        assert!(
+            matches!(
+                block,
+                Err(Failed::Atomic(AtomicError::Poisoned { retryable: false }))
+            ),
+            "{block:?}"
+        );
+        write(&INSERT).await?;
+        Ok(())
+    })
+    .await
+    .expect("the block rolled back alone");
+    assert_eq!(kept(&pool).await, 2);
 }
 
 #[tokio::test]

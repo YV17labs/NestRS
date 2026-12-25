@@ -11,7 +11,7 @@ use nest_rs_core::client_operation::{
 use nest_rs_core::operation_log::duration_ms;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::connection::Connection;
+use crate::connection::{Connection, GivenUp};
 use crate::dialer::{Dialer, retried};
 use crate::engine::{Answer, Catalog};
 use crate::engine_error::{EngineError, ErrorClass};
@@ -233,13 +233,7 @@ impl Lease {
     /// Whether what it holds can no longer be kept, and then whether the same thing asked again
     /// may be answered. A statement its caller gave up on ends first.
     pub(crate) async fn undone(&mut self) -> Option<bool> {
-        if !self
-            .connection
-            .settled(self.pool.dialer.config.statement_wait())
-            .await
-        {
-            self.condemn(true);
-        }
+        self.catch_up().await;
         match self.transaction {
             Transaction::Aborted { clears } => Some(clears),
             stands => stands.undone().map(|_| false),
@@ -290,12 +284,28 @@ impl Lease {
     /// What the server answers `statement`, a `COMMIT` its transaction may not have being a
     /// `ROLLBACK`.
     async fn answer(&mut self, statement: &Arc<Statement>) -> Result<Answer, EngineError> {
+        self.catch_up().await;
         let commit = statement.kind == Kind::Commit;
         let Some(why) = self.transaction.undone().filter(|_| commit) else {
             return self.said(statement).await;
         };
         self.said(&Arc::new(Statement::rollback())).await?;
         Err(EngineError::met(ErrorClass::TransactionAborted, why))
+    }
+
+    /// Hear how a statement its caller gave up on ended: refused, it undid the transaction as any
+    /// other does.
+    async fn catch_up(&mut self) {
+        let wait = self.pool.dialer.config.statement_wait();
+        let given_up = self.connection.given_up(wait).await;
+        if let Some(GivenUp {
+            statement,
+            started,
+            met,
+        }) = given_up
+        {
+            drop(self.heard(&statement, started, Err(met)));
+        }
     }
 
     /// What the server answers `statement`, said in its one line and recorded once.
@@ -312,6 +322,19 @@ impl Lease {
         }
         let answer = self.sent(statement).await;
         self.transaction = stood;
+        let answer = self.heard(statement, started, answer);
+        operation.ended_with(answer.as_ref().map(drop).map_err(failure));
+        answer
+    }
+
+    /// What the server answered `statement`, sent as it `started`: the transaction left where that
+    /// leaves it, and its line said.
+    fn heard(
+        &mut self,
+        statement: &Statement,
+        started: Instant,
+        answer: Result<Answer, EngineError>,
+    ) -> Result<Answer, EngineError> {
         let answer = answer.map_err(|met| statement.located(met));
         self.settle(statement.kind, answer.as_ref().err());
         let met = match &answer {
@@ -327,7 +350,6 @@ impl Lease {
             text = statement.text(),
             "statement",
         );
-        operation.ended_with(answer.as_ref().map(drop).map_err(failure));
         answer
     }
 

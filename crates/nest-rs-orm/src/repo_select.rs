@@ -112,6 +112,23 @@ impl<E: Entity> RepoSelect<E> {
 
     /// Every row it reads.
     pub async fn all(self) -> Result<Vec<E>, RepoError> {
+        Box::pin(self.run()).await
+    }
+
+    /// The first row it reads.
+    pub async fn one(mut self) -> Result<Option<E>, RepoError> {
+        self.asked.one();
+        Ok(Box::pin(self.run()).await?.pop())
+    }
+
+    /// The row whose key is `id`, where it is one of them. Where the table lets several rows hold
+    /// it, that is refused, as a write of it is.
+    pub async fn find_by_id(mut self, id: E::Key) -> Result<Option<E>, RepoError> {
+        self.asked.filter(keyed::<E>(id));
+        Box::pin(self.run_one()).await
+    }
+
+    async fn run(self) -> Result<Vec<E>, RepoError> {
         let mut turn = UnitTurn::to_read().await?;
         let Some(statement) = self.answerable()? else {
             return Ok(Vec::new());
@@ -119,16 +136,7 @@ impl<E: Entity> RepoSelect<E> {
         Ok(turn.lease().await?.answered(statement, E::read).await?)
     }
 
-    /// The first row it reads.
-    pub async fn one(mut self) -> Result<Option<E>, RepoError> {
-        self.asked.one();
-        Ok(self.all().await?.pop())
-    }
-
-    /// The row whose key is `id`, where it is one of them. Where the table lets several rows hold
-    /// it, that is refused, as a write of it is.
-    pub async fn find_by_id(mut self, id: E::Key) -> Result<Option<E>, RepoError> {
-        self.asked.filter(keyed::<E>(id));
+    async fn run_one(self) -> Result<Option<E>, RepoError> {
         let mut turn = UnitTurn::to_read().await?;
         let Some(statement) = self.answerable()? else {
             return Ok(None);

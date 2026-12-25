@@ -69,6 +69,14 @@ impl RepoDeletion {
         scope: RepoScope,
         id: E::Key,
     ) -> Result<Option<E>, RepoError> {
+        Box::pin(self.run_one(scope, id)).await
+    }
+
+    async fn run_one<E: Entity>(
+        self,
+        scope: RepoScope,
+        id: E::Key,
+    ) -> Result<Option<E>, RepoError> {
         let (write, entity) = (RepoWrite::begin().await?, E::info());
         let reached = scope.filter(entity)?;
         if reached.is_never() {

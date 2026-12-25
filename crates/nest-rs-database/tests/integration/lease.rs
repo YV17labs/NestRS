@@ -288,6 +288,30 @@ async fn a_text_no_column_holds_is_never_sent_and_its_transaction_goes_on() {
     assert!(!logs.quotes(MARKED), "{:#?}", logs.events());
 }
 
+#[tokio::test]
+async fn a_row_met_by_a_column_two_may_hold_alike_is_refused_unsent_naming_it() {
+    let peer = PostgresPeer::start().await;
+    let mut lease = idle(&peer.pool()).await;
+    let new = || NewPost {
+        title: MARKED.into(),
+    };
+    for met in [
+        (Repo::unscoped().insert(new()).or_existing(Post::title)).statement(),
+        (Repo::unscoped().insert(new()).or_update(Post::title)).statement(),
+    ] {
+        let refused = lease.run(&met.expect("nobody's rules are read")).await;
+        let refused = refused.expect_err("two posts may hold one title");
+        assert_eq!(refused.class(), ErrorClass::Unwritable);
+        let said = refused.to_string();
+        assert!(
+            said.contains("`Post.title`") && said.contains("names none of them"),
+            "{said}"
+        );
+        assert!(!said.contains(MARKED), "{said}");
+    }
+    assert!(!prepared(&peer), "it was never sent");
+}
+
 /// The dial it was being sent again on ends with the pool.
 #[tokio::test]
 async fn once_the_pool_closes_nothing_is_dialled_or_sent_again() {

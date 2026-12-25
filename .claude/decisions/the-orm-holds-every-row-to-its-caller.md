@@ -34,7 +34,9 @@ of its builders and of `RowRules` says how each is written.
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
-  condition must enter. An unscoped statement has no `CASE`.
+  condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
+  unless its table stores it; a key cannot, being stored always. An unscoped statement has no
+  `CASE`.
 - How many calls say a rule changes nothing of what it grants, nor of what it fills.
 
 ## What a write leaves
@@ -64,8 +66,8 @@ of its builders and of `RowRules` says how each is written.
 - A write that answers anything but its result or `NotFound` leaves its unit able only to roll
   back, sent or not. A caller going on past a refusal says so with `atomic`. One refused for want
   of its unit's turn undoes nothing, since it never ran.
-- A write is one statement. More are sent where an insert meets a row, to read it or to say which
-  key it broke; where a key finds no row, for the operator's line; and by a soft delete and a
+- A write is one statement. More are sent where an insert meets a row, to read it or to say what
+  keeps it out; where a key finds no row, for the operator's line; and by a soft delete and a
   restore, which go on as the next section says.
 
 ## What a delete takes with it
@@ -148,11 +150,8 @@ Of what a caller learns:
 - `Repo` answers whole rows. A condition, an order or a value set may read a column its caller's
   `Read` grant withholds, and the last may copy it into one they read. Closing it comes with the
   projections: a statement already knows the columns an expression reads.
-- A policy's own `condition!` that fails on a row fails every statement it holds, whoever's the row
-  is.
-- A generated column that is `VIRTUAL` and whose expression can fail is read as any column, so a
-  hidden row it fails on fails the statement. It fails whatever is asked of it, and tells at most
-  that such a row exists.
+- A policy's own `condition!`, or a generated column it reads, that fails on a row fails every
+  statement it holds, whoever's the row is.
 
 Of what is judged:
 
@@ -179,8 +178,11 @@ Of the rest:
 
 - What an app writes itself, a text of `condition!` or `expression!` and its triggers, still calls
   what its path finds, and so do the names of types where the path puts `pg_catalog` last.
-- A condition written in SQL is asked behind the `CASE`, so an index over its expression no longer
-  serves it for a caller: the tenant's does.
+- What is asked behind the `CASE` no longer finds its rows, for a caller, by an index of its own:
+  the tenant's serves it. So it is of a condition written in SQL, and of a generated column its
+  table stores, which could not fail: the entity does not say yet which of the two it is, and the
+  word that does comes with the search on a text.
+- That `CASE` says the caller's grant again, so a grant through a relation asks for its row twice.
 - Not run: PostgreSQL behind a real PgBouncer, on a managed server, or in plaintext. MariaDB is
   designed and not built: it answers no row to an update, so its engine reads the rows locked,
   writes them, then reads them judged, in one transaction.
@@ -193,7 +195,7 @@ tenants with each filter taken away in turn, which must change an answer. Review
 path joins one. `search_path.rs` leaves a trap nearer than each operator and function a statement
 calls, and `repo_deletion.rs` runs what a delete takes and gives back.
 
-Beside the suites, two random testers were run on PostgreSQL 18.6: one held 1.1 million calls of
-`Repo`, on 48 schemas drawn at random, to a model of it; the other held units of work to what the
+Beside the suites, two random testers were run on PostgreSQL 18.6: one held 1.7 million calls of
+`Repo`, on schemas drawn at random, to a model of it; the other held units of work to what the
 database kept, their statements dropped and their connections cut or killed. Neither found a
 difference left.

@@ -105,9 +105,9 @@ columns nobody says.
   `RETURNING old` tells the row inserted from the one met, on a partition too. `.or_update` sends
   that one statement; given nothing to change, it reads the row it met.
 - A row deleted between two statements of an upsert is met no more, there being one. `.or_existing`
-  still sends two, and asks both once more where the row met is gone by the read. Gone again, it
-  answers `SerializationFailure`, which another run may clear, and never a violation of the key it
-  was asked to meet.
+  still sends two, and asks both once more where the row met is gone by the read. The plain insert
+  then ends it, and the database says what keeps the row out: a trigger, or a key. A conflict in
+  its place would have a job run again over a cause that never clears.
 - A column marked `granted` or `tenant` is the only one a grant fills.
 - On an engine that answers no row to an update, the row is read locked, written, then read, in one
   transaction.
@@ -115,9 +115,8 @@ columns nobody says.
 
 **Known limits:**
 
-- Where a trigger, or an index of every row, keeps a row out for good while no live one holds its
-  key, `.or_existing` answers that same retryable conflict: nothing the rows say tells the two
-  apart. Its sentence names the causes.
+- `.or_existing` answers a violation of the key it was asked to meet where it loses three races in
+  a row, to rows gone by each read.
 - Under `REPEATABLE READ`, a key let go of by another session once the snapshot was taken reads two
   rows, the one the snapshot still holds and the one just inserted, and is refused as a key several
   rows hold.

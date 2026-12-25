@@ -214,7 +214,9 @@
   were kept when none was.
 - **Our side** — `Statement::commit` in `crates/nest-rs-database/src/statement.rs` sends
   `SAVEPOINT nestrs_commit; COMMIT` in one message: the savepoint is refused (`25P02`) where the
-  transaction failed, and the `COMMIT` is then not run.
+  transaction failed, and the `COMMIT` is then not run. `committed`, in
+  `crates/nest-rs-database/src/engines/postgres.rs`, counts the commands completed, which
+  `fetch_many` hands on before an error and `execute` drops.
 - **Canary** — none: `a_commit_the_server_does_not_make_is_never_told_made`, in
   `crates/nest-rs-database/tests/e2e/lease.rs`, holds our side and passes with the fix too.
 - **Upstream** — not filed.

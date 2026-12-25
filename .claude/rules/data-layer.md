@@ -556,8 +556,9 @@ the pool and never through a pooler
 A unit of work runs on it through `DatabaseUnitOfWork`. A change to it keeps: a statement takes
 its unit's turn from `UnitTurn` alone, and a write condemns its unit until `keep` vouches for it; a
 transaction ends on a task of the pool's, a block's own as a unit's; every wait is bounded, and
-`settle_net` stands past their sum; and a `COMMIT` nothing answered is in doubt wherever it was
-sent, with its marker in the error's chain.
+`settle_net` stands past their sum; and a `COMMIT` is judged by the commands the server completed,
+never by a code alone, one nothing answered being in doubt wherever it was sent, with its marker in
+the error's chain.
 
 Its entities, conditions, reads and writes
 (`.claude/decisions/the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`) keep

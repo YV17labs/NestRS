@@ -88,27 +88,44 @@ what follows, then performance.
   So is one whose caller stopped waiting, where the unit then fails. It is one answer for a unit, for
   a block in a transaction of its own and for a lone write on the pool, and the marker is in the
   error's chain, where the queue looks for it.
-- A `COMMIT` the server refuses under a code did not land, and its class says whether to run again.
-  Behind a pooler it stays in doubt: the pooler gives that code for a server it lost.
 - A `COMMIT` of a transaction that failed is answered by an undo, with no error
   (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
   the savepoint is refused if the transaction failed. It costs no round trip.
-- Under `TransactionPolicy::Pool` each write, and each `atomic` block, has a transaction of its own.
-- Statements of a unit run one at a time, and every wait is bounded: a statement whose turn does not
-  come within what one may take is refused, unsent, and undoes nothing.
+- It is judged by which of the two commands the server completed, never by a code alone:
 
-**Refused:** a net of the driver's own around a settle. Every wait of it is bounded, and
-`settle_net`, two statements' waits and a second, stands past their sum, so an edge never says in
-doubt what the driver then answers.
+  | Completed | Then | What it means |
+  |---|---|---|
+  | both | the end, or any error | it was made; an error closes the connection |
+  | the savepoint | a code | it was refused, and its class says whether to run again |
+  | neither | a code | it was not made; the transaction stands, and closes with its connection |
+  | fewer than both | an error with no code | in doubt |
+  | whatever it did | no end in time | in doubt |
+
+  Behind a pooler a code that ends the session is in doubt too, both completed apart: the pooler
+  gives it for a server it lost.
+- Under `TransactionPolicy::Pool` each write, and each `atomic` block, has a transaction of its own.
+- Statements of a unit run one at a time, each in the order it asked. Where one, or a block, keeps
+  the turn for longer than a statement may take, the next is refused, unsent, and undoes nothing at
+  any depth. The wait starts again each time the turn changes hands, so statements sent beside one
+  another each have theirs.
+
+**Refused:**
+
+- A net of the driver's own around a settle. Every wait of it is bounded, and `settle_net`, two
+  statements' waits and a second, stands past their sum, so an edge never says in doubt what the
+  driver then answers.
+- To read a code as a `COMMIT` not made. PostgreSQL holds a termination, or a cancel, until the next
+  line it logs, and `log_min_duration_statement` has it log one once the `COMMIT` is done: the write
+  stood, was told refused, and was run again.
 
 **Known limits:**
 
 - A job pushed inside a unit on this pool is filed at once, whether or not the unit commits: it
   keeps no outbox yet. No app is handed the pool before it does.
-- What holds a turn past its bound costs the statements after it theirs: one sent on the unit from
-  inside its own block, one kept without being awaited, or the unit's first while it waits for a
-  connection. Refused two blocks deep, a statement leaves the block it never opened able only to roll
-  back.
+- What holds a turn past its bound costs the statement after it its own: a block that lasts longer
+  than a statement may, sent beside it; one sent on the unit from inside its own block; one kept
+  without being awaited; and a first one while it waits, the unit's for a connection, a block's for
+  the turn of what it sits in.
 - A statement kept by a task that outlives its unit holds the unit's connection, and its locks,
   until the task lets go. The unit's line is said then, after its answer.
 - The pool's close waits for work held for a commit as long as it runs: the app's shutdown budget

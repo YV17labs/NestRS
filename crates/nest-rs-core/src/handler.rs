@@ -222,6 +222,12 @@ pub fn host_type_name(handler: &Handler) -> &'static str {
     (handler.host_type_name)()
 }
 
+/// Whether `handler` declares a `#[meta]`, its method's or its host's.
+pub fn declares_meta(handler: &Handler) -> bool {
+    let levels = handler.levels();
+    !(levels.method.is_empty() && levels.host.is_empty())
+}
+
 /// One `#[meta]` value as a level holds it: shared by every unit its site
 /// serves, so it is `Send + Sync`, and read by type, so it is `'static`.
 pub fn meta_value<M: Any + Send + Sync>(value: M) -> MetaValue {
@@ -335,6 +341,30 @@ mod tests {
         let all: Vec<&Throttle> = CREATE.reflector().get_all::<Throttle>().collect();
         assert_eq!(all, [&Throttle(10), &Throttle(100)]);
         assert_eq!(CREATE.reflector().get_all::<u8>().count(), 0);
+    }
+
+    #[test]
+    fn a_site_declares_meta_on_its_method_or_on_its_host() {
+        const fn declaring(meta: fn() -> MetaLevels) -> Handler {
+            declare_handler::<PostsController>(HandlerDeclaration {
+                unit: REQUEST,
+                host_name: "PostsController",
+                method: "list",
+                address: "/posts",
+                posture: Posture::Gated,
+                meta,
+            })
+        }
+
+        assert!(declares_meta(&declaring(|| MetaLevels {
+            host: vec![meta_value(Throttle(100))],
+            method: Vec::new(),
+        })));
+        assert!(declares_meta(&declaring(|| MetaLevels {
+            host: Vec::new(),
+            method: vec![meta_value(Throttle(10))],
+        })));
+        assert!(!declares_meta(&declaring(MetaLevels::default)));
     }
 
     #[test]

@@ -1395,14 +1395,14 @@ async fn the_declared_pool_reaches_an_entity_as_it_reaches_an_ordinary_operation
 }
 
 #[module(imports = [DoublyDeclaredModule], providers = [GlobalGuards<(Counting,)>])]
-struct AGuardDeclaredAtBothScopesChecksAnEntitiesOperationOnceApp;
+struct AGuardDeclaredAtBothScopesChecksEachRepresentationApp;
 
-/// **A guard declared at both scopes runs once, not once per representation**
-/// — `demo`'s own shape: a global pool plus `#[use_guards]` on the resolver.
+/// **A guard declared at both scopes decides at the federation field, then at each
+/// representation it is bound on**, once at each.
 #[tokio::test]
-async fn a_guard_declared_at_both_scopes_checks_an_entities_operation_once() {
+async fn a_guard_declared_at_both_scopes_checks_the_operation_then_each_representation() {
     let app = TestApp::builder()
-        .module::<AGuardDeclaredAtBothScopesChecksAnEntitiesOperationOnceApp>()
+        .module::<AGuardDeclaredAtBothScopesChecksEachRepresentationApp>()
         .build()
         .await
         .expect("a resolver re-declaring a pooled guard boots");
@@ -1426,8 +1426,8 @@ async fn a_guard_declared_at_both_scopes_checks_an_entities_operation_once() {
     );
     assert_eq!(
         COUNTED_CHECKS.load(Ordering::SeqCst),
-        1,
-        "broadest scope wins, and it ran at the gate: {body}",
+        4,
+        "once as the pool's, once per representation as the resolver's: {body}",
     );
 }
 
@@ -1449,6 +1449,238 @@ impl DoublyDeclaredResolver {
 
 #[module(imports = [subgraph()], providers = [DoublyDeclaredResolver, Counting])]
 struct DoublyDeclaredModule;
+
+/// The federation field in front of an `#[entity]` states no posture and no `#[meta]` of
+/// it: what the pool decided there stands in for no guard bound on the entity, and for no
+/// `#[meta]` it declares.
+mod beneath_the_federation_field {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use nest_rs_core::{AmbientValue, Layer, UnitContext, async_trait, injectable, module};
+    use nest_rs_graphql::async_graphql::SimpleObject;
+    use nest_rs_graphql::{FieldRole, GraphqlView, operations, resolver};
+    use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
+    use nest_rs_http::{HttpView, StatusCode};
+    use nest_rs_testing::TestApp;
+
+    use super::subgraph;
+
+    /// The role its caller named, read off the request.
+    struct Role(String);
+
+    impl AmbientValue for Role {}
+
+    /// The role a field needs.
+    struct Needs(&'static str);
+
+    static ROLE_CHECKS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Refuses a field naming a role its caller has not; one naming none, it admits.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct RoleGuard;
+
+    #[async_trait]
+    impl Guard for RoleGuard {
+        async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            let role = HttpView::of(cx)?
+                .request()
+                .header("x-role")
+                .map(str::to_owned);
+            if let Some(role) = role {
+                cx.attach(Role(role));
+            }
+            Ok(())
+        }
+
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            ROLE_CHECKS.fetch_add(1, Ordering::SeqCst);
+            let Some(Needs(needed)) = cx.reflector().get::<Needs>() else {
+                return Ok(());
+            };
+            match cx.ambient::<Role>() {
+                Some(role) if role.0 == *needed => Ok(()),
+                Some(_) => Err(Denial::forbidden("another role is required")),
+                None => Err(Denial::unauthorized("a role is required")),
+            }
+        }
+    }
+
+    impl GuardFor<GraphqlView> for RoleGuard {}
+
+    /// Admits every field but an `#[entity]`.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct NoEntityGuard;
+
+    #[async_trait]
+    impl Guard for NoEntityGuard {
+        async fn check_http(&self, _cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            Ok(())
+        }
+
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            match cx.switch_to::<GraphqlView>().map(|view| view.role()) {
+                Some(FieldRole::Entity) => Err(Denial::forbidden("no entity here")),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    impl GuardFor<GraphqlView> for NoEntityGuard {}
+
+    macro_rules! keyed {
+        ($($entity:ident),*) => {$(
+            #[derive(SimpleObject)]
+            struct $entity {
+                id: i32,
+            }
+        )*};
+    }
+
+    keyed!(Ledger, Vault, Payroll, Archive);
+
+    /// Bound on the method.
+    #[resolver]
+    struct LedgerResolver;
+
+    #[operations]
+    impl LedgerResolver {
+        #[entity]
+        #[public]
+        #[use_guards(NoEntityGuard)]
+        async fn find_ledger_by_id(&self, id: i32) -> Ledger {
+            Ledger { id }
+        }
+    }
+
+    /// Bound on the resolver.
+    #[resolver]
+    #[use_guards(NoEntityGuard)]
+    struct VaultResolver;
+
+    #[operations]
+    impl VaultResolver {
+        #[entity]
+        #[public]
+        async fn find_vault_by_id(&self, id: i32) -> Vault {
+            Vault { id }
+        }
+    }
+
+    #[module(
+        imports = [subgraph()],
+        providers = [NoEntityGuard, LedgerResolver, VaultResolver],
+    )]
+    struct BoundModule;
+
+    #[module(imports = [BoundModule], providers = [GlobalGuards<(NoEntityGuard,)>])]
+    struct BoundAndPooledApp;
+
+    /// A role on the method, and its guard in the pool alone.
+    #[resolver]
+    struct PayrollResolver;
+
+    #[operations]
+    impl PayrollResolver {
+        #[entity]
+        #[public]
+        #[meta(Needs("admin"))]
+        async fn find_payroll_by_id(&self, id: i32) -> Payroll {
+            Payroll { id }
+        }
+    }
+
+    /// A role on the resolver, whose guard the method binds beside the pool.
+    #[resolver]
+    #[meta(Needs("admin"))]
+    struct ArchiveResolver;
+
+    #[operations]
+    impl ArchiveResolver {
+        #[entity]
+        #[public]
+        #[use_guards(RoleGuard)]
+        async fn find_archive_by_id(&self, id: i32) -> Archive {
+            Archive { id }
+        }
+    }
+
+    #[module(
+        imports = [subgraph()],
+        providers = [RoleGuard, PayrollResolver, ArchiveResolver],
+    )]
+    struct NeedingModule;
+
+    #[module(imports = [NeedingModule], providers = [GlobalGuards<(RoleGuard,)>])]
+    struct NeedingApp;
+
+    /// What `app` answers a router asking for `count` references to `entity`, as `role`.
+    async fn reference(
+        app: &TestApp,
+        entity: &str,
+        count: usize,
+        role: Option<&str>,
+    ) -> serde_json::Value {
+        let reps: Vec<_> = (0..count)
+            .map(|id| serde_json::json!({ "__typename": entity, "id": id }))
+            .collect();
+        let mut call = app.http().post("/graphql").body_json(&serde_json::json!({
+            "query": format!(
+                "query($reps: [_Any!]!) {{ _entities(representations: $reps) \
+                 {{ ... on {entity} {{ id }} }} }}"
+            ),
+            "variables": { "reps": reps },
+        }));
+        if let Some(role) = role {
+            call = call.header("x-role", role);
+        }
+        let answer = call.send().await;
+        answer.assert_status(StatusCode::OK);
+        answer.json().await.value().deserialize()
+    }
+
+    #[tokio::test]
+    async fn a_guard_bound_on_an_entity_or_its_resolver_decides_there_whatever_the_pool_lists() {
+        let bound = TestApp::for_module::<BoundModule>().await.expect("boots");
+        let pooled = TestApp::for_module::<BoundAndPooledApp>()
+            .await
+            .expect("boots");
+        for app in [&bound, &pooled] {
+            for entity in ["Ledger", "Vault"] {
+                let refused = reference(app, entity, 1, None).await;
+                assert_eq!(
+                    refused["errors"][0]["extensions"]["code"], "FORBIDDEN",
+                    "{entity}: {refused}",
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_pool_reads_the_meta_of_an_entity_once_per_representation() {
+        let app = TestApp::for_module::<NeedingApp>().await.expect("boots");
+        for entity in ["Payroll", "Archive"] {
+            for (role, code) in [(None, "UNAUTHENTICATED"), (Some("clerk"), "FORBIDDEN")] {
+                let refused = reference(&app, entity, 1, role).await;
+                assert_eq!(
+                    refused["errors"][0]["extensions"]["code"], code,
+                    "{entity} as {role:?}: {refused}",
+                );
+            }
+
+            ROLE_CHECKS.store(0, Ordering::SeqCst);
+            let answered = reference(&app, entity, 3, Some("admin")).await;
+            assert!(answered["errors"].is_null(), "{entity}: {answered}");
+            assert_eq!(answered["data"]["_entities"][2]["id"], 2, "{answered}");
+            assert_eq!(
+                ROLE_CHECKS.load(Ordering::SeqCst),
+                4,
+                "{entity}: at the federation field, then once for each representation",
+            );
+        }
+    }
+}
 
 /// **The ceiling bounds the operation, not the field**: `_entities` may be
 /// aliased without limit.

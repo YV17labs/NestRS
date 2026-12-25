@@ -2,9 +2,11 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::preview;
+use nest_rs_core::error_message;
+
+use crate::{TARGET, preview};
 
 /// How many mails a folder keeps: the last ones sent to it.
 const KEPT: usize = 200;
@@ -38,7 +40,9 @@ impl MailFolder {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.recursive(true).create(&self.0)?;
-        let lock = private(self.0.join(".lock"))?;
+        // Never emptied: another process may hold it, and a link there leads elsewhere.
+        let lock = self.0.join(".lock");
+        let lock = private().create(true).truncate(false).open(lock)?;
         lock.lock()?;
         Ok(Turn {
             folder: self,
@@ -58,33 +62,38 @@ impl Turn<'_> {
     pub(crate) fn write(&self, name: &str, content: &[u8]) -> io::Result<PathBuf> {
         let MailFolder(folder) = self.folder;
         let (new, path) = (folder.join(".new"), folder.join(name));
-        private(new.clone())?.write_all(content)?;
+        removed(&new)?;
+        // Not opened through what another user of the machine may put there.
+        private().create_new(true).open(&new)?.write_all(content)?;
         fs::rename(new, &path)?;
         Ok(path)
     }
 
-    /// Put `row` first in the list, and let go of the mails past the last it keeps.
-    pub(crate) fn keep(&self, row: &str) -> io::Result<()> {
+    /// Put `row`, if any, first in the list, and let go of the mails past the last it keeps.
+    pub(crate) fn keep(&self, row: Option<&str>) -> io::Result<()> {
         let listed = match fs::read_to_string(self.folder.list()) {
+            Ok(listed) => listed,
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            listed => listed?,
+            Err(error) => {
+                tracing::warn!(
+                    target: TARGET,
+                    list = %self.folder.list().display(),
+                    error = %error_message(&error),
+                    "the list of the mails kept cannot be read, and starts again",
+                );
+                String::new()
+            }
         };
-        let name = |row: &str| row.split('"').nth(1).map(str::to_owned);
         // Kept again by each attempt at it, a mail is listed once.
+        let new = row.and_then(name);
         let rows = listed
             .lines()
-            .filter(|line| line.starts_with(preview::ROW) && name(line) != name(row));
-        let mut rows: Vec<&str> = std::iter::once(row).chain(rows).collect();
-        for gone in rows
-            .split_off(rows.len().min(KEPT))
-            .into_iter()
-            .filter_map(name)
-        {
+            .filter(|row| name(row).is_some_and(|known| Some(known) != new));
+        let mut rows: Vec<&str> = row.into_iter().chain(rows).collect();
+        let gone = rows.split_off(rows.len().min(KEPT));
+        for name in gone.into_iter().filter_map(name) {
             for kind in ["eml", "html"] {
-                match fs::remove_file(self.folder.0.join(format!("{gone}.{kind}"))) {
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    removed => removed?,
-                }
+                removed(&self.folder.0.join(format!("{name}.{kind}")))?;
             }
         }
         self.write(LIST, preview::list(&rows).as_bytes())?;
@@ -92,12 +101,28 @@ impl Turn<'_> {
     }
 }
 
-/// The file at `path`, empty, which its user alone reads.
-fn private(path: PathBuf) -> io::Result<File> {
+/// What the files of the mail `row` lists are named by, where it is a name and no path.
+fn name(row: &str) -> Option<&str> {
+    let name = row.strip_prefix(preview::ROW)?.split('"').next()?;
+    let is_named = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    name.bytes().all(is_named).then_some(name)
+}
+
+/// Remove the file at `path`, if any.
+fn removed(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// How a file its user alone reads is written.
+fn private() -> OpenOptions {
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.write(true).create(true).truncate(true).open(path)
+    options.write(true);
+    options
 }
 
 #[cfg(test)]
@@ -111,7 +136,7 @@ mod tests {
         let keep = |at: usize| {
             let turn = folder.turn().expect("its turn");
             turn.write(&format!("{at}.eml"), b"kept").expect("written");
-            turn.keep(&format!("{}{at}\"></tr>", preview::ROW))
+            turn.keep(Some(&format!("{}{at}\"></tr>", preview::ROW)))
                 .expect("listed");
         };
         (0..KEPT + 2).for_each(keep);
@@ -128,5 +153,34 @@ mod tests {
         );
         let is_kept = |at: usize| folder.0.join(format!("{at}.eml")).exists();
         assert_eq!([0, 1, 2].map(is_kept), [false, false, true]);
+    }
+
+    /// A folder another user of the machine, or an older release, wrote in.
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_leads_to_no_file_out_of_it() {
+        let held = tempfile::tempdir().expect("a folder");
+        let folder = MailFolder(held.path().join("mail"));
+        let victim = held.path().join("victim.html");
+        let names = std::iter::once("../victim".to_owned());
+        let names = names.chain((0..KEPT).map(|at| at.to_string()));
+        let row = |name: String| format!("{}{name}\"></tr>", preview::ROW);
+        let rows: Vec<String> = names.map(row).rev().collect();
+        fs::create_dir(&folder.0).expect("made");
+        fs::write(folder.list(), rows.join("\n")).expect("listed");
+        fs::write(&victim, "whole").expect("written");
+        for name in [".new", ".lock"] {
+            std::os::unix::fs::symlink(&victim, folder.0.join(name)).expect("linked");
+        }
+        let turn = folder.turn().expect("its turn");
+        turn.keep(Some(&row("new".to_owned()))).expect("listed");
+        assert_eq!(fs::read_to_string(&victim).expect("there"), "whole");
+        let listed = fs::read_to_string(folder.list()).expect("a list");
+        assert!(!listed.contains("victim"), "{listed}");
+
+        fs::write(folder.list(), b"\xff").expect("no text");
+        turn.keep(Some(&row("next".to_owned()))).expect("listed");
+        let listed = fs::read_to_string(folder.list()).expect("a list");
+        assert!(listed.contains("next"), "{listed}");
     }
 }

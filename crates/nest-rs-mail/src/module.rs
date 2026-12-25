@@ -7,7 +7,7 @@ use std::borrow::{Borrow, Cow};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use nest_rs_config::{ConfigModule, ConfigSetup, ForInstance};
+use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
 use nest_rs_core::__private::{instance_phrase, typed_import};
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance,
@@ -103,7 +103,13 @@ impl<I: Instance> Module for MailModule<I> {
                                     list = %folder.list().display(),
                                     "every mail is kept in a folder, and none is sent",
                                 );
-                                Arc::new(FileTransport::new(folder))
+                                let opened = FileTransport::open(folder).await;
+                                Arc::new(opened.map_err(|error| {
+                                    ConfigError::parse(
+                                        instance.reader().var_name(MailConfig::URL.key()),
+                                        format!("names a folder no mail can be kept in, {error}"),
+                                    )
+                                })?)
                             }
                             Backend::Smtp(server) => {
                                 Arc::new(SmtpTransport::new(server, config, instance)?)

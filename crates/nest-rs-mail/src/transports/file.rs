@@ -1,7 +1,9 @@
+use std::io;
+
 use nest_rs_core::async_trait;
 
 use super::smtp::SmtpMail;
-use crate::folder::MailFolder;
+use crate::folder::{MailFolder, Turn};
 use crate::preview::{self, Sent};
 use crate::{MailDelivery, MailError, MailTransport};
 
@@ -12,8 +14,24 @@ pub(crate) struct FileTransport {
 }
 
 impl FileTransport {
-    pub(crate) const fn new(folder: MailFolder) -> Self {
-        Self { folder }
+    /// Over `folder`, made with its list, which a browser opens before its first mail.
+    pub(crate) async fn open(folder: MailFolder) -> io::Result<Self> {
+        let transport = Self { folder };
+        transport.turn(|turn| turn.keep(None)).await?;
+        Ok(transport)
+    }
+
+    /// Do `write` in the folder, whose failure names it.
+    async fn turn(
+        &self,
+        write: impl FnOnce(&Turn<'_>) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<()> {
+        let folder = self.folder.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            let written = folder.turn().and_then(|turn| write(&turn));
+            written.map_err(|error| io::Error::other(format!("`{}`: {error}", folder.0.display())))
+        });
+        written.await?
     }
 }
 
@@ -32,26 +50,20 @@ impl MailTransport for FileTransport {
             from: delivery.from(),
             date: date.unwrap_or_default(),
         };
-        let page = preview::page(delivery.message(), Some(&sent));
-        let row = preview::row(delivery.message(), &sent);
-        let folder = self.folder.clone();
-        let kept = tokio::task::spawn_blocking(move || {
-            let turn = folder.turn()?;
+        // As the `.eml` says it, whoever it goes to.
+        let mail = delivery.as_written();
+        let (page, row) = (preview::page(mail, Some(&sent)), preview::row(mail, &sent));
+        let kept = self.turn(move |turn| {
             turn.write(&format!("{name}.eml"), &written)?;
             turn.write(&format!("{name}.html"), page.as_bytes())?;
-            turn.keep(&row)
+            turn.keep(Some(&row))
         });
-        kept.await
-            .map_err(MailError::unavailable)?
-            .map_err(MailError::unavailable)
+        kept.await.map_err(MailError::unavailable)
     }
 
     async fn check(&self) -> Result<(), MailError> {
-        let folder = self.folder.clone();
-        tokio::task::spawn_blocking(move || folder.turn().map(drop))
-            .await
-            .map_err(MailError::unavailable)?
-            .map_err(MailError::unavailable)
+        let kept = self.turn(|turn| turn.keep(None));
+        kept.await.map_err(MailError::unavailable)
     }
 
     fn name(&self) -> &'static str {

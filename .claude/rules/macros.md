@@ -208,7 +208,9 @@ an edge's struct half through its `__nestrs_injected_remedies()`, its impl half
 adding its parameters' — which the boot reads only where it refuses one.
 A field with no `#[inject]` is asked of `nest_rs_core::__private::FieldProbe` and
 refused where its type states `ProviderResidency`, so every type a framework
-module provides states it (held by review).
+module provides states it (held by review). What a guard declares is read the same way:
+`#[gateway]` asks `nest_rs_ws::__private::GuardProbe`, by path, whether each guard on the
+struct declares `GuardFor<WsView>`.
 Spelling decides only what no value can tell a macro, and each such reading is
 stated in the decorator's rustdoc: the wrapper async-graphql's derive itself
 reads by name, the `Json<T>` a tool's output schema is read off (`#[tools]` hands

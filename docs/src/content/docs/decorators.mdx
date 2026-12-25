@@ -146,7 +146,7 @@ provider built once, so a request-scoped or transient one does not compile.
 
 | Attribute | HTTP | GraphQL | WebSockets | MCP | Queue, schedule, events | Hooks, indicators |
 |---|---|---|---|---|---|---|
-| `#[use_guards]` | struct, method | struct, method | struct (the upgrade), method; — on a connection hook | struct, method | — no caller to gate | — |
+| `#[use_guards]` | struct, method | struct, method | struct (the upgrade, then each message), method; — on a connection hook | struct, method | — no caller to gate | — |
 | `#[force_guards]` | method | method | method | method | — | — |
 | `#[use_pipes]` | struct, method | — bind a per-argument pipe | struct, method; — on a connection hook | — bind it inside `Parameters<…>` | — bind a per-argument pipe | — |
 | `#[use_interceptors]` | struct, method | struct, method | struct, method; not yet on a connection hook | struct, method | impl block, method | — |
@@ -292,9 +292,9 @@ pub struct PostPublishedMail<'a> {
 
 | Key | What it writes |
 |---|---|
-| `subject` | its subject, required |
+| `subject` | its subject, required; `subject("en" = "…", "fr" = "…")` in [each language it is written in](/mail/templates/#writing-in-several-languages) |
 | `html` | [its page](/mail/templates/), written in the HTML file named after it |
-| `text` | its plain text, read off the HTML where the key is left out; one of the two is required |
+| `text` | its plain text, read off the HTML where the key is left out; one of the two is required. It takes the languages of `subject` |
 | `unsubscribe` | [the link its reader leaves by](/mail/#offering-to-unsubscribe) in one click |
 | `in_reply_to` | [the thread it answers in](/mail/#answering-in-a-thread) |
 | `headers("Name" = "…")` | [any other header](/mail/#adding-a-header-of-your-own) |

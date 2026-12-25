@@ -220,7 +220,10 @@ guard, filter or interceptor loop of its own.
    `GuardFor<<Edge>View>` (`guard_capability_bounds`; HTTP has three:
    `#[controller]`, `#[routes]`, and `#[gateway]` for the upgrade), so a guard
    runs only on the units its decision was written for, with a trybuild
-   snapshot each. Held by a test per edge.
+   snapshot each. `#[gateway]` asks each of its guards which declare
+   `GuardFor<WsView>`: those decide each message too, and the boot refuses a
+   message whose own `#[meta]` one of the others may read and no guard deciding
+   it may. Held by a test per edge.
 9. **A named compile error for every layer family the edge does not run** —
    one row in `nest_rs_codegen::__private::layers`' table, read through
    `take_layers`, never a second refusal: a cell is built, pending (refused as a
@@ -373,9 +376,9 @@ every unit, global and scoped together, outermost first:
 | HTTP self-mount's request | runs | the request stage: pool, the mount's guards, `EndpointGuards` | app | — | `/graphql`'s variables, a POST's or a graphql-ws operation's |
 | HTTP fallback (`404`, `405`) | runs | — | app | — | — |
 | GraphQL root field | — (its request ran it) | pool, resolver, field (`check`) | field, resolver, app | app, resolver, field | per argument |
-| `#[entity]` reached by `_entities` | — | resolver's, its own; the pool too where either says `#[meta]` | field, resolver, app | app, resolver, field | per argument |
+| `#[entity]` reached by `_entities` | — | the pool's that may read a `#[meta]` either says, resolver's, its own | field, resolver, app | app, resolver, field | per argument |
 | `#[field_resolver]` call | — | resolver's, its own | its own | its own | per argument |
-| WS message | runs | pool, message (`check`); the gateway's ran at the upgrade | message, gateway, app | app, gateway, message | the pool over `data`, `#[use_pipes]`, per argument |
+| WS message | runs | pool, gateway, message (`check`) | message, gateway, app | app, gateway, message | the pool over `data`, `#[use_pipes]`, per argument |
 | WS frame no handler reads (`_OTHER`) | runs | — | app | — | — |
 | WS connection hook | — | — (the upgrade's) | pending | pending | — |
 | MCP request (`mcp.operation`) | runs | — (the `/mcp` request's) | — | — | — |
@@ -505,8 +508,8 @@ the request ran. Each family subtracts the same bucket at the same places,
 and names where it ran: a `#[field_resolver]` — no unit, once per parent row —
 runs its resolver's and its own guards, and only the interceptors and
 exception filters declared on it, none of the app's nor its resolver's; an
-`#[entity]` runs its resolver's and its own too, and the pool again only to read a
-`#[meta]` either declares, once per representation; a
+`#[entity]` runs its resolver's and its own too, and again each pooled guard that may
+read a `#[meta]` either declares, once per representation; a
 `#[subscription]`'s layers run at its opening, never per item. A
 `#[field_resolver]` is grafted onto its parent at compile time, so the schema
 build refuses a served one whose resolver the app does not reach, by the parent's
@@ -561,14 +564,16 @@ subgraph whose request runs no such guard refuses the boot unless
 `GraphqlConfig::federation_sdl` opens its SDL to anyone, a `Surface` closed by default
 (`.claude/decisions/check-http-stays-on-guard.md`).
 
-**What the pool decided above stands in for no guard bound beneath.** It decided
-about `_entities`, with no `#[meta]` of an entity, or about the root field, so an
-`#[entity]` and a `#[field_resolver]` each compose what they and their resolver bind
-as if the app listed no pool (`GlobalBucket::Ignore`): a guard listed in both decides
-at both. An `#[entity]` with a `#[meta]`, its own or its resolver's, folds the pool
-again, to read it; a `#[field_resolver]` never does, since the pool would run once per
-parent row. A guard's `check` reads the field through `GraphqlView`, whose `role()` is
-`Federation` at the federation site: a refusal a guard can read, not a fabrication.
+**What the pool decided above stands in for no guard bound beneath.** It decided about
+`_entities`, with no `#[meta]` of an entity, or about the root field, so an `#[entity]`
+and a `#[field_resolver]` each compose what they and their resolver bind as if the app
+listed no pool (`GlobalBucket::Ignore`): a guard listed in both decides at both. An
+`#[entity]` folds the pooled guards that may read a `#[meta]` it or its resolver
+declares (`GlobalBucket::Readers`, asked of `Guard::__may_read_meta`: any for an app's
+guard, what the framework's say of theirs). A `#[field_resolver]` never folds one, since
+it would run once per parent row: the guard reading its resolver's `#[meta]` is bound on
+that resolver. A guard's `check` reads the field through `GraphqlView`, whose `role()`
+is `Federation` at the federation site: a refusal a guard can read, not a fabrication.
 
 **An `#[entity]` is a `#[query]` for posture, and stricter**, because the router
 resolves it from a reference no document names, so a forgotten posture is

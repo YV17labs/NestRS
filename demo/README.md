@@ -86,6 +86,11 @@ members. Every account below shares the password **`publish-demo`**:
 | `admin@globex.test` | Globex | admin |
 | `globex-user-1@example.test` | Globex | user |
 
+## Reading the mails
+
+The worker sends its mails to nobody in development. It keeps them in `target/mail`: open
+`target/mail/mails.html` in a browser, publish a post, and the mail its author gets shows up.
+
 ## The magic moment (three curls)
 
 With `nestrs run db reset` done and both `auth` (3001) and `api` (3002) running,

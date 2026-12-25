@@ -733,6 +733,18 @@ every mistake, each with the template's line, and `link("Read it")` follows a ma
 test. `text = "…"` writes a mail in plain text alone.
 ([Writing a mail in HTML](https://nestrs.dev/main/mail/templates/))
 
+`subject("en" = "…", "fr" = "…")` writes a mail in each language, its HTML in `welcome.html`
+and `welcome.fr.html`, and its field `language` says which one its reader reads
+([Writing in several languages](https://nestrs.dev/main/mail/templates/#writing-in-several-languages)).
+`<img src="logo.png">` shows a file beside the template and `<img src="{{ code }}">` the one a
+field holds, both carried by the mail
+([Showing an image](https://nestrs.dev/main/mail/templates/#showing-an-image)).
+
+`nestrs g mail posts/post_published` writes a mail, its HTML and a test in which `preview` draws
+it on a page to open in a browser. In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail
+the app sends as such a page, listed in `target/mail/mails.html`, and sends none
+([Looking at a mail](https://nestrs.dev/main/mail/templates/#looking-at-a-mail)).
+
 Mails are signed with DKIM, by an RSA key, an Ed25519 one or both
 ([Signing your mails](https://nestrs.dev/main/mail/deliverability/)). `MailModule<Newsletter>`
 opens another mailer, with its server and its queue, and `<PREFIX>_MAIL__FALLBACK` names the
@@ -1345,9 +1357,11 @@ A developer runs it on their own machine, like every other provider
   dropped there where the app's pool listed it too: the pool had run it at the root field, or
   at `_entities`, and decided about that one. Beneath a `#[public]` query, a field its author
   had closed answered anyone. A `#[meta]` on an `#[entity]` or its resolver, a role or a rate
-  limit, was read by nothing where the pool alone listed its guard: the pool now runs there
-  too, once per reference. A rate limit written in both places counts each call of the field
-  or the entity, as it did where no pool listed it: keep it in one.
+  limit, was read by nothing where the pool alone listed its guard: a pooled guard that may
+  read it now runs there too, once per reference. 7.0.12 ran the whole pool there, so a pooled
+  `ThrottlerGuard` counted every reference, whatever that `#[meta]` was. A rate limit written
+  in both places counts each call of the field or the entity, as it did where no pool listed
+  it: keep it in one.
   ([Reading the parent](https://nestrs.dev/main/graphql/#reading-the-parent-a-field-is-handed),
   [guarding the fields a router
   calls](https://nestrs.dev/main/graphql/#guarding-the-fields-a-router-calls))
@@ -1575,9 +1589,25 @@ A developer runs it on their own machine, like every other provider
   `NOTICE` or `WARNING` whole, and one a function or a trigger raises quotes the row it
   was given: an app at `info` wrote it. A filter naming `sqlx::postgres::notice` opens it
   ([Opening a library's lines](https://nestrs.dev/main/logging/#opening-a-librarys-lines)).
+- **A guard on a gateway decides each of its messages.** It decided the upgrade alone: a role
+  beside a message, `#[meta(Roles(&["admin"]))]` under a `#[use_guards(RolesGuard)]` on the
+  struct, was read by nothing, and any caller the upgrade admitted was served. A guard
+  declaring `GuardFor<WsView>` now decides the connection, then each message, as a
+  controller's decides each route, and a rate limit there counts both. One declaring
+  `GuardFor<HttpView>` alone, as `AuthnGuard` does, decides the connection alone: the boot
+  refuses a message whose `#[meta]` it may read and no guard deciding the message may,
+  naming the line to add.
+  ([Guards and posture](https://nestrs.dev/main/ws/#guards-and-posture))
+  **Breaking** for a gateway binding `ThrottlerGuard`, a guard repeated beside one of its
+  messages, one whose `check` reads the request, or one declaring the request alone over such
+  a message (upgrading, step 40).
 
 ### Fixed
 
+- A `Denial` a handler returns answers its class, its sentence and its wait over HTTP and
+  WebSocket, as over GraphQL and MCP. Both said `INTERNAL` and filed an `error` line; behind a
+  `503` the chain is now filed once, at `warn`. A status stated by hand,
+  `HttpError::new(denial, StatusCode::NOT_FOUND)`, stays the answer.
 - An interceptor failing a unit with a `Denial`, its own or the one `HttpView::of(cx)?` raises
   off an HTTP unit, is filed as every other error, its whole chain, where HTTP, GraphQL,
   WebSocket and MCP answered `500` with no line saying why. What the client reads does not

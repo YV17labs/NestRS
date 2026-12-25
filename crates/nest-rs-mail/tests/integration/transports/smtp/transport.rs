@@ -439,6 +439,45 @@ fn tree(data: &str) -> String {
     format!("{kind}({})", parts.collect::<Vec<_>>().join(", "))
 }
 
+#[mail(subject = "Shown", html)]
+struct ShownMail {
+    code: MailAttachment,
+    ticket: MailAttachment,
+}
+
+#[tokio::test]
+async fn an_image_stands_beside_the_html_showing_it() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_app, mailer) = booted(dialling(&peer, &authority)).await;
+    let mail = ShownMail {
+        code: MailAttachment::new("c\u{f4}de.png", b"\x89PNG a code"),
+        ticket: MailAttachment::new("ticket.pdf", "%PDF"),
+    };
+    let mail = mail.to("ada@home.test").expect("a mail");
+    let html = mail.html().expect("written in HTML").to_owned();
+    mailer.send(mail).await.expect("accepted");
+    let data = peer.messages().pop().expect("a mail").data;
+    assert_eq!(
+        tree(&data),
+        "multipart/mixed(multipart/alternative(text/plain, multipart/related(text/html, \
+         image/png)), application/pdf)"
+    );
+    let data = data.replace("\r\n ", " ");
+    assert!(data.contains("; type=\"text/html\""), "{data}");
+    let named = data
+        .lines()
+        .find_map(|line| line.strip_prefix("Content-ID: <"));
+    let named = named
+        .and_then(|line| line.strip_suffix('>'))
+        .expect("named");
+    assert!(html.contains(&format!("src=\"cid:{named}\"")), "{html}");
+    assert!(
+        data.contains("Content-Disposition: inline; filename"),
+        "{data}"
+    );
+}
+
 #[mail(subject = "Both", html)]
 struct BothMail {
     name: &'static str,

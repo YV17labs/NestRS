@@ -690,11 +690,16 @@ fn every_adapter_over_a_plain_port_compiles() {
     // The entity retires the `#[capability]` `g graphql` and `g mcp` wrote,
     // re-gating both edges' operations on it.
     generate.push(vec!["g", "entity", "blog"]);
+    // A mail in the layout written beside it, and a second in the same feature.
+    generate.push(vec!["g", "mail", "--layout"]);
+    generate.push(vec!["g", "mail", "blog/post_published"]);
+    generate.push(vec!["g", "mail", "blog/WelcomeMail"]);
     // An app added to a workspace that already has one.
     generate.push(vec!["new", "admin"]);
     check_all(
         &generate,
-        "every adapter over a plain port, the entity retiring its capability, and a second app",
+        "every adapter over a plain port, the entity retiring its capability, two mails and a \
+         second app",
     );
 }
 

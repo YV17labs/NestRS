@@ -80,7 +80,8 @@ must follow a transaction is a job, and nothing else had to be invented.
 **What comes next fits without a break.** Templates, locale, the text part and the preview
 are new keys on `#[mail]` and new keys in the stored format, its `v` raised: a worker reading
 a newer one keeps the mail for a newer worker. DKIM signs inside `SmtpTransport`, and the
-unsubscribe headers are keys of the same two kinds.
+unsubscribe headers are keys of the same two kinds. On 2026-12-25 `html`, then a file's
+`content_id`, joined the stored format under `v: 1`, since no release had written one.
 
 Held by the types, by the diagnostics of `crates/nest-rs-macro-hygiene` and by the suites of
 `crates/nest-rs-mail`.

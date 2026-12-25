@@ -20,7 +20,8 @@
 //! `database`), and sign the bearers the app verifies with a key of the test's
 //! own with `ephemeral_signing_key` and `TestApp::bearer` (feature `authn`).
 //! Read back the mails an app sends and pushes, which then reach no server,
-//! with `mail_capture` and its app's `mail()` (feature `mail`).
+//! with `mail_capture` and its app's `mail()`, and look at one in a browser with `preview`
+//! (feature `mail`).
 //!
 //! [`LogCapture`] covers the other half of a transport's contract: the events
 //! it emits. A denial that fails closed but logs nothing passes every response
@@ -63,6 +64,8 @@ mod mail_capture;
 #[cfg(feature = "http")]
 pub mod mcp;
 mod package;
+#[cfg(feature = "mail")]
+mod preview;
 mod printed;
 #[cfg(feature = "http")]
 mod response;
@@ -114,6 +117,8 @@ pub use headless::{HeadlessApp, TransportHandle};
 pub use logs::{CapturedEvent, CapturedSpan, LogCapture};
 #[cfg(feature = "mail")]
 pub use mail_capture::MailCapture;
+#[cfg(feature = "mail")]
+pub use preview::preview;
 pub use printed::printed;
 pub use url::{url_as, url_at, url_on};
 pub use wait::{wait_for, wait_until};

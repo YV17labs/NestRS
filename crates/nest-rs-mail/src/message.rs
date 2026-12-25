@@ -119,7 +119,10 @@ pub fn addressed(
     if let Some(ids) = parts.in_reply_to {
         headers.extend(headers::answering(&ids)?);
     }
-    let html = parts.html.map(MailPage::finish).transpose()?;
+    let page = parts.html.map(MailPage::finish).transpose()?;
+    let (html, images) = page.unzip();
+    let mut attachments = parts.attachments;
+    attachments.extend(images.unwrap_or_default());
     Stored {
         v: FORMAT,
         mail: name.to_owned(),
@@ -135,7 +138,7 @@ pub fn addressed(
         },
         html,
         headers,
-        attachments: parts.attachments,
+        attachments,
         untold: false,
     }
     .try_into()
@@ -352,10 +355,24 @@ impl MailMessage {
 
     /// The files it carries, in the order of its declaration's fields.
     pub fn attachments(&self) -> &[MailAttachment] {
-        &self.attachments
+        self.carried().0
     }
 
-    pub(crate) fn attachments_mut(&mut self) -> &mut [MailAttachment] {
+    /// The images it carries for its HTML to show, in the order it does.
+    pub fn images(&self) -> &[MailAttachment] {
+        self.carried().1
+    }
+
+    /// Its files, then its images, as [`addressed`] puts them.
+    fn carried(&self) -> (&[MailAttachment], &[MailAttachment]) {
+        let files = self
+            .attachments
+            .partition_point(|held| held.content_id().is_none());
+        self.attachments.split_at(files)
+    }
+
+    /// Everything it carries.
+    pub(crate) fn carried_mut(&mut self) -> &mut Vec<MailAttachment> {
         &mut self.attachments
     }
 

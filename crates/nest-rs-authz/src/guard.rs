@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use nest_rs_core::__private::MetaValue;
 use nest_rs_core::{
     Edge, Layer, MissingAmbientError, Posture, UnitContext, async_trait, injectable,
 };
@@ -149,6 +150,10 @@ impl<F: AbilityFactory> Guard for AuthzGuard<F> {
         Some(PrincipalClaim::of::<F::Actor>().or_visitor())
     }
 
+    fn __may_read_meta(&self, _declared: &[MetaValue]) -> bool {
+        false
+    }
+
     fn __attaches_ability(&self) -> bool {
         true
     }
@@ -183,8 +188,8 @@ impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_http::HttpView> for Aut
 #[cfg(feature = "graphql")]
 impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_graphql::GraphqlView> for AuthzGuard<F> {}
 
-/// And WebSocket messages, for the same reason: `check` refuses a gated message
-/// whose connection never authenticated.
+/// And WebSocket messages, for the same reason: bound on a gateway or beside a
+/// message, `check` refuses a gated one whose connection never authenticated.
 #[cfg(feature = "ws")]
 impl<F: AbilityFactory> nest_rs_guards::GuardFor<nest_rs_ws::WsView> for AuthzGuard<F> {}
 

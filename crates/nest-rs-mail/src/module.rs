@@ -7,7 +7,7 @@ use std::borrow::{Borrow, Cow};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use nest_rs_config::{ConfigModule, ConfigSetup, ForInstance};
+use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
 use nest_rs_core::__private::{instance_phrase, typed_import};
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance,
@@ -20,8 +20,8 @@ use crate::instance::MailInstance;
 use crate::mailer::{self, OpenedMailer};
 use crate::signer::MailSigner;
 use crate::transport::SeatedTransport;
-use crate::transports::{MemoryTransport, SmtpTransport};
-use crate::{MailConfig, MailTransport, Mailer};
+use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
+use crate::{MailConfig, MailTransport, Mailer, TARGET};
 
 impl<I: Instance> CarriesRemedy for Mailer<I> {
     fn remedy() -> Cow<'static, str> {
@@ -96,6 +96,21 @@ impl<I: Instance> Module for MailModule<I> {
                     let transport: Arc<dyn MailTransport> =
                         match config.backend(&instance.reader())? {
                             Backend::Memory => Arc::new(MemoryTransport),
+                            Backend::File(folder) => {
+                                tracing::info!(
+                                    target: TARGET,
+                                    instance = instance.name(),
+                                    list = %folder.list().display(),
+                                    "every mail is kept in a folder, and none is sent",
+                                );
+                                let opened = FileTransport::open(folder).await;
+                                Arc::new(opened.map_err(|error| {
+                                    ConfigError::parse(
+                                        instance.reader().var_name(MailConfig::URL.key()),
+                                        format!("names a folder no mail can be kept in, {error}"),
+                                    )
+                                })?)
+                            }
                             Backend::Smtp(server) => {
                                 Arc::new(SmtpTransport::new(server, config, instance)?)
                             }

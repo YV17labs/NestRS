@@ -34,27 +34,30 @@ fn is_block(style: &Style) -> bool {
 }
 
 /// `block` as it is, but in Outlook, which reads a table of one cell in its place.
-fn celled(mut block: Element) -> [Node; 3] {
+fn celled(mut block: Element) -> Vec<Node> {
     let raw = |html: &str| Node::Raw(html.to_owned());
     let mut cell = block.style.clone();
     let is_around = |it: &str| it.starts_with("margin") || matches!(it, "width" | "max-width");
     let around = cell.split(is_around).said();
-    let align = block.attribute("align");
-    let align = align.map_or(String::new(), |it| format!(" align=\"{}\"", it.at.said()));
+    let says = |name| block.attribute(name).cloned().map(Node::Attribute);
+    let mut nodes = vec![raw(
+        "<!--[if mso]><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" \
+         cellspacing=\"0\" border=\"0\"",
+    )];
+    nodes.extend(says("dir").into_iter().chain(says("lang")));
+    nodes.push(Node::Raw(format!("{around}><tr><td valign=\"top\"")));
+    nodes.extend(says("align"));
+    let cell = cell.said();
+    nodes.push(Node::Raw(format!("{cell}><![endif]--><!--[if !mso]><!-->")));
     if let Some(held) = &mut block.children {
         held.insert(0, raw("<!--<![endif]-->"));
         held.push(raw("<!--[if !mso]><!-->"));
     }
-    [
-        Node::Raw(format!(
-            "<!--[if mso]><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" \
-             cellspacing=\"0\" border=\"0\"{around}><tr><td valign=\"top\"{align}{}><![endif]-->\
-             <!--[if !mso]><!-->",
-            cell.said()
-        )),
-        Node::Element(block),
-        raw("<!--<![endif]--><!--[if mso]></td></tr></table><![endif]-->"),
-    ]
+    nodes.push(Node::Element(block));
+    nodes.push(raw(
+        "<!--<![endif]--><!--[if mso]></td></tr></table><![endif]-->",
+    ));
+    nodes
 }
 
 /// `link`, a button, with its padding said again in spaces Word stretches.

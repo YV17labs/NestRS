@@ -1,7 +1,10 @@
 //! A template read as a tree: each element closed where it was opened, each branch ending
 //! where it began, and a value standing only where it can write nothing but itself.
 
+use std::path::PathBuf;
 use std::rc::Rc;
+
+use nest_rs_codegen::__private::mail_image;
 
 use super::css::{self, Style};
 use super::expression::{self, Asked, Path, Value};
@@ -11,6 +14,8 @@ pub(crate) enum Node {
     /// HTML as the template writes it.
     Raw(String),
     Value(Value),
+    /// One of an element the framework writes beside the template's.
+    Attribute(Attribute),
     Element(Element),
     /// Each condition and what it shows, then what none of them does.
     If(Vec<(Asked, Vec<Self>)>, Vec<Self>),
@@ -34,17 +39,29 @@ pub(crate) struct Element {
     pub(crate) children: Option<Vec<Node>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Attribute {
     pub(crate) name: String,
     /// What stands between its quotes.
     pub(crate) at: At,
     pub(crate) value: Vec<Piece>,
+    /// What stands there in place of `value`, in an image's `src`.
+    pub(crate) image: Option<Image>,
 }
 
+#[derive(Clone)]
 pub(crate) enum Piece {
     /// As the template writes it.
     Raw(String),
     Value(Value),
+}
+
+/// What an `<img>` shows and the mail carries, or the whole address a field holds of one.
+#[derive(Clone)]
+pub(crate) enum Image {
+    /// The name of a file, and where it is.
+    File(String, PathBuf),
+    Field(Value),
 }
 
 /// What HTML never closes.
@@ -59,6 +76,22 @@ const ELEMENTS: &str = "a abbr address b blockquote br caption cite code col col
 /// may refuse a mail for it.
 const REFUSED: &str = "applet audio base button embed form frame frameset iframe input math object \
                        script select svg template textarea video";
+
+/// What an image says, and why.
+const UNSAID: [(&str, &str); 3] = [
+    (
+        "src",
+        "names it, `logo.png` beside this template, or is its whole address",
+    ),
+    (
+        "alt",
+        "says what it shows, to a reader shown no image and in the mail's text",
+    ),
+    (
+        "width",
+        "holds it to its size, or Outlook shows every pixel of it",
+    ),
+];
 
 /// The attributes a value may stand in: those saying one thing, and the addresses.
 const VALUED: &str = "alt aria-label bgcolor colspan datetime dir height href lang rowspan src \
@@ -85,8 +118,14 @@ const ELIF: &str = "another condition is written `{% elif count > 1 %}`";
 const LAYOUT: &str = "a mail stands in the layout, `src/mails/layout.html`, where it writes \
                       `{{ content }}`";
 
+const LANGUAGE: &str = "a mail is written whole in each language, `welcome.html` and \
+                        `welcome.fr.html`, which its `subject(…)` names";
+
+const IMAGE: &str = "an image beside the template is shown by its name, `<img src=\"logo.png\" \
+                     alt=\"Acme\" width=\"120\">`";
+
 /// What other engines write, its spaces left out, and what is written here.
-const ELSEWHERE: [(&str, &str); 15] = [
+const ELSEWHERE: [(&str, &str); 24] = [
     ("{{{", HTML),
     ("{!!", HTML),
     ("{{#each", LOOP),
@@ -102,12 +141,21 @@ const ELSEWHERE: [(&str, &str); 15] = [
         "another template is written `{% include \"footer.html\" %}`",
     ),
     ("{{!", "a note is written `{# a note #}`"),
+    ("{{asset(", IMAGE),
+    ("{{message.embed(", IMAGE),
+    ("{{$message->embed(", IMAGE),
+    ("{{email.image(", IMAGE),
     // But a bare `{% else %}`.
     ("{%else", ELIF),
     ("{%elsif", ELIF),
     ("{%extends", LAYOUT),
+    ("{%blocktrans", LANGUAGE),
+    ("{%endblocktrans", LANGUAGE),
     ("{%block", LAYOUT),
     ("{%endblock", LAYOUT),
+    ("{%trans", LANGUAGE),
+    ("{%endtrans", LANGUAGE),
+    ("@lang(", LANGUAGE),
     (
         "{%set",
         "what is worked out is another field of the mail, set in Rust",
@@ -132,6 +180,8 @@ pub(crate) fn decoded(said: &str) -> String {
 pub(crate) struct Reader<'a> {
     /// The template of a name, sought from the one including it.
     pub(crate) find: &'a dyn Fn(&File, &str) -> std::io::Result<Rc<File>>,
+    /// Where the image of a name is, sought from the template showing it.
+    pub(crate) image: &'a dyn Fn(&File, &str) -> std::io::Result<PathBuf>,
     /// The templates inside the one read, the next one last: each `{{ content }}` is one.
     pub(crate) inner: Vec<Rc<File>>,
     /// What each `<style>` holds, and how deep its template stands in others.
@@ -204,7 +254,7 @@ impl Reader<'_> {
         let is_ours = !self.is_elsewhere(tag);
         if is_ours && inside(tag).said() != tag.part(2, tag.said().len() - 2).said() {
             let said = "a tag is written without a dash: HTML reads any spaces as one";
-            self.refusals.say(&tag.refused(said));
+            self.refusals.say(tag.refused(said));
         }
         is_ours
     }
@@ -216,7 +266,7 @@ impl Reader<'_> {
         let known = known.find(|(mark, _)| said.starts_with(mark));
         let known = known.filter(|_| !matches!(said.as_str(), "{%else%}" | "{%else-%}"));
         if let Some((_, here)) = known {
-            self.refusals.say(&at.refused(*here));
+            self.refusals.say(at.refused(*here));
         }
         known.is_some()
     }
@@ -231,7 +281,7 @@ impl Reader<'_> {
             match named {
                 Some((all, name)) if self.fields.iter().any(|field| field == name.trim()) => {
                     let at = words.part(open, open + all.len() + 2);
-                    self.refusals.say(&at.refused(format!(
+                    self.refusals.say(at.refused(format!(
                         "`{}` is sent as these words: a field is written `{{{{ {} }}}}`",
                         at.said(),
                         name.trim()
@@ -304,7 +354,7 @@ impl Reader<'_> {
         if !self.rest().starts_with("<!--") {
             let declared = self.until("<!", ">")?;
             if !self.file().is_free {
-                self.refusals.say(&declared.refused(FRAMED));
+                self.refusals.say(declared.refused(FRAMED));
             }
             return Ok(Some(Node::Raw(declared.said().to_owned())));
         }
@@ -315,7 +365,7 @@ impl Reader<'_> {
         }
         if ["{{", "{%", "{#"].iter().any(|open| said.contains(open)) {
             let said = "a comment Outlook reads holds no value, no tag and no note";
-            self.refusals.say(&comment.refused(said));
+            self.refusals.say(comment.refused(said));
         }
         Ok(Some(Node::Raw(said.to_owned())))
     }
@@ -403,7 +453,7 @@ impl Reader<'_> {
         let opened = self.take(1 + length);
         let name = opened.said()[1..].to_ascii_lowercase();
         if name.is_empty() {
-            self.refusals.say(&opened.refused(
+            self.refusals.say(opened.refused(
                 "`<` opens an element, whose name follows it and is no value's: the character is \
                  written `&lt;`",
             ));
@@ -423,9 +473,9 @@ impl Reader<'_> {
             )),
         };
         if let Some(said) = refused {
-            self.refusals.say(&opened.refused(said));
+            self.refusals.say(opened.refused(said));
         }
-        let mut attributes: Vec<Attribute> = Vec::new();
+        let (mut attributes, mut refused): (Vec<Attribute>, _) = (Vec::new(), Vec::new());
         self.space();
         while !self.takes(">") {
             if self.takes("/") {
@@ -433,10 +483,16 @@ impl Reader<'_> {
             }
             let attribute = self.attribute(&opened)?;
             self.space();
-            let Some(attribute) = attribute else { continue };
+            let attribute = match attribute {
+                Ok(attribute) => attribute,
+                Err(name) => {
+                    refused.push(name);
+                    continue;
+                }
+            };
             if attributes.iter().any(|it| it.name == attribute.name) {
                 let said = format!("`{}` says `{}` twice", opened.said(), attribute.name);
-                self.refusals.say(&attribute.at.refused(said));
+                self.refusals.say(attribute.at.refused(said));
                 continue;
             }
             attributes.push(attribute);
@@ -453,6 +509,15 @@ impl Reader<'_> {
             end: self.at,
             ..opened
         };
+        if name == "img" && !is_free {
+            let names = attributes.iter().map(|it| &it.name).chain(&refused);
+            for (missing, why) in UNSAID {
+                if names.clone().all(|name| name != missing) {
+                    let said = format!("this image has no `{missing}`, which {why}");
+                    self.refusals.say(whole.refused(said));
+                }
+            }
+        }
         if name == "style" {
             self.at = start;
             let mut style = self.until(whole.said(), "</style>")?;
@@ -468,13 +533,13 @@ impl Reader<'_> {
             }
             if let Some(says) = attributes.iter().find(|it| it.name != "type") {
                 self.refusals.say(
-                    &says.at.refused(
+                    says.at.refused(
                         "a `<style>` says all it does between its tags, `@media` included",
                     ),
                 );
             }
             if self.is_branch {
-                self.refusals.say(&whole.refused(
+                self.refusals.say(whole.refused(
                     "a `<style>` holds for the whole mail: a class is chosen by an `{% if %}` \
                      around the element",
                 ));
@@ -499,8 +564,23 @@ impl Reader<'_> {
         }))
     }
 
-    /// The attribute standing next, or nothing where it is refused and read past.
-    fn attribute(&mut self, element: &At) -> Read<Option<Attribute>> {
+    /// The image `name`, shown at `at` by its file, which is sent with the mail.
+    fn file_shown(&self, at: &At, name: &str) -> Read<Image> {
+        let said = "an image beside this template, or in `src/mails`, is named here";
+        if name.contains(['/', '\\', ':']) {
+            return Err(at.refused(format!(
+                "{said}, a PNG, a JPEG or a GIF, or its whole address, `https://` first"
+            )));
+        }
+        let found = (self.image)(self.file(), name);
+        let read = found.and_then(|path| Ok((std::fs::read(&path)?, path)));
+        let (content, path) = read.map_err(|error| at.refused(format!("{said}: {error}")))?;
+        mail_image(&content).map_err(|why| at.refused(format!("`{name}` {why}")))?;
+        Ok(Image::File(name.to_owned(), path))
+    }
+
+    /// The attribute standing next, or its name where it is refused and read past.
+    fn attribute(&mut self, element: &At) -> Read<Result<Attribute, String>> {
         let rest = self.rest();
         let end = rest.find(|c: char| c.is_whitespace() || "=>/\"'<{".contains(c));
         let named = self.take(end.unwrap_or(rest.len()));
@@ -514,6 +594,10 @@ impl Reader<'_> {
         }
         let refused = match name.as_str() {
             "classname" => Some("HTML's own word is `class`".to_owned()),
+            "srcset" => Some(
+                "no mail client reads `srcset`: one image is twice as wide as its `width` says"
+                    .to_owned(),
+            ),
             _ if name.starts_with("on") => Some(format!(
                 "`{name}` holds a script, which no mail client runs"
             )),
@@ -521,12 +605,19 @@ impl Reader<'_> {
         };
         let is_refused = refused.is_some();
         if let Some(said) = refused {
-            self.refusals.say(&named.refused(said));
+            self.refusals.say(named.refused(said));
         }
         self.space();
         if !self.takes("=") {
-            let (at, value) = (named, Vec::new());
-            return Ok((!is_refused).then_some(Attribute { name, at, value }));
+            return Ok(match is_refused {
+                true => Err(name),
+                false => Ok(Attribute {
+                    name,
+                    at: named,
+                    value: Vec::new(),
+                    image: None,
+                }),
+            });
         }
         self.space();
         let quote = match self.rest().as_bytes().first() {
@@ -534,7 +625,7 @@ impl Reader<'_> {
             Some(b'\'') => "'",
             _ => {
                 if !is_refused {
-                    self.refusals.say(&named.refused(format!(
+                    self.refusals.say(named.refused(format!(
                         "`{name}` is written between quotes, `{name}=\"…\"`"
                     )));
                 }
@@ -543,7 +634,7 @@ impl Reader<'_> {
                 }
                 let end = self.rest().find(|c: char| c.is_whitespace() || c == '>');
                 self.at += end.unwrap_or_default();
-                return Ok(None);
+                return Ok(Err(name));
             }
         };
         let whole = self.until(quote, quote)?;
@@ -553,15 +644,44 @@ impl Reader<'_> {
             ..whole
         };
         if is_refused {
-            return Ok(None);
+            return Ok(Err(name));
         }
-        let value = self.refusals.kept(self.pieces(&name, &at));
-        Ok(value.map(|value| Attribute { name, at, value }))
+        let Some(value) = self.refusals.kept(self.pieces(&name, &at)).flatten() else {
+            return Ok(Err(name));
+        };
+        let is_image = name == "src" && element.said().eq_ignore_ascii_case("<img");
+        let image = match value.as_slice() {
+            [Piece::Value(value)] if is_image && value.spec.is_empty() => {
+                Some(Image::Field(value.clone()))
+            }
+            [Piece::Raw(file)] if is_image && !is_on_web(file) => {
+                match self.refusals.kept(self.file_shown(&at, file)) {
+                    None => return Ok(Err(name)),
+                    file => file,
+                }
+            }
+            [Piece::Raw(opens), _, ..] if is_image && !is_on_web(opens) => {
+                self.refusals.say(at.refused(
+                    "no value names an image beside this template: a `MailAttachment` is shown by \
+                     `src=\"{{ map }}\"`, and one of several files by an `{% if %}` around each \
+                     `<img>`",
+                ));
+                return Ok(Err(name));
+            }
+            _ => None,
+        };
+        Ok(Ok(Attribute {
+            name,
+            at,
+            value,
+            image,
+        }))
     }
 
-    /// What the attribute `name` says at `at`, its values apart.
-    fn pieces(&self, name: &str, at: &At) -> Read<Vec<Piece>> {
-        let said = at.said();
+    /// What the attribute `name` says at `at`, its values apart, or nothing where one is
+    /// another engine's.
+    fn pieces(&self, name: &str, at: &At) -> Read<Option<Vec<Piece>>> {
+        let (said, mut is_ours) = (at.said(), true);
         let (mut pieces, mut read) = (Vec::new(), 0);
         while let Some(open) = said[read..].find("{{").map(|open| read + open) {
             let Some(close) = said[open..].find("}}").map(|close| open + close) else {
@@ -578,6 +698,7 @@ impl Reader<'_> {
             }
             read = close + 2;
             if !self.is_ours(&whole) {
+                is_ours = false;
                 continue;
             }
             let value = expression::value(&inside(&whole))?;
@@ -596,7 +717,7 @@ impl Reader<'_> {
                  written after a `/`, or before a `.`",
             ));
         }
-        Ok(pieces)
+        Ok(is_ours.then_some(pieces))
     }
 
     /// What an attribute writes itself from `start` to `end`.
@@ -629,6 +750,10 @@ fn adds_to_host(pieces: &[Piece]) -> bool {
     let named = host.trim_end_matches(VALUE);
     let mut after = host.split(VALUE).skip(1);
     after.any(|after| after.starts_with(goes_on)) || named != host && named.ends_with(goes_on)
+}
+
+fn is_on_web(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
 }
 
 /// What stands between the braces of `whole`, without the dash another engine writes there.
@@ -671,7 +796,7 @@ impl Node {
     /// Each run of nodes it holds.
     pub(crate) fn runs(&mut self) -> Vec<&mut Vec<Self>> {
         match self {
-            Self::Raw(_) | Self::Value(_) => Vec::new(),
+            Self::Raw(_) | Self::Value(_) | Self::Attribute(_) => Vec::new(),
             Self::Element(element) => element.children.iter_mut().collect(),
             Self::If(arms, otherwise) => {
                 let arms = arms.iter_mut().map(|(_, nodes)| nodes);

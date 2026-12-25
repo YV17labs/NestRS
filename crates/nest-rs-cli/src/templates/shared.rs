@@ -279,12 +279,15 @@ pub(crate) const DEV_SERVICES: &str = r#"# Postgres, Valkey and the S3 store as 
 "#;
 
 /// Development's Redis: database 0, the one `nestrs run dev` drains — and its
-/// bucket, the one a running app lists.
+/// bucket, the one a running app lists, and the folder its mails are read in.
 pub(crate) const DEVELOPMENT_SERVICES: &str = r#"{{env_prefix}}_REDIS__URL=redis://localhost:6379
 {{env_prefix}}_STORAGE__URL=s3://{{kebab}}
 {{env_prefix}}_STORAGE__ENDPOINT=http://localhost:9000
 {{env_prefix}}_STORAGE__ACCESS_KEY={{kebab}}
 {{env_prefix}}_STORAGE__SECRET_KEY={{kebab}}
+# Each mail is kept for you to read, and none is sent: open `target/mail/mails.html`.
+{{env_prefix}}_MAIL__URL=file:///
+{{env_prefix}}_MAIL__FROM="{{pascal}} <no-reply@{{kebab}}.example>"
 "#;
 
 /// The suites' Redis: a database of their own, so a running app never runs a
@@ -297,6 +300,9 @@ pub(crate) const TEST_SERVICES: &str = r#"# The test suites enqueue on Redis dat
 {{env_prefix}}_STORAGE__ENDPOINT=http://localhost:9000
 {{env_prefix}}_STORAGE__ACCESS_KEY={{kebab}}
 {{env_prefix}}_STORAGE__SECRET_KEY={{kebab}}
+# A test reads its mails from the app it boots, and none is sent.
+{{env_prefix}}_MAIL__URL=memory:///
+{{env_prefix}}_MAIL__FROM="{{pascal}} <no-reply@{{kebab}}.example>"
 "#;
 
 /// The key the framework encrypts and hashes what an app keeps under, one per

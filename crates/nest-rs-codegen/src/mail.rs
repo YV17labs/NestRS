@@ -97,6 +97,36 @@ pub fn invalid_mail_text() -> String {
     )
 }
 
+/// The type of the image `content` is, or why no mail shows it: every large client shows
+/// three (caniemail.com), each told by the bytes it opens with.
+pub fn mail_image(content: &[u8]) -> Result<&'static str, &'static str> {
+    match content {
+        [0x89, b'P', b'N', b'G', ..] => Ok("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Ok("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Ok("image/gif"),
+        [] => Err("leads to an empty file: every client shows a PNG, a JPEG or a GIF alone"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Err("leads to a WebP: every client shows a PNG, a JPEG or a GIF alone"),
+        [b'<', ..] => {
+            Err("leads to an SVG, or another text: every client shows a PNG, a JPEG or a GIF alone")
+        }
+        _ => Err("leads to no such image: every client shows a PNG, a JPEG or a GIF alone"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

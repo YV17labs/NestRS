@@ -205,13 +205,13 @@ fn reserved_role(category: &str, word: &str) -> String {
 pub(crate) fn validate_feature_name(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("feature name must not be empty".into());
+        return Err("a name must not be empty".into());
     }
     if trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\') {
-        return Err("feature name must not contain path separators".into());
+        return Err("a name must not contain path separators".into());
     }
     if trimmed.starts_with('.') {
-        return Err("feature name must not start with '.'".into());
+        return Err("a name must not start with '.'".into());
     }
     // The derived kebab is the crate/package/module name, so it must be a valid
     // identifier.
@@ -276,7 +276,7 @@ fn validate_not_reserved(snake: &str) -> Result<(), String> {
 /// lowercase ASCII letter, then only lowercase letters, digits, or hyphens.
 pub(crate) fn validate_derived_kebab(kebab: &str) -> Result<(), String> {
     if kebab.is_empty() {
-        return Err("the name has no letters or digits to form a package name".into());
+        return Err("a name holds letters or digits".into());
     }
     let starts_with_letter = kebab.chars().next().is_some_and(|c| c.is_ascii_lowercase());
     let rest_valid = kebab
@@ -284,8 +284,8 @@ pub(crate) fn validate_derived_kebab(kebab: &str) -> Result<(), String> {
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !starts_with_letter || !rest_valid {
         return Err(format!(
-            "`{kebab}` is not a valid package name — the name must reduce to one that starts \
-             with a letter and uses only lowercase letters, digits, and hyphens"
+            "`{kebab}` is no name of a file, a type or a package: one starts with a letter, and \
+             uses only letters, digits and `-` or `_`"
         ));
     }
     Ok(())

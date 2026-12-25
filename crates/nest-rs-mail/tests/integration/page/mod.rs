@@ -215,6 +215,176 @@ fn a_template_shows_what_its_values_ask() {
     );
 }
 
+#[mail(
+    subject("en" = "Welcome, {name}", "fr" = "Bienvenue, {name}"),
+    html
+)]
+struct WelcomeMail<'a> {
+    language: Option<&'a str>,
+    name: &'a str,
+}
+
+#[mail(
+    subject("en" = "Your code", "fr" = "Votre code"),
+    text("FR" = "Votre code : {code}", "en" = "Your code: {code}")
+)]
+struct CodeMail {
+    language: String,
+    code: u32,
+}
+
+#[mail(subject("en" = "One"), text("en" = "One"))]
+struct OneMail {
+    language: Option<String>,
+}
+
+#[test]
+fn a_mail_is_written_in_the_language_of_its_reader() {
+    for (language, subject, said) in [
+        (
+            Some("fr"),
+            "Bienvenue, Ada",
+            "Bonjour Ada, votre compte est prêt.\n\nL’équipe Acme",
+        ),
+        (
+            Some("fr_CA"),
+            "Bienvenue, Ada",
+            "Bonjour Ada, votre compte est prêt.\n\nL’équipe Acme",
+        ),
+        (
+            Some("de"),
+            "Welcome, Ada",
+            "Hello Ada, your account is ready.\n\nThe Acme team",
+        ),
+        (
+            None,
+            "Welcome, Ada",
+            "Hello Ada, your account is ready.\n\nThe Acme team",
+        ),
+    ] {
+        let mail = WelcomeMail {
+            language,
+            name: "Ada",
+        }
+        .to(TO)
+        .expect("a mail");
+        assert_eq!(
+            (mail.subject(), mail.text()),
+            (subject, said),
+            "{language:?}"
+        );
+        // Each is drawn for a browser on a page of its own.
+        let read = if subject.starts_with('B') { "fr" } else { "en" };
+        let page = nest_rs_mail::__private::preview(&mail).expect("drawn");
+        assert!(
+            page.ends_with(format!("mail/WelcomeMail.{read}.html")),
+            "{page:?}"
+        );
+    }
+    // Its reader's, though it is written in one so far.
+    let language = Some("fr".to_owned());
+    let one = OneMail { language }.to(TO).expect("a mail");
+    assert_eq!((one.text(), one.attachments().len()), ("One", 0));
+    for (language, said) in [("fr", "Votre code : 42"), ("en-GB", "Your code: 42")] {
+        let language = language.to_owned();
+        let mail = CodeMail { language, code: 42 }.to(TO).expect("a mail");
+        assert_eq!(mail.text(), said);
+    }
+}
+
+#[mail(subject = "Your ticket", html)]
+struct TicketMail {
+    code: Option<MailAttachment>,
+    map: &'static str,
+    ticket: MailAttachment,
+}
+
+#[test]
+fn an_image_a_template_shows_goes_with_the_mail_and_not_among_its_files() {
+    let written = |code: Option<MailAttachment>, map| {
+        let ticket = MailAttachment::new("ticket.pdf", "%PDF");
+        TicketMail { code, map, ticket }.to(TO)
+    };
+    let names = |files: &[MailAttachment]| -> Vec<String> {
+        files.iter().map(|file| file.name().to_owned()).collect()
+    };
+    let code = MailAttachment::new("code", b"GIF89a a code");
+    let mail = written(Some(code), "https://acme.test/map.webp").expect("a mail");
+    assert_eq!(names(mail.attachments()), ["ticket.pdf"]);
+    assert_eq!(names(mail.images()), ["dot.gif", "code"], "each once");
+    assert_eq!(
+        mail.images()[1].content(),
+        Some(b"GIF89a a code".as_slice())
+    );
+    assert_eq!(mail.images()[1].content_type(), "image/gif");
+    assert_eq!(
+        mail.text(),
+        "Acme\n\nShow this code at the door.\n\nYour code The way there"
+    );
+    let (_, said) = read(html(&mail));
+    let shown: Vec<&String> = said
+        .iter()
+        .filter(|it| it.starts_with("cid:") || it.starts_with("https:"))
+        .collect();
+    let [logo, code, map, dot] = shown[..] else {
+        panic!("four images: {said:?}");
+    };
+    assert_eq!((logo, map.as_str()), (dot, "https://acme.test/map.webp"));
+    let named = mail.images().iter().filter_map(MailAttachment::content_id);
+    let named: Vec<String> = named.map(|id| format!("cid:{id}")).collect();
+    assert_eq!([logo, code], [&named[0], &named[1]], "each by its own name");
+    assert_ne!(logo, code);
+    assert_eq!(mail.attachments()[0].content_id(), None);
+    let stored = MailAttachment::stored("code.png", "codes/1");
+    let mail = written(Some(stored), "https://acme.test/map.webp").expect("a mail");
+    let page = nest_rs_mail::__private::preview(&mail).expect("drawn");
+    let page = std::fs::read_to_string(page).expect("a page");
+    let said = "<p>code.png, read from the storage as the mail leaves</p>";
+    assert!(page.contains(said), "{page}");
+    assert!(!page.contains("<p>dot.gif, read"), "{page}");
+    let again = written(None, "https://acme.test/map.webp").expect("a mail");
+    assert_eq!(names(again.images()), ["dot.gif"]);
+    assert!(
+        html(&again).contains(logo.as_str()),
+        "named by what it holds"
+    );
+
+    let refused = |code: MailAttachment, map| {
+        let refused = written(Some(code), map).expect_err("no image");
+        refused.to_string()
+    };
+    assert_eq!(
+        refused(
+            MailAttachment::new("code.png", "RIFF0000WEBPmarked"),
+            "https://acme.test"
+        ),
+        "the mail's address at ticket.html:3 leads to a WebP: every client shows a PNG, a JPEG \
+         or a GIF alone"
+    );
+    assert_eq!(
+        refused(
+            MailAttachment::stored("code.webp", "marked"),
+            "https://acme.test"
+        ),
+        "the mail's address at ticket.html:3 leads to a stored file whose type is no PNG, JPEG \
+         or GIF, which every client shows"
+    );
+    for address in [
+        "javascript:marked",
+        "data:image/png;base64,marked",
+        "cid:marked",
+        "https:///marked",
+        "//marked.test/x.png",
+        "marked.png",
+    ] {
+        assert_eq!(
+            refused(MailAttachment::stored("code.JPG", "codes/1"), address),
+            "the mail's address at ticket.html:4 is no `https`, `http`, `mailto` or `tel` one",
+            "{address}"
+        );
+    }
+}
+
 #[mail(subject = "Exported", html)]
 struct ExportedMail {
     name: &'static str,
@@ -279,6 +449,8 @@ struct FilesMail {
     pdf: Option<MailAttachment>,
     photos: Vec<MailAttachment>,
     names: Vec<&'static str>,
+    /// Shown, by the name of a row.
+    shots: Vec<MailAttachment>,
     /// Written nowhere: the template names a row `file`, and reads `loop.last`.
     file: MailAttachment,
     r#loop: MailAttachment,
@@ -286,12 +458,13 @@ struct FilesMail {
 
 #[test]
 fn a_file_a_template_only_asks_about_is_carried() {
-    let file = |name: &str| MailAttachment::new(name, b"x".to_vec());
+    let file = |name: &str| MailAttachment::new(name, b"GIF89a");
     let mail = FilesMail {
         is_late: true,
         pdf: Some(file("invoice.pdf")),
         photos: vec![file("one.png"), file("two.png")],
         names: vec!["one", "two"],
+        shots: vec![file("shot.png")],
         file: file("terms.pdf"),
         r#loop: file("loop.pdf"),
     };
@@ -301,6 +474,7 @@ fn a_file_a_template_only_asks_about_is_carried() {
         carried.collect::<Vec<_>>(),
         ["invoice.pdf", "one.png", "two.png", "terms.pdf", "loop.pdf"]
     );
+    assert_eq!(mail.images()[0].name(), "shot.png");
     assert_eq!(
         mail.text(),
         "Hello, late.\n\nThe invoice is attached.\n\none, two"

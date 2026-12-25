@@ -18,7 +18,6 @@ anyhow = "1.0"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 features = { path = "crates/features" }
-migrations = { path = "crates/migrations" }
 nest-rs = { version = "{{nestrs_version}}", features = ["http", "seaorm"] }
 sea-orm = { version = "2.0", default-features = false, features = ["sqlx-postgres", "runtime-tokio", "macros", "with-uuid", "with-chrono"] }
 sea-orm-migration = { version = "2.0", features = ["sqlx-postgres", "runtime-tokio"] }

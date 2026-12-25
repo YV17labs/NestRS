@@ -733,6 +733,18 @@ every mistake, each with the template's line, and `link("Read it")` follows a ma
 test. `text = "…"` writes a mail in plain text alone.
 ([Writing a mail in HTML](https://nestrs.dev/main/mail/templates/))
 
+`subject("en" = "…", "fr" = "…")` writes a mail in each language, its HTML in `welcome.html`
+and `welcome.fr.html`, and its field `language` says which one its reader reads
+([Writing in several languages](https://nestrs.dev/main/mail/templates/#writing-in-several-languages)).
+`<img src="logo.png">` shows a file beside the template and `<img src="{{ code }}">` the one a
+field holds, both carried by the mail
+([Showing an image](https://nestrs.dev/main/mail/templates/#showing-an-image)).
+
+`nestrs g mail posts/post_published` writes a mail, its HTML and a test in which `preview` draws
+it on a page to open in a browser. In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail
+the app sends as such a page, listed in `target/mail/mails.html`, and sends none
+([Looking at a mail](https://nestrs.dev/main/mail/templates/#looking-at-a-mail)).
+
 Mails are signed with DKIM, by an RSA key, an Ed25519 one or both
 ([Signing your mails](https://nestrs.dev/main/mail/deliverability/)). `MailModule<Newsletter>`
 opens another mailer, with its server and its queue, and `<PREFIX>_MAIL__FALLBACK` names the

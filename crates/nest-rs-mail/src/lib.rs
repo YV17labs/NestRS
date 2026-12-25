@@ -38,8 +38,10 @@ mod dkim;
 mod error;
 #[cfg(feature = "events")]
 mod failed_event;
+mod folder;
 mod headers;
 mod instance;
+mod language;
 mod mail;
 mod mailbox;
 mod mailer;
@@ -49,6 +51,7 @@ mod module;
 mod oauth;
 mod page;
 mod plain;
+mod preview;
 #[cfg(feature = "queue")]
 mod queue;
 mod redirect;
@@ -94,12 +97,14 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::attachment::{MailFiles, ReadField, carried};
+    pub use crate::language::{MailLanguage, language};
     pub use crate::mail::{MailText, SecretMailText, revealed, shown, written};
     pub use crate::mailer::sends;
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
     pub use crate::message::{MailParts, NAME_MAX, addressed};
-    pub use crate::page::{Condition, List, MailPage, Numeric, Piece};
+    pub use crate::page::{Condition, Image, List, MailPage, Numeric, Piece};
+    pub use crate::preview::preview;
     pub use crate::stored_files::StoredFiles;
     pub use crate::transport::SeatedTransport;
 }

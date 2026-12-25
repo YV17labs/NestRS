@@ -48,7 +48,7 @@ code on 2026-11-17:
 | An authn strategy receives the whole request, cookies included | `nest_rs::authn::Strategy::authenticate(&mut Request)` | sessions and API keys (item 8) |
 | One execution pipeline, with its layers, for HTTP, a GraphQL field, a WS message, an MCP operation, a job attempt, a tick and a listener | `.claude/decisions/one-execution-pipeline.md` | idempotency and locale negotiation on every edge (items 5, 7) |
 | `Problem` has private fields and carries `Retry-After` | `crates/nest-rs-core/src/problem.rs` | new codes, translated problems (items 5, 7) |
-| A push inside a unit commits with its transaction | `.claude/decisions/transactional-outbox.md` | mail, outgoing webhooks and workflow starts bound to the commit (items 4, 6, 10) |
+| A push inside a unit commits with its transaction | `.claude/decisions/transactional-outbox.md` | mail, outgoing webhooks and workflow starts bound to the commit (items 6, 10) |
 | Named instances of a resource | `.claude/decisions/named-instances.md` | named storage stores (item 3) |
 | Ports with vendor bindings, refusing in-memory stores in production | `.claude/rules/architecture.md` | the locks and idempotency stores on Valkey and Postgres (items 2, 5) |
 | Framework tables named `nestrs_<pattern>`, with migrations the CLI registers by reserved name | `transactional-outbox.md`, entry of 2026-10-21 | the tables of locks, idempotency, webhooks and workflows |
@@ -120,6 +120,7 @@ already ships:
 | `@nestjs/outbox` | the queue's transactional push: a push inside a unit commits with it, and a relay files it (`transactional-outbox.md`) |
 | `@nestjs/http-client` | the app's own `reqwest` client with `nest_rs::reqwest::ReqwestMiddleware` (trace context and client spans), `nest_rs::reqwest::ReqwestError` the error of a call made with it, and `nest_rs::resilience::ResilienceMiddleware` for its timeouts and retries |
 | `@nestjs/resilience` | `nest-rs-resilience`, unreleased: `#[resilient]` on the method making the call, on every edge, for a timeout, retries, a circuit breaker, a bulkhead, a rate limit and a fallback, under a named policy per dependency (`docs/src/content/docs/resilience/index.mdx`) |
+| `@nestjs/mail` | `nest-rs-mail`, unreleased: a mail is a struct and its HTML, compiled with the app, in its reader's language, with its images and files, pushed with the transaction or sent by SMTP |
 | `@nestjs/platform-node` (core 12.3) | the HTTP server of NestRS's own, on hyper (`.claude/decisions/http-server.md`) |
 | `@nestjs/store-kit` | the framework's tables, named `nestrs_<pattern>`, with migrations the CLI registers by reserved name; item 11 gives every capability that keeps rows one store to write |
 | `@nestjs/skills` | `nestrs new` writes an `AGENTS.md` and the `CLAUDE.md` importing it; nestrs.dev publishes `llms.txt` for each documented line, under that line's path; `nestrs docs` prints an agent the docs of the release its app builds, offline, and the `AGENTS.md` sends it there |
@@ -136,6 +137,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | Database, models, relationships, migrations, seeding, pagination | `nest-rs-seaorm` today, on Postgres; items 11 and 12 |
 | Redis | `nest-rs-redis`: Valkey standalone, Sentinel and Cluster, each over TLS |
 | Queues | `nest-rs-queue`, at least once, with the transactional outbox |
+| Mail | `nest-rs-mail`, unreleased, by SMTP; a vendor's API is a `MailTransport` of the app's (§ 4) |
 | Task scheduling, events | `nest-rs-schedule`, `nest-rs-events` |
 | WebSockets, broadcasting | `nest-rs-ws`: gateways, rooms and a push to the sockets of the process holding them; event streams over SSE |
 | File storage | `nest-rs-storage` on `s3://` and `memory:///`; item 3 adds `file://` |
@@ -150,7 +152,7 @@ Its docs held 67 pages in eleven categories at 0.1.5. These map to what NestRS a
 | Docs that show each idea: a short text, then its example, on two menu levels | nestrs.dev: one page per capability, an example per idea, on two menu levels (`docs-an-example-per-idea.md`) |
 | A benchmark of its own | `bench/`: a Laravel Rust provider serves every tier of the contract (`bench/contract/CONTRACT.md`); no figure is published |
 
-What it ships and NestRS does not is § 5's: mail (item 4), notifications (16), a cache (17), a front end's first hour
+What it ships and NestRS does not is § 5's: notifications (item 16), a cache (17), a front end's first hour
 (18), sessions, email verification and password reset (8), encrypted columns (19), durable workflows (10), MariaDB
 (12). What NestRS ships and it does not: GraphQL, OpenAPI, MCP, metrics, the outbox and row-level filtering.
 
@@ -205,16 +207,15 @@ Effort is in engineering hours, review and gates included. It is a guess calibra
 |---|---|---|---|---|---|
 | 2 | Distributed locks | `nest-rs-locks`, plus Valkey and SeaORM bindings | 25–40 h | — | Proposed |
 | 3 | Storage, completed | `nest-rs-storage` | 10–20 h | — | Proposed |
-| 4 | Mail | `nest-rs-mail` | 10–15 h | — | In progress |
 | 5 | Idempotency keys | `nest-rs-idempotency`, plus Valkey and SeaORM bindings | 30–50 h | — | Proposed |
 | 6 | Webhooks | `nest-rs-webhooks` | 40–60 h | item 5 helps | Proposed |
 | 7 | Internationalization | `nest-rs-i18n` | 30–50 h | — | Proposed |
-| 8 | Authentication flows | `nest-rs-authn`, plus new crates where a port is new | 70–110 h | item 4 | Proposed |
+| 8 | Authentication flows | `nest-rs-authn`, plus new crates where a port is new | 70–110 h | — | Proposed |
 | 9 | Language models | `nest-rs-ai` | 50–80 h | — | Proposed |
 | 10 | Durable workflows | `nest-rs-workflows` | 100–180 h | item 2 helps | Proposed |
 | 11 | An ORM of our own | `nest-rs-orm`, `nest-rs-orm-macros`; `nest-rs-database` gains the connection and the engines | 250–400 h | — | Accepted |
 | 12 | A second engine: MariaDB | `nest-rs-database` | — | item 11 | Accepted |
-| 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 4; item 11 for its in-app channel | Proposed |
+| 16 | Notifications | `nest-rs-notifications` | 40–70 h | item 11 for its in-app channel | Proposed |
 | 17 | Cache | `nest-rs-cache`, plus a Valkey binding | 30–50 h | — | Proposed |
 | 18 | Front ends in the workspace | `nest-rs-static-files`, `nest-rs-cli` | 30–50 h | — | Proposed |
 | 19 | Encrypted columns | `nest-rs-encryption`, `nest-rs-orm` | 10–20 h | item 11 | Proposed |
@@ -229,7 +230,7 @@ answered.
 
 The items are numbered as they were written down, and built in this order:
 
-1. **Mail** (4), which keeps no row, and beside it **less to write** (21), but for the part the ORM settles.
+1. **Less to write** (21), but for the part the ORM settles.
 2. **The ORM** (11), designed and approved, then **speed, tier by tier** (20), then
    **MariaDB** (12), then **a database of the developer's own** (22). The owner moved the ORM up on
    2026-12-22: every item that keeps rows waits for it.
@@ -284,42 +285,6 @@ Ours are held to semver from their first release: each design is settled before 
   - downloads that resume and cache: `Range`, `ETag`, `If-None-Match`, reusing `nest-rs-static-files`'s ranges.
 - **Constraints**: it reopens two refusals of `storage-port-by-url.md` (`file://`, named stores), each a dated entry
   there. Binding `content-length` on an S3 presign stays limited by object_store.
-
-### 4. Mail — `nest-rs-mail`
-
-- **NestJS**: `@nestjs/mail` 1.0.1 ([docs](https://docs.nestjs.com/application/mail)). It offers typed mail classes,
-  templates escaped by default with a derived text part and locale variants, SMTP (TLS, AUTH, pool, DKIM), a file
-  transport for development, an in-memory transport with assertions for tests, and sending after the commit through the
-  outbox.
-- **Laravel Rust**: a mail declared by a derive with its subject and view, Resend and SES transports and no SMTP, mail
-  components, a preview in development, and a queued send held in memory until its transaction commits.
-- **Today**: a mail is a struct under `#[mail]`, its subject and text checked against its fields; `nest-rs-mail` is the
-  port and its SMTP transport, over verified TLS; a mail pushed on `MailQueue` commits with its unit and waits
-  encrypted, so a reset link is pushed like any other, and `Mailer::send` sends one at once; `.mail_capture()` reads
-  both in a test. Mails are signed with DKIM; the server is signed in to with a password or an OAuth token; an app names
-  several mailers, each with its server and its queue, and one takes over from another; a staging deployment sends to
-  one address; `Mailer::check` asks the server; two events say how a mail ended. A mail carries files, made by the app
-  or read from its storage, an invitation, a one-click unsubscribe link, its thread and any other header.
-  It is written in HTML, in a template compiled with the app, with its layout, its styles and its plain text, and a test
-  follows its links.
-- **What remains**, all of it before the item leaves this file: a mail in its reader's language; images sent with the
-  mail; a folder of pages to look at in development, and `nestrs g mail`.
-- **What it serves**:
-  - transactional mail (welcome, receipt, password reset) that **never leaves for a rolled-back transaction and survives
-    a crash after the commit**: sent from a unit, it rides the queue's outbox;
-  - templates checked at compile time, safe from injected markup;
-  - tests that assert on what was sent without an SMTP server.
-- **Constraints**:
-  - SMTP alone (see § 4), on `lettre`, with verified TLS; a plaintext opening is a visible line;
-  - credentials and the DKIM key are `Secret`s;
-  - delivery is at least once, so a duplicate is possible and the docs say so;
-  - no address appears in a log line or an error;
-  - tests run against an in-process SMTP double over TLS, with no new CI service.
-- **Taken from the references**: a failure that says whether it is permanent, and a mail that reaches nobody when one
-  recipient is refused, so a retry never sends twice (NestJS); the subject on the declaration and the preview (Laravel
-  Rust).
-- **History**: a mail module was declined on 2026-10-08, when NestJS had none. The owner reopened it on 2026-11-17 and
-  said yes on 2026-12-03, and confirmed the crate's name on 2026-12-22.
 
 ### 5. Idempotency keys — `nest-rs-idempotency`
 
@@ -387,7 +352,7 @@ Ours are held to semver from their first release: each design is settled before 
   Each sub-item is a yes of its own:
   - sessions in a `__Host-` cookie, with the CSRF defence `csrf-by-bearer.md` already chose for that day (Fetch Metadata);
   - password sign-in and lockout;
-  - email verification, reset and magic links (on item 4);
+  - email verification, reset and magic links (on `nest-rs-mail`);
   - TOTP (RFC 6238) and recovery codes;
   - API keys;
   - rotating refresh tokens.
@@ -496,7 +461,7 @@ Ours are held to semver from their first release: each design is settled before 
   - Postgres alone first.
 - **History**: the owner said yes on 2026-12-02, and named the crates the same day. They approved the design on
   2026-12-22, and on 2026-12-23 asked for migrations that go down and for the whole of it in one go. The build has
-  run since that day, beside what remains of item 4.
+  run since that day.
 
 ### 12. A second engine: MariaDB — `nest-rs-database`
 
@@ -532,7 +497,7 @@ Ours are held to semver from their first release: each design is settled before 
   (`demo/crates/features/src/notifications/`).
 - **What it serves**: telling a person that something happened, where they are, from one declaration, and never for a
   transaction that rolled back.
-- **Builds on**: mail (item 4), the queue's transactional push, `WsServer`'s push and event streams.
+- **Builds on**: `nest-rs-mail`, the queue's transactional push, `WsServer`'s push and event streams.
 - **Constraints**:
   - channels read off standards: mail, rows read in the app and pushed live, Web Push (RFC 8030, 8291, 8292), a signed
     webhook; any other is a trait an app implements (§ 4);

@@ -22,6 +22,11 @@ impl ManifestEdit {
         Self(Box::new(apply))
     }
 
+    /// This edit then `next`, of one manifest: a second edit of a file replaces the first.
+    pub(crate) fn and(self, next: Self) -> Self {
+        Self::new(move |document| Ok((self.0)(document)? | (next.0)(document)?))
+    }
+
     /// `content` edited, `None` when it holds the edit already; `Err` saying
     /// where it does not parse as TOML, or what the edit cannot extend.
     pub(crate) fn apply(&self, content: &str) -> Result<Option<String>, String> {

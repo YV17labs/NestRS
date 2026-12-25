@@ -4,13 +4,16 @@
 use std::sync::{Arc, Mutex as Registry, PoisonError};
 
 use futures_util::future::BoxFuture;
-use nest_rs_core::{Continuation, RequestContinuation, contained_panic, error_message, panic};
-use tokio::sync::{Mutex, OwnedMappedMutexGuard, OwnedMutexGuard};
+use nest_rs_core::{
+    Continuation, RequestContinuation, TaskContext, contained_panic, error_message, panic,
+};
+use tokio::sync::{Mutex, OwnedMappedMutexGuard, OwnedMutexGuard, oneshot};
+use tokio::task::JoinHandle;
 
 use crate::__private::with_executor;
 use crate::atomic::AtomicBlock;
 use crate::engine_error::{EngineError, ErrorClass};
-use crate::error::AtomicError;
+use crate::error::{AtomicError, UnhonouredError};
 use crate::executor::{Deferred, Executor, HeldTransaction, Holds};
 use crate::lease::Lease;
 use crate::outbox::Outbox;
@@ -26,7 +29,7 @@ pub(crate) struct UnitTransaction {
     /// Its turn: a statement holds it while it runs, and a block nested in it from its first
     /// statement until it settles, since a statement sent beside one would undo with it.
     stands: Arc<Mutex<Stands>>,
-    /// `None` once it settled.
+    /// `None` once it settles, and nothing more starts on it.
     after_commit: Registry<Option<Vec<Deferred>>>,
 }
 
@@ -44,7 +47,6 @@ pub(crate) enum Stands {
         undone: Option<bool>,
     },
     Begun(Begun),
-    Ended,
 }
 
 /// A transaction the server holds open, until it ends.
@@ -63,19 +65,16 @@ enum On {
 
 /// How a transaction ended.
 pub(crate) enum Ended {
-    /// Nothing was sent, and nothing it was asked failed.
-    Unbegun,
-    Kept,
-    /// What ran in it had failed.
-    Undone,
+    /// As what ran in it did, `kept` where that succeeded.
+    Settled { kept: bool },
     /// What ran in it succeeded, over something that cannot stand.
-    Poisoned {
-        clears: bool,
-    },
+    Poisoned { clears: bool },
     /// A handle on it outlived what ran in it.
     Escaped,
-    /// It was not kept, or nothing says whether it was.
+    /// The server refused to settle it, and keeps nothing of it.
     Refused(EngineError),
+    /// Nothing says whether what it wrote was kept.
+    InDoubt(EngineError),
 }
 
 impl UnitTransaction {
@@ -102,6 +101,9 @@ impl UnitTransaction {
         &self,
         stands: &'s mut Stands,
     ) -> Result<&'s mut Lease, EngineError> {
+        if self.held().is_none() {
+            return Err(outlived());
+        }
         if let Stands::Unbegun { undone } = stands {
             match self.begin().await {
                 Ok(mut begun) => {
@@ -118,7 +120,7 @@ impl UnitTransaction {
         }
         match stands {
             Stands::Begun(begun) => Ok(begun.lease()),
-            Stands::Unbegun { .. } | Stands::Ended => Err(outlived()),
+            Stands::Unbegun { .. } => Err(outlived()),
         }
     }
 
@@ -131,7 +133,7 @@ impl UnitTransaction {
                 Box::pin(around.begun(&mut stands)).await?;
                 let level = OwnedMutexGuard::try_map(stands, |stands| match stands {
                     Stands::Begun(begun) => Some(begun),
-                    Stands::Unbegun { .. } | Stands::Ended => None,
+                    Stands::Unbegun { .. } => None,
                 });
                 On::Level(level.map_err(|_held| outlived())?)
             }
@@ -195,31 +197,63 @@ impl UnitTransaction {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Settle it on a task no caller cuts, which then runs what it held: how it ended, and that task.
+    pub(crate) fn settling(
+        self: Arc<Self>,
+        ok: bool,
+        escaped: bool,
+    ) -> (impl Future<Output = Ended> + Send + 'static, JoinHandle<()>) {
+        let settles = self.pool().pool().settles().clone();
+        let (answer, answered) = oneshot::channel();
+        // What names the unit crosses with it: a line filed on a bare task would not.
+        let settling = TaskContext::capture(Continuation::Commit).carry(async move {
+            let transport = self.transport;
+            let settled = panic::contain(async move {
+                let (ended, held) = self.settle(ok, escaped).await;
+                // Its caller may have stopped listening, and the settle goes on.
+                let _unheard = answer.send(ended);
+                held.run().await;
+            });
+            if let Err(payload) = settled.await {
+                contained_panic!(
+                    target: ORM,
+                    payload.as_ref(),
+                    "a transaction's settle panicked",
+                    transport,
+                );
+            }
+        });
+        let task = settles.spawn(settling);
+        let ended = async move {
+            answered.await.unwrap_or_else(|_gone| match ok {
+                true => Ended::InDoubt(EngineError::unanswered()),
+                false => Ended::Settled { kept: false },
+            })
+        };
+        (ended, task)
+    }
+
     /// End it, what it wrote kept where `ok`, nothing condemned it and no handle on it outlived
     /// what ran in it, as `escaped` says; and hand on the work that waited for that.
-    pub(crate) async fn settle(&self, ok: bool, escaped: bool) -> (Ended, Held) {
+    async fn settle(&self, ok: bool, escaped: bool) -> (Ended, Held) {
+        // Nothing starts on it from here on, and what an escaped handle has in flight ends first.
         let work = self.held().take().unwrap_or_default();
-        // What an escaped handle has in flight ends first, and nothing of it starts after.
-        let stands = std::mem::replace(&mut *self.turn().await, Stands::Ended);
+        let nothing = Stands::Unbegun { undone: None };
+        let stands = std::mem::replace(&mut *self.turn().await, nothing);
         let begun = matches!(stands, Stands::Begun(_));
         let ended = match stands {
             Stands::Begun(begun) => begun.end(ok && !escaped).await,
             Stands::Unbegun {
                 undone: Some(clears),
-            } if ok && !escaped => Ended::Poisoned { clears },
-            Stands::Unbegun { .. } | Stands::Ended => Ended::Unbegun,
+            } if ok => Ended::Poisoned { clears },
+            Stands::Unbegun { .. } => Ended::Settled { kept: ok },
         };
         let ended = if escaped { Ended::Escaped } else { ended };
         self.say(&ended, ok, begun);
-        let kept = match ended {
-            Ended::Kept => true,
-            Ended::Unbegun => ok,
-            _ => false,
-        };
         let held = Held {
             transport: self.transport,
             work,
-            kept,
+            kept: ended.kept(),
         };
         (ended, held)
     }
@@ -262,6 +296,24 @@ impl UnitTransaction {
                 "a statement failed before this boundary could open its transaction, but the \
                  boundary reported success; nothing it meant to write was written",
             ),
+            (Ended::Refused(met), Around::Pool(_)) if met.class() == ErrorClass::Conflict => {
+                let error = error_message(met);
+                tracing::warn!(target: ORM, transport, %error, "serialization conflict at commit");
+            }
+            (Ended::Refused(met), Around::Pool(_)) => tracing::error!(
+                target: ORM,
+                transport,
+                error = %error_message(met),
+                retryable = met.class().may_clear(),
+                "transaction commit failed",
+            ),
+            (Ended::InDoubt(met), _) => tracing::error!(
+                target: ORM,
+                transport,
+                outcome = "in_doubt",
+                error = %error_message(met),
+                "the transaction's commit was not answered; its writes may have landed",
+            ),
             _ => {}
         }
     }
@@ -283,8 +335,14 @@ impl Stands {
                 undone.get_or_insert(clears);
             }
             Self::Begun(begun) => begun.lease().condemn(clears),
-            Self::Ended => {}
         }
+    }
+}
+
+impl Ended {
+    /// Whether what ran in it succeeded, and stands.
+    pub(crate) fn kept(&self) -> bool {
+        matches!(self, Self::Settled { kept: true })
     }
 }
 
@@ -308,15 +366,15 @@ impl Begun {
         let keep = ok && undone.is_none();
         let answered = self.lease().end(keep).await;
         self.ended = true;
-        let met = match answered {
-            Ok(()) if keep => return Ended::Kept,
-            Ok(()) => None,
-            Err(met) => Some(met),
-        };
-        if let Some(met) = met {
+        if let Err(met) = answered {
             let transport = self.transport;
             match &mut self.on {
-                On::Lease(_) if keep => return Ended::Refused(met),
+                On::Lease(_) if keep => {
+                    return match met.class() {
+                        ErrorClass::ConnectionLost | ErrorClass::Unanswered => Ended::InDoubt(met),
+                        _ => Ended::Refused(met),
+                    };
+                }
                 // Its connection closes with its lease, and the server undoes it there.
                 On::Lease(_) => tracing::warn!(
                     target: ORM,
@@ -334,7 +392,7 @@ impl Begun {
         }
         match undone {
             Some(clears) if ok => Ended::Poisoned { clears },
-            _ => Ended::Undone,
+            _ => Ended::Settled { kept: keep },
         }
     }
 
@@ -509,13 +567,16 @@ impl AtomicBlock for Installed {
                     held.hand_to(around);
                     ended
                 }
-                Around::Pool(pool) => pool.settle(&transaction, ok, escaped).await?,
+                Around::Pool(pool) => pool.settle(&transaction, ok, escaped).await,
             };
             match ended {
-                Ended::Unbegun | Ended::Kept | Ended::Undone => Ok(()),
+                Ended::Settled { .. } => Ok(()),
                 Ended::Escaped => Err(AtomicError::Escaped),
                 Ended::Poisoned { clears } => Err(AtomicError::Poisoned { retryable: clears }),
                 Ended::Refused(met) => Err(AtomicError::Database(Box::new(met))),
+                Ended::InDoubt(_) => {
+                    Err(AtomicError::Database(Box::new(UnhonouredError::IN_DOUBT)))
+                }
             }
         })
     }

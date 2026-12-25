@@ -4,13 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, ready};
-use nest_rs_core::{
-    Continuation, Edge, TaskContext, Unanswered, contained_panic, error_message, panic, within,
-};
-use tokio::sync::oneshot;
+use nest_rs_core::Edge;
 use tokio::time::{Instant, timeout_at};
 
-use crate::engine_error::{EngineError, ErrorClass};
 use crate::error::UnhonouredError;
 use crate::executor::Executor;
 use crate::pool::DatabasePool;
@@ -55,16 +51,16 @@ impl UnitOfWork for DatabaseUnitOfWork {
                 let transaction = UnitTransaction::new(Around::Pool(pool), transport);
                 Ok(Box::new(InTransaction {
                     installed: Arc::new(Installed::new(transaction)),
-                    net: self.settle_net(),
                     deadline: spec.deadline,
                 }))
             }
         }
     }
 
-    /// A second past the wait its `COMMIT` ends by, or one nothing answers would be said twice.
+    /// What its caller gave up on ends first, then its transaction, each within what a statement
+    /// may take; and a second past them.
     fn settle_net(&self) -> Duration {
-        self.pool.statement_wait() + Duration::from_secs(1)
+        2 * self.pool.statement_wait() + Duration::from_secs(1)
     }
 }
 
@@ -87,7 +83,8 @@ impl OpenUnit for OnPool {
             target: ORM,
             transport = self.transport,
             outcome = "in_doubt",
-            "the unit was cut while an atomic block's commit ran; its writes may have landed",
+            "the unit failed over an atomic block's commit it saw no answer to; its writes may have \
+             landed",
         );
         Box::pin(ready(Settlement::Unhonoured(UnhonouredError::IN_DOUBT)))
     }
@@ -96,8 +93,6 @@ impl OpenUnit for OnPool {
 /// A unit in a transaction of its own.
 struct InTransaction {
     installed: Arc<Installed>,
-    /// How long the transaction's own end is waited for.
-    net: Duration,
     deadline: Option<Instant>,
 }
 
@@ -107,129 +102,43 @@ impl OpenUnit for InTransaction {
     }
 
     fn settle(self: Box<Self>, ok: bool) -> BoxFuture<'static, Settlement> {
-        let (net, deadline) = (self.net, self.deadline);
         let (transaction, escaped) = self.installed.taken();
-        let transport = transaction.transport();
         // Nothing to send and nothing to run: settled without a task.
         if transaction.is_untouched() && !escaped {
             return Box::pin(ready(Settlement::Settled));
         }
-        let pool = transaction.pool().pool().clone();
-        let (answer, answered) = oneshot::channel();
-        // What names the unit crosses with it: a line filed on a bare task would not.
-        let settling = TaskContext::capture(Continuation::Commit).carry(async move {
-            let settled = panic::contain(async move {
-                let (ended, held) = transaction.settle(ok, escaped).await;
-                // The edge may have stopped listening, and the settle goes on.
-                let _unheard = answer.send(settlement(ended, ok, transport));
-                held.run().await;
-            });
-            if let Err(payload) = settled.await {
-                contained_panic!(
-                    target: ORM,
-                    payload.as_ref(),
-                    "a unit's settle panicked",
-                    transport,
-                );
-            }
-        });
-        let settled = pool.settles().spawn(settling);
+        let (deadline, transport) = (self.deadline, transaction.transport());
+        let (ended, task) = transaction.settling(ok, escaped);
         Box::pin(async move {
-            let settlement = match within(net, answered).await {
-                Ok(Ok(settlement)) => settlement,
-                // It unwound before it answered, and said so.
-                Ok(Err(_)) | Err(Unanswered::Panicked(_)) => return unanswered(ok),
-                Err(_) => {
-                    overdue(ok, transport, net);
-                    return unanswered(ok);
-                }
-            };
+            let ended = ended.await;
+            if !ended.kept() {
+                return settlement(ended, ok);
+            }
             let Some(deadline) = deadline else {
-                drop(settled.await);
-                return settlement;
+                drop(task.await);
+                return Settlement::Settled;
             };
-            if timeout_at(deadline, settled).await.is_err() {
+            if timeout_at(deadline, task).await.is_err() {
                 tracing::debug!(
                     target: ORM,
                     transport,
                     "after-commit work outlived the unit's deadline",
                 );
             }
-            settlement
+            Settlement::Settled
         })
     }
 }
 
-fn overdue(ok: bool, transport: &'static str, net: Duration) {
-    let net_ms = u64::try_from(net.as_millis()).unwrap_or(u64::MAX);
-    if ok {
-        tracing::error!(
-            target: ORM,
-            transport,
-            outcome = "in_doubt",
-            net_ms,
-            "the unit's commit did not answer within its net; its writes may have landed",
-        );
-    } else {
-        tracing::warn!(
-            target: ORM,
-            transport,
-            net_ms,
-            "the unit's rollback did not answer within its net; it goes on",
-        );
-    }
-}
-
-/// What a settle that never answered means: a commit that may have landed, or a rollback, whose
-/// failure stands.
-fn unanswered(ok: bool) -> Settlement {
-    match ok {
-        true => Settlement::Unhonoured(UnhonouredError::IN_DOUBT),
-        false => Settlement::Settled,
-    }
-}
-
 /// What a transaction that `ended` so means for its unit.
-fn settlement(ended: Ended, ok: bool, transport: &'static str) -> Settlement {
+fn settlement(ended: Ended, ok: bool) -> Settlement {
     Settlement::Unhonoured(match ended {
         // The body runs the same way again.
         Ended::Escaped if ok => UnhonouredError::deterministic(ESCAPED),
         Ended::Poisoned { clears } => UnhonouredError::new(POISONED, clears),
-        Ended::Refused(met) => uncommitted(&met, transport),
-        Ended::Unbegun | Ended::Kept | Ended::Undone | Ended::Escaped => {
-            return Settlement::Settled;
-        }
+        Ended::Refused(met) => UnhonouredError::new(COMMIT_FAILED, met.class().may_clear()),
+        // Never run again: what it wrote may stand.
+        Ended::InDoubt(_) => UnhonouredError::IN_DOUBT,
+        Ended::Settled { .. } | Ended::Escaped => return Settlement::Settled,
     })
-}
-
-/// Why a `COMMIT` answered with `met` keeps nothing, or may have kept everything: one that never
-/// answered is not run again, since what it wrote may stand.
-fn uncommitted(met: &EngineError, transport: &'static str) -> UnhonouredError {
-    let error = error_message(met);
-    match met.class() {
-        ErrorClass::Conflict => {
-            tracing::warn!(target: ORM, transport, %error, "serialization conflict at commit");
-            UnhonouredError::retryable(COMMIT_FAILED)
-        }
-        ErrorClass::ConnectionLost | ErrorClass::Unanswered => {
-            tracing::error!(
-                target: ORM,
-                transport,
-                outcome = "in_doubt",
-                %error,
-                "the unit's commit was not answered; its writes may have landed",
-            );
-            UnhonouredError::IN_DOUBT
-        }
-        _ => {
-            tracing::error!(
-                target: ORM,
-                transport,
-                %error,
-                retryable = false,
-                "transaction commit failed",
-            );
-            UnhonouredError::deterministic(COMMIT_FAILED)
-        }
-    }
 }

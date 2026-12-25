@@ -47,7 +47,9 @@ pub struct Failure {
     answer: Answer,
 }
 
-/// What the edge renders for a failure.
+/// What the edge renders for a failure. A refusal is two states of it, never a
+/// flag beside them: every layer of a unit that succeeds would pay for the flag
+/// (`benches/pipeline.rs`).
 #[derive(Clone)]
 enum Answer {
     /// Nothing yet: the edge answers it by its one rule for an error.
@@ -57,6 +59,11 @@ enum Answer {
     Problem(Box<Problem>),
     /// The view holds the reply a layer wrote.
     Answered,
+    /// Nothing yet, to a refusal of the guard stage or the class gate, which
+    /// its decider filed.
+    Refused,
+    /// The view holds the reply a layer wrote to such a refusal.
+    RefusedAnswered,
 }
 
 impl Failure {
@@ -76,15 +83,16 @@ impl Failure {
     /// edge's view — `reply` is the proof it did. The unit stays failed.
     pub fn answered(self, reply: Settled) -> Self {
         let Settled(()) = reply;
-        Self {
-            answer: Answer::Answered,
-            ..self
-        }
+        let answer = match self.is_refusal() {
+            true => Answer::RefusedAnswered,
+            false => Answer::Answered,
+        };
+        Self { answer, ..self }
     }
 
     /// Whether the edge's view already holds the answer to this failure.
     pub fn is_answered(&self) -> bool {
-        matches!(self.answer, Answer::Answered)
+        matches!(self.answer, Answer::Answered | Answer::RefusedAnswered)
     }
 
     /// The error the unit failed with.
@@ -106,6 +114,18 @@ impl Failure {
         }
     }
 
+    /// Say the unit's guards or its class gate refused it with this failure.
+    pub(crate) fn mark_refused(&mut self) {
+        self.answer = match self.is_answered() {
+            true => Answer::RefusedAnswered,
+            false => Answer::Refused,
+        };
+    }
+
+    fn is_refusal(&self) -> bool {
+        matches!(self.answer, Answer::Refused | Answer::RefusedAnswered)
+    }
+
     /// A second handle on this failure, sharing its error.
     pub(crate) fn shared(&self) -> Self {
         Self {
@@ -121,6 +141,8 @@ impl fmt::Debug for Failure {
             Answer::Unanswered => "unanswered",
             Answer::Problem(_) => "problem",
             Answer::Answered => "answered",
+            Answer::Refused => "refused",
+            Answer::RefusedAnswered => "refused, then answered",
         };
         f.debug_struct("Failure")
             .field("error", &crate::error_message(self.error()))
@@ -145,6 +167,7 @@ pub(crate) mod __private {
     use std::sync::Arc;
 
     use super::{Answer, Failure, Settled};
+    use crate::problem::__private::{Withheld, withheld_over};
     use crate::problem::Problem;
 
     /// The proof an edge's view mints when a layer writes the unit's reply
@@ -158,8 +181,26 @@ pub(crate) mod __private {
     pub fn caught_problem(failure: &Failure) -> Option<&Problem> {
         match &failure.answer {
             Answer::Problem(problem) => Some(problem),
-            Answer::Unanswered | Answer::Answered => None,
+            Answer::Unanswered | Answer::Answered | Answer::Refused | Answer::RefusedAnswered => {
+                None
+            }
         }
+    }
+
+    /// Whether the unit's guards or its class gate refused it with `failure`,
+    /// which filed it: a denial any other layer raised is an error like
+    /// another, and its edge files it.
+    pub fn is_refusal(failure: &Failure) -> bool {
+        failure.is_refusal()
+    }
+
+    /// What a `status` answer keeps from the client of `failure` that nobody
+    /// filed: nothing of a refusal, else [`withheld_over`]'s.
+    pub fn unfiled(failure: &Failure, status: u16) -> Option<Withheld> {
+        if is_refusal(failure) {
+            return None;
+        }
+        withheld_over(status, failure.error(), None)
     }
 
     /// A second handle on `failure`, sharing its error: what an edge keeps of

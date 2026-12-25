@@ -8,8 +8,8 @@
 //! `parse_query`.
 //!
 //! A federation field belongs to no resolver. `_entities`' guard stage is the
-//! app-wide pool alone, which an `#[entity]`'s own site therefore stops
-//! composing; `_service` states no posture and has no member stating one, so its
+//! app-wide pool alone, which an `#[entity]`'s own site runs again only to read
+//! its `#[meta]`; `_service` states no posture and has no member stating one, so its
 //! stage adds what else the `/graphql` request ran that identifies a caller.
 
 use std::collections::HashSet;
@@ -113,7 +113,7 @@ fn service_chain(container: &Container) -> anyhow::Result<Vec<ResolvedLayer<dyn 
 }
 
 /// The app-wide pool, the whole chain of a field that belongs to no resolver;
-/// none when the app lists no pool, so an `#[entity]` folds it itself.
+/// none when the app lists no pool.
 fn entities_guard_stage(
     container: &Container,
     _: &Handler,
@@ -182,10 +182,9 @@ pub(crate) struct FederationExtensionFactory {
 impl FederationExtensionFactory {
     /// `None` when the schema is no subgraph and the app lists no guard pool:
     /// an idle extension costs every field a boxed indirection. A pool installs
-    /// it whatever `federation` says, so `_entities` runs the pool wherever an
-    /// `#[entity]`'s own site skips it ([`gate_runs`]); outside a subgraph the
-    /// boot refuses a keyed schema, the one async-graphql would serve the
-    /// federation fields from.
+    /// it whatever `federation` says, so `_entities` runs the pool wherever the
+    /// app lists one ([`gate_runs`]); outside a subgraph the boot refuses a
+    /// keyed schema, the one async-graphql would serve the federation fields from.
     pub(crate) fn for_schema(container: &Container, config: &GraphqlConfig) -> Option<Self> {
         (config.federation || gate_runs(container)).then_some(Self {
             max_representations: config.max_representations,

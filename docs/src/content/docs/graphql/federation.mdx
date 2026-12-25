@@ -187,9 +187,10 @@ Five consequences worth reading twice:
 
 - **The pool is the whole chain on `_entities`, because a federation field belongs to
   no resolver.** The router calls it on the schema, so there is no `#[use_guards]`
-  scope to compose and no posture to read. An `#[entity]`'s own `#[use_guards]` and
-  `#[authorize]`/`#[public]` still run in its body, per reference, and a pooled
-  `AuthnGuard` reaches none of them for an anonymous caller, its `#[public]` included.
+  scope to compose and no posture to read. An `#[entity]`'s own `#[use_guards]`, its
+  resolver's and its `#[authorize]`/`#[public]` still run in its body, per reference,
+  the pool listing those guards or not, and a pooled `AuthnGuard` reaches none of them
+  for an anonymous caller, its `#[public]` included.
 - **`EndpointGuards` alone leave `_entities` to each `#[entity]`.** Its posture is
   mandatory, so what one opens is a line you read; `_service` has none, and refuses.
 - **A guard of your own decides in its `check`.** One admitting the anonymous
@@ -199,10 +200,10 @@ Five consequences worth reading twice:
   holding no HTTP request, so one reading the request there answers `INTERNAL` to every
   caller, a router with a valid key included, and its `error` line says this edit. A guard
   identifying no one, a rate limit, decided at the request and is not asked again.
-- **A pooled guard runs once per `_entities` operation, not once per
-  representation.** The gate runs it at the field; the `#[entity]` bodies
-  reached through it compose everything *except* the pool, precisely so the
-  multiplier on a pooled check is not a number the caller picks.
+- **A pooled guard runs once per `_entities` operation, unless an entity declares
+  `#[meta]`.** The gate runs it at the field, so the multiplier on a pooled check is
+  not a number the caller picks. An `#[entity]` that declares a `#[meta]`, or whose
+  resolver does, runs the pool again to read it, once per representation.
 
 A router's API key is that shape: the decision reads the request, and the units it
 carries are admitted in one visible line.

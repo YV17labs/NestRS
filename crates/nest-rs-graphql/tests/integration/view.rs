@@ -133,9 +133,10 @@ async fn a_resolvers_guard_reads_each_field_it_checks_and_its_role() {
 #[module(imports = [GadgetsModule], providers = [GlobalGuards<(Witness,)>])]
 struct ThePoolReadsAFederationFieldAsItsOwnRoleApp;
 
-/// The app-wide pool at the two federation fields, which no resolver declares.
+/// The app-wide pool at the two federation fields, which no resolver declares, and
+/// the same guard where a resolver binds it: it reads the entity too.
 #[tokio::test]
-async fn the_pool_reads_a_federation_field_as_its_own_role() {
+async fn the_pool_reads_a_federation_field_as_its_own_role_and_a_bound_guard_the_entity() {
     let app = TestApp::builder()
         .module::<ThePoolReadsAFederationFieldAsItsOwnRoleApp>()
         .build()
@@ -149,8 +150,11 @@ async fn the_pool_reads_a_federation_field_as_its_own_role() {
     );
     assert_eq!(
         seen_under(&app, entities_of(3)).await,
-        [("_entities", OperationType::Query, FieldRole::Federation)],
-        "the router's call, where the pool ran for every entity it reaches",
+        [
+            ("_entities", OperationType::Query, FieldRole::Federation),
+            ("findGadgetById", OperationType::Query, FieldRole::Entity),
+        ],
+        "the router's call, where the pool decides, then the entity its resolver guards",
     );
 }
 

@@ -20,4 +20,5 @@ mod lease;
 mod module;
 mod select;
 mod unique_key;
+mod unit_of_work;
 mod update;

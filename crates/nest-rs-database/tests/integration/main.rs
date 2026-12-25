@@ -33,5 +33,6 @@ mod stored_as;
 mod text;
 mod unique_key;
 mod unit;
+mod unit_of_work;
 mod update;
 mod value;

@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use nest_rs_database::__private::{DatabaseConfig, DatabasePool};
 use nest_rs_testing::{TestAuthority, Upstream};
@@ -92,6 +93,8 @@ pub(crate) enum Login {
 pub(crate) enum Reply {
     /// It is done, under this command tag.
     Done(&'static str),
+    /// It is done this long after it was read.
+    Late(Duration),
     /// Refused, the session going on, or ended where the refusal is fatal.
     Refused(Refusal),
     /// It is read, and the connection answers nothing from then on.
@@ -366,6 +369,10 @@ impl Shared {
                             [row(bound), complete("SELECT 1")].concat()
                         }
                         Reply::Done(tag) => complete(tag),
+                        Reply::Late(by) => {
+                            tokio::time::sleep(by).await;
+                            complete("LATE")
+                        }
                     };
                     client.write_all(&[answer, ready()].concat()).await?;
                 }

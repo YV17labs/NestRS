@@ -30,6 +30,13 @@ pub enum ErrorClass {
     Unanswered,
     /// An earlier refusal undid the transaction, which keeps nothing.
     TransactionAborted,
+    /// Another transaction met this one, which starts over: two serializable ones no order
+    /// explains, or two waiting for each other.
+    Conflict,
+    /// The server gave up on it, at its bound or because an operator asked it to.
+    Cancelled,
+    /// No unit of work of this pool's runs here.
+    NoUnit,
     /// A column holds what its field does not read.
     Unreadable,
     /// A value is one no column holds, and its statement was never sent.
@@ -55,6 +62,8 @@ impl ErrorClass {
                 | Self::ConnectionLost
                 | Self::Unanswered
                 | Self::Contended
+                | Self::Conflict
+                | Self::Cancelled
         )
     }
 }

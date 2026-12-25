@@ -123,7 +123,7 @@ impl<E: Entity> Insert<E> {
 
     /// Insert it.
     pub async fn run(self, lease: &mut Lease) -> Result<E, EngineError> {
-        lease.row(&self.statement()).await
+        lease.row(self.statement()).await
     }
 
     /// Insert it, unless a live row holds what it gives `key`: `changes` are then written to
@@ -146,20 +146,21 @@ impl<E: Entity> Insert<E> {
         let met = Update::<E, Set>::of(held.collect(), changes, row.clone()).statement();
         let insert = table::insert(entity, row.clone(), key);
         // What is never sent is refused at once, and not on the day a row is met.
-        if let Some(refused) = [&insert, &met].into_iter().find(|one| one.is_refused()) {
-            return lease.row(refused).await.map(Insertion::New);
+        let refused = if insert.is_refused() { &insert } else { &met };
+        if refused.is_refused() {
+            return lease.row(refused.clone()).await.map(Insertion::New);
         }
         lease
             .in_transaction(async |lease: &mut Lease| {
-                if let Some(new) = lease.one(&insert).await? {
+                if let Some(new) = lease.one(insert).await? {
                     return Ok(Insertion::New(new));
                 }
-                if let Some(met) = lease.one(&met).await? {
+                if let Some(met) = lease.one(met).await? {
                     return Ok(Insertion::Existing(met));
                 }
                 // No row holds the key, or none does since: the plain insert says what kept it out.
                 let plain = table::insert(entity, row, &[]);
-                lease.row(&plain).await.map(Insertion::New)
+                lease.row(plain).await.map(Insertion::New)
             })
             .await
     }

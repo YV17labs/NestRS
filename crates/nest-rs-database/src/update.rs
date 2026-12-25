@@ -98,6 +98,6 @@ impl<E: Entity> Update<E, Set> {
 
     /// Update it, and answer it as it then stands, or `None` where no live row is found.
     pub async fn run(self, lease: &mut Lease) -> Result<Option<E>, EngineError> {
-        lease.one(&self.statement()).await
+        lease.one(self.statement()).await
     }
 }

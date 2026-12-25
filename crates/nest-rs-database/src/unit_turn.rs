@@ -1,0 +1,110 @@
+//! [`UnitTurn`] — the running unit's turn, which each of its statements takes.
+
+use std::sync::Arc;
+
+use tokio::sync::OwnedMutexGuard;
+
+use crate::engine_error::{EngineError, ErrorClass};
+use crate::executor::current_executor;
+use crate::lease::Lease;
+use crate::pool::DatabasePool;
+use crate::target::ORM;
+use crate::unit_pool::UnitPool;
+use crate::unit_transaction::{Installed, Stands, UnitTransaction};
+
+const NO_UNIT: &str = "a statement runs on the executor of the unit of work its edge runs it in \
+                       (a request, a message, an operation, an attempt, a tick, a listener's \
+                       call, a hook), and none runs here: a task spawned off a unit opens its own";
+const FOREIGN: &str = "the unit of work running here is another driver's, whose own API alone runs \
+                       on it";
+
+/// The running unit's turn: its statements, and the atomic blocks in it, run one at a time.
+pub struct UnitTurn {
+    on: On,
+    /// Whether a write runs in it that nothing vouches for yet.
+    writing: bool,
+}
+
+enum On {
+    Pool {
+        pool: DatabasePool,
+        lease: Option<Box<Lease>>,
+    },
+    Transaction {
+        transaction: Arc<UnitTransaction>,
+        stands: OwnedMutexGuard<Stands>,
+    },
+}
+
+impl UnitTurn {
+    /// The turn a read takes.
+    pub async fn to_read() -> Result<Self, EngineError> {
+        Self::taken(false).await
+    }
+
+    /// The turn a write takes. Dropped before [`keep`](Self::keep) vouches for it, refused or cut,
+    /// it leaves its unit able only to roll back: a caller goes on past a refusal through
+    /// [`atomic`](fn@crate::atomic).
+    pub async fn to_write() -> Result<Self, EngineError> {
+        Self::taken(true).await
+    }
+
+    async fn taken(writing: bool) -> Result<Self, EngineError> {
+        let executor = current_executor().ok_or_else(|| no_unit(NO_UNIT))?;
+        let held = executor.holds();
+        let on = if let Some(pool) = held.downcast_ref::<UnitPool>() {
+            On::Pool {
+                pool: pool.pool().clone(),
+                lease: None,
+            }
+        } else if let Some(installed) = held.downcast_ref::<Installed>() {
+            let transaction = Arc::clone(installed.transaction());
+            let stands = transaction.turn().await;
+            On::Transaction {
+                transaction,
+                stands,
+            }
+        } else {
+            return Err(no_unit(FOREIGN));
+        };
+        Ok(Self { on, writing })
+    }
+
+    /// The connection its statement runs on: one of the pool's, or the one its transaction is
+    /// open on, opened by the first statement that asks.
+    pub async fn lease(&mut self) -> Result<&mut Lease, EngineError> {
+        match &mut self.on {
+            On::Pool { pool, lease } => match lease {
+                Some(lease) => Ok(lease),
+                None => Ok(lease.insert(Box::new(pool.lease().await?))),
+            },
+            On::Transaction {
+                transaction,
+                stands,
+            } => transaction.begun(stands).await,
+        }
+    }
+
+    /// Vouch for what the write did, or for its having done nothing.
+    pub fn keep(mut self) {
+        self.writing = false;
+    }
+}
+
+impl Drop for UnitTurn {
+    fn drop(&mut self) {
+        if let On::Transaction { stands, .. } = &mut self.on
+            && self.writing
+        {
+            stands.condemn(false);
+        }
+    }
+}
+
+fn no_unit(hint: &'static str) -> EngineError {
+    tracing::error!(target: ORM, hint, "no ambient database executor");
+    EngineError::met(
+        ErrorClass::NoUnit,
+        format!("no ambient database executor: {hint}"),
+    )
+}

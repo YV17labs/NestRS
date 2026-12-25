@@ -1,6 +1,7 @@
 //! [`Engine`] and [`Session`] — what the pool asks of a kind of database
 //! server, and of one session with it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -41,8 +42,9 @@ pub(crate) trait Session: Send {
     /// Ask the server whether it still answers.
     fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>>;
 
-    /// Run `statement`, its answer read to its end.
-    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>>;
+    /// Run `statement`, its answer read to its end, and give the session back with it: a caller
+    /// may give up on a statement its transaction goes on past.
+    fn run(self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran>;
 
     /// What the database holds under the table of each of `entities`, whatever the role may
     /// read of it.
@@ -54,6 +56,9 @@ pub(crate) trait Session: Send {
     /// Say goodbye to the server, then close.
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
 }
+
+/// A session once a statement ran on it, and what the server answered that statement.
+pub(crate) type Ran = (Box<dyn Session>, Result<Answer, EngineError>);
 
 /// What the server answered a statement.
 pub(crate) struct Answer {

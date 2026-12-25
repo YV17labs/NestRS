@@ -1,5 +1,6 @@
 //! [`PostgresEngine`] — Postgres, one connection at a time through sqlx's.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, ready};
@@ -15,7 +16,7 @@ use sqlx::{
 };
 
 use crate::config::{DatabaseConfig, Pooler};
-use crate::engine::{Answer, Catalog, Engine, Session};
+use crate::engine::{Answer, Catalog, Engine, Ran, Session};
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
@@ -129,6 +130,40 @@ struct PostgresSession {
     persistent: bool,
 }
 
+impl PostgresSession {
+    /// What the server answers `statement`, read to its end.
+    async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
+        let text = AssertSqlSafe(statement.text.clone());
+        let mut answer = Answer {
+            rows: 0,
+            values: Ok(Vec::new()),
+        };
+        let Some(bound) = &statement.bound else {
+            let done = self.connection.execute(sqlx::raw_sql(text)).await;
+            answer.rows = done.map_err(|met| refused(&met))?.rows_affected();
+            return Ok(answer);
+        };
+        let arguments = postgres_value::arguments(&bound.values)?;
+        let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
+        let refused = |met| held_alike(&met, bound.entity).unwrap_or_else(|| refused(&met));
+        let mut answers = self.connection.fetch_many(query);
+        // To its end, whatever a row holds: the connection is then the next caller's.
+        while let Some(next) = answers.try_next().await.map_err(refused)? {
+            match next {
+                Either::Left(done) => answer.rows = done.rows_affected(),
+                Either::Right(row) => {
+                    if let Ok(values) = &mut answer.values
+                        && let Err(met) = postgres_value::read(&row, bound.entity, values)
+                    {
+                        answer.values = Err(met);
+                    }
+                }
+            }
+        }
+        Ok(answer)
+    }
+}
+
 impl Session for PostgresSession {
     fn bound(&mut self) -> BoxFuture<'_, Result<Option<Duration>, EngineError>> {
         async {
@@ -152,47 +187,10 @@ impl Session for PostgresSession {
         asked.map(|met| met.map_err(|met| refused(&met))).boxed()
     }
 
-    fn run(&mut self, statement: &Statement) -> BoxFuture<'_, Result<Answer, EngineError>> {
-        let text = AssertSqlSafe(statement.text.clone());
-        let Some(bound) = &statement.bound else {
-            let ran = self.connection.execute(sqlx::raw_sql(text));
-            return ran
-                .map(|answer| match answer {
-                    Ok(done) => Ok(Answer {
-                        rows: done.rows_affected(),
-                        values: Ok(Vec::new()),
-                    }),
-                    Err(met) => Err(refused(&met)),
-                })
-                .boxed();
-        };
-        let arguments = match postgres_value::arguments(&bound.values) {
-            Ok(arguments) => arguments,
-            Err(met) => return ready(Err(met)).boxed(),
-        };
-        let query = sqlx::query_with::<Postgres, _>(text, arguments).persistent(self.persistent);
-        let entity = bound.entity;
-        let mut answers = self.connection.fetch_many(query);
+    fn run(mut self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran> {
         async move {
-            let mut answer = Answer {
-                rows: 0,
-                values: Ok(Vec::new()),
-            };
-            let refused = |met| held_alike(&met, entity).unwrap_or_else(|| refused(&met));
-            // To its end, whatever a row holds: the connection is then the next caller's.
-            while let Some(next) = answers.try_next().await.map_err(refused)? {
-                match next {
-                    Either::Left(done) => answer.rows = done.rows_affected(),
-                    Either::Right(row) => {
-                        if let Ok(values) = &mut answer.values
-                            && let Err(met) = postgres_value::read(&row, entity, values)
-                        {
-                            answer.values = Err(met);
-                        }
-                    }
-                }
-            }
-            Ok(answer)
+            let answer = self.answer(&statement).await;
+            (self as Box<dyn Session>, answer)
         }
         .boxed()
     }
@@ -273,6 +271,8 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
         (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
         (_, "55P03") => ErrorClass::Contended,
+        (_, "40001" | "40P01") => ErrorClass::Conflict,
+        (_, "57014") => ErrorClass::Cancelled,
         (_, UNIQUE_VIOLATION) => ErrorClass::UniqueViolation,
         _ => ErrorClass::Refused,
     };

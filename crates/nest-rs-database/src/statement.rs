@@ -61,6 +61,9 @@ pub(crate) struct Mark {
     pub(crate) values: usize,
 }
 
+/// What the savepoint of an atomic block is named, its depth after it.
+const LEVEL: &str = "nestrs_atomic_";
+
 /// What a statement does to the transaction it runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -69,6 +72,10 @@ pub(crate) enum Kind {
     Begin,
     Commit,
     Rollback,
+    /// Opening, keeping and undoing one level of a transaction.
+    Savepoint,
+    Release,
+    Undo,
 }
 
 impl Statement {
@@ -174,6 +181,39 @@ impl Statement {
             collection: None,
             text: Cow::Borrowed(text),
             bound: None,
+        }
+    }
+
+    /// The one opening the level `depth` of a transaction. Each depth has a name of its own:
+    /// MariaDB forgets the savepoint an equal name was given before.
+    pub(crate) fn savepoint(depth: usize) -> Self {
+        Self::level(
+            Kind::Savepoint,
+            "SAVEPOINT",
+            format!("SAVEPOINT {LEVEL}{depth}"),
+        )
+    }
+
+    /// The one keeping what the level `depth` wrote, as far as its transaction does.
+    pub(crate) fn release(depth: usize) -> Self {
+        Self::level(
+            Kind::Release,
+            "RELEASE",
+            format!("RELEASE SAVEPOINT {LEVEL}{depth}"),
+        )
+    }
+
+    /// The one undoing what the level `depth` wrote, and ending it.
+    pub(crate) fn undo(depth: usize) -> Self {
+        let name = format!("{LEVEL}{depth}");
+        let text = format!("ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name}");
+        Self::level(Kind::Undo, "ROLLBACK TO", text)
+    }
+
+    fn level(kind: Kind, operation: &'static str, text: String) -> Self {
+        Self {
+            text: Cow::Owned(text),
+            ..Self::transaction(kind, operation)
         }
     }
 

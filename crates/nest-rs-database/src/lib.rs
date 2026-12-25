@@ -173,6 +173,14 @@ mod timestamp;
 mod unique_key;
 mod unit;
 #[cfg(feature = "postgres")]
+mod unit_of_work;
+#[cfg(feature = "postgres")]
+mod unit_pool;
+#[cfg(feature = "postgres")]
+mod unit_transaction;
+#[cfg(feature = "postgres")]
+mod unit_turn;
+#[cfg(feature = "postgres")]
 mod update;
 #[cfg(feature = "postgres")]
 mod upsertion;
@@ -257,6 +265,8 @@ pub mod __private {
         time::Time,
         timestamp::Timestamp,
         unique_key::UniqueKey,
+        unit_of_work::DatabaseUnitOfWork,
+        unit_turn::UnitTurn,
         update::{Set, Unset, Update},
         upsertion::Upsertion,
         url::DatabaseUrl,

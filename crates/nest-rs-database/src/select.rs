@@ -102,7 +102,7 @@ impl<E: Entity> Select<E> {
 
     /// Every row it reads.
     pub async fn all(self, lease: &mut Lease) -> Result<Vec<E>, EngineError> {
-        lease.rows(&self.statement()).await
+        lease.rows(self.statement()).await
     }
 
     /// The first row it reads.

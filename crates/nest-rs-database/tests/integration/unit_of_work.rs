@@ -1,0 +1,433 @@
+//! Covers `src/unit_of_work.rs` and `src/unit_transaction.rs`: what a unit answers where the server
+//! says nothing of how its transaction ended, refuses its end or opens none, and what it leaves to
+//! the pool.
+
+use std::pin::pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::poll;
+use nest_rs_core::operation_log::{Kind, Unit};
+use nest_rs_database::__private::target::ORM;
+use nest_rs_database::__private::{
+    DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, Statement, UnitTurn, with_executor,
+};
+use nest_rs_database::{
+    AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
+    TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, after_commit, atomic, run_unit,
+};
+use nest_rs_testing::LogCapture;
+use tokio::sync::{Notify, oneshot};
+use tokio::time::{Instant, timeout};
+
+use crate::postgres_peer::{MARKED, PostgresPeer, Refusal, Reply};
+use crate::still_clock::StillClock;
+
+const MESSAGE: Unit =
+    nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
+const INSERT: Statement =
+    Statement::write("INSERT", Some("notes"), "INSERT INTO notes DEFAULT VALUES");
+const ASKED: Statement = Statement::read("SELECT", None, "SELECT 1");
+
+/// What a unit on `pool` answers, `body` saying whether it succeeds.
+async fn unit(
+    pool: DatabasePool,
+    policy: TransactionPolicy,
+    body: impl Future<Output = bool> + Send,
+) -> Result<bool, UnhonouredError> {
+    let spec = UnitSpec::new(MESSAGE, ExecutorScope::Request, policy);
+    run(pool, spec, body).await
+}
+
+async fn run(
+    pool: DatabasePool,
+    spec: UnitSpec,
+    body: impl Future<Output = bool> + Send,
+) -> Result<bool, UnhonouredError> {
+    let binding: Arc<dyn UnitOfWork> = Arc::new(DatabaseUnitOfWork::new(pool));
+    let body = async { Ok(body.await) };
+    run_unit(Some(&binding), spec, body, |ok| matches!(ok, Ok(true)), Err).await
+}
+
+async fn write() {
+    let mut turn = UnitTurn::to_write().await.expect("a unit runs here");
+    let lease = turn.lease().await.expect("a server that answers");
+    lease.run(&INSERT).await.expect("a server that answers");
+    turn.keep();
+}
+
+/// Whether `peer` was sent `statement`.
+fn sent(peer: &PostgresPeer, statement: &str) -> bool {
+    let heard = peer.heard();
+    heard
+        .iter()
+        .any(|on| on.queries.iter().any(|sent| sent == statement))
+}
+
+/// What a unit that writes answers, saying of itself whether it `succeeds`, where the server
+/// meets the end of its transaction with `reply`.
+async fn ended(
+    clock: &StillClock,
+    succeeds: bool,
+    end: &'static str,
+    reply: Reply,
+) -> Result<bool, UnhonouredError> {
+    let peer = PostgresPeer::start().await;
+    peer.script(|script| script.replies = vec![(end, reply)]);
+    let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async move {
+        write().await;
+        succeeds
+    }));
+    clock.until(|| sent(&peer, end)).await;
+    clock.advance_until(|| unit.is_finished()).await;
+    let ended = unit.await.expect("a unit that ends");
+    // Past every wait: what is said later is said too.
+    clock.advance(peer.config().statement_timeout).await;
+    ended
+}
+
+#[tokio::test]
+async fn a_commit_nothing_answers_is_in_doubt_and_said_once() {
+    let clock = StillClock::hold();
+    for reply in [Reply::Lost, Reply::Silent, Reply::Bodiless] {
+        let logs = LogCapture::install();
+        let answer = ended(&clock, true, "COMMIT", reply).await;
+        assert_eq!(answer, Err(UnhonouredError::IN_DOUBT));
+        let said = logs.events_at(tracing::Level::ERROR);
+        let said: Vec<_> = said.iter().filter(|line| line.target == ORM).collect();
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert_eq!(said[0].field("outcome").as_deref(), Some("in_doubt"));
+        assert_eq!(said[0].field("transport").as_deref(), Some("ws"));
+    }
+}
+
+#[tokio::test]
+async fn a_rollback_nothing_answers_lets_the_failure_stand() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    let answer = ended(&clock, false, "ROLLBACK", Reply::Silent).await;
+    assert_eq!(answer, Ok(false));
+    assert!(logs.events_at(tracing::Level::ERROR).is_empty());
+    logs.expect_one(
+        ORM,
+        "transaction rolled back by closing its connection; nothing it wrote stands",
+    );
+}
+
+#[tokio::test]
+async fn a_commit_the_server_refuses_fails_its_unit_and_quotes_nothing() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    for (code, retryable, said) in [
+        ("40001", true, "serialization conflict at commit"),
+        ("23505", false, "transaction commit failed"),
+    ] {
+        let refused = Reply::Refused(Refusal::error(code));
+        let why = ended(&clock, true, "COMMIT", refused).await;
+        assert_eq!(why.expect_err(code).retryable, retryable);
+        let said = logs.expect_one(ORM, said).field("error");
+        assert!(said.is_some_and(|error| error.contains(code)), "{code}");
+    }
+    assert!(!format!("{:?}", logs.events()).contains(MARKED));
+}
+
+/// What `ASKED` answers in the unit running here.
+async fn asked() -> Result<u64, EngineError> {
+    let mut turn = UnitTurn::to_read().await?;
+    turn.lease().await?.run(&ASKED).await
+}
+
+/// A read its caller gave up on is waited for, then the end of its transaction, both within what
+/// a statement may take.
+#[tokio::test]
+async fn a_unit_is_answered_at_its_net_and_its_transaction_goes_on_ending() {
+    let clock = StillClock::hold();
+    let late = || Reply::Late(Duration::from_secs(10));
+    for (succeeds, end, answer, said) in [
+        (
+            true,
+            "COMMIT",
+            Err(UnhonouredError::IN_DOUBT),
+            "the unit's commit did not answer within its net; its writes may have landed",
+        ),
+        (
+            false,
+            "ROLLBACK",
+            Ok(false),
+            "the unit's rollback did not answer within its net; it goes on",
+        ),
+    ] {
+        let (logs, peer) = (LogCapture::install(), PostgresPeer::start().await);
+        peer.script(|script| script.replies = vec![("SELECT 1", late()), (end, late())]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async move {
+            let read = timeout(Duration::from_secs(1), asked()).await;
+            read.expect_err("it takes ten");
+            succeeds
+        }));
+        clock.until(|| sent(&peer, "SELECT 1")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), answer);
+        logs.expect_one(ORM, said);
+        clock.until(|| sent(&peer, end)).await;
+    }
+}
+
+/// What the server undid by itself may stand on another run, and what it refused is refused again.
+#[tokio::test]
+async fn a_unit_that_swallowed_a_failure_says_whether_another_run_may_pass() {
+    let clock = StillClock::hold();
+    for (met, reply, retryable) in [
+        ("a connection lost", Reply::Lost, true),
+        ("no answer", Reply::Silent, true),
+        (
+            "a session ended",
+            Reply::Refused(Refusal::fatal("57P01", "terminating")),
+            true,
+        ),
+        ("a deadlock", Reply::Refused(Refusal::error("40P01")), true),
+        ("a refusal", Reply::Refused(Refusal::error("42501")), false),
+    ] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![("SELECT 1", reply)]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async {
+            asked().await.is_err()
+        }));
+        clock.until(|| sent(&peer, "SELECT 1")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        let why = unit.await.expect("a unit that ends").expect_err(met);
+        assert_eq!(why.retryable, retryable, "{met}");
+        assert!(!sent(&peer, "COMMIT"), "{met}");
+    }
+}
+
+/// It would be undone with the block it was sent beside.
+#[tokio::test]
+async fn a_write_beside_a_block_waits_for_the_block_to_settle() {
+    let peer = PostgresPeer::start().await;
+    let both = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+        let undone = atomic(async {
+            write().await;
+            Err::<(), _>(AtomicError::Escaped)
+        });
+        let (undone, ()) = tokio::join!(undone, write());
+        undone.is_err()
+    });
+    assert_eq!(both.await, Ok(true));
+    let heard = peer.heard();
+    let [heard] = &heard[..] else {
+        panic!("one connection: {heard:?}");
+    };
+    let first = heard.queries.iter().position(|sent| sent == "BEGIN");
+    let told = heard.queries[first.expect("a transaction")..].iter();
+    let told: Vec<&str> = told.filter_map(|sent| sent.split(' ').next()).collect();
+    assert_eq!(
+        told,
+        [
+            "BEGIN",
+            "SAVEPOINT",
+            "INSERT",
+            "ROLLBACK",
+            "INSERT",
+            "COMMIT"
+        ]
+    );
+}
+
+/// The server neither let the block go nor undid it: nothing says what of it stands.
+#[tokio::test]
+async fn a_block_the_server_does_not_settle_leaves_what_it_sits_in_able_only_to_roll_back() {
+    async fn block(kept: bool) -> Result<(), AtomicError> {
+        let work = async {
+            write().await;
+            kept.then_some(()).ok_or(AtomicError::Escaped)
+        };
+        atomic(work).await
+    }
+    for (kept, first, second) in [
+        (
+            true,
+            "RELEASE SAVEPOINT nestrs_atomic_1",
+            "RELEASE SAVEPOINT nestrs_atomic_2",
+        ),
+        (
+            false,
+            "ROLLBACK TO SAVEPOINT nestrs_atomic_1",
+            "ROLLBACK TO SAVEPOINT nestrs_atomic_2",
+        ),
+    ] {
+        let (logs, peer) = (LogCapture::install(), PostgresPeer::start().await);
+        let refusing = |end| {
+            let refused = Reply::Refused(Refusal::error("XX000"));
+            peer.script(|script| script.replies = vec![(end, refused)]);
+        };
+        refusing(second);
+        let nested = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+            let around = atomic(async {
+                assert!(block(kept).await.is_err());
+                Ok::<_, AtomicError>(())
+            });
+            matches!(
+                around.await,
+                Err(AtomicError::Poisoned { retryable: false })
+            )
+        });
+        assert_eq!(nested.await, Ok(true), "its unit goes on");
+        assert!(sent(&peer, "COMMIT"));
+        logs.expect_one(
+            ORM,
+            "an atomic block's savepoint could not be settled; the block it is nested in can \
+             only roll back",
+        );
+
+        let (logs, peer) = (LogCapture::install(), PostgresPeer::start().await);
+        let refused = Reply::Refused(Refusal::error("XX000"));
+        peer.script(|script| script.replies = vec![(first, refused)]);
+        let alone = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+            block(kept).await.is_err()
+        });
+        assert!(alone.await.is_err_and(|why| !why.retryable));
+        assert!(!sent(&peer, "COMMIT"));
+        logs.expect_one(
+            ORM,
+            "an atomic block's savepoint could not be settled; its unit cannot commit",
+        );
+    }
+}
+
+/// Neither its unit's deadline, which it may be answered past, nor a caller gone cuts a commit, or
+/// what it held, which may still ask the pool for a connection as it closes.
+#[tokio::test]
+async fn a_pool_closes_once_a_commit_and_all_it_held_have_ended() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    for bounded in [true, false] {
+        let peer = PostgresPeer::start().await;
+        if bounded {
+            let late = Reply::Late(Duration::from_secs(2));
+            peer.script(|script| script.replies = vec![("COMMIT", late)]);
+        }
+        let (pool, closing) = (peer.pool(), Arc::new(Notify::new()));
+        let (answer, answered) = oneshot::channel();
+        let held = {
+            let (pool, closing) = (pool.clone(), Arc::clone(&closing));
+            async move {
+                closing.notified().await;
+                let _heard = answer.send(pool.lease().await.map(drop));
+            }
+        };
+        let spec = UnitSpec::new(MESSAGE, ExecutorScope::Request, TransactionPolicy::PerUnit);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let spec = if bounded {
+            spec.with_deadline(deadline)
+        } else {
+            spec
+        };
+        let unit = tokio::spawn(run(pool.clone(), spec, async {
+            write().await;
+            after_commit(async { panic!("the first of what it held") }).await;
+            after_commit(held).await;
+            true
+        }));
+        clock.until(|| sent(&peer, "COMMIT")).await;
+        if bounded {
+            clock.advance_until(|| unit.is_finished()).await;
+            assert_eq!(unit.await.expect("a unit that ends"), Ok(true));
+        } else {
+            unit.abort();
+        }
+        let mut closed = pin!(pool.close());
+        assert!(poll!(closed.as_mut()).is_pending());
+        closing.notify_one();
+        closed.await;
+        let lent = answered.await.expect("it ran");
+        lent.expect("a pool closing under what a commit held still lends");
+    }
+    let panicked = "after-commit work panicked; the transaction had already committed";
+    assert_eq!(logs.find(ORM, panicked).len(), 2);
+    logs.expect_one(ORM, "after-commit work outlived the unit's deadline");
+}
+
+#[tokio::test]
+async fn a_unit_on_the_pool_cut_as_a_block_of_its_commits_is_in_doubt() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    // One that succeeds all the same answers for what it chose not to wait for.
+    for (succeeds, answer) in [(false, Err(UnhonouredError::IN_DOUBT)), (true, Ok(true))] {
+        let peer = PostgresPeer::start().await;
+        peer.script(|script| script.replies = vec![("COMMIT", Reply::Silent)]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::Pool, async move {
+            let block = atomic(async {
+                write().await;
+                Ok::<_, AtomicError>(())
+            });
+            let answered = timeout(Duration::from_secs(1), block).await;
+            answered.expect_err("nothing answers it");
+            succeeds
+        }));
+        clock.until(|| sent(&peer, "COMMIT")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), answer);
+        logs.expect_one(
+            ORM,
+            "the unit was cut while an atomic block's commit ran; its writes may have landed",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_unit_whose_transaction_never_opened_answers_for_it() {
+    // A pool closed under it leaves the next process its own, and a server's refusal stands.
+    for closed in [true, false] {
+        let logs = LogCapture::install();
+        let peer = PostgresPeer::start().await;
+        let refused = Reply::Refused(Refusal::error("42501"));
+        peer.script(|script| script.replies = vec![("BEGIN", refused)]);
+        let pool = peer.pool();
+        if closed {
+            pool.close().await;
+        }
+        let ended = unit(pool, TransactionPolicy::PerUnit, async {
+            let mut turn = UnitTurn::to_read().await.expect("a unit runs here");
+            assert!(turn.lease().await.is_err());
+            true
+        });
+        let why = ended.await.expect_err("it kept nothing");
+        assert_eq!(why.retryable, closed);
+        logs.expect_one(
+            ORM,
+            "a statement failed before this boundary could open its transaction, but the \
+             boundary reported success; nothing it meant to write was written",
+        );
+    }
+}
+
+/// The unit of another driver, whose own API alone runs on it.
+struct Foreign;
+
+impl Executor for Foreign {
+    fn holds(&self) -> Holds<'_> {
+        Holds::Pool(self)
+    }
+}
+
+impl HeldPool for Foreign {
+    fn transaction(&self) -> Arc<dyn AtomicBlock> {
+        unreachable!("no block opens on it")
+    }
+
+    fn outbox(&self) -> Option<&dyn OutboxKept> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn outside_a_unit_of_the_pools_own_nothing_is_asked() {
+    let logs = LogCapture::install();
+    let foreign = with_executor(Arc::new(Foreign), asked());
+    for (refused, why) in [
+        (asked().await, "none runs here"),
+        (foreign.await, "another driver's"),
+    ] {
+        let refused = refused.expect_err("no unit of its own runs");
+        assert_eq!(refused.class(), ErrorClass::NoUnit);
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+    let said = logs.find(ORM, "no ambient database executor");
+    assert_eq!(said.len(), 2, "each is said");
+}

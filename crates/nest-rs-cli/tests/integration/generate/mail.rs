@@ -15,6 +15,8 @@ fn a_mail_joins_its_feature_beside_its_html() {
         printed.contains("`cargo test -p features post_published` draws"),
         "{printed}"
     );
+    let written = "let mail = PostPublishedMail { … }.to(address)?;";
+    assert!(printed.contains(written), "{printed}");
     run_ok(dir.path(), &["g", "mail", "posts/WelcomeMail"]);
 
     let features = dir.path().join("crates/features");
@@ -54,6 +56,28 @@ fn a_mail_joins_its_feature_beside_its_html() {
     }
 }
 
+/// `#[mail]` reads its template off its type's name, with its own copy of the rule.
+#[test]
+fn a_mail_s_files_are_named_as_its_type_reads_them() {
+    let dir = tempfile::tempdir().unwrap();
+    write_fake_workspace(dir.path());
+    run_ok(dir.path(), &["g", "feature", "posts"]);
+    let mails = dir.path().join("crates/features/src/posts/mails");
+    for (name, declared) in [
+        ("code_2fa", "Code2fa"),
+        ("step-2", "Step2"),
+        ("a_b", "Ab"),
+        ("HTTPReport", "HttpReport"),
+    ] {
+        run_ok(dir.path(), &["g", "mail", &format!("posts/{name}")]);
+        let stem = nest_rs_codegen::snake_case(declared);
+        assert!(mails.join(format!("{stem}.html")).is_file(), "{name}");
+        let mail = fs::read_to_string(mails.join(format!("{stem}.rs"))).expect(name);
+        assert!(mail.contains(&format!("struct {declared}Mail")), "{mail}");
+    }
+    run_ok(dir.path(), &["lint"]);
+}
+
 #[test]
 fn a_mail_that_cannot_be_named_or_placed_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -66,7 +90,8 @@ fn a_mail_that_cannot_be_named_or_placed_is_refused() {
             &["posts"][..],
             "write `<feature>/<name>`, `posts/post_published`",
         ),
-        (&["posts/a/b"], "must not contain path separators"),
+        (&["posts/a/b"], "a name must not contain path separators"),
+        (&["posts/2fa"], "`2fa` is no name of a file"),
         (&["posts/config"], "`config` is reserved"),
         (&["orders/shipped"], "feature `orders` not found"),
         (&["posts/welcome"], "mails/welcome.rs"),
@@ -77,6 +102,16 @@ fn a_mail_that_cannot_be_named_or_placed_is_refused() {
         assert!(refused.contains(refusal), "{args:?}: {refused}");
     }
     assert_eq!(files_under(dir.path()), before, "a refusal writes nothing");
+
+    run_ok(dir.path(), &["g", "feature", "orders"]);
+    let orders = dir.path().join("crates/features/src/orders");
+    let index = fs::read_to_string(orders.join("mod.rs")).expect("a port");
+    fs::write(orders.join("mod.rs"), format!("mod mail;\n{index}")).expect("written");
+    fs::write(orders.join("mail.rs"), "").expect("written");
+    let refused = run_err(dir.path(), &["g", "mail", "orders/shipped"]);
+    for home in ["orders/mail.rs` holds", "`mails/<name>.rs`"] {
+        assert!(refused.contains(home), "{refused}");
+    }
 }
 
 /// Cargo builds a crate again when a file it was built from is newer, and a layout it was built

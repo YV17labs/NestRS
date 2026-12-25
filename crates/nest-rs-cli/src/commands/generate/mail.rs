@@ -38,7 +38,9 @@ fn parse(target: &str) -> CliResult<(Names, Names)> {
     for segment in [feature, name] {
         validate_feature_name(segment).map_err(CliError::InvalidFeatureName)?;
     }
-    Ok((Names::parse(feature), Names::parse(name)))
+    // Read back off its type, as `#[mail]` finds its template: `Code2faMail` is in `code2fa.html`.
+    let name = Names::parse(&Names::parse(name).pascal);
+    Ok((Names::parse(feature), name))
 }
 
 fn write(ws: &NestrsWorkspace, target: &str, dry_run: bool) -> CliResult<()> {
@@ -51,6 +53,9 @@ fn write(ws: &NestrsWorkspace, target: &str, dry_run: bool) -> CliResult<()> {
     }
     let root = ws.feature_root(feature);
     let port = Port::read(&root, &Names::parse(feature))?;
+    if let Some(mail) = port.index("mail") {
+        return Err(CliError::LoneMail(mail.to_path_buf()));
+    }
     let (stem, mail) = (&name.snake, format!("{}Mail", name.pascal));
 
     // `post_published` opens its subject as a sentence, `Post published`.
@@ -89,6 +94,7 @@ fn write(ws: &NestrsWorkspace, target: &str, dry_run: bool) -> CliResult<()> {
     println!("     `cargo test -p features {stem}` draws `target/mail/{mail}.html`, which a");
     println!("     browser shows again at each run.");
     println!("  2. Send it, from a service injecting `Jobs` or `Mailer`:");
+    println!("       let mail = {mail} {{ … }}.to(address)?;");
     println!("       self.jobs.push(MailQueue, mail).await?;   with the transaction around it");
     println!("       self.mailer.send(mail).await?;            at once");
     println!("     `nestrs docs mail` says what the app imports for each.");

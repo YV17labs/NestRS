@@ -255,7 +255,8 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
     let pushed = app.mail().assert_pushed::<PostPublishedMail>(&email);
     assert_eq!(
         pushed.text(),
-        "Hello Author,\n\nYour post \"Launch\" is now published.\n",
+        "Your post is published\n\nHello Author,\n\nLaunch is now online. A copy of it comes with \
+         this mail.",
         "the refused publish's mail rolled back with its transaction, and the republish was \
          refused before pushing",
     );

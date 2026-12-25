@@ -9,7 +9,7 @@ use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
 
-use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability};
+use crate::blog::{Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability};
 use crate::unserved;
 
 fn new() -> NewPost {
@@ -72,14 +72,16 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     };
     let written = sent(of_seven(author), Repo::insert(new())).await;
     let written = written.expect("a statement");
-    assert_eq!(filled(&written), ["7", "3", "published"]);
+    // What a grant asks of a column marked neither `granted` nor `tenant` is judged, and the
+    // table's own default, which nobody said is `published`, stands.
+    assert_eq!(filled(&written), ["7", "3", "DEFAULT"]);
     let written = unqualified(written.text());
     let judged = written.rsplit_once(r#"t1."deleted_at", "#);
     assert_eq!(
         judged.expect("what it leaves").1,
         concat!(
-            r#"((t1."org_id" = $8::bigint AND t1."author_id" = $9::bigint "#,
-            r#"AND t1."status" = $10::text)) IS TRUE"#
+            r#"((t1."org_id" = $7::bigint AND t1."author_id" = $8::bigint "#,
+            r#"AND t1."status" = $9::text)) IS TRUE"#
         )
     );
     // What its caller says is judged by the statement, and never overwritten.
@@ -103,18 +105,17 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
         filled(&whole.await.expect("a statement")),
         ["7", "3", "DEFAULT"]
     );
-    let ticket = || Repo::<Ticket>::insert(NewTicket { title: "A".into() });
-    for (granted, priority) in [(Some(2), 2), (None, 1)] {
-        let rules = of_seven(|rules| {
-            let grant = rules.can(Create, Ticket);
-            if let Some(granted) = granted {
-                grant.when(Ticket::priority.eq(granted));
-            }
-        });
-        let sent = unserved(rules, async { ticket().statement() }).await;
-        let sent = sent.expect("a statement");
-        assert!(matches!(sent.values()[1], Value::Int(said) if said == priority));
-    }
+    // Nor does one fill a key, nor a column with a default of its own.
+    let sent = unserved(
+        of_seven(|rules| {
+            let grant = rules.can(Create, Ticket).when(Ticket::priority.eq(2));
+            drop(grant.when(Ticket::id.eq(9)));
+        }),
+        async { Repo::<Ticket>::insert(NewTicket { title: "A".into() }).statement() },
+    );
+    let sent = sent.await.expect("a statement");
+    assert!(sent.text().contains("VALUES (DEFAULT, "), "{}", sent.text());
+    assert!(matches!(sent.values()[1], Value::Int(1)));
 }
 
 #[tokio::test]

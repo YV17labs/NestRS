@@ -17,7 +17,9 @@ use crate::repo_scope::RepoScope;
 use crate::repo_write::{RepoWrite, judged};
 
 /// One row of `E` to insert: what its caller gives, and beside it its key, its dates, its defaults
-/// and what their grants hold it to. Awaited, it answers the row as the database keeps it.
+/// and, in the columns marked `granted` or `tenant` alone, the one value their grants hold each to.
+/// What a grant asks of any other column is judged of the row and never written. Awaited, it
+/// answers the row as the database keeps it.
 ///
 /// `W` is `()` where `insert_unscoped` makes it: its key and its dates may then be said.
 ///

@@ -77,16 +77,18 @@ impl RepoScope {
         Ok(reached.filter(|reached| !reached.is_never()))
     }
 
-    /// What the grants of its caller hold a fresh row of `entity` to, a column the database
-    /// computes left out.
+    /// What the grants of its caller fill of a fresh row of `entity`: the columns marked for it,
+    /// what they ask of any other being judged of the row and never written.
     pub(crate) fn pinned(self, entity: &'static EntityInfo) -> Vec<(ColumnName, Value)> {
         let Some(ability) = current_ability().filter(|_| matches!(self, Self::Caller(_))) else {
             return Vec::new();
         };
+        let granted = |name| {
+            let mut columns = entity.columns.iter();
+            columns.any(|column| column.granted && column.name == name)
+        };
         let mut pinned = pinned_columns(&ability, entity);
-        let computed = entity.columns.iter().filter(|column| column.generated);
-        let computed: Vec<ColumnName> = computed.map(|column| column.name).collect();
-        pinned.retain(|(column, _)| !computed.contains(column));
+        pinned.retain(|(column, _)| granted(*column));
         pinned
     }
 

@@ -172,10 +172,10 @@ impl Connection {
     /// `answer`, its `session` back in this connection where there is more to say on it.
     fn kept<T>(
         &mut self,
-        session: Box<dyn Session>,
+        session: Option<Box<dyn Session>>,
         answer: Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        if !answer.as_ref().is_err_and(lost) {
+        if let Some(session) = session.filter(|_| !answer.as_ref().is_err_and(lost)) {
             self.session = Held::Here(session);
             self.answered = Instant::now();
         }
@@ -192,7 +192,7 @@ impl Connection {
     ) -> Result<T, EngineError> {
         let mut session = self.session()?;
         let answer = answered(wait, ask(&mut *session)).await;
-        self.kept(session, answer)
+        self.kept(Some(session), answer)
     }
 }
 

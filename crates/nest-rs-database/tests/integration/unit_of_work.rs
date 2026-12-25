@@ -168,6 +168,97 @@ async fn a_commit_the_server_refuses_fails_its_unit_and_quotes_nothing() {
     assert!(!format!("{:?}", logs.events()).contains(MARKED));
 }
 
+/// What a write is told, and its unit, as its commit is met with `refused`; and how many
+/// connections the pool opened once it lent the next one.
+async fn told(
+    writes: Writes,
+    pooler: Option<Pooler>,
+    refused: Refusal,
+) -> (Result<(), ErrorClass>, usize) {
+    let peer = PostgresPeer::start().await;
+    let refused = Reply::Refused(refused);
+    peer.script(|script| script.replies = vec![("COMMIT", refused)]);
+    let pool = pool_on(DatabaseConfig {
+        pooler,
+        ..peer.config()
+    });
+    let policy = match writes {
+        Writes::Unit => TransactionPolicy::PerUnit,
+        Writes::Block | Writes::Alone => TransactionPolicy::Pool,
+    };
+    let mut told = Ok(());
+    let ended = unit(pool.clone(), policy, async {
+        match writes {
+            Writes::Unit => write().await,
+            Writes::Alone => told = write_alone().await.map_err(|met| met.class()),
+            Writes::Block => {
+                let block = atomic(async {
+                    write().await;
+                    Ok::<_, AtomicError>(())
+                });
+                told = block.await.map_err(|met| match met {
+                    AtomicError::Database(met) => met
+                        .downcast_ref()
+                        .map_or(ErrorClass::InDoubt, EngineError::class),
+                    met => panic!("{met}"),
+                });
+            }
+        }
+        true
+    });
+    match (writes, ended.await) {
+        (Writes::Unit, Err(UnhonouredError::IN_DOUBT)) => told = Err(ErrorClass::InDoubt),
+        // It says of a refusal whether another run may pass.
+        (Writes::Unit, Err(why)) if why.retryable => told = Err(ErrorClass::Conflict),
+        (Writes::Unit, Err(_)) => told = Err(ErrorClass::Refused),
+        (_, ended) => assert_eq!(ended, Ok(true)),
+    }
+    // Lent as it stands: nothing is asked of a connection used a moment ago.
+    pool.lease().await.expect("a connection");
+    (told, peer.accepted())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Writes {
+    Unit,
+    Block,
+    Alone,
+}
+
+/// A server that ends a session, or cancels, holds it until the next line it logs, which it may
+/// write once the `COMMIT` is done: what it completed says what it kept, and not its code.
+#[tokio::test]
+async fn a_commit_is_judged_by_the_commands_the_server_completed_and_never_by_a_code() {
+    use ErrorClass::{Conflict, ConnectionLost, InDoubt, Refused};
+    let ended = || Refusal::fatal("57P01", MARKED);
+    let pooler = Some(Pooler::Transaction);
+    for (refused, pooler, met, opened) in [
+        // Both: it was made, and its connection is lent to no other.
+        (ended().past(2), None, Ok(()), 2),
+        (Refusal::error("57014").past(2), None, Ok(()), 2),
+        (ended().past(2), pooler, Ok(()), 2),
+        // The savepoint alone.
+        (Refusal::error("40001").past(1), None, Err(Conflict), 1),
+        (Refusal::error("40001").past(1), pooler, Err(Conflict), 1),
+        (ended().past(1), None, Err(ConnectionLost), 2),
+        (ended().past(1), pooler, Err(InDoubt), 2),
+        // Neither: its transaction stands, and closes with its connection.
+        (Refusal::error("53200").past(0), None, Err(Refused), 2),
+        (Refusal::error("53200").past(0), pooler, Err(Refused), 2),
+        // The server sends what it completed at once, so a pooler that lost it was told neither.
+        (ended().past(0), pooler, Err(InDoubt), 2),
+    ] {
+        for writes in [Writes::Unit, Writes::Block, Writes::Alone] {
+            let (told, accepted) = told(writes, pooler, refused).await;
+            let met = match writes {
+                Writes::Unit if met == Err(ConnectionLost) => Err(Conflict),
+                _ => met,
+            };
+            assert_eq!((told, accepted), (met, opened), "{writes:?}, {refused:?}");
+        }
+    }
+}
+
 /// What `ASKED` answers in the unit running here.
 async fn asked() -> Result<u64, EngineError> {
     let mut turn = UnitTurn::to_read().await?;

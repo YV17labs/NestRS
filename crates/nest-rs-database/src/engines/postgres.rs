@@ -21,7 +21,8 @@ use crate::engine_error::{At, EngineError, ErrorClass, Names};
 use crate::engines::{postgres_catalog, postgres_value};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::sql::operator;
-use crate::statement::Statement;
+use crate::statement::{Kind, Statement};
+use crate::target::DATABASE;
 use crate::url::Address;
 
 /// The variables of libpq's that sqlx reads and leaves no way to unset.
@@ -134,10 +135,7 @@ impl PostgresSession {
     /// What the server answers `statement`, read to its end.
     async fn answer(&mut self, statement: &Statement) -> Result<Answer, EngineError> {
         let text = AssertSqlSafe(statement.text.clone());
-        let mut answer = Answer {
-            rows: 0,
-            values: Ok(Vec::new()),
-        };
+        let mut answer = Answer::default();
         let Some(bound) = &statement.bound else {
             let done = self.connection.execute(sqlx::raw_sql(text)).await;
             answer.rows = done.map_err(|met| refused(&met))?.rows_affected();
@@ -162,7 +160,39 @@ impl PostgresSession {
         }
         Ok(answer)
     }
+
+    /// What the server answers `commit`, by the commands it completed: a session it ends, or a
+    /// cancel, is held until the next line it logs, which it may write once the last is done.
+    async fn committed(mut self: Box<Self>, commit: &Statement) -> Ran {
+        let text = sqlx::raw_sql(AssertSqlSafe(commit.text.clone()));
+        let (mut completed, mut answers) = (0, self.connection.fetch_many(text));
+        let met = loop {
+            match answers.try_next().await {
+                Ok(Some(_)) => completed += 1,
+                Ok(None) => break None,
+                Err(met) => break Some(refused(&met)),
+            }
+        };
+        drop(answers);
+        match (completed, met) {
+            (_, None) => (Some(self), Ok(Answer::default())),
+            (COMMANDS, Some(met)) => {
+                tracing::warn!(
+                    target: DATABASE,
+                    error = %error_message(&met),
+                    "connection closed as its commit was made",
+                );
+                (None, Ok(Answer::default()))
+            }
+            // Its savepoint is what was refused, and the transaction stands.
+            (0, Some(met)) => (None, Err(met)),
+            (_, Some(met)) => (Some(self), Err(met)),
+        }
+    }
 }
+
+/// How many commands [`Statement::commit`] sends, the `COMMIT` last.
+const COMMANDS: usize = 2;
 
 impl Session for PostgresSession {
     fn bound(&mut self) -> BoxFuture<'_, Result<Option<Duration>, EngineError>> {
@@ -191,8 +221,11 @@ impl Session for PostgresSession {
 
     fn run(mut self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran> {
         async move {
+            if statement.kind == Kind::Commit {
+                return self.committed(&statement).await;
+            }
             let answer = self.answer(&statement).await;
-            (self as Box<dyn Session>, answer)
+            (Some(self as Box<dyn Session>), answer)
         }
         .boxed()
     }

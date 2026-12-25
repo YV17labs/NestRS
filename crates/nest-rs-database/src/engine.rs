@@ -43,7 +43,8 @@ pub(crate) trait Session: Send {
     fn ask(&mut self) -> BoxFuture<'_, Result<(), EngineError>>;
 
     /// Run `statement`, its answer read to its end, and give the session back with it: a caller
-    /// may give up on a statement its transaction goes on past.
+    /// may give up on a statement its transaction goes on past. A `COMMIT` answers whether it was
+    /// made, whatever the server says after it.
     fn run(self: Box<Self>, statement: Arc<Statement>) -> BoxFuture<'static, Ran>;
 
     /// What the database holds under the table of each of `entities`, whatever the role may
@@ -57,8 +58,9 @@ pub(crate) trait Session: Send {
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
 }
 
-/// A session once a statement ran on it, and what the server answered that statement.
-pub(crate) type Ran = (Box<dyn Session>, Result<Answer, EngineError>);
+/// A session once a statement ran on it, where another may, and what the server answered that
+/// statement.
+pub(crate) type Ran = (Option<Box<dyn Session>>, Result<Answer, EngineError>);
 
 /// What the server answered a statement.
 pub(crate) struct Answer {
@@ -66,6 +68,15 @@ pub(crate) struct Answer {
     pub(crate) rows: u64,
     /// The values read, row by row, or the first no field reads.
     pub(crate) values: Result<Vec<Value>, EngineError>,
+}
+
+impl Default for Answer {
+    fn default() -> Self {
+        Self {
+            rows: 0,
+            values: Ok(Vec::new()),
+        }
+    }
 }
 
 /// What a database holds of the tables asked for.

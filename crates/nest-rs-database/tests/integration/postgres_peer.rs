@@ -31,11 +31,13 @@ pub(crate) fn pool_on(config: DatabaseConfig) -> DatabasePool {
 }
 
 /// An `ErrorResponse`: its severity, code and message, `MARKED` as its detail and its hint.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Refusal {
     severity: &'static str,
     code: &'static str,
     message: &'static str,
+    /// How many commands of its query are done before it: all but the last where nothing says.
+    past: Option<usize>,
 }
 
 impl Refusal {
@@ -45,6 +47,7 @@ impl Refusal {
             severity: "ERROR",
             code,
             message: MARKED,
+            past: None,
         }
     }
 
@@ -54,6 +57,15 @@ impl Refusal {
             severity: "FATAL",
             code,
             message,
+            past: None,
+        }
+    }
+
+    /// The same, met once `done` commands of its query are.
+    pub(crate) const fn past(self, done: usize) -> Self {
+        Self {
+            past: Some(done),
+            ..self
         }
     }
 
@@ -292,6 +304,11 @@ fn complete(tag: &str) -> Vec<u8> {
     message(b'C', &[tag.as_bytes(), &[0]].concat())
 }
 
+/// The commands of `query` that stand before its last.
+fn before(query: &str) -> usize {
+    query.matches("; ").count()
+}
+
 /// One row of one `int8` column.
 fn row(value: &str) -> Vec<u8> {
     const INT8: u32 = 20;
@@ -362,19 +379,23 @@ impl Shared {
                             silent = true;
                             continue;
                         }
-                        Reply::Refused(refusal) if refusal.severity == "FATAL" => {
-                            client.write_all(&refusal.encoded()).await?;
-                            return client.shutdown().await;
+                        Reply::Refused(refusal) => {
+                            let done = refusal.past.unwrap_or_else(|| before(&query));
+                            let answer = [complete("DONE").repeat(done), refusal.encoded()];
+                            if refusal.severity == "FATAL" {
+                                client.write_all(&answer.concat()).await?;
+                                return client.shutdown().await;
+                            }
+                            answer.concat()
                         }
-                        Reply::Refused(refusal) => refusal.encoded(),
                         Reply::Done(_) if query.contains("pg_settings") => {
                             let bound = locked(&self.script).bound;
                             [row(bound), complete("SELECT 1")].concat()
                         }
-                        Reply::Done(tag) => complete(tag),
+                        Reply::Done(tag) => complete(tag).repeat(before(&query) + 1),
                         Reply::Late(by) => {
                             tokio::time::sleep(by).await;
-                            complete("LATE")
+                            complete("LATE").repeat(before(&query) + 1)
                         }
                     };
                     client.write_all(&[answer, ready()].concat()).await?;

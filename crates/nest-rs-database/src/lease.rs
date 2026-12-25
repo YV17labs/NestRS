@@ -258,8 +258,8 @@ impl Lease {
         self.transaction == Transaction::InDoubt
     }
 
-    /// Whether a `COMMIT` that `met` this may have been made: a server that refuses one says so
-    /// under its code, as a pooler does of the server it lost.
+    /// Whether a `COMMIT` that `met` this may have been made: a server that did not make one says
+    /// so under its code, as a pooler does of the server it lost.
     fn may_be_made(&self, met: &EngineError) -> bool {
         let lost = matches!(
             met.class(),
@@ -419,14 +419,10 @@ impl Lease {
                 writes: false,
                 missing: false,
             },
-            // Its savepoint may be what was refused, and the transaction stand: its connection closes.
-            (Kind::Commit, Some(ErrorClass::TransactionAborted | ErrorClass::Cancelled), _) => {
-                Transaction::Aborted { clears: false }
-            }
             (Kind::Commit, Some(_), _) if met.is_some_and(|met| self.may_be_made(met)) => {
                 Transaction::InDoubt
             }
-            // A `COMMIT` the server refuses ends its transaction all the same.
+            // A `COMMIT` the server refuses ends its transaction all the same, or its connection.
             (Kind::Commit, ..) | (Kind::Rollback, None, _) => {
                 self.around.clear();
                 Transaction::Closed

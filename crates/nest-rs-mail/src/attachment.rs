@@ -216,11 +216,11 @@ impl fmt::Debug for MailAttachment {
     }
 }
 
-/// What a field no key writes holds: the files its mail carries.
+/// What a field the mail writes nowhere holds: the files it carries.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is no file a mail carries, and no key of `#[mail]` writes this field",
-    note = "write the field in a key, `text = \"{{field}}\"`, or make it a `MailAttachment`, or an \
-            `Option` or a `Vec` of them"
+    message = "`{Self}` is no file a mail carries, and nothing the mail says writes this field",
+    note = "write the field in the mail's template, or in a key, `text = \"{{field}}\"`, or make it \
+            a `MailAttachment`, or an `Option` or a `Vec` of them"
 )]
 pub trait MailFiles {
     /// Each file, in order.

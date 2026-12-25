@@ -1,4 +1,4 @@
-error[E0277]: `u32` is no file a mail carries, and no key of `#[mail]` writes this field
+error[E0277]: `u32` is no file a mail carries, and nothing the mail says writes this field
  --> tests/integration/diagnostics/mail/mail_field_is_no_file.rs:8:11
   |
 5 | #[mail(subject = "Hello {name}", text = "Hello")]
@@ -7,7 +7,7 @@ error[E0277]: `u32` is no file a mail carries, and no key of `#[mail]` writes th
 8 |     plan: u32,
   |           ^^^ the trait `nest_rs::mail::__private::MailFiles` is not implemented for `u32`
   |
-  = note: write the field in a key, `text = "{field}"`, or make it a `MailAttachment`, or an `Option` or a `Vec` of them
+  = note: write the field in the mail's template, or in a key, `text = "{field}"`, or make it a `MailAttachment`, or an `Option` or a `Vec` of them
 help: the following other types implement trait `nest_rs::mail::__private::MailFiles`
  --> $WORKSPACE/crates/nest-rs-mail/src/attachment.rs
   |

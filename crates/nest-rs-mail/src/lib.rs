@@ -1,10 +1,11 @@
 //! Transactional mail for nestrs.
 //!
-//! A mail is a struct under `#[mail]`, addressed to a [`Mailbox`] and carried as
-//! a [`MailMessage`], values that refuse what no mail can hold, a header
-//! injection first; a failure is a [`MailError`], which says whether sending
-//! again could end otherwise. It carries its files as [`MailAttachment`]s, one the
-//! app made or one its storage holds, read when the mail leaves.
+//! A mail is a struct under `#[mail]`, written in the HTML template beside it or in
+//! plain text, addressed to a [`Mailbox`] and carried as a [`MailMessage`], values that
+//! refuse what no mail can hold, a header injection first; a failure is a
+//! [`MailError`], which says whether sending again could end otherwise. It carries its
+//! files as [`MailAttachment`]s, one the app made or one its storage holds, read when
+//! the mail leaves.
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
 //! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,
@@ -46,6 +47,7 @@ mod message;
 mod message_id;
 mod module;
 mod oauth;
+mod page;
 mod plain;
 #[cfg(feature = "queue")]
 mod queue;
@@ -97,15 +99,22 @@ pub mod __private {
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
     pub use crate::message::{MailParts, NAME_MAX, addressed};
+    pub use crate::page::{MailPage, Piece};
     pub use crate::stored_files::StoredFiles;
     pub use crate::transport::SeatedTransport;
 }
 
+/// `order_shipped.html`, beside the file declaring the mail:
+///
+/// ```html
+#[doc = include_str!("order_shipped.html")]
+/// ```
+///
 /// ```
 /// use nest_rs_core::Secret;
 /// use nest_rs_mail::mail;
 ///
-/// #[mail(subject = "Order {number} has shipped", text = "Hello {name},\n\nIt left today.\n")]
+/// #[mail(subject = "Order {number} has shipped", html)]
 /// pub struct OrderShippedMail {
 ///     pub name: String,
 ///     pub number: u32,
@@ -113,7 +122,8 @@ pub mod __private {
 ///
 /// let mail = OrderShippedMail { name: "Ada".into(), number: 42 }.to("ada@acme.test")?;
 /// assert_eq!(mail.subject(), "Order 42 has shipped");
-/// assert_eq!(mail.text(), "Hello Ada,\n\nIt left today.\n");
+/// assert_eq!(mail.link("Follow it").as_deref(), Some("https://acme.test/orders/42"));
+/// assert!(mail.text().starts_with("Your order has shipped\n\nHello Ada, order 42"));
 ///
 /// // The text reveals a secret only where the mail names it.
 /// #[mail(subject = "Reset your password", text = "Your code is {code}", secrets(code))]

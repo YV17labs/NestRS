@@ -14,6 +14,7 @@ use nest_rs_queue::{Destination, Queue as _, QueueError, QueueName};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::mailbox::refuse_control;
+use crate::page::MailPage;
 use crate::{MailAttachment, MailError, Mailbox, headers, plain};
 
 /// The format this release writes and reads whole. A later one only adds keys
@@ -93,7 +94,7 @@ struct Stored {
 pub struct MailParts {
     pub subject: String,
     pub text: String,
-    pub html: Option<String>,
+    pub html: Option<MailPage>,
     pub unsubscribe: Option<String>,
     pub in_reply_to: Option<String>,
     pub headers: Vec<(&'static str, String)>,
@@ -118,6 +119,7 @@ pub fn addressed(
     if let Some(ids) = parts.in_reply_to {
         headers.extend(headers::answering(&ids)?);
     }
+    let html = parts.html.map(MailPage::finish).transpose()?;
     Stored {
         v: FORMAT,
         mail: name.to_owned(),
@@ -127,11 +129,11 @@ pub fn addressed(
         bcc: Vec::new(),
         reply_to: Vec::new(),
         subject: parts.subject,
-        text: match &parts.html {
+        text: match &html {
             Some(html) if parts.text.is_empty() => plain::text(html),
             _ => parts.text,
         },
-        html: parts.html,
+        html,
         headers,
         attachments: parts.attachments,
         untold: false,
@@ -562,8 +564,10 @@ mod tests {
     #[test]
     fn a_mail_s_html_is_stored_beside_the_text_read_off_it() {
         let written = |html: &str| {
+            let mut page = MailPage::default();
+            page.safe(&html);
             let parts = MailParts {
-                html: Some(html.to_owned()),
+                html: Some(page),
                 ..MailParts::default()
             };
             addressed("WelcomeMail", "ada@acme.test", parts)

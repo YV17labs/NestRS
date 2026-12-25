@@ -15,13 +15,14 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::{Fields, Item, ItemStruct, LitStr, Token};
 
-use crate::placeholder;
+use crate::{placeholder, template};
 
 /// Every key `#[mail]` takes, in the order its unknown-key refusal lists them.
 const MAIL: Grammar = Grammar::new(
     "mail",
     &[
         "subject",
+        "html",
         "text",
         "unsubscribe",
         "in_reply_to",
@@ -40,7 +41,11 @@ pub(crate) fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
 fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let args: MailArgs = syn::parse2(args)?;
     let item = declared(syn::parse2(input)?)?;
-    let parts = args.checked(&item)?;
+    // The mail stands whatever is refused, so that nothing using it is refused beside.
+    let parts = args.checked(&item).unwrap_or_else(|refusal| {
+        let refusal = refusal.to_compile_error();
+        quote!(#refusal ::core::unreachable!())
+    });
 
     let ItemStruct {
         ident,
@@ -67,10 +72,19 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                     Error: ::core::convert::Into<::nest_rs_mail::MailError>,
                 >,
             ) -> ::core::result::Result<::nest_rs_mail::MailMessage, ::nest_rs_mail::MailError> {
+                // Apart from `to`, which is compiled once an address type.
+                fn parts #impl_generics (
+                    mail: &#ident #type_generics,
+                ) -> ::core::result::Result<
+                    ::nest_rs_mail::__private::MailParts,
+                    ::nest_rs_mail::MailError,
+                > #where_clause {
+                    #parts
+                }
                 ::nest_rs_mail::__private::addressed(
                     <Self as ::nest_rs_mail::Mail>::NAME,
                     address,
-                    #parts,
+                    parts(self)?,
                 )
             }
         }
@@ -97,7 +111,9 @@ fn declared(item: Item) -> syn::Result<ItemStruct> {
 
 struct MailArgs {
     subject: LitStr,
-    text: LitStr,
+    /// Where `html` stands, for the template beside the mail.
+    html: Option<Span>,
+    text: Option<LitStr>,
     unsubscribe: Option<LitStr>,
     in_reply_to: Option<LitStr>,
     headers: Vec<(LitStr, LitStr)>,
@@ -106,11 +122,13 @@ struct MailArgs {
 
 impl Parse for MailArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let (mut subject, mut text, mut unsubscribe, mut in_reply_to) = (None, None, None, None);
+        let (mut subject, mut html, mut text) = (None, None, None);
+        let (mut unsubscribe, mut in_reply_to) = (None, None);
         let (mut headers, mut secrets) = (Vec::new(), Vec::new());
         MAIL.parse(input, |arg| {
             match arg.key() {
                 "subject" => subject = Some(arg.str_lit(SUBJECT)?),
+                "html" => html = Some(arg.ident().span()),
                 "text" => text = Some(arg.str_lit(TEXT)?),
                 "unsubscribe" => unsubscribe = Some(arg.str_lit("{leave}")?),
                 "in_reply_to" => in_reply_to = Some(arg.str_lit("{question}")?),
@@ -125,9 +143,19 @@ impl Parse for MailArgs {
                 missing_argument("mail", key, &format!("{example:?}")),
             )
         };
+        if html.is_none() && text.is_none() {
+            return Err(syn::Error::new(
+                input.span(),
+                format!(
+                    "#[mail] says nothing yet: `html`, for the template beside it, or \
+                     `text = {TEXT:?}`"
+                ),
+            ));
+        }
         Ok(Self {
             subject: subject.ok_or_else(|| required("subject", SUBJECT))?,
-            text: text.ok_or_else(|| required("text", TEXT))?,
+            html,
+            text,
             unsubscribe,
             in_reply_to,
             headers,
@@ -212,8 +240,8 @@ impl MailArgs {
     /// Each literal, `headers` giving one a header.
     fn literals(&self) -> Vec<(&'static str, &LitStr)> {
         let one = |key, literal| Option::map(literal, |literal| (key, literal));
-        [("subject", &self.subject), ("text", &self.text)]
-            .into_iter()
+        std::iter::once(("subject", &self.subject))
+            .chain(one("text", self.text.as_ref()))
             .chain(one("unsubscribe", self.unsubscribe.as_ref()))
             .chain(one("in_reply_to", self.in_reply_to.as_ref()))
             .chain(self.headers.iter().map(|(_, value)| ("headers", value)))
@@ -259,19 +287,28 @@ impl MailArgs {
             });
         }
         self.check_headers(&mut refusals);
-        let secrets = self.secrets(&known, &written, &mut refusals);
+        let html = self.html.and_then(|key| {
+            let html = template::html(&known.mail, key, self.read(&known), known.said());
+            refusals.handle(html)
+        });
+        let shown: Vec<&Ident> = html
+            .iter()
+            .flat_map(|html| &html.read)
+            .filter_map(|name| known.field(name))
+            .collect();
+        let secrets = self.secrets(&known, &written, &shown, &mut refusals);
         refusals.finish()?;
 
         // Read under its type's own place, where one that is no file is refused.
         let mut files = Vec::new();
         for field in &item.fields {
             let Some(name) = &field.ident else { continue };
-            if written.iter().any(|it| it.fields.contains(&name)) {
+            if shown.contains(&name) || written.iter().any(|it| it.fields.contains(&name)) {
                 continue;
             }
             let cfgs = cfg_attrs(&field.attrs);
             let at = Span::call_site().located_at(field.ty.span());
-            let file = quote_spanned!(at=> ::nest_rs_mail::__private::carried(&self.#name));
+            let file = quote_spanned!(at=> ::nest_rs_mail::__private::carried(&mail.#name));
             files.push(quote!(#(#cfgs)* #file));
         }
         let files = quote!(<[&[::nest_rs_mail::MailAttachment]]>::concat(&[#(#files),*]));
@@ -283,24 +320,51 @@ impl MailArgs {
             Some(value) => quote!(::core::option::Option::Some(#value)),
             None => quote!(::core::option::Option::None),
         };
-        let (subject, text) = (part("subject"), part("text"));
+        let subject = part("subject");
+        let text = part("text").unwrap_or_else(|| quote!(::std::string::String::new()));
         let (unsubscribe, in_reply_to) = (optional("unsubscribe"), optional("in_reply_to"));
+        let html = match html {
+            Some(template::Html { code, .. }) => quote!(::core::option::Option::Some(#code)),
+            None => quote!(::core::option::Option::None),
+        };
         let names = self.headers.iter().map(|(name, _)| name);
         let values = written
             .iter()
             .filter(|it| it.key == "headers")
             .map(|it| it.rendered("header", &secrets));
-        Ok(quote! {
-            ::nest_rs_mail::__private::MailParts {
-                html: ::core::option::Option::None,
-                subject: #subject,
+        Ok(quote!(
+            let subject = #subject;
+            ::core::result::Result::Ok(::nest_rs_mail::__private::MailParts {
+                html: #html,
+                subject,
                 text: #text,
                 unsubscribe: #unsubscribe,
                 in_reply_to: #in_reply_to,
                 headers: ::std::vec![#((#names, #values)),*],
                 attachments: #files,
+            })
+        ))
+    }
+
+    /// What a template reads: the mail's subject, then each field, a secret as what it
+    /// holds.
+    fn read(&self, known: &Known<'_>) -> Vec<template::Known> {
+        let subject = template::Known {
+            name: "subject".to_owned(),
+            read: quote!(&subject),
+        };
+        let fields = known.fields.iter().map(|field| {
+            let name = field.unraw();
+            let is_secret = self.secrets.iter().any(|secret| secret.unraw() == name);
+            template::Known {
+                name: name.to_string(),
+                read: match is_secret {
+                    true => quote!(::nest_rs_mail::__private::revealed(&mail.#field)),
+                    false => quote!(&mail.#field),
+                },
             }
-        })
+        });
+        std::iter::once(subject).chain(fields).collect()
     }
 
     /// Refuse a header no mail adds, and one named twice.
@@ -326,6 +390,7 @@ impl MailArgs {
         &self,
         known: &Known<'a>,
         written: &[Written<'a>],
+        shown: &[&'a Ident],
         refusals: &mut Refusals,
     ) -> Vec<&'a Ident> {
         let mut secrets: Vec<&Ident> = Vec::new();
@@ -359,16 +424,16 @@ impl MailArgs {
                     format!(
                         "#[mail] `{key}` writes `{{{}}}`, a field `secrets(…)` names: a mailbox \
                          lists a subject and a server may log a header, so a secret is written \
-                         in `text` or `unsubscribe` alone",
+                         in `html`, `text` or `unsubscribe` alone",
                         field.unraw()
                     ),
                 ));
             }
-            if revealing.is_empty() {
+            if revealing.is_empty() && !shown.contains(&field) {
                 refusals.push(syn::Error::new(
                     secret.span(),
                     format!(
-                        "#[mail] `secrets({secret})` names a field neither `text` nor \
+                        "#[mail] `secrets({secret})` names a field neither `html`, `text` nor \
                          `unsubscribe` writes: name only the fields they reveal"
                     ),
                 ));
@@ -390,6 +455,11 @@ impl<'a> Known<'a> {
             .iter()
             .copied()
             .find(|field| field.unraw() == name)
+    }
+
+    /// The mail and its fields, as a template's refusal says them.
+    fn said(&self) -> String {
+        format!("`{}`: {}", self.mail, self.listed())
     }
 
     fn listed(&self) -> String {
@@ -436,9 +506,9 @@ impl Written<'_> {
             captured.set_span(literal.span());
             let at = Span::call_site().located_at(literal.span());
             let read = if secrets.contains(field) {
-                quote_spanned!(at=> ::nest_rs_mail::__private::revealed(&self.#field))
+                quote_spanned!(at=> ::nest_rs_mail::__private::revealed(&mail.#field))
             } else {
-                quote_spanned!(at=> ::nest_rs_mail::__private::shown(&self.#field))
+                quote_spanned!(at=> ::nest_rs_mail::__private::shown(&mail.#field))
             };
             quote!(let #captured = #read;)
         });

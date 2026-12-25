@@ -7,26 +7,30 @@ use proc_macro::TokenStream;
 
 mod mail;
 mod placeholder;
+mod template;
 
 /// Declares a mail: a struct with named fields, or a unit struct, whose fields
-/// are the values its keys write and the files it carries.
+/// are the values it writes and the files it carries.
 ///
-/// Keys:
+/// Keys, one of `html` and `text` at least:
 ///
 /// - `subject = "Order {number} has shipped"` — required.
-/// - `text = "Hello {name}…"` — required: the body, as plain text.
+/// - `html` — its HTML, written in a template beside the file declaring it:
+///   `OrderShippedMail` is in `order_shipped.html`.
+/// - `text = "Hello {name}…"` — its plain text. Beside `html`, it is sent in place of the
+///   text read off the HTML.
 /// - `unsubscribe = "{link}"` — the `https` link its reader leaves a list by, in one
 ///   click (RFC 8058).
 /// - `in_reply_to = "{thread}"` — the message ids of the thread it answers in, the one
 ///   answered last.
 /// - `headers("X-Tag" = "{tag}")` — each other header, by its name.
-/// - `secrets(token)` — the fields holding a `Secret` the text or the unsubscribe
-///   link reveals.
+/// - `secrets(token)` — the fields holding a `Secret` the HTML, the text or the
+///   unsubscribe link reveals.
 ///
-/// Each but `secrets` is a format string over the struct's fields, written by name
-/// (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing `Display`. A
-/// field none of them writes is attached: a `MailAttachment`, or an `Option` or a
-/// `Vec` of them.
+/// Each but `html` and `secrets` is a format string over the struct's fields, written by
+/// name (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing `Display`. A
+/// field neither they nor the template read is attached: a `MailAttachment`, or an
+/// `Option` or a `Vec` of them.
 ///
 /// A placeholder naming no field is a compile error, and so is a control character
 /// among the words a key writes itself, a NUL alone among `text`'s: no mail holds
@@ -35,6 +39,25 @@ mod placeholder;
 ///
 /// The struct is re-emitted unchanged, implements `Mail`, and gains
 /// `to(&self, address)`: `Result<MailMessage, MailError>`.
+///
+/// # The template
+///
+/// HTML, read as the mail is compiled, in which
+///
+/// - `{{ name }}` and `{{ user.name }}` write a field as its `Display` does, `{{ total:.2 }}`
+///   with two digits after its point;
+/// - `{{ body|safe }}` writes HTML the app made, the one value written as it stands;
+/// - `{# a note #}` is not sent.
+///
+/// A value stands among an element's words, or between the quotes of an attribute saying
+/// one thing, and whatever it holds is words there. An address opens with `https://`,
+/// `http://`, `mailto:` or `tel:`, or with a value saying one whole; any other value inside
+/// it is one part of it, percent-encoded. An address of another scheme is refused, when
+/// the template is compiled or the mail made.
+///
+/// Each element is closed where it was opened. A script is refused, and so are the element a
+/// large mail client drops and a field the mail has not: a refusal names the line and the
+/// column of the template.
 #[proc_macro_attribute]
 pub fn mail(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(mail::mail(args.into(), input.into())).into()

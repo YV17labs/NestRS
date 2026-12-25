@@ -5,7 +5,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
-use nest_rs_mail::__private::{MailParts, addressed};
 use nest_rs_mail::{MailAttachment, MailConfig, Mailbox, mail};
 use nest_rs_testing::{LogCapture, TestAuthority};
 
@@ -440,13 +439,19 @@ fn tree(data: &str) -> String {
     format!("{kind}({})", parts.collect::<Vec<_>>().join(", "))
 }
 
+#[mail(subject = "Both", html)]
+struct BothMail {
+    name: &'static str,
+    files: Vec<MailAttachment>,
+}
+
 #[tokio::test]
 async fn a_mail_s_html_stands_after_its_text_and_both_before_its_files() {
     let authority = TestAuthority::new();
     let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
     let (_app, mailer) = booted(dialling(&peer, &authority)).await;
     let invite = MailAttachment::invitation("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n");
-    for (attachments, said) in [
+    for (files, said) in [
         (vec![], "multipart/alternative(text/plain, text/html)"),
         (
             vec![MailAttachment::new("a.pdf", "x")],
@@ -458,12 +463,12 @@ async fn a_mail_s_html_stands_after_its_text_and_both_before_its_files() {
              application/ics)",
         ),
     ] {
-        let parts = MailParts {
-            html: Some("<p>Hello Zo\u{e9}, both parts say it.</p>\n".to_owned()),
-            attachments,
-            ..MailParts::default()
-        };
-        let mail = addressed("BothMail", "ada@home.test", parts).expect("a mail");
+        let mail = BothMail {
+            name: "Zo\u{e9}",
+            files,
+        }
+        .to("ada@home.test")
+        .expect("a mail");
         mailer.send(mail).await.expect("accepted");
         let data = peer.messages().pop().expect("a mail").data;
         assert_eq!(tree(&data), said);

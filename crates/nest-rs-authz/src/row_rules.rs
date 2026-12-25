@@ -193,7 +193,8 @@ impl StartsFrom for Update {}
 
 impl<E: Entity, A, K> RowRuleSpec<'_, E, A, K> {
     /// For the updates of a row meeting `condition` as it stands before them, which may leave it
-    /// out of `condition`, where [`when`](Self::when) holds of both.
+    /// out of `condition`. A grant's [`when`](Self::when) holds of the row before and of the one
+    /// left, and a denial's bars the update where it holds of either.
     pub fn from(mut self, condition: Condition<E>) -> Self
     where
         A: StartsFrom,

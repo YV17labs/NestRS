@@ -81,7 +81,11 @@ async fn what_a_rule_says_from_is_asked_of_the_row_before_alone() {
         rules
             .can(Update, Post)
             .from(Post::status.eq(PostStatus::Draft));
-        rules.cannot(Update, Post).from(Post::id.eq(1));
+        // No draft of author 5's is written, nor given to them.
+        rules
+            .cannot(Update, Post)
+            .when(Post::author_id.eq(5))
+            .from(Post::status.eq(PostStatus::Draft));
         rules.cannot(Update, Post).when(Post::id.eq(2));
     });
     let sent = one(rules, Repo::update(9).set(Post::title, "B")).await;
@@ -89,12 +93,12 @@ async fn what_a_rule_says_from_is_asked_of_the_row_before_alone() {
     assert_eq!(
         found,
         format!(
-            r#"{LIVE} AND (t1."status" = $3::text AND NOT ((t1."id" = $4::bigint OR t1."id" = $5::bigint))) AND t1."id" = $6::bigint"#
+            r#"{LIVE} AND (t1."status" = $3::text AND NOT (((t1."author_id" = $4::bigint AND t1."status" = $5::text) OR t1."id" = $6::bigint))) AND t1."id" = $7::bigint"#
         )
     );
     assert_eq!(
         left,
-        r#", ((old."status" = $7::text AND NOT (t1."id" = $8::bigint))) IS TRUE"#
+        r#", ((old."status" = $8::text AND NOT (((t1."author_id" = $9::bigint AND old."status" = $10::text) OR t1."id" = $11::bigint)))) IS TRUE"#
     );
 }
 

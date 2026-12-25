@@ -43,15 +43,8 @@ impl RowRule {
         ErasedCondition::all(vec![self.when.clone(), self.from.clone()])
     }
 
-    /// What it asks of the row an update leaves, `from` being asked of the one it found: a
-    /// denial saying `from` was decided there, and bars no row left.
+    /// What it asks of the row an update leaves, `from` being asked of the one it found.
     fn written(&self) -> ErasedCondition {
-        if self.from.is_always() {
-            return self.when.clone();
-        }
-        if self.inverted {
-            return ErasedCondition::never();
-        }
         ErasedCondition::all(vec![self.when.clone(), self.from.clone().of_old()])
     }
 

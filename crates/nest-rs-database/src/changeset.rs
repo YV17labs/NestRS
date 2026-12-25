@@ -8,6 +8,7 @@ use crate::comparison::list;
 use crate::entity::EntityInfo;
 use crate::expression::Expr;
 use crate::field::Field;
+use crate::insertable::Insertable;
 use crate::minted::Minted;
 use crate::settable::{Kept, Settable};
 use crate::sql::operator;
@@ -28,6 +29,8 @@ pub(crate) struct Change {
     /// The keys leading to the place set in a document; none for the column whole.
     pub(crate) keys: Vec<&'static str>,
     pub(crate) to: Expr,
+    /// Whether its caller said it, and did not leave it out of a `New…`.
+    said: bool,
 }
 
 impl Change {
@@ -40,6 +43,16 @@ impl Change {
 const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
 
 impl Changeset {
+    /// What `new` gives a fresh row, a null being a column an input did not carry.
+    pub fn of(new: impl Insertable) -> Self {
+        let mut given = Self::default();
+        new.write(&mut given);
+        for change in &mut given.changes {
+            change.said = !change.is_null();
+        }
+        given
+    }
+
     /// `column` becomes `to`, whatever was said of it before.
     pub(crate) fn put(&mut self, column: ColumnName, to: Expr) {
         self.changes.retain(|change| change.column != column);
@@ -47,6 +60,7 @@ impl Changeset {
             column,
             keys: Vec::new(),
             to,
+            said: true,
         });
     }
 
@@ -59,7 +73,12 @@ impl Changeset {
             to
         };
         let to = Expr::Value(to);
-        self.changes.push(Change { column, keys, to });
+        self.changes.push(Change {
+            column,
+            keys,
+            to,
+            said: true,
+        });
     }
 
     /// Every column `others` sets becomes what it says.
@@ -154,7 +173,12 @@ impl Changeset {
                 &["coalesce(nullif(", operator!("#>"), ", 'null'), '{}')"],
                 vec![Expr::Column(column), list::<String>(&keys)],
             );
-            Change { column, keys, to }
+            Change {
+                column,
+                keys,
+                to,
+                said: true,
+            }
         })
     }
 
@@ -170,7 +194,7 @@ impl Changeset {
     }
 
     /// Of the columns an insert sets, those its caller chose: neither the key, which addresses the
-    /// row, nor a null, which a member an input did not carry is too.
+    /// row, nor what they left out.
     pub fn chosen(&self, entity: &EntityInfo) -> Vec<ColumnName> {
         let key = |column| {
             entity
@@ -179,7 +203,7 @@ impl Changeset {
                 .any(|&place| entity.columns[place].name == column)
         };
         let changes = self.changes.iter();
-        let chosen = changes.filter(|change| !change.is_null() && !key(change.column));
+        let chosen = changes.filter(|change| change.said && !key(change.column));
         chosen.map(|change| change.column).collect()
     }
 }

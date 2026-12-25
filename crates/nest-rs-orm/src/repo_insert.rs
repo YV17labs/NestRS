@@ -63,11 +63,9 @@ const UNSAID: &str = "what its caller is granted fills it, and an `insert_unscop
 
 impl<E: Entity, W> RepoInsert<E, W> {
     pub(crate) fn new(scope: RepoScope, new: impl Insertable<Entity = E>) -> Self {
-        let mut given = Changeset::default();
-        new.write(&mut given);
         Self {
             scope,
-            given,
+            given: Changeset::of(new),
             of: PhantomData,
         }
     }

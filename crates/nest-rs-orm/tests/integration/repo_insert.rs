@@ -155,22 +155,44 @@ async fn a_column_no_one_value_is_granted_of_is_refused_by_name_unless_it_is_sai
     }
 }
 
-/// A column an input did not carry comes as a null: its caller wrote nothing of it.
+/// A column an input did not carry comes as a null of `New…`: its caller wrote nothing of it. One
+/// `.set` says is written.
 #[tokio::test]
-async fn a_null_an_insert_gives_is_no_column_its_caller_writes() {
-    let titles = || {
+async fn a_null_is_a_column_its_caller_writes_where_they_say_it() {
+    let answers = || {
         of_seven(|rules| {
             let mut org = rules.tenant(7);
-            drop(org.can(Create, Post).fields((Post::slug, Post::title)));
+            drop(
+                org.can(Create, Comment)
+                    .fields((Comment::post_id, Comment::body)),
+            );
         })
     };
-    let by = |author: Option<i64>| Repo::insert(new()).set(Post::author_id, author);
-    let left = sent(titles(), by(None)).await.expect("a statement");
-    assert_eq!(filled(&left), ["7", "null", "DEFAULT"]);
-    let Err(Failed::Repo(said)) = sent(titles(), by(Some(3))).await else {
-        panic!("a column they do not write");
+    let answer = |reply_to| {
+        Repo::<Comment>::insert(NewComment {
+            post_id: 1,
+            reply_to,
+            pinned_by: None,
+            body: "B".into(),
+        })
     };
-    assert_eq!(said.to_string(), "the caller may not write author_id");
+    for (insert, refused) in [
+        (answer(None), None),
+        (answer(Some(3)), Some("reply_to")),
+        (answer(None).set(Comment::reply_to, None), Some("reply_to")),
+        (
+            answer(None).set_if_some(Comment::reply_to, None::<Option<i64>>),
+            None,
+        ),
+    ] {
+        let sent = unserved(answers(), async { insert.statement() }).await;
+        let refused = refused.map(|column| format!("the caller may not write {column}"));
+        let said = sent.err().map(|failed| match failed {
+            Failed::Repo(said) => said.to_string(),
+            other => panic!("a refusal: {other:?}"),
+        });
+        assert_eq!(said, refused);
+    }
 }
 
 /// Left to the database, one that may be null would be so, and nobody told.

@@ -39,9 +39,8 @@ two ways depending on the edge. 6.x read the same types, and wrote the bare colu
   the key for a cache", which is what every one of them is, and GitHub's and
   Shopify's schemas type their ids so; one type makes an id read in one place a
   value a client sends to another unchanged. `ID` accepts any string, so the
-  framework parses it at the edge, and one that is no UUID v7 — the framework's
-  identifier contract, `nest_rs_core::UUID_V7_REQUIRED` — is refused there with
-  `INVALID_ARGUMENT` in that one sentence, never quoting what was sent: as a
+  framework parses it at the edge, and one that is no UUID is refused there with
+  `INVALID_ARGUMENT`, `id must be a UUID`, never quoting what was sent: as a
   problem on an argument, as the field's entry under `errors` in an input, where
   every rule an input declares is refused. REST, WebSocket and MCP carry the
   UUID's text, `format: uuid`.
@@ -107,9 +106,8 @@ column back as it reads it, and nothing could relate a row to such a key. 6.1
 took any version.
 
 **Decided:** an input's id is `ID`, parsed as a UUID of any version, and one
-that is no UUID at all is refused where the edge decodes it. The v7 stays where
-the framework addresses a row it minted: a `#[crud]` id argument, the argument
-`bind` reads, a route's path, an MCP resource's template. No input carries the
+that is no UUID at all is refused where the edge decodes it. The v7 stayed on an id
+argument until 2026-12-25 (below). No input carries the
 key the framework mints — the insert fills it — so every id an input holds names
 another row, or a value another system drew; a foreign key to a row the
 framework minted is a v7 already, and the database's constraint says whether it
@@ -123,6 +121,18 @@ The read-back is said exactly: an id reads back as its column's `Uuid`, which
 resolver's borrowed parent gives it up as `Uuid::from(parent.id)`; an instant
 reads back as `DateTimeWithTimeZone` (`DateTime<FixedOffset>`), whatever zone
 its column holds, where the entry above said "its column's type".
+
+## 2026-12-25 — an id argument takes any UUID version too
+
+What was refused of an input held of the row itself: a table imported from elsewhere, whose
+keys are v4, was listed by `#[crud]` and read, updated and deleted by none of its routes,
+each answering `400` to an id the list had just given. **Decided:** a route's path, a
+`#[crud]` id argument, the argument `bind` reads and an MCP resource's template take a UUID
+of any version, and the row or the grants answer. The framework goes on minting v7.
+
+**Refused: the v7 as a filter of malformed ids.** It protected no row: the grants do, and a
+v7 is no harder to write than a v4. A route of an app's own that wants one version says it
+with the pipe, `Piped<ParseUuidV7, _>`.
 
 ## 2026-12-24 — the framework's own ORM has its instant type
 

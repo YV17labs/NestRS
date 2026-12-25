@@ -1,4 +1,4 @@
-//! GraphQL data-layer bindings (feature `graphql`): [`parse_v7`], the by-id
+//! GraphQL data-layer bindings (feature `graphql`): [`parse_id`], the by-id
 //! argument's parser; and the relation bridges `#[expose(…, graphql)]`
 //! implements, so one entity's field resolver reaches another entity's loader.
 //! An operation loads its row by declaring `#[authorize(A, bind = S)]`.
@@ -12,5 +12,5 @@
 pub(crate) mod bind;
 pub(crate) mod relations;
 
-pub use bind::parse_v7;
+pub use bind::parse_id;
 pub use relations::{PkLoadable, RelatedTo, RelationKey, RelationPage, SoleForeignKey};

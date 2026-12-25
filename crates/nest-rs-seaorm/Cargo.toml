@@ -106,7 +106,7 @@ async-trait.workspace = true
 # `#[expose(..., soft_delete)]` registers its entity here at link time, so
 # every `Repo` read of it hides its tombstoned rows.
 inventory.workspace = true
-# A bound route validates UUID v7 path ids, and an exposed entity's write DTO mints
+# A bound route reads the UUID its path holds, and an exposed entity's write DTO mints
 # its `Uuid` primary key.
 uuid.workspace = true
 thiserror.workspace = true

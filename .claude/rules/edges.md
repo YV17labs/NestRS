@@ -136,7 +136,7 @@ guard, filter or interceptor loop of its own.
    grammar, for `#[authorize]` and `#[public(...)]` alike: `#[tools]` and
    `#[messages]` take it verbatim, and `bind = Service`
    on a `#[resource]` through it, reading the id from its template's one
-   variable, `Denied`, `Missing` and an id no v7 answering the resource's not
+   variable, `Denied`, `Missing` and an id no UUID answering the resource's not
    found with no body run; a message, a tool, a prompt and a listing name no id
    and refuse the key. `#[operations]` and `#[routes]` parse their own because
    they bind a row by id off their own address — from a synthesised id

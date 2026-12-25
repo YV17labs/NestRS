@@ -85,7 +85,7 @@ behind a decorator. `#[authorize(A, bind = S)]` on a `#[resource]` hands its
 load a route runs; the class gate and the mask read `E`, asserted `S::Entity`, and
 `S` joins the access contract with the unit of work.
 
-**One answer for what cannot be read holds**: `Denied`, `Missing` and an id no v7
+**One answer for what cannot be read holds**: `Denied`, `Missing` and an id no UUID
 are the resource's not found, with no body run, so a reader cannot tell a row it was
 refused from a row that does not exist. A route's `400`, `403` and `404` have no
 counterpart here. A load that fails answers as a route's does: a statement cancelled

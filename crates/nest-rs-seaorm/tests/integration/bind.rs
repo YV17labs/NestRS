@@ -49,11 +49,10 @@ mod note {
 const FOUND: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001);
 const DENIED: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0002);
 const FAILING: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0003);
-const MISSING: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0004);
+/// One another system drew, of whatever version.
+const MISSING: Uuid = Uuid::from_u128(0x2e2f_1c6e_7a9b_4a7e_9d6b_1f0e_5c1d_2a3b);
 /// The id whose statement Postgres cancels at its bound.
 const CANCELLED: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0005);
-/// A v4 id, which no bound id is.
-const NOT_V7: &str = "2e2f1c6e-7a9b-4a7e-9d6b-1f0e5c1d2a3b";
 
 /// How many times the service loaded a row, across this file's serial tests.
 static LOADS: AtomicUsize = AtomicUsize::new(0);
@@ -286,14 +285,12 @@ async fn denied_and_missing_answer_the_resources_not_found_without_the_body() {
 
 /// HTTP's `400`: a template read has no such class, and the one answer stands.
 #[tokio::test]
-async fn an_id_that_is_no_v7_is_not_found_before_anything_is_read() {
+async fn an_id_that_is_no_uuid_is_not_found_before_anything_is_read() {
     let _serial = SERIAL.lock().await;
     let app = app().await;
-    for uri in [format!("note://{NOT_V7}"), "note://not-a-uuid".to_owned()] {
-        let (answer, loads, bodies) = read(&app, "reader", &uri).await;
-        not_found(&answer);
-        assert_eq!((loads, bodies), (0, 0), "{answer}");
-    }
+    let (answer, loads, bodies) = read(&app, "reader", "note://not-a-uuid").await;
+    not_found(&answer);
+    assert_eq!((loads, bodies), (0, 0), "{answer}");
 }
 
 #[tokio::test]

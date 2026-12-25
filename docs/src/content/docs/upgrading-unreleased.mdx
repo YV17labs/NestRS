@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
-each of steps 14, 17 and 38, two each of steps 19, 26 and 29, and three each of steps
+each of steps 14, 17, 38 and 41, two each of steps 19, 26 and 29, and three each of steps
 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
@@ -2157,6 +2157,35 @@ Its `check` then decides each message. One with nothing to say there answers `Ok
 
 **What to search for:** `` declares `#[meta]`, and `` in what the boot prints
 
+## 41. Read a row by any UUID
+
+A route bound with `bind`, a `#[crud]` operation and an MCP resource take a UUID of any
+version, where they took a v7 alone.
+
+### Renaming what reads a GraphQL id
+
+```diff lang="rust" title="crates/features/src/users/graphql/resolver.rs"
+-use nest_rs::seaorm::graphql::parse_v7;
++use nest_rs::seaorm::graphql::parse_id;
+```
+
+It says `id must be a UUID` of what is none, under the same code, `INVALID_ARGUMENT`.
+`nest_rs::core::UUID_V7_REQUIRED`, the sentence it said, is gone.
+
+**What to search for:** `parse_v7`, `UUID_V7_REQUIRED`
+
+### Expecting a row's answer to any id
+
+An id of another version answered `400`. It now answers its row, a `404` where there is none,
+or a `403` where the caller may not have it. A route of your own that wants a v7 alone says it
+with a pipe:
+
+```rust title="crates/features/src/users/http/controller.rs"
+async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<User>> {
+```
+
+**What to search for:** `must be a UUID v7`, in a client or a test
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2210,6 +2239,8 @@ Its `check` then decides each message. One with nothing to say there answers `Ok
 | A gateway's message answers `RATE_LIMITED` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
 | Every message of a gateway answers `INTERNAL`, its line naming a guard | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
 | The boot says a guard on a gateway is never asked about a message's `#[meta]` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
+| The build finds no `parse_v7` or no `UUID_V7_REQUIRED` | [Step 41](#41-read-a-row-by-any-uuid) |
+| An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
 
 ## Going further
 

@@ -787,16 +787,14 @@ three early returns, after the class gate and before the handler runs:
 
 | Path id | Row | Status |
 |--------|-----|--------|
-| Not a UUID v7 | — | `400 BAD REQUEST` |
+| Not a UUID | — | `400 BAD REQUEST` |
 | Valid | Absent in DB | `404 NOT FOUND` |
 | Valid | Present, denied | `403 FORBIDDEN` |
 | Valid | Present, allowed | Handler runs with the row |
 
-The UUID v7 check is deliberate: the framework's id format is ordered, v7 only, so
-a v4 id or a malformed string fails fast at the edge. The 404-vs-403 split is a
-policy decision, not an implementation detail: **403 leaks existence
-intentionally**, so a member reading a user in another tenant's org learns that
-the id is real but off-limits.
+The 404-vs-403 split is a policy decision, not an implementation detail: **403 leaks
+existence intentionally**, so a member reading a user in another tenant's org learns
+that the id is real but off-limits.
 
 `Authorized<Update, PostEntity>` carries the row and nothing else: it derefs to the
 entity's `Model`, and `into_inner()` takes ownership. It is never a posture of its
@@ -811,7 +809,7 @@ GraphQL takes the same attribute on a `#[query]` or `#[mutation]`: the operation
 …` renames it), loaded the same way, a missing row answering `NOT_FOUND`. An MCP
 [`#[resource]`](/mcp/#reading-a-resource) takes it too, reading the id
 off its template's one variable, and answers a denied row, a missing one and an id
-that is no v7 alike, *Resource not found*, the body never running; a WebSocket
+that is no UUID alike, *Resource not found*, the body never running; a WebSocket
 message and an MCP tool, prompt or listing name no id, and refuse the key. A bound
 route whose chain runs no `AuthzGuard` never boots, the refusal naming the route
 and the guard to bind, and neither does a bound route with no guard at all, since a

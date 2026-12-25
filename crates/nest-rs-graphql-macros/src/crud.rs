@@ -66,7 +66,7 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let delete_op = format_ident!("{}", CrudOp::Delete.resolver_method(&singular));
 
     let parse_id: TokenStream2 = quote! {
-        let __id = ::nest_rs_seaorm::graphql::parse_v7(&id)?;
+        let __id = ::nest_rs_seaorm::graphql::parse_id(&id)?;
     };
     let crud_error: TokenStream2 = quote! {
         ::nest_rs_seaorm::__private::graphql_crud_error

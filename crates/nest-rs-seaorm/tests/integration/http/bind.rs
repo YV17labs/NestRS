@@ -1,7 +1,7 @@
 //! Covers `src/http/bind.rs`: the row a route's `#[authorize(A, bind = S)]`
 //! loads. The service is inside the access contract the boot checks; the
-//! posture's class gate runs before the load, and the load refuses an id that
-//! is not a UUID v7 before it reads anything.
+//! posture's class gate runs before the load, which reads the id of any row,
+//! whatever minted it, and refuses what is no UUID.
 
 use nest_rs_authz::{AbilityBuilder, Action, Read};
 use nest_rs_core::{
@@ -162,19 +162,19 @@ async fn the_class_gate_refuses_before_the_row_loads() {
 }
 
 #[tokio::test]
-async fn an_id_that_is_not_v7_is_refused_before_anything_is_read() {
+async fn an_id_that_is_no_uuid_is_refused_before_anything_is_read() {
     let app = app().await;
 
     let refused = app
         .http()
-        .get(format!("/notes/{}", uuid::Uuid::new_v4()))
+        .get("/notes/not-a-uuid")
         .header("x-read", "")
         .send()
         .await;
 
     refused.assert_status(StatusCode::BAD_REQUEST);
     let body = refused.0.into_body().into_string().await.expect("a body");
-    assert!(body.contains(nest_rs_core::UUID_V7_REQUIRED), "{body}");
+    assert!(!body.contains("not-a-uuid"), "{body}");
 }
 
 #[tokio::test]
@@ -222,14 +222,12 @@ async fn a_bound_route_reads_the_id_its_controller_path_names() {
 
     let refused = app
         .http()
-        .get(format!("/notes/{}/summary", uuid::Uuid::new_v4()))
+        .get("/notes/not-a-uuid/summary")
         .header("x-read", "")
         .send()
         .await;
 
     refused.assert_status(StatusCode::BAD_REQUEST);
-    let body = refused.0.into_body().into_string().await.expect("a body");
-    assert!(body.contains(nest_rs_core::UUID_V7_REQUIRED), "{body}");
 }
 
 /// Finds every row it is asked for, as a live load finding one does.
@@ -270,7 +268,8 @@ impl FoundNotesController {
 struct FoundNotesModule;
 
 /// The load is the route's extractor and the reply the row judged where it was
-/// built: nothing between them reads the reply back, so a found row answers.
+/// built: nothing between them reads the reply back, so a found row answers,
+/// whichever system drew its id.
 #[tokio::test]
 async fn a_bound_route_answers_the_row_its_load_found() {
     let app = TestApp::builder()
@@ -281,15 +280,15 @@ async fn a_bound_route_answers_the_row_its_load_found() {
         .build()
         .await
         .expect("a bound route boots on its unit of work");
-    let id = uuid::Uuid::now_v7();
+    for id in [uuid::Uuid::now_v7(), uuid::Uuid::new_v4()] {
+        let found = app
+            .http()
+            .get(format!("/found/{id}"))
+            .header("x-read", "")
+            .send()
+            .await;
 
-    let found = app
-        .http()
-        .get(format!("/found/{id}"))
-        .header("x-read", "")
-        .send()
-        .await;
-
-    found.assert_status(StatusCode::OK);
-    found.assert_json(serde_json::json!({ "id": id })).await;
+        found.assert_status(StatusCode::OK);
+        found.assert_json(serde_json::json!({ "id": id })).await;
+    }
 }

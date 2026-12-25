@@ -343,8 +343,9 @@ orchestrator's probes too, unless it [reads the posture](#reading-the-routes-pos
 
 It runs `check` at each root field a GraphQL `#[query]`, `#[mutation]` or
 `#[subscription]` declares, at the federation's `_service` and `_entities`, at
-each WebSocket message a `#[subscribe_message]` handler reads and at each MCP
-operation `#[tools]` declares, whatever ran at the request carrying it: [the two
+each `#[entity]` that declares `#[meta]` or whose resolver does, at each WebSocket
+message a `#[subscribe_message]` handler reads and at each MCP operation `#[tools]`
+declares, whatever ran at the request carrying it: [the two
 entries](#on-every-edge). [Limits](#limits) names the requests that meet no guard
 stage.
 

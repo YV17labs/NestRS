@@ -496,6 +496,129 @@ async fn a_field_resolvers_refusal_under_every_parent_files_one_line() {
     );
 }
 
+/// A root field's `#[public]` opens what it answers, never a field its resolver or its own
+/// line guards: the pool decided at the root, under the root's posture, so listing a guard
+/// there lifts it from no field beneath.
+mod beneath_a_public_root {
+    use nest_rs_core::{Layer, Posture, UnitContext, async_trait, injectable, module};
+    use nest_rs_graphql::async_graphql::SimpleObject;
+    use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
+    use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
+    use nest_rs_http::HttpView;
+    use nest_rs_testing::TestApp;
+
+    use super::{Role, query};
+
+    /// Refuses a gated unit whose request named no role.
+    #[injectable]
+    #[derive(Default, Layer)]
+    struct NamedRole;
+
+    #[async_trait]
+    impl Guard for NamedRole {
+        async fn check_http(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            let role = HttpView::of(cx)?
+                .request()
+                .header("x-role")
+                .map(str::to_owned);
+            if let Some(role) = role {
+                cx.attach(Role(role));
+            }
+            Ok(())
+        }
+
+        async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+            if cx.reflector().posture() == Posture::Gated && cx.ambient::<Role>().is_none() {
+                return Err(Denial::unauthorized("a role is required"));
+            }
+            Ok(())
+        }
+    }
+
+    impl GuardFor<HttpView> for NamedRole {}
+    impl GuardFor<GraphqlView> for NamedRole {}
+
+    #[derive(SimpleObject)]
+    #[graphql(complex)]
+    struct Board {
+        id: i32,
+    }
+
+    #[derive(SimpleObject)]
+    #[graphql(complex)]
+    struct Register {
+        id: i32,
+    }
+
+    #[resolver]
+    struct OpenResolver;
+
+    #[operations]
+    impl OpenResolver {
+        #[query]
+        #[public]
+        async fn board(&self) -> Board {
+            Board { id: 1 }
+        }
+
+        #[query]
+        #[public]
+        async fn register(&self) -> Register {
+            Register { id: 2 }
+        }
+    }
+
+    #[resolver]
+    #[use_guards(NamedRole)]
+    struct BoardResolver;
+
+    #[operations]
+    impl BoardResolver {
+        #[field_resolver]
+        async fn minutes(&self, parent: &Board) -> String {
+            format!("minutes of {}", parent.id)
+        }
+    }
+
+    #[resolver]
+    struct RegisterResolver;
+
+    #[operations]
+    impl RegisterResolver {
+        #[field_resolver]
+        #[use_guards(NamedRole)]
+        async fn entries(&self, parent: &Register) -> String {
+            format!("entries of {}", parent.id)
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule],
+        providers = [NamedRole, OpenResolver, BoardResolver, RegisterResolver],
+    )]
+    struct FieldsModule;
+
+    #[module(imports = [FieldsModule], providers = [GlobalGuards<(NamedRole,)>])]
+    struct PooledFieldsApp;
+
+    #[tokio::test]
+    async fn a_guard_bound_on_a_field_or_its_resolver_decides_there_whatever_the_pool_lists() {
+        let bound = TestApp::for_module::<FieldsModule>().await.expect("boots");
+        let pooled = TestApp::for_module::<PooledFieldsApp>()
+            .await
+            .expect("boots");
+        for app in [&bound, &pooled] {
+            for document in ["{ board { minutes } }", "{ register { entries } }"] {
+                let refused = query(app, document).await;
+                assert_eq!(
+                    refused["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+                    "{document}: {refused}",
+                );
+            }
+        }
+    }
+}
+
 /// A site that composes on its first dispatch: a guard no module provides is
 /// never dropped from the chain — the operation is refused, opaquely.
 mod unresolvable {

@@ -201,9 +201,9 @@ fn gated<'a, 'u, T: Tail>(
 }
 
 /// The guard stage, then the class gate. A refused unit keeps nothing they
-/// attached.
+/// attached, and its failure says it was refused.
 async fn pass_gates(cx: &mut UnitContext<'_>, chains: &UnitChains) -> Result<(), Failure> {
-    let passed = match &chains.guard_stage {
+    let mut passed = match &chains.guard_stage {
         Some(stage) => stage.check(cx).await,
         None => Ok(()),
     }
@@ -211,8 +211,9 @@ async fn pass_gates(cx: &mut UnitContext<'_>, chains: &UnitChains) -> Result<(),
         Some(gate) => gate(cx),
         None => Ok(()),
     });
-    if passed.is_err() {
+    if let Err(failure) = &mut passed {
         drop(take_pending(cx));
+        failure.mark_refused();
     }
     passed
 }
@@ -262,7 +263,7 @@ mod tests {
     use crate::interceptor::__private::register_interceptor;
     use crate::interceptor::GlobalInterceptors;
     use crate::layer_chain::__private::declare_global;
-    use crate::outcome::__private::settled;
+    use crate::outcome::__private::{is_refusal, settled, unfiled};
     use crate::site::{GlobalLayers, SiteDeclaration, SiteLayers};
     use crate::testing::{
         HandlerFailed, Recording, RecordingGuards, RecordingTail, Refused, SEND, TrailView,
@@ -709,6 +710,37 @@ mod tests {
                 read.is_none(),
                 "the edge reads nothing past the unit: {expected:?}"
             );
+        }
+    }
+
+    /// What the guards or the gate refused, their decider filed, whatever stage
+    /// stands around them; what the handler stage failed with, the same error
+    /// included, nobody did.
+    #[tokio::test]
+    async fn only_what_the_guards_or_the_gate_refused_is_a_refusal() {
+        for chains in [
+            gate_only(denying, None),
+            gate_only(admitting, Some(refusing_gate)),
+            at_the_unit_stage(denying, None),
+            at_the_unit_stage(admitting, Some(refusing_gate)),
+        ] {
+            let (outcome, _) = run(&chains, &mut RecordingTail::ok()).await;
+            let refused = outcome.expect_err("the unit is refused");
+            assert!(is_refusal(&refused), "{refused:?}");
+            assert_eq!(unfiled(&refused, 500), None);
+            let answered = refused.answered(settled());
+            assert!(is_refusal(&answered), "once answered: {answered:?}");
+        }
+        for chains in [
+            gate_only(admitting, None),
+            at_the_unit_stage(admitting, None),
+        ] {
+            let mut failing = RecordingTail(|| Err(Refused.into()));
+            let (outcome, _) = run(&chains, &mut failing).await;
+            let failed = outcome.expect_err("the unit fails");
+            assert!(!is_refusal(&failed), "{failed:?}");
+            assert!(unfiled(&failed, 500).is_some(), "its edge files it");
+            assert_eq!(unfiled(&failed, 409), None, "a 4xx keeps nothing");
         }
     }
 

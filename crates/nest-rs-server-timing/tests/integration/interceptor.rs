@@ -386,3 +386,157 @@ async fn an_mcp_operation_its_guards_refused_leaves_its_request_untimed() {
     assert!(result(&body).get("error").is_some(), "{body}");
     assert_eq!(timing, None, "the refused operation marked its request");
 }
+
+/// Refuses every field it is bound to.
+#[injectable]
+#[derive(Default, Layer)]
+struct RefuseInterceptor;
+
+#[async_trait]
+impl Interceptor for RefuseInterceptor {
+    async fn intercept(&self, _cx: &mut UnitContext<'_>, _next: Next<'_>) -> Outcome {
+        Err(Denial::unauthorized("no").into())
+    }
+}
+
+/// Refuses in band with no guard: its interceptor, then its own bodies.
+#[nest_rs_graphql::resolver]
+struct RefusingResolver;
+
+#[nest_rs_graphql::operations]
+impl RefusingResolver {
+    #[query]
+    #[public]
+    #[use_interceptors(RefuseInterceptor)]
+    async fn intercepted(&self) -> i32 {
+        0
+    }
+
+    #[query]
+    #[public]
+    async fn forbidden(&self) -> Result<i32, Denial> {
+        Err(Denial::forbidden("no"))
+    }
+
+    #[query]
+    #[public]
+    async fn limited(&self) -> Result<i32, Denial> {
+        Err(Denial::rate_limited(30, "slow down"))
+    }
+
+    #[query]
+    #[public]
+    async fn open(&self) -> i32 {
+        0
+    }
+}
+
+#[module(
+    imports = [ServerTimingModule, nest_rs_graphql::GraphqlModule],
+    providers = [RefuseInterceptor, RefusingResolver],
+)]
+struct RefusingGraphqlModule;
+
+/// The mark asks whether the caller was refused, never who refused it.
+#[tokio::test]
+async fn a_graphql_field_its_interceptor_or_its_body_refused_leaves_its_request_untimed() {
+    let app = TestApp::for_module::<RefusingGraphqlModule>()
+        .await
+        .expect("boots");
+
+    for (field, code) in [
+        ("intercepted", Some("UNAUTHENTICATED")),
+        ("forbidden", Some("FORBIDDEN")),
+        ("limited", Some("RATE_LIMITED")),
+        ("open", None),
+    ] {
+        let resp = app
+            .http()
+            .post("/graphql")
+            .body_json(&serde_json::json!({ "query": format!("{{ {field} }}") }))
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        let timing = server_timing(&resp);
+        let body: serde_json::Value = resp.json().await.value().deserialize();
+        assert_eq!(
+            body["errors"][0]["extensions"]["code"].as_str(),
+            code,
+            "{body}"
+        );
+        assert_eq!(
+            timing.is_none(),
+            code.is_some(),
+            "`{field}` is timed only where it refuses no one: {timing:?}",
+        );
+    }
+}
+
+#[nest_rs_mcp::mcp(path = "/mcp/refusing")]
+#[derive(Clone, Default)]
+struct RefusingTool;
+
+#[nest_rs_mcp::tools]
+impl RefusingTool {
+    /// Refuses every caller itself.
+    #[tool]
+    #[public]
+    async fn refuse(&self) -> Result<String, Denial> {
+        Err(Denial::forbidden("no"))
+    }
+
+    /// Answers every caller.
+    #[tool]
+    #[public]
+    async fn ping(&self) -> Result<String, nest_rs_mcp::McpError> {
+        Ok("pong".into())
+    }
+}
+
+/// Answers in JSON with no session, so an answer's head leaves once its tool
+/// ran and is timed, where an event stream's never is.
+#[module(
+    imports = [
+        ServerTimingModule,
+        nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpConfig {
+            json_response: true,
+            legacy_session_mode: false,
+            ..Default::default()
+        }),
+        nest_rs_mcp::McpModule::for_root(nest_rs_mcp::McpAccess::Public),
+    ],
+    providers = [RefusingTool],
+)]
+struct RefusingMcpModule;
+
+#[tokio::test]
+async fn an_mcp_tool_whose_body_refused_leaves_its_request_untimed() {
+    let app = TestApp::for_module::<RefusingMcpModule>()
+        .await
+        .expect("boots");
+
+    for (tool, refused) in [("refuse", true), ("ping", false)] {
+        let resp = nest_rs_testing::mcp::post_message(
+            app.http(),
+            "/mcp/refusing",
+            None,
+            None,
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": {} },
+            }),
+        )
+        .await;
+        resp.assert_status_is_ok();
+        let timing = server_timing(&resp);
+        let body: serde_json::Value = resp.json().await.value().deserialize();
+        assert_eq!(body.get("error").is_some(), refused, "{body}");
+        assert_eq!(
+            timing.is_none(),
+            refused,
+            "`{tool}` is timed only where it refuses no one: {timing:?}",
+        );
+    }
+}

@@ -163,12 +163,12 @@ impl NeededPrincipal {
 pub struct RefusalMark(Arc<AtomicBool>);
 
 impl RefusalMark {
-    /// A guard stage of a unit inside refused its caller.
+    /// A unit inside refused its caller, whichever layer raised the denial.
     pub fn mark(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    /// Whether a guard stage of a unit inside refused its caller.
+    /// Whether a unit inside refused its caller.
     pub fn is_marked(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }

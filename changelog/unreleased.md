@@ -1323,6 +1323,17 @@ A developer runs it on their own machine, like every other provider
   the boot. Each argument now has the type the server's own takes. A query of your own is
   still open to it: take the right back
   ([Who may create in the database](https://nestrs.dev/main/security/threat-model/#what-the-framework-does-not-do)).
+- **A guard bound on a GraphQL field or entity decides there, whatever `GlobalGuards` lists.**
+  Bound on a `#[field_resolver]` or an `#[entity]`, or on the resolver serving it, a guard was
+  dropped there where the app's pool listed it too: the pool had run it at the root field, or
+  at `_entities`, and decided about that one. Beneath a `#[public]` query, a field its author
+  had closed answered anyone. A `#[meta]` on an `#[entity]` or its resolver, a role or a rate
+  limit, was read by nothing where the pool alone listed its guard: the pool now runs there
+  too, once per reference. A rate limit written in both places counts each call of the field
+  or the entity, as it did where no pool listed it: keep it in one.
+  ([Reading the parent](https://nestrs.dev/main/graphql/#reading-the-parent-a-field-is-handed),
+  [guarding the fields a router
+  calls](https://nestrs.dev/main/graphql/#guarding-the-fields-a-router-calls))
 - **A field holding what the container provides is refused without `#[inject]`.** Held by
   value, bare or in an `Option`, a provider, a `#[config]` or a type a framework module
   provides was filled with its `Default` in silence: a config blind to its environment, a
@@ -1550,6 +1561,10 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- An interceptor failing a unit with a `Denial`, its own or the one `HttpView::of(cx)?` raises
+  off an HTTP unit, is filed as every other error, its whole chain, where HTTP, GraphQL,
+  WebSocket and MCP answered `500` with no line saying why. What the client reads does not
+  change.
 - A pass of the outbox's relay, and a call of `push_many`, hold 16 MiB of jobs at most, where
   a hundred large ones took their whole size in memory several times over.
 - Static files answer `.ics`, `.vcf`, `.docx`, `.xlsx`, `.epub`, `.heic` and eleven other

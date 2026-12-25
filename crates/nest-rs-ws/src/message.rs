@@ -11,7 +11,7 @@ use nest_rs_core::__private::{
     GlobalLayers, HandlerDeclaration, MetaLevels, ResolvedLayer, Site, SiteDeclaration, SiteLayers,
     Tail, UnitChains, caught_problem, compose_chain, declare_handler, declare_site, dedup_bucket,
     dispatch, log_effective_chain, new_unit_context, refuse_site, report_unresolved,
-    resolve_global_layers, resolve_scoped,
+    resolve_global_layers, resolve_scoped, unfiled,
 };
 use nest_rs_core::LayerSite;
 use nest_rs_core::{
@@ -320,7 +320,7 @@ fn rendered(view: WsView, outcome: Outcome, event: &str) -> Answered {
 }
 
 /// What a failure the view holds no answer to renders: an exception filter's
-/// problem, a refusal, else the vocabulary its chain carries.
+/// problem, a denial, else the vocabulary its chain carries.
 fn failure_rendered(failure: &Failure) -> Rendered {
     if let Some(problem) = caught_problem(failure) {
         return problem_rendered(failure.error(), problem);
@@ -328,7 +328,7 @@ fn failure_rendered(failure: &Failure) -> Rendered {
     if let Some(denial) = failure.find::<Denial>() {
         return Rendered {
             frame: denial_to_ws_error(denial.clone()),
-            withheld: None,
+            withheld: unfiled(failure, denial.http_status()),
         };
     }
     chain_rendered(failure.error())

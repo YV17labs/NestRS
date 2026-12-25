@@ -5,6 +5,7 @@ mod css;
 mod expression;
 mod file;
 mod html;
+mod outlook;
 mod write;
 
 use std::cell::RefCell;
@@ -178,6 +179,7 @@ fn written(file: Rc<File>, templates: &Templates, writer: &mut Writer) -> Read<T
         sheet.read(style, "")?;
     }
     sheet.dress(&mut nodes, &mut Vec::new())?;
+    outlook::tell(&mut nodes);
 
     let mut code = quote_spanned!(writer.span=>
         page.raw(#HEAD);
@@ -587,6 +589,18 @@ mod tests {
             page.contains("<b class=\"a\" style=\"font-size:13px;color:#52525b\">"),
             "{page}"
         );
+    }
+
+    #[test]
+    fn outlook_pads_a_cell_in_a_block_s_place_and_spaces_around_a_link_s_words() {
+        let page = written(
+            "<div class=\"panel\">x</div><a class=\"button\" href=\"https://acme.test\">Go</a>",
+        );
+        let page = page.expect("a page");
+        let panel = "border=\"0\" style=\"margin:0 0 16px\"><tr><td style=\"padding:16px 16px 8px;";
+        assert!(page.contains(panel), "{page}");
+        let space = "mso-font-width:400%;mso-text-raise:18pt\" hidden>&#8202;&#8202;&#8202;</i><![endif]-->Go<!--[if mso]>";
+        assert!(page.contains(space), "{page}");
     }
 
     #[test]

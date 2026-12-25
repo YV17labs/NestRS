@@ -206,15 +206,28 @@ pub(crate) struct Style(Vec<(String, String)>);
 
 impl Style {
     /// Set `property`, whatever set it before.
-    fn set(&mut self, property: &str, value: String) {
+    pub(crate) fn set(&mut self, property: &str, value: impl Into<String>) {
         self.0.retain(|(known, _)| known != property);
-        self.0.push((property.to_owned(), value));
+        self.0.push((property.to_owned(), value.into()));
+    }
+
+    /// What `is_taken` says yes to, taken out.
+    pub(crate) fn split(&mut self, is_taken: impl Fn(&str) -> bool) -> Self {
+        let set = std::mem::take(&mut self.0).into_iter();
+        let (taken, left) = set.partition(|(property, _)| is_taken(property));
+        self.0 = left;
+        Self(taken)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(property, value)| (property.as_str(), value.as_str()))
     }
 
     /// The attribute saying it, or nothing where nothing is set.
     pub(crate) fn said(&self) -> String {
         let set = self
-            .0
             .iter()
             .map(|(property, value)| format!("{property}:{value}"));
         let set = set.collect::<Vec<_>>().join(";");

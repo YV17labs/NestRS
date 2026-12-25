@@ -784,15 +784,18 @@ mod graphql {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use async_trait::async_trait;
+    use nest_rs_authn::{AuthError, AuthnGuard, Strategy};
     use nest_rs_core::{Layer, UnitContext, injectable, module};
     use nest_rs_graphql::async_graphql::{Result as GraphqlResult, SimpleObject};
     use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
     use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase};
-    use nest_rs_http::{EndpointGuards, HeaderName, HttpModule, HttpView, StatusCode, header};
+    use nest_rs_http::{
+        EndpointGuards, HeaderName, HttpModule, HttpView, Request, StatusCode, header,
+    };
     use nest_rs_testing::{LogCapture, TestApp, TestResponse};
 
     use super::{
-        BearerAuthn, BearerStrategy, REACHED, StalledAuthn, StalledStrategy,
+        BearerAuthn, BearerStrategy, REACHED, StalledAuthn, StalledStrategy, Who,
         assert_refused_at_the_bound, assert_the_strategy_was_waited_out, edge,
         within_twice_the_bound,
     };
@@ -1005,6 +1008,65 @@ mod graphql {
                 .is_some_and(|sdl| sdl.contains("Widget")),
             "a caller the guard identified reads it: {router}",
         );
+    }
+
+    /// Reads a partner's key, and names whoever holds it by the type the bearer's does.
+    #[injectable]
+    #[derive(Default)]
+    struct KeyStrategy;
+
+    #[async_trait]
+    impl Strategy for KeyStrategy {
+        type Principal = Who;
+
+        async fn authenticate(&self, req: &mut Request) -> Result<Who, AuthError> {
+            match req.header("x-api-key") {
+                None => Err(AuthError::MissingCredentials),
+                Some(_) => Ok(Who("a partner")),
+            }
+        }
+    }
+
+    type KeyAuthn = AuthnGuard<KeyStrategy>;
+
+    #[module(
+        imports = [BearerSubgraphModule],
+        providers = [
+            KeyStrategy,
+            KeyAuthn,
+            nest_rs_guards::GlobalGuards<(BearerAuthn, KeyAuthn)>,
+        ],
+    )]
+    struct TwoCredentialsSubgraphApp;
+
+    /// As a route under the two guards does, whatever type their principals share.
+    #[tokio::test]
+    async fn a_gated_field_asks_for_each_credential_its_pool_reads() {
+        let app = TestApp::for_module::<TwoCredentialsSubgraphApp>()
+            .await
+            .expect("a subgraph under two strategies boots");
+        let bearer = (header::AUTHORIZATION, "Bearer good");
+        let key = (HeaderName::from_static("x-api-key"), "k");
+
+        for alone in [&bearer, &key] {
+            let refused = sdl_answer(&app, &[alone]).await;
+            assert_anonymous_refused(&refused, "_service");
+        }
+        let both = sdl_answer(&app, &[&bearer, &key]).await;
+        assert!(both["data"]["_service"]["sdl"].is_string(), "{both}");
+    }
+
+    /// `SDL` over `/graphql`, asked with `headers`.
+    async fn sdl_answer(app: &TestApp, headers: &[&(HeaderName, &str)]) -> serde_json::Value {
+        let mut request = app.http().post("/graphql");
+        for (name, value) in headers {
+            request = request.header(name, *value);
+        }
+        let answered = request
+            .body_json(&serde_json::json!({ "query": SDL }))
+            .send()
+            .await;
+        answered.json().await.value().deserialize()
     }
 
     /// The reference composition lists no pool: `/graphql`'s `EndpointGuards` admit

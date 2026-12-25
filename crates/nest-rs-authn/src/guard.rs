@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -90,6 +91,12 @@ impl<S: Strategy> ProviderResidency for AuthnGuard<S> {
     const SINGLETON: bool = true;
 }
 
+/// On a request in band where `S` found no credential: a gated unit it carries refuses its
+/// caller, as a route under this guard does, whatever principal another strategy attached.
+struct NoCredentialFor<S>(PhantomData<fn() -> S>);
+
+impl<S: Strategy> AmbientValue for NoCredentialFor<S> {}
+
 impl<S: Strategy> AuthnGuard<S> {
     /// Construct with an already-resolved strategy (container or tests). A
     /// guard built by hand and seeded declares no net: the boot holds budgets
@@ -139,6 +146,7 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
             }
             Verdict::Refused(AuthError::MissingCredentials) if posture == Posture::InBand => {
                 tracing::debug!(target: crate::TARGET, strategy = short_type_name::<S>(), "anonymous request on an in-band endpoint");
+                cx.attach(NoCredentialFor::<S>(PhantomData));
                 Ok(())
             }
             Verdict::Refused(error) if is_public => {
@@ -183,6 +191,10 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
         'u: 'fut,
         Self: 'fut,
     {
+        let unmet = cx.ambient::<NoCredentialFor<S>>().is_some();
+        if unmet && cx.reflector().posture() == Posture::Gated {
+            return Box::pin(std::future::ready(Err(anonymous_denial())));
+        }
         check_unit::<S::Principal>(cx)
     }
 

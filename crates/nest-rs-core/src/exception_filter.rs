@@ -17,7 +17,7 @@ use crate::layer_chain::__private::{GlobalLayer, ResolvedLayer};
 use crate::layer_chain::LayerSpec;
 use crate::outcome::{Failure, Outcome, Settled};
 use crate::problem::Problem;
-use crate::unit_context::{AnyView, UnitContext, UnitView};
+use crate::unit_context::{AnyView, EdgeView, UnitContext};
 use crate::viewed::{UnitsOf, Viewed};
 
 /// Answers a unit that failed with its [`Exception`](Self::Exception), found
@@ -63,7 +63,7 @@ use crate::viewed::{UnitsOf, Viewed};
             `GlobalExceptionFilters<(…), HttpView>`"
 )]
 #[async_trait]
-pub trait ExceptionFilter<V: ?Sized + 'static = AnyView>: Layer {
+pub trait ExceptionFilter<V: UnitsOf + ?Sized = AnyView>: Layer {
     /// An error type found in the failure's source chain as every edge
     /// searches it — down to an opaque failure's cause and, beneath a reqwest
     /// client's middlewares' failure under the umbrella's `reqwest` feature, a
@@ -78,7 +78,7 @@ pub trait ExceptionFilter<V: ?Sized + 'static = AnyView>: Layer {
 /// An exception filter naming no view answers every edge's units, so each
 /// one's.
 #[diagnostic::do_not_recommend]
-impl<V: UnitView, F: ExceptionFilter> ExceptionFilter<V> for F {
+impl<V: EdgeView, F: ExceptionFilter> ExceptionFilter<V> for F {
     type Exception = <F as ExceptionFilter>::Exception;
 
     fn catch<'life0, 'life1, 'life2, 'life3, 'async_trait>(
@@ -211,8 +211,32 @@ where
     F: GlobalExceptionFilterList<V>,
     V: UnitsOf + ?Sized;
 
+/// An exception filter of the units whose view is `V`, asked where the app
+/// lists it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an exception filter of the units it is listed for",
+    label = "listed for the units of the view named here, every edge's when none is",
+    note = "written for one edge, it is listed with that edge's view: \
+            `GlobalExceptionFilters<(…), HttpView>`",
+    note = "written for every edge, it is `impl ExceptionFilter for {Self}` — `type Exception`, \
+            the error it catches (`dyn Error + Send + Sync` for every one), and `async fn \
+            catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — \
+            beside `Layer`"
+)]
+pub trait ListedExceptionFilter<V: UnitsOf + ?Sized = AnyView>: ExceptionFilter<V> {}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitsOf + ?Sized, F: ExceptionFilter<V>> ListedExceptionFilter<V> for F {}
+
 /// A tuple of exception filters — `(LoggedExceptionFilter,)` to eight of them — tried in the
 /// order written. Sealed: only tuples are lists.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of exception filters",
+    label = "expected a list, `(DomainExceptionFilter,)`",
+    note = "the list first, the view second: `GlobalExceptionFilters<(DomainExceptionFilter,), \
+            HttpView>`",
+    note = "a list is a tuple of one to eight exception filters, and one alone keeps its comma"
+)]
 pub trait GlobalExceptionFilterList<V: ?Sized = AnyView>: listed::Listed<V> + 'static {
     /// Each filter's spec, in order.
     #[doc(hidden)]
@@ -233,7 +257,7 @@ crate::__global_layer_pool! {
     list: GlobalExceptionFilterList<V>,
     sealed: listed::Listed<V>,
     layer: dyn __private::ErasedExceptionFilter,
-    each: ExceptionFilter<V> => layer_spec,
+    each: ListedExceptionFilter<V> => layer_spec,
 }
 
 impl GlobalLayer for dyn __private::ErasedExceptionFilter {

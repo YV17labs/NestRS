@@ -280,7 +280,10 @@ async fn a_list_is_declared_once_for_the_units_it_runs_on() {
             panic!("one of two lists of the same units would run without the other");
         };
         let said = format!("{refused:#}");
-        assert!(said.contains("declared twice"), "{said}");
+        assert!(
+            said.contains("declared twice") && said.contains("put both in one list"),
+            "{said}",
+        );
         for named in named {
             assert!(said.contains(named), "{named} in {said}");
         }

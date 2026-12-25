@@ -20,7 +20,7 @@ use crate::layer_chain::__private::{GlobalLayer, ResolvedLayer};
 use crate::layer_chain::LayerSpec;
 use crate::outcome::Outcome;
 use crate::site::UnitChains;
-use crate::unit_context::{AnyView, UnitContext, UnitView, take_pending};
+use crate::unit_context::{AnyView, EdgeView, UnitContext, take_pending};
 use crate::viewed::{UnitsOf, Viewed};
 
 /// Around one unit on any edge: before the rest of it, after it, or instead of
@@ -139,7 +139,7 @@ use crate::viewed::{UnitsOf, Viewed};
             HttpView)]`"
 )]
 #[async_trait]
-pub trait Interceptor<V: ?Sized + 'static = AnyView>: Layer {
+pub trait Interceptor<V: UnitsOf + ?Sized = AnyView>: Layer {
     /// Run around one unit: call `next.run(cx)` once to run the rest of it,
     /// or answer instead of it.
     async fn intercept(&self, cx: &mut UnitContext<'_, V>, next: Next<'_>) -> Outcome;
@@ -147,7 +147,7 @@ pub trait Interceptor<V: ?Sized + 'static = AnyView>: Layer {
 
 /// An interceptor naming no view runs on every edge's units, so on each one's.
 #[diagnostic::do_not_recommend]
-impl<V: UnitView, I: Interceptor> Interceptor<V> for I {
+impl<V: EdgeView, I: Interceptor> Interceptor<V> for I {
     fn intercept<'life0, 'life1, 'life2, 'life3, 'async_trait>(
         &'life0 self,
         cx: &'life1 mut UnitContext<'life2, V>,
@@ -365,8 +365,31 @@ where
     I: GlobalInterceptorList<V>,
     V: UnitsOf + ?Sized;
 
+/// An interceptor of the units whose view is `V`, asked where it is declared for
+/// more than one host: in the app's list, or by its module.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an interceptor of the units it is declared for",
+    label = "declared for the units of the view named here, every edge's when none is",
+    note = "written for one edge, it is declared with that edge's view: in the app's list, \
+            `GlobalInterceptors<(…), HttpView>`; on the struct, `#[interceptor(stage = unit, \
+            view = HttpView)]`",
+    note = "written for every edge, it is `impl Interceptor for {Self}` — `async fn \
+            intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome` — beside \
+            `Layer`"
+)]
+pub trait DeclaredInterceptor<V: UnitsOf + ?Sized = AnyView>: Interceptor<V> {}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitsOf + ?Sized, I: Interceptor<V>> DeclaredInterceptor<V> for I {}
+
 /// A tuple of interceptors — `(AuditInterceptor,)` to eight of them — run in the order
 /// written. Sealed: only tuples are lists.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of interceptors",
+    label = "expected a list, `(AuditInterceptor,)`",
+    note = "the list first, the view second: `GlobalInterceptors<(AuditInterceptor,), HttpView>`",
+    note = "a list is a tuple of one to eight interceptors, and one alone keeps its comma"
+)]
 pub trait GlobalInterceptorList<V: ?Sized = AnyView>: listed::Listed<V> + 'static {
     /// Each interceptor's spec, in order.
     #[doc(hidden)]
@@ -387,7 +410,7 @@ crate::__global_layer_pool! {
     list: GlobalInterceptorList<V>,
     sealed: listed::Listed<V>,
     layer: dyn Interceptor,
-    each: Interceptor<V> => layer_spec,
+    each: DeclaredInterceptor<V> => layer_spec,
 }
 
 impl GlobalLayer for dyn Interceptor {
@@ -398,7 +421,7 @@ impl GlobalLayer for dyn Interceptor {
 /// `interceptor` is private: its tier-2 items live here, reached only through
 /// the crate's `__private`.
 pub(crate) mod __private {
-    use super::{Interceptor, layer_spec};
+    use super::{DeclaredInterceptor, Interceptor, layer_spec};
     use crate::container::ContainerBuilder;
     use crate::layer_chain::LayerSpec;
     use crate::viewed::UnitsOf;
@@ -411,7 +434,7 @@ pub(crate) mod __private {
 
     /// Register `I`, already provided, at the unit stage of the units whose
     /// view is `V` — what `#[interceptor(stage = unit)]` expands to.
-    pub fn register_interceptor<V: UnitsOf + ?Sized, I: Interceptor<V>>(
+    pub fn register_interceptor<V: UnitsOf + ?Sized, I: DeclaredInterceptor<V>>(
         builder: ContainerBuilder,
     ) -> ContainerBuilder {
         let spec = layer_spec::<V, I>();

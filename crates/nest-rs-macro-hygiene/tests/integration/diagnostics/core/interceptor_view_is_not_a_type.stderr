@@ -1,0 +1,5 @@
+error: #[interceptor] `view` takes the view its `impl` names, e.g. `view = HttpView`
+ --> tests/integration/diagnostics/core/interceptor_view_is_not_a_type.rs:6:36
+  |
+6 | #[interceptor(stage = unit, view = "http")]
+  |                                    ^^^^^^

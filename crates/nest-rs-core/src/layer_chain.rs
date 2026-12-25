@@ -579,7 +579,7 @@ pub(crate) mod __private {
         if let Some((first, second)) = twice {
             anyhow::bail!(
                 "the app-wide {kind} pool is declared twice, by `{first}` in {first_module} and \
-                 `{second}` in {second_module}: an app declares it once, in the module it boots",
+                 `{second}` in {second_module}: put both in one list, in the module the app boots",
                 kind = L::KIND,
                 first = crate::type_name::shorten(first.meta.declared_by),
                 first_module = listed_by(&first.meta),

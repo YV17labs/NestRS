@@ -247,9 +247,15 @@ pub use trace_context::{
     current_tracestate,
 };
 pub use transport::{Listening, MAX_STOP_BOUND, Transport, TransportContribution};
-pub use unit_context::{AnyView, EdgeView, Peer, UnitContext, UnitView};
-pub use viewed::UnitsOf;
+pub use unit_context::{Peer, UnitContext, UnitView};
 pub use wiring::WiringContribution;
+
+// An app names none of these, and rustc's errors do: beneath `__private` it
+// would print their whole path.
+#[doc(hidden)]
+pub use unit_context::{AnyView, EdgeView};
+#[doc(hidden)]
+pub use viewed::UnitsOf;
 
 #[doc(hidden)]
 pub mod __private {

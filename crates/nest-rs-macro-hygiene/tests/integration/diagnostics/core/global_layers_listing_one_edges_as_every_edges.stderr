@@ -1,0 +1,47 @@
+error[E0277]: `AuditInterceptor` is not an interceptor of the units it is declared for
+  --> tests/integration/diagnostics/core/global_layers_listing_one_edges_as_every_edges.rs:35:5
+   |
+35 |     GlobalInterceptors<(AuditInterceptor,)>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ declared for the units of the view named here, every edge's when none is
+   |
+help: the trait `nest_rs_core::interceptor::DeclaredInterceptor` is not implemented for `AuditInterceptor`
+  --> tests/integration/diagnostics/core/global_layers_listing_one_edges_as_every_edges.rs:12:1
+   |
+12 | struct AuditInterceptor;
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = note: written for one edge, it is declared with that edge's view: in the app's list, `GlobalInterceptors<(…), HttpView>`; on the struct, `#[interceptor(stage = unit, view = HttpView)]`
+   = note: written for every edge, it is `impl Interceptor for AuditInterceptor` — `async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome` — beside `Layer`
+   = help: the following other types implement trait `GlobalInterceptorList<V>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 8
+   = note: required for `(AuditInterceptor,)` to implement `GlobalInterceptorList`
+note: required by a bound in `GlobalInterceptors`
+  --> $WORKSPACE/crates/nest-rs-core/src/interceptor.rs
+   |
+   | pub struct GlobalInterceptors<I, V = AnyView>(PhantomData<fn(&V) -> I>)
+   | where
+   |     I: GlobalInterceptorList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalInterceptors`
+
+error[E0277]: `ConflictExceptionFilter` is not an exception filter of the units it is listed for
+  --> tests/integration/diagnostics/core/global_layers_listing_one_edges_as_every_edges.rs:36:5
+   |
+36 |     GlobalExceptionFilters<(ConflictExceptionFilter,)>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ listed for the units of the view named here, every edge's when none is
+   |
+help: the trait `nest_rs_core::exception_filter::ListedExceptionFilter` is not implemented for `ConflictExceptionFilter`
+  --> tests/integration/diagnostics/core/global_layers_listing_one_edges_as_every_edges.rs:23:1
+   |
+23 | struct ConflictExceptionFilter;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: written for one edge, it is listed with that edge's view: `GlobalExceptionFilters<(…), HttpView>`
+   = note: written for every edge, it is `impl ExceptionFilter for ConflictExceptionFilter` — `type Exception`, the error it catches (`dyn Error + Send + Sync` for every one), and `async fn catch(&self, exception: &Self::Exception, cx: &mut UnitContext<'_>) -> Caught` — beside `Layer`
+   = help: the following other types implement trait `GlobalExceptionFilterList<V>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 1 up to and including 8
+   = note: required for `(ConflictExceptionFilter,)` to implement `GlobalExceptionFilterList`
+note: required by a bound in `GlobalExceptionFilters`
+  --> $WORKSPACE/crates/nest-rs-core/src/exception_filter.rs
+   |
+   | pub struct GlobalExceptionFilters<F, V = AnyView>(PhantomData<fn(&V) -> F>)
+   | where
+   |     F: GlobalExceptionFilterList<V>,
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `GlobalExceptionFilters`

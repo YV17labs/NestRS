@@ -52,18 +52,59 @@ pub struct Dispatched<'a> {
     failed_inner: Option<Failure>,
 }
 
-impl<V: UnitView> UnitContext<'_, V> {
+impl<V: ?Sized> UnitContext<'_, V> {
     /// The edge's view of the unit.
-    pub fn view(&self) -> &V {
+    pub fn view(&self) -> &V
+    where
+        Self: NamesAView<View = V>,
+    {
+        self.named_view()
+    }
+
+    /// The edge's view of the unit, mutably: to rewrite the answer, or give one
+    /// instead of the rest of the unit.
+    pub fn view_mut(&mut self) -> &mut V
+    where
+        Self: NamesAView<View = V>,
+    {
+        self.named_view_mut()
+    }
+}
+
+/// A context naming its edge's view. Asked by the two methods, never by their
+/// `impl`, so a context naming none is told what to write.
+#[diagnostic::on_unimplemented(
+    message = "this layer names no edge's view, so its context has none to read",
+    label = "this context names no edge's view",
+    note = "name the view in the `impl` and in the context: `impl Interceptor<HttpView> for …`, \
+            or `impl ExceptionFilter<HttpView> for …`, handed `cx: &mut UnitContext<'_, \
+            HttpView>`",
+    note = "a guard, or a layer running on several edges, reads `cx.switch_to::<HttpView>()`, \
+            `None` on another edge"
+)]
+pub trait NamesAView {
+    /// The view it names.
+    type View: ?Sized;
+
+    #[doc(hidden)]
+    fn named_view(&self) -> &Self::View;
+
+    #[doc(hidden)]
+    fn named_view_mut(&mut self) -> &mut Self::View;
+}
+
+#[diagnostic::do_not_recommend]
+impl<V: UnitView> NamesAView for UnitContext<'_, V> {
+    type View = V;
+
+    fn named_view(&self) -> &V {
         match self.switch_to::<V>() {
             Some(view) => view,
             None => unreachable!("a context names the view of the unit it was made of"),
         }
     }
 
-    /// The edge's view of the unit, mutably: to rewrite the answer, or give one
-    /// instead of the rest of the unit.
-    pub fn view_mut(&mut self) -> &mut V {
+    fn named_view_mut(&mut self) -> &mut V {
         match self.switch_to_mut::<V>() {
             Some(view) => view,
             None => unreachable!("a context names the view of the unit it was made of"),
@@ -246,8 +287,12 @@ pub struct AnyView {
     _units: [()],
 }
 
-/// The view of the units one framework edge dispatches: what an app-wide layer
-/// written for that edge alone is listed with.
+/// The view of the units one framework edge dispatches: what a layer written for
+/// that edge alone names.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an edge's view",
+    label = "expected an edge's view, such as `HttpView`"
+)]
 pub trait EdgeView: UnitView {
     /// The edge whose units it is the view of.
     const EDGE: Edge;

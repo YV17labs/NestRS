@@ -17,6 +17,12 @@ use crate::unit_context::{AnyView, EdgeView, UnitContext};
 
 /// The units a layer runs on, by the view its impl names: one edge's, or, when
 /// it names none, every edge's ([`AnyView`]). Sealed.
+// The words of [`EdgeView`], which rustc says in place of these where the bound
+// is a struct's.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an edge's view",
+    label = "expected an edge's view, such as `HttpView`"
+)]
 pub trait UnitsOf: sealed::Sealed + 'static {
     /// Whether `unit`'s view is this one.
     #[doc(hidden)]

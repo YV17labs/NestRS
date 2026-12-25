@@ -99,7 +99,7 @@ pub mod __private {
     #[cfg(feature = "queue")]
     pub use crate::message::is_mail_queue;
     pub use crate::message::{MailParts, NAME_MAX, addressed};
-    pub use crate::page::{Condition, List, MailPage, Number, Numeric, Piece};
+    pub use crate::page::{Condition, List, MailPage, Numeric, Piece};
     pub use crate::stored_files::StoredFiles;
     pub use crate::transport::SeatedTransport;
 }

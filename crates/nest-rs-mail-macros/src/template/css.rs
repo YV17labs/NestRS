@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::file::{At, File, Read, Refusals};
-use super::html::{Attribute, Element, Node, Piece, is_among};
+use super::html::{Attribute, ENTITIES, Element, Node, Piece, decoded, is_among};
 
 /// What a style sets: what every large client reads, or leaves readable where it does not
 /// (caniemail.com). A mail is laid out by its blocks and its tables, which nothing drops.
@@ -122,7 +122,7 @@ impl<'a> Sheet<'a> {
     /// What `element` is named by, its classes left on it where the head names them.
     fn named(&self, element: &mut Element) -> Vec<String> {
         let mut names = vec![element.name.clone()];
-        let id = element.attributes.iter().find(|it| it.name == "id");
+        let id = element.attribute("id");
         names.extend(id.map(|id| format!("#{}", id.at.said())));
         let Some(class) = element.take("class") else {
             return names;
@@ -167,7 +167,7 @@ impl<'a> Sheet<'a> {
         // block or the table it holds.
         let is_cell = matches!(element.name.as_str(), "td" | "th");
         for (name, property) in [("align", "text-align"), ("valign", "vertical-align")] {
-            if is_cell && element.attributes.iter().any(|it| it.name == name) {
+            if is_cell && element.attribute(name).is_some() {
                 says.retain(|(_, _, it)| it.property != property);
             }
         }
@@ -199,23 +199,18 @@ impl<'a> Sheet<'a> {
         let Some((before, after)) = said.split_once("var(") else {
             return Ok(said.to_owned());
         };
-        let mut depth = 1;
-        let end = after.find(|c| {
-            depth += i32::from(c == '(') - i32::from(c == ')');
-            depth == 0
-        });
-        let (asked, after) = after.split_at(end.unwrap_or(after.len()));
+        let (asked, after) = after.split_at(closing(after, '(', ')').unwrap_or(after.len()));
         let (name, other) = match asked.split_once(',') {
             Some((name, other)) => (name.trim(), Some(other.trim())),
             None => (asked.trim(), None),
         };
-        let set = self.variables.get(name).filter(|_| !inside.contains(&name));
-        let set = set.map(|set| self.resolved(set, &[inside, &[name]].concat()));
+        let set = match self.variables.get(name) {
+            Some(set) if !inside.contains(&name) => self.resolved(set, &[inside, &[name]].concat()),
+            _ => Err(name.to_owned()),
+        };
         let set = match (set, other) {
-            (Some(Ok(set)), _) => set,
-            (_, Some(other)) => self.resolved(other, inside)?,
-            (Some(refused), None) => refused?,
-            (None, None) => return Err(name.to_owned()),
+            (Err(_), Some(other)) => self.resolved(other, inside)?,
+            (set, _) => set?,
         };
         let after = after.strip_prefix(')').unwrap_or_default();
         Ok(format!("{before}{set}{}", self.resolved(after, inside)?))
@@ -299,17 +294,21 @@ fn rule(css: &At, start: usize) -> Read<Option<(At, At, usize)>> {
     }
     let refuse = || left.refused("a rule says what it sets between braces, `p { color: #333 }`");
     let open = start + said[start..].find('{').ok_or_else(refuse)?;
-    let mut depth = 0;
-    let close = said[open..].bytes().position(|byte| {
-        depth += i32::from(byte == b'{') - i32::from(byte == b'}');
-        depth == 0
-    });
-    let close = open + close.ok_or_else(refuse)?;
+    let close = open + 1 + closing(&said[open + 1..], '{', '}').ok_or_else(refuse)?;
     Ok(Some((
         css.part(start, open),
         css.part(open + 1, close),
         close + 1,
     )))
+}
+
+/// Where what stands before `said` opened with `open` is closed.
+fn closing(said: &str, open: char, close: char) -> Option<usize> {
+    let mut depth = 1;
+    said.find(|c| {
+        depth += i32::from(c == open) - i32::from(c == close);
+        depth == 0
+    })
 }
 
 /// What `block` sets, properties or variables, without what is refused of it.
@@ -335,21 +334,12 @@ fn declarations(block: &At, are_variables: bool, refusals: &Refusals) -> Vec<Dec
     says
 }
 
-/// What a `style` between quotes writes otherwise.
-const ENTITIES: [(&str, &str); 4] = [
-    ("&quot;", "\""),
-    ("&#39;", "'"),
-    ("&apos;", "'"),
-    ("&amp;", "&"),
-];
-
 fn declaration(at: At, is_variable: bool) -> Read<Declaration> {
     let Some((property, value)) = at.said().split_once(':') else {
         return Err(at.refused("a style is written `property: value;`"));
     };
     let property = property.trim().to_ascii_lowercase();
-    let decode = |value: String, (entity, said): &(&str, &str)| value.replace(entity, said);
-    let value = ENTITIES.iter().fold(value.trim().to_owned(), decode);
+    let value = decoded(value.trim());
     let plain = value.strip_suffix("!important").unwrap_or(&value).trim();
     let is_read = match is_variable {
         true => property.starts_with("--"),

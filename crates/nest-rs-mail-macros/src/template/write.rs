@@ -9,7 +9,7 @@ use syn::Lifetime;
 
 use super::expression::{Asked, Path, Side, Value};
 use super::file::{At, File, Read, Refusals};
-use super::html::{Element, Node, Piece, Rows};
+use super::html::{ADDRESSES, Element, Node, Piece, Rows, decoded, is_among};
 
 /// A name a template may read, and the code borrowing it.
 #[derive(Clone)]
@@ -153,7 +153,7 @@ impl Writer {
         self.raw += &format!("<{name}");
         for attribute in &element.attributes {
             self.raw += &format!(" {}=\"", attribute.name);
-            let is_address = matches!(attribute.name.as_str(), "background" | "href" | "src");
+            let is_address = is_among(ADDRESSES, &attribute.name);
             let read = match is_address {
                 true => self.address(&attribute.at, &attribute.value),
                 false => self.pieces(&attribute.value),
@@ -207,7 +207,7 @@ impl Writer {
         for piece in pieces {
             said.push(match piece {
                 Piece::Raw(raw) => {
-                    let raw = raw.replace("&amp;", "&");
+                    let raw = decoded(raw);
                     quote_spanned!(self.span=> ::nest_rs_mail::__private::Piece::Said(#raw))
                 }
                 Piece::Value(value) => {
@@ -278,7 +278,8 @@ impl Writer {
                 let read = self.reads(Need::Number, path)?;
                 let is = format_ident!("{is}");
                 quote_spanned!(self.span=>
-                    #read.against(#whole).is_some_and(::core::cmp::Ordering::#is)
+                    ::nest_rs_mail::__private::Numeric::against(#read, #whole)
+                        .is_some_and(::core::cmp::Ordering::#is)
                 )
             }
             Asked::Compared(left, mark, right) => {
@@ -482,8 +483,8 @@ impl Need {
             ),
             Self::Number => (
                 quote_spanned!(span=> ::nest_rs_mail::__private::Numeric),
-                quote_spanned!(span=> ::nest_rs_mail::__private::Number),
-                quote_spanned!(span=> value.number()),
+                quote_spanned!(span=> &T),
+                quote_spanned!(span=> value),
             ),
             // Sought first on an `Option`, which holds to no such bound.
             Self::Field => {

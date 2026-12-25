@@ -64,6 +64,17 @@ const REFUSED: &str = "applet audio base button embed form frame frameset iframe
 const VALUED: &str = "alt aria-label bgcolor colspan datetime dir height href lang rowspan src \
                       start title width";
 
+/// The attributes holding an address.
+pub(crate) const ADDRESSES: &str = "background href src";
+
+/// What is written otherwise between quotes, the entity of the others last.
+pub(crate) const ENTITIES: [(&str, &str); 4] = [
+    ("&quot;", "\""),
+    ("&#39;", "'"),
+    ("&apos;", "'"),
+    ("&amp;", "&"),
+];
+
 const FRAMED: &str = "the framework writes it around every mail: a page of its own opens with \
                       `<!doctype html>`, before anything else";
 
@@ -109,6 +120,12 @@ pub(crate) const WHOLE: &str = "a whole page, `<!doctype html>` first, stands in
 
 pub(crate) fn is_among(names: &str, name: &str) -> bool {
     names.split_whitespace().any(|known| known == name)
+}
+
+/// What `said`, between quotes, says.
+pub(crate) fn decoded(said: &str) -> String {
+    let decode = |said: String, (entity, is): &(&str, &str)| said.replace(entity, is);
+    ENTITIES.iter().fold(said.to_owned(), decode)
 }
 
 /// Reads a template and the ones inside it.
@@ -179,14 +196,17 @@ impl Reader<'_> {
     /// where it is another engine's.
     fn tag(&mut self, open: &str, close: &str) -> Read<Option<At>> {
         let tag = self.until(open, close)?;
-        if self.is_elsewhere(&tag) {
-            return Ok(None);
-        }
-        if tag.said()[2..].starts_with('-') || tag.said()[..tag.said().len() - 2].ends_with('-') {
+        Ok(self.is_ours(&tag).then_some(tag))
+    }
+
+    /// Whether `tag` is no other engine's, then refused; so is the dash one writes in ours.
+    fn is_ours(&self, tag: &At) -> bool {
+        let is_ours = !self.is_elsewhere(tag);
+        if is_ours && inside(tag).said() != tag.part(2, tag.said().len() - 2).said() {
             let said = "a tag is written without a dash: HTML reads any spaces as one";
             self.refusals.say(&tag.refused(said));
         }
-        Ok(Some(tag))
+        is_ours
     }
 
     /// Whether `at` opens with what another engine writes, then refused.
@@ -362,7 +382,7 @@ impl Reader<'_> {
         if named.contains(['/', '\\']) || !named.ends_with(".html") {
             return Err(name.refused(said));
         }
-        let file = (self.find)(self.file(), named)
+        let mut file = (self.find)(self.file(), named)
             .map_err(|error| name.refused(format!("{said}: {error}")))?;
         if self.files.iter().any(|open| open.path == file.path) {
             return Err(name.refused("this template would include itself"));
@@ -371,11 +391,8 @@ impl Reader<'_> {
             return Err(name.refused(WHOLE));
         }
         // Read as what it stands in is.
-        let is_free = self.file().is_free;
-        Ok(Rc::new(File {
-            is_free,
-            ..File::clone(&file)
-        }))
+        Rc::make_mut(&mut file).is_free = self.file().is_free;
+        Ok(file)
     }
 
     fn element(&mut self) -> Read<Option<Element>> {
@@ -552,25 +569,28 @@ impl Reader<'_> {
                 return Err(opened.refused("`}}` never ends what is opened here"));
             };
             let whole = at.part(open, close + 2);
+            pieces.extend(self.words(at, read, open));
             if !is_among(VALUED, name) {
                 return Err(whole.refused(format!(
                     "`{name}` holds no value: a style or a class is chosen by an `{{% if %}}` \
                      around the element"
                 )));
             }
+            read = close + 2;
+            if !self.is_ours(&whole) {
+                continue;
+            }
             let value = expression::value(&inside(&whole))?;
             if value.is_safe {
                 return Err(whole.refused("`safe` writes HTML, which no attribute holds"));
             }
-            pieces.extend(self.words(at, read, open));
             pieces.push(Piece::Value(value));
-            read = close + 2;
         }
         pieces.extend(self.words(at, read, said.len()));
         if said.contains("{%") || said.contains("{#") {
             return Err(at.refused("a tag or a note stands around an element, never inside one"));
         }
-        if is_among("href src", name) && adds_to_host(&pieces) {
+        if is_among(ADDRESSES, name) && adds_to_host(&pieces) {
             return Err(at.refused(
                 "a value stands against the host here, which it could make another site's: it is \
                  written after a `/`, or before a `.`",
@@ -594,7 +614,7 @@ fn adds_to_host(pieces: &[Piece]) -> bool {
     let mut address = String::new();
     for piece in pieces {
         match piece {
-            Piece::Raw(raw) => address += raw,
+            Piece::Raw(raw) => address += &decoded(raw),
             // The address of a site, its last `/` left out.
             _ if address.is_empty() => address += "https://site",
             _ => address.push(VALUE),
@@ -663,6 +683,10 @@ impl Node {
 }
 
 impl Element {
+    pub(crate) fn attribute(&self, name: &str) -> Option<&Attribute> {
+        self.attributes.iter().find(|it| it.name == name)
+    }
+
     /// The attribute `name`, taken out.
     pub(crate) fn take(&mut self, name: &str) -> Option<Attribute> {
         let at = self.attributes.iter().position(|it| it.name == name)?;

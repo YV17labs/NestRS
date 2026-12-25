@@ -51,41 +51,24 @@ held_unless_empty!([] str, [] String, ['c] Cow<'c, str>, [T] [T], [T] Vec<T>);
 
 /// What `{% if value > 0 %}` compares with a whole number.
 pub trait Numeric {
-    /// Its number.
-    fn number(&self) -> Number;
-}
-
-/// A number of any type, as the one of two that holds it.
-#[expect(missing_docs, reason = "the sentence above says both")]
-#[expect(clippy::exhaustive_enums, reason = "read by an expansion alone")]
-pub enum Number {
-    Whole(i128),
-    Real(f64),
-}
-
-impl Number {
     /// How it compares with `whole`.
-    pub fn against(self, whole: i128) -> Option<Ordering> {
-        match self {
-            Self::Whole(number) => Some(number.cmp(&whole)),
-            Self::Real(number) => number.partial_cmp(&(whole as f64)),
-        }
-    }
+    fn against(&self, whole: i128) -> Option<Ordering>;
 }
 
+/// Each type, by the one of two that holds it and a whole number.
 macro_rules! numeric {
-    ($($kind:ident($wide:ty): $($type:ty)*;)*) => {$($(
+    ($($wide:ty: $($type:ty)*;)*) => {$($(
         impl Numeric for $type {
-            fn number(&self) -> Number {
-                Number::$kind(*self as $wide)
+            fn against(&self, whole: i128) -> Option<Ordering> {
+                (*self as $wide).partial_cmp(&(whole as $wide))
             }
         }
     )*)*};
 }
 
 numeric! {
-    Whole(i128): i8 i16 i32 i64 i128 isize u8 u16 u32 u64 usize;
-    Real(f64): f32 f64 u128;
+    i128: i8 i16 i32 i64 i128 isize u8 u16 u32 u64 usize;
+    f64: f32 f64 u128;
 }
 
 /// What `{% for row in value %}` goes over.
@@ -133,8 +116,8 @@ macro_rules! read_through {
         }
 
         impl<T: Numeric + ?Sized> Numeric for $type {
-            fn number(&self) -> Number {
-                (**self).number()
+            fn against(&self, whole: i128) -> Option<Ordering> {
+                (**self).against(whole)
             }
         }
 
@@ -261,18 +244,16 @@ struct Encoded<'a>(&'a mut String);
 
 impl fmt::Write for Encoded<'_> {
     fn write_str(&mut self, words: &str) -> fmt::Result {
-        let is_mark = |byte: u8| match self.0.split(':').next() {
-            Some("mailto" | "tel") => b"-._~@+".contains(&byte),
-            _ => b"-._~".contains(&byte),
+        let marks: &[u8] = match self.0.split(':').next() {
+            Some("mailto" | "tel") => b"-._~@+",
+            _ => b"-._~",
         };
-        let encoded =
-            words
-                .bytes()
-                .map(|byte| match byte.is_ascii_alphanumeric() || is_mark(byte) {
-                    true => char::from(byte).to_string(),
-                    false => format!("%{byte:02X}"),
-                });
-        let encoded: String = encoded.collect();
-        self.0.write_str(&encoded)
+        for byte in words.bytes() {
+            match byte.is_ascii_alphanumeric() || marks.contains(&byte) {
+                true => self.0.push(char::from(byte)),
+                false => write!(self.0, "%{byte:02X}")?,
+            }
+        }
+        Ok(())
     }
 }

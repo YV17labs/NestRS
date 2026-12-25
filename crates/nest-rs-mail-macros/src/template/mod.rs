@@ -68,13 +68,13 @@ pub(crate) fn html(
         named: 0,
         refusals: Refusals::default(),
     };
-    let written = written(file, &templates, &mut writer).map_err(|refused| {
-        let mut all = nest_rs_codegen::Refusals::default();
-        for said in refused {
-            all.push(syn::Error::new(key, said));
-        }
-        all.finish().err().unwrap_or_else(|| refuse(String::new()))
-    })?;
+    // Nothing where it is refused.
+    let page = page(file, &templates, &mut writer);
+    let mut refusals = nest_rs_codegen::Refusals::default();
+    for said in writer.refusals.take() {
+        refusals.push(syn::Error::new(key, said));
+    }
+    refusals.finish()?;
     let places = writer.places();
     // Read by rustc too, so that a change to one builds the mail again.
     let files = templates.read.take();
@@ -84,7 +84,7 @@ pub(crate) fn html(
             #(const _: &[u8] = ::core::include_bytes!(#files);)*
             #places
             let mut page = ::nest_rs_mail::__private::MailPage::default();
-            #written
+            #page
             page
         }),
         read: writer.read,
@@ -167,19 +167,6 @@ fn ours(name: &str, text: &str) -> Rc<File> {
         text: text.to_owned(),
         is_free: true,
     })
-}
-
-/// The code of `file` in its layout, or all that is refused of them.
-fn written(
-    file: Rc<File>,
-    templates: &Templates,
-    writer: &mut Writer,
-) -> Result<TokenStream, Vec<String>> {
-    let code = page(file, templates, writer);
-    match (code, writer.refusals.take()) {
-        (Some(code), refused) if refused.is_empty() => Ok(code),
-        (_, refused) => Err(refused),
-    }
 }
 
 /// The code of a page, or nothing where one of its templates cannot be read to its end.
@@ -297,10 +284,13 @@ mod tests {
                 refusals: Refusals::default(),
             };
             let file = templates.open(&self.0.path().join("src/posts/post.html"));
-            let written = super::written(file.expect("a template"), &templates, &mut writer);
-            let root = format!("{}/", self.0.path().display());
-            let refused = |refused: Vec<String>| refused.join("\n\n").replace(&root, "");
-            written.map(said).map_err(refused)
+            let page = page(file.expect("a template"), &templates, &mut writer);
+            let refused = writer.refusals.take().join("\n\n");
+            if !refused.is_empty() {
+                let root = format!("{}/", self.0.path().display());
+                return Err(refused.replace(&root, ""));
+            }
+            Ok(page.map(said).expect("a page, or what is refused of it"))
         }
     }
 
@@ -572,6 +562,16 @@ mod tests {
             ("{{- name -}}", "a tag is written without a dash", "1:1"),
             ("{{ name -}}", "a tag is written without a dash", "1:1"),
             (
+                "<p title=\"{{- name }}\">x</p>",
+                "a tag is written without a dash",
+                "1:11",
+            ),
+            (
+                "<p title=\"{{{ name }}}\">x</p>",
+                "HTML the app made is written `{{ body|safe }}`",
+                "1:11",
+            ),
+            (
                 "{%- if name %}x{% elif name %}y{% endif %}",
                 "a tag is written without a dash",
                 "1:1",
@@ -786,6 +786,7 @@ mod tests {
             "https://acme.test{{ name }}:80/",
             "https://acme.test{{ name }}{{ name }}/a",
             "https://acme.test%{{ name }}",
+            "https://acme.test&#39;{{ name }}/a",
             "https://acme.test\n{{ name }}",
             "https:///acme.test{{ name }}",
             "https://me:word@acme.test{{ name }}",

@@ -139,6 +139,8 @@ struct Open {
     number: Option<usize>,
     /// Where it goes.
     address: Option<String>,
+    /// Whether it holds lists, rows or lines of its own.
+    is_nest: bool,
 }
 
 impl Plain {
@@ -152,6 +154,7 @@ impl Plain {
         let start = self.text.len();
         let mut open = Open {
             start,
+            is_nest: is_among(NESTS, &name),
             ..Open::default()
         };
         match name.as_str() {
@@ -214,10 +217,9 @@ impl Plain {
 
     /// The innermost open element among `names`, in the innermost list, table or quote.
     fn nearest(&self, names: &str) -> Option<usize> {
-        let nest = |open: &Open| is_among(NESTS, &open.name);
-        let from = self.open.iter().rposition(nest).map_or(0, |at| at + 1);
-        let named = |open: &Open| is_among(names, &open.name);
-        Some(from + self.open[from..].iter().rposition(named)?)
+        let stops = |open: &Open| open.is_nest || is_among(names, &open.name);
+        let at = self.open.iter().rposition(stops)?;
+        (!self.open[at].is_nest).then_some(at)
     }
 
     fn close(&mut self, name: &str) {

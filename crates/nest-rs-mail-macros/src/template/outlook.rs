@@ -39,10 +39,8 @@ fn celled(mut block: Element) -> [Node; 3] {
     let mut cell = block.style.clone();
     let is_around = |it: &str| it.starts_with("margin") || matches!(it, "width" | "max-width");
     let around = cell.split(is_around).said();
-    let align = block.attributes.iter().filter(|it| it.name == "align");
-    let align: String = align
-        .map(|it| format!(" align=\"{}\"", it.at.said()))
-        .collect();
+    let align = block.attribute("align");
+    let align = align.map_or(String::new(), |it| format!(" align=\"{}\"", it.at.said()));
     if let Some(held) = &mut block.children {
         held.insert(0, raw("<!--<![endif]-->"));
         held.push(raw("<!--[if !mso]><!-->"));

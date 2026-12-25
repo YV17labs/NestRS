@@ -377,6 +377,10 @@ impl Lease {
                 writes: false,
                 missing: false,
             },
+            // Its savepoint may be what was refused, and the transaction stand: its connection closes.
+            (Kind::Commit, Some(ErrorClass::TransactionAborted | ErrorClass::Cancelled), _) => {
+                Transaction::Aborted { clears: false }
+            }
             // A `COMMIT` the server refuses ends its transaction all the same.
             (Kind::Commit, ..) | (Kind::Rollback, None, _) => {
                 self.around.clear();

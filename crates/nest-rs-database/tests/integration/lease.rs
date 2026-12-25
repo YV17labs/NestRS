@@ -114,7 +114,7 @@ async fn a_panic_of_the_driver_is_said_once_and_loses_its_connection() {
 fn sent(peer: &PostgresPeer, text: &str) -> usize {
     let heard = peer.heard();
     let queries = heard.iter().flat_map(|heard| &heard.queries);
-    queries.filter(|query| *query == text).count()
+    queries.filter(|query| query.ends_with(text)).count()
 }
 
 /// A lease of `pool` on a connection that came idle.

@@ -61,7 +61,7 @@ fn sent(peer: &PostgresPeer, statement: &str) -> bool {
     let heard = peer.heard();
     heard
         .iter()
-        .any(|on| on.queries.iter().any(|sent| sent == statement))
+        .any(|on| on.queries.iter().any(|sent| sent.ends_with(statement)))
 }
 
 /// What a unit that writes answers, saying of itself whether it `succeeds`, where the server
@@ -217,7 +217,12 @@ async fn a_write_beside_a_block_waits_for_the_block_to_settle() {
     };
     let first = heard.queries.iter().position(|sent| sent == "BEGIN");
     let told = heard.queries[first.expect("a transaction")..].iter();
-    let told: Vec<&str> = told.filter_map(|sent| sent.split(' ').next()).collect();
+    let told: Vec<&str> = told
+        .filter_map(|sent| match sent.ends_with("COMMIT") {
+            true => Some("COMMIT"),
+            false => sent.split(' ').next(),
+        })
+        .collect();
     assert_eq!(
         told,
         [

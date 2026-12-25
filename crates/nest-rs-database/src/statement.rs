@@ -179,23 +179,27 @@ impl Statement {
 
     /// The one opening a transaction.
     pub const fn begin() -> Self {
-        Self::transaction(Kind::Begin, "BEGIN")
+        Self::transaction(Kind::Begin, "BEGIN", "BEGIN")
     }
 
-    /// The one keeping what the transaction wrote.
+    /// The one keeping what the transaction wrote, or refused.
     pub const fn commit() -> Self {
-        Self::transaction(Kind::Commit, "COMMIT")
+        // A server answers the `COMMIT` of a transaction that failed by undoing it, with no error,
+        // and sqlx does not hand on its answer: a savepoint it refuses there, and where no
+        // transaction stands.
+        let text = "SAVEPOINT nestrs_commit; COMMIT";
+        Self::transaction(Kind::Commit, "COMMIT", text)
     }
 
     /// The one undoing what the transaction wrote.
     pub const fn rollback() -> Self {
-        Self::transaction(Kind::Rollback, "ROLLBACK")
+        Self::transaction(Kind::Rollback, "ROLLBACK", "ROLLBACK")
     }
 
-    const fn transaction(kind: Kind, text: &'static str) -> Self {
+    const fn transaction(kind: Kind, operation: &'static str, text: &'static str) -> Self {
         Self {
             kind,
-            operation: text,
+            operation,
             collection: None,
             text: Cow::Borrowed(text),
             bound: None,
@@ -231,7 +235,7 @@ impl Statement {
     fn level(kind: Kind, operation: &'static str, text: String) -> Self {
         Self {
             text: Cow::Owned(text),
-            ..Self::transaction(kind, operation)
+            ..Self::transaction(kind, operation, "")
         }
     }
 

@@ -143,3 +143,24 @@ async fn behind_a_pooler_a_read_runs_in_a_transaction_of_its_own_or_in_the_one_o
     assert_eq!(notes.expect("it reads").len(), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT note"]);
 }
+
+/// The server undoes a transaction that failed where it is asked to keep it, and says no error.
+#[tokio::test]
+async fn a_commit_the_server_does_not_make_is_never_told_made() {
+    const FAILS: Statement = Statement::read("SELECT", None, "BEGIN; SELECT 1 / 0");
+    let database = empty().await;
+    let pool = pool(database.url());
+    for (first, refused) in [(None, "25P01"), (Some(FAILS), "25P02")] {
+        let mut lease = pool.lease().await.expect("a connection");
+        if let Some(first) = first {
+            lease.run(&first).await.expect_err("it divides by zero");
+        }
+        let kept = lease.run(&Statement::commit()).await;
+        let met = kept.expect_err("nothing was there to keep");
+        assert_eq!(met.code(), Some(refused));
+    }
+    let mut next = pool.lease().await.expect("a connection");
+    next.run(&Statement::read("SELECT", None, "SELECT 1"))
+        .await
+        .expect("in no transaction");
+}

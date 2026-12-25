@@ -56,7 +56,7 @@ impl Given<String> for &&str {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not compare with a `{T}`",
     label = "the column holds a `{T}`",
-    note = "a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`; a null is asked with `.is_null()`"
+    note = "a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`"
 )]
 pub trait Compared<E, T> {
     /// Whether it may be null.
@@ -223,7 +223,7 @@ const NOTHING_ESCAPED: &str = "a pattern ends with a `\\`, which escapes the let
 /// `pattern`, refused where the server would fail on the rows it follows up to its end.
 fn as_written(pattern: String) -> Expr {
     let escapes = pattern.len() - pattern.trim_end_matches('\\').len();
-    Expr::Value(if escapes % 2 == 0 {
+    Expr::Value(if escapes.is_multiple_of(2) {
         Value::Text(pattern)
     } else {
         Value::Refused(SqlType::Text, NOTHING_ESCAPED)

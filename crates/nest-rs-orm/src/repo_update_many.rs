@@ -11,6 +11,7 @@ use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
 use crate::repo_update::{Set, Unset};
 use crate::repo_write::RepoWrite;
+use crate::row_count::RowCount;
 
 /// The live rows of `E` that meet a condition, and what each becomes. Awaited, once something is
 /// said of them, it answers how many it changed.
@@ -50,8 +51,8 @@ impl<E: Entity, S> RepoUpdateMany<E, S> {
     }
 
     /// At most `limit` of them; `None` for all of them.
-    pub fn limit(mut self, limit: impl Into<Option<u64>>) -> Self {
-        self.asked.limit(limit.into());
+    pub fn limit(mut self, limit: impl RowCount) -> Self {
+        self.asked.limit(limit.rows());
         self
     }
 

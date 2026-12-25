@@ -14,6 +14,7 @@ use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
 use crate::repo_update_many::RepoUpdateMany;
+use crate::row_count::RowCount;
 
 const EVERYONE: RepoScope = RepoScope::Everyone;
 
@@ -50,12 +51,12 @@ impl<E: Entity> RepoUnscoped<E> {
     }
 
     /// At most `limit` live rows; `None` for all of them.
-    pub fn limit(self, limit: impl Into<Option<u64>>) -> RepoSelect<E> {
+    pub fn limit(self, limit: impl RowCount) -> RepoSelect<E> {
         self.live().limit(limit)
     }
 
     /// The live rows past the first `offset`; `None` for none skipped.
-    pub fn offset(self, offset: impl Into<Option<u64>>) -> RepoSelect<E> {
+    pub fn offset(self, offset: impl RowCount) -> RepoSelect<E> {
         self.live().offset(offset)
     }
 

@@ -11,6 +11,7 @@ use crate::error::RepoError;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_scope::RepoScope;
 use crate::repo_write::RepoWrite;
+use crate::row_count::RowCount;
 
 /// The rows of `E` that meet a condition, erased, deleted or given back as the method making it
 /// says. Awaited, it answers how many they were, less those of other rows that went with them.
@@ -65,8 +66,8 @@ impl<E: Entity> RepoDeleteMany<E> {
     }
 
     /// At most `limit` of them; `None` for all of them.
-    pub fn limit(mut self, limit: impl Into<Option<u64>>) -> Self {
-        self.asked.limit(limit.into());
+    pub fn limit(mut self, limit: impl RowCount) -> Self {
+        self.asked.limit(limit.rows());
         self
     }
 

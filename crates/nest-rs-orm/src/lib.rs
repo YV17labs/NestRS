@@ -20,6 +20,7 @@ mod repo_unscoped;
 mod repo_update;
 mod repo_update_many;
 mod repo_write;
+mod row_count;
 #[cfg(feature = "test-support")]
 mod testing;
 mod upsertion;
@@ -41,6 +42,7 @@ pub mod __private {
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};
     pub use crate::repo_update_many::RepoUpdateMany;
+    pub use crate::row_count::RowCount;
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;

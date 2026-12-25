@@ -10,6 +10,7 @@ use nest_rs_database::__private::{
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
+use crate::row_count::RowCount;
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
 /// counted off by its own methods. Whose they are is read off the unit it runs in, when it runs.
@@ -76,15 +77,15 @@ impl<E: Entity> RepoSelect<E> {
         self
     }
 
-    /// At most `limit` rows, a `u64` as every count of rows is; `None` for all of them.
-    pub fn limit(mut self, limit: impl Into<Option<u64>>) -> Self {
-        self.asked.limit(limit.into());
+    /// At most `limit` rows; `None` for all of them.
+    pub fn limit(mut self, limit: impl RowCount) -> Self {
+        self.asked.limit(limit.rows());
         self
     }
 
     /// Past the first `offset` rows; `None` for none skipped.
-    pub fn offset(mut self, offset: impl Into<Option<u64>>) -> Self {
-        self.asked.offset(offset.into());
+    pub fn offset(mut self, offset: impl RowCount) -> Self {
+        self.asked.offset(offset.rows());
         self
     }
 

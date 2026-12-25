@@ -197,7 +197,8 @@ impl UnitTransaction {
         held.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Settle it on a task no caller cuts, which then runs what it held: how it ended, and that task.
+    /// Settle it on a task no caller cuts, which then runs what it held: how it ended, said at once
+    /// where a handle on it `escaped`, and that task.
     pub(crate) fn settling(
         self: Arc<Self>,
         ok: bool,
@@ -225,6 +226,9 @@ impl UnitTransaction {
         });
         let task = settles.spawn(settling);
         let ended = async move {
+            if escaped {
+                return Ended::Escaped;
+            }
             answered.await.unwrap_or_else(|_gone| match ok {
                 true => Ended::InDoubt(EngineError::unanswered()),
                 false => Ended::Settled { kept: false },

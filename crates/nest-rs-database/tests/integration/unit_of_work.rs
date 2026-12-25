@@ -15,7 +15,8 @@ use nest_rs_database::__private::{
 };
 use nest_rs_database::{
     AtomicBlock, AtomicError, Executor, ExecutorScope, HeldPool, Holds, OutboxKept,
-    TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, after_commit, atomic, run_unit,
+    TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec, after_commit, atomic,
+    current_executor, run_unit,
 };
 use nest_rs_testing::LogCapture;
 use tokio::sync::{Notify, oneshot};
@@ -155,6 +156,39 @@ async fn a_unit_answers_how_its_transaction_ended_however_long_each_wait() {
         assert_eq!(unit.await.expect("a unit that ends"), Ok(succeeds));
         assert!(logs.events_at(tracing::Level::ERROR).is_empty());
     }
+}
+
+/// What a task it left running has in flight holds its turn.
+#[tokio::test]
+async fn a_unit_a_handle_outlives_is_answered_at_once_and_rolled_back_as_its_turn_comes() {
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
+    let peer = PostgresPeer::start().await;
+    let late = Reply::Late(Duration::from_secs(10));
+    peer.script(|script| script.replies = vec![("SELECT 1", late)]);
+    let (asking, began) = (Arc::new(Notify::new()), Instant::now());
+    let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, {
+        let asking = Arc::clone(&asking);
+        async move {
+            write().await;
+            let executor = current_executor().expect("the unit's");
+            tokio::spawn(with_executor(executor, async move {
+                let mut asked = pin!(asked());
+                assert!(poll!(asked.as_mut()).is_pending());
+                asking.notify_one();
+                asked.await.expect("a read that answers late");
+            }));
+            true
+        }
+    }));
+    asking.notified().await;
+    let answer = unit.await.expect("a unit that ends");
+    assert!(answer.is_err_and(|why| !why.retryable));
+    assert_eq!(began.elapsed(), Duration::ZERO, "it waited for the task");
+    assert!(!sent(&peer, "ROLLBACK"));
+    clock.advance_until(|| sent(&peer, "ROLLBACK")).await;
+    let said = "executor escaped into a spawned task";
+    clock.until(|| !logs.find(ORM, said).is_empty()).await;
+    assert!(!sent(&peer, "COMMIT"));
 }
 
 /// What the server undid by itself may stand on another run, and what it refused is refused again.

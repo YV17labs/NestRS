@@ -227,7 +227,6 @@ mod on_every_host {
             .await
             .expect("boots");
 
-        let nothing = || serde_json::Value::Null;
         for (role, answered) in [("admin", KICKED), ("member", "FORBIDDEN")] {
             let http = app.http();
             let route = http.get("/room").header("authorization", role);
@@ -240,11 +239,12 @@ mod on_every_host {
                 .header("authorization", role)
                 .connect()
                 .await;
-            socket.send("kick", nothing()).await;
+            socket.send("kick", serde_json::Value::Null).await;
 
             let body =
                 async |sent: TestResponse| sent.0.into_body().into_string().await.expect("a body");
-            let tool = call_tool_statelessly(http, "/mcp", "kick", Some(role), &[], nothing());
+            let tool =
+                call_tool_statelessly(http, "/mcp", "kick", Some(role), &[], serde_json::json!({}));
             for (edge, answer) in [
                 ("HTTP", body(route.send().await).await),
                 ("GraphQL", body(field.send().await).await),

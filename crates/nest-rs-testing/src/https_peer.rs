@@ -403,7 +403,10 @@ mod tests {
         roots.add_parsable_certificates(
             CertificateDer::pem_slice_iter(authority.pem().as_bytes()).map_while(Result::ok),
         );
-        let config = ClientConfig::builder()
+        let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("the provider speaks the default protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
         let stream = tokio::net::TcpStream::connect(("127.0.0.1", peer.port()))

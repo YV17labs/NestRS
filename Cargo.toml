@@ -16,7 +16,7 @@ homepage = "https://nestrs.dev"
 # `public`: a public dependency, whose types reach the public API, so its major
 # (a 0.x's minor) moves only with a nestrs major; every other library is private
 # and wrapped (.claude/decisions/public-dependencies.md).
-tokio = { version = "1.54", features = ["full"] }  # public
+tokio = { version = "1.55", features = ["full"] }  # public
 tokio-util = { version = "0.7", features = ["rt", "io"] }  # public
 
 tracing = "0.1"  # public
@@ -78,7 +78,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
 rustls-native-certs = "0.8"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 
 object_store = { version = "0.14", features = ["aws"] }
 # Its addresses, its message and its commands alone, none of its connections,
@@ -88,12 +88,12 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 # A mail's HTML read back into its words: the tokenizer of the HTML standard and nothing
 # else of a browser, in one crate.
 html5gum = "0.9"
-http = "1.5"  # public
+http = "1.6"  # public
 
 http-body = "1.1"  # public
 http-body-util = "0.1"
 headers = "0.4"
-hyper = { version = "1.12", features = ["server", "http1", "http2"] }
+hyper = { version = "1.13", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 h2 = "0.4"
 
@@ -131,7 +131,7 @@ constant_time_eq = "0.6"
 validator = { version = "0.21", features = ["derive"] }  # public
 # `fast-rng`: an id a request mints draws from the thread's ChaCha, not a
 # syscall (`nest-rs-core`'s `trace_context` bench).
-uuid = { version = "1.29", features = ["v4", "v7", "serde", "fast-rng"] }  # public
+uuid = { version = "1.30", features = ["v4", "v7", "serde", "fast-rng"] }  # public
 url = "2.5"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
@@ -162,7 +162,7 @@ trybuild = "1.0"
 
 flate2 = "1.1"
 
-rmcp = { version = "3.12", features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }  # public
+rmcp = { version = "3.17", features = ["server", "macros", "elicitation", "transport-streamable-http-server"] }  # public
 schemars = { version = "1.2", features = ["uuid1", "chrono04"] }  # public
 
 croner = { version = "4.0", default-features = false }

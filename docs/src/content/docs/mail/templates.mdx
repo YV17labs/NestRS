@@ -101,7 +101,7 @@ style, [ask around the element](#asking-a-question).
 ```
 
 <Aside type="caution">
-**`safe` is the one opening, and nothing checks what goes through it.** Give it HTML your
+**`safe` is the one opening, and nothing checks the HTML it writes.** Give it HTML your
 app made, such as Markdown it rendered and sanitized, never what a user typed.
 </Aside>
 
@@ -308,7 +308,7 @@ The template opens with the doctype itself: without it, the page lands inside th
 page comes without its own, or the mail holds two: what the `mrml` crate renders is given as
 `page.trim_start_matches("<!doctype html>")`.
 
-Nothing checks what goes through [`safe`](#writing-html-the-app-made), so a page holding what a
+Nothing checks the HTML [`safe`](#writing-html-the-app-made) writes, so a page holding what a
 user typed is yours to sanitize first.
 
 ## Writing in several languages

@@ -398,6 +398,33 @@ fn a_page_another_engine_wrote_leaves_as_it_stands() {
     assert_eq!(mail.text(), "<b>");
 }
 
+#[mail(subject = "Rendered", html)]
+struct RenderedMail<'a> {
+    page: &'a str,
+}
+
+/// A page as MJML renders it.
+const RENDERED: &str = r#"<!doctype html><html lang="en"><head><title>Launch</title>
+<!--[if !mso]><!--><meta http-equiv="X-UA-Compatible" content="IE=edge"><!--<![endif]-->
+<style type="text/css">@media only screen and (min-width:480px) { .half { width:50% !important; } }</style></head>
+<body><div style="display:none;max-height:0px;">A first look</div>
+<!--[if mso | IE]><table role="presentation"><tr><td style="width:300px;"><![endif]-->
+<div class="half"><p>Big news &amp; more.</p><a href="https://acme.test/launch">Read it</a></div>
+<!--[if mso | IE]></td></tr></table><![endif]--></body></html>"#;
+
+#[test]
+fn a_page_the_app_made_leaves_as_it_stands() {
+    let page = RENDERED.trim_start_matches("<!doctype html>");
+    let mail = RenderedMail { page }.to(TO).expect("a mail");
+    assert_eq!(html(&mail), format!("{RENDERED}\n"));
+    assert_eq!(
+        mail.text(),
+        "Big news & more.\n\nRead it <https://acme.test/launch>"
+    );
+    let own = RenderedMail { page: RENDERED }.to(TO).expect("a mail");
+    assert_eq!(html(&own), format!("<!doctype html>{RENDERED}\n"));
+}
+
 #[mail(subject = "Reset your password", html, secrets(link))]
 struct ResetMail {
     link: Secret<String>,

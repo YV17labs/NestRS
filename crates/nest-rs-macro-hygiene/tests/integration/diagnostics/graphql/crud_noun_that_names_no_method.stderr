@@ -1,0 +1,17 @@
+error: #[crud] `plural` takes a string literal, e.g. `plural = "blog_categories"`
+ --> tests/integration/diagnostics/graphql/crud_noun_that_names_no_method.rs:9:45
+  |
+9 | #[crud(service = CountriesService, plural = countries)]
+  |                                             ^^^^^^^^^
+
+error: #[crud] `plural`: "blogCategories" is no snake_case noun — write lowercase letters and digits, words joined by `_`, starting with a letter, and no Rust keyword, e.g. `plural = "blog_categories"`
+  --> tests/integration/diagnostics/graphql/crud_noun_that_names_no_method.rs:15:46
+   |
+15 | #[crud(service = CategoriesService, plural = "blogCategories")]
+   |                                              ^^^^^^^^^^^^^^^^
+
+error: #[crud] `singular`: "blog-category" is no snake_case noun — write lowercase letters and digits, words joined by `_`, starting with a letter, and no Rust keyword, e.g. `singular = "blog_category"`
+  --> tests/integration/diagnostics/graphql/crud_noun_that_names_no_method.rs:21:42
+   |
+21 | #[crud(service = TagsService, singular = "blog-category")]
+   |                                          ^^^^^^^^^^^^^^^

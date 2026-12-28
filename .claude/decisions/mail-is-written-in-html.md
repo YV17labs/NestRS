@@ -112,5 +112,16 @@ crates.io on 2026-12-25:
   mail is in `mail.rs`: moving it is three lines of work, and a promotion as `g entity` has is
   some 500 lines.
 
+## 2026-12-28 — a page the app holds whole is one line of template
+
+- **`<!doctype html>{{ page|safe }}` takes a page rendered as the mail is sent, or kept in a
+  database**: it leaves as it stands, with the queue, the text and the unsubscribe link of any
+  mail. Run with a page `mrml` 7.0 rendered.
+- **Refused: a public constructor taking HTML.** One line of template does it, with `safe` in
+  sight where the page is written.
+- **Refused: dropping the doctype such a page opens with.** `safe` writes what it is given, an
+  HTML reader ignores a second one (WHATWG HTML, the "before html" insertion mode), and the app
+  takes it off with one call.
+
 Held by the unit tests of `crates/nest-rs-mail-macros/src/template/`, by
 `crates/nest-rs-mail`'s suites and by the diagnostics of `crates/nest-rs-macro-hygiene`.

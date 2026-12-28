@@ -392,6 +392,11 @@ mod tests {
             (quote!(service = UsersService, ops = []), "ops = []"),
             (quote!(service = "UsersService"), "service"),
             (quote!(service = svc), "service"),
+            (quote!(service = UsersService, plural = users), "plural"),
+            (
+                quote!(service = UsersService, singular = "User"),
+                "singular",
+            ),
             (quote!(service = UsersService, ops = list), "ops"),
             (quote!(service = UsersService, ops = ["list"]), "ops"),
             (

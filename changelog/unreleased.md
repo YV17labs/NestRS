@@ -748,6 +748,11 @@ and `welcome.fr.html`, and its field `language` says which one its reader reads
 field holds, both carried by the mail
 ([Showing an image](https://nestrs.dev/main/mail/templates/#showing-an-image)).
 
+A page another tool wrote is taken without a layout or a style: pasted in a template opening
+with `<!doctype html>`. One the app holds as it sends, rendered from MJML for instance, leaves
+as it stands, written by `<!doctype html>{{ page|safe }}`
+([Taking a page the app made](https://nestrs.dev/main/mail/templates/#taking-a-page-the-app-made)).
+
 `nestrs g mail posts/post_published` writes a mail, its HTML and a test in which `preview` draws
 it on a page to open in a browser. In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail
 the app sends as such a page, listed in `target/mail/mails.html`, and sends none
@@ -1340,6 +1345,13 @@ A developer runs it on their own machine, like every other provider
   **Breaking**: an id of another version answers its row, a `403` or a `404`, where it
   answered `400`; `nest_rs::seaorm::graphql::parse_v7` is `parse_id`, and
   `nest_rs::core::UUID_V7_REQUIRED` is gone (upgrading, step 41).
+- **`#[crud]` lists a resource under its host's own name.** `CountriesResolver` serves
+  `countries`, where it served `countrys`, its singular and an `s`, and a controller's default
+  summary reads `List Countries`, where it read `List Country`. `singular` and `plural`, which
+  7.1 added, still write what the name cannot give.
+  ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
+  **Breaking** for a GraphQL client asking the old name, and a pinned OpenAPI document moves by
+  its summaries (upgrading, step 42).
 
 ### Security
 

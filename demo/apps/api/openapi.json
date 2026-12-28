@@ -1621,7 +1621,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List Notification",
+        "summary": "List Notifications",
         "tags": [
           "notifications"
         ]
@@ -1891,7 +1891,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List Org",
+        "summary": "List Orgs",
         "tags": [
           "orgs"
         ]
@@ -2604,7 +2604,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List Post",
+        "summary": "List Posts",
         "tags": [
           "posts"
         ]
@@ -3445,7 +3445,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "List User",
+        "summary": "List Users",
         "tags": [
           "users"
         ]

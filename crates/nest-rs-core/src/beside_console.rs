@@ -25,29 +25,28 @@ impl<L: Layer<Registry>> BesideConsole<L> {
         Self(Registry::default().with(layer))
     }
 
-    /// Whether `L` wants `event`. The bridge files every `log` record under one
-    /// callsite of its own, so a record is judged by the target it came with.
-    fn wants(&self, event: &Event<'_>) -> bool {
+    /// Whether `L` takes `event`, by its filter or its `enabled`. The bridge
+    /// files every `log` record under one callsite of its own, so a record is
+    /// judged by the target it came with.
+    fn enabled(&self, event: &Event<'_>) -> bool {
         let metadata = event.metadata();
-        let enabled = if is_bridged(metadata.target(), metadata.name()) {
-            let source = EventSource::of(event, false);
-            Subscriber::enabled(
-                &self.0,
-                &Metadata::new(
-                    metadata.name(),
-                    &source.target,
-                    *metadata.level(),
-                    None,
-                    None,
-                    None,
-                    FieldSet::new(&[], metadata.callsite()),
-                    Kind::EVENT,
-                ),
-            )
-        } else {
-            Subscriber::enabled(&self.0, metadata)
-        };
-        enabled && Subscriber::event_enabled(&self.0, event)
+        if !is_bridged(metadata.target(), metadata.name()) {
+            return Subscriber::enabled(&self.0, metadata);
+        }
+        let source = EventSource::of(event, false);
+        Subscriber::enabled(
+            &self.0,
+            &Metadata::new(
+                metadata.name(),
+                &source.target,
+                *metadata.level(),
+                None,
+                None,
+                None,
+                FieldSet::new(&[], metadata.callsite()),
+                Kind::EVENT,
+            ),
+        )
     }
 }
 
@@ -65,10 +64,12 @@ impl<S: Subscriber, L: Layer<Registry>> Layer<S> for BesideConsole<L> {
     }
 
     // Said before `L` is asked: saying an error runs its `Display`, which may
-    // file an event of its own between the ask and the event.
+    // file an event of its own between the ask and the event. `event_enabled` is
+    // not asked: refusing there, one of two joined layers leaves the other's
+    // filter undecided on this thread, and the next span opened panics.
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         said_event(event, |event| {
-            if self.wants(event) {
+            if self.enabled(event) {
                 Subscriber::event(&self.0, event);
             }
         });
@@ -150,11 +151,6 @@ mod tests {
             Interest::always()
         }
 
-        fn event_enabled(&self, event: &Event<'_>, _: Context<'_, S>) -> bool {
-            self.keep(format!("asked {}", Shown::of(event)));
-            true
-        }
-
         fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
             self.keep(format!("event {}", Shown::of(event)));
         }
@@ -203,7 +199,7 @@ mod tests {
             .iter()
             .filter(|call| call.contains("the job failed: invalid type: a string, expected u64"))
             .count();
-        assert_eq!(saying, 2, "asked, then told: {all:#?}");
+        assert_eq!(saying, 1, "{all:#?}");
         assert!(
             !all.iter().any(|call| call.contains("sk_live_secret")),
             "{all:#?}"
@@ -243,10 +239,7 @@ mod tests {
             span.in_scope(|| tracing::info!(target: TARGET, "creating post"));
         });
 
-        assert_eq!(
-            told.all(),
-            ["dispatch", "callsite", "asked INFO", "event INFO"]
-        );
+        assert_eq!(told.all(), ["dispatch", "callsite", "event INFO"]);
         let bytes = written.0.lock().unwrap_or_else(PoisonError::into_inner);
         let json = String::from_utf8_lossy(&bytes);
         assert!(json.contains("creating post"), "{json}");
@@ -267,29 +260,15 @@ mod tests {
         }
     }
 
-    /// [`Told`], refusing in its own `event_enabled` what is under `ERROR`.
-    struct RefusingTheEvent(Told);
-
-    impl<S: Subscriber> Layer<S> for RefusingTheEvent {
-        fn event_enabled(&self, event: &Event<'_>, _: Context<'_, S>) -> bool {
-            *event.metadata().level() == Level::ERROR
-        }
-
-        fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-            self.0.on_event(event, ctx);
-        }
-    }
-
     type Refusing = fn(Told) -> Box<dyn Layer<Registry> + Send + Sync>;
 
     #[test]
     fn what_a_layer_refuses_it_alone_does_not_hear() {
-        let refusals: [(&str, Refusing); 3] = [
+        let refusals: [(&str, Refusing); 2] = [
             ("with_filter", |told| {
                 Box::new(told.with_filter(LevelFilter::ERROR))
             }),
             ("enabled", |told| Box::new(RefusingTheCallsite(told))),
-            ("event_enabled", |told| Box::new(RefusingTheEvent(told))),
         ];
         for (way, refusing) in refusals {
             let (console, told) = (Told::default(), Told::default());
@@ -305,6 +284,29 @@ mod tests {
             assert_eq!(console.events(), ["INFO", "ERROR"], "{way}");
             assert_eq!(told.events(), ["ERROR"], "{way}");
         }
+    }
+
+    /// A layer refusing every event in its `event_enabled`.
+    struct Sampler;
+
+    impl<S: Subscriber> Layer<S> for Sampler {
+        fn event_enabled(&self, _: &Event<'_>, _: Context<'_, S>) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_layer_s_event_enabled_is_not_asked_and_the_next_span_opens() {
+        let told = Told::default();
+        let layer = Sampler.and_then(told.clone().with_filter(LevelFilter::ERROR));
+        with_default(Registry::default().with(BesideConsole::new(layer)), || {
+            tracing::info!(target: TARGET, "a line");
+            tracing::info_span!(target: TARGET, "http.request").in_scope(|| {
+                tracing::error!(target: TARGET, "a failure");
+            });
+        });
+
+        assert_eq!(told.events(), ["ERROR"]);
     }
 
     /// Two records filed as `tracing-log` files one.

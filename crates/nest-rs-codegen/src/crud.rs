@@ -321,13 +321,17 @@ impl CrudDeclaration {
         ))
     }
 
-    /// Refuse a noun when `reads` answers no for every op it names: nothing the
-    /// block generates would read it.
-    pub fn refuse_unread_nouns(&self, reads: impl Fn(CrudOp) -> bool) -> syn::Result<()> {
+    /// Refuse a noun when `reads` answers no for every op it names, `why` saying
+    /// what kept each from reading it.
+    pub fn refuse_unread_nouns(
+        &self,
+        reads: impl Fn(CrudOp) -> bool,
+        why: &str,
+    ) -> syn::Result<()> {
         if let Some(noun) = &self.plural
             && !reads(CrudOp::List)
         {
-            return Err(unread_noun(noun, "plural", "the `list` op"));
+            return Err(unread_noun(noun, "plural", "the `list` op", why));
         }
         if let Some(noun) = &self.singular
             && !BY_THE_SINGULAR.into_iter().any(&reads)
@@ -336,6 +340,7 @@ impl CrudDeclaration {
                 noun,
                 "singular",
                 "the `get`, `create`, `update` and `delete` ops",
+                why,
             ));
         }
         Ok(())
@@ -446,12 +451,11 @@ fn hand_written_op_key(
 }
 
 /// The refusal of a noun no generated op reads.
-fn unread_noun(noun: &Ident, key: &str, named: &str) -> syn::Error {
+fn unread_noun(noun: &Ident, key: &str, named: &str, why: &str) -> syn::Error {
     syn::Error::new(
         noun.span(),
         format!(
-            "{} is the noun of {named}, and nothing this block generates reads it — drop \
-             `{key} = …`",
+            "{} is the noun of {named}, {why} — drop `{key} = …`",
             crate::args::site("crud", Some(key)),
         ),
     )
@@ -577,8 +581,8 @@ fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<Ide
     Err(syn::Error::new(
         written.span(),
         format!(
-            "{}: {noun:?} is no snake_case noun — write lowercase words joined by `_`, and no \
-             Rust keyword, e.g. `{key} = \"{example}\"`",
+            "{}: {noun:?} is no snake_case noun — write lowercase letters and digits, \
+             words joined by `_`, starting with a letter, and no Rust keyword, e.g. `{key} = \"{example}\"`",
             crate::args::site("crud", Some(key)),
         ),
     ))
@@ -1218,29 +1222,34 @@ mod tests {
 
     #[test]
     fn a_noun_no_generated_op_reads_is_refused() {
+        let why = "which `ops` leaves out";
         let plural = parse(quote!(service = S, plural = "countries")).expect("parses");
-        assert!(plural.refuse_unread_nouns(|op| op == CrudOp::List).is_ok());
+        assert!(
+            plural
+                .refuse_unread_nouns(|op| op == CrudOp::List, why)
+                .is_ok()
+        );
         assert_eq!(
             plural
-                .refuse_unread_nouns(|op| op != CrudOp::List)
+                .refuse_unread_nouns(|op| op != CrudOp::List, why)
                 .expect_err("no list reads it")
                 .to_string(),
-            "#[crud] `plural` is the noun of the `list` op, and nothing this block generates \
-             reads it — drop `plural = …`",
+            "#[crud] `plural` is the noun of the `list` op, which `ops` leaves out — drop \
+             `plural = …`",
         );
         let singular = parse(quote!(service = S, singular = "country")).expect("parses");
         assert!(
             singular
-                .refuse_unread_nouns(|op| op == CrudOp::Delete)
+                .refuse_unread_nouns(|op| op == CrudOp::Delete, why)
                 .is_ok()
         );
         assert_eq!(
             singular
-                .refuse_unread_nouns(|op| op == CrudOp::List)
+                .refuse_unread_nouns(|op| op == CrudOp::List, why)
                 .expect_err("the list alone reads no singular")
                 .to_string(),
             "#[crud] `singular` is the noun of the `get`, `create`, `update` and `delete` ops, \
-             and nothing this block generates reads it — drop `singular = …`",
+             which `ops` leaves out — drop `singular = …`",
         );
     }
 

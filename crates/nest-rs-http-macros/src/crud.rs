@@ -42,9 +42,10 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
         })
         .collect();
     let ops = cfg.generated_ops(&existing, |op| op.name().to_owned())?;
-    cfg.refuse_unread_nouns(|op| {
-        ops.generates(op) && cfg.api(op).is_none_or(|api| api.summary.is_none())
-    })?;
+    cfg.refuse_unread_nouns(
+        |op| ops.generates(op) && cfg.api(op).is_none_or(|api| api.summary.is_none()),
+        "and no generated route keeps a default summary to word with it",
+    )?;
     let prefix_check = by_id_path_check(&self_ty, ops);
 
     let edge = controller_host(&self_ty);
@@ -497,6 +498,22 @@ mod tests {
         }
     }
 
+    /// Every published `operationId`, path and status stays where a noun is added.
+    #[test]
+    fn a_noun_moves_nothing_but_the_default_summaries() {
+        let expand = |nouns: TokenStream2| {
+            generated(
+                quote! { service = S, #nouns },
+                parse_quote! { impl CountriesController {} },
+            )
+            .expect("expands")
+        };
+        let written = expand(quote!(singular = "nation", plural = "nations"))
+            .replace("List Nations", "List Country")
+            .replace("Nation", "Country");
+        assert_eq!(written, expand(quote!()));
+    }
+
     #[test]
     fn a_noun_left_out_keeps_the_wording_read_off_the_controller() {
         let out = generated(
@@ -535,8 +552,8 @@ mod tests {
         .expect_err("no default summary reads the plural");
         assert_eq!(
             err.to_string(),
-            "#[crud] `plural` is the noun of the `list` op, and nothing this block generates \
-             reads it — drop `plural = …`",
+            "#[crud] `plural` is the noun of the `list` op, and no generated route keeps a \
+             default summary to word with it — drop `plural = …`",
         );
         let described = generated(
             quote! { service = S, plural = "countries", api(list(description = "x")) },

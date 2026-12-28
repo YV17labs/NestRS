@@ -151,9 +151,10 @@ pub fn operations(args: TokenStream, input: TokenStream) -> TokenStream {
 /// The list is read as that singular and an `s`, so `CountriesResolver` lists
 /// `countrys` until its block writes `plural = "countries"`. `plural` names the
 /// list and `singular` the four others, in snake_case, served in camelCase; one
-/// left out keeps the name read off the resolver. Two nouns giving the list and
-/// another operation one name are refused, and so is a noun whose operations
-/// `ops` leaves out. A method written under the noun takes its operation over.
+/// left out keeps the name read off the resolver. A noun giving the list and
+/// another operation one name is refused, and so is one whose operations `ops`
+/// leaves out. A method overriding an operation is renamed with its noun: under
+/// the old name it is served beside the generated one.
 ///
 /// `#[crud(service = UsersService, singular = "user", plural = "users", ops =
 /// [list, get, ...], paginate = cursor|none)]`, where `service` names the

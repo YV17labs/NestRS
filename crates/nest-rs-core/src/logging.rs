@@ -1602,14 +1602,18 @@ pub fn install_console(settings: &LogSettings) -> bool {
 ///   [`current_span_id`](crate::current_span_id) and
 ///   [`current_actor_id`](crate::current_actor_id).
 /// - **What it refuses, it alone does not hear.** It refuses through
-///   `with_filter` or its `enabled`; what its `register_callsite` or its
-///   `event_enabled` answers is not read.
+///   `with_filter` or its `enabled`, and its filter through its own `enabled`:
+///   neither's `event_enabled` is read, nor what a callsite is answered.
 ///
 /// Any other value reaches it as it was filed, unescaped, and so do the event's
 /// file and line. A record of the `log` crate reaches it under the target
 /// `log`, its own in the field `log.target`, by which a filter judges it. It
-/// runs on the thread that files the event. It hears the events it files
-/// itself: a layer filing one for every event it hears never stops.
+/// hears the events it files itself: a layer filing one for every event it
+/// hears never stops.
+///
+/// It runs on the thread that files the event, which may stand outside the
+/// runtime, and must not panic there: a panic is said on stderr and ends in the
+/// layer, but one raised while a panic hook files its line aborts the process.
 ///
 /// One layer goes in. Several joined with `and_then`, one of which files events
 /// or opens spans while it is told, may disturb the others' filters, which is

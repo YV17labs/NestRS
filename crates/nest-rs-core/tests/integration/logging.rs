@@ -91,6 +91,12 @@ fn logging_child_process() {
         Some("stalled-beside-layer") => {
             let _ = stalled_beside_layer_child();
         }
+        Some("panicking-layer") => {
+            let _ = panicking_layer_child();
+        }
+        Some("stalled-panicking-layer") => {
+            let _ = stalled_panicking_layer_child();
+        }
         Some("app-less-log-logger") => {
             log::set_logger(&STDERR_LOGGER).expect("the child's first `log` logger");
             log::set_max_level(log::LevelFilter::Info);
@@ -256,6 +262,46 @@ async fn stalled_beside_layer_child() -> anyhow::Result<()> {
     file_lines_nobody_reads().await;
     eprintln!("{BESIDE} told={}", count.total());
     wait_for_release().await;
+    Ok(())
+}
+
+/// A layer of an app's own spawning a task for each `warn` it is told, which
+/// panics on a thread outside the runtime.
+struct Spawning;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Spawning {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            tokio::spawn(async {});
+        }
+    }
+}
+
+/// The line a thread outside the runtime files, on which [`Spawning`] panics.
+const OUTSIDE: &str = "a line filed outside the runtime";
+
+/// The line filed once [`Spawning`] panicked.
+const AFTERWARDS: &str = "a line filed after the layer panicked";
+
+/// [`Spawning`] beside the console, told [`OUTSIDE`] by a plain thread.
+#[nest_rs_core::main]
+async fn panicking_layer_child() -> anyhow::Result<()> {
+    install_console_with(&LogSettings::from_env()?, Spawning)?;
+    std::thread::spawn(|| tracing::warn!(target: FIXTURE_TARGET, "{OUTSIDE}"))
+        .join()
+        .expect("the thread filing the line returns");
+    tracing::info!(target: FIXTURE_TARGET, "{AFTERWARDS}");
+    Ok(())
+}
+
+/// [`Spawning`] beside a console whose stdout nobody reads, told the dropped
+/// lines' `warn` by the console's own thread.
+#[nest_rs_core::main]
+async fn stalled_panicking_layer_child() -> anyhow::Result<()> {
+    install_console_with(&LogSettings::from_env()?, Spawning)?;
+    file_lines_nobody_reads().await;
+    wait_for_release().await;
+    tracing::info!(target: FIXTURE_TARGET, "{AFTERWARDS}");
     Ok(())
 }
 
@@ -826,6 +872,46 @@ fn a_line_a_stalled_stdout_drops_is_told_to_the_layer() {
     child.release();
     let (code, _) = child.exit_within(Duration::from_secs(10));
     assert_eq!(code, Some(0));
+}
+
+/// How often the kernel's hook said on stderr that [`Spawning`] panicked.
+fn spawning_panics(child: &mut ChildProcess) -> usize {
+    child
+        .stderr()
+        .iter()
+        .filter(|line| line.starts_with("nestrs: panicked at ") && line.contains("no reactor"))
+        .count()
+}
+
+/// A layer's panic never reaches the code filing the line, and is said on
+/// stderr.
+#[test]
+fn a_layer_s_panic_leaves_the_thread_filing_the_line_running() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "panicking-layer", &console_env());
+
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    let events = console_events(&printed);
+    one_saying(&events, OUTSIDE);
+    one_saying(&events, AFTERWARDS);
+    assert_eq!(spawning_panics(&mut child), 1);
+}
+
+/// Nor does it end the thread writing the console, which files a line itself.
+#[test]
+fn a_layer_s_panic_leaves_the_console_writing() {
+    let mut child =
+        ChildProcess::spawn_unread(CHILD_TEST, "stalled-panicking-layer", &console_env());
+
+    let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+    assert_eq!(said, LOGGED);
+    child.read_stdout();
+    child.expect_line(DROPPED);
+    child.release();
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0));
+    one_saying(&console_events(&printed), AFTERWARDS);
+    assert!(spawning_panics(&mut child) > 0);
 }
 
 /// A layer beside the console hears what an app built afterwards files, and a

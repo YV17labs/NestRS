@@ -1,10 +1,13 @@
 //! [`BesideConsole`], a `tracing` layer of an app's own beside the kernel's
 //! console: told the events the console writes, and nothing else.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use tracing::field::FieldSet;
 use tracing::metadata::Kind;
 use tracing::subscriber::Interest;
 use tracing::{Dispatch, Event, Metadata, Subscriber};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::{Context, Layered, SubscriberExt as _};
 use tracing_subscriber::{Layer, Registry};
 
@@ -50,15 +53,33 @@ impl<L: Layer<Registry>> BesideConsole<L> {
     }
 }
 
+/// A call into an app's layer, whose panic ends here: past it, it would end the
+/// console's thread or the code filing the line, or poison tracing-core's lock.
+fn contained(metadata: Option<&'static Metadata<'static>>, call: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(call)).is_err()
+        && let Some(metadata) = metadata
+    {
+        // Refusing outright clears what the per-layer filters left undecided on
+        // this thread, on which the next span opened panics.
+        let refusing = Registry::default().with(LevelFilter::OFF);
+        refusing.register_callsite(metadata);
+        refusing.enabled(metadata);
+    }
+}
+
 impl<S: Subscriber, L: Layer<Registry>> Layer<S> for BesideConsole<L> {
     fn on_register_dispatch(&self, subscriber: &Dispatch) {
-        Subscriber::on_register_dispatch(&self.0, subscriber);
+        contained(None, || {
+            Subscriber::on_register_dispatch(&self.0, subscriber);
+        });
     }
 
     /// `L` is told of the callsite, and its interest kept from the process.
     fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
         if metadata.is_event() {
-            Subscriber::register_callsite(&self.0, metadata);
+            contained(Some(metadata), || {
+                Subscriber::register_callsite(&self.0, metadata);
+            });
         }
         Interest::always()
     }
@@ -68,10 +89,12 @@ impl<S: Subscriber, L: Layer<Registry>> Layer<S> for BesideConsole<L> {
     // not asked: refusing there, one of two joined layers leaves the other's
     // filter undecided on this thread, and the next span opened panics.
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        said_event(event, |event| {
-            if self.enabled(event) {
-                Subscriber::event(&self.0, event);
-            }
+        contained(Some(event.metadata()), || {
+            said_event(event, |event| {
+                if self.enabled(event) {
+                    Subscriber::event(&self.0, event);
+                }
+            });
         });
     }
 }
@@ -87,7 +110,7 @@ mod tests {
     use tracing::field::{Field, Visit};
     use tracing::span::{Attributes, Id, Record};
     use tracing::subscriber::with_default;
-    use tracing_subscriber::filter::{LevelFilter, Targets};
+    use tracing_subscriber::filter::Targets;
 
     use super::*;
 
@@ -307,6 +330,68 @@ mod tests {
         });
 
         assert_eq!(told.events(), ["ERROR"]);
+    }
+
+    /// Where a layer of an app's own panics.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Panicking {
+        Dispatch,
+        Callsite,
+        Enabled,
+        Event,
+    }
+
+    impl Panicking {
+        fn at(self, at: Self) {
+            assert!(self != at, "the layer panicked");
+        }
+    }
+
+    impl<S: Subscriber> Layer<S> for Panicking {
+        fn on_register_dispatch(&self, _: &Dispatch) {
+            self.at(Self::Dispatch);
+        }
+
+        fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+            self.at(Self::Callsite);
+            Interest::always()
+        }
+
+        fn enabled(&self, _: &Metadata<'_>, _: Context<'_, S>) -> bool {
+            self.at(Self::Enabled);
+            true
+        }
+
+        fn on_event(&self, _: &Event<'_>, _: Context<'_, S>) {
+            self.at(Self::Event);
+        }
+    }
+
+    /// Joined with a filtered layer, told what it takes unless the panic came
+    /// first, its verdict on the event then never read.
+    #[test]
+    fn a_layer_s_panic_ends_there_and_the_next_span_opens() {
+        for (panicking, heard) in [
+            (Panicking::Dispatch, vec!["ERROR"]),
+            (Panicking::Callsite, vec!["ERROR"]),
+            (Panicking::Enabled, vec![]),
+            (Panicking::Event, vec![]),
+        ] {
+            let (console, told) = (Told::default(), Told::default());
+            let layer = panicking.and_then(told.clone().with_filter(LevelFilter::ERROR));
+            let subscriber = Registry::default()
+                .with(console.clone())
+                .with(BesideConsole::new(layer));
+            with_default(subscriber, || {
+                tracing::info!(target: TARGET, "a line");
+                tracing::info_span!(target: TARGET, "http.request").in_scope(|| {
+                    tracing::error!(target: TARGET, "a failure");
+                });
+            });
+
+            assert_eq!(console.events(), ["INFO", "ERROR"], "{panicking:?}");
+            assert_eq!(told.events(), heard, "{panicking:?}");
+        }
     }
 
     /// Two records filed as `tracing-log` files one.

@@ -107,6 +107,9 @@ pub(crate) struct QueuedFactory {
     /// Whether the factory reads `T`'s value rather than builds it — a
     /// `#[config]` from the environment — so its refusal is the boot's.
     pub(crate) reads: bool,
+    /// Whether this default leaves the queue where a collected module lists a
+    /// provider under `T`'s key.
+    pub(crate) yields: bool,
     /// The trait objects bound off `T` once it is present, whoever built it:
     /// this entry's factory, a seed, or the declaration that superseded it.
     pub(crate) derives: Vec<Registrar>,
@@ -1422,6 +1425,7 @@ impl ContainerBuilder {
             after,
             declared: remedy.is_some(),
             reads: false,
+            yields: false,
             derives: Vec::new(),
             factory: boxed,
         };
@@ -1530,6 +1534,20 @@ impl ContainerBuilder {
 
     pub(crate) fn take_factories(&mut self) -> Vec<QueuedFactory> {
         std::mem::take(&mut self.factories)
+    }
+
+    /// Drop each default that yields to a provider a module of this app lists
+    /// under its key, `linked` being every module the binary links.
+    pub(crate) fn yield_to_listed(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        let listed: HashSet<TypeId> = linked
+            .iter()
+            .filter(|module| self.collected_modules.contains(&(module.module)()))
+            .flat_map(|module| module.providers)
+            .map(|provider| (provider.provides)())
+            .collect();
+        self.factories
+            .retain(|queued| !(queued.yields && listed.contains(&queued.id())));
+        self
     }
 
     /// The refusal of the first factory still queued that would provide a type
@@ -1907,7 +1925,7 @@ impl ContainerBuilder {
 pub(crate) mod __private {
     use std::any::TypeId;
     use std::collections::HashSet;
-    use std::sync::PoisonError;
+    use std::sync::{Arc, PoisonError};
 
     use super::{Container, ContainerBuilder, ImportSite, Importer};
     use crate::access::{cycle_from, labelled};
@@ -1940,6 +1958,35 @@ pub(crate) mod __private {
             queued.reads = true;
         }
         builder
+    }
+
+    /// Let the default factory queued last for `T` stand down where a module
+    /// of the app lists a provider under `T`'s key, `Foo as dyn Port`; a
+    /// declaration in its place is left as it is. For a port taking the object
+    /// at its wiring alone: a listed provider is built after every factory ran.
+    pub fn yielding<T: 'static>(mut builder: ContainerBuilder) -> ContainerBuilder {
+        let id = TypeId::of::<T>();
+        let queued = builder
+            .factories
+            .iter_mut()
+            .rfind(|queued| queued.id() == id);
+        if let Some(queued) = queued.filter(|queued| !queued.declared) {
+            queued.yields = true;
+        }
+        builder
+    }
+
+    /// Put `double` in the place of whatever would register `Arc<D>`, which
+    /// claims it and is never built: how a port seats a test's double from its
+    /// own `collect`. One the test itself gave stays.
+    pub fn stand_in<D: ?Sized + Send + Sync + 'static>(
+        builder: ContainerBuilder,
+        double: Arc<D>,
+    ) -> ContainerBuilder {
+        if builder.overrides(TypeId::of::<Arc<D>>()) {
+            return builder;
+        }
+        builder.install_override::<Arc<D>>(Arc::new(double))
     }
 
     /// The chains `container`'s sites composed, which it holds for its life —

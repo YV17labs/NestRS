@@ -981,8 +981,9 @@ async fn assemble(
     let roots: Vec<(TypeId, &'static str)> = modules.iter().map(|h| (h.type_id, h.name)).collect();
     let ids: Vec<TypeId> = roots.iter().map(|(id, _)| *id).collect();
     let reached = reachable_descriptors(&descriptors, &ids);
-    *slot = crate::injected_factory::queue_injected(builder, &reached)
-        .provide(ModuleFolders::from_descriptors(&descriptors, &reached));
+    *slot =
+        crate::injected_factory::queue_injected(builder.yield_to_listed(&descriptors), &reached)
+            .provide(ModuleFolders::from_descriptors(&descriptors, &reached));
     check_contested_declarations(slot)?;
     // Refused as soon as the resource exists, before a later factory's I/O
     // fails on something else first.

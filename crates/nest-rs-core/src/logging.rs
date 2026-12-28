@@ -626,7 +626,6 @@ pub(crate) mod __private {
         let weak = subscriber.downgrade();
         let tried = subscriber.try_init();
         if weak.upgrade().is_none() {
-            // The process's own subscriber, which no fence wraps.
             crate::panic::hold_dispatch_reentrance();
             return false;
         }

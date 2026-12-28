@@ -480,16 +480,16 @@ mod tests {
     #[test]
     fn the_nouns_a_block_writes_word_the_default_summaries() {
         let out = generated(
-            quote! { service = S, singular = "country", plural = "countries" },
+            quote! { service = S, singular = "nation", plural = "nations" },
             parse_quote! { impl CountriesController {} },
         )
         .expect("expands");
         for summary in [
-            "List Countries",
-            "Fetch Country by id",
-            "Create Country",
-            "Update Country by id",
-            "Delete Country by id",
+            "List Nations",
+            "Fetch Nation by id",
+            "Create Nation",
+            "Update Nation by id",
+            "Delete Nation by id",
         ] {
             assert!(
                 out.contains(&format!("summary = \"{summary}\"")),
@@ -508,7 +508,9 @@ mod tests {
             )
             .expect("expands")
         };
-        let written = expand(quote!(singular = "nation", plural = "nations"))
+        let written = expand(quote!(singular = "nation", plural = "nations"));
+        assert!(written.contains("List Nations"), "{written}");
+        let written = written
             .replace("Nations", "Countries")
             .replace("Nation", "Country");
         assert_eq!(written, expand(quote!()));
@@ -556,12 +558,12 @@ mod tests {
              default summary to word with it — drop `plural = …`",
         );
         let described = generated(
-            quote! { service = S, plural = "countries", api(list(description = "x")) },
+            quote! { service = S, plural = "nations", api(list(description = "x")) },
             bare.clone(),
         )
         .expect("the default summary still reads the plural");
         assert!(
-            described.contains("summary = \"List Countries\" , description = \"x\""),
+            described.contains("summary = \"List Nations\" , description = \"x\""),
             "{described}"
         );
 

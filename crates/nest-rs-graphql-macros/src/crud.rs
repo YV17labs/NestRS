@@ -335,15 +335,19 @@ mod tests {
     }
 
     #[test]
-    fn a_method_written_under_the_plural_takes_the_list_over() {
+    fn a_method_written_under_the_list_s_name_takes_it_over() {
         let item: ItemImpl = parse_quote! {
             impl CountriesResolver {
                 async fn countries(&self) -> Vec<Country> { Vec::new() }
             }
         };
-        let args = quote! { service = CountriesService, plural = "countries" };
-        let out = generated(args.clone(), item.clone()).expect("the key stays accepted");
+        let args = quote! { service = CountriesService };
+        let out = generated(args.clone(), item.clone()).expect("expands");
         assert_eq!(out.matches("fn countries (").count(), 1, "{out}");
+
+        let renamed = generated(quote! { #args, plural = "nations" }, item.clone())
+            .expect("the block's own method stays beside the generated list");
+        assert!(renamed.contains("fn nations ("), "{renamed}");
 
         let err = generated(quote! { #args, paginate = none }, item)
             .expect_err("a `paginate` beside a hand-written list must fail to expand");

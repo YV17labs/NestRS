@@ -146,7 +146,8 @@ pub fn operations(args: TokenStream, input: TokenStream) -> TokenStream {
 /// Generates the CRUD operations of a resolver; it stands in for
 /// `#[operations]`, never beside it. Operation names derive from the resolver's
 /// name without `Resolver`: the list's is that name, the others' its singular
-/// (`CountriesResolver` → `countries`/`country`/`create_country`/…).
+/// (`CountriesResolver` → `countries`/`country`/`create_country`/…). A resolver
+/// already in the singular lists under it and an `s` (`UserResolver` → `users`).
 ///
 /// Where that name gives the wrong noun, the block writes it: `plural` names
 /// the list and `singular` the four others, in snake_case, served in camelCase; one

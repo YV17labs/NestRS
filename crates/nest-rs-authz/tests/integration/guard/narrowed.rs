@@ -13,16 +13,18 @@ use nest_rs_core::{
     interceptor, module,
 };
 use nest_rs_graphql::async_graphql::dataloader::DataLoader;
-use nest_rs_graphql::async_graphql::{OutputType as _, SimpleObject};
+use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
+use nest_rs_graphql::async_graphql::{OutputType as _, Result as GqlResult, SimpleObject};
 use nest_rs_graphql::{
     GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
-use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
+use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_testing::TestApp;
+use nest_rs_testing::ws::{WsFrame, WsSocket};
 use serde_json::{Value, json};
 
-use super::gear;
+use super::{FirstGear, gear, gears};
 use crate::graphql::query;
 use crate::widget::{self, Widget};
 
@@ -126,7 +128,7 @@ impl Gears {
     }
 }
 
-/// Holds what it opens to its own rules, ahead of any host's guards.
+/// Holds what it opens to its own rules, built anew at each unit, ahead of any host's guards.
 #[interceptor(stage = unit)]
 #[derive(Default, Layer)]
 struct Tenant;
@@ -135,8 +137,12 @@ struct Tenant;
 impl Interceptor for Tenant {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let mut rules = AbilityBuilder::new();
-        rules.can(Action::Read, widget::Entity);
-        let rules = Arc::new(rules.build().expect("one grant builds"));
+        for id in [1, 3] {
+            rules
+                .can(Action::Read, widget::Entity)
+                .when(|p| p.eq(widget::Column::Id, id));
+        }
+        let rules = Arc::new(rules.build().expect("two grants build"));
         with_ability(rules, next.run(cx)).await
     }
 }
@@ -178,6 +184,25 @@ impl RacksResolver {
     #[use_interceptors(Tenant)]
     async fn tenant_rack(&self) -> Rack {
         Rack { id: 1 }
+    }
+
+    #[subscription]
+    #[authorize(Read, widget::Entity)]
+    async fn rack_stream(&self, n: i32) -> impl Stream<Item = Rack> {
+        stream::iter((0..n).map(|id| Rack { id }))
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant(&self, parent: &Rack) -> Rack {
+        parent.clone()
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant_seeded(&self, parent: &Rack, _gears: &DataLoader<GearsByShelf>) -> i32 {
+        LOADERS.fetch_max(Arc::strong_count(&self.gears), Ordering::Relaxed);
+        parent.id
     }
 
     #[field_resolver]
@@ -265,30 +290,64 @@ async fn app() -> TestApp {
         .expect("hosts naming two policies boot")
 }
 
-/// The condition read under `levels` fields whose hosts alternate the two policies.
-async fn condition_under(app: &TestApp, levels: usize) -> Value {
-    let fields = ["nameless", "whole"].into_iter().cycle().take(levels);
+/// The condition read under `levels` fields narrowing what they hold, one of `narrowed` after
+/// the other.
+async fn condition_under(app: &TestApp, narrowed: [&str; 2], levels: usize) -> Value {
+    let fields = narrowed.into_iter().cycle().take(levels);
     let nested = fields.fold(String::from("racks(n: 1)"), |nested, field| {
         format!("{nested} {{ {field}")
     });
     let document = format!("{{ {nested} {{ condition }} {}", "}".repeat(levels + 1));
     let mut at = &query(app, "reader", &document).await["data"]["racks"][0];
     while at["condition"].is_null() {
-        at = match (&at["nameless"], &at["whole"]) {
-            (Value::Null, Value::Null) => panic!("{document} answers no condition"),
-            (Value::Null, whole) => whole,
-            (nameless, _) => nameless,
-        };
+        at = narrowed
+            .iter()
+            .map(|field| &at[field])
+            .find(|nested| !nested.is_null())
+            .unwrap_or_else(|| panic!("{document} answers no condition"));
     }
     at["condition"].clone()
 }
 
-#[tokio::test]
-async fn twelve_levels_under_two_policies_hold_the_grants_of_one() {
-    let app = app().await;
+/// Run `nested` where its levels fit: unoptimized, one takes about 160 KiB, and a test's thread
+/// has 2 MiB.
+fn on_a_deep_stack(nested: impl AsyncFnOnce() + Send + 'static) {
+    let deep = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime starts")
+                .block_on(nested());
+        })
+        .expect("a thread starts");
+    if let Err(panicked) = deep.join() {
+        std::panic::resume_unwind(panicked);
+    }
+}
 
-    let once = condition_under(&app, 1).await;
-    assert_eq!(condition_under(&app, 12).await, once);
+#[test]
+fn twelve_levels_under_two_policies_hold_the_grants_of_one() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        let policies = ["nameless", "whole"];
+        let once = condition_under(&app, policies, 1).await;
+        assert_eq!(condition_under(&app, policies, 12).await, once);
+    });
+}
+
+#[test]
+fn twelve_levels_an_interceptor_narrows_alike_hold_the_grants_of_one() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        for narrowed in [["tenant", "tenant"], ["tenant", "nameless"]] {
+            let both = condition_under(&app, narrowed, 2).await;
+            assert_eq!(condition_under(&app, narrowed, 12).await, both);
+        }
+    });
 }
 
 /// Each parent's field shares the ability its host narrowed the first one's to, whether that
@@ -311,6 +370,33 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
     let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
     assert_eq!(batches.iter().sum::<usize>(), 100);
     assert!(batches.len() < 10, "{batches:?}");
+}
+
+/// An interceptor building its rules anew at each field narrows a list's rows, and a
+/// subscription's, to one ability.
+#[tokio::test]
+async fn a_list_an_interceptor_narrows_field_by_field_reads_through_one_set_of_loaders() {
+    let app = app().await;
+
+    let all = query(&app, "reader", "{ racks(n: 20000) { tenantSeeded } }").await;
+    assert_eq!(all["data"]["racks"][19_999]["tenantSeeded"], 19_999);
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
+
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    let mut socket = app
+        .graphql_socket()
+        .ability(Arc::new(rules.build().expect("one grant builds")))
+        .open();
+    socket.connect().await;
+    socket.subscribe("1", "subscription { rackStream(n: 100) { tenantSeeded } }");
+    for id in 0..100 {
+        let item = socket.next_item("1").await.expect("an item a rack");
+        assert_eq!(item["data"]["rackStream"]["tenantSeeded"], id, "{item}");
+    }
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
 }
 
 /// Its root is public, its nested field's host names a policy of its own: the visitor reads
@@ -356,4 +442,117 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
             { "engraved": { "id": 1, "name": null }, "sizes": ["small", "large"] },
         ] } }),
     );
+}
+
+#[derive(SimpleObject, Clone)]
+struct Crate {
+    id: i32,
+    gears: Vec<Widget>,
+}
+
+#[resolver]
+struct CratesResolver;
+
+#[operations]
+impl CratesResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn crated_gears(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first_crated_gear(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscription]
+    #[authorize(Read, widget::Entity)]
+    async fn gears_crated(&self) -> impl Stream<Item = Widget> {
+        stream::iter(gears())
+    }
+
+    #[entity]
+    #[authorize(Read, widget::Entity)]
+    async fn crate_by_id(&self, id: i32) -> GqlResult<Crate> {
+        Ok(Crate { id, gears: gears() })
+    }
+}
+
+#[module(
+    imports = [
+        GraphqlModule::for_root(GraphqlConfig { federation: true, ..GraphqlConfig::default() }),
+    ],
+    providers = [
+        WholeRules,
+        WholeGuard,
+        NamelessRules,
+        NamelessGuard,
+        IdentifiesReader,
+        GlobalGuards<(IdentifiesReader, WholeGuard)>,
+        EndpointGuards<GraphqlView, (NamelessGuard,)>,
+        FirstGear,
+        CratesResolver,
+    ],
+)]
+struct CratesModule;
+
+async fn next_message(socket: &mut WsSocket) -> Value {
+    match socket.next_frame().await {
+        Some(WsFrame::Text(text)) => serde_json::from_str(&text).expect("a protocol message"),
+        other => panic!("expected a protocol message, got {other:?}"),
+    }
+}
+
+/// The pool folds into each field's chain after its request ran the endpoint's guards, and gives
+/// back nothing they withheld, whichever root the field stands under.
+#[tokio::test]
+async fn a_column_the_endpoint_s_policy_withholds_is_withheld_whatever_the_pool_s_reads() {
+    let app = TestApp::builder()
+        .module::<CratesModule>()
+        .build_ws()
+        .await
+        .expect("an endpoint naming its own policy boots under the pool");
+    let nameless = json!([{ "id": 1, "name": null }, { "id": 2, "name": null }]);
+
+    let document = r#"{
+        cratedGears { id name }
+        firstCratedGear { id name }
+        _entities(representations: [{ __typename: "Crate", id: 7 }]) {
+            ... on Crate { gears { id name } }
+        }
+    }"#;
+    let mut socket = app
+        .socket("/graphql")
+        .header("sec-websocket-protocol", "graphql-transport-ws")
+        .header("x-role", "reader")
+        .connect()
+        .await;
+    socket.send_text(r#"{"type":"connection_init"}"#).await;
+    assert_eq!(next_message(&mut socket).await["type"], "connection_ack");
+    let ask = |id: &str, query: &str| {
+        json!({ "id": id, "type": "subscribe", "payload": { "query": query } }).to_string()
+    };
+
+    socket.send_text(ask("1", document)).await;
+    let roots = next_message(&mut socket).await;
+    assert_eq!(
+        roots["payload"],
+        json!({ "data": {
+            "cratedGears": nameless,
+            "firstCratedGear": [{ "id": 1, "name": null }],
+            "_entities": [{ "gears": nameless }],
+        } }),
+    );
+    assert_eq!(next_message(&mut socket).await["type"], "complete");
+
+    socket
+        .send_text(ask("2", "subscription { gearsCrated { id name } }"))
+        .await;
+    for gear in nameless.as_array().expect("two gears") {
+        let item = next_message(&mut socket).await;
+        assert_eq!(item["payload"], json!({ "data": { "gearsCrated": gear } }));
+    }
 }

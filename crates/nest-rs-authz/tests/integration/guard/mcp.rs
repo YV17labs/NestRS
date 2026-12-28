@@ -12,7 +12,7 @@ use nest_rs_http::EndpointGuards;
 use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::{LogCapture, TestApp, mcp::call_tool};
 
-use super::{assert_refused_at_the_request, gear, rules_read};
+use super::{FirstGear, assert_refused_at_the_request, gear, gears, rules_read};
 use crate::widget::{self, Widget};
 
 const PATH: &str = "/mcp/guard";
@@ -392,6 +392,11 @@ impl AbilityFactory for UnnamedRules {
 
 type UnnamedGuard = AbilityGuard<UnnamedRules>;
 
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct Gears {
+    gears: Vec<Widget>,
+}
+
 #[mcp(path = "/mcp/guard")]
 #[derive(Clone, Default)]
 struct WholeTool;
@@ -403,6 +408,14 @@ impl WholeTool {
     #[authorize(Read, widget::Entity)]
     async fn whole(&self) -> Result<Json<Widget>, McpError> {
         Ok(Json(gear()))
+    }
+
+    /// The first widget, whole.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first_whole(&self) -> Result<Json<Gears>, McpError> {
+        Ok(Json(Gears { gears: gears() }))
     }
 }
 
@@ -419,6 +432,14 @@ impl UnnamedTool {
     async fn unnamed(&self) -> Result<Json<Widget>, McpError> {
         Ok(Json(gear()))
     }
+
+    /// The first widget, its name withheld.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first(&self) -> Result<Json<Gears>, McpError> {
+        Ok(Json(Gears { gears: gears() }))
+    }
 }
 
 #[module(providers = [
@@ -428,6 +449,7 @@ impl UnnamedTool {
     AuthzGuard,
     UnnamedGuard,
     EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+    FirstGear,
     WholeTool,
     UnnamedTool,
 ])]
@@ -444,4 +466,63 @@ async fn a_column_a_host_s_policy_withholds_is_withheld_whatever_its_request_ran
     assert!(whole.contains(r#""name":"gear""#), "{whole}");
     let unnamed = call_tool(app.http(), PATH, "unnamed", None).await;
     assert!(unnamed.contains(r#""name":null"#), "{unnamed}");
+}
+
+/// An ability narrowed around an operation leaves its host's policy on, and never widens it.
+#[tokio::test]
+async fn an_ability_narrowed_around_an_operation_only_narrows_it() {
+    let app = TestApp::for_module::<UnnamedModule>()
+        .await
+        .expect("a host binding its own policy boots");
+
+    let whole = call_tool(app.http(), PATH, "first_whole", None).await;
+    assert!(
+        whole.contains(r#""gears":[{"id":1,"name":"gear"}]"#),
+        "{whole}"
+    );
+    let unnamed = call_tool(app.http(), PATH, "first", None).await;
+    assert!(
+        unnamed.contains(r#""gears":[{"id":1,"name":null}]"#),
+        "{unnamed}"
+    );
+}
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    GlobalGuards<(ActorGuard, AuthzGuard)>,
+    EndpointGuards<McpView, (UnnamedGuard,)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnnamedUnderThePool;
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    GlobalGuards<(ActorGuard, UnnamedGuard)>,
+    EndpointGuards<McpView, (AuthzGuard,)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnderTheUnnamedPool;
+
+/// The pool folds into the operation's chain after its request ran the endpoint's guards, and
+/// neither gives back what the other withheld.
+#[tokio::test]
+async fn a_column_the_pool_s_policy_or_the_endpoint_s_withholds_is_withheld() {
+    for app in [
+        TestApp::for_module::<UnnamedUnderThePool>().await,
+        TestApp::for_module::<UnderTheUnnamedPool>().await,
+    ] {
+        let app = app.expect("an endpoint naming its own policy boots under the pool");
+        let whole = call_tool(app.http(), PATH, "whole", None).await;
+        assert!(whole.contains(r#""name":null"#), "{whole}");
+    }
 }

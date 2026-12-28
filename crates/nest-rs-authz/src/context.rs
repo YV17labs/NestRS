@@ -11,7 +11,7 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
-use crate::narrowing::Narrowing;
+use crate::narrowing::Narrowings;
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
@@ -21,24 +21,25 @@ pub struct AmbientAbility {
     pub(crate) held: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
-    /// What it is narrowed to under each further policy, kept so that every unit
-    /// one policy narrows holds one ability, and one set of loaders.
-    #[cfg_attr(
-        not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
-        expect(
-            dead_code,
-            reason = "only an ability guard narrows, and it takes an edge"
-        )
-    )]
-    pub(crate) narrowings: Mutex<Vec<Narrowing>>,
+    /// The abilities it is what all of them allow: narrowed by one of them again, it is itself.
+    pub(crate) parts: Vec<Arc<Ability>>,
+    /// What it is narrowed to under each further policy and each ability given, kept so that
+    /// every unit one of them narrows holds one ability, and one set of loaders.
+    pub(crate) narrowings: Mutex<Narrowings>,
 }
 
 impl AmbientAbility {
     /// `ability`, held as a guard attaches the caller's, whatever policy an ability guard
     /// reading it decides under.
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
+        Self::of(Some(ability.into()))
+    }
+
+    /// `held`, no policy named.
+    fn of(held: Option<Arc<Ability>>) -> Self {
         Self {
-            held: Some(ability.into()),
+            parts: held.iter().cloned().collect(),
+            held,
             policies: Vec::new(),
             narrowings: Mutex::default(),
         }
@@ -152,6 +153,9 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
+/// Every unit given the same rules, built anew or not, runs under one ability, so a
+/// GraphQL list's fields each narrowed alike load in one batch.
+///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.
 ///
@@ -163,16 +167,7 @@ impl AmbientValue for VisitorReadNamed {}
 /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
 /// ```
 pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
-        move || {
-            Arc::new(AmbientAbility {
-                held: narrowed(ability),
-                policies: policies_held(),
-                narrowings: Mutex::default(),
-            })
-        },
-        fut,
-    )
+    nest_rs_core::__private::with_ambient_from(move || narrowed(ability), fut)
 }
 
 /// The policies of the ability the running unit holds.
@@ -184,11 +179,13 @@ fn policies_held() -> Vec<TypeId> {
 
 /// What [`with_ability`] installs where it runs: the intersection with the
 /// ability held, `ability` in a job holding none, and nothing elsewhere.
-fn narrowed(ability: Arc<Ability>) -> Option<Arc<Ability>> {
-    match installed() {
-        Some(held) if Arc::ptr_eq(&held, &ability) => Some(held),
-        Some(held) => Some(Arc::new(held.intersection(&ability))),
-        None => (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
+fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
+    let running = nest_rs_core::ambient::<AmbientAbility>();
+    match running.and_then(|running| running.ability().map(|held| (running, held))) {
+        Some((running, held)) => running.narrowed_to(&held, ability),
+        None => Arc::new(AmbientAbility::of(
+            (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
+        )),
     }
 }
 

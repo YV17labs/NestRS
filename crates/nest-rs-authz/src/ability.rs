@@ -57,7 +57,7 @@ pub(crate) enum Provenance {
 }
 
 /// Which columns of a subject a grant permits.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FieldSet {
     /// No restriction — every column is permitted.
@@ -111,6 +111,7 @@ impl FieldSet {
 /// values are known then); the typed [`Predicate`] is kept type-erased for the
 /// in-memory check, downcast at the call site where the subject type is known,
 /// and absent from a rule no `when` narrowed, which holds for every row.
+#[derive(PartialEq)]
 pub(crate) struct Rule {
     pub(crate) inverted: bool,
     pub(crate) condition: Condition,
@@ -176,6 +177,22 @@ pub(crate) enum When {
     Predicate(Arc<dyn Any + Send + Sync>),
     /// Two narrowings a row meets only by meeting both.
     Both(Arc<When>, Arc<When>),
+}
+
+/// Read beside the [`Rule`]'s condition alone, which says every column and value: what is left is
+/// whose predicate each is.
+impl PartialEq for When {
+    fn eq(&self, other: &When) -> bool {
+        match (self, other) {
+            (When::Predicate(mine), When::Predicate(theirs)) => {
+                (**mine).type_id() == (**theirs).type_id()
+            }
+            (When::Both(mine, theirs), When::Both(other_mine, other_theirs)) => {
+                mine == other_mine && theirs == other_theirs
+            }
+            _ => false,
+        }
+    }
 }
 
 impl When {
@@ -280,6 +297,14 @@ impl Ability {
     /// Which ability this is: two hold one id only if they are one.
     pub(crate) fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Whether `other` answers every question as this one does, whichever was built first.
+    pub(crate) fn rules_as(&self, other: &Ability) -> bool {
+        self.id == other.id
+            || (self.visitor == other.visitor
+                && self.rules == other.rules
+                && self.withheld == other.withheld)
     }
 
     pub(crate) fn add_rule(&mut self, action: Action, subject: TypeId, rule: Rule) {
@@ -1085,6 +1110,54 @@ mod tests {
                 let mut cols: Vec<_> = cols.into_iter().collect();
                 cols.sort_unstable();
                 Some(cols)
+            }
+        }
+    }
+
+    #[test]
+    fn two_abilities_are_one_where_every_rule_reads_alike() {
+        let variants: [fn(&mut crate::AbilityBuilder); 7] = [
+            |_| {},
+            |b| drop(b.can(Action::Update, post::Entity)),
+            |b| drop(b.cannot(Action::Update, post::Entity)),
+            |b| {
+                b.can(Action::Update, post::Entity)
+                    .when(|p| p.eq(post::Column::Id, 1));
+            },
+            |b| {
+                b.can(Action::Update, post::Entity)
+                    .when(|p| p.eq(post::Column::Id, 2));
+            },
+            |b| {
+                b.can(Action::Update, post::Entity)
+                    .fields([post::Column::Id]);
+            },
+            |b| {
+                b.can(Action::Update, post::Entity)
+                    .requires_scope(Scope::new("posts:write"));
+            },
+        ];
+        let builder = |write: fn(&mut crate::AbilityBuilder)| {
+            let mut b = crate::AbilityBuilder::new().with_granted_scopes(Some(Arc::new([])));
+            write(&mut b);
+            b
+        };
+        let abilities = || {
+            variants.iter().flat_map(|&write| {
+                [
+                    builder(write).build().unwrap(),
+                    builder(write).build_visitor().unwrap(),
+                ]
+            })
+        };
+
+        for (at, mine) in abilities().enumerate() {
+            for (other_at, theirs) in abilities().enumerate() {
+                assert_eq!(
+                    mine.rules_as(&theirs),
+                    at == other_at,
+                    "{at} and {other_at}"
+                );
             }
         }
     }

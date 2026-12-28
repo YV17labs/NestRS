@@ -13,6 +13,29 @@ mod narrowed;
 #[cfg(feature = "ws")]
 mod ws;
 
+/// Narrows the unit it opens to the first gear, ahead of any host's guards.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::interceptor(stage = unit)]
+#[derive(Default, nest_rs_core::Layer)]
+struct FirstGear;
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::async_trait]
+impl nest_rs_core::Interceptor for FirstGear {
+    async fn intercept(
+        &self,
+        cx: &mut nest_rs_core::UnitContext<'_>,
+        next: nest_rs_core::Next<'_>,
+    ) -> nest_rs_core::Outcome {
+        let mut rules = nest_rs_authz::AbilityBuilder::new();
+        rules
+            .can(nest_rs_authz::Action::Read, crate::widget::Entity)
+            .when(|p| p.eq(crate::widget::Column::Id, 1));
+        let rules = std::sync::Arc::new(rules.build().expect("one grant builds"));
+        nest_rs_authz::with_ability(rules, next.run(cx)).await
+    }
+}
+
 /// The rules the running unit reads under, in words a test asserts on: whose
 /// they are, and whether they hold the one grant only a visitor's fixture writes.
 #[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
@@ -52,4 +75,20 @@ fn gear() -> crate::widget::Widget {
         name: "gear".into(),
         secret: "s".into(),
     })
+}
+
+/// The gears the running unit may read, two in all, as a filtered query answers them.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+fn gears() -> Vec<crate::widget::Widget> {
+    let ability = nest_rs_authz::current_ability().expect("the guard attached an ability");
+    [1, 2]
+        .map(|id| crate::widget::Model {
+            id,
+            name: "gear".into(),
+            secret: "s".into(),
+        })
+        .iter()
+        .filter(|gear| ability.can::<crate::widget::Entity>(nest_rs_authz::Action::Read, gear))
+        .map(crate::widget::Widget::from)
+        .collect()
 }

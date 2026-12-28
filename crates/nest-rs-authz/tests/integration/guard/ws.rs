@@ -8,8 +8,9 @@ use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::HttpView;
 use nest_rs_testing::{LogCapture, TestApp};
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
+use serde_json::json;
 
-use super::{assert_refused_at_the_request, gear, rules_read};
+use super::{FirstGear, assert_refused_at_the_request, gear, gears, rules_read};
 use crate::widget::{self, Widget};
 use crate::ws::message_as;
 
@@ -229,11 +230,26 @@ impl UnnamedGateway {
     async fn unnamed(&self) -> Widget {
         gear()
     }
+
+    #[subscribe_message("first")]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscribe_message("first_unnamed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(UnnamedGuard)]
+    #[use_interceptors(FirstGear)]
+    async fn first_unnamed(&self) -> Vec<Widget> {
+        gears()
+    }
 }
 
 #[module(
     imports = [WsModule],
-    providers = [Rules, UnnamedRules, ActorGuard, AuthzGuard, UnnamedGuard, UnnamedGateway],
+    providers = [Rules, UnnamedRules, ActorGuard, AuthzGuard, UnnamedGuard, FirstGear, UnnamedGateway],
 )]
 struct UnnamedModule;
 
@@ -251,6 +267,27 @@ async fn a_column_a_message_s_policy_withholds_is_withheld_whatever_its_gateway_
     let unnamed = message_as(&app, "/ws/guard/unnamed", None, "unnamed").await;
     assert_eq!(unnamed["data"]["id"], 1, "{unnamed}");
     assert!(unnamed["data"]["name"].is_null(), "{unnamed}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+/// An ability narrowed around a message leaves the message's policy on, and never widens it.
+#[tokio::test]
+async fn an_ability_narrowed_around_a_message_only_narrows_it() {
+    let app = TestApp::builder()
+        .module::<UnnamedModule>()
+        .build_ws()
+        .await
+        .expect("a message binding its own policy boots");
+
+    for (event, name) in [("first", json!("gear")), ("first_unnamed", json!(null))] {
+        let answer = message_as(&app, "/ws/guard/unnamed", None, event).await;
+        assert_eq!(
+            answer["data"],
+            json!([{ "id": 1, "name": name }]),
+            "{event}"
+        );
+    }
 
     app.shutdown().await.expect("the transport stops cleanly");
 }

@@ -13,10 +13,14 @@ span reaches it, whose fields hold what a client addressed.
 
 - **It stands on a `Registry` of its own**, so no span is there to read, and
   what it refuses costs the console nothing.
-- **It refuses by its filter or its `enabled`, and by nothing else.** Its
-  `event_enabled` is not asked: refused there by one of several joined layers, a
-  per-layer filter's verdict stays on the thread, and the next span opened panics
-  in a debug build.
+- **It refuses by its filter's `enabled` or its own, and by nothing else.**
+  Neither's `event_enabled` is asked: refused there by one of several joined
+  layers, a per-layer filter's verdict stays on the thread, and the next span
+  opened panics in a debug build.
+- **Its panic ends in it**, at every call into it. Seen: a `tokio::spawn` in
+  `on_event`, on a thread outside the runtime, ended the thread writing the
+  console, silent for the rest of the process, and unwound the code filing the
+  line. The panic hook says it on stderr, as any panic inside the subscriber.
 
 Refused:
 

@@ -442,6 +442,9 @@ async fn main() -> Result<()> {
 }
 ```
 
+The channel only queues a report: one filed just before the process exits may
+never be posted.
+
 What the console withholds never reaches the layer: a line `RUST_LOG` or a
 [library's clamp](#opening-a-librarys-lines) closes, whatever the layer's own
 filter, a value an error quotes, and any span. It does hear a line a

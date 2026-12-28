@@ -740,6 +740,11 @@ and `welcome.fr.html`, and its field `language` says which one its reader reads
 field holds, both carried by the mail
 ([Showing an image](https://nestrs.dev/main/mail/templates/#showing-an-image)).
 
+A page another tool wrote is a mail as it stands: pasted in a template opening with
+`<!doctype html>`, or held by the app as it sends, rendered from MJML for instance, and written
+by `<!doctype html>{{ page|safe }}`
+([Taking a page the app made](https://nestrs.dev/main/mail/templates/#taking-a-page-the-app-made)).
+
 `nestrs g mail posts/post_published` writes a mail, its HTML and a test in which `preview` draws
 it on a page to open in a browser. In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail
 the app sends as such a page, listed in `target/mail/mails.html`, and sends none

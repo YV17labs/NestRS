@@ -403,7 +403,7 @@ struct RenderedMail<'a> {
     page: &'a str,
 }
 
-/// As MJML renders one.
+/// A page as MJML renders it.
 const RENDERED: &str = r#"<!doctype html><html lang="en"><head><title>Launch</title>
 <!--[if !mso]><!--><meta http-equiv="X-UA-Compatible" content="IE=edge"><!--<![endif]-->
 <style type="text/css">@media only screen and (min-width:480px) { .half { width:50% !important; } }</style></head>

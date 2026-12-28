@@ -83,7 +83,9 @@ mod template;
 /// `<div>` and spaces around a padded link's words, in comments no other client reads.
 ///
 /// A template opening with `<!doctype html>` is a page of its own, written by another tool:
-/// nothing stands around it, and its styles stay where they are.
+/// nothing stands around it, and its styles stay where they are. `<!doctype html>{{ page|safe }}`
+/// is one the app holds whole as it sends: `page`, given without its own doctype, leaves as it
+/// stands, and nothing of it is checked.
 ///
 /// # In several languages
 ///

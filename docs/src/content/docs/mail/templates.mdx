@@ -280,6 +280,37 @@ No layout and no style is added, and any element the tool wrote is taken but tho
 something. Give words that must stay hidden a `style="display: none"` of their own: the plain
 text is read without the page's `<style>`, so a class hides nothing from it.
 
+### Taking a page the app made
+
+A page the app holds whole, rendered from MJML as the mail is sent or kept in a database, is a
+field like any other, and the template is one line:
+
+```rust title="crates/features/src/newsletter/mails/campaign.rs"
+use nest_rs::mail::mail;
+
+#[mail(subject = "{title}", html, unsubscribe = "{leave}")]
+pub struct CampaignMail<'a> {
+    pub title: &'a str,
+    /// A whole page, without its doctype.
+    pub page: &'a str,
+    pub leave: String,
+}
+```
+
+```html title="crates/features/src/newsletter/mails/campaign.html"
+<!doctype html>{{ page|safe }}
+```
+
+The page leaves as it stands, its `@media` rules and its Outlook comments included, and the
+plain text is read off it.
+
+The template opens with the doctype itself: without it, the page lands inside the layout. The
+page comes without its own, or the mail holds two: what the `mrml` crate renders is given as
+`page.trim_start_matches("<!doctype html>")`.
+
+Nothing checks what goes through [`safe`](#writing-html-the-app-made), so a page holding what a
+user typed is yours to sanitize first.
+
 ## Writing in several languages
 
 ### Naming the languages

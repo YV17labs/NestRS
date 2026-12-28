@@ -1,6 +1,6 @@
 error: `#[wire_enum(graphql)]` expands into `nest_rs::graphql`, which this build does not enable. Add the feature to Cargo.toml:
 
-           nest-rs = { version = "7.0", features = ["graphql"] }
+           nest-rs = { version = "7.1", features = ["graphql"] }
  --> tests/integration/diagnostics/core/alone/wire_enum_graphql_without_graphql.rs:8:1
   |
 8 | #[wire_enum(graphql)]

@@ -145,7 +145,7 @@ impl OrgsController {}
   leaves out or one you write by hand fails the build — give your method its
   own `#[api]` — and a resolver refuses the key: a GraphQL field you want
   described is one you write, with its doc comment.
-- `singular` and `plural` write the resource's nouns where the host's name gives
+- `singular` and `plural`, from 7.1, write the resource's nouns where the host's name gives
   the wrong ones, in snake_case (`blog_categories`): `plural` is the list's and
   `singular` the four others'. They name a resolver's operations
   ([The GraphQL twin](#the-graphql-twin)) and word a controller's default

@@ -392,6 +392,69 @@ past it the rest is lost and stderr says so. A process not on
 `#[nest_rs::main]`, a test binary, writes stdout directly, and a `println!`
 skips the queue, so it can appear before lines filed earlier.
 
+## Adding a layer of your own
+
+An error tracker, a file or a counter hears the console's events through a
+`tracing-subscriber` layer of yours (`cargo add tracing-subscriber`). This one
+hands each event to a task that posts it:
+
+```rust title="apps/api/src/error_tracker.rs"
+#[derive(Default)]
+pub struct Report {
+    pub trace_id: Option<TraceId>,
+    pub message: String,
+    pub error: Option<String>,
+}
+
+impl Visit for Report {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        match field.name() {
+            "message" => self.message = format!("{value:?}"),
+            "error" => self.error = Some(format!("{value:?}")),
+            _ => {}
+        }
+    }
+}
+
+pub struct ErrorTracker(pub Sender<Report>);
+
+impl<S: Subscriber> Layer<S> for ErrorTracker {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let mut report = Report { trace_id: current_trace_id(), ..Report::default() };
+        event.record(&mut report);
+        // A full channel drops the report: the unit filing the line never waits.
+        let _ = self.0.try_send(report);
+    }
+}
+```
+
+`main` installs it beside the console, before anything else sets a subscriber:
+
+```rust title="apps/api/src/main.rs"
+#[nest_rs::main]
+async fn main() -> Result<()> {
+    let (reports, received) = tokio::sync::mpsc::channel(256);
+    let tracker = ErrorTracker(reports).with_filter(LevelFilter::ERROR);
+    install_console_with(&LogSettings::from_env()?, tracker)?;
+    tokio::spawn(error_tracker::post(received));
+
+    App::builder().module::<ApiModule>().build().await?.run().await
+}
+```
+
+The channel only queues a report: one filed just before the process exits may
+never be posted.
+
+What the console withholds never reaches the layer: a line `RUST_LOG` or a
+[library's clamp](#opening-a-librarys-lines) closes, whatever the layer's own
+filter, a value an error quotes, and any span. It does hear a line a
+[stalled console](#a-console-that-stalls) dropped. The rest of its contract is on
+[`install_console_with`](https://docs.rs/nest-rs-core/latest/nest_rs_core/logging/fn.install_console_with.html).
+
+It does not combine with [OpenTelemetry](/opentelemetry/): a process has one
+subscriber, so `OpenTelemetry::init` beside it is refused, and so is
+`install_console_with` after `init`.
+
 ## Declaring a unit in a package
 
 A package's unit is declared once, by the crate that owns it, as the queue port

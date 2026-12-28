@@ -1,12 +1,11 @@
-//! Error values handed to an exporter's layer as the console says them: both
-//! vendor layers write an error value's own `Display` and each of its sources',
-//! past every `SafeLink`.
+//! Error values handed to a layer as the console says them: a layer reads an
+//! error value by its own `Display` and each of its sources', past every
+//! `SafeLink`.
 
 use std::any::TypeId;
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::SaidChain;
 use tracing::field::{Field, FieldSet, Value, ValueSet, Visit, display};
 use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
@@ -16,9 +15,11 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
 
-/// `L`, handed each error value of an event or a span as a [`SaidChain`], and
+use crate::error_message::{one_sentence, said_links};
+
+/// `L`, handed each error value of an event or a span as a `SaidChain`, and
 /// what holds none as it was filed.
-pub(crate) struct SaidErrors<L>(pub(crate) L);
+pub struct SaidErrors<L>(pub L);
 
 impl<S, L> Layer<S> for SaidErrors<L>
 where
@@ -89,22 +90,7 @@ where
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        if !holds_an_error(|visitor| event.record(visitor)) {
-            return self.0.on_event(event, ctx);
-        }
-        let metadata = event.metadata();
-        said(
-            metadata.fields(),
-            |visitor| event.record(visitor),
-            |values| {
-                let event = if event.is_contextual() {
-                    Event::new(metadata, values)
-                } else {
-                    Event::new_child_of(event.parent().cloned(), metadata, values)
-                };
-                self.0.on_event(&event, ctx);
-            },
-        );
+        said_event(event, |event| self.0.on_event(event, ctx));
     }
 
     fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
@@ -135,6 +121,27 @@ where
         // was called with.
         unsafe { self.0.downcast_raw(id) }
     }
+}
+
+/// Hand `to` the event as it was filed when it holds no error value, and
+/// otherwise the same event, its parent kept, each error value said.
+pub(crate) fn said_event(event: &Event<'_>, to: impl FnOnce(&Event<'_>)) {
+    if !holds_an_error(|visitor| event.record(visitor)) {
+        return to(event);
+    }
+    let metadata = event.metadata();
+    said(
+        metadata.fields(),
+        |visitor| event.record(visitor),
+        |values| {
+            let event = if event.is_contextual() {
+                Event::new(metadata, values)
+            } else {
+                Event::new_child_of(event.parent().cloned(), metadata, values)
+            };
+            to(&event);
+        },
+    );
 }
 
 /// Whether what `record` visits holds an error value.
@@ -218,6 +225,46 @@ impl Visit for Kept {
     }
 }
 
+/// An error value as a layer is handed it: its `Display` is what
+/// [`error_message`](fn@crate::error_message) says of the whole chain, and its
+/// sources are the causes beneath, each said alone, down to the link a driver
+/// claims. For a reader that writes an error's `Display` and each of its
+/// sources' apart: `error_message` of one would say its causes twice.
+#[derive(Debug)]
+struct SaidChain {
+    text: String,
+    beneath: Option<Box<Self>>,
+}
+
+impl SaidChain {
+    /// `error`'s chain, read once.
+    fn of(error: &(dyn Error + 'static)) -> Self {
+        let links: Vec<String> = said_links(error).collect();
+        Self {
+            text: one_sentence(&links),
+            beneath: links
+                .into_iter()
+                .skip(1)
+                .filter(|cause| !cause.trim().is_empty())
+                .rfold(None, |beneath, text| Some(Box::new(Self { text, beneath }))),
+        }
+    }
+}
+
+impl fmt::Display for SaidChain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Error for SaidChain {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.beneath
+            .as_deref()
+            .map(|cause| cause as &(dyn Error + 'static))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
@@ -227,6 +274,7 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
+    use crate::SafeLink;
 
     /// What the undecoded payload quotes, which nothing handed on may hold.
     const QUOTED: &str = "sk_live_secret";
@@ -243,6 +291,27 @@ mod tests {
             serde_json::from_str::<u64>(&format!("\"{QUOTED}\"")).expect_err("a string is no u64"),
         )
     }
+
+    /// An error saying its first field, over the cause beneath it.
+    #[derive(Debug, thiserror::Error)]
+    #[error("{0}")]
+    struct Over(&'static str, #[source] Box<dyn Error + Send + Sync>);
+
+    /// A driver's error quoting a value in its sentence and again in its cause.
+    #[derive(Debug, thiserror::Error)]
+    #[error("row rejected: {0}")]
+    struct Rejected(&'static str, #[source] Quoting);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the server refused {0}")]
+    struct Quoting(&'static str);
+
+    /// The driver's sayer: a code, never the value.
+    fn say_rejected(_: &Rejected) -> Option<String> {
+        Some("row rejected R42".to_owned())
+    }
+
+    inventory::submit! { SafeLink::of(&say_rejected) }
 
     /// One event, span or record a layer was handed: each value as (visit
     /// method, field, value), and the parent it names.
@@ -469,5 +538,60 @@ mod tests {
         let expected = [each.clone(), each].concat();
         assert_eq!(parents(bare), expected);
         assert_eq!(parents(beneath), expected);
+    }
+
+    /// What `error`'s [`SaidChain`] says, then what each of its sources does.
+    fn chain_of(error: &(dyn Error + 'static)) -> (String, Vec<String>) {
+        let chain = SaidChain::of(error);
+        let beneath = std::iter::successors(chain.source(), |&cause| cause.source())
+            .map(ToString::to_string)
+            .collect();
+        (chain.to_string(), beneath)
+    }
+
+    #[test]
+    fn a_said_chain_says_the_sentence_then_hands_out_each_cause_alone() {
+        let error = Over(
+            "the queue backend failed",
+            Over(
+                "pool timed out",
+                Over(" ", std::io::Error::other("timed out").into()).into(),
+            )
+            .into(),
+        );
+        assert_eq!(
+            chain_of(&error),
+            (
+                crate::error_message(&error),
+                vec!["pool timed out".to_owned(), "timed out".to_owned()]
+            )
+        );
+        let alone = std::io::Error::other("boom");
+        assert_eq!(chain_of(&alone), ("boom".to_owned(), Vec::new()));
+    }
+
+    #[test]
+    fn a_said_chain_quotes_no_value_a_link_holds() {
+        let claimed = Over(
+            "the import failed",
+            Rejected(QUOTED, Quoting(QUOTED)).into(),
+        );
+        assert_eq!(
+            chain_of(&claimed),
+            (
+                "the import failed: row rejected R42".to_owned(),
+                vec!["row rejected R42".to_owned()]
+            ),
+            "it ends at the link its driver claims"
+        );
+        let undecoded = failed();
+        assert_eq!(
+            chain_of(&undecoded),
+            (format!("the job failed: {REPORT}"), vec![REPORT.to_owned()])
+        );
+        for error in [&claimed as &(dyn Error + 'static), &undecoded] {
+            let debugged = format!("{:?}", SaidChain::of(error));
+            assert!(!debugged.contains(QUOTED), "{debugged}");
+        }
     }
 }

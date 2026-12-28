@@ -8,11 +8,11 @@ use std::collections::HashSet;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{ImplItem, ItemImpl, parse_quote};
+use syn::{Ident, ImplItem, ItemImpl, parse_quote};
 
 use nest_rs_codegen::__private::{
     CHECKED_BY_CRUD, CrudDeclaration, CrudOp, CrudTypes, GeneratedOps, Paginate, cfg_attrs,
-    impl_self_ident, parse_crud_args, resource_noun, unit_of_work_required,
+    impl_self_ident, parse_crud_args, unit_of_work_required,
 };
 
 use crate::controller::controller_host;
@@ -42,6 +42,10 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
         })
         .collect();
     let ops = cfg.generated_ops(&existing, |op| op.name().to_owned())?;
+    cfg.refuse_unread_nouns(
+        |op| ops.generates(op) && cfg.api(op).is_none_or(|api| api.summary.is_none()),
+        "and no generated route keeps a default summary to word with it",
+    )?;
     let prefix_check = by_id_path_check(&self_ty, ops);
 
     let edge = controller_host(&self_ty);
@@ -53,7 +57,6 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
         update,
         aliases,
     } = cfg.types(&host, &self_ty, &quote!(#edge::PATH_PARAMETERS), ops);
-    let noun = resource_noun(&host, "Controller");
 
     let access_refused: TokenStream2 = quote! {
         ::nest_rs_seaorm::Access::Denied => ::core::result::Result::Err(
@@ -67,7 +70,7 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     let mut generated: Vec<ImplItem> = Vec::new();
 
     if ops.list {
-        let api = api_args(&cfg, CrudOp::List, format!("List {noun}"));
+        let api = api_args(&cfg, &host, CrudOp::List, |noun| format!("List {noun}"));
         let list_method: ImplItem = match cfg.paginate {
             Paginate::None => parse_quote! {
                 #[get("/")]
@@ -120,7 +123,9 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     }
 
     if ops.get {
-        let api = api_args(&cfg, CrudOp::Get, format!("Fetch {noun} by id"));
+        let api = api_args(&cfg, &host, CrudOp::Get, |noun| {
+            format!("Fetch {noun} by id")
+        });
         generated.push(parse_quote! {
             #[get("/{id}")]
             #[api(#api)]
@@ -147,7 +152,7 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     }
 
     if ops.create {
-        let api = api_args(&cfg, CrudOp::Create, format!("Create {noun}"));
+        let api = api_args(&cfg, &host, CrudOp::Create, |noun| format!("Create {noun}"));
         generated.push(parse_quote! {
             #[post("/")]
             #[api(#api)]
@@ -174,7 +179,9 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     }
 
     if ops.update {
-        let api = api_args(&cfg, CrudOp::Update, format!("Update {noun} by id"));
+        let api = api_args(&cfg, &host, CrudOp::Update, |noun| {
+            format!("Update {noun} by id")
+        });
         generated.push(parse_quote! {
             // RFC 9110 §9.3.4: `Update<E>` carries every writable field, which
             // replace the row's — a replacement, not RFC 5789's partial patch.
@@ -214,7 +221,9 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
     }
 
     if ops.delete {
-        let api = api_args(&cfg, CrudOp::Delete, format!("Delete {noun} by id"));
+        let api = api_args(&cfg, &host, CrudOp::Delete, |noun| {
+            format!("Delete {noun} by id")
+        });
         generated.push(parse_quote! {
             #[delete("/{id}")]
             #[api(#api)]
@@ -267,15 +276,11 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
 /// when a generated op reads the id — `#[crud]` never sees that path, and
 /// each by-id op reads one parameter, its route's.
 fn by_id_path_check(self_ty: &syn::Type, ops: GeneratedOps) -> Option<TokenStream2> {
-    let by_id: Vec<String> = [
-        (ops.get, CrudOp::Get),
-        (ops.update, CrudOp::Update),
-        (ops.delete, CrudOp::Delete),
-    ]
-    .into_iter()
-    .filter(|&(generated, _)| generated)
-    .map(|(_, op)| format!("`{}`", op.name()))
-    .collect();
+    let by_id: Vec<String> = [CrudOp::Get, CrudOp::Update, CrudOp::Delete]
+        .into_iter()
+        .filter(|op| ops.generates(*op))
+        .map(|op| format!("`{}`", op.name()))
+        .collect();
     if by_id.is_empty() {
         return None;
     }
@@ -295,12 +300,20 @@ fn by_id_path_check(self_ty: &syn::Type, ops: GeneratedOps) -> Option<TokenStrea
 }
 
 /// The `summary` and `description` an operation's `#[api]` carries: what
-/// `api(<op>(…))` gives it, the default summary otherwise.
-fn api_args(cfg: &CrudDeclaration, op: CrudOp, summary: String) -> TokenStream2 {
+/// `api(<op>(…))` gives it, the default summary over the op's noun otherwise.
+fn api_args(
+    cfg: &CrudDeclaration,
+    host: &Ident,
+    op: CrudOp,
+    default: impl Fn(String) -> String,
+) -> TokenStream2 {
     let api = cfg.api(op);
     let summary = match api.and_then(|api| api.summary.as_ref()) {
         Some(written) => quote!(#written),
-        None => quote!(#summary),
+        None => {
+            let summary = default(cfg.controller_noun(op, host));
+            quote!(#summary)
+        }
     };
     let description = api
         .and_then(|api| api.description.as_ref())
@@ -315,9 +328,12 @@ mod tests {
 
     use super::*;
 
+    fn generated(args: TokenStream2, item: ItemImpl) -> syn::Result<String> {
+        crud(args, item).map(|tokens| tokens.to_string())
+    }
+
     fn generated_methods(args: TokenStream2) -> String {
-        let item: ItemImpl = parse_quote! { impl Things {} };
-        crud(args, item).expect("crud generates").to_string()
+        generated(args, parse_quote! { impl Things {} }).expect("crud generates")
     }
 
     #[test]
@@ -393,7 +409,7 @@ mod tests {
             ),
             "{out}",
         );
-        assert!(out.contains("summary = \"List Thing\""), "{out}");
+        assert!(out.contains("summary = \"List Things\""), "{out}");
     }
 
     #[test]
@@ -456,8 +472,108 @@ mod tests {
             assert!(out.contains(alias), "{alias}: {out}");
         }
         assert!(
-            out.contains("summary = \"List Thing\""),
+            out.contains("summary = \"List Things\""),
             "the noun is read off the host: {out}"
         );
+    }
+
+    #[test]
+    fn the_nouns_a_block_writes_word_the_default_summaries() {
+        let out = generated(
+            quote! { service = S, singular = "nation", plural = "nations" },
+            parse_quote! { impl CountriesController {} },
+        )
+        .expect("expands");
+        for summary in [
+            "List Nations",
+            "Fetch Nation by id",
+            "Create Nation",
+            "Update Nation by id",
+            "Delete Nation by id",
+        ] {
+            assert!(
+                out.contains(&format!("summary = \"{summary}\"")),
+                "{summary}: {out}"
+            );
+        }
+    }
+
+    /// Every published `operationId`, path and status stays where a noun is added.
+    #[test]
+    fn a_noun_moves_nothing_but_the_default_summaries() {
+        let expand = |nouns: TokenStream2| {
+            generated(
+                quote! { service = S, #nouns },
+                parse_quote! { impl CountriesController {} },
+            )
+            .expect("expands")
+        };
+        let written = expand(quote!(singular = "nation", plural = "nations"));
+        assert!(written.contains("List Nations"), "{written}");
+        let written = written
+            .replace("Nations", "Countries")
+            .replace("Nation", "Country");
+        assert_eq!(written, expand(quote!()));
+    }
+
+    #[test]
+    fn a_noun_left_out_keeps_the_wording_read_off_the_controller() {
+        let out = generated(
+            quote! { service = S },
+            parse_quote! { impl CountriesController {} },
+        )
+        .expect("expands");
+        assert!(out.contains("summary = \"List Countries\""), "{out}");
+
+        let out = generated(
+            quote! { service = S, singular = "news_item" },
+            parse_quote! { impl NewsController {} },
+        )
+        .expect("expands");
+        assert!(out.contains("summary = \"Fetch NewsItem by id\""), "{out}");
+        assert!(out.contains("summary = \"List News\""), "{out}");
+    }
+
+    #[test]
+    fn one_word_serves_a_controller_as_both_nouns() {
+        let out = generated(
+            quote! { service = S, singular = "news", plural = "news" },
+            parse_quote! { impl NewsController {} },
+        )
+        .expect("no route is named by a noun");
+        assert!(out.contains("summary = \"List News\""), "{out}");
+    }
+
+    #[test]
+    fn a_noun_no_default_summary_reads_fails_to_expand() {
+        let bare: ItemImpl = parse_quote! { impl CountriesController {} };
+        let err = generated(
+            quote! { service = S, plural = "countries", ops = [get] },
+            bare.clone(),
+        )
+        .expect_err("no default summary reads the plural");
+        assert_eq!(
+            err.to_string(),
+            "#[crud] `plural` is the noun of the `list` op, and no generated route keeps a \
+             default summary to word with it — drop `plural = …`",
+        );
+        let described = generated(
+            quote! { service = S, plural = "nations", api(list(description = "x")) },
+            bare.clone(),
+        )
+        .expect("the default summary still reads the plural");
+        assert!(
+            described.contains("summary = \"List Nations\" , description = \"x\""),
+            "{described}"
+        );
+
+        let singular = |ops: TokenStream2| {
+            generated(
+                quote! { service = S, singular = "country", ops = #ops },
+                bare.clone(),
+            )
+        };
+        assert!(singular(quote!([list])).is_err());
+        assert!(singular(quote!([list, delete])).is_ok());
     }
 }

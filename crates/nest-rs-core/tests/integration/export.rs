@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use nest_rs_core::logging::{LogSettings, install_console_with};
 use nest_rs_core::{App, UnservedExportError, module};
 
 use crate::ChildProcess;
@@ -39,24 +40,32 @@ struct Bare;
 #[test]
 fn export_child_process() {
     match crate::child_role().as_deref() {
-        Some("run") => run(false),
-        Some("run-own-subscriber") => run(true),
+        Some("run") => run(),
+        Some("run-own-subscriber") => {
+            tracing::subscriber::set_global_default(tracing::subscriber::NoSubscriber::default())
+                .expect("the child's first subscriber");
+            run();
+        }
+        Some("run-own-layer") => {
+            install_console_with(
+                &LogSettings::default(),
+                tracing_subscriber::layer::Identity::new(),
+            )
+            .expect("the child's first subscriber");
+            run();
+        }
         Some("build") => build(),
         _ => {}
     }
 }
 
 /// `App::run` on an app serving nothing, which stops for want of a transport
-/// once it booted — after a global subscriber of the app's own when `own`.
+/// once it booted.
 #[expect(
     clippy::print_stdout,
     reason = "the child's stdout is the protocol its parent test reads"
 )]
-fn run(own: bool) {
-    if own {
-        tracing::subscriber::set_global_default(tracing::subscriber::NoSubscriber::default())
-            .expect("the child's first subscriber");
-    }
+fn run() {
     let ran =
         runtime().block_on(async { App::builder().module::<Bare>().build().await?.run().await });
     match ran {
@@ -159,6 +168,19 @@ fn run_runs_an_endpoint_beside_a_subscriber_of_the_app_s_own() {
     assert_eq!(
         said_under(
             "run-own-subscriber",
+            &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")]
+        ),
+        RAN
+    );
+}
+
+/// A layer of the app's own may export: whether it does is the app's to know,
+/// as for a subscriber of its own.
+#[test]
+fn run_runs_an_endpoint_beside_a_layer_of_the_app_s_own() {
+    assert_eq!(
+        said_under(
+            "run-own-layer",
             &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318")]
         ),
         RAN

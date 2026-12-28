@@ -2,12 +2,17 @@
 //! at boot, and the console it writes to under `#[nest_rs::main]`. Both are
 //! process-wide, so each case runs in a [`ChildProcess`] of its own.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nest_rs_core::logging::{
-    CONSOLE_FLUSH_TIMEOUT, CONSOLE_QUEUE_LINES, LogSettings, install_console, var,
+    CONSOLE_FLUSH_TIMEOUT, CONSOLE_QUEUE_LINES, LogSettings, install_console, install_console_with,
+    var,
 };
 use nest_rs_core::{App, EnvPrefix, module};
+use tracing::field::{Field, Visit};
+use tracing::level_filters::LevelFilter;
 
 use crate::ChildProcess;
 
@@ -77,6 +82,21 @@ fn logging_child_process() {
         Some("filing-field") => {
             let _ = filing_field_child();
         }
+        Some("refused-install") => {
+            let _ = refused_install_child();
+        }
+        Some("beside-layer") => {
+            let _ = beside_layer_child();
+        }
+        Some("stalled-beside-layer") => {
+            let _ = stalled_beside_layer_child();
+        }
+        Some("panicking-layer") => {
+            let _ = panicking_layer_child();
+        }
+        Some("stalled-panicking-layer") => {
+            let _ = stalled_panicking_layer_child();
+        }
         Some("app-less-log-logger") => {
             log::set_logger(&STDERR_LOGGER).expect("the child's first `log` logger");
             log::set_max_level(log::LevelFilter::Info);
@@ -131,35 +151,158 @@ const FILING: &str = "a line whose writing files another";
 /// Where [`FILED_INSIDE`] is filed: never [`FIXTURE_TARGET`], whose lines file it.
 const INSIDE_TARGET: &str = "nest_rs::inside";
 
-/// A layer of an app's own that files a line as it is handed one of the
-/// fixture's.
+/// An event's fields as a layer is told them, each its `Debug` text.
+#[derive(Default)]
+struct ToldFields(serde_json::Map<String, serde_json::Value>);
+
+impl Visit for ToldFields {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name().to_owned(), value.into());
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0
+            .insert(field.name().to_owned(), format!("{value:?}").into());
+    }
+}
+
+/// A layer of an app's own that says each event it is told on stderr, and files
+/// a line as it is handed one of the fixture's.
 struct Filing;
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Filing {
+    #[expect(
+        clippy::print_stderr,
+        reason = "the child's stdout is the console under test; stderr is the protocol"
+    )]
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        if event.metadata().target() == FIXTURE_TARGET {
+        let metadata = event.metadata();
+        let mut told = ToldFields::default();
+        event.record(&mut told);
+        let told = serde_json::json!({
+            "target": metadata.target(),
+            "filename": metadata.file(),
+            "line_number": metadata.line(),
+            "fields": told.0,
+        });
+        eprintln!("{BESIDE} {told}");
+        if metadata.target() == FIXTURE_TARGET {
             tracing::info!(target: INSIDE_TARGET, "{FILED_INSIDE}");
         }
     }
 }
 
-/// The kernel's console with [`Filing`] beside it, installed as OpenTelemetry's
-/// subscriber is, then one line of the fixture's.
+/// The kernel's console with [`Filing`] beside it, then one line of the
+/// fixture's and one record of the `log` crate.
 #[nest_rs_core::main]
 async fn filing_layer_child() {
-    use tracing_subscriber::layer::SubscriberExt as _;
-
     let settings = LogSettings::from_env().expect("the parent's settings");
-    nest_rs_core::__private::install_global_subscriber(
-        tracing_subscriber::Registry::default()
-            .with(nest_rs_core::__private::log_filter(&settings.filter))
-            .with(nest_rs_core::__private::ConsoleLayer::new(
-                settings.format,
-                settings.source_location,
-            ))
-            .with(Filing),
-    );
+    install_console_with(&settings, Filing).expect("the process's first subscriber");
     tracing::info!(target: FIXTURE_TARGET, "{FILING}");
+    log::info!(target: FIXTURE_TARGET, "{LOG_LINE}");
+}
+
+/// What a child with a layer beside its console says on stderr.
+const BESIDE: &str = "BESIDE-CHILD";
+
+/// The one line it files.
+const COUNTED: &str = "a line the layer beside the console counts";
+
+/// A layer of an app's own counting the fixture's events it is told.
+#[derive(Clone, Default)]
+struct FixtureCount(Arc<AtomicU64>);
+
+impl FixtureCount {
+    fn total(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for FixtureCount {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == FIXTURE_TARGET {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The console installed with one [`FixtureCount`] beside it, a second install
+/// refused with another, then an app built and [`COUNTED`] filed.
+#[nest_rs_core::main]
+#[expect(
+    clippy::print_stderr,
+    reason = "the child's stdout is the console under test; stderr is the protocol"
+)]
+async fn beside_layer_child() -> anyhow::Result<()> {
+    let settings = LogSettings::from_env()?;
+    let (first, second) = (FixtureCount::default(), FixtureCount::default());
+    install_console_with(&settings, first.clone())?;
+    let refused = install_console_with(&settings, second.clone())
+        .expect_err("the process has a subscriber already");
+    let _app = App::builder().module::<Bare>().build().await?;
+    tracing::error!(target: FIXTURE_TARGET, "{COUNTED}");
+    eprintln!(
+        "{BESIDE} first={} second={} refused={refused}",
+        first.total(),
+        second.total()
+    );
+    Ok(())
+}
+
+/// A [`FixtureCount`] beside a console whose stdout nobody reads, and what it
+/// was told of the [`LINES`] filed.
+#[nest_rs_core::main]
+#[expect(
+    clippy::print_stderr,
+    reason = "the child's stdout is the console under test; stderr is the protocol"
+)]
+async fn stalled_beside_layer_child() -> anyhow::Result<()> {
+    let count = FixtureCount::default();
+    install_console_with(&LogSettings::from_env()?, count.clone())?;
+    file_lines_nobody_reads().await;
+    eprintln!("{BESIDE} told={}", count.total());
+    wait_for_release().await;
+    Ok(())
+}
+
+/// A layer of an app's own spawning a task for each `warn` it is told, which
+/// panics on a thread outside the runtime.
+struct Spawning;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Spawning {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            tokio::spawn(async {});
+        }
+    }
+}
+
+/// The line a thread outside the runtime files, on which [`Spawning`] panics.
+const OUTSIDE: &str = "a line filed outside the runtime";
+
+/// The line filed once [`Spawning`] panicked.
+const AFTERWARDS: &str = "a line filed after the layer panicked";
+
+/// [`Spawning`] beside the console, told [`OUTSIDE`] by a plain thread.
+#[nest_rs_core::main]
+async fn panicking_layer_child() -> anyhow::Result<()> {
+    install_console_with(&LogSettings::from_env()?, Spawning)?;
+    std::thread::spawn(|| tracing::warn!(target: FIXTURE_TARGET, "{OUTSIDE}"))
+        .join()
+        .expect("the thread filing the line returns");
+    tracing::info!(target: FIXTURE_TARGET, "{AFTERWARDS}");
+    Ok(())
+}
+
+/// [`Spawning`] beside a console whose stdout nobody reads, told the dropped
+/// lines' `warn` by the console's own thread.
+#[nest_rs_core::main]
+async fn stalled_panicking_layer_child() -> anyhow::Result<()> {
+    install_console_with(&LogSettings::from_env()?, Spawning)?;
+    file_lines_nobody_reads().await;
+    wait_for_release().await;
+    tracing::info!(target: FIXTURE_TARGET, "{AFTERWARDS}");
+    Ok(())
 }
 
 /// A field whose text files a line as the console writes it.
@@ -176,6 +319,21 @@ impl std::fmt::Display for Filed {
 #[nest_rs_core::main]
 async fn filing_field_child() -> anyhow::Result<()> {
     let _app = App::builder().module::<Bare>().build().await?;
+    tracing::info!(target: FIXTURE_TARGET, value = %Filed, "{FILING}");
+    Ok(())
+}
+
+/// The console installed, a second install under a more verbose filter refused,
+/// then one line carrying [`Filed`].
+#[nest_rs_core::main]
+async fn refused_install_child() -> anyhow::Result<()> {
+    let settings = LogSettings::from_env()?;
+    assert!(install_console(&settings), "the process's first subscriber");
+    let level = LevelFilter::current();
+    let mut verbose = settings;
+    verbose.filter = "trace".to_owned();
+    assert!(!install_console(&verbose), "the process has one already");
+    assert_eq!(LevelFilter::current(), level, "the kept subscriber's");
     tracing::info!(target: FIXTURE_TARGET, value = %Filed, "{FILING}");
     Ok(())
 }
@@ -630,17 +788,154 @@ fn a_set_prefixed_log_opens_nothing_and_is_said_once_naming_rust_log() {
     assert_eq!(said[0]["fields"]["read_as"], RUST_LOG, "{}", said[0]);
 }
 
-/// A line a layer files while the console is handed another reaches the
-/// console too, beside the one it was handed.
-#[test]
-fn a_line_a_layer_files_while_another_is_written_is_written_too() {
+/// What the console of a child running [`Filing`] beside it wrote, and what
+/// the layer was told.
+fn written_and_told() -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
     let mut child = ChildProcess::spawn_with(CHILD_TEST, "filing-layer", &console_env());
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    let told = child
+        .stderr()
+        .iter()
+        .filter_map(|line| line.strip_prefix(BESIDE))
+        .map(|told| serde_json::from_str(told).expect("the layer says JSON"))
+        .collect();
+    (console_events(&printed), told)
+}
+
+/// The one of `events` carrying `message`.
+fn one_saying<'a>(events: &'a [serde_json::Value], message: &str) -> &'a serde_json::Value {
+    let found: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event["fields"]["message"] == message)
+        .collect();
+    assert_eq!(found.len(), 1, "{message}: {events:#?}");
+    found[0]
+}
+
+/// A line a layer files while the console is handed another reaches the
+/// console too, beside the one it was handed, and the layer itself.
+#[test]
+fn a_line_a_layer_files_while_another_is_written_is_written_and_told_too() {
+    let (events, told) = written_and_told();
+    one_saying(&events, FILING);
+    one_saying(&events, FILED_INSIDE);
+    one_saying(&told, FILED_INSIDE);
+    let position = |message: &str| {
+        events
+            .iter()
+            .position(|event| event["fields"]["message"] == message)
+    };
+    assert!(
+        position(FILING) < position(FILED_INSIDE),
+        "the layer is told an event the console wrote already: {events:#?}"
+    );
+}
+
+/// The settings leave the source location off the console's lines, never off
+/// what the layer is told.
+#[test]
+fn an_event_s_file_and_line_reach_the_layer_with_the_source_location_off() {
+    let (events, told) = written_and_told();
+    let written = one_saying(&events, FILING);
+    assert!(written["filename"].is_null(), "{written}");
+    let told = one_saying(&told, FILING);
+    assert!(
+        told["filename"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("tests/integration/logging.rs")),
+        "{told}"
+    );
+    assert!(told["line_number"].is_u64(), "{told}");
+}
+
+/// A record of the `log` crate reaches the layer under the bridge's own target,
+/// the record's in `log.target`.
+#[test]
+fn a_log_record_reaches_the_layer_under_the_target_log_its_own_in_a_field() {
+    let (_, told) = written_and_told();
+    let told = one_saying(&told, LOG_LINE);
+    assert_eq!(told["target"], "log", "{told}");
+    assert_eq!(told["fields"]["log.target"], FIXTURE_TARGET, "{told}");
+}
+
+/// A line the console drops while its stdout is stalled is told to the layer
+/// all the same.
+#[test]
+fn a_line_a_stalled_stdout_drops_is_told_to_the_layer() {
+    let mut child = ChildProcess::spawn_unread(CHILD_TEST, "stalled-beside-layer", &console_env());
+
+    let told = child.expect_stderr_line(BESIDE, Duration::from_secs(30));
+    assert_eq!(told, format!("{BESIDE} told={LINES}"));
+    child.read_stdout();
+    child.expect_line(DROPPED);
+    child.release();
+    let (code, _) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0));
+}
+
+/// How often the kernel's hook said on stderr that [`Spawning`] panicked.
+fn spawning_panics(child: &mut ChildProcess) -> usize {
+    child
+        .stderr()
+        .iter()
+        .filter(|line| line.starts_with("nestrs: panicked at ") && line.contains("no reactor"))
+        .count()
+}
+
+/// A layer's panic never reaches the code filing the line, and is said on
+/// stderr.
+#[test]
+fn a_layer_s_panic_leaves_the_thread_filing_the_line_running() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "panicking-layer", &console_env());
 
     let (code, printed) = child.exit_within(Duration::from_secs(10));
     assert_eq!(code, Some(0), "{printed:#?}");
     let events = console_events(&printed);
-    assert_eq!(saying(&events, FILING), 1, "{events:#?}");
-    assert_eq!(saying(&events, FILED_INSIDE), 1, "{events:#?}");
+    one_saying(&events, OUTSIDE);
+    one_saying(&events, AFTERWARDS);
+    assert_eq!(spawning_panics(&mut child), 1);
+}
+
+/// Nor does it end the thread writing the console, which files a line itself.
+#[test]
+fn a_layer_s_panic_leaves_the_console_writing() {
+    let mut child =
+        ChildProcess::spawn_unread(CHILD_TEST, "stalled-panicking-layer", &console_env());
+
+    let said = child.expect_stderr_line(CONSOLE_CHILD, Duration::from_secs(30));
+    assert_eq!(said, LOGGED);
+    child.read_stdout();
+    child.expect_line(DROPPED);
+    child.release();
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0));
+    one_saying(&console_events(&printed), AFTERWARDS);
+    assert!(spawning_panics(&mut child) > 0);
+}
+
+/// A layer beside the console hears what an app built afterwards files, and a
+/// second install is refused, its layer told nothing.
+#[test]
+fn a_layer_beside_the_console_hears_the_app_and_a_second_is_refused() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "beside-layer", &console_env());
+
+    let said = child.expect_stderr_line(BESIDE, Duration::from_secs(10));
+    assert!(
+        said.starts_with(&format!("{BESIDE} first=1 second=0")),
+        "{said}"
+    );
+    assert!(
+        said.contains("a global subscriber is already installed, and is kept"),
+        "{said}"
+    );
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    assert_eq!(
+        saying(&console_events(&printed), COUNTED),
+        1,
+        "{printed:#?}"
+    );
 }
 
 /// A line a field's text files as the console writes that field reaches the
@@ -659,4 +954,17 @@ fn a_line_a_field_s_text_files_as_it_is_written_is_written_too() {
         .collect();
     assert_eq!(filing.len(), 1, "{events:#?}");
     assert_eq!(filing[0]["fields"]["value"], "filed", "{}", filing[0]);
+}
+
+/// A second install is refused and changes nothing: the process's level is the
+/// first console's, which still writes a line filed while it writes another.
+#[test]
+fn a_refused_install_leaves_the_first_console_writing_a_line_filed_inside_another() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "refused-install", &console_env());
+
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    let events = console_events(&printed);
+    assert_eq!(saying(&events, FILING), 1, "{events:#?}");
+    assert_eq!(saying(&events, FILED_INSIDE), 1, "{events:#?}");
 }

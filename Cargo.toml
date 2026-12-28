@@ -24,7 +24,7 @@ tracing = "0.1"  # public
 # through a callsite made once per target: tracing's macros declare theirs as
 # constants, and tracing-core is the stable API a callsite is made with.
 tracing-core = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }  # public
 log = "0.4"
 
 opentelemetry = "0.33"

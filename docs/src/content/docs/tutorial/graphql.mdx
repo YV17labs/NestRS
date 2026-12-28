@@ -47,8 +47,8 @@ impl UsersResolver {}
 ```
 
 `#[crud]` generates `users`, `user`, `create_user`, `update_user` and
-`delete_user` — named for the resolver's resource, `UsersResolver` without
-`Resolver`, made singular — each typed off `UsersService` and its entity's
+`delete_user` — named for the resolver, `UsersResolver` without `Resolver`, made
+singular but for the list — each typed off `UsersService` and its entity's
 `#[expose]`, and each declaring `#[authorize(Action, Entity)]` on the
 service's entity. The
 generated `create_user` needs nothing from you to land in the caller's org:

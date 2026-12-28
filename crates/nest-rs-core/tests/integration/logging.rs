@@ -77,6 +77,9 @@ fn logging_child_process() {
         Some("filing-field") => {
             let _ = filing_field_child();
         }
+        Some("refused-install") => {
+            let _ = refused_install_child();
+        }
         Some("app-less-log-logger") => {
             log::set_logger(&STDERR_LOGGER).expect("the child's first `log` logger");
             log::set_max_level(log::LevelFilter::Info);
@@ -176,6 +179,17 @@ impl std::fmt::Display for Filed {
 #[nest_rs_core::main]
 async fn filing_field_child() -> anyhow::Result<()> {
     let _app = App::builder().module::<Bare>().build().await?;
+    tracing::info!(target: FIXTURE_TARGET, value = %Filed, "{FILING}");
+    Ok(())
+}
+
+/// The console installed, a second install refused, then one line carrying
+/// [`Filed`].
+#[nest_rs_core::main]
+async fn refused_install_child() -> anyhow::Result<()> {
+    let settings = LogSettings::from_env()?;
+    assert!(install_console(&settings), "the process's first subscriber");
+    assert!(!install_console(&settings), "the process has one already");
     tracing::info!(target: FIXTURE_TARGET, value = %Filed, "{FILING}");
     Ok(())
 }
@@ -659,4 +673,17 @@ fn a_line_a_field_s_text_files_as_it_is_written_is_written_too() {
         .collect();
     assert_eq!(filing.len(), 1, "{events:#?}");
     assert_eq!(filing[0]["fields"]["value"], "filed", "{}", filing[0]);
+}
+
+/// A second install is refused and changes nothing: the first console still
+/// writes a line filed while it writes another.
+#[test]
+fn a_refused_install_leaves_the_first_console_writing_a_line_filed_inside_another() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "refused-install", &console_env());
+
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    let events = console_events(&printed);
+    assert_eq!(saying(&events, FILING), 1, "{events:#?}");
+    assert_eq!(saying(&events, FILED_INSIDE), 1, "{events:#?}");
 }

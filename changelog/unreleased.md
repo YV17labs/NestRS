@@ -709,6 +709,14 @@ wrote, and for one whose `lib.rs` or entity does not parse, since the lint now r
 `PoolConnections::with_pending` and `pending` hold the callers waiting for a connection, exported
 as `db.client.connection.pending_requests`. SeaORM's pool counts none, and reports none.
 
+#### An app adds a log layer of its own beside the console
+
+`nest_rs::core::logging::install_console_with(&settings, layer)` installs the kernel's console
+with a `tracing-subscriber` layer of the app's own beside it: an error tracker, a file or a
+counter hears what the console writes, and nothing its filter or a library's clamp withholds.
+`tracing-subscriber` is now a public dependency.
+([Adding a layer of your own](https://nestrs.dev/main/logging/#adding-a-layer-of-your-own))
+
 #### A setting read from a file is read again
 
 `Setting::read_again` answers what the file a `<KEY>_FILE` variable names holds now, so a
@@ -1792,6 +1800,9 @@ A developer runs it on their own machine, like every other provider
   ([Picking text or JSON](https://nestrs.dev/main/logging/#picking-text-or-json))
 - `LogCapture` reads an error value as its line says it, its causes included, and a
   record of the `log` crate under the target its line names.
+- A second `install_console`, or an `OpenTelemetry::init` beside the console, is refused and
+  changes nothing: it left every line filed while another is written discarded for the rest of
+  the process, and `tracing`'s level at the refused subscriber's where that was more verbose.
 - An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
   false: its initialiser and its entries in the access graph stayed, naming a field no
   longer there.

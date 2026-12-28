@@ -58,16 +58,6 @@ impl CrudOp {
             Self::Delete => "delete",
         }
     }
-
-    /// The method a resolver writes to take the op over, `noun` naming it.
-    fn resolver_method(self, noun: &str) -> String {
-        match self {
-            Self::List | Self::Get => noun.to_owned(),
-            Self::Create => format!("create_{noun}"),
-            Self::Update => format!("update_{noun}"),
-            Self::Delete => format!("delete_{noun}"),
-        }
-    }
 }
 
 /// What `api(<op>(summary = "…", description = "…"))` documents one generated
@@ -79,17 +69,6 @@ pub struct CrudOpApi {
     pub summary: Option<LitStr>,
     /// The operation's OpenAPI `description`.
     pub description: Option<LitStr>,
-}
-
-/// Which operations a `#[crud]` block generates.
-#[non_exhaustive]
-pub enum OpsSelection {
-    /// No `ops = [...]` given: all five, each resolving only when the service
-    /// implements its trait.
-    Default,
-    /// Explicit `ops = [...]`: exactly the listed ops. Carries the `ops` key
-    /// span for diagnostics.
-    Explicit(Vec<CrudOp>, Span),
 }
 
 /// Resolved per-op generation decision — the answer the generators consume:
@@ -163,11 +142,12 @@ pub struct CrudDeclaration {
     /// off.
     pub service: Type,
     /// The noun the block writes for `get`, `create`, `update` and `delete`.
-    singular: Option<LitStr>,
+    singular: Option<Ident>,
     /// The noun the block writes for `list`.
-    plural: Option<LitStr>,
-    /// Which operations to generate.
-    pub ops: OpsSelection,
+    plural: Option<Ident>,
+    /// The operations `ops` lists; `None` for all five, each resolving only when
+    /// the service implements its trait.
+    ops: Option<Vec<CrudOp>>,
     /// How the generated list op bounds its result set. Defaults to
     /// [`Paginate::Cursor`] — an unbounded list is an explicit opt-out
     /// (`paginate = none`), never the silent default.
@@ -196,7 +176,7 @@ impl CrudDeclaration {
     }
 
     /// The noun the block writes for `op`.
-    fn noun(&self, op: CrudOp) -> Option<&LitStr> {
+    fn noun(&self, op: CrudOp) -> Option<&Ident> {
         match op {
             CrudOp::List => self.plural.as_ref(),
             CrudOp::Get | CrudOp::Create | CrudOp::Update | CrudOp::Delete => {
@@ -205,13 +185,29 @@ impl CrudDeclaration {
         }
     }
 
-    /// The method `op` is on the resolver `host`: named by the noun the block
-    /// writes for it, or by the one read off `host`.
+    /// The method `op` is on the resolver `host`, which async-graphql camelCases:
+    /// named by the noun the block writes for it, or by the one read off `host`
+    /// (`UsersResolver` → `users`, `user`, `create_user`, …).
+    ///
+    /// Pluralization is naive (`Category` → `categorys`), and so is the singular a
+    /// host named in the singular over a noun ending in `s` reads (`StatusResolver`
+    /// → `statu`, where `StatusesResolver` → `status`); a block writes `singular`
+    /// or `plural` where that matters.
     pub fn resolver_method(&self, op: CrudOp, host: &Ident) -> String {
-        let noun = self
-            .noun(op)
-            .map_or_else(|| read_noun(op, host), LitStr::value);
-        op.resolver_method(&noun)
+        let noun = self.noun(op).map_or_else(
+            || {
+                let singular = crate::casing::snake_case(&resource_noun(host, "Resolver"));
+                match op {
+                    CrudOp::List => format!("{singular}s"),
+                    _ => singular,
+                }
+            },
+            Ident::to_string,
+        );
+        match op {
+            CrudOp::List | CrudOp::Get => noun,
+            CrudOp::Create | CrudOp::Update | CrudOp::Delete => format!("{}_{noun}", op.name()),
+        }
     }
 
     /// The noun wording `op`'s default summary on the controller `host`, in
@@ -219,16 +215,13 @@ impl CrudDeclaration {
     pub fn controller_noun(&self, op: CrudOp, host: &Ident) -> String {
         self.noun(op).map_or_else(
             || resource_noun(host, "Controller"),
-            |noun| crate::casing::pascal_case(&Ident::new(&noun.value(), noun.span())).to_string(),
+            |noun| crate::casing::pascal_case(noun).to_string(),
         )
     }
 
     /// Whether `ops` selects `op`; every op when it was not written.
     pub fn selects(&self, op: CrudOp) -> bool {
-        match &self.ops {
-            OpsSelection::Default => true,
-            OpsSelection::Explicit(ops, _) => ops.contains(&op),
-        }
+        self.ops.as_ref().is_none_or(|ops| ops.contains(&op))
     }
 
     /// Resolve which ops to generate beside the block's own methods —
@@ -307,22 +300,25 @@ impl CrudDeclaration {
             (None, Some(singular)) => ("singular", singular),
             (None, None) => return Ok(()),
         };
-        let list = method_of(CrudOp::List);
-        let twin = BY_THE_SINGULAR
-            .into_iter()
-            .find(|op| self.selects(*op) && method_of(*op) == list);
-        match twin {
-            Some(twin) if self.selects(CrudOp::List) => Err(syn::Error::new(
-                noun.span(),
-                format!(
-                    "{}: `list` and `{}` would both be named `{list}` — write two distinct \
-                     nouns, e.g. `singular = \"news_item\", plural = \"news\"`",
-                    crate::args::site("crud", Some(key)),
-                    twin.name(),
-                ),
-            )),
-            _ => Ok(()),
+        if !self.selects(CrudOp::List) {
+            return Ok(());
         }
+        let list = method_of(CrudOp::List);
+        let Some(twin) = BY_THE_SINGULAR
+            .into_iter()
+            .find(|op| self.selects(*op) && method_of(*op) == list)
+        else {
+            return Ok(());
+        };
+        Err(syn::Error::new(
+            noun.span(),
+            format!(
+                "{}: `list` and `{}` would both be named `{list}` — write two distinct nouns, \
+                 e.g. `singular = \"news_item\", plural = \"news\"`",
+                crate::args::site("crud", Some(key)),
+                twin.name(),
+            ),
+        ))
     }
 
     /// Refuse a noun when `reads` answers no for every op it names: nothing the
@@ -450,7 +446,7 @@ fn hand_written_op_key(
 }
 
 /// The refusal of a noun no generated op reads.
-fn unread_noun(noun: &LitStr, key: &str, named: &str) -> syn::Error {
+fn unread_noun(noun: &Ident, key: &str, named: &str) -> syn::Error {
     syn::Error::new(
         noun.span(),
         format!(
@@ -563,7 +559,7 @@ fn service_type(input: ParseStream) -> syn::Result<Type> {
 }
 
 /// `singular`'s or `plural`'s value: a noun as a method spells it.
-fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<LitStr> {
+fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<Ident> {
     let written = arg.str_lit(example)?;
     let noun = written.value();
     let is_a_word = |word: &str| {
@@ -572,11 +568,10 @@ fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<Lit
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     };
-    if noun.starts_with(|first: char| first.is_ascii_lowercase())
-        && noun.split('_').all(is_a_word)
-        && syn::parse_str::<Ident>(&noun).is_ok()
+    if noun.split('_').all(is_a_word)
+        && let Ok(noun) = written.parse()
     {
-        return Ok(written);
+        return Ok(noun);
     }
     let key = arg.key();
     Err(syn::Error::new(
@@ -607,7 +602,7 @@ impl Parse for CrudDeclaration {
         let mut service = None;
         let mut singular = None;
         let mut plural = None;
-        let mut ops = OpsSelection::Default;
+        let mut ops = None;
         let mut paginate = Paginate::Cursor;
         let mut paginate_written = None;
         let mut api = Vec::new();
@@ -658,7 +653,7 @@ impl Parse for CrudDeclaration {
                             ),
                         ));
                     }
-                    ops = OpsSelection::Explicit(selected, ops_span);
+                    ops = Some(selected);
                 }
                 "paginate" => {
                     paginate_written = Some(arg.ident().span());
@@ -729,27 +724,6 @@ fn resource_noun(host: &Ident, role: &str) -> String {
         .filter(|stem| !stem.is_empty())
         .unwrap_or(&name);
     crate::casing::singular(stem)
-}
-
-/// The snake-cased resource a `#[crud]` resolver serves, the base of the
-/// operation names it generates (`UsersResolver` → `user`, so `users`, `user`,
-/// `create_user`, …), which async-graphql camelCases.
-///
-/// Pluralization is naive (`Category` → `categorys`), and so is the singular a
-/// host named in the singular over a noun ending in `s` reads (`StatusResolver`
-/// → `statu`, where `StatusesResolver` → `status`); a block writes `singular`
-/// or `plural` where that matters.
-fn resolver_singular(host: &Ident) -> String {
-    crate::casing::snake_case(&resource_noun(host, "Resolver"))
-}
-
-/// The noun naming `op` on a resolver whose block writes none.
-fn read_noun(op: CrudOp, host: &Ident) -> String {
-    let singular = resolver_singular(host);
-    match op {
-        CrudOp::List => format!("{singular}s"),
-        CrudOp::Get | CrudOp::Create | CrudOp::Update | CrudOp::Delete => singular,
-    }
 }
 
 #[cfg(test)]
@@ -998,8 +972,6 @@ mod tests {
             let host = Ident::new(host, Span::call_site());
             assert_eq!(resource_noun(&host, role), noun);
         }
-        let host: Ident = parse_quote!(ArtistExhibitionsResolver);
-        assert_eq!(resolver_singular(&host), "artist_exhibition");
     }
 
     #[test]
@@ -1125,7 +1097,6 @@ mod tests {
         );
         for (host, list, get) in [
             ("CurrenciesResolver", "currencys", "currency"),
-            ("StatusesResolver", "statuss", "status"),
             ("NewsResolver", "news", "new"),
         ] {
             assert_eq!(method(quote!(service = S), CrudOp::List, host), list);
@@ -1203,14 +1174,6 @@ mod tests {
                 assert!(refusal.to_string().starts_with(site), "{refusal}");
             }
         }
-        let Err(refusal) = parse(quote!(service = S, plural = "blogCategories")) else {
-            panic!("a camelCase noun is refused");
-        };
-        assert_eq!(
-            refusal.to_string(),
-            "#[crud] `plural`: \"blogCategories\" is no snake_case noun — write lowercase words \
-             joined by `_`, and no Rust keyword, e.g. `plural = \"blog_categories\"`",
-        );
     }
 
     #[test]

@@ -170,18 +170,6 @@ async fn boot() -> TestApp {
         .expect("the app boots: the server's absence is a runtime fact")
 }
 
-async fn graphql(app: &TestApp, query: &str) -> Value {
-    app.http()
-        .post("/graphql")
-        .body_json(&json!({ "query": query }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize()
-}
-
 #[tokio::test]
 async fn a_crud_create_on_http_names_the_field_its_grant_withholds() {
     let logs = LogCapture::install();
@@ -218,18 +206,11 @@ async fn a_crud_create_on_http_names_the_field_its_grant_withholds() {
 async fn a_crud_create_on_graphql_names_the_field_its_grant_withholds() {
     let app = boot().await;
 
-    let body: Value = app
-        .http()
-        .post("/graphql")
-        .body_json(&json!({
-            "query": r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
-        }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize();
+    let body = crate::graphql(
+        &app,
+        r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
+    )
+    .await;
 
     let error = &body["errors"][0];
     assert_eq!(error["message"], "forbidden", "{body}");
@@ -291,7 +272,7 @@ async fn a_crud_route_reads_an_id_of_any_version() {
 async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
     let app = boot().await;
 
-    let typed = graphql(
+    let typed = crate::graphql(
         &app,
         r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#,
     )
@@ -306,7 +287,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
     assert_eq!(field["args"][0]["type"]["kind"], "NON_NULL", "{typed}");
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
-    let refused = graphql(&app, r#"{ note(id: "67e55044-not-a-uuid") { id } }"#).await;
+    let refused = crate::graphql(&app, r#"{ note(id: "67e55044-not-a-uuid") { id } }"#).await;
     let error = &refused["errors"][0];
     assert_eq!(
         error["extensions"]["code"],
@@ -324,7 +305,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
 async fn a_crud_resolver_serves_its_operations_under_the_nouns_its_block_writes() {
     let app = boot().await;
 
-    let served = graphql(
+    let served = crate::graphql(
         &app,
         "{ __schema { queryType { fields { name } } mutationType { fields { name } } } }",
     )

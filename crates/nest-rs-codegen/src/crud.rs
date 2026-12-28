@@ -189,8 +189,8 @@ impl CrudDeclaration {
     /// named by the noun the block writes for it, or by the one read off `host`
     /// (`CountriesResolver` → `countries`, `country`, `create_country`, …).
     ///
-    /// A host named in the singular lists under it and an `s` (`CityResolver` →
-    /// `citys`), and one over a noun ending in `s` loses it (`StatusResolver` →
+    /// A host whose name has no plural ending lists under it and an `s` (`CityResolver` →
+    /// `citys`), one in `ses` loses the `es` (`CoursesResolver` → `cours`), and one over a noun ending in `s` loses it (`StatusResolver` →
     /// `statu`, where `StatusesResolver` → `status`); a block writes `singular` or
     /// `plural` where that matters.
     pub fn resolver_method(&self, op: CrudOp, host: &Ident) -> String {
@@ -198,13 +198,14 @@ impl CrudDeclaration {
             || {
                 let name = resource_name(host, "Resolver");
                 let singular = crate::casing::singular(&name);
-                // Cased before its `s`, which would split an acronym: `FAQs` → `faqs`.
+                // Cased before its ending, which would split an acronym: `FAQs` → `faqs`.
                 let one = crate::casing::snake_case(&singular);
                 match op {
-                    CrudOp::List if name == singular || name == format!("{singular}s") => {
-                        format!("{one}s")
-                    }
-                    CrudOp::List => crate::casing::snake_case(&name),
+                    CrudOp::List => match name.strip_prefix(&singular) {
+                        Some("") => format!("{one}s"),
+                        Some(ending) => format!("{one}{ending}"),
+                        None => crate::casing::snake_case(&name),
+                    },
                     _ => one,
                 }
             },
@@ -1113,7 +1114,9 @@ mod tests {
             ("CurrenciesResolver", "currencies", "currency"),
             ("CityResolver", "citys", "city"),
             ("FAQsResolver", "faqs", "faq"),
+            ("SMSesResolver", "smses", "sms"),
             ("UserIDsResolver", "user_ids", "user_id"),
+            ("CoursesResolver", "courses", "cours"),
             (
                 "ArtistExhibitionsResolver",
                 "artist_exhibitions",

@@ -924,16 +924,17 @@ same, matched on the Rust method, `create_user`. An operation you write declares
 `#[authorize(Action, Entity)]` or `#[public]`, or does not compile.
 
 The list takes the resolver's name (`CountriesResolver` serves `countries`), the others
-its singular. A resolver named in the singular lists under it and an `s`, `CityResolver`
-as `citys`. Where a name reads wrong, the block writes the noun:
+its singular. That singular is read off the ending alone, `ies` as `y` and `ses` as `s`,
+so `CoursesResolver` gives `cours`. Where a name reads wrong, the block writes the noun:
 
 ```rust
-#[crud(service = NewsService, singular = "news_item")]
-impl NewsResolver {}
+#[crud(service = CoursesService, singular = "course")]
+impl CoursesResolver {}
 ```
 
-It serves `news` and `newsItem`, where the name alone gives `new`. Two operations of
-one name are refused. Writing a noun later renames the operations for your clients,
+A name with no plural ending counts as a singular and lists under it and an `s`:
+`PeopleResolver` takes both keys, `singular = "person", plural = "people"`. Two operations
+of one name are refused. Writing a noun later renames the operations for your clients,
 and an override is renamed with it: under the old name it is served beside the
 generated one.
 

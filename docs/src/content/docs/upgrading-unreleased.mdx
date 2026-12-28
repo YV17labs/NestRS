@@ -2189,8 +2189,9 @@ async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<
 ## 42. Keep the name your clients list by
 
 A `#[crud]` resolver lists under its own name, where it listed under its singular and an `s`:
-`CountriesResolver` serves `countries`, and `StatusesResolver` `statuses`. Where the two are
-one word (`UsersResolver`), nothing moves.
+`CountriesResolver` serves `countries` instead of `countrys`, and `CoursesResolver` `courses`
+instead of `courss`. Only a name ending in `ies`, `ses`, `xes`, `zes`, `ches` or `shes` moves:
+`UsersResolver` lists `users` as before.
 
 ### Writing the old plural
 
@@ -2206,11 +2207,11 @@ A list you wrote by hand as `fn countrys` no longer replaces the generated one: 
 `fn countries`. Left as it is, the generated `countries` is served beside it, with every row
 the caller may read. One you had added as `fn countries` now takes the generated list's place.
 
-**What to search for:** `#[crud(` in each `graphql/resolver.rs` whose plural is irregular
+**What to search for:** `(ies|ses|xes|zes|ches|shes)Resolver`, over a `#[crud(`
 
 ### Committing the new summaries
 
-A controller's generated list is documented under the plural too: `List Users`, where it was
+A controller's generated list is documented under the controller's own name: `List Users`, where it was
 `List User`. No path and no operation id moves. A test pinning your OpenAPI document fails on
 those lines: commit the new document.
 

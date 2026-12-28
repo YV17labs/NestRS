@@ -125,7 +125,7 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// `api` gives a generated route the OpenAPI text a hand-written one carries in
 /// `#[api]`; an operation it does not name keeps its default summary, worded
-/// off the controller's name (`UsersController` → `List User`), or off the
+/// off the controller's name (`UsersController` → `List Users`), or off the
 /// nouns the block writes, in snake_case: `plural` words the list's and
 /// `singular` the four others' (`plural = "countries"` → `List Countries`).
 /// They change no path.

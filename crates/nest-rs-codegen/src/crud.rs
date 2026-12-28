@@ -186,22 +186,11 @@ impl CrudDeclaration {
     }
 
     /// The method `op` is on the resolver `host`, which async-graphql camelCases:
-    /// named by the noun the block writes for it, or by the one read off `host`
+    /// named by the noun the block writes for it, or by the one [`read_noun`] gives
     /// (`UsersResolver` → `users`, `user`, `create_user`, …).
-    ///
-    /// Pluralization is naive (`Category` → `categorys`), and so is the singular a
-    /// host named in the singular over a noun ending in `s` reads (`StatusResolver`
-    /// → `statu`, where `StatusesResolver` → `status`); a block writes `singular`
-    /// or `plural` where that matters.
     pub fn resolver_method(&self, op: CrudOp, host: &Ident) -> String {
         let noun = self.noun(op).map_or_else(
-            || {
-                let singular = crate::casing::snake_case(&resource_noun(host, "Resolver"));
-                match op {
-                    CrudOp::List => format!("{singular}s"),
-                    _ => singular,
-                }
-            },
+            || crate::casing::snake_case(&read_noun(op, host, "Resolver")),
             Ident::to_string,
         );
         match op {
@@ -211,10 +200,10 @@ impl CrudDeclaration {
     }
 
     /// The noun wording `op`'s default summary on the controller `host`, in
-    /// PascalCase: the one the block writes for it, or the one read off `host`.
+    /// PascalCase: the one the block writes for it, or the one [`read_noun`] gives.
     pub fn controller_noun(&self, op: CrudOp, host: &Ident) -> String {
         self.noun(op).map_or_else(
-            || resource_noun(host, "Controller"),
+            || read_noun(op, host, "Controller"),
             |noun| crate::casing::pascal_case(noun).to_string(),
         )
     }
@@ -717,17 +706,27 @@ pub fn parse_crud_args(args: TokenStream2) -> syn::Result<CrudDeclaration> {
     syn::parse2(args)
 }
 
-/// The resource a `#[crud]` host serves, read off its name: its `role` suffix
-/// dropped and the rest made [`singular`](crate::__private::singular) —
-/// `UsersController` → `User`. A host named for its role alone keeps its
-/// name.
-fn resource_noun(host: &Ident, role: &str) -> String {
+/// The noun `op` takes off the name of a `#[crud]` host, its `role` suffix dropped: the
+/// list's is the name as written (`CountriesController` → `Countries`), the others' its
+/// [`singular`](crate::__private::singular) (`Country`). A host named for its role alone
+/// keeps its name.
+///
+/// A host already in the singular lists under it and an `s` (`CityResolver` → `citys`),
+/// and one over a noun ending in `s` loses it (`StatusResolver` → `statu`, where
+/// `StatusesResolver` → `status`); a block writes `singular` or `plural` where that
+/// matters.
+fn read_noun(op: CrudOp, host: &Ident, role: &str) -> String {
     let name = host.to_string();
     let stem = name
         .strip_suffix(role)
         .filter(|stem| !stem.is_empty())
         .unwrap_or(&name);
-    crate::casing::singular(stem)
+    let singular = crate::casing::singular(stem);
+    match op {
+        CrudOp::List if singular == stem => format!("{singular}s"),
+        CrudOp::List => stem.to_owned(),
+        CrudOp::Get | CrudOp::Create | CrudOp::Update | CrudOp::Delete => singular,
+    }
 }
 
 #[cfg(test)]
@@ -957,24 +956,25 @@ mod tests {
         assert_eq!(names("StatusResolver"), ["statu", "status", "create_statu"]);
         assert_eq!(
             names("StatusesResolver"),
-            ["status", "statuss", "create_status"]
+            ["status", "statuses", "create_status"]
         );
         assert_eq!(names("AliasResolver"), ["alia", "alias", "create_alia"]);
         let controller = Ident::new("StatusController", Span::call_site());
-        assert_eq!(resource_noun(&controller, "Controller"), "Statu");
+        assert_eq!(read_noun(CrudOp::Get, &controller, "Controller"), "Statu");
     }
 
     #[test]
     fn the_resource_is_read_off_the_hosts_name() {
-        for (host, role, noun) in [
-            ("UsersController", "Controller", "User"),
-            ("PostController", "Controller", "Post"),
-            ("CategoriesResolver", "Resolver", "Category"),
-            ("Things", "Controller", "Thing"),
-            ("Controller", "Controller", "Controller"),
+        for (host, role, one, many) in [
+            ("UsersController", "Controller", "User", "Users"),
+            ("PostController", "Controller", "Post", "Posts"),
+            ("CategoriesResolver", "Resolver", "Category", "Categories"),
+            ("Things", "Controller", "Thing", "Things"),
+            ("Controller", "Controller", "Controller", "Controllers"),
         ] {
             let host = Ident::new(host, Span::call_site());
-            assert_eq!(resource_noun(&host, role), noun);
+            assert_eq!(read_noun(CrudOp::Get, &host, role), one);
+            assert_eq!(read_noun(CrudOp::List, &host, role), many);
         }
     }
 
@@ -1086,13 +1086,12 @@ mod tests {
         assert!(err.to_string().contains("frobnicate"));
     }
 
-    /// The names a published schema serves, which a block writing no noun keeps.
     #[test]
     fn a_block_writing_no_noun_reads_every_name_off_its_host() {
         assert_eq!(
             OPS.map(|op| method(quote!(service = S), op, "CountriesResolver")),
             [
-                "countrys",
+                "countries",
                 "country",
                 "create_country",
                 "update_country",
@@ -1100,7 +1099,8 @@ mod tests {
             ]
         );
         for (host, list, get) in [
-            ("CurrenciesResolver", "currencys", "currency"),
+            ("CurrenciesResolver", "currencies", "currency"),
+            ("CityResolver", "citys", "city"),
             ("NewsResolver", "news", "new"),
         ] {
             assert_eq!(method(quote!(service = S), CrudOp::List, host), list);

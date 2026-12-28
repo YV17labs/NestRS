@@ -144,13 +144,12 @@ pub fn operations(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 /// Generates the CRUD operations of a resolver; it stands in for
-/// `#[operations]`, never beside it. Operation names derive from the
-/// resolver's resource, its name without `Resolver`, made singular
-/// (`UsersResolver` → `users`/`user`/`create_user`/…).
+/// `#[operations]`, never beside it. Operation names derive from the resolver's
+/// name without `Resolver`: the list's is that name, the others' its singular
+/// (`CountriesResolver` → `countries`/`country`/`create_country`/…).
 ///
-/// The list is read as that singular and an `s`, so `CountriesResolver` lists
-/// `countrys` until its block writes `plural = "countries"`. `plural` names the
-/// list and `singular` the four others, in snake_case, served in camelCase; one
+/// Where that name gives the wrong noun, the block writes it: `plural` names
+/// the list and `singular` the four others, in snake_case, served in camelCase; one
 /// left out keeps the name read off the resolver. A noun giving the list and
 /// another operation one name is refused, and so is one whose operations `ops`
 /// leaves out. A method overriding an operation is renamed with its noun: under

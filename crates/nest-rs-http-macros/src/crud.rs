@@ -409,7 +409,7 @@ mod tests {
             ),
             "{out}",
         );
-        assert!(out.contains("summary = \"List Thing\""), "{out}");
+        assert!(out.contains("summary = \"List Things\""), "{out}");
     }
 
     #[test]
@@ -472,7 +472,7 @@ mod tests {
             assert!(out.contains(alias), "{alias}: {out}");
         }
         assert!(
-            out.contains("summary = \"List Thing\""),
+            out.contains("summary = \"List Things\""),
             "the noun is read off the host: {out}"
         );
     }
@@ -509,7 +509,7 @@ mod tests {
             .expect("expands")
         };
         let written = expand(quote!(singular = "nation", plural = "nations"))
-            .replace("List Nations", "List Country")
+            .replace("Nations", "Countries")
             .replace("Nation", "Country");
         assert_eq!(written, expand(quote!()));
     }
@@ -521,7 +521,7 @@ mod tests {
             parse_quote! { impl CountriesController {} },
         )
         .expect("expands");
-        assert!(out.contains("summary = \"List Country\""), "{out}");
+        assert!(out.contains("summary = \"List Countries\""), "{out}");
 
         let out = generated(
             quote! { service = S, singular = "news_item" },
@@ -529,7 +529,7 @@ mod tests {
         )
         .expect("expands");
         assert!(out.contains("summary = \"Fetch NewsItem by id\""), "{out}");
-        assert!(out.contains("summary = \"List New\""), "{out}");
+        assert!(out.contains("summary = \"List News\""), "{out}");
     }
 
     #[test]

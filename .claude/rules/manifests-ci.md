@@ -337,9 +337,9 @@ where each came from and `main` never loses a fix it still needs. A security or
 data-integrity fix made from `main` for a defect the line holds reaches the line
 the same way; any other defect found from `main` is fixed there and named to the
 owner, the line being patched for an issue only (a weekly audit's red opens
-one, *CI*). A line takes no feature but one the owner asks for there, which makes its
-release a minor, cut as a patch is once the owner has given its number (7.1's `#[crud]`
-nouns), and the docs site — what builds,
+one, *CI*). A line takes a feature only when the owner asks for it there: its release is
+then a minor, cut as a patch is once the owner has given its number. The docs site is
+carried to every line — what builds,
 joins, links and paints every line, never what tells a line's own release
 (`decisions/docs-line-per-branch.md`, 2026-12-06, draws the line). Each line
 builds from its own branch and the branch a deploy runs from joins them all,

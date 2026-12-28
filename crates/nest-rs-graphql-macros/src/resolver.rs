@@ -1137,6 +1137,10 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
 
         refuse_deprecated_method(&method.attrs)?;
         let mut deleg_attrs = field_attrs(&method.attrs, GRAPHQL)?;
+        let derived = match is_field {
+            true => take_derived(&mut deleg_attrs)?,
+            false => Vec::new(),
+        };
         let mut field = camel_case(&method.sig.ident.unraw().to_string());
         if !is_entity {
             match graphql_name(&method.attrs)? {
@@ -1161,6 +1165,17 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 &cfgs,
                 &verb_attr,
             )?;
+            for DerivedField { ident, field, .. } in &derived {
+                let parent = field_parent_label(&method.sig);
+                declared.declare(
+                    "field",
+                    &format!("{parent} {field}"),
+                    &format!("#[field_resolver] {parent}.{field}"),
+                    ident,
+                    &cfgs,
+                    &verb_attr,
+                )?;
+            }
         }
         let mut sig = method.sig.clone();
         // A plain binding name per argument: the wrapper's parameter names are the SDL's.
@@ -1228,7 +1243,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
                 method: deleg,
                 injected,
                 loaders,
-            } = field_method(&self_ty, &host, &deleg_attrs, &sig)?;
+            } = field_method(&self_ty, &host, &deleg_attrs, &sig, &derived)?;
             field_dep_types.extend(injected.into_iter().map(|dep| (cfgs.clone(), dep)));
             field_needs.push(field_served(&self_ty, &parent_ty, &field, &cfgs));
             field_needs.extend(
@@ -1873,16 +1888,90 @@ fn holds_static_references(ty: &Type) -> bool {
     }
 }
 
+/// A field `#[graphql(derived(…))]` serves beside the one it is written on, off that
+/// one's answer.
+struct DerivedField {
+    ident: Ident,
+    /// Its GraphQL name.
+    field: String,
+    into: Type,
+    /// What converts the answer; `None` for `Into`.
+    with: Option<syn::Path>,
+    /// The field's own `#[graphql(…)]`, under this name.
+    attrs: Vec<Attribute>,
+}
+
+/// What `derived(…)` takes, as async-graphql's own does.
+const DERIVED: nest_rs_codegen::Grammar =
+    nest_rs_codegen::Grammar::new("graphql(derived)", &["name", "into", "with"]);
+
+/// Take each `derived(…)` off a field's `attrs`. async-graphql would serve one by copying
+/// the field's method, under the name that method states and over the answer its wrapper
+/// holds, so [`field_method`] writes it.
+fn take_derived(attrs: &mut [Attribute]) -> syn::Result<Vec<DerivedField>> {
+    let mut derived = Vec::new();
+    let Some(at) = attrs.iter().position(|attr| attr.path().is_ident(GRAPHQL)) else {
+        return Ok(derived);
+    };
+    let Ok(list) = attrs[at].meta.require_list() else {
+        return Ok(derived);
+    };
+    let path = list.path.clone();
+    let (taken, kept): (Vec<_>, Vec<_>) = list
+        .parse_args_with(
+            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        )?
+        .into_iter()
+        .partition(|meta| meta.path().is_ident("derived"));
+    if taken.is_empty() {
+        return Ok(derived);
+    }
+    let unnamed = kept.iter().filter(|meta| !meta.path().is_ident("name"));
+    attrs[at] = parse_quote!(#[#path(#(#unnamed),*)]);
+    for meta in &taken {
+        let (mut ident, mut into, mut with) = (None, None, None);
+        DERIVED.parse2(meta.require_list()?.tokens.clone(), |arg| {
+            match arg.key() {
+                "name" => ident = Some(arg.str_lit("total")?.parse::<Ident>()?),
+                "into" => into = Some(arg.str_lit("i64")?.parse::<Type>()?),
+                _ => with = Some(arg.str_lit("Total::of")?.parse::<syn::Path>()?),
+            }
+            Ok(())
+        })?;
+        let (Some(ident), Some(into)) = (ident, into) else {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "`derived` names the field it serves and its type: \
+                 `derived(name = \"total\", into = \"i64\")`",
+            ));
+        };
+        let field = camel_case(&ident.unraw().to_string());
+        let mut attrs = attrs.to_vec();
+        name_the_field(&mut attrs, &field)?;
+        derived.push(DerivedField {
+            ident,
+            field,
+            into,
+            with,
+            attrs,
+        });
+    }
+    attrs[at] = parse_quote!(#[#path(#(#kept),*)]);
+    Ok(derived)
+}
+
 /// Build a field resolver's `#[ComplexObject]` method, the parent as `&self`,
 /// run through its site. Owned args become GraphQL field arguments,
 /// `&`-reference args are injected, a `&DataLoader<L>` reads the request's
 /// loader, a `Scoped<T>` resolves per request and a `Ambient<T>` from what a
-/// guard attached.
+/// guard attached. Each `derived` field beside it converts its answer, inside the unit
+/// that built it.
 fn field_method(
     self_ty: &Type,
     host: &HostFns,
     deleg_attrs: &[Attribute],
     sig: &Signature,
+    derived: &[DerivedField],
 ) -> syn::Result<FieldMethod> {
     let owned_sig = {
         let mut s = sig.clone();
@@ -1920,6 +2009,7 @@ fn field_method(
     let method_name = &sig.ident;
 
     let mut gql_args: Vec<&FnArg> = Vec::new();
+    let mut gql_idents: Vec<&Ident> = Vec::new();
     let mut call_args: Vec<TokenStream2> = Vec::new();
     let mut dep_bindings: Vec<TokenStream2> = Vec::new();
     let mut tail: Vec<(Ident, Type, TailParam)> = Vec::new();
@@ -1960,6 +2050,7 @@ fn field_method(
         } else {
             call_args.push(quote! { #ident });
             gql_args.push(arg);
+            gql_idents.push(ident);
         }
     }
 
@@ -2018,6 +2109,40 @@ fn field_method(
             .await
         }
     };
+    let beside = derived.iter().map(|field| {
+        let DerivedField {
+            ident,
+            into,
+            with,
+            attrs,
+            ..
+        } = field;
+        let with = match with {
+            Some(with) => quote!(#with),
+            None => quote!(::core::convert::Into::<#into>::into),
+        };
+        let (output, converted) = match bare {
+            true => (quote!(#into), quote!(#with)),
+            false => (
+                quote!(::nest_rs_graphql::__private::FieldAnswer<#into>),
+                quote!(|__answer| __answer.map(#with)),
+            ),
+        };
+        quote! {
+            #(#attrs)*
+            async fn #ident #generics (
+                &self,
+                __ctx: &::nest_rs_graphql::async_graphql::Context<'_>
+                #(, #gql_args)*
+            ) -> ::nest_rs_graphql::async_graphql::Result<#output> #where_clause {
+                ::core::result::Result::map(
+                    self.#method_name(__ctx #(, #gql_idents)*).await,
+                    #converted,
+                )
+            }
+        }
+    });
+    let method = quote!(#method #(#beside)*);
     Ok(FieldMethod {
         parent: parent_ty,
         method,
@@ -2537,6 +2662,52 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn a_derived_field_names_itself_and_its_type_and_no_other_key() {
+        for (derived, said) in [
+            (quote!(derived(name = "total")), "`derived` names the field"),
+            (quote!(derived(into = "i64")), "`derived` names the field"),
+            (
+                quote!(derived(name = "total", into = "i64", owned)),
+                "unknown #[graphql(derived)] argument `owned`",
+            ),
+        ] {
+            let item: ItemImpl = parse_quote! {
+                impl DemoResolver {
+                    #[field_resolver]
+                    #[graphql(#derived)]
+                    async fn count(&self, parent: &Thing) -> i32 { 0 }
+                }
+            };
+            let refused = resolver_impl_inner(item)
+                .map(|_| ())
+                .expect_err("refused")
+                .to_string();
+            assert!(refused.starts_with(said), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_derived_field_named_as_another_is_refused_as_a_field_written_twice() {
+        let item: ItemImpl = parse_quote! {
+            impl DemoResolver {
+                #[field_resolver]
+                #[graphql(derived(name = "total", into = "i64"))]
+                async fn count(&self, parent: &Thing) -> i32 { 0 }
+
+                #[field_resolver]
+                async fn total(&self, parent: &Thing) -> i32 { 0 }
+            }
+        };
+
+        let refused = resolver_impl_inner(item)
+            .map(|_| ())
+            .expect_err("one field")
+            .to_string();
+
+        assert!(refused.contains("Thing.total"), "{refused}");
     }
 
     /// Each field answering a value is asked whether it is a `Result` under

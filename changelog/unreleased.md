@@ -1780,6 +1780,9 @@ A developer runs it on their own machine, like every other provider
   challenges standing in the same way, where it replaced the header; its parameters now
   read `error`, `scope`, `resource_metadata`.
   ([Completing a challenge of your own](https://nestrs.dev/main/oauth-resource/#completing-a-challenge-of-your-own))
+- `#[graphql(derived(name = "…", into = "…"))]` on a `#[field_resolver]` serves the field it
+  names, converted from that one's answer under the same guards. The schema left it out, and
+  since 7.0.14 it did not compile.
 - A percent-encoded resource, or one with a slash before its query, is served at the URL
   its challenge advertises, where it answered `404`.
   ([Serving a resource with a path](https://nestrs.dev/main/oauth-resource/#serving-a-resource-with-a-path))

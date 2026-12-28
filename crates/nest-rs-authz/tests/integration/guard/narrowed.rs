@@ -147,6 +147,10 @@ impl Interceptor for Tenant {
     }
 }
 
+fn card_of(gear: Widget) -> String {
+    serde_json::to_string(&gear).expect("a widget writes")
+}
+
 /// A rack's label, its fields lent to the rack.
 #[derive(SimpleObject)]
 struct Plate {
@@ -237,6 +241,17 @@ impl RacksResolver {
     async fn plate(&self, parent: &Rack) -> Plate {
         let _ = parent;
         Plate { engraved: gear() }
+    }
+
+    #[field_resolver]
+    #[graphql(
+        derived(name = "spare_gear", into = "Option<Widget>"),
+        derived(name = "gear_card", into = "String", with = "card_of")
+    )]
+    #[use_guards(NamelessGuard)]
+    async fn only_gear(&self, parent: &Rack) -> Widget {
+        let _ = parent;
+        gear()
     }
 
     #[field_resolver]
@@ -504,6 +519,26 @@ async fn next_message(socket: &mut WsSocket) -> Value {
         Some(WsFrame::Text(text)) => serde_json::from_str(&text).expect("a protocol message"),
         other => panic!("expected a protocol message, got {other:?}"),
     }
+}
+
+/// A derived field is served beside the one it converts, under the policy that one's host names.
+#[tokio::test]
+async fn a_nested_field_s_derived_fields_answer_under_its_policy() {
+    assert_eq!(
+        query(
+            &app().await,
+            "reader",
+            "{ racks(n: 1) { onlyGear { name } spareGear { id name } gearCard } }"
+        )
+        .await,
+        json!({ "data": { "racks": [
+            {
+                "onlyGear": { "name": null },
+                "spareGear": { "id": 1, "name": null },
+                "gearCard": r#"{"id":1,"name":null}"#,
+            },
+        ] } }),
+    );
 }
 
 /// The pool folds into each field's chain after its request ran the endpoint's guards, and gives

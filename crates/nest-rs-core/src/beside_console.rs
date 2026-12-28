@@ -394,6 +394,33 @@ mod tests {
         }
     }
 
+    /// An error whose text files an `error` line.
+    #[derive(Debug)]
+    struct Filing;
+
+    impl fmt::Display for Filing {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            tracing::error!(target: TARGET, "filed as the error is said");
+            f.write_str("the job failed")
+        }
+    }
+
+    impl Error for Filing {}
+
+    /// Installed, since a scoped subscriber is handed no line filed inside
+    /// another.
+    #[test]
+    fn an_error_value_is_said_before_the_layer_is_asked() {
+        let told = Told::default();
+        let layer = told.clone().with_filter(LevelFilter::ERROR);
+        assert!(crate::logging::__private::install_global_subscriber(
+            Registry::default().with(BesideConsole::new(layer))
+        ));
+        tracing::warn!(target: TARGET, error = &Filing as &(dyn Error + 'static));
+
+        assert_eq!(told.events(), ["ERROR"]);
+    }
+
     /// Two records filed as `tracing-log` files one.
     #[test]
     fn a_log_crates_record_is_judged_by_its_own_target() {

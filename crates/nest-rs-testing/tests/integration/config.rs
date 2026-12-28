@@ -132,6 +132,81 @@ async fn a_config_no_reached_provider_injects_is_never_loaded() {
     assert!(app.container().get::<UnreachedConfig>().is_none());
 }
 
+/// A config with a key the deployment must set, unset here.
+#[config(namespace = "doubled_probe")]
+#[derive(Clone, Debug, Default)]
+struct DoubledConfig {
+    #[validate(length(min = 1))]
+    token: String,
+}
+
+trait Signs: Send + Sync {}
+
+trait Verifies: Send + Sync {}
+
+#[injectable]
+struct Signer {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+impl Signs for Signer {}
+
+impl Verifies for Signer {}
+
+#[module(providers = [Signer as dyn Signs, Signer as dyn Verifies])]
+struct SignerModule;
+
+struct SignsNothing;
+
+impl Signs for SignsNothing {}
+
+/// A provider the test doubles is never built, so what it alone injects need not
+/// exist, whichever of its keys the double takes.
+#[tokio::test]
+async fn a_config_only_an_overridden_provider_injects_is_never_loaded() {
+    let by_trait = HeadlessApp::builder()
+        .module::<SignerModule>()
+        .override_dyn::<dyn Signs>(Arc::new(SignsNothing));
+    let by_type = HeadlessApp::builder()
+        .module::<SignerModule>()
+        .override_value(Signer {
+            _cfg: Arc::default(),
+        });
+    for doubled in [by_trait, by_type] {
+        let app = doubled
+            .build_headless()
+            .await
+            .expect("the config is asked for by nothing");
+        assert!(app.container().get::<DoubledConfig>().is_none());
+    }
+}
+
+#[injectable]
+struct Auditor {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+#[module(imports = [SignerModule], providers = [Auditor])]
+struct AuditedSignerModule;
+
+#[tokio::test]
+async fn a_config_a_provider_still_built_injects_is_loaded_and_checked() {
+    let undoubled = HeadlessApp::builder().module::<SignerModule>();
+    let doubled_beside_another = HeadlessApp::builder()
+        .module::<AuditedSignerModule>()
+        .override_dyn::<dyn Signs>(Arc::new(SignsNothing));
+    for reading in [undoubled, doubled_beside_another] {
+        let Err(refused) = reading.build_headless().await else {
+            panic!("a provider would hold a config nobody checked");
+        };
+        let refused = format!("{refused:#}");
+        let variable = var_name("doubled_probe", "TOKEN");
+        assert!(refused.contains(&variable), "{refused}");
+    }
+}
+
 /// What every configurable module's `for_root(cfg)` does: hand the pinned struct
 /// to `ConfigModule::provide_root`.
 struct DemoPinnedSetup(DemoConfig);

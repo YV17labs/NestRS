@@ -421,6 +421,8 @@ fn a_page_the_app_made_leaves_as_it_stands() {
         mail.text(),
         "Big news & more.\n\nRead it <https://acme.test/launch>"
     );
+    let own = RenderedMail { page: RENDERED }.to(TO).expect("a mail");
+    assert_eq!(html(&own), format!("<!doctype html>{RENDERED}\n"));
 }
 
 #[mail(subject = "Reset your password", html, secrets(link))]

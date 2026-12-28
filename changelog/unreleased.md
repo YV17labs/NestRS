@@ -1608,6 +1608,13 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for a gateway binding `ThrottlerGuard`, a guard repeated beside one of its
   messages, one whose `check` reads the request, or one declaring the request alone over such
   a message (upgrading, step 40).
+- **`with_ability` given the same rules narrows once, whatever nests under it.** An
+  interceptor calling it around a `#[field_resolver]` multiplied the rules held by those it
+  gave at each level a client nested, up to `max_depth`, and opened a set of DataLoaders at
+  each item of a list or of a subscription, so 20 000 took twice their time and none of
+  their loads shared a batch. A unit already holding the rules keeps its ability, and every
+  unit given them runs under one, built anew at each call or not.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed
 

@@ -470,9 +470,6 @@ const CRUD: Grammar = Grammar::new(
 /// The operations `singular` names; `plural` names the list alone.
 const BY_THE_SINGULAR: [CrudOp; 4] = [CrudOp::Get, CrudOp::Create, CrudOp::Update, CrudOp::Delete];
 
-/// The words Rust keeps even from a raw identifier, so no method is named by one.
-const PATH_KEYWORDS: [&str; 3] = ["crate", "self", "super"];
-
 /// The operations `api(…)` documents, named as `ops` names them.
 const CRUD_API: Grammar =
     Grammar::new("crud", &["list", "get", "create", "update", "delete"]).under("api");
@@ -577,7 +574,7 @@ fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<Lit
     };
     if noun.starts_with(|first: char| first.is_ascii_lowercase())
         && noun.split('_').all(is_a_word)
-        && !PATH_KEYWORDS.contains(&noun.as_str())
+        && syn::parse_str::<Ident>(&noun).is_ok()
     {
         return Ok(written);
     }
@@ -585,8 +582,8 @@ fn written_noun(arg: &crate::grammar::Arg<'_>, example: &str) -> syn::Result<Lit
     Err(syn::Error::new(
         written.span(),
         format!(
-            "{}: {noun:?} is not a method's name — it takes a snake_case noun other than \
-             `crate`, `self` and `super`, e.g. `{key} = \"{example}\"`",
+            "{}: {noun:?} is no snake_case noun — write lowercase words joined by `_`, and no \
+             Rust keyword, e.g. `{key} = \"{example}\"`",
             crate::args::site("crud", Some(key)),
         ),
     ))
@@ -1190,6 +1187,8 @@ mod tests {
             "crate",
             "self",
             "super",
+            "type",
+            "match",
         ] {
             for (args, site) in [
                 (
@@ -1209,8 +1208,8 @@ mod tests {
         };
         assert_eq!(
             refusal.to_string(),
-            "#[crud] `plural`: \"blogCategories\" is not a method's name — it takes a snake_case \
-             noun other than `crate`, `self` and `super`, e.g. `plural = \"blog_categories\"`",
+            "#[crud] `plural`: \"blogCategories\" is no snake_case noun — write lowercase words \
+             joined by `_`, and no Rust keyword, e.g. `plural = \"blog_categories\"`",
         );
     }
 

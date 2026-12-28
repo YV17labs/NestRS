@@ -2,10 +2,13 @@
 //! at boot, and the console it writes to under `#[nest_rs::main]`. Both are
 //! process-wide, so each case runs in a [`ChildProcess`] of its own.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nest_rs_core::logging::{
-    CONSOLE_FLUSH_TIMEOUT, CONSOLE_QUEUE_LINES, LogSettings, install_console, var,
+    CONSOLE_FLUSH_TIMEOUT, CONSOLE_QUEUE_LINES, LogSettings, install_console, install_console_with,
+    var,
 };
 use nest_rs_core::{App, EnvPrefix, module};
 
@@ -80,6 +83,9 @@ fn logging_child_process() {
         Some("refused-install") => {
             let _ = refused_install_child();
         }
+        Some("beside-layer") => {
+            let _ = beside_layer_child();
+        }
         Some("app-less-log-logger") => {
             log::set_logger(&STDERR_LOGGER).expect("the child's first `log` logger");
             log::set_max_level(log::LevelFilter::Info);
@@ -146,23 +152,60 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Filing {
     }
 }
 
-/// The kernel's console with [`Filing`] beside it, installed as OpenTelemetry's
-/// subscriber is, then one line of the fixture's.
+/// The kernel's console with [`Filing`] beside it, then one line of the
+/// fixture's.
 #[nest_rs_core::main]
 async fn filing_layer_child() {
-    use tracing_subscriber::layer::SubscriberExt as _;
-
     let settings = LogSettings::from_env().expect("the parent's settings");
-    nest_rs_core::__private::install_global_subscriber(
-        tracing_subscriber::Registry::default()
-            .with(nest_rs_core::__private::log_filter(&settings.filter))
-            .with(nest_rs_core::__private::ConsoleLayer::new(
-                settings.format,
-                settings.source_location,
-            ))
-            .with(Filing),
-    );
+    install_console_with(&settings, Filing).expect("the process's first subscriber");
     tracing::info!(target: FIXTURE_TARGET, "{FILING}");
+}
+
+/// What a child with a layer beside its console says on stderr.
+const BESIDE: &str = "BESIDE-CHILD";
+
+/// The one `error` line it files.
+const COUNTED: &str = "a line the layer beside the console counts";
+
+/// A layer of an app's own counting the `error` events it is told.
+#[derive(Clone, Default)]
+struct ErrorCount(Arc<AtomicU64>);
+
+impl ErrorCount {
+    fn total(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ErrorCount {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() == tracing::Level::ERROR {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The console installed with one [`ErrorCount`] beside it, a second install
+/// refused with another, then an app built and [`COUNTED`] filed.
+#[nest_rs_core::main]
+#[expect(
+    clippy::print_stderr,
+    reason = "the child's stdout is the console under test; stderr is the protocol"
+)]
+async fn beside_layer_child() -> anyhow::Result<()> {
+    let settings = LogSettings::from_env()?;
+    let (first, second) = (ErrorCount::default(), ErrorCount::default());
+    install_console_with(&settings, first.clone())?;
+    let refused = install_console_with(&settings, second.clone())
+        .expect_err("the process has a subscriber already");
+    let _app = App::builder().module::<Bare>().build().await?;
+    tracing::error!(target: FIXTURE_TARGET, "{COUNTED}");
+    eprintln!(
+        "{BESIDE} first={} second={} refused={refused}",
+        first.total(),
+        second.total()
+    );
+    Ok(())
 }
 
 /// A field whose text files a line as the console writes it.
@@ -655,6 +698,39 @@ fn a_line_a_layer_files_while_another_is_written_is_written_too() {
     let events = console_events(&printed);
     assert_eq!(saying(&events, FILING), 1, "{events:#?}");
     assert_eq!(saying(&events, FILED_INSIDE), 1, "{events:#?}");
+    let position = |message: &str| {
+        events
+            .iter()
+            .position(|event| event["fields"]["message"] == message)
+    };
+    assert!(
+        position(FILING) < position(FILED_INSIDE),
+        "the layer is told an event the console wrote already: {events:#?}"
+    );
+}
+
+/// A layer beside the console hears what an app built afterwards files, and a
+/// second install is refused, its layer told nothing.
+#[test]
+fn a_layer_beside_the_console_hears_the_app_and_a_second_is_refused() {
+    let mut child = ChildProcess::spawn_with(CHILD_TEST, "beside-layer", &console_env());
+
+    let said = child.expect_stderr_line(BESIDE, Duration::from_secs(10));
+    assert!(
+        said.starts_with(&format!("{BESIDE} first=1 second=0")),
+        "{said}"
+    );
+    assert!(
+        said.contains("a global subscriber is already installed, and is kept"),
+        "{said}"
+    );
+    let (code, printed) = child.exit_within(Duration::from_secs(10));
+    assert_eq!(code, Some(0), "{printed:#?}");
+    assert_eq!(
+        saying(&console_events(&printed), COUNTED),
+        1,
+        "{printed:#?}"
+    );
 }
 
 /// A line a field's text files as the console writes that field reaches the

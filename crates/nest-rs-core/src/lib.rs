@@ -111,6 +111,8 @@ mod app_identity;
 mod app_lifecycle;
 mod audience;
 mod backoff;
+#[cfg(feature = "logging")]
+mod beside_console;
 mod budget;
 pub mod client_operation;
 mod close;

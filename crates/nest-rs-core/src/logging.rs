@@ -1,7 +1,8 @@
 //! Baseline console logging, installed at boot when no global `tracing`
 //! subscriber is set; an observability stack installed in `main` first is left
-//! in place. [`LogSettings`] holds its configuration: settings set in code,
-//! under the variables that override them field by field
+//! in place. An app runs a layer of its own beside it with
+//! [`install_console_with`]. [`LogSettings`] holds its configuration: settings
+//! set in code, under the variables that override them field by field
 //! ([`LogSettings::overlaid_by_env`]), or the variables alone
 //! ([`LogSettings::from_env`]):
 //!
@@ -42,6 +43,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
+use crate::beside_console::BesideConsole;
 use crate::env_prefix::EnvPrefix;
 use crate::line_safe::{LineSafe, forges};
 use crate::request_scope::current_correlation_with;
@@ -320,6 +322,16 @@ pub enum LogSettingsError {
     },
 }
 
+/// The process already has a global subscriber, so [`install_console_with`]
+/// installed neither the console nor the layer given beside it.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "a global subscriber is already installed, and is kept: neither the console nor the layer \
+     beside it was installed. Call `install_console_with` first in `main`, before anything sets one"
+)]
+#[non_exhaustive]
+pub struct DuplicateSubscriberError;
+
 /// How many lines the console's queue holds under `#[nest_rs::main]`: a line
 /// that finds it full is dropped and counted. A few hundred bytes a line keeps
 /// it to single-digit MiB.
@@ -348,8 +360,9 @@ const BATCH_BYTES_KEPT: usize = 1 << 20;
 /// The console's layer and text format, and the one way a subscriber becomes
 /// the process's global one: the kernel's, reached by the framework's own
 /// subscribers through the crate's `__private`, and installed for anyone else
-/// by [`install_console`]. They speak `tracing_subscriber`'s traits, a private
-/// dependency's, so they are not API.
+/// by [`install_console`] and [`install_console_with`]. They are not API: the
+/// filter and the clamps stand in front of every layer because an app composes
+/// none of these itself.
 pub(crate) mod __private {
     use std::cmp::Reverse;
 
@@ -1474,8 +1487,8 @@ fn write_json_escaped(writer: &mut Writer<'_>, value: &str) -> fmt::Result {
 ///
 /// This replaces `tracing_log::NormalizeEvent`, whose crate fails the
 /// freshness rule of `manifests-ci.md`.
-struct EventSource {
-    target: Cow<'static, str>,
+pub(crate) struct EventSource {
+    pub(crate) target: Cow<'static, str>,
     file: Option<Cow<'static, str>>,
     line: Option<u32>,
     /// Off skips allocating a bridged event's `log.file` nobody prints.
@@ -1483,7 +1496,7 @@ struct EventSource {
 }
 
 impl EventSource {
-    fn of(event: &Event<'_>, source_location: bool) -> Self {
+    pub(crate) fn of(event: &Event<'_>, source_location: bool) -> Self {
         let meta = event.metadata();
         let mut source = Self {
             target: Cow::Borrowed(meta.target()),
@@ -1548,7 +1561,8 @@ pub(crate) fn init_fallback() -> Result<()> {
 ///
 /// `false` when the process already has a global subscriber, which is kept.
 /// `log` records reach the console too, unless a `log` logger was set before,
-/// which keeps them: the console then says so once, at `warn`.
+/// which keeps them: the console then says so once, at `warn`. An app putting a
+/// layer of its own beside it calls [`install_console_with`].
 ///
 /// ```no_run
 /// use nest_rs_core::logging::{LogSettings, install_console};
@@ -1566,6 +1580,90 @@ pub fn install_console(settings: &LogSettings) -> bool {
         KERNEL_CONSOLE.store(true, Ordering::Relaxed);
     }
     installed
+}
+
+/// Install the kernel's console as [`install_console`] does, with `layer`, a
+/// `tracing-subscriber` layer of the app's own, beside it: what hands an event
+/// to something besides the console, an error tracker, a file or a counter.
+///
+/// `layer` is told each event the console writes, once it has, and nothing
+/// else:
+///
+/// - **What the console withholds never reaches it.** The settings' filter and
+///   the framework's clamps on the libraries that quote a payload stand in
+///   front of it whatever filter it carries, and an error value reads as
+///   [`error_message`](fn@crate::error_message) says it.
+/// - **It is told of no span**, whose fields hold what a client addressed. The
+///   unit an event belongs to is read through
+///   [`current_trace_id`](crate::current_trace_id),
+///   [`current_span_id`](crate::current_span_id) and
+///   [`current_actor_id`](crate::current_actor_id).
+/// - **What it refuses, it alone does not hear**: a `with_filter` narrows it,
+///   and the console writes the same lines with it or without.
+///
+/// Any other value reaches it as it was filed, unescaped, and so do the event's
+/// file and line. A record of the `log` crate reaches it under the target
+/// `log`, its own in the field `log.target`, by which a filter judges it. It
+/// runs on the thread that files the event, and is told the events it files
+/// itself, so it files none for each it hears.
+///
+/// Call it first in `main`, since a process has one subscriber: an `App` built
+/// afterwards keeps it, and `OpenTelemetry::init`, which installs its own, is
+/// refused. Whether `layer` exports is the app's to know, so
+/// [`App::run`](crate::App::run) refuses no OTLP endpoint beside it.
+///
+/// # Errors
+///
+/// [`DuplicateSubscriberError`] when the process already has a global
+/// subscriber, which is kept.
+///
+/// ```no_run
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicU64, Ordering};
+///
+/// use nest_rs_core::logging::{LogSettings, install_console_with};
+/// use tracing::{Event, Level, Subscriber};
+/// use tracing_subscriber::Layer;
+/// use tracing_subscriber::layer::Context;
+///
+/// #[derive(Clone, Default)]
+/// struct ErrorCount(Arc<AtomicU64>);
+///
+/// impl<S: Subscriber> Layer<S> for ErrorCount {
+///     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+///         if *event.metadata().level() == Level::ERROR {
+///             self.0.fetch_add(1, Ordering::Relaxed);
+///         }
+///     }
+/// }
+///
+/// #[nest_rs_core::main]
+/// async fn main() -> anyhow::Result<()> {
+///     let errors = ErrorCount::default();
+///     install_console_with(&LogSettings::from_env()?, errors.clone())?;
+///     tracing::error!("a row was refused");
+///     tracing::info!(errors = errors.0.load(Ordering::Relaxed), "import over");
+///     Ok(())
+/// }
+/// ```
+pub fn install_console_with(
+    settings: &LogSettings,
+    layer: impl Layer<Registry> + Send + Sync + 'static,
+) -> Result<(), DuplicateSubscriberError> {
+    // Not `KERNEL_CONSOLE`: whether the layer exports is the app's to know.
+    if __private::install_global_subscriber(console_with(settings, layer)) {
+        Ok(())
+    } else {
+        Err(DuplicateSubscriberError)
+    }
+}
+
+/// The kernel's console subscriber with `layer` beside it.
+fn console_with(
+    settings: &LogSettings,
+    layer: impl Layer<Registry> + Send + Sync + 'static,
+) -> impl Subscriber + Send + Sync + 'static {
+    console(settings).with(BesideConsole::new(layer))
 }
 
 /// Whether [`install_console`] made the kernel's console the process's global
@@ -2696,6 +2794,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A layer keeping the target and level of each event it is told.
+    #[derive(Clone, Default)]
+    struct Heard(Arc<Mutex<Vec<(String, Level)>>>);
+
+    impl<S: Subscriber> Layer<S> for Heard {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            let metadata = event.metadata();
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((metadata.target().to_owned(), *metadata.level()));
+        }
+    }
+
+    #[test]
+    fn a_layer_beside_the_console_is_told_nothing_the_filter_or_a_clamp_closes() {
+        let heard = Heard::default();
+        let settings = LogSettings {
+            filter: "debug,billing=off".to_owned(),
+            format: LogFormat::Text,
+            source_location: false,
+        };
+        let layer = heard.clone().with_filter(LevelFilter::TRACE);
+        tracing::subscriber::with_default(console_with(&settings, layer), || {
+            assert_eq!(LevelFilter::current(), LevelFilter::DEBUG);
+            tracing::info!(target: QUOTING_MODULE, "a payload quoted");
+            tracing::error!(target: "billing", "a card refused");
+            tracing::trace!(target: FIXTURE_TARGET, "a step");
+            tracing::warn!(target: QUOTING_MODULE, "a connection reset");
+            tracing::debug!(target: FIXTURE_TARGET, "a line");
+        });
+        assert_eq!(
+            *heard.0.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                (QUOTING_MODULE.to_owned(), Level::WARN),
+                (FIXTURE_TARGET.to_owned(), Level::DEBUG),
+            ]
+        );
     }
 
     /// On one layer — the OTLP log appender's shape — the filter narrows as it

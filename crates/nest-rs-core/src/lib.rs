@@ -165,6 +165,8 @@ mod proof;
 mod remedy;
 mod request_scope;
 mod row_probe;
+#[cfg(feature = "logging")]
+mod said_errors;
 mod scope;
 mod secret;
 mod served_address;
@@ -290,7 +292,7 @@ pub mod __private {
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};
     pub use crate::env_prefix::__private::RETIRED_VARIABLE;
     pub use crate::error_message::__private::{
-        AnswerBoundary, SaidChain, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
+        AnswerBoundary, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
         find_in_chain, header_refused, held_by_io, link_as,
     };
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
@@ -350,6 +352,8 @@ pub mod __private {
     };
     pub use crate::request_scope::AnswerContext;
     pub use crate::row_probe::{CrossesAWire, RowProbe, RowProbeFallback};
+    #[cfg(feature = "logging")]
+    pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,

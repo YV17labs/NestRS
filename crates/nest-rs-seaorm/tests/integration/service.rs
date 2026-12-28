@@ -159,18 +159,6 @@ async fn boot() -> TestApp {
         .expect("the app boots: the server's absence is a runtime fact")
 }
 
-async fn graphql(app: &TestApp, query: &str) -> Value {
-    app.http()
-        .post("/graphql")
-        .body_json(&json!({ "query": query }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize()
-}
-
 #[tokio::test]
 async fn a_crud_create_on_http_names_the_field_its_grant_withholds() {
     let logs = LogCapture::install();
@@ -207,18 +195,11 @@ async fn a_crud_create_on_http_names_the_field_its_grant_withholds() {
 async fn a_crud_create_on_graphql_names_the_field_its_grant_withholds() {
     let app = boot().await;
 
-    let body: Value = app
-        .http()
-        .post("/graphql")
-        .body_json(&json!({
-            "query": r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
-        }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize();
+    let body = crate::graphql(
+        &app,
+        r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
+    )
+    .await;
 
     let error = &body["errors"][0];
     assert_eq!(error["message"], "forbidden", "{body}");
@@ -259,7 +240,7 @@ async fn a_services_write_answers_forbidden_naming_the_column() {
 async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
     let app = boot().await;
 
-    let typed = graphql(
+    let typed = crate::graphql(
         &app,
         r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#,
     )
@@ -275,7 +256,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
     let not_v7 = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-    let refused = graphql(&app, &format!(r#"{{ note(id: "{not_v7}") {{ id }} }}"#)).await;
+    let refused = crate::graphql(&app, &format!(r#"{{ note(id: "{not_v7}") {{ id }} }}"#)).await;
     let error = &refused["errors"][0];
     assert_eq!(
         error["extensions"]["code"],
@@ -297,7 +278,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
 async fn a_crud_resolver_serves_its_operations_under_the_nouns_its_block_writes() {
     let app = boot().await;
 
-    let served = graphql(
+    let served = crate::graphql(
         &app,
         "{ __schema { queryType { fields { name } } mutationType { fields { name } } } }",
     )

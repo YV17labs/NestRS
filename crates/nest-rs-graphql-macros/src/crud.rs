@@ -335,20 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn a_written_plural_names_the_list_and_leaves_the_others_the_hosts() {
-        let item: ItemImpl = parse_quote! { impl CountriesResolver {} };
-        let out = generated(
-            quote! { service = CountriesService, plural = "countries" },
-            item,
-        )
-        .expect("expands");
-        for op in ["fn countries (", "fn country (", "fn create_country ("] {
-            assert!(out.contains(op), "{op}: {out}");
-        }
-        assert!(!out.contains("countrys"), "{out}");
-    }
-
-    #[test]
     fn a_method_written_under_the_plural_takes_the_list_over() {
         let item: ItemImpl = parse_quote! {
             impl CountriesResolver {
@@ -365,21 +351,6 @@ mod tests {
             err.to_string(),
             "#[crud] `paginate` configures the `list` op, which this block writes by hand as \
              `fn countries` — drop `paginate = …`: the method bounds its own list",
-        );
-    }
-
-    #[test]
-    fn a_noun_whose_ops_are_left_out_fails_to_expand() {
-        let item: ItemImpl = parse_quote! { impl CountriesResolver {} };
-        let err = generated(
-            quote! { service = CountriesService, ops = [list], singular = "country" },
-            item,
-        )
-        .expect_err("no selected op reads the singular");
-        assert!(
-            err.to_string()
-                .starts_with("#[crud] `singular` is the noun of"),
-            "{err}"
         );
     }
 

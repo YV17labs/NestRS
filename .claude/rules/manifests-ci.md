@@ -283,7 +283,10 @@ dependency's release candidate (`decisions/public-dependencies.md`, 2026-11-18).
 pull request onto the line numbers and dates it, and once it is merged with CI
 green, `v<version>` is tagged on that merge commit and pushed, which publishes.
 The GitHub release follows once `Publish` is green, its notes read off the
-changelog. A tag is never moved or deleted: a bad release takes the next patch.
+changelog. **A tag whose `Publish` uploaded nothing is deleted and set again on the fixed
+commit, under the same number**, as 7.0.2's was; a run cut short by crates.io or the
+network is re-run, and skips what it uploaded. Once one crate is up, a fix takes the next
+patch: crates.io never takes a version twice. Deleting the tag is the owner's (`AGENTS.md`).
 
 A release of
 `main` ships on fresh lockfiles: the root's and `demo/`'s take every package's
@@ -334,7 +337,8 @@ where each came from and `main` never loses a fix it still needs. A security or
 data-integrity fix made from `main` for a defect the line holds reaches the line
 the same way; any other defect found from `main` is fixed there and named to the
 owner, the line being patched for an issue only (a weekly audit's red opens
-one, *CI*). A line takes no feature, but for the docs site — what builds,
+one, *CI*). A line takes no feature but one the owner asks for there, which makes its
+release a minor (7.1's `#[crud]` nouns), and the docs site — what builds,
 joins, links and paints every line, never what tells a line's own release
 (`decisions/docs-line-per-branch.md`, 2026-12-06, draws the line). Each line
 builds from its own branch and the branch a deploy runs from joins them all,

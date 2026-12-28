@@ -337,7 +337,7 @@ The compiler points at the word you typed and lists what is accepted:
 
 ```console
 $ cargo check -p features
-error: unknown #[crud] argument `servcie`; expected `service`, `ops`, `paginate` or `api`
+error: unknown #[crud] argument `servcie`; expected `service`, `singular`, `plural`, `ops`, `paginate` or `api`
   --> crates/features/src/orgs/http/controller.rs:16:8
    |
 16 | #[crud(servcie = OrgsService)]

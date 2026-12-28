@@ -10,7 +10,7 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34 and 42, part of step 3, one entry
 each of steps 14, 17, 38 and 41, two each of steps 19, 26 and 29, and three each of steps
 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
@@ -2186,6 +2186,27 @@ async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<
 
 **What to search for:** `must be a UUID v7`, in a client or a test
 
+## 42. Keep the name your clients list by
+
+A `#[crud]` resolver lists under its own name, where it listed under its singular and an `s`:
+`CountriesResolver` serves `countries`, and `StatusesResolver` `statuses`. Where the two are
+one word (`UsersResolver`), nothing moves.
+
+### Writing the old plural
+
+A client asking `countrys` reads `Unknown field`. Keep the name until your clients have moved:
+
+```diff lang="rust" title="crates/features/src/countries/graphql/resolver.rs"
+-#[crud(service = CountriesService)]
++#[crud(service = CountriesService, plural = "countrys")]
+ impl CountriesResolver {}
+```
+
+A list you wrote by hand as `fn countrys` is renamed `fn countries`, or served beside the
+generated one. One you added as `fn countries` now takes the generated list's place.
+
+**What to search for:** `graphql::crud` over a resolver whose plural is no singular and an `s`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2241,6 +2262,7 @@ async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<
 | The boot says a guard on a gateway is never asked about a message's `#[meta]` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
 | The build finds no `parse_v7` or no `UUID_V7_REQUIRED` | [Step 41](#41-read-a-row-by-any-uuid) |
 | An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
+| A client asking `countrys` reads `Unknown field` | [Step 42](#42-keep-the-name-your-clients-list-by) |
 
 ## Going further
 

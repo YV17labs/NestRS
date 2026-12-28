@@ -1332,6 +1332,12 @@ A developer runs it on their own machine, like every other provider
   **Breaking**: an id of another version answers its row, a `403` or a `404`, where it
   answered `400`; `nest_rs::seaorm::graphql::parse_v7` is `parse_id`, and
   `nest_rs::core::UUID_V7_REQUIRED` is gone (upgrading, step 41).
+- **`#[crud]` lists a resource under its host's own name.** `CountriesResolver` serves
+  `countries`, where it served `countrys`, its singular and an `s`, and a controller's default
+  summary reads `List Countries`, where it read `List Country`. `singular` and `plural`, which
+  7.1 added, still write what the name cannot give.
+  ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
+  **Breaking** for a GraphQL client asking the old name (upgrading, step 42).
 
 ### Security
 

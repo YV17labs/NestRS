@@ -831,6 +831,7 @@ Every key but `service` is optional:
     paginate = cursor,    // optional — cursor is already the default; `none` opts out
     ops = [list, get, create, update, delete],  // optional — omit for all five
     api(get(summary = "Get an org by id")),     // optional — one operation's OpenAPI text
+    singular = "org", plural = "orgs",          // optional — read off the host's name
 )]
 impl OrgsController {}
 ```
@@ -841,6 +842,7 @@ impl OrgsController {}
 | `ops` | the operations the resource has, all five when left out; one whose trait the service lacks fails the build: "implement `Creatable` for it, or drop `create` from `#[crud(ops = …)]`" |
 | `paginate` | `cursor`, or `none` for the whole collection, capped; refused beside an `ops` with no `list` |
 | `api(<op>(…))` | a generated route's summary and description, `Fetch Org by id` by default; a resolver refuses it, a GraphQL field's text being its doc comment |
+| `singular`, `plural` | the resource's nouns in snake_case, where the host's name gives the wrong ones: `plural` is the list's, `singular` the four others'. They [name a resolver's operations](#mounting-the-graphql-twin) and word a controller's default summaries, changing no path |
 
 A service the struct does not inject fails the build, saying what to add:
 
@@ -920,6 +922,19 @@ impl UsersResolver {}
 `deleteUser`, its lists paged by `first` and `after`. The override rule is the
 same, matched on the Rust method, `create_user`. An operation you write declares
 `#[authorize(Action, Entity)]` or `#[public]`, or does not compile.
+
+The list takes the resolver's name (`CountriesResolver` serves `countries`), the others
+its singular. Where that reads wrong, the block writes the noun:
+
+```rust
+#[crud(service = NewsService, singular = "news_item")]
+impl NewsResolver {}
+```
+
+It serves `news` and `newsItem`, where the name alone gives `new`. Two operations of
+one name are refused. Writing a noun later renames the operations for your clients,
+and an override is renamed with it: under the old name it is served beside the
+generated one.
 
 ### Acting on one row by id
 
@@ -1653,7 +1668,7 @@ pins a base the process's variables overlay, never a `.env` file's
 | Wrote `timestamps` with no `created_at` column | the build fails, naming the column to add |
 | Left `from` out of a `belongs_to` | the build fails on the relation, naming the `#[sea_orm(from = "...")]` it needs |
 | Named in `from` a column the entity lacks or does not expose | the build fails, naming the column |
-| Gave `#[crud]` an empty `ops`, an operation it does not know, an `api(…)` for one `ops` leaves out, or a field's name as `service` | the build fails, naming what to write |
+| Gave `#[crud]` an empty `ops`, an operation it does not know, an `api(…)` for one `ops` leaves out, a noun nothing generated reads, or a field's name as `service` | the build fails, naming what to write |
 | Wrote the `graphql` flag in a build without the `graphql` feature | the build fails, naming the feature and the manifest line adding it |
 | Gave credentials, a database or TLS Postgres refuses | the boot fails at once, naming `<PREFIX>_SEAORM__URL` and the SQLSTATE |
 | Named a certificate file this process cannot read | the boot fails at once, naming where it is set |

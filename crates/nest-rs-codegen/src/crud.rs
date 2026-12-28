@@ -118,6 +118,17 @@ impl GeneratedOps {
         self.list || self.get || self.create || self.update || self.delete
     }
 
+    /// Whether `op` is generated.
+    pub fn generates(self, op: CrudOp) -> bool {
+        match op {
+            CrudOp::List => self.list,
+            CrudOp::Get => self.get,
+            CrudOp::Create => self.create,
+            CrudOp::Update => self.update,
+            CrudOp::Delete => self.delete,
+        }
+    }
+
     /// Whether a generated op answers the entity's wire type.
     pub fn answers_rows(self) -> bool {
         self.list || self.get || self.create || self.update
@@ -201,6 +212,15 @@ impl CrudDeclaration {
             .noun(op)
             .map_or_else(|| read_noun(op, host), LitStr::value);
         op.resolver_method(&noun)
+    }
+
+    /// The noun wording `op`'s default summary on the controller `host`, in
+    /// PascalCase: the one the block writes for it, or the one read off `host`.
+    pub fn controller_noun(&self, op: CrudOp, host: &Ident) -> String {
+        self.noun(op).map_or_else(
+            || resource_noun(host, "Controller"),
+            |noun| crate::casing::pascal_case(&Ident::new(&noun.value(), noun.span())).to_string(),
+        )
     }
 
     /// Whether `ops` selects `op`; every op when it was not written.
@@ -705,7 +725,7 @@ pub fn parse_crud_args(args: TokenStream2) -> syn::Result<CrudDeclaration> {
 /// dropped and the rest made [`singular`](crate::__private::singular) —
 /// `UsersController` → `User`. A host named for its role alone keeps its
 /// name.
-pub fn resource_noun(host: &Ident, role: &str) -> String {
+fn resource_noun(host: &Ident, role: &str) -> String {
     let name = host.to_string();
     let stem = name
         .strip_suffix(role)
@@ -1260,5 +1280,19 @@ mod tests {
             "#[crud] `singular` is the noun of the `get`, `create`, `update` and `delete` ops, \
              and nothing this block generates reads it — drop `singular = …`",
         );
+    }
+
+    #[test]
+    fn a_controllers_noun_is_the_one_its_block_writes_or_the_hosts() {
+        let host: Ident = parse_quote!(CountriesController);
+        for (written, noun) in [
+            ("countries", "Countries"),
+            ("news_item", "NewsItem"),
+            ("covid_19", "Covid19"),
+        ] {
+            let cfg = parse(quote!(service = S, plural = #written)).expect("parses");
+            assert_eq!(cfg.controller_noun(CrudOp::List, &host), noun);
+            assert_eq!(cfg.controller_noun(CrudOp::Get, &host), "Country");
+        }
     }
 }

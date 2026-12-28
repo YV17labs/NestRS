@@ -126,7 +126,7 @@ pub mod __private {
     pub use crate::casing::{camel_case, singular};
     pub use crate::crud::{
         CrudDeclaration, CrudOp, CrudOpApi, CrudTypes, GeneratedOps, OpsSelection, Paginate,
-        parse_crud_args, resolver_singular, resource_noun,
+        parse_crud_args, resource_noun,
     };
     pub use crate::deprecation::{deprecation_header, refuse_rust_deprecated};
     pub use crate::dispatch::DispatchKeys;

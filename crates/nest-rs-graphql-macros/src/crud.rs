@@ -12,7 +12,7 @@ use syn::{ImplItem, ItemImpl, Type, parse_quote};
 
 use nest_rs_codegen::__private::{
     CHECKED_BY_CRUD, CrudOp, CrudTypes, Paginate, cfg_attrs, impl_self_ident, parse_crud_args,
-    resolver_singular, unit_of_work_required,
+    unit_of_work_required,
 };
 
 use crate::resolver::resolver_host;
@@ -43,8 +43,9 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
         .collect();
 
     let host = impl_self_ident(&item.self_ty, "#[crud]")?;
-    let singular = resolver_singular(&host);
-    let ops = cfg.generated_ops(&existing, |op| op.resolver_method(&singular))?;
+    let method = |op: CrudOp| cfg.resolver_method(op, &host);
+    let ops = cfg.generated_ops(&existing, method)?;
+    cfg.refuse_unread_nouns(|op| cfg.selects(op))?;
     let edge = resolver_host(&item.self_ty);
     let CrudTypes {
         service,
@@ -59,11 +60,11 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
         &quote!(#edge::SERVES_ROUTES as usize),
         ops,
     );
-    let list_op = format_ident!("{}", CrudOp::List.resolver_method(&singular));
-    let get_op = format_ident!("{}", CrudOp::Get.resolver_method(&singular));
-    let create_op = format_ident!("{}", CrudOp::Create.resolver_method(&singular));
-    let update_op = format_ident!("{}", CrudOp::Update.resolver_method(&singular));
-    let delete_op = format_ident!("{}", CrudOp::Delete.resolver_method(&singular));
+    let list_op = format_ident!("{}", method(CrudOp::List));
+    let get_op = format_ident!("{}", method(CrudOp::Get));
+    let create_op = format_ident!("{}", method(CrudOp::Create));
+    let update_op = format_ident!("{}", method(CrudOp::Update));
+    let delete_op = format_ident!("{}", method(CrudOp::Delete));
 
     let parse_id: TokenStream2 = quote! {
         let __id = ::nest_rs_seaorm::graphql::parse_id(&id)?;
@@ -330,6 +331,55 @@ mod tests {
         assert!(
             out.contains("fn things") && out.contains("fn thing ("),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn a_written_plural_names_the_list_and_leaves_the_others_the_hosts() {
+        let item: ItemImpl = parse_quote! { impl CountriesResolver {} };
+        let out = generated(
+            quote! { service = CountriesService, plural = "countries" },
+            item,
+        )
+        .expect("expands");
+        for op in ["fn countries (", "fn country (", "fn create_country ("] {
+            assert!(out.contains(op), "{op}: {out}");
+        }
+        assert!(!out.contains("countrys"), "{out}");
+    }
+
+    #[test]
+    fn a_method_written_under_the_plural_takes_the_list_over() {
+        let item: ItemImpl = parse_quote! {
+            impl CountriesResolver {
+                async fn countries(&self) -> Vec<Country> { Vec::new() }
+            }
+        };
+        let args = quote! { service = CountriesService, plural = "countries" };
+        let out = generated(args.clone(), item.clone()).expect("the key stays accepted");
+        assert_eq!(out.matches("fn countries (").count(), 1, "{out}");
+
+        let err = generated(quote! { #args, paginate = none }, item)
+            .expect_err("a `paginate` beside a hand-written list must fail to expand");
+        assert_eq!(
+            err.to_string(),
+            "#[crud] `paginate` configures the `list` op, which this block writes by hand as \
+             `fn countries` — drop `paginate = …`: the method bounds its own list",
+        );
+    }
+
+    #[test]
+    fn a_noun_whose_ops_are_left_out_fails_to_expand() {
+        let item: ItemImpl = parse_quote! { impl CountriesResolver {} };
+        let err = generated(
+            quote! { service = CountriesService, ops = [list], singular = "country" },
+            item,
+        )
+        .expect_err("no selected op reads the singular");
+        assert!(
+            err.to_string()
+                .starts_with("#[crud] `singular` is the noun of"),
+            "{err}"
         );
     }
 

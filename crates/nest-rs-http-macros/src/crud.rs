@@ -42,6 +42,7 @@ pub(crate) fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenS
         })
         .collect();
     let ops = cfg.generated_ops(&existing, |op| op.name().to_owned())?;
+    cfg.refuse_unread_nouns(|_| false)?;
     let prefix_check = by_id_path_check(&self_ty, ops);
 
     let edge = controller_host(&self_ty);

@@ -3,20 +3,25 @@
 //! fields a savepoint settled on the field's own answer, so a field that
 //! answers `null` for an error rolls back its own writes and drops its events
 //! while the operation's other fields commit, and an operation whose answer
-//! reports no data rolls back whole.
+//! reports no data rolls back whole. What waits for its commit runs under the
+//! ability the field ran under.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, current_ability};
 use nest_rs_core::{code, injectable, module};
 use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_graphql::async_graphql::{self, Object};
-use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
+use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
+use nest_rs_http::EndpointGuards;
 use nest_rs_seaorm::__private::current_executor;
 use nest_rs_seaorm::{SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule, ServiceError};
 use nest_rs_testing::{LogCapture, TestApp};
 use sea_orm::prelude::Uuid;
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use serde_json::{Value, json};
+
+use crate::always_authenticated::AlwaysAuthenticated;
 
 const TABLE: &str = "graphql_mutation_probes";
 
@@ -542,4 +547,161 @@ async fn over_graphql_ws_a_mutation_that_errs_leaves_no_row_and_one_that_succeed
     assert!(stored(&conn, kept).await, "a socket's mutation commits");
     assert!(!stored(&conn, refused).await, "and rolls back when it errs");
     remove(&conn, &[kept]).await;
+}
+
+mod label {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "graphql_mutation_labels")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key)]
+        pub id: i32,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+#[injectable]
+#[derive(Default)]
+struct ManagingRules;
+
+impl AbilityFactory for ManagingRules {
+    type Actor = crate::Anyone;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability.can(Action::Manage, label::Entity);
+    }
+}
+
+type ManagingGuard = AuthzGuard<ManagingRules>;
+
+#[injectable]
+#[derive(Default)]
+struct ReadingRules;
+
+impl AbilityFactory for ReadingRules {
+    type Actor = crate::Anyone;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability.can(Action::Read, label::Entity);
+    }
+}
+
+type ReadingGuard = AuthzGuard<ReadingRules>;
+
+/// What each piece of one mutation's work may do, in the order they ran.
+#[injectable]
+#[derive(Default)]
+struct Heard {
+    lines: Mutex<Vec<String>>,
+}
+
+impl Heard {
+    fn note(&self, by: &str) {
+        let may = |action| {
+            current_ability().is_some_and(|ability| {
+                ability.can_class(action, std::any::TypeId::of::<label::Entity>())
+            })
+        };
+        let line = format!(
+            "{by} reads: {}, deletes: {}",
+            may(Action::Read),
+            may(Action::Delete)
+        );
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+    }
+}
+
+#[derive(Clone)]
+struct LabelRead;
+
+#[injectable]
+struct LabelListener {
+    #[inject]
+    heard: Arc<Heard>,
+}
+
+#[listeners]
+impl LabelListener {
+    #[on_event]
+    async fn on_read(&self, _event: LabelRead) {
+        self.heard.note("listener");
+    }
+}
+
+#[resolver]
+#[use_guards(ReadingGuard)]
+struct LabelsResolver {
+    #[inject]
+    heard: Arc<Heard>,
+    #[inject]
+    bus: Arc<EventBus>,
+}
+
+#[operations]
+impl LabelsResolver {
+    #[query]
+    #[authorize(Read, label::Entity)]
+    async fn labelled(&self) -> bool {
+        true
+    }
+
+    #[mutation]
+    #[authorize(Read, label::Entity)]
+    async fn relabel(&self) -> bool {
+        self.heard.note("field");
+        let heard = Arc::clone(&self.heard);
+        nest_rs_database::after_commit(async move { heard.note("commit") }).await;
+        self.bus.emit(LabelRead).await;
+        true
+    }
+}
+
+#[module(
+    imports = [
+        SeaOrmModule::for_root(SeaOrmConfig {
+            url: crate::harness::url().into(),
+            ..Default::default()
+        }),
+        SeaOrmDatabaseModule,
+        EventsModule,
+        GraphqlModule::for_root(GraphqlConfig::default()),
+    ],
+    providers = [
+        AlwaysAuthenticated,
+        ManagingRules,
+        ManagingGuard,
+        ReadingRules,
+        ReadingGuard,
+        EndpointGuards<GraphqlView, (AlwaysAuthenticated, ManagingGuard)>,
+        Heard,
+        LabelListener,
+        LabelsResolver,
+    ],
+)]
+struct LabelsModule;
+
+/// Its endpoint's policy may delete, its host's may not: neither what it holds for its commit
+/// nor the listener of its event is given the endpoint's back.
+#[tokio::test]
+async fn what_a_mutation_holds_for_its_commit_runs_under_what_its_field_was_narrowed_to() {
+    let app = TestApp::for_module::<LabelsModule>()
+        .await
+        .expect("a host naming its own policy boots");
+
+    let reply = post(&app, json!({ "query": "mutation { relabel }" })).await;
+    assert_eq!(reply["data"]["relabel"], true, "{reply}");
+
+    let heard = app.container().get::<Heard>().expect("provided");
+    assert_eq!(
+        *heard.lines.lock().unwrap_or_else(PoisonError::into_inner),
+        ["field", "commit", "listener"].map(|by| format!("{by} reads: true, deletes: false")),
+    );
 }

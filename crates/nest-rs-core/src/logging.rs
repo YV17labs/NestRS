@@ -635,10 +635,13 @@ pub(crate) mod __private {
         let subscriber = Dispatch::new(crate::fenced::Fenced::new(subscriber));
         // `try_init` sets the global subscriber before the `log` bridge, and a
         // global subscriber is leaked, never dropped: the weak handle outlives
-        // `subscriber` exactly when it was installed, whatever the bridge says.
+        // `subscriber` exactly when it was installed, whatever the bridge says,
+        // unless a layer keeps its own `Dispatch`, which `Layer` tells it not to.
         let weak = subscriber.downgrade();
         let tried = subscriber.try_init();
         if weak.upgrade().is_none() {
+            // Making the refused one raised the process's level to its own.
+            tracing::callsite::rebuild_interest_cache();
             crate::panic::hold_dispatch_reentrance();
             return false;
         }

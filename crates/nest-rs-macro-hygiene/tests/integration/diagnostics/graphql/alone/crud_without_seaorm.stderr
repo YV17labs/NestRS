@@ -1,6 +1,6 @@
 error: `#[crud]` expands into `nest_rs::authz` and `nest_rs::seaorm`, which this build does not enable. Add the features to Cargo.toml:
 
-           nest-rs = { version = "7.0", features = ["authz", "seaorm"] }
+           nest-rs = { version = "7.1", features = ["authz", "seaorm"] }
   --> tests/integration/diagnostics/graphql/alone/crud_without_seaorm.rs:20:1
    |
 20 | #[crud(service = NotesService, ops = [get])]

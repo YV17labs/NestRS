@@ -102,6 +102,7 @@ that is the one knob, and it makes the field nullable on the wire too.
     paginate = cursor,    // optional — cursor is already the default; `none` opts out
     ops = [list, get, create, update, delete],  // optional — omit for all five
     api(get(summary = "Get an org by id")),     // optional — one operation's OpenAPI text
+    singular = "org", plural = "orgs",          // optional — the nouns read off the host's name
 )]
 impl OrgsController {}
 ```
@@ -140,10 +141,16 @@ impl OrgsController {}
 - `api(<op>(summary = "…", description = "…"))` gives a generated route the
   OpenAPI text a hand-written one carries in `#[api]`; an operation it does
   not name keeps its default summary, worded off the controller's name
-  (`OrgsController` → `Fetch Org by id`). Naming an op `ops`
+  (`OrgsController` → `Fetch Org by id`) or off the nouns below. Naming an op `ops`
   leaves out or one you write by hand fails the build — give your method its
   own `#[api]` — and a resolver refuses the key: a GraphQL field you want
   described is one you write, with its doc comment.
+- `singular` and `plural`, from 7.1, write the resource's nouns where the host's name gives
+  the wrong ones, in snake_case (`blog_categories`): `plural` is the list's and
+  `singular` the four others'. They name a resolver's operations
+  ([The GraphQL twin](#the-graphql-twin)) and word a controller's default
+  summaries (`plural = "countries"` → `List Countries`), changing no path. A noun
+  nothing generated reads fails the build, as does one that is a Rust keyword.
 - The generated `get`, `update` and `delete` read the id from their route's
   one path parameter, `/{id}`, so a controller whose path names a parameter
   of its own (`/orgs/{org}/users`) fails the build rather than answering `500`
@@ -194,6 +201,21 @@ pub struct UsersResolver {
 #[crud(service = UsersService)]
 impl UsersResolver {}
 ```
+
+The list is the singular and an `s`, so an irregular plural is written:
+
+```rust
+#[crud(service = CountriesService, plural = "countries")]
+impl CountriesResolver {}
+```
+
+Without the key `CountriesResolver` lists `countrys`. A noun whose singular is misread takes
+`singular` too: `NewsResolver` serves `new` until it writes `singular = "news_item"`.
+The two nouns differ, since a list and a read of one name are refused. Write them
+before a client reads the schema: adding one later renames the operations. An
+override is renamed with its noun: a `create_country` you wrote no longer replaces the
+generated create once `singular = "nation"` names that one `create_nation`, and both
+are served.
 
 Every operation — generated or hand-written — declares its posture with
 `#[authorize(Action, Entity)]` (gate, and reads under the caller's ability) or

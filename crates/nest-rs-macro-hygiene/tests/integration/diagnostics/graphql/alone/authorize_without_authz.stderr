@@ -1,6 +1,6 @@
 error: `#[authorize]` or `#[public(Action, Subject)]` expands into `nest_rs::authz`, which this build does not enable. Add the feature to Cargo.toml:
 
-           nest-rs = { version = "7.0", features = ["authz"] }
+           nest-rs = { version = "7.1", features = ["authz"] }
   --> tests/integration/diagnostics/graphql/alone/authorize_without_authz.rs:13:1
    |
 13 | #[operations]

@@ -1,0 +1,5 @@
+error: #[crud] `singular` is the noun of the `get`, `create`, `update` and `delete` ops, which `ops` leaves out — drop `singular = …`
+ --> tests/integration/diagnostics/graphql/crud_noun_for_an_excluded_op.rs:9:61
+  |
+9 | #[crud(service = CountriesService, ops = [list], singular = "country")]
+  |                                                             ^^^^^^^^^

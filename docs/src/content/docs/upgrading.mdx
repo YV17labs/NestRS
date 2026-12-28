@@ -1944,14 +1944,14 @@ the two checks of [Run them](/database/migrations/#run-them).
   field names with no compile error: the names come off the resolver's name
   (`AlbumsResolver` → `albums`), where they came off `output =` (`PagedAlbum`
   → `pagedAlbums`), and a client asking the old field gets `Unknown field`.
-  Name the resolver after its resource, or write the operation by hand under
-  the name the client asks.
+  Name the resolver after its resource, or give `#[crud]` the nouns the client asks:
+  `singular = "paged_album", plural = "paged_albums"` (from 7.1).
 - **A `#[crud]` host named in the singular over a noun ending in `s`** reads
   its resource as that noun without the `s`: `StatusResolver` serves `statu`
   and `status`, where `output = Status` gave `status` and `statuss`, and
   `StatusController` documents `List Statu`. Name the host in the plural, as a
-  module is (`StatusesResolver` → `status`, `statuss`), or write the operation
-  by hand under the name the client asks.
+  module is (`StatusesResolver` → `status`, `statuss`), or give `#[crud]` its nouns:
+  `singular = "status", plural = "statuss"` keeps the names above (from 7.1).
 - **A `Create` grant the create cannot complete** — an org-wide `Manage` that
   lets a caller who authors nothing reach an insert whose author no grant pins
   — answers the insert's NOT NULL violation as a `500`, filed at `error` on

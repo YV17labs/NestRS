@@ -213,3 +213,30 @@ pinned 1.100, promised nowhere. A later compiler may add errors beside the sente
 never compile the block; the diagnostics snapshots
 (`crates/nest-rs-macro-hygiene/tests/integration/diagnostics/`) say so when the pin
 moves.
+
+## 2026-12-28 — two keys write the nouns a host's name cannot give
+
+The owner's issue #174, asked for on the 7.x line and on `main`. The `name` key was
+refused above because it restates the noun the host's name carries. That holds where
+the noun can be read off the name, and `CountriesResolver` listed `countrys`,
+`NewsResolver` read `new`, with nothing in the declaration to correct either.
+
+Decided, by correctness: **`singular` and `plural`, both optional**, each naming its
+own operations. Two nouns, since a list and a read need two words. Both edges take
+them, since both read the noun off the host: a resolver's name its operations, a
+controller's word its default summaries. On 7.x no default moves, a client matching
+each name.
+
+A decorator key is a minor, so the release holding this is one. "A line takes no
+feature" (`manifests-ci.md`) yields here to the owner's request: no other declaration
+on the line corrects a name.
+
+Refused:
+
+- **English plural rules on the line**: they rename operations clients ask for.
+- **A Rust keyword as a noun** (`match`, `type`), first built: it took raw identifiers
+  through every edge's lines, labels and refusals, 47 files for a word an app can
+  avoid. It is refused at the value.
+- **The key written by `nestrs g graphql`** for an irregular port (`cities`), first
+  built: the generator then had to judge plurals as `#[crud]` does, digits and
+  one-letter words included.

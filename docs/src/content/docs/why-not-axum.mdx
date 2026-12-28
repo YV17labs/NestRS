@@ -99,7 +99,7 @@ the option and the accepted set, at the line and column you typed it:
 
 ```bash frame="terminal"
 $ cargo check -p features
-error: unknown #[crud] argument `servcie`; expected `service`, `ops`, `paginate` or `api`
+error: unknown #[crud] argument `servcie`; expected `service`, `singular`, `plural`, `ops`, `paginate` or `api`
   --> crates/features/src/orgs/http/controller.rs:16:8
    |
 16 | #[crud(servcie = OrgsService)]

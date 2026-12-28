@@ -6,8 +6,8 @@
 use std::process::Output;
 
 use nest_rs_config::Environment;
-use nest_rs_core::logging::LogFormat;
-use nest_rs_core::{App, UnservedExportError, module};
+use nest_rs_core::logging::{LogFormat, LogSettings, install_console_with, var};
+use nest_rs_core::{App, EnvPrefix, UnservedExportError, module};
 use nest_rs_opentelemetry::{OpenTelemetry, OpenTelemetryConfig, OpenTelemetryError};
 
 use crate::{console_vars, init_under, refused_under};
@@ -58,6 +58,9 @@ fn init_child_process() {
     match crate::child_role().as_deref() {
         Some(BOOT_LINE) => boot_line(LogFormat::Text),
         Some(BOOT_LINE_BY_PROFILE) => boot_line(LogFormat::ByProfile),
+        Some(INIT_BESIDE_A_LAYER) => {
+            let _ = init_beside_a_layer();
+        }
         Some(_) => {
             let _ = inside_the_subscriber();
         }
@@ -133,6 +136,63 @@ fn init_installs_its_subscriber_beside_a_log_logger_set_before() {
         "{:?}",
         second.err()
     );
+}
+
+/// The role whose child runs `init` once it installed the console with a layer
+/// of its own beside it.
+const INIT_BESIDE_A_LAYER: &str = "init-beside-a-layer";
+
+/// The line whose writing files [`FILED_INSIDE`].
+const FILING: &str = "a line whose writing files another";
+
+/// The line filed while [`FILING`] is written.
+const FILED_INSIDE: &str = "a line filed while another is written";
+
+/// A field whose text files a line as the console writes it.
+struct Filed;
+
+impl std::fmt::Display for Filed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        tracing::info!(target: "nest_rs::inside", "{FILED_INSIDE}");
+        f.write_str("filed")
+    }
+}
+
+#[nest_rs_core::main]
+async fn init_beside_a_layer() -> nest_rs_core::anyhow::Result<()> {
+    install_console_with(
+        &LogSettings::from_env()?,
+        tracing_subscriber::layer::Identity::new(),
+    )?;
+    let refused = OpenTelemetry::init();
+    assert!(
+        matches!(refused, Err(OpenTelemetryError::Init(_))),
+        "{:?}",
+        refused.err()
+    );
+    tracing::info!(target: "nest_rs::fixture", value = %Filed, "{FILING}");
+    Ok(())
+}
+
+/// A console installed with a layer beside it refuses `init`, and keeps
+/// writing, a line filed while it writes another included.
+#[test]
+fn init_is_refused_beside_a_layer_of_the_app_s_own_and_the_console_keeps_writing() {
+    let output = child_in(
+        INIT_BESIDE_A_LAYER,
+        &[(EnvPrefix::var(var::FORMAT).as_str(), "json")],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout} {stderr}");
+    for message in [FILING, FILED_INSIDE] {
+        let written = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["fields"]["message"] == message)
+            .count();
+        assert_eq!(written, 1, "{message}: {stdout}");
+    }
 }
 
 /// The OTLP exporter quotes its request's URL, whose userinfo or query may

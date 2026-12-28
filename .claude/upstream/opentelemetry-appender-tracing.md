@@ -43,7 +43,7 @@
 - **Our side** — none: the first part is a documented limit, in
   `docs/src/content/docs/opentelemetry/index.mdx` (*Logs*). The message is the
   whole chain, said by `SaidErrors`
-  (`crates/nest-rs-opentelemetry/src/said_errors.rs`), so no cause is lost.
+  (`crates/nest-rs-core/src/said_errors.rs`), so no cause is lost.
 - **Canary** — the assertion that the record holds no `error` attribute, in
   `nest-rs-opentelemetry`'s integration
   `said_errors::an_error_value_leaves_in_the_log_export_as_its_line_says_it`.

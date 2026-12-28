@@ -155,6 +155,20 @@ pub mod graphql {
     #[crud(service = HygieneCrudService, ops = [get])]
     impl HygieneAliasedNotes {}
 
+    /// A resolver whose block writes both its nouns.
+    #[resolver]
+    pub struct HygieneEntriesResolver {
+        #[inject]
+        svc: Arc<HygieneCrudService>,
+    }
+
+    #[crud(
+        service = HygieneCrudService,
+        singular = "hygiene_entry",
+        plural = "hygiene_entries",
+    )]
+    impl HygieneEntriesResolver {}
+
     /// Another edge's struct under a block whose one operation, written by hand, is
     /// compiled out.
     #[nest_rs::http::controller(path = "/notes/written")]

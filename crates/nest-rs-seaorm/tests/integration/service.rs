@@ -1,8 +1,9 @@
 //! `src/service.rs` in process: a `#[crud]` create a grant's `.fields` refuses
 //! answers `403` on HTTP and GraphQL, naming the input's field by its client's
 //! spelling, on a pool whose every acquire is refused, so an attempt at a statement
-//! would answer its `500`; a service's `?` on the same refusal; and a `#[crud]` id
-//! argument, GraphQL's `ID`, refused before any load unless a UUID v7.
+//! would answer its `500`; a service's `?` on the same refusal; a `#[crud]` id
+//! argument, GraphQL's `ID`, refused before any load unless a UUID v7; and a `#[crud]`
+//! resolver's operations served under the nouns its block writes.
 
 use std::sync::Arc;
 
@@ -116,6 +117,20 @@ struct NotesResolver {
 #[nest_rs_graphql::crud(service = NotesService, ops = [list, create, get])]
 impl NotesResolver {}
 
+#[resolver]
+struct StatusResolver {
+    #[inject]
+    svc: Arc<NotesService>,
+}
+
+#[nest_rs_graphql::crud(
+    service = NotesService,
+    singular = "status",
+    plural = "statuses",
+    ops = [list, create, get],
+)]
+impl StatusResolver {}
+
 #[module(
     imports = [
         SeaOrmDatabaseModule,
@@ -130,6 +145,7 @@ impl NotesResolver {}
         NotesController,
         StampsController,
         NotesResolver,
+        StatusResolver,
     ],
 )]
 struct NotesModule;
@@ -141,6 +157,18 @@ async fn boot() -> TestApp {
         .build()
         .await
         .expect("the app boots: the server's absence is a runtime fact")
+}
+
+async fn graphql(app: &TestApp, query: &str) -> Value {
+    app.http()
+        .post("/graphql")
+        .body_json(&json!({ "query": query }))
+        .send()
+        .await
+        .json()
+        .await
+        .value()
+        .deserialize()
 }
 
 #[tokio::test]
@@ -230,24 +258,10 @@ async fn a_services_write_answers_forbidden_naming_the_column() {
 #[tokio::test]
 async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
     let app = boot().await;
-    let ask = |query: String| {
-        let app = &app;
-        async move {
-            app.http()
-                .post("/graphql")
-                .body_json(&json!({ "query": query }))
-                .send()
-                .await
-                .json()
-                .await
-                .value()
-                .deserialize::<Value>()
-        }
-    };
 
-    let typed = ask(
-        r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#
-            .to_owned(),
+    let typed = graphql(
+        &app,
+        r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#,
     )
     .await;
     let field = typed["data"]["__type"]["fields"]
@@ -261,7 +275,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
     let not_v7 = "67e55044-10b1-426f-9247-bb680e5fe0c8";
-    let refused = ask(format!(r#"{{ note(id: "{not_v7}") {{ id }} }}"#)).await;
+    let refused = graphql(&app, &format!(r#"{{ note(id: "{not_v7}") {{ id }} }}"#)).await;
     let error = &refused["errors"][0];
     assert_eq!(
         error["extensions"]["code"],
@@ -277,4 +291,28 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid_v7() {
         !refused.to_string().contains(not_v7),
         "quotes the value: {refused}"
     );
+}
+
+#[tokio::test]
+async fn a_crud_resolver_serves_its_operations_under_the_nouns_its_block_writes() {
+    let app = boot().await;
+
+    let served = graphql(
+        &app,
+        "{ __schema { queryType { fields { name } } mutationType { fields { name } } } }",
+    )
+    .await;
+
+    let schema = &served["data"]["__schema"];
+    let names: Vec<&str> = [&schema["queryType"], &schema["mutationType"]]
+        .into_iter()
+        .flat_map(|root| root["fields"].as_array().expect("the root's fields"))
+        .filter_map(|field| field["name"].as_str())
+        .collect();
+    for name in ["statuses", "status", "createStatus"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    for read_off_the_host in ["statu", "createStatu"] {
+        assert!(!names.contains(&read_off_the_host), "{names:?}");
+    }
 }

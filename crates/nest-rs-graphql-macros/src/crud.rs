@@ -45,7 +45,7 @@ fn crud(args: TokenStream2, mut item: ItemImpl) -> syn::Result<TokenStream2> {
     let host = impl_self_ident(&item.self_ty, "#[crud]")?;
     let method = |op: CrudOp| cfg.resolver_method(op, &host);
     let ops = cfg.generated_ops(&existing, method)?;
-    cfg.refuse_unread_nouns(|op| cfg.selects(op))?;
+    cfg.refuse_unread_nouns(|op| cfg.selects(op), "which `ops` leaves out")?;
     let edge = resolver_host(&item.self_ty);
     let CrudTypes {
         service,

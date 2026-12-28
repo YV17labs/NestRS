@@ -1,10 +1,10 @@
-error: #[crud] `plural` is the noun of the `list` op, and nothing this block generates reads it — drop `plural = …`
+error: #[crud] `plural` is the noun of the `list` op, and no generated route keeps a default summary to word with it — drop `plural = …`
   --> tests/integration/diagnostics/http/crud_noun_no_route_reads.rs:10:45
    |
 10 | #[crud(service = CountriesService, plural = "countries")]
    |                                             ^^^^^^^^^^^
 
-error: #[crud] `plural` is the noun of the `list` op, and nothing this block generates reads it — drop `plural = …`
+error: #[crud] `plural` is the noun of the `list` op, and no generated route keeps a default summary to word with it — drop `plural = …`
   --> tests/integration/diagnostics/http/crud_noun_no_route_reads.rs:25:14
    |
 25 |     plural = "cities",

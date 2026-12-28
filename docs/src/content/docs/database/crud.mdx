@@ -212,7 +212,10 @@ impl CountriesResolver {}
 Without the key `CountriesResolver` lists `countrys`. A noun whose singular is misread takes
 `singular` too: `NewsResolver` serves `new` until it writes `singular = "news_item"`.
 The two nouns differ, since a list and a read of one name are refused. Write them
-before a client reads the schema: adding one later renames the operations.
+before a client reads the schema: adding one later renames the operations. An
+override is renamed with its noun: a `create_country` you wrote no longer replaces the
+generated create once `singular = "nation"` names that one `create_nation`, and both
+are served.
 
 Every operation — generated or hand-written — declares its posture with
 `#[authorize(Action, Entity)]` (gate, and reads under the caller's ability) or

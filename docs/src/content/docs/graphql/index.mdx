@@ -223,8 +223,8 @@ type Query {
 }
 ```
 
-Names are read off the resolver's, `PostsResolver` without `Resolver`: as written for
-the list, made singular for the rest. Each generated operation declares `#[authorize(Action, Entity)]`.
+Names are read off the resolver's name without `Resolver`: `posts` for the list of
+`PostsResolver`, its singular for the rest. Each generated operation declares `#[authorize(Action, Entity)]`.
 The keys are on [Generating CRUD](/seaorm/#generating-crud).
 
 ### Writing a query or a mutation

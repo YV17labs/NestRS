@@ -2202,10 +2202,19 @@ A client asking `countrys` reads `Unknown field`. Keep the name until your clien
  impl CountriesResolver {}
 ```
 
-A list you wrote by hand as `fn countrys` is renamed `fn countries`, or served beside the
-generated one. One you added as `fn countries` now takes the generated list's place.
+A list you wrote by hand as `fn countrys` no longer replaces the generated one: rename it to
+`fn countries`. Left as it is, the generated `countries` is served beside it, with every row
+the caller may read. One you had added as `fn countries` now takes the generated list's place.
 
-**What to search for:** `graphql::crud` over a resolver whose plural is no singular and an `s`
+**What to search for:** `#[crud(` in each `graphql/resolver.rs` whose plural is irregular
+
+### Committing the new summaries
+
+A controller's generated list is documented under the plural too: `List Users`, where it was
+`List User`. No path and no operation id moves. A test pinning your OpenAPI document fails on
+those lines: commit the new document.
+
+**What to search for:** `"summary": "List `, in a committed `openapi.json`
 
 ## What fails if you get it wrong
 
@@ -2263,6 +2272,7 @@ generated one. One you added as `fn countries` now takes the generated list's pl
 | The build finds no `parse_v7` or no `UUID_V7_REQUIRED` | [Step 41](#41-read-a-row-by-any-uuid) |
 | An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
 | A client asking `countrys` reads `Unknown field` | [Step 42](#42-keep-the-name-your-clients-list-by) |
+| The pinned OpenAPI document says `List Users` where it said `List User` | [Step 42](#42-keep-the-name-your-clients-list-by) |
 
 ## Going further
 

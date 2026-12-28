@@ -1337,7 +1337,8 @@ A developer runs it on their own machine, like every other provider
   summary reads `List Countries`, where it read `List Country`. `singular` and `plural`, which
   7.1 added, still write what the name cannot give.
   ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
-  **Breaking** for a GraphQL client asking the old name (upgrading, step 42).
+  **Breaking** for a GraphQL client asking the old name, and a pinned OpenAPI document moves by
+  its summaries (upgrading, step 42).
 
 ### Security
 

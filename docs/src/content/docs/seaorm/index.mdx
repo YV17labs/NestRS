@@ -924,7 +924,8 @@ same, matched on the Rust method, `create_user`. An operation you write declares
 `#[authorize(Action, Entity)]` or `#[public]`, or does not compile.
 
 The list takes the resolver's name (`CountriesResolver` serves `countries`), the others
-its singular. Where that reads wrong, the block writes the noun:
+its singular. A resolver named in the singular lists under it and an `s`, `CityResolver`
+as `citys`. Where a name reads wrong, the block writes the noun:
 
 ```rust
 #[crud(service = NewsService, singular = "news_item")]

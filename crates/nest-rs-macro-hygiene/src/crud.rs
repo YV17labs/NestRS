@@ -65,6 +65,20 @@ type HygieneAliased = HygieneAliasedCrudController;
 #[crud(service = HygieneCrudService, ops = [get])]
 impl HygieneAliased {}
 
+/// A controller whose block writes both its nouns.
+#[controller(path = "/notes/entries")]
+pub struct HygieneEntriesCrudController {
+    #[inject]
+    svc: Arc<HygieneCrudService>,
+}
+
+#[crud(
+    service = HygieneCrudService,
+    singular = "hygiene_entry",
+    plural = "hygiene_entries",
+)]
+impl HygieneEntriesCrudController {}
+
 /// A host whose block is written in a module below the struct's, through a
 /// named import.
 #[controller(path = "/notes/imported")]
@@ -154,4 +168,18 @@ pub mod graphql {
 
     #[crud(service = HygieneCrudService, ops = [get])]
     impl HygieneAliasedNotes {}
+
+    /// A resolver whose block writes both its nouns.
+    #[resolver]
+    pub struct HygieneEntriesResolver {
+        #[inject]
+        svc: Arc<HygieneCrudService>,
+    }
+
+    #[crud(
+        service = HygieneCrudService,
+        singular = "hygiene_entry",
+        plural = "hygiene_entries",
+    )]
+    impl HygieneEntriesResolver {}
 }

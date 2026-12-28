@@ -109,9 +109,10 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// Grammar: `#[crud(service = UsersService, ops = [list, get, ...], paginate =
-/// cursor|none, api(get(summary = "…", description = "…"), ...))]`, where
-/// `service` names the entity's `CrudService`, which the controller injects.
+/// Grammar: `#[crud(service = UsersService, singular = "user", plural =
+/// "users", ops = [list, get, ...], paginate = cursor|none, api(get(summary =
+/// "…", description = "…"), ...))]`, where `service` names the entity's
+/// `CrudService`, which the controller injects.
 ///
 /// Every type a generated route names is read off that service: the entity
 /// off `CrudService::Entity`, the create and update bodies off
@@ -124,7 +125,10 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// `api` gives a generated route the OpenAPI text a hand-written one carries in
 /// `#[api]`; an operation it does not name keeps its default summary, worded
-/// off the controller's name (`UsersController` → `List User`).
+/// off the controller's name (`UsersController` → `List Users`), or off the
+/// nouns the block writes, in snake_case: `plural` words the list's and
+/// `singular` the four others' (`plural = "countries"` → `List Countries`).
+/// They change no path.
 ///
 /// `ops` selects which operations to generate; omit it for all five. A write
 /// op reads the service's trait — `create` `Creatable`, `update`
@@ -140,9 +144,10 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 /// struct) and every generated route inherits them. A hand-written
 /// `list`/`get`/`create`/`update`/`delete` method overrides its generated
 /// counterpart, and `api(<op>(…))` or `paginate` beside it is refused, since
-/// nothing generated reads it. The generated `get`, `update` and `delete` read
-/// the id from their route's one path parameter, so a controller whose path
-/// names one of its own refuses them at compile time.
+/// nothing generated reads it, as is a noun no generated default summary reads.
+/// The generated `get`, `update` and `delete` read the id from their route's
+/// one path parameter, so a controller whose path names one of its own refuses
+/// them at compile time.
 ///
 /// # Expands to
 ///

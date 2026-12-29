@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 
 use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, OptionEnum, Query};
 use sea_orm::{
-    ColumnTrait, EntityTrait, IdenStatic, Identity, Iterable, ModelTrait, RelationDef,
+    ColumnTrait, ColumnType, EntityTrait, IdenStatic, Identity, Iterable, ModelTrait, RelationDef,
     RelationTrait, RelationType, Value,
 };
 
@@ -358,7 +358,7 @@ impl<E: EntityTrait> Predicate<E> {
     pub(crate) fn excludes(&self, set: &dyn Fn(E::Column) -> Option<Value>) -> bool {
         let another = |column: E::Column, held: &[Value]| {
             set(column).is_some_and(|set| {
-                !held.iter().any(|held| may_equal(&set, held)) && !is_cast(column, set)
+                !held.iter().any(|held| may_equal(column, &set, held)) && !is_cast(column, set)
             })
         };
         match self {
@@ -506,9 +506,10 @@ fn is_cast<C: ColumnTrait>(column: C, value: Value) -> bool {
     column.save_as(value.clone()) != column.save_enum_as(value)
 }
 
-/// Whether the database may hold a column set to `set` equal to `held`: `false` only where it
-/// cannot, whatever the integer's width and the text's collation.
-fn may_equal(set: &Value, held: &Value) -> bool {
+/// Whether the database may hold `column`, set to `set`, equal to `held`: whatever an integer's
+/// width, and whatever a text's collation but for those the decision names
+/// (`.claude/decisions/field-grant-limits-a-write.md`). An enum's labels have no collation.
+fn may_equal<C: ColumnTrait>(column: C, set: &Value, held: &Value) -> bool {
     if !set.is_some() || !held.is_some() {
         return set.is_some() == held.is_some();
     }
@@ -518,10 +519,16 @@ fn may_equal(set: &Value, held: &Value) -> bool {
         (Value::Bytes(set), Value::Bytes(held)) => set == held,
         _ => match (integer(set), integer(held), text(set), text(held)) {
             (Some(set), Some(held), ..) => set == held,
+            (.., Some(set), Some(held)) if is_enum(column) => set == held,
             (.., Some(set), Some(held)) => may_collate(set, held),
             _ => true,
         },
     }
+}
+
+/// Whether `column` is an enum of the database's own, whose value its entity may send as a text.
+fn is_enum<C: ColumnTrait>(column: C) -> bool {
+    matches!(column.def().get_column_type(), ColumnType::Enum { .. })
 }
 
 fn integer(value: &Value) -> Option<i128> {
@@ -1318,14 +1325,7 @@ mod tests {
 
     /// Sent, a value the database holds equal is a write it keeps: excluded, it would be refused.
     #[test]
-    fn a_value_is_another_only_where_no_column_holds_the_two_equal() {
-        let label = |value: &'static str| {
-            let label = sea_orm::sea_query::Enum {
-                type_name: "status".into(),
-                value: value.into(),
-            };
-            Value::Enum(OptionEnum::Some(Box::new(label)))
-        };
+    fn a_value_is_another_where_its_column_tells_the_two_apart() {
         let (mine, theirs) = (uuid(1), uuid(2));
         assert_excluded(2, 1, true);
         assert_excluded(2_i64, 1, true);
@@ -1361,6 +1361,7 @@ mod tests {
             ("org10", "org010", false),
             ("Vyta", "vita", false),
             ("wasa", "vasa", false),
+            ("WA", "VA", false),
         ] {
             assert_excluded(set, held, another);
         }
@@ -1368,6 +1369,78 @@ mod tests {
         assert_excluded(1.5, 1.25, false);
         assert_excluded("1", 2, false);
         assert_excluded(theirs, "acme", false);
+    }
+
+    fn label(value: &str) -> Value {
+        let label = sea_orm::sea_query::Enum {
+            type_name: "status".into(),
+            value: value.to_owned().into(),
+        };
+        Value::Enum(OptionEnum::Some(Box::new(label)))
+    }
+
+    /// PostgreSQL compares an enum's labels by identity, whichever way the entity sends one.
+    #[test]
+    fn two_labels_of_an_enum_column_are_told_apart_exactly() {
+        #[expect(
+            clippy::disallowed_types,
+            clippy::disallowed_methods,
+            reason = "the shape under test: `rs_type = \"Enum\"` expands to a type name"
+        )]
+        mod office {
+            use sea_orm::entity::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+            #[sea_orm(rs_type = "String", db_type = "Enum", enum_name = "us_state")]
+            pub(super) enum AsText {
+                #[sea_orm(string_value = "WA")]
+                Wa,
+            }
+
+            #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+            #[sea_orm(rs_type = "Enum", db_type = "Enum", enum_name = "us_state")]
+            pub(super) enum AsLabel {
+                #[sea_orm(string_value = "WA")]
+                Wa,
+            }
+
+            #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+            #[sea_orm(table_name = "offices")]
+            pub(super) struct Model {
+                #[sea_orm(primary_key)]
+                pub id: i32,
+                pub text: AsText,
+                pub label: Option<AsLabel>,
+            }
+
+            #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+            pub(super) enum Relation {}
+
+            impl ActiveModelBehavior for ActiveModel {}
+        }
+        use office::Column::{Label, Text};
+
+        assert_eq!(Value::from(office::AsText::Wa), Value::from("WA"));
+        let sent = Value::from(office::AsLabel::Wa);
+        assert_eq!(text(&sent), Some("WA"));
+        assert!(matches!(sent, Value::Enum(_)));
+
+        let as_text = |value: &str| Value::from(value);
+        for (column, value) in [(Text, as_text as fn(&str) -> Value), (Label, label)] {
+            for (set, held, another) in [
+                ("WA", "VA", true),
+                ("NY", "NI", true),
+                ("eu-1", "eu1", true),
+                ("a01", "a1", true),
+                ("A", "a", true),
+                ("é", "e", true),
+                ("VA", "VA", false),
+            ] {
+                let rule = PredicateBuilder::<office::Entity>::new().eq(column, value(held));
+                let excluded = rule.excludes(&|_| Some(value(set)));
+                assert_eq!(excluded, another, "{column:?}: {set} = {held}");
+            }
+        }
     }
 
     fn uuid(number: u128) -> Value {

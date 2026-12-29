@@ -200,13 +200,12 @@ says whether the row it names is there, nor a bulk one whether its condition mat
 delete takes the row it read.
 
 **Refused only where the database would refuse it too**, by correctness: a value is another where
-no column holds the two equal, whatever an integer's width and a text's collation. A
-nondeterministic collation ignores case, accents or punctuation, and a numeric one a number's
-leading zeros. At their first strength Lithuanian's and Frisian's read `y` as `i`, traditional
-Swedish's and Finnish's `w` as `v`: no other pair of ASCII letters or digits is equal in any locale
-PostgreSQL 18.6 ships, nor in its `co` variants. Two texts are told apart by what is left. A primary
-key is a value of a create alone: an update addresses its row by it, and answers as it did. The
-check a statement carries stays, and judges everything else.
+its column tells the two apart, whatever an integer's width. An enum of the database's own compares
+its labels exactly. A text is read by its collation: a nondeterministic one ignores case, accents or
+punctuation, and a numeric one a number's leading zeros; at their first strength Lithuanian's and
+Frisian's read `y` as `i`, traditional Swedish's and Finnish's `w` as `v`. Two texts are told apart
+by what is left. A primary key is a value of a create alone: an update addresses its row by it, and
+answers as it did. The check a statement carries stays, and judges everything else.
 
 **What stays told**, a write meeting the key first:
 
@@ -217,16 +216,18 @@ check a statement carries stays, and judges everything else.
 - Two values Rust does not compare as the column does: a date or a time, which a column may round,
   a decimal, a float, a document, an array, a network address, a single `char`, a column written
   through `save_as`, two texts alike but for case, punctuation, leading zeros, `y` for `i`
-  or `w` for `v`, and a text beyond ASCII. Integers, booleans, UUIDs, enums, bytes and any other
-  two texts are told apart.
+  or `w` for `v`, and a text beyond ASCII. Integers, booleans, UUIDs, a database enum, bytes
+  and any other two texts are told apart.
 - A grant asking anything else: a comparison, a null test, `not`, a relation, a `.from`, or a
   denial. A table whose tenant is its parent's, `p.related(…)`, is one: `UNIQUE (parent_id, slug)`
   tells a slug held under another tenant's parent.
 - `Repo::insert_unscoped`, its on-conflict form and `Repo::upsert_unscoped`, which read no grant.
 
-**The one write refused where it landed**: a `BEFORE` trigger, or a collation given
-`rules` of its own that hold two ASCII letters or digits equal, bringing back into scope a value
-sent out of it. Nothing in the entity says so, and a `before_save` hook does the same and is read.
+**The writes refused where they landed**, a value sent out of scope and brought back into it by the
+database: by a `BEFORE` trigger; by a collation given `rules` of its own that hold two ASCII texts
+equal; and by a nondeterministic Hungarian one, which reads a doubled digraph as its short form,
+`mecscs` as `meccs`, `aszsz` as `assz`, `anynyi` as `annyi`. Nothing in the entity says so, and a
+`before_save` hook does what the trigger does and is read.
 
 **Refused:** asking the database first whether the row would pass, a round trip per write and a
 window beside it; answering every violation as a refusal, which would hide a caller's own taken

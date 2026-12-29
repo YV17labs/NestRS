@@ -643,7 +643,8 @@ impl<E: EntityTrait> Repo<E> {
     /// [`RepoError::Forbidden`]. A state it may leave is said in a rule's
     /// [`from`](nest_rs_authz::RuleSpec::from). One whose values alone leave an equality or a
     /// list those grants ask is refused before it is sent, or a unique key would tell of a row
-    /// held there.
+    /// held there: an absent row, or another's, answers that `Forbidden` too, in place of
+    /// `NotFound`.
     ///
     /// That refusal leaves the transaction it ran in unable to commit, and so does an update
     /// dropped before it answers. Its unit goes on past an [`atomic`] block that answers for it,

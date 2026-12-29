@@ -1357,10 +1357,10 @@ tenant holds. Three things must hold, or the key answers first and the `409` sti
 - The key holds the tenant, `UNIQUE (org_id, slug)`.
 - The grant pins it by `eq` or `is_in`, not by another rule, one through
   [`related`](/authz/#relational-scoping) among them.
-- The tenant is an integer, a UUID, an enum, a boolean, bytes, or an ASCII text differing from the
-  caller's by more than case, punctuation, leading zeros, `y` for `i` or `w` for `v`: a collation
-  may hold `acme` and `ac-me` equal, so only the database can say. So it is for a date, a decimal
-  and a column written through `save_as`.
+- The tenant is an integer, a UUID, a database enum, a boolean, bytes, or an ASCII text
+  differing from the caller's by more than case, punctuation, leading zeros, `y` for `i` or `w`
+  for `v`: a collation may hold `acme` and `ac-me` equal, so only the database can say. So it is
+  for a date, a decimal and a column written through `save_as`.
 
 A refused statement in a GraphQL mutation rolls back its root field alone,
 unless that field is Non-Null, whose `null` takes the whole operation with it

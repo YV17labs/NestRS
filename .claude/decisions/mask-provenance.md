@@ -726,6 +726,9 @@ keys alone.
   policy the pool had narrowed `_entities` to.
 - **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
   and so does one asked under none of the abilities the request holds.
+- **A key carries what a value hands a batch**, never what it hands an answer: an app's own
+  value narrower into a `Batch` was carried whole, so the batch read as the asker. One that
+  hands a batch nothing leaves the key's reads withheld, the request's own being no substitute.
 - **The groups of a batch run in turn**, so one request never holds the pool, and none starts
   once the operation dropped its loaders: a client that left cannot leave them running.
 

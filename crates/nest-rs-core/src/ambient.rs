@@ -86,7 +86,8 @@ pub enum Continuation {
     /// dispatched it: a GraphQL root field's selection set, a subscription's
     /// items. Only what judges the rows it answers crosses, merged over what
     /// resolves it; nothing else does unless its `carry` says so. The keys it
-    /// asks a DataLoader for are read under the same.
+    /// asks a DataLoader for are read under the same, as it crosses into a
+    /// [`Batch`](Self::Batch).
     Answer,
 }
 
@@ -211,6 +212,17 @@ impl Entry {
         }
     }
 
+    /// What it is where it judges an answer.
+    fn judging(&self) -> Option<Self> {
+        (self.carry)(Arc::clone(&self.value), Continuation::Answer).map(|value| self.holding(value))
+    }
+
+    /// What it is where a batch is asked for what it judges: never more than it hands a batch.
+    fn judging_a_batch(&self) -> Option<Self> {
+        let judge = self.judging()?;
+        (self.carry)(Arc::clone(&judge.value), Continuation::Batch).map(|value| self.holding(value))
+    }
+
     /// The same value's entry, holding `value` in its place.
     fn holding(&self, value: Erased) -> Self {
         Self {
@@ -322,26 +334,38 @@ impl Entries {
     /// values of the unit these were opened in, does not hold already: what the
     /// unit's own stages attached. `None` when nothing does.
     pub(crate) fn answered(&self, opened_in: Option<&Self>) -> Option<Self> {
+        self.beyond(opened_in, Entry::judging)
+    }
+
+    /// What judges the code these belong to and `batch`, the values the work it asks runs
+    /// under, does not hold already, each as its `carry` hands it to a
+    /// [`Batch`](Continuation::Batch). `None` when nothing does.
+    pub(crate) fn asked(&self, batch: Option<&Self>) -> Option<Self> {
+        self.beyond(batch, Entry::judging_a_batch)
+    }
+
+    /// Whether one of these judges an answer where `asker` hands a batch none of its type.
+    pub(crate) fn judges_beyond(&self, asker: &Self) -> bool {
+        self.iter().any(|entry| {
+            let own = || asker.iter().find(|own| own.id == entry.id);
+            entry.judging().is_some() && own().and_then(Entry::judging_a_batch).is_none()
+        })
+    }
+
+    /// Each value as `crosses` returns it, but the very ones `held` holds; `None` when
+    /// nothing crosses.
+    fn beyond(
+        &self,
+        held: Option<&Self>,
+        crosses: impl Fn(&Entry) -> Option<Entry>,
+    ) -> Option<Self> {
         let mut crossing = Self::default();
-        for entry in self.iter() {
-            let Some(value) = (entry.carry)(Arc::clone(&entry.value), Continuation::Answer) else {
-                continue;
-            };
-            let entry = entry.holding(value);
-            if !opened_in.is_some_and(|held| held.holds(&entry)) {
+        for entry in self.iter().filter_map(crosses) {
+            if !held.is_some_and(|held| held.holds(&entry)) {
                 crossing.push(entry);
             }
         }
         (!crossing.is_empty()).then_some(crossing)
-    }
-
-    /// Whether one of these judges an answer and `other` holds none of its type. The type is
-    /// read first: `other` lacks none on the everyday path, which carries nothing.
-    pub(crate) fn judges_beyond(&self, other: &Self) -> bool {
-        self.iter().any(|entry| {
-            !other.holds_type(entry.id)
-                && (entry.carry)(Arc::clone(&entry.value), Continuation::Answer).is_some()
-        })
     }
 
     /// Each value as `map` returns it, or dropped; `None` when every value is

@@ -849,6 +849,86 @@ mod tests {
         assert_eq!(withheld, Ok(Some(true)));
     }
 
+    /// Who a shelf is read for, a batch on behalf of whom it delegates to alone.
+    struct Clerk {
+        name: &'static str,
+        delegate: Option<Arc<Clerk>>,
+    }
+
+    impl Clerk {
+        fn alone(name: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                name,
+                delegate: None,
+            })
+        }
+
+        fn delegating(name: &'static str, delegate: &'static str) -> Arc<Self> {
+            let delegate = Self {
+                name: delegate,
+                delegate: Some(Self::alone(delegate)),
+            };
+            Arc::new(Self {
+                name,
+                delegate: Some(Arc::new(delegate)),
+            })
+        }
+    }
+
+    impl nest_rs_core::AmbientValue for Clerk {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Envelope => None,
+                Continuation::Batch => self.delegate.clone(),
+                _ => Some(self),
+            }
+        }
+    }
+
+    /// Answers each key the clerk it was read for, and whether reads were withheld.
+    struct ReadByClerk;
+
+    impl Loader<i32> for ReadByClerk {
+        type Value = (&'static str, bool);
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Infallible> {
+            let clerk = nest_rs_core::ambient::<Clerk>().map_or("nobody", |clerk| clerk.name);
+            let withheld =
+                nest_rs_core::ambient::<nest_rs_core::__private::ReadsWithheld>().is_some();
+            Ok(keys.iter().map(|&key| (key, (clerk, withheld))).collect())
+        }
+    }
+
+    /// What judges the asker crosses into the batch as its own `carry` says of a batch, never
+    /// as it judges an answer; one it hands no batch at all leaves the reads withheld, since
+    /// the batch holds the request's alone.
+    #[tokio::test]
+    async fn a_batch_never_runs_under_more_than_a_value_hands_a_batch() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (request, field, handing_none) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Clerk::delegating("manager", "assistant"), async {
+                let loader = data_loader(ReadByClerk, &batches());
+                let under = |clerk| nest_rs_core::with_ambient(clerk, loader.load_one(2));
+                nest_rs_core::with_request_scope(None, correlation(), async {
+                    tokio::join!(
+                        loader.load_one(1),
+                        under(Clerk::delegating("director", "deputy")),
+                        under(Clerk::alone("auditor")),
+                    )
+                })
+                .await
+            }),
+        )
+        .await;
+
+        assert_eq!(request, Ok(Some(("assistant", false))));
+        assert_eq!(field, Ok(Some(("deputy", false))));
+        assert_eq!(handing_none, Ok(Some(("assistant", true))));
+    }
+
     /// Answers how many keys were read with each.
     struct ReadTogether;
 

@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use futures_util::stream;
 use nest_rs::events::{EventBus, EventsModule, listeners};
 use nest_rs::http::{SseEvent, SseStream};
-use nest_rs::i18n::t;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, mcp, tools};
 use nest_rs::prelude::*;
 use nest_rs::testing::TestApp;

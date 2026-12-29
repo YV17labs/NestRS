@@ -7,7 +7,6 @@ use nest_rs::authn::{AuthError, AuthnGuard, Strategy};
 use nest_rs::core::{Problem, UnitContext, code};
 use nest_rs::guards::{Denial, Guard, GuardFor};
 use nest_rs::http::{HttpView, Json, Path, Request};
-use nest_rs::i18n::t;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs::pipes::{ParseArray, Piped};
 use nest_rs::prelude::*;

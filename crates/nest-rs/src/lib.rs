@@ -399,6 +399,9 @@ pub mod prelude {
     #[cfg(feature = "health")]
     pub use nest_rs_health::indicators;
 
+    #[cfg(feature = "i18n")]
+    pub use nest_rs_i18n::t;
+
     #[cfg(feature = "mail")]
     pub use nest_rs_mail::mail;
 

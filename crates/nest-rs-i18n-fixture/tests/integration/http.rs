@@ -2,7 +2,7 @@
 
 use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, interceptor};
 use nest_rs::http::{HeaderValue, HttpView, Response, header};
-use nest_rs::i18n::{Locale, t};
+use nest_rs::i18n::Locale;
 use nest_rs::prelude::*;
 use nest_rs::testing::{TestApp, TestResponse};
 

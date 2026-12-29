@@ -11,33 +11,39 @@ error: #[mail] `subject` is written in one language and `text` in each of `local
    |                                  ^
 
 error: #[mail] a sentence of a mail names no `locale`: the field `locale` says which language its reader reads
-  --> tests/integration/diagnostics/mail/mail_languages.rs:13:36
+  --> tests/integration/diagnostics/mail/mail_languages.rs:13:45
    |
 13 | #[mail(subject = t!("mails.hello", locale = locale), text = "Hello")]
-   |                                    ^^^^^^^^^^^^^^^
+   |                                             ^^^^^^
+
+error: #[mail] a sentence of a mail names no `locale`: the field `locale` says which language its reader reads
+  --> tests/integration/diagnostics/mail/mail_languages.rs:18:36
+   |
+18 | #[mail(subject = t!("mails.hello", locale), text = t!("mails.hello"))]
+   |                                    ^^^^^^
 
 error: #[mail] `subject` writes `{token}`, a field `secrets(…)` names: a mailbox lists a subject and a server may log a header, so a secret is written in `html`, `text` or `unsubscribe` alone
-  --> tests/integration/diagnostics/mail/mail_languages.rs:18:18
+  --> tests/integration/diagnostics/mail/mail_languages.rs:23:18
    |
-18 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
+23 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
    |                  ^
 
 error: #[mail] `secrets(token)` names a field neither `html`, `text` nor `unsubscribe` writes: name only the fields they reveal
-  --> tests/integration/diagnostics/mail/mail_languages.rs:18:78
+  --> tests/integration/diagnostics/mail/mail_languages.rs:23:78
    |
-18 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
+23 | #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
    |                                                                              ^^^^^
 
 error: #[mail] `html`: `StrayMail` is written in `fr`, `pt-BR` beside it, and its subject in one language: `subject = t!(…)` says it in each
-  --> tests/integration/diagnostics/mail/mail_languages.rs:24:27
+  --> tests/integration/diagnostics/mail/mail_languages.rs:29:27
    |
-24 | #[mail(subject = "Hello", html)]
+29 | #[mail(subject = "Hello", html)]
    |                           ^^^^
 
 error: #[mail] `html`: `untranslated.html` names no language, and `UntranslatedMail` is written in several: name it by its own, `untranslated.en.html`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:27:37
+  --> tests/integration/diagnostics/mail/mail_languages.rs:32:37
    |
-27 | #[mail(subject = t!("mails.hello"), html)]
+32 | #[mail(subject = t!("mails.hello"), html)]
    |                                     ^^^^
 
 error: `name` is no field of `UntranslatedMail`: its fields are `locale`
@@ -45,19 +51,19 @@ error: `name` is no field of `UntranslatedMail`: its fields are `locale`
          |
          | <p>Hello {{ name }}</p>
          |             ^^^^
-  --> tests/integration/diagnostics/mail/mail_languages.rs:27:37
+  --> tests/integration/diagnostics/mail/mail_languages.rs:32:37
    |
-27 | #[mail(subject = t!("mails.hello"), html)]
+32 | #[mail(subject = t!("mails.hello"), html)]
    |                                     ^^^^
 
 error: #[mail] `subject` takes words, or a sentence of `locales/`, e.g. `subject = "Your post is published"` or `subject = t!("mails.welcome")`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:32:18
+  --> tests/integration/diagnostics/mail/mail_languages.rs:37:18
    |
-32 | #[mail(subject = format!("Hello"), text = "Hello")]
+37 | #[mail(subject = format!("Hello"), text = "Hello")]
    |                  ^^^^^^^^^^^^^^^^
 
 error: #[mail] `subject` needs a value — write `subject = ...`
-  --> tests/integration/diagnostics/mail/mail_languages.rs:35:8
+  --> tests/integration/diagnostics/mail/mail_languages.rs:40:8
    |
-35 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text = "Hello")]
+40 | #[mail(subject("en" = "Hello", "fr" = "Bonjour"), text = "Hello")]
    |        ^^^^^^^

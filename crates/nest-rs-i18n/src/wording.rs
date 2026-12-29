@@ -1,12 +1,9 @@
 //! The framework's own sentences in the app's languages, each held under its English
 //! text: this crate's wording, then the app's own over it.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nest_rs_core::__private::{current_locale, sentences, widening};
-use parking_lot::RwLock;
+use nest_rs_core::__private::{Wordings, sentences, widening};
 
 use crate::error::I18nError;
 use crate::languages::ENGLISH;
@@ -17,17 +14,11 @@ pub type Worded = &'static [(&'static str, &'static str, &'static str)];
 /// What this crate's own `locales/` holds.
 const SHIPPED: Worded = nest_rs_i18n_macros::shipped!();
 
-/// What each language says, by English text.
-type Wordings = HashMap<&'static str, BTreeMap<&'static str, &'static str>>;
-
-/// The last boot's, as the app's languages are.
-static WORDINGS: LazyLock<RwLock<Wordings>> = LazyLock::new(RwLock::default);
-
-/// Hold what is shipped, then what each of the app's crates says over it.
-pub(crate) fn word(
+/// What is shipped, then what each of the app's crates says over it.
+pub(crate) fn wordings(
     worded: &BTreeMap<&'static str, Worded>,
     languages: &[&'static str],
-) -> Result<(), I18nError> {
+) -> Result<Wordings, I18nError> {
     if let Some((language, [first, second])) = contested(worded) {
         return Err(I18nError::ContestedWording {
             language,
@@ -41,8 +32,7 @@ pub(crate) fn word(
         wordings.entry(english).or_default().insert(language, said);
     }
     warn(&wordings, languages);
-    *WORDINGS.write() = wordings;
-    Ok(())
+    Ok(wordings)
 }
 
 /// A language two crates word, whose reader would be told either's at the linker's
@@ -82,12 +72,11 @@ fn warn(wordings: &Wordings, languages: &[&'static str]) {
         .map(|(language, left)| format!("`{language}` {left}"))
         .collect();
     let ours: BTreeSet<&str> = sentences().collect();
-    let mut unknown: Vec<String> = wordings
+    let unknown: Vec<String> = wordings
         .keys()
         .filter(|english| !ours.contains(*english))
         .map(|english| format!("`{english}`"))
         .collect();
-    unknown.sort_unstable();
     if in_english.is_empty() && unknown.is_empty() {
         return;
     }
@@ -101,17 +90,9 @@ fn warn(wordings: &Wordings, languages: &[&'static str]) {
     );
 }
 
-/// `english` in the reader's language, where a language holds it: one no language does is
-/// the app's own, whose answer depends on no reader.
-pub(crate) fn say(english: &str) -> Option<Cow<'static, str>> {
-    let wordings = WORDINGS.read();
-    let said = wordings.get(english)?;
-    widening(current_locale().as_str()).find_map(|tag| said.get(tag).copied().map(Cow::Borrowed))
-}
-
 #[cfg(test)]
 mod tests {
-    use nest_rs_core::__private::{in_locale, unmatched_locale};
+    use nest_rs_core::__private::{in_locale, said, speak, unmatched_locale};
 
     use super::*;
 
@@ -131,19 +112,20 @@ mod tests {
             ("pl", "not found", "nie znaleziono"),
         ];
         let languages = ["en", "fr", "fr-CA", "pl"];
-        word(&BTreeMap::from([("features", worded)]), &languages).unwrap();
-        for (tag, english, said) in [
-            ("fr", "not found", Some("rien ici")),
-            ("fr-CA", "not found", Some("rien ici")),
-            ("fr", "forbidden", Some("accès refusé")),
-            ("fr-CA", "conflict", Some("chicane")),
-            ("pl", "not found", Some("nie znaleziono")),
-            ("pl", "forbidden", None),
-            ("en", "not found", None),
-            ("fr", "already taken", None),
+        let wordings = wordings(&BTreeMap::from([("features", worded)]), &languages).unwrap();
+        speak(languages.to_vec(), "en", wordings);
+        for (tag, english, expected) in [
+            ("fr", "not found", "rien ici"),
+            ("fr-CA", "not found", "rien ici"),
+            ("fr", "forbidden", "accès refusé"),
+            ("fr-CA", "conflict", "chicane"),
+            ("pl", "not found", "nie znaleziono"),
+            ("pl", "forbidden", "forbidden"),
+            ("en", "not found", "not found"),
+            ("fr", "already taken", "already taken"),
         ] {
-            let found = in_locale(unmatched_locale(tag), || say(english));
-            assert_eq!(found.as_deref(), said, "{tag}: {english}");
+            let found = in_locale(unmatched_locale(tag), || said(english));
+            assert_eq!(found, expected, "{tag}: {english}");
         }
     }
 
@@ -151,7 +133,7 @@ mod tests {
     fn two_crates_wording_one_language_are_refused() {
         let worded: Worded = &[("fr", "not found", "rien ici")];
         let other: Worded = &[("pl", "conflict", "konflikt"), ("fr", "gone", "parti")];
-        let refused = word(
+        let refused = wordings(
             &BTreeMap::from([("audio", worded), ("features", other)]),
             &["fr", "pl"],
         );

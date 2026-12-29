@@ -2,6 +2,7 @@
 //! unit carries, and only ever one of the app's own.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -10,7 +11,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::ambient::{AmbientValue, Continuation, Entries, Entry};
 use crate::request_scope;
-use crate::sentence::Words;
 
 /// What an app speaks before any boot said: the language the framework's own
 /// sentences are written in.
@@ -121,35 +121,28 @@ impl AmbientValue for LocaleRead {
     }
 }
 
+/// What each language says for a sentence of the framework's, by its English text.
+pub type Wordings = BTreeMap<&'static str, BTreeMap<&'static str, &'static str>>;
+
 /// What the running app speaks.
 struct Spoken {
-    languages: Vec<&'static str>,
+    languages: Cow<'static, [&'static str]>,
     default: Locale,
-    /// What a language says for the framework's own sentences.
-    words: Option<Words>,
+    wordings: Wordings,
 }
 
 /// One per process, as one app runs in it: the last boot's.
 static SPOKEN: RwLock<Spoken> = RwLock::new(Spoken {
-    languages: Vec::new(),
+    languages: Cow::Borrowed(&[ENGLISH.0]),
     default: ENGLISH,
-    words: None,
+    wordings: Wordings::new(),
 });
 
 impl Spoken {
-    fn languages(&self) -> &[&'static str] {
-        if self.languages.is_empty() {
-            &[ENGLISH.0]
-        } else {
-            &self.languages
-        }
-    }
-
     fn matching(&self, tag: &str) -> Option<Locale> {
         if tag.is_empty() || tag.len() > LONGEST_TAG {
             return None;
         }
-        let languages = self.languages();
         // OpenID Connect Core §5.1: some issuers write the separator `_`.
         let same = |written: &str, asked: &str| {
             written.len() == asked.len()
@@ -158,7 +151,7 @@ impl Spoken {
                     .zip(asked.bytes())
                     .all(|(w, a)| w.eq_ignore_ascii_case(&a) || (w == b'-' && a == b'_'))
         };
-        let exactly = |asked: &str| languages.iter().find(|spoken| same(spoken, asked));
+        let exactly = |asked: &str| self.languages.iter().find(|spoken| same(spoken, asked));
         let mut asked = tag;
         loop {
             if let Some(spoken) = exactly(asked) {
@@ -169,7 +162,7 @@ impl Spoken {
                 None => break,
             }
         }
-        languages
+        self.languages
             .iter()
             .find(|spoken| same(spoken.split('-').next().unwrap_or(spoken), asked))
             .map(|spoken| Locale(spoken))
@@ -177,30 +170,37 @@ impl Spoken {
 
     /// The languages, as a refusal lists them.
     fn listed(&self) -> String {
-        let languages: Vec<String> = self.languages().iter().map(|l| format!("`{l}`")).collect();
+        let languages: Vec<String> = self.languages.iter().map(|l| format!("`{l}`")).collect();
         languages.join(", ")
     }
 }
 
-/// The app speaks `languages`, and `default`, one of them, to whom asks for none; `words`
-/// says the framework's own sentences in them.
-pub fn speak(languages: Vec<&'static str>, default: &'static str, words: Words) {
+/// The app speaks `languages`, and `default`, one of them, to whom asks for none;
+/// `wordings` says the framework's own sentences in them.
+pub fn speak(languages: Vec<&'static str>, default: &'static str, wordings: Wordings) {
     *SPOKEN.write() = Spoken {
-        languages,
+        languages: languages.into(),
         default: Locale(default),
-        words: Some(words),
+        wordings,
     };
 }
 
-pub(crate) fn words() -> Option<Words> {
-    SPOKEN.read().words
+/// `english` in the reader's language, where a language holds it: one no language does is
+/// the app's own, whose answer depends on no reader.
+pub(crate) fn worded(english: &str) -> Option<&'static str> {
+    if !SPOKEN.read().wordings.contains_key(english) {
+        return None;
+    }
+    // Reads the same lock, which a boot waiting to write would close to a second reader.
+    let reader = current_locale();
+    let spoken = SPOKEN.read();
+    let said = spoken.wordings.get(english)?;
+    widening(reader.0).find_map(|tag| said.get(tag).copied())
 }
 
 /// The language `tag`, whether or not a booted app speaks it: a test's own.
 pub fn unmatched_locale(tag: &str) -> Locale {
-    Locale::matching(tag)
-        .filter(|matched| matched.0 == tag)
-        .unwrap_or_else(|| Locale(String::from(tag).leak()))
+    Locale(String::from(tag).leak())
 }
 
 /// The language the running unit speaks: its reader's, or the app's default.
@@ -262,9 +262,9 @@ mod tests {
 
     fn speaking(languages: &[&'static str]) -> Spoken {
         Spoken {
-            languages: languages.to_vec(),
+            languages: languages.to_vec().into(),
             default: Locale(languages[0]),
-            words: None,
+            wordings: Wordings::new(),
         }
     }
 
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_payload_naming_no_language_of_the_app_is_told_which_it_speaks_and_never_what_it_wrote() {
-        speak(vec!["en", "fr"], "en", |_| None);
+        speak(vec!["en", "fr"], "en", Wordings::new());
         let read = serde_json::from_str::<Locale>("\"fr-BE\"").unwrap();
         assert_eq!(read, Locale("fr"));
         assert_eq!(serde_json::to_string(&read).unwrap(), "\"fr\"");
@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn a_unit_given_no_language_speaks_the_apps_default() {
         assert_eq!(current_locale().as_str(), "en", "before any boot");
-        speak(vec!["de", "fr"], "de", |_| None);
+        speak(vec!["de", "fr"], "de", Wordings::new());
         assert_eq!(current_locale().as_str(), "de");
         assert_eq!(spoken_locale(), None);
     }

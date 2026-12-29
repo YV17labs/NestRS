@@ -203,3 +203,12 @@ pub fn instance(args: TokenStream, input: TokenStream) -> TokenStream {
 pub fn main(args: TokenStream, input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(entry::main(args, input).into()).into()
 }
+
+/// The sentences the decorators write into a validation rule, as `nest-rs-core` lists
+/// them.
+#[doc(hidden)]
+#[proc_macro]
+pub fn rule_sentences(_: TokenStream) -> TokenStream {
+    let sentences = ::nest_rs_codegen::__private::RULE_SENTENCES;
+    ::quote::quote!(&[#(#sentences),*]).into()
+}

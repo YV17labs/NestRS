@@ -2,82 +2,34 @@
 
 use std::path::Path;
 
+use nest_rs_codegen::__private::SentenceCall;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
-use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Expr, Ident, LitStr, Token};
+use syn::{Expr, LitStr};
 
 use crate::catalog::{Catalog, Sentence, names_in, widening};
 use crate::forms;
 
-const LOCALE: &str = "locale";
 const COUNT: &str = "count";
-
-/// `t!("orders.confirmed", id = order.id, locale = reader)`.
-struct Call {
-    key: LitStr,
-    values: Vec<(Ident, Expr)>,
-    locale: Option<Expr>,
-}
-
-impl Parse for Call {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let key = input.parse::<LitStr>().map_err(|error| {
-            syn::Error::new(
-                error.span(),
-                "t! takes the key of a sentence, written here, then the values it says, \
-                 e.g. `t!(\"orders.confirmed\", id = order.id)`: a sentence chosen while \
-                 running is a `match`, one `t!` an arm",
-            )
-        })?;
-        let mut call = Self {
-            key,
-            values: Vec::new(),
-            locale: None,
-        };
-        while !input.is_empty() {
-            input.parse::<Token![,]>()?;
-            if input.is_empty() {
-                break;
-            }
-            let name = input.call(Ident::parse_any)?;
-            let value = match input.parse::<Option<Token![=]>>()? {
-                Some(_) => input.parse::<Expr>()?,
-                None => syn::parse_quote!(#name),
-            };
-            let twice = call.values.iter().any(|(given, _)| *given == name)
-                || (name == LOCALE && call.locale.is_some());
-            if twice {
-                return Err(syn::Error::new(
-                    name.span(),
-                    format!("t! is given `{name}` twice"),
-                ));
-            }
-            if name == LOCALE {
-                call.locale = Some(value);
-            } else {
-                call.values.push((name, value));
-            }
-        }
-        Ok(call)
-    }
-}
 
 /// What a call says in one language.
 type Said<'a> = (&'a str, Sentence<'a>);
 
 pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
-    let call: Call = match syn::parse2(input) {
-        Ok(call) => call,
+    let call = match syn::parse2(input) {
+        Ok(call) => Call(call),
         Err(error) => return error.into_compile_error(),
     };
     match call.expanded(root) {
         Ok(said) => said,
-        Err(why) => syn::Error::new(call.key.span(), why).into_compile_error(),
+        Err(why) => syn::Error::new(call.0.key.span(), why).into_compile_error(),
     }
 }
+
+/// A call, held to the files.
+struct Call(SentenceCall);
 
 impl Call {
     fn expanded(&self, root: &Path) -> Result<TokenStream, String> {
@@ -93,7 +45,7 @@ impl Call {
         }
         if catalog.is_refused() {
             // Said once, by the first macro to read the folder.
-            return Ok(if self.values.is_empty() {
+            return Ok(if self.0.values.is_empty() {
                 quote!("")
             } else {
                 quote!(::std::string::String::new())
@@ -110,7 +62,7 @@ impl Call {
 
     /// The sentence in each language, and what refuses it.
     fn checked<'a>(&self, catalog: &'a Catalog) -> (Vec<Said<'a>>, Vec<String>) {
-        let key = self.key.value();
+        let key = self.0.key.value();
         let mut said = Vec::new();
         let mut wrong = Vec::new();
         let languages = catalog.languages();
@@ -145,13 +97,13 @@ impl Call {
     }
 
     fn value(&self, name: &str) -> Option<&Expr> {
-        let given = self.values.iter().find(|(given, _)| given == name);
+        let given = self.0.values.iter().find(|(given, _)| given == name);
         given.map(|(_, value)| value)
     }
 
     /// Where `sentence` and the values given disagree.
     fn mismatched(&self, file: &str, sentence: &Sentence<'_>) -> Vec<String> {
-        let key = self.key.value();
+        let key = self.0.key.value();
         let texts = sentence.texts();
         let says = |text: &str, name: &str| names_in(text).any(|said| said == name);
         let mut wrong = Vec::new();
@@ -163,7 +115,7 @@ impl Call {
             }
         }
         wrong.dedup();
-        for (given, _) in &self.values {
+        for (given, _) in &self.0.values {
             let given = given.unraw().to_string();
             let marker = format!("%{{{given}}}");
             let bare = format!("{{{given}}}");
@@ -188,8 +140,9 @@ impl Call {
     /// A `t!` given as a value beside `locale`, naming none: it would be said in the
     /// reader's language, inside a sentence in another.
     fn unspoken_within(&self) -> Option<String> {
-        self.locale.as_ref()?;
+        self.0.locale.as_ref()?;
         let (name, _) = self
+            .0
             .values
             .iter()
             .find(|(_, value)| says_unspoken(quote!(#value)))?;
@@ -200,12 +153,13 @@ impl Call {
 
     fn written(&self, catalog: &Catalog, said: &[Said<'_>]) -> TokenStream {
         let watched = watched(catalog);
-        let locale = match &self.locale {
+        let locale = match &self.0.locale {
             Some(locale) => quote!(#locale),
             None => quote!(::core::option::Option::None),
         };
         let counted = is_counted(said);
         let values = self
+            .0
             .values
             .iter()
             .filter(|(name, _)| !(counted && name == COUNT));
@@ -215,14 +169,13 @@ impl Call {
         });
         let count = self.value(COUNT).filter(|_| counted);
         let body = if let Some(count) = count {
-            let said = said.iter().map(|(language, sentence)| match sentence {
-                Sentence::Text(text) => quote! {
-                    (#language, ::nest_rs_i18n::__private::Sentence::Text(#text))
-                },
-                Sentence::Forms(forms) => {
-                    let forms = forms.iter().map(|(form, text)| quote!((#form, #text)));
-                    quote!((#language, ::nest_rs_i18n::__private::Sentence::Forms(&[#(#forms),*])))
-                }
+            let said = said.iter().map(|(language, sentence)| {
+                let forms = match sentence {
+                    Sentence::Text(text) => vec![("other", *text)],
+                    Sentence::Forms(forms) => forms.clone(),
+                };
+                let forms = forms.iter().map(|(form, text)| quote!((#form, #text)));
+                quote!((#language, &[#(#forms),*]))
             });
             let count = quote_spanned! {count.span()=>
                 ::nest_rs_i18n::__private::WholeNumber::whole(&(#count))
@@ -235,7 +188,7 @@ impl Call {
                     .into_iter()
                     .map(move |text| quote!((#language, #text)))
             });
-            if self.values.is_empty() {
+            if self.0.values.is_empty() {
                 quote!(::nest_rs_i18n::__private::said(&[#(#texts),*], #locale))
             } else {
                 quote!(::nest_rs_i18n::__private::filled(&[#(#texts),*], #locale, &[#(#values),*]))
@@ -269,17 +222,10 @@ fn says_unspoken(tokens: TokenStream) -> bool {
         let called = at.checked_sub(2).map(|from| &trees[from..at]);
         let is_t = matches!(called, Some([TokenTree::Ident(name), TokenTree::Punct(bang)])
             if name == "t" && bang.as_char() == '!');
-        (is_t && !names_a_locale(group.stream())) || says_unspoken(group.stream())
-    })
-}
-
-fn names_a_locale(call: TokenStream) -> bool {
-    let trees: Vec<TokenTree> = call.into_iter().collect();
-    trees.iter().enumerate().any(|(at, tree)| {
-        let follows =
-            |c: char| matches!(trees.get(at + 1), Some(TokenTree::Punct(p)) if p.as_char() == c);
-        matches!(tree, TokenTree::Ident(name) if name == LOCALE)
-            && (at + 1 == trees.len() || follows('=') || follows(','))
+        // One it refuses says so itself.
+        let is_unspoken = is_t
+            && syn::parse2::<SentenceCall>(group.stream()).is_ok_and(|call| call.locale.is_none());
+        is_unspoken || says_unspoken(group.stream())
     })
 }
 
@@ -318,8 +264,8 @@ mod tests {
         for (name, text) in files {
             std::fs::write(root.path().join("locales").join(name), text).unwrap();
         }
-        let call: Call = syn::parse_str(call).map_err(|error| error.to_string())?;
-        call.expanded(root.path())
+        let call = syn::parse_str(call).map_err(|error| error.to_string())?;
+        Call(call).expanded(root.path())
     }
 
     fn refused(files: &[(&str, &str)], call: &str) -> String {
@@ -406,7 +352,6 @@ mod tests {
                 "`locales/en.toml`: `orders.confirmed` holds `{id}`: a value is written `%{id}`",
             ),
             (
-                // rust-i18n would fill this one, losing the space.
                 "50% of {id}",
                 "id",
                 "`locales/en.toml`: `orders.confirmed` holds `{id}`: a value is written `%{id}`",
@@ -541,7 +486,7 @@ mod tests {
         let root = TempDir::new().unwrap();
         std::fs::create_dir(root.path().join("locales")).unwrap();
         std::fs::write(root.path().join("locales/fr_CA.toml"), FRENCH).unwrap();
-        let call: Call = syn::parse_str(r#""orders.confirmed", id"#).unwrap();
+        let call = Call(syn::parse_str(r#""orders.confirmed", id"#).unwrap());
         call.expanded(root.path()).unwrap_err();
         let stand_in = call.expanded(root.path()).expect("the first call said why");
         assert_eq!(
@@ -553,15 +498,19 @@ mod tests {
     #[test]
     fn a_sentence_inside_one_naming_its_language_names_its_own() {
         let app = [("en.toml", ENGLISH)];
-        assert_eq!(
-            refused(
-                &app,
-                r#""orders.confirmed", id = t!("orders.greeting"), locale = reader"#
-            ),
-            "the `t!` given as `id` names no `locale`, and this call does: give it the same"
-        );
+        for inner in [
+            r#"t!("orders.greeting")"#,
+            r#"t!("orders.confirmed", id = locale)"#,
+        ] {
+            let call = format!(r#""orders.confirmed", id = {inner}, locale = reader"#);
+            assert_eq!(
+                refused(&app, &call),
+                "the `t!` given as `id` names no `locale`, and this call does: give it the same"
+            );
+        }
         for call in [
             r#""orders.confirmed", id = t!("orders.greeting", locale = reader), locale = reader"#,
+            r#""orders.confirmed", id = t!("orders.greeting", locale), locale = reader"#,
             r#""orders.confirmed", id = t!("orders.greeting")"#,
         ] {
             said_of(&app, call).unwrap_or_else(|why| panic!("{call}: {why}"));

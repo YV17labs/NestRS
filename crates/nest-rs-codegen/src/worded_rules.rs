@@ -6,63 +6,48 @@ use quote::{ToTokens, quote};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Expr, ExprAssign, ExprLit, ExprMacro, ExprUnary, Lit, LitStr, Meta, Token, UnOp};
+use syn::{Expr, ExprLit, ExprMacro, ExprUnary, Lit, LitStr, Meta, Token, UnOp};
 
 use crate::root::with_i18n;
+use crate::sentence_call::SentenceCall;
 
 type Metas = Punctuated<Meta, Token![,]>;
 
-const EMAIL: &str = "must be a valid email address";
-const URL: &str = "must be a valid URL";
-const IP: &str = "must be a valid IP address";
-const IP_V4: &str = "must be a valid IPv4 address";
-const IP_V6: &str = "must be a valid IPv6 address";
-const CREDIT_CARD: &str = "must be a valid credit card number";
-const NON_CONTROL_CHARACTER: &str = "must hold no control character";
-const MUST_MATCH: &str = "does not match the other field";
-const REGEX: &str = "has an invalid format";
-const CONTAINS: &str = "must contain `%{pattern}`";
-const DOES_NOT_CONTAIN: &str = "must not contain `%{pattern}`";
-// Of a text's characters or a list's items, which a macro cannot tell apart.
-const LENGTH: &str = "length is out of bounds";
-const LENGTH_BETWEEN: &str = "length must be between %{min} and %{max}";
-const LENGTH_AT_LEAST: &str = "length must be at least %{min}";
-const LENGTH_AT_MOST: &str = "length must be at most %{max}";
-const LENGTH_EQUAL: &str = "length must be %{equal}";
-const RANGE: &str = "is out of range";
-const RANGE_BETWEEN: &str = "must be between %{min} and %{max}";
-const RANGE_AT_LEAST: &str = "must be at least %{min}";
-const RANGE_AT_MOST: &str = "must be at most %{max}";
-const RANGE_WITHIN: &str = "must be greater than %{exclusive_min} and less than %{exclusive_max}";
-const RANGE_GREATER: &str = "must be greater than %{exclusive_min}";
-const RANGE_LESS: &str = "must be less than %{exclusive_max}";
+macro_rules! rule_sentences {
+    ($($name:ident = $text:literal;)*) => {
+        $(const $name: &str = $text;)*
 
-/// Every sentence a rule may carry, which `nest-rs-core` lists among the framework's.
-pub const RULE_SENTENCES: &[&str] = &[
-    EMAIL,
-    URL,
-    IP,
-    IP_V4,
-    IP_V6,
-    CREDIT_CARD,
-    NON_CONTROL_CHARACTER,
-    MUST_MATCH,
-    REGEX,
-    CONTAINS,
-    DOES_NOT_CONTAIN,
-    LENGTH,
-    LENGTH_BETWEEN,
-    LENGTH_AT_LEAST,
-    LENGTH_AT_MOST,
-    LENGTH_EQUAL,
-    RANGE,
-    RANGE_BETWEEN,
-    RANGE_AT_LEAST,
-    RANGE_AT_MOST,
-    RANGE_WITHIN,
-    RANGE_GREATER,
-    RANGE_LESS,
-];
+        /// Every sentence a rule may carry, which `nest-rs-core` lists among the framework's.
+        pub const RULE_SENTENCES: &[&str] = &[$($name),*];
+    };
+}
+
+rule_sentences! {
+    EMAIL = "must be a valid email address";
+    URL = "must be a valid URL";
+    IP = "must be a valid IP address";
+    IP_V4 = "must be a valid IPv4 address";
+    IP_V6 = "must be a valid IPv6 address";
+    CREDIT_CARD = "must be a valid credit card number";
+    NON_CONTROL_CHARACTER = "must hold no control character";
+    MUST_MATCH = "does not match the other field";
+    REGEX = "has an invalid format";
+    CONTAINS = "must contain `%{pattern}`";
+    DOES_NOT_CONTAIN = "must not contain `%{pattern}`";
+    // Of a text's characters or a list's items, which a macro cannot tell apart.
+    LENGTH = "length is out of bounds";
+    LENGTH_BETWEEN = "length must be between %{min} and %{max}";
+    LENGTH_AT_LEAST = "length must be at least %{min}";
+    LENGTH_AT_MOST = "length must be at most %{max}";
+    LENGTH_EQUAL = "length must be %{equal}";
+    RANGE = "is out of range";
+    RANGE_BETWEEN = "must be between %{min} and %{max}";
+    RANGE_AT_LEAST = "must be at least %{min}";
+    RANGE_AT_MOST = "must be at most %{max}";
+    RANGE_WITHIN = "must be greater than %{exclusive_min} and less than %{exclusive_max}";
+    RANGE_GREATER = "must be greater than %{exclusive_min}";
+    RANGE_LESS = "must be less than %{exclusive_max}";
+}
 
 /// The content of one `#[validate(…)]`, each rule declaring no `message` given its
 /// sentence, and the items saying in the reader's language those that are no plain text:
@@ -97,14 +82,9 @@ fn worded_rule(rule: &Meta, items: &mut TokenStream) -> syn::Result<TokenStream>
     match message {
         Some(message) => {
             if let Expr::Macro(call) = message
-                && call
-                    .mac
-                    .path
-                    .segments
-                    .last()
-                    .is_some_and(|name| name.ident == "t")
+                && let Some(said) = SentenceCall::of(call)
             {
-                let written = chosen(call, items)?;
+                let written = chosen(call, said, items)?;
                 *message = syn::parse_quote!(#written);
             }
         }
@@ -142,17 +122,22 @@ fn worded_rule(rule: &Meta, items: &mut TokenStream) -> syn::Result<TokenStream>
     clippy::disallowed_methods,
     reason = "Cargo's own variable, read while compiling: no app's configuration"
 )]
-fn chosen(call: &ExprMacro, items: &mut TokenStream) -> syn::Result<LitStr> {
-    let given = call
-        .mac
-        .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated);
-    let read = given.iter().flatten().find(|value| match value {
-        Expr::Assign(ExprAssign { right, .. }) => !is_written(right),
-        value => !is_written(value),
-    });
+fn chosen(
+    call: &ExprMacro,
+    said: syn::Result<SentenceCall>,
+    items: &mut TokenStream,
+) -> syn::Result<LitStr> {
+    let read = match &said {
+        Ok(said) => {
+            let values = said.values.iter().map(|(_, value)| value);
+            let mut read = values.filter(|value| written(value).is_none());
+            read.next().or(said.locale.as_ref()).map(Spanned::span)
+        }
+        Err(refused) => Some(refused.span()),
+    };
     if let Some(read) = read {
         return Err(syn::Error::new(
-            read.span(),
+            read,
             "a rule's `message = t!(…)` takes the key and values written here, e.g. \
              `t!(\"orders.quantity\", max = 10)`: it says the same to every caller, and \
              reads nothing while the app runs",
@@ -311,10 +296,6 @@ fn written(value: &Expr) -> Option<String> {
     }
 }
 
-fn is_written(value: &Expr) -> bool {
-    written(value).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,7 +397,13 @@ mod tests {
         assert_eq!(message(rules), [written]);
         assert!(items.to_string().contains("Message { written"), "{items}");
 
-        for read in [quote!(max), quote!(max = MAX), quote!(max = self.max)] {
+        for read in [
+            quote!(max),
+            quote!(max = MAX),
+            quote!(max = self.max),
+            quote!(locale = "fr"),
+            quote!(max = 3, max = 4),
+        ] {
             let refused = worded_rules(quote!(email(message = t!("orders.email", #read))));
             let why = refused.unwrap_err().to_string();
             assert!(

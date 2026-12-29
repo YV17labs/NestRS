@@ -3,7 +3,6 @@
 
 use nest_rs::graphql::async_graphql::InputObject;
 use nest_rs::http::Json;
-use nest_rs::i18n::t;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, Parameters, mcp, tools};
 use nest_rs::prelude::*;
 use nest_rs::testing::mcp::{open_session, post_message_with};

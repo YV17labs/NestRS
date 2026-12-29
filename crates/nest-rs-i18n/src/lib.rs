@@ -70,6 +70,6 @@ pub mod __private {
 
     pub use crate::languages::Locales;
     pub use crate::module::RUNTIME;
-    pub use crate::sentence::{Sentence, WholeNumber, counted, filled, said};
+    pub use crate::sentence::{WholeNumber, counted, filled, said};
     pub use crate::wording::Worded;
 }

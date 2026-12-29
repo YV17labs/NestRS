@@ -5,5 +5,3 @@ mod number;
 
 pub use date::{FormattedDate, ToDate, ToTime, date, date_time, time};
 pub use number::{FormattedNumber, number};
-
-pub(crate) use number::write_number;

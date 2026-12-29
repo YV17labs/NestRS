@@ -4,7 +4,7 @@ use std::fmt;
 
 use fixed_decimal::{Decimal, UnsignedRoundingMode};
 use icu_decimal::DecimalFormatter;
-use nest_rs_core::__private::{Locale, current_locale};
+use nest_rs_core::__private::current_locale;
 
 use crate::languages::icu;
 
@@ -58,22 +58,15 @@ impl fmt::Display for FormattedNumber {
                 .round_with_mode(last, UnsignedRoundingMode::HalfExpand);
             number.absolute.pad_end(last);
         }
-        write_number(&number, current_locale(), f)
+        let locale = icu(current_locale().as_str());
+        #[expect(
+            clippy::expect_used,
+            reason = "the data compiled in falls back to its root, which writes any language it does not know"
+        )]
+        let formatter = DecimalFormatter::try_new((&locale).into(), <_>::default())
+            .expect("the root of every language writes a number");
+        write!(f, "{}", formatter.format(&number))
     }
-}
-
-pub(crate) fn write_number(
-    number: &Decimal,
-    locale: Locale,
-    f: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-    #[expect(
-        clippy::expect_used,
-        reason = "the data compiled in falls back to its root, which writes any language it does not know"
-    )]
-    let formatter = DecimalFormatter::try_new((&icu(locale.as_str())).into(), <_>::default())
-        .expect("the root of every language writes a number");
-    write!(f, "{}", formatter.format(number))
 }
 
 #[cfg(test)]

@@ -2,7 +2,6 @@
 
 use nest_rs::authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
 use nest_rs::http::Request;
-use nest_rs::i18n::t;
 use nest_rs::prelude::*;
 use nest_rs::testing::TestApp;
 

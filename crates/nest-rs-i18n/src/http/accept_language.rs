@@ -55,12 +55,12 @@ fn weight_of(written: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_core::__private::speak;
+    use nest_rs_core::__private::{Wordings, speak};
 
     use super::*;
 
     fn asked(lines: &[&str]) -> Option<&'static str> {
-        speak(vec!["de", "en", "fr", "fr-CA"], "de", |_| None);
+        speak(vec!["de", "en", "fr", "fr-CA"], "de", Wordings::new());
         let mut headers = HeaderMap::new();
         for line in lines {
             headers.append(ACCEPT_LANGUAGE, line.parse().unwrap());

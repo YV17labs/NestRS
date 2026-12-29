@@ -11,10 +11,6 @@ use serde_json::Value;
 use crate::locale;
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
 
-/// What a language says for an English sentence of the framework's, or `None` where the
-/// sentence is none of them or no wording holds it.
-pub type Words = fn(&str) -> Option<Cow<'static, str>>;
-
 /// `text` in the reader's language where it is one of the framework's sentences, and as
 /// it is otherwise: one an app wrote is said already.
 ///
@@ -22,10 +18,7 @@ pub type Words = fn(&str) -> Option<Cow<'static, str>>;
 /// holds a sentence in the reader's language.
 pub fn said<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     let text = text.into();
-    match locale::words().and_then(|words| words(&text)) {
-        Some(said) => said,
-        None => text,
-    }
+    locale::worded(&text).map_or(text, Cow::Borrowed)
 }
 
 /// A validation rule's message that is no sentence as written: one holding the rule's
@@ -153,33 +146,8 @@ const CLASSES: &[&str] = &[
     "upgrade required",
 ];
 
-/// What a validation rule declaring no message is said to be, as `nest-rs-codegen`'s
-/// `RULE_SENTENCES` writes them.
-const RULES: &[&str] = &[
-    "must be a valid email address",
-    "must be a valid URL",
-    "must be a valid IP address",
-    "must be a valid IPv4 address",
-    "must be a valid IPv6 address",
-    "must be a valid credit card number",
-    "must hold no control character",
-    "does not match the other field",
-    "has an invalid format",
-    "must contain `%{pattern}`",
-    "must not contain `%{pattern}`",
-    "length is out of bounds",
-    "length must be between %{min} and %{max}",
-    "length must be at least %{min}",
-    "length must be at most %{max}",
-    "length must be %{equal}",
-    "is out of range",
-    "must be between %{min} and %{max}",
-    "must be at least %{min}",
-    "must be at most %{max}",
-    "must be greater than %{exclusive_min} and less than %{exclusive_max}",
-    "must be greater than %{exclusive_min}",
-    "must be less than %{exclusive_max}",
-];
+/// What a validation rule declaring no message is said to be.
+const RULES: &[&str] = nest_rs_core_macros::rule_sentences!();
 
 /// Every sentence of the framework's a wording may hold.
 pub fn sentences() -> impl Iterator<Item = &'static str> {
@@ -229,7 +197,7 @@ impl fmt::Display for Sentence {
 }
 
 /// `template` with each `%{name}` replaced by its value, never searched for names itself.
-fn fill<'a>(template: &str, value: impl Fn(&str) -> Option<Cow<'a, str>>) -> String {
+pub fn fill<'a>(template: &str, value: impl Fn(&str) -> Option<Cow<'a, str>>) -> String {
     let mut filled = String::with_capacity(template.len());
     let mut rest = template;
     while let Some((before, named)) = rest.split_once("%{") {
@@ -250,29 +218,31 @@ mod tests {
     use crate::__private::speak;
     use crate::{Problem, code};
 
-    fn upside_down(english: &str) -> Option<Cow<'static, str>> {
-        Some(Cow::Borrowed(match english {
-            "forbidden" => "NEDDIBROF",
-            "not found" => "DNUOF TON",
-            "internal error" => "RORRE",
-            NOT_A_CURSOR => "ROSRUC ON",
-            AFTER_PARAMETER => "%{why} :`after`",
-            NOT_PARSED => "%{type} DILAV A",
-            _ => return None,
-        }))
+    /// The app speaks English, upside down.
+    fn speak_upside_down() {
+        let wordings = [
+            (FORBIDDEN, "NEDDIBROF"),
+            ("not found", "DNUOF TON"),
+            ("internal error", "RORRE"),
+            (NOT_A_CURSOR, "ROSRUC ON"),
+            (AFTER_PARAMETER, "%{why} :`after`"),
+            (NOT_PARSED, "%{type} DILAV A"),
+        ];
+        let wordings = wordings.map(|(english, said)| (english, [("en", said)].into()));
+        speak(vec!["en"], "en", wordings.into());
     }
 
     #[test]
     fn a_sentence_of_the_frameworks_is_said_and_any_other_left_as_it_is() {
         assert_eq!(said(FORBIDDEN), "forbidden", "before any boot");
-        speak(vec!["en"], "en", upside_down);
+        speak_upside_down();
         assert_eq!(said(FORBIDDEN), "NEDDIBROF");
         assert_eq!(said("not yours"), "not yours");
     }
 
     #[test]
     fn a_filled_sentence_is_english_until_it_is_said() {
-        speak(vec!["en"], "en", upside_down);
+        speak_upside_down();
         let refused = Sentence::new(AFTER_PARAMETER, [("why", NOT_A_CURSOR.into())]);
         assert_eq!(
             refused.to_string(),
@@ -286,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_problem_is_said_to_its_client_and_read_in_english() {
-        speak(vec!["en"], "en", upside_down);
+        speak_upside_down();
         let said = |problem: &Problem| problem.client_message().into_owned();
         assert_eq!(said(&Problem::new(404, code::NOT_FOUND)), "DNUOF TON");
         assert_eq!(said(&Problem::new(500, code::INTERNAL)), "RORRE");
@@ -309,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_field_map_is_said_at_every_depth_and_kept_in_english() {
-        speak(vec!["en"], "en", upside_down);
+        speak_upside_down();
         let errors = serde_json::json!({
             "message": [{ "code": "length", "message": "at most 10" }],
             "items": { "1": { "name": [{ "code": "forbidden", "message": "forbidden" }] } },
@@ -325,11 +295,6 @@ mod tests {
             }))
         );
         assert_eq!(problem.errors(), Some(&errors));
-    }
-
-    #[test]
-    fn every_rules_sentence_is_in_the_list() {
-        assert_eq!(RULES, nest_rs_codegen::__private::RULE_SENTENCES);
     }
 
     #[test]

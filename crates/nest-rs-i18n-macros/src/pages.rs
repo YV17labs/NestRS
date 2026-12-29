@@ -6,6 +6,7 @@ use std::path::Path;
 use nest_rs_codegen::__private::{invalid_mail_line, is_valid_mail_line};
 use proc_macro2::TokenStream;
 use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
 use syn::{LitStr, Token};
 
 use crate::catalog::{Catalog, widening};
@@ -20,20 +21,12 @@ struct Pages {
 impl Parse for Pages {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let subject = input.parse()?;
-        let next = |input: ParseStream| {
-            input.parse::<Token![,]>()?;
-            input.parse::<LitStr>()
-        };
-        let mut page = None;
-        if !input.is_empty() {
-            let stem = next(input)?;
-            let mut languages = Vec::new();
-            while !input.is_empty() {
-                languages.push(next(input)?);
-            }
-            page = Some((stem, languages));
-        }
-        Ok(Self { subject, page })
+        input.parse::<Option<Token![,]>>()?;
+        let mut page = Punctuated::<LitStr, Token![,]>::parse_terminated(input)?.into_iter();
+        Ok(Self {
+            subject,
+            page: page.next().map(|stem| (stem, page.collect())),
+        })
     }
 }
 

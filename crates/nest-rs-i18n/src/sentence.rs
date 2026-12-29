@@ -1,21 +1,15 @@
 //! Saying a sentence a `t!` holds: the text of a language, its plural form, its values.
 
-use std::fmt::{self, Display};
+use std::fmt::Display;
 
 use icu_plurals::{PluralCategory, PluralRules};
-use nest_rs_core::__private::{Locale, current_locale, in_locale, said_in};
+use nest_rs_core::__private::{Locale, current_locale, fill, in_locale, said_in};
 
-use crate::formatted::write_number;
+use crate::formatted::number;
 use crate::languages::icu;
 
-/// What a sentence says in one language.
-#[non_exhaustive]
-pub enum Sentence {
-    /// One text, whatever the number.
-    Text(&'static str),
-    /// A text by plural form.
-    Forms(&'static [(&'static str, &'static str)]),
-}
+/// A counted sentence's text by plural form, `other` alone where it is said one way.
+type Forms = &'static [(&'static str, &'static str)];
 
 /// A whole number a counted sentence is said by.
 #[diagnostic::on_unimplemented(
@@ -75,36 +69,25 @@ pub fn filled(
     locale: impl Into<Option<Locale>>,
     values: Values<'_>,
 ) -> String {
-    speaking(locale, |spoken| fill(in_language(texts, spoken).1, values))
+    speaking(locale, |spoken| {
+        filling(in_language(texts, spoken).1, values)
+    })
 }
 
 /// The form of a counted sentence `count` takes, saying it and `values`.
 pub fn counted(
-    sentences: &[(&'static str, Sentence)],
+    sentences: &[(&'static str, Forms)],
     locale: impl Into<Option<Locale>>,
     count: i128,
     values: Values<'_>,
 ) -> String {
     speaking(locale, |spoken| {
-        let (language, sentence) = in_language(sentences, spoken);
-        let text = match sentence {
-            Sentence::Text(text) => text,
-            Sentence::Forms(forms) => form(language, forms, count),
-        };
-        let count = Count(count);
-        let mut said: Vec<(&str, &dyn Display)> = vec![("count", &count)];
+        let (language, forms) = in_language(sentences, spoken);
+        let written = number(count);
+        let mut said: Vec<(&str, &dyn Display)> = vec![("count", &written)];
         said.extend(values);
-        fill(text, &said)
+        filling(form(language, forms, count), &said)
     })
-}
-
-/// A counted sentence's number, in the digits of the language it is said in.
-struct Count(i128);
-
-impl Display for Count {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_number(&self.0.into(), current_locale(), f)
-    }
 }
 
 /// Run `f` in `locale`, which the values it prints then follow, or in the reader's
@@ -121,53 +104,28 @@ fn in_language<'a, T>(said: &'a [(&'static str, T)], locale: Locale) -> &'a (&'s
     &said[said_in(locale, said.iter().map(|(language, _)| *language))]
 }
 
-fn form(language: &str, forms: &[(&'static str, &'static str)], count: i128) -> &'static str {
-    let written = |name: &str| {
-        forms
-            .iter()
-            .find(|(form, _)| *form == name)
-            .map(|(_, text)| *text)
+fn form(language: &str, forms: Forms, count: i128) -> &'static str {
+    let text = |found: &dyn Fn(&str) -> bool| {
+        let form = forms.iter().find(|(form, _)| found(form));
+        form.map(|(_, text)| *text)
     };
-    let exact = match count {
-        0 => written("0"),
-        1 => written("1"),
-        _ => None,
-    };
-    exact
-        .or_else(|| written(category(language, count)?))
-        .or_else(|| written("other"))
+    let taken =
+        |category| text(&|form| PluralCategory::get_for_cldr_string(form) == Some(category));
+    text(&|form| form.parse() == Ok(count))
+        .or_else(|| taken(category(language, count)?))
+        .or_else(|| text(&|form| form == "other"))
         .unwrap_or_default()
 }
 
 /// The form CLDR gives `count` in `language`.
-fn category(language: &str, count: i128) -> Option<&'static str> {
+fn category(language: &str, count: i128) -> Option<PluralCategory> {
     let rules = PluralRules::try_new_cardinal((&icu(language)).into()).ok()?;
-    Some(match rules.category_for(count) {
-        PluralCategory::Zero => "zero",
-        PluralCategory::One => "one",
-        PluralCategory::Two => "two",
-        PluralCategory::Few => "few",
-        PluralCategory::Many => "many",
-        PluralCategory::Other => "other",
+    Some(rules.category_for(count))
+}
+
+fn filling(text: &str, values: Values<'_>) -> String {
+    fill(text, |name| {
+        let (_, value) = values.iter().find(|(given, _)| *given == name)?;
+        Some(value.to_string().into())
     })
-}
-
-pub(crate) fn fill(text: &str, values: Values<'_>) -> String {
-    let (names, values): (Vec<&str>, Vec<String>) = values
-        .iter()
-        .map(|(name, value)| (*name, value.to_string()))
-        .unzip();
-    rust_i18n::replace_patterns(text, &names, &values)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `t!` refuses what this reads, naming the file
-    /// (`.claude/upstream/rust-i18n.md`): the day it fails, that refusal leaves.
-    #[test]
-    fn upstream_rust_i18n_still_fills_a_name_after_any_percent() {
-        assert_eq!(fill("50% of {id}", &[("id", &3)]), "50% of3");
-    }
 }

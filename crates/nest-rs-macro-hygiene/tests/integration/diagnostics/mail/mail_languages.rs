@@ -15,6 +15,11 @@ struct NamedMail {
     locale: String,
 }
 
+#[mail(subject = t!("mails.hello", locale), text = t!("mails.hello"))]
+struct ShortlyNamedMail {
+    locale: String,
+}
+
 #[mail(subject = t!("mails.hello", token), text = t!("mails.hello"), secrets(token))]
 struct SecretMail {
     locale: String,

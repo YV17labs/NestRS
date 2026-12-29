@@ -24,12 +24,16 @@ now says a sentence of `locales/<locale>.toml` in the language its reader reads,
 - **The English text is the key of `[nest_rs]`**, where an app words them. An unknown one is said
   at boot, at `warn`, and compiles: prose is not API, so rewording one stays a patch.
 
-## rust-i18n for the files, and nothing of its run time
+## rust-i18n for the files, and nothing of it in the app
 
-rust-i18n 4.2 gives the format, the reader (`try_load_locales`, while compiling) and the filling
-(`replace_patterns`, one pass, so a value holding `%{name}` prints as it is). A known format
-decided, over one of ours. Left out:
+rust-i18n 4.2 gives the format and the reader, `try_load_locales`, which `t!` calls while the app
+compiles: a known format decided, over one of ours. No line of it is in the app's program. Left
+out:
 
+- **Its filling, `replace_patterns`**: it reads `50% of {id}` as holding a value, which the check
+  does not, and brings its run time into every app for one function. The text is filled by the
+  function filling the framework's own sentences, in one pass that reads a name as the check
+  does, so a value holding `%{name}` prints as it is.
 - **`i18n!` and its storage**: the catalog of a crate compiled into each module importing it, and
   a lookup, which can fail, for what the check has found. A call holds its own sentences.
 - **`set_locale`**: one language for the process. With two readers at once, 1,210 answers of
@@ -39,8 +43,7 @@ decided, over one of ours. Left out:
 - **YAML**, which reads `No` as `false` and cuts a text at ` #`. `t!` refuses the file. TOML is
   documented; JSON is read, for the tools that write it.
 
-It is private, and its file format is API (`public-dependencies.md`). A sentence with one value
-costs about 50 ns, as rust-i18n's own; one without, under 1 ns and no allocation. What it gets
+It is private, and its file format is API (`public-dependencies.md`). What it gets
 wrong is in `upstream/rust-i18n.md`.
 
 **Numbers and dates are ICU4X's**, built at each call: 0.12 µs a number, 0.49 µs a date, less

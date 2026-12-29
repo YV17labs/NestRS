@@ -513,13 +513,12 @@ impl std::fmt::Debug for Opened<'_> {
     }
 }
 
-/// What crossed with a job into its attempt: the tenant it runs for, the baggage it
-/// carries on and the language that baggage names.
+/// What crossed with a job into its attempt: the tenant it runs for, and the baggage it
+/// carries on, which names its language.
 #[derive(Debug, Default)]
 pub(crate) struct Carried {
     tenant: Option<TenantId>,
     baggage: Option<Baggage>,
-    locale: Option<Locale>,
 }
 
 impl Carried {
@@ -531,10 +530,10 @@ impl Carried {
             pending.attach(Arc::new(tenant));
         }
         if let Some(baggage) = self.baggage {
+            if let Some(locale) = baggage.locale() {
+                pending.attach(Arc::new(locale));
+            }
             pending.attach(Arc::new(baggage));
-        }
-        if let Some(locale) = self.locale {
-            pending.attach(Arc::new(locale));
         }
         install_pending(pending, fut)
     }
@@ -711,7 +710,6 @@ pub(crate) fn open<'a>(
     let baggage = baggage.ok().flatten();
     let carried = Carried {
         tenant: tenant_id,
-        locale: baggage.as_ref().and_then(Baggage::locale),
         baggage,
     };
     // The actor is inherited, never re-derived, and survives a missing or
@@ -1235,7 +1233,6 @@ mod tests {
         Carried {
             tenant: tenant.map(|tenant| TenantId::new(tenant).expect("a tenant")),
             baggage: baggage.map(|baggage| Baggage::parse(baggage).expect("a W3C Baggage list")),
-            locale: None,
         }
         .install(fut)
     }
@@ -1333,13 +1330,13 @@ mod tests {
 
     /// What a job pushed under `fut`'s language, carrying `baggage`, is sealed with.
     async fn pushed_in(locale: Option<&str>, baggage: Option<&str>) -> Value {
-        speak(vec!["en", "fr", "fr-CA"], "en", |_| None);
+        speak(vec!["en", "fr", "fr-CA"], "en", <_>::default());
         let push = async { seal(json!({}), JobId::mint(), None) };
         let sealed = under(Correlation::minted(None), async {
             match locale {
                 Some(tag) => {
                     let locale = Locale::matching(tag).expect("the app speaks it");
-                    with_ambient(Arc::new(locale), carrying(None, baggage, push)).await
+                    carrying(None, baggage, with_ambient(Arc::new(locale), push)).await
                 }
                 None => carrying(None, baggage, push).await,
             }
@@ -1390,7 +1387,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_speaks_a_member_naming_one_of_its_languages_and_no_other() {
-        speak(vec!["en", "fr"], "en", |_| None);
+        speak(vec!["en", "fr"], "en", <_>::default());
         for (baggage, spoken) in [
             ("region=eu, locale = fr-BE ;ttl=60", "fr"),
             ("locale=klingon", "en"),

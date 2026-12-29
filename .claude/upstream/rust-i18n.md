@@ -1,27 +1,5 @@
 # rust-i18n
 
-## A `%` not followed by a name makes the next `{name}` a value
-
-- **Seen** — 4.2.4: `replace_patterns` hands a text holding a `%` that no `{` follows to
-  `replace_patterns_legacy`, whose state stays "after a percent" past any other character
-  (`src/lib.rs`, `replace_patterns_impl`), so `50% of {id}` given `id = 3` is `50% of3`: a name
-  written without its `%` is filled, and the space before it lost.
-- **Effect** — a text holding a real percentage and a brace is said wrong, silently.
-- **Our side** — `t!` refuses a text holding `{name}` where `%{name}` was meant, naming its file
-  (`crates/nest-rs-i18n-macros/src/`), so no such text reaches the filling.
-- **Canary** — `nest-rs-i18n`'s unit test
-  `sentence::tests::upstream_rust_i18n_still_fills_a_name_after_any_percent`.
-- **Upstream** — not filed.
-- **When fixed** — the refusal stays, for the reader who forgot a `%`; the canary leaves.
-- **Ticket** —
-
-  > **`replace_patterns` fills `{name}` after any earlier `%`**
-  >
-  > `replace_patterns("50% of {id}", &["id"], &["3"])` returns `50% of3`. A `%` followed by
-  > anything but `{` sends the text to the legacy path, which keeps its "saw a percent" state
-  > until the next `{`. The space before the brace is dropped too. Resetting the state on any
-  > character other than `{` would leave the text as written.
-
 ## A list, and a null, read as an empty text
 
 - **Seen** — 4.2.4: `try_load_locales` returns `""` for a TOML array, a JSON array and a JSON

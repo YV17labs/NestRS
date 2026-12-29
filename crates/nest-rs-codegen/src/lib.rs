@@ -90,6 +90,7 @@ mod resilient;
 mod root;
 mod route_path;
 mod row_probe;
+mod sentence_call;
 mod site;
 mod specs;
 mod sql;
@@ -184,6 +185,7 @@ pub mod __private {
     };
     pub use crate::route_path::RoutePath;
     pub use crate::row_probe::no_row_answered;
+    pub use crate::sentence_call::SentenceCall;
     pub use crate::site::{SiteGuards, SiteItems, site_items, site_ref};
     pub use crate::specs::{
         exception_filter_specs, force_guard_typeids, interceptor_specs, scoped_specs,

@@ -84,15 +84,20 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     };
 
     let ident = &item.ident;
-    let actor = identifier(&actor, Role::Actor);
-    let tenant = roles.tenant.map(|tenant| {
-        let read = identifier(&tenant, Role::Tenant);
-        quote! {
-            fn tenant_id(&self) -> ::std::option::Option<::std::string::String> {
+    let answers = |field: Option<Marked>, method: &str, role| {
+        let field = field?;
+        let (method, read) = (
+            Ident::new(method, Span::call_site()),
+            identifier(&field, role),
+        );
+        Some(quote! {
+            fn #method(&self) -> ::std::option::Option<::std::string::String> {
                 #read
             }
-        }
-    });
+        })
+    };
+    let actor = answers(Some(actor), "actor_id", Role::Actor);
+    let tenant = answers(roles.tenant, "tenant_id", Role::Tenant);
     let scopes = roles.scopes.map(|Marked { member, span }| {
         // A list, never an `Option`, so a credential sent without its scope
         // claim stays scope-aware; spanned at the field, so its refusal is.
@@ -104,19 +109,10 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     });
-    let locale = roles.locale.map(|locale| {
-        let read = identifier(&locale, Role::Locale);
-        quote! {
-            fn locale(&self) -> ::std::option::Option<::std::string::String> {
-                #read
-            }
-        }
-    });
+    let locale = answers(roles.locale, "locale", Role::Locale);
     Ok(quote! {
         impl ::nest_rs_authn::PrincipalIdentity for #ident {
-            fn actor_id(&self) -> ::std::option::Option<::std::string::String> {
-                #actor
-            }
+            #actor
             #tenant
             #scopes
             #locale

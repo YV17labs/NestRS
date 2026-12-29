@@ -1014,6 +1014,7 @@ async fn assemble(
             }
             Box::new(move |builder| builder.stand_down(id))
         } else {
+            slot.note_inputs(&queued.provides, &queued.after);
             let (type_name, reads) = (queued.name, queued.reads);
             let step = if reads {
                 BootStep::Read { type_name }

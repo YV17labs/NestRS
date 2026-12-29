@@ -520,8 +520,12 @@ pub struct ContainerBuilder {
     /// it, by the output's type ([`__private::check_seed`]).
     seed_checks: HashMap<TypeId, SeedCheck>,
     /// Every type in the order its first registration installed it, the
-    /// reverse of which the closes run in.
+    /// reverse of which the closes run in, what a factory declared it reads aside
+    /// ([`install_order`](Self::install_order)).
     installed: Vec<TypeId>,
+    /// What each factory that ran declared it reads, by each key it provides, in the order
+    /// they ran: what it provides closes before any of it.
+    factory_inputs: Vec<(TypeId, Vec<TypeId>)>,
 }
 
 /// A provider a `#[module]`'s register step built without some of its
@@ -824,10 +828,37 @@ impl ContainerBuilder {
         }
     }
 
+    /// Note that a factory about to run reads `after` for what it `provides`.
+    pub(crate) fn note_inputs(&mut self, provides: &[TypeId], after: &[TypeId]) {
+        for key in provides {
+            // A trait object bound off the output closes before the output.
+            let inputs = after.iter().chain(provides.first()).copied().collect();
+            self.factory_inputs.push((*key, inputs));
+        }
+    }
+
+    /// The order the types were installed in, each factory's output moved past what the
+    /// factory declared it reads: a provider a module lists is built once every factory
+    /// ran, and what reads one closes before it all the same.
+    fn install_order(&self) -> Vec<TypeId> {
+        let mut order = self.installed.clone();
+        for (output, inputs) in &self.factory_inputs {
+            let at = |id: &TypeId| order.iter().position(|it| it == id);
+            let last = inputs.iter().filter_map(at).max();
+            if let (Some(from), Some(to)) = (at(output), last)
+                && from < to
+            {
+                order.remove(from);
+                order.insert(to, *output);
+            }
+        }
+        order
+    }
+
     /// What the close step reads off the registrations so far: the order each
-    /// type was installed in, and the types the app handed in rather than a
-    /// module opening them — what it seeded before any root was entered, and
-    /// what a test overrode.
+    /// type was installed in, a factory's output past what the factory declared it
+    /// reads, and the types the app handed in rather than a module opening them —
+    /// what it seeded before any root was entered, and what a test overrode.
     pub(crate) fn install_record(&self) -> InstallRecord {
         let handed_in = self
             .origins
@@ -836,7 +867,7 @@ impl ContainerBuilder {
             .map(|(id, _)| *id)
             .chain(self.overrides.iter().map(|o| o.key))
             .collect();
-        InstallRecord::new(&self.installed, handed_in)
+        InstallRecord::new(&self.install_order(), handed_in)
     }
 
     /// Run `steps` — a factory's output and the trait objects bound off it —
@@ -1037,10 +1068,11 @@ impl ContainerBuilder {
     }
 
     /// Close the `T` this module opened once the app ends: after every shutdown
-    /// hook, the `T` installed last closing first — a client a factory opened
-    /// over a pool closes before the pool, whatever the import order — within
-    /// what the hooks left of their budget
-    /// (`SHUTDOWN_HOOKS_TIMEOUT`).
+    /// hook, the `T` installed last closing first, within what the hooks left of
+    /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory provides closes before
+    /// everything it declared it reads ([`FactoryInputs`]), whatever the import order:
+    /// a client opened over a pool before the pool, one over a provider a module lists
+    /// before that provider and all it injects.
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not

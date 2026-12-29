@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
@@ -188,6 +188,85 @@ async fn a_listed_transport_sends_wherever_it_stands_and_asks_for_no_url() {
     let mailer = app.container().get::<Mailer>().expect("provided");
     let failed = mailer.check().await.expect_err("what it answers a check");
     assert!(matches!(failed, MailError::Transient(_)), "{failed:?}");
+}
+
+/// What a vendor's client is opened over, keeping what ended in order.
+#[derive(Default)]
+struct Broker(Mutex<Vec<&'static str>>);
+
+impl Broker {
+    fn ended(&self, what: &'static str) {
+        self.0.lock().expect("lock").push(what);
+    }
+}
+
+struct BrokerModule;
+
+impl Module for BrokerModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory(|_| async { Ok(Broker::default()) })
+            .provide_close::<Broker, _, _>(|broker| async move {
+                broker.ended("closed");
+                Ok(())
+            })
+    }
+}
+
+/// A transport handing its last mails to the broker as it closes.
+#[injectable]
+struct BrokerMailTransport {
+    #[inject]
+    broker: Arc<Broker>,
+}
+
+#[async_trait]
+impl MailTransport for BrokerMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+
+    async fn close(&self) -> Result<(), MailError> {
+        self.broker.ended("flushed");
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [MailModule, BrokerModule],
+    providers = [BrokerMailTransport as dyn MailTransport],
+)]
+struct BrokerAfterThePort;
+
+#[module(
+    imports = [BrokerModule, MailModule],
+    providers = [BrokerMailTransport as dyn MailTransport],
+)]
+struct BrokerBeforeThePort;
+
+#[tokio::test]
+async fn a_listed_transport_closes_while_what_it_injects_is_open_wherever_that_is_imported() {
+    for app in [
+        HeadlessApp::builder().module::<BrokerAfterThePort>(),
+        HeadlessApp::builder().module::<BrokerBeforeThePort>(),
+    ] {
+        let app = app
+            .provide(sending())
+            .build_headless()
+            .await
+            .expect("boots");
+        let broker = app.container().get::<Broker>().expect("provided");
+        stopped(app).await;
+        assert_eq!(*broker.0.lock().expect("lock"), ["flushed", "closed"]);
+    }
 }
 
 #[module(

@@ -1,6 +1,7 @@
 //! The kernel's **close** step: each resource a module opened is closed once,
-//! after every shutdown hook, the one installed last first, within what the
-//! hooks left of their budget.
+//! after every shutdown hook, the one installed last first and a factory's output
+//! before what the factory declared it reads, within what the hooks left of their
+//! budget.
 //!
 //! A module attaches its close with
 //! [`ContainerBuilder::provide_close`](crate::ContainerBuilder::provide_close).
@@ -63,8 +64,8 @@ impl CloseContribution {
 }
 
 /// What the close step reads off the container's registrations: the order
-/// each type was installed in, and what the app handed in rather than a module
-/// opening it.
+/// each type was installed in, a factory's output past what it declared it reads,
+/// and what the app handed in rather than a module opening it.
 #[derive(Default)]
 pub(crate) struct InstallRecord {
     order: HashMap<TypeId, usize>,
@@ -72,7 +73,7 @@ pub(crate) struct InstallRecord {
 }
 
 impl InstallRecord {
-    /// `installed` in the order the types were installed.
+    /// `installed` in the order the closes run back through.
     pub(crate) fn new(installed: &[TypeId], handed_in: HashSet<TypeId>) -> Self {
         Self {
             order: installed

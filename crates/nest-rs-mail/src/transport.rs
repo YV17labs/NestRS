@@ -64,7 +64,8 @@ pub trait MailTransport<I: Instance = Unnamed>: Any + Send + Sync {
         std::any::type_name::<Self>()
     }
 
-    /// Let go of what the transport holds open, as the app closes.
+    /// Let go of what the transport holds open, as the app closes: what a listed one
+    /// injects is still open, and closes after it.
     async fn close(&self) -> Result<(), MailError> {
         Ok(())
     }

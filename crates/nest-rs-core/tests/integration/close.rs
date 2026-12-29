@@ -385,3 +385,94 @@ async fn a_resource_opened_over_another_closes_before_it_whatever_the_import_ord
         "the replica's close was attached first, yet its factory opened it last",
     );
 }
+
+static OVER_LISTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn over_listed_closed(entry: &'static str) {
+    OVER_LISTED
+        .lock()
+        .expect("log mutex is not poisoned")
+        .push(entry);
+}
+
+trait Wire: Send + Sync {}
+trait Line: Send + Sync {}
+
+struct Link;
+
+struct LinkModule;
+
+impl Module for LinkModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory(|_| async { Ok(Link) })
+            .provide_close::<Link, _, _>(|_| async {
+                over_listed_closed("Link closed");
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+/// Listed by the root, so built once every factory ran.
+#[injectable]
+struct LinkWire {
+    #[inject]
+    _link: Arc<Link>,
+}
+
+impl Wire for LinkWire {}
+
+#[derive(Clone)]
+struct Client;
+
+impl Line for Client {}
+
+/// Read off the trait object bound to the client.
+struct Digest;
+
+struct ClientModule;
+
+impl Module for ClientModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory_dyn_after::<Client, dyn Line, (Arc<dyn Wire>,), _, _>(
+                |_| async { Ok(Client) },
+                |client| Arc::new(client),
+            )
+            .provide_close::<Client, _, _>(|_| async {
+                over_listed_closed("Client closed");
+                Ok(())
+            })
+            .provide_factory_after::<Digest, (Arc<dyn Line>,), _, _>(|_| async { Ok(Digest) })
+            .provide_close::<Digest, _, _>(|_| async {
+                over_listed_closed("Digest closed");
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [ClientModule, LinkModule], providers = [LinkWire as dyn Wire])]
+struct ClientFirstModule;
+
+#[module(imports = [LinkModule, ClientModule], providers = [LinkWire as dyn Wire])]
+struct LinkFirstModule;
+
+#[tokio::test]
+async fn what_a_factory_opened_over_a_listed_provider_closes_before_all_that_provider_injects() {
+    for app in [
+        App::builder().module::<ClientFirstModule>(),
+        App::builder().module::<LinkFirstModule>(),
+    ] {
+        app.build().await.expect("boots").close().await;
+        let closed = std::mem::take(&mut *OVER_LISTED.lock().expect("log mutex is not poisoned"));
+        assert_eq!(closed, ["Digest closed", "Client closed", "Link closed"]);
+    }
+}

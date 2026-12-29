@@ -131,6 +131,8 @@ mod json_path;
 #[cfg(feature = "postgres")]
 mod lease;
 #[cfg(feature = "postgres")]
+mod leftover;
+#[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
 mod local_date_time;
@@ -248,6 +250,7 @@ pub mod __private {
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
+        leftover::{Leftover, leftovers},
         literal::{Literal, Slot},
         local_date_time::LocalDateTime,
         minted::{Minted, counted},

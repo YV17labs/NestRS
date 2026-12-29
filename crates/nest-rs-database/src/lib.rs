@@ -280,7 +280,7 @@ pub mod __private {
         url::DatabaseUrl,
         value::{
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
-            Value, Whole, is_no,
+            Value, Whole, is_no, text_in_sql,
         },
     };
 

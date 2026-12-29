@@ -195,6 +195,25 @@ impl Value {
         }
     }
 
+    /// It as a statement writes it out, which one kept in a file does; `None` for a null, and for
+    /// one that takes more than a number, a text, a label or a `uuid`.
+    pub fn in_sql(&self) -> Option<String> {
+        Some(match self {
+            held if held.unwritable().is_some() => return None,
+            Self::Text(held) => text_in_sql(held),
+            Self::Label(_, held) => text_in_sql(held),
+            Self::Uuid(held) => text_in_sql(&held.to_string()),
+            Self::Bool(held) => held.to_string(),
+            Self::SmallInt(held) => held.to_string(),
+            Self::Int(held) => held.to_string(),
+            Self::BigInt(held) => held.to_string(),
+            Self::Numeric(held) => held.to_string(),
+            Self::Real(held) if held.is_finite() => format!("{held:?}"),
+            Self::Double(held) if held.is_finite() => format!("{held:?}"),
+            _ => return None,
+        })
+    }
+
     /// What a column holding it holds, as the end of a sentence: never the value.
     pub(crate) fn kind(&self) -> String {
         match self {
@@ -202,6 +221,24 @@ impl Value {
             held => held.sql().to_string(),
         }
     }
+}
+
+/// `held` as a statement writes it out, on one line and whatever the server takes a backslash for.
+pub fn text_in_sql(held: &str) -> String {
+    let quoted = held.replace('\'', "''");
+    if !held.contains(|c: char| c == '\\' || c.is_control()) {
+        return format!("'{quoted}'");
+    }
+    let mut escaped = String::new();
+    for c in quoted.chars() {
+        match c {
+            '\\' => escaped.push_str(r"\\"),
+            '\n' => escaped.push_str(r"\n"),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => escaped.push(c),
+        }
+    }
+    format!("E'{escaped}'")
 }
 
 const NAN: &str = "a number is a NaN, which Postgres finds equal to itself and Rust does not: \

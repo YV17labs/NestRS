@@ -1,10 +1,12 @@
 //! What `#[entity]` reads off a struct: its table, its columns and its key.
 
+use std::net::{IpAddr, Ipv4Addr};
+
 use nest_rs_core::Secret;
 use nest_rs_database::__private::{
     Column, ColumnInfo, ColumnName, Entity, Expression, SqlType, Timestamp,
 };
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{column_enum, entity};
 use uuid::Uuid;
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
@@ -113,4 +115,92 @@ fn an_entity_says_its_table_its_columns_and_its_key() {
     let _: <CountryCode as Entity>::Key = String::from("FR");
     let _: <PostTag as Entity>::Key = (Uuid::nil(), String::from("rust"));
     assert_eq!(format!("{:?}", Invoice::reference), r#"Column("ref")"#);
+}
+
+#[column_enum(type = "app.stage")]
+enum Stage {
+    Draft,
+    #[column(name = "it's late")]
+    Late,
+}
+
+impl Stage {
+    const FIRST: Self = Self::Draft;
+}
+
+const WEIGHT: i64 = 1 << 40;
+const NIL: Uuid = Uuid::nil();
+const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// A column that is no constant's runs the app's code: this one says so.
+fn code() -> i32 {
+    panic!("a default that is a call is not known without it")
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Parcel {
+    id: Uuid,
+    #[column(default = Stage::Late)]
+    stage: Stage,
+    #[column(default = Stage::FIRST)]
+    first: Stage,
+    #[column(default = -1)]
+    floor: i16,
+    #[column(default = -0.5)]
+    tilt: f32,
+    #[column(default = 1e300)]
+    reach: f64,
+    #[column(default = WEIGHT)]
+    weight: i64,
+    #[column(default = true)]
+    sealed: bool,
+    #[column(default = "it's \\ here")]
+    note: String,
+    #[column(default = NIL)]
+    sender: Uuid,
+    #[column(default = HERE)]
+    host: IpAddr,
+    #[column(default = f64::INFINITY)]
+    limit: f64,
+    #[column(default = code())]
+    rank: i32,
+    #[column(default)]
+    shelf: i32,
+    name: String,
+}
+
+/// An entity a macro of the app's writes, its default handed over.
+macro_rules! crates_of {
+    ($size:expr) => {
+        #[expect(dead_code, reason = "what the struct declares is read, never a row")]
+        #[entity]
+        struct Crate {
+            id: Uuid,
+            #[column(default = $size)]
+            size: i32,
+        }
+    };
+}
+crates_of!(-7);
+
+#[test]
+fn a_default_that_is_a_constant_is_known_without_running_the_apps_code() {
+    let parcel = Parcel::info();
+    let known = parcel.columns.iter().enumerate();
+    let known = known.filter_map(|(place, column)| Some((column.field, parcel.constant(place)?)));
+    let expected = [
+        ("stage", "'it''s late'"),
+        ("first", "'draft'"),
+        ("floor", "-1"),
+        ("tilt", "-0.5"),
+        ("reach", "1e300"),
+        ("weight", "1099511627776"),
+        ("sealed", "true"),
+        ("note", r"E'it''s \\ here'"),
+        ("sender", "'00000000-0000-0000-0000-000000000000'"),
+    ];
+    let expected = expected.map(|(field, sql)| (field, sql.to_owned()));
+    assert_eq!(known.collect::<Vec<_>>(), expected);
+    assert_eq!(Crate::info().constant(1).as_deref(), Some("-7"));
 }

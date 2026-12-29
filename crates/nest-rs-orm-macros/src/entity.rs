@@ -7,7 +7,10 @@ use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser as _};
 use syn::spanned::Spanned as _;
-use syn::{Attribute, Expr, Field, Fields, Item, ItemStruct, Token, Type, Visibility};
+use syn::{
+    Attribute, Expr, ExprGroup, ExprParen, ExprUnary, Field, Fields, Item, ItemStruct, Token, Type,
+    UnOp, Visibility,
+};
 
 use crate::index::{List, indexes};
 use crate::relation::{self, Relation};
@@ -92,7 +95,10 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let table = &args.table;
     let constants = columns.iter().map(|column| column.constant(entity));
     let new = new_row(&item, &columns);
-    let fills = columns.iter().filter_map(Column::fill);
+    let (by_constant, by_code): (Vec<_>, Vec<_>) =
+        columns.iter().partition(|column| column.is_constant());
+    let by_constant = by_constant.into_iter().filter_map(Column::fill);
+    let by_code = by_code.into_iter().filter_map(Column::fill);
     let infos = columns.iter().map(Column::info);
     let related = relations
         .iter()
@@ -149,6 +155,7 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                         tenant: #of_tenant,
                         indexes: &[#(#indexes),*],
                         relations: &[#(#relations),*],
+                        constants: <#entity as ::nest_rs_database::__private::Entity>::constants,
                     };
                 &INFO
             }
@@ -161,9 +168,14 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
                 })
             }
 
-            fn fill(row: &mut ::nest_rs_database::__private::Changeset) {
+            fn constants(row: &mut ::nest_rs_database::__private::Changeset) {
                 let _ = &row;
-                #(#fills)*
+                #(#by_constant)*
+            }
+
+            fn fill(row: &mut ::nest_rs_database::__private::Changeset) {
+                <Self as ::nest_rs_database::__private::Entity>::constants(row);
+                #(#by_code)*
             }
         }
 
@@ -583,6 +595,25 @@ impl Column {
             );
             refusals.push(syn::Error::new(at, why));
         }
+    }
+
+    /// Whether its `default` is written as a constant, which no code of the app's computes.
+    fn is_constant(&self) -> bool {
+        fn is_one(value: &Expr) -> bool {
+            match value {
+                Expr::Lit(_) | Expr::Path(_) => true,
+                Expr::Unary(ExprUnary {
+                    op: UnOp::Neg(_),
+                    expr,
+                    ..
+                }) => matches!(**expr, Expr::Lit(_)),
+                Expr::Paren(ExprParen { expr, .. }) | Expr::Group(ExprGroup { expr, .. }) => {
+                    is_one(expr)
+                }
+                _ => false,
+            }
+        }
+        matches!(&self.default, Some((_, Some(value))) if is_one(value))
     }
 
     /// What sets it where the insert says nothing of it, from Rust.

@@ -7,8 +7,8 @@ use nest_rs_core::{Secret, async_trait, injectable, module};
 use nest_rs_encryption::{Encrypter, EncryptionConfig};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailQueue, MailQueueModule, MailSentEvent,
-    MailTransport, mail,
+    MailConfig, MailDelivery, MailError, MailMessage, MailQueue, MailQueueModule, MailReceipt,
+    MailSentEvent, MailTransport, mail,
 };
 use nest_rs_queue::__private::consume::AttemptOutcome;
 use nest_rs_queue::__private::nest_rs_database::TransactionPolicy;
@@ -215,7 +215,34 @@ async fn a_queued_mail_accepted_is_heard_sent_under_its_job_s_message_id() {
     assert_eq!(
         heard(app).await,
         [format!(
-            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: MessageId(\"<{JOB}@acme.test>\") }}"
+            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: MessageId(\"<{JOB}@acme.test>\"), \
+             backend_id: None }}"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn the_identifier_a_transport_gives_a_queued_mail_is_told_and_said() {
+    let logs = LogCapture::install();
+    let transport = Arc::new(Recorder {
+        backend_id: Some("acme-42"),
+        ..Recorder::default()
+    });
+    let app = over(transport, sending())
+        .module::<MailQueueModule>()
+        .module::<HearingModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let outcome = attempt(&app, &mut delivered(MailQueue::NAME, welcome())).await;
+    assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
+    let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+    assert_eq!(line.field("backend_id").as_deref(), Some("acme-42"));
+    assert_eq!(
+        heard(app).await,
+        [format!(
+            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: MessageId(\"<{JOB}@acme.test>\"), \
+             backend_id: Some(\"acme-42\") }}"
         )]
     );
 }
@@ -326,7 +353,7 @@ struct Silent;
 
 #[async_trait]
 impl MailTransport for Silent {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         pending().await
     }
 

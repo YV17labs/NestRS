@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use crate::instance::MailInstance;
 use crate::transport::OwnTransport;
 use crate::transports::SmtpTransport;
-use crate::{MailDelivery, MailError, MailTransport, TARGET};
+use crate::{MailDelivery, MailError, MailReceipt, MailTransport, TARGET};
 
 /// How long a server that could not be used is asked last.
 const REST: Backoff = Backoff::new(Duration::from_secs(5), Duration::from_mins(1));
@@ -94,7 +94,7 @@ impl MailCarrier {
         cut: Instant,
         wait: Duration,
         left: &[&Arc<Self>],
-    ) -> Result<(), MailError> {
+    ) -> Result<MailReceipt, MailError> {
         self.within(cut, wait, Some(delivery.message().name()), async {
             let transport = self.bound()?;
             let Some(smtp) = self.smtp() else {
@@ -126,13 +126,13 @@ impl MailCarrier {
 
     /// What `asking` answers until `cut`, a panic contained. Cut there, it notes nothing:
     /// a mail out of time says nothing of its server.
-    async fn within(
+    async fn within<T>(
         &self,
         cut: Instant,
         wait: Duration,
         mail: Option<&str>,
-        asking: impl Future<Output = Result<(), MailError>>,
-    ) -> Result<(), MailError> {
+        asking: impl Future<Output = Result<T, MailError>>,
+    ) -> Result<T, MailError> {
         match within(cut.saturating_duration_since(Instant::now()), asking).await {
             Ok(answered) => answered,
             Err(Unanswered::Panicked(payload)) => {
@@ -185,10 +185,10 @@ impl MailCarrier {
 
     /// What the server `answered`: it rests where it could not be used, and rests no more
     /// where it took a word on the mail.
-    fn noted(&self, answered: Result<(), MailError>) -> Result<(), MailError> {
+    fn noted<T>(&self, answered: Result<T, MailError>) -> Result<T, MailError> {
         let mut rest = self.rest();
         match answered {
-            Ok(()) | Err(MailError::Transient(_) | MailError::Permanent(_)) => {
+            Ok(_) | Err(MailError::Transient(_) | MailError::Permanent(_)) => {
                 rest.waits.reset();
                 rest.until = None;
             }

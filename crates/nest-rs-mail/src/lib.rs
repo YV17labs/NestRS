@@ -54,6 +54,7 @@ mod plain;
 mod preview;
 #[cfg(feature = "queue")]
 mod queue;
+mod receipt;
 mod redirect;
 #[cfg(feature = "events")]
 mod sent_event;
@@ -84,6 +85,7 @@ pub use module::{MailModule, MailSetup};
 pub use oauth::MailOAuth;
 #[cfg(feature = "queue")]
 pub use queue::MailQueueModule;
+pub use receipt::MailReceipt;
 pub use redirect::MailRedirect;
 #[cfg(feature = "events")]
 pub use sent_event::MailSentEvent;

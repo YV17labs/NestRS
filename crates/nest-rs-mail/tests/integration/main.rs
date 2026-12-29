@@ -32,7 +32,8 @@ use nest_rs_core::{Instance, Instanced, TraceId, async_trait, injectable, instan
 use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailFailedEvent, MailSentEvent, MailTransport, mail,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailReceipt, MailSentEvent,
+    MailTransport, mail,
 };
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 use nest_rs_queue::__private::nest_rs_database::UnitOfWork;
@@ -62,6 +63,8 @@ struct Recorder {
     asked: AtomicUsize,
     accepted: Mutex<Vec<(String, String)>>,
     answer: Option<Answer>,
+    /// What it names each mail by.
+    backend_id: Option<&'static str>,
     closed: Mutex<bool>,
 }
 
@@ -109,8 +112,13 @@ impl Recorder {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for Recorder {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
-        self.take(delivery)
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.take(delivery)?;
+        let receipt = MailReceipt::new(delivery);
+        Ok(match self.backend_id {
+            Some(id) => receipt.with_backend_id(id),
+            None => receipt,
+        })
     }
 
     async fn check(&self) -> Result<(), MailError> {

@@ -18,8 +18,8 @@ use nest_rs_database::{
 };
 use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailQueue, MailTransport, Mailer,
-    mail,
+    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailQueue, MailReceipt,
+    MailTransport, Mailer, mail,
 };
 use nest_rs_queue::{
     Capabilities, Capability, Envelope, JobId, JobProducer, Jobs, PushOptions, QueueBackend,
@@ -464,7 +464,7 @@ struct Vendor;
 
 #[async_trait]
 impl MailTransport for Vendor {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         unreachable!("the capture takes its place")
     }
 
@@ -557,7 +557,7 @@ struct KeyedMailTransport {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for KeyedMailTransport {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         unreachable!("the capture takes its place")
     }
 
@@ -582,9 +582,9 @@ struct OwnDouble {
 
 #[async_trait]
 impl MailTransport for OwnDouble {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         self.taken.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {

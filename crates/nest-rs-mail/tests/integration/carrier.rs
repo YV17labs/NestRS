@@ -5,7 +5,8 @@ use std::time::Duration;
 use nest_rs_config::{Environment, Namespaced as _, var_name};
 use nest_rs_core::{Instance, Instanced, Unnamed, async_trait, instance, module};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailTransport, Mailer,
+    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailTransport,
+    Mailer,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, printed};
 
@@ -80,10 +81,11 @@ async fn a_mail_the_first_server_cannot_have_taken_leaves_by_the_second() {
     for (why, script) in scripts {
         let logs = LogCapture::install();
         let (app, own, backup) = two_servers(script).await;
-        let id = mailer::<Unnamed>(&app)
+        let receipt = mailer::<Unnamed>(&app)
             .send(welcome())
             .await
             .unwrap_or_else(|refused| panic!("{why}: {refused:?}"));
+        let id = receipt.message_id();
         assert!(own.messages().is_empty(), "{why}");
         let accepted = backup.messages().remove(0);
         assert_eq!(accepted.from, "no-reply@acme.test", "{why}");
@@ -324,7 +326,7 @@ struct Late {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for Late {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         tokio::time::sleep(self.after).await;
         Err((self.refusal)())
     }
@@ -409,6 +411,25 @@ async fn a_server_found_unusable_since_the_send_began_is_asked_last() {
     checked.expect_err("the second is down");
     sent.expect("the third takes it");
     assert_eq!((backup.asked(), third.asked()), (0, 1));
+}
+
+#[tokio::test]
+async fn a_fallback_s_receipt_is_the_one_answered() {
+    let own = Recorder::answering(|| Err(MailError::unavailable("the server is down")));
+    let backup = Arc::new(Recorder {
+        backend_id: Some("acme-42"),
+        ..Recorder::default()
+    });
+    let app = backed(over(own, handing_to("backup")), backup.clone())
+        .build_headless()
+        .await
+        .expect("boots");
+    let receipt = mailer::<Unnamed>(&app)
+        .send(welcome())
+        .await
+        .expect("the second takes it");
+    assert_eq!(receipt.backend_id(), Some("acme-42"));
+    assert_eq!(receipt.message_id().to_string(), backup.accepted()[0].0);
 }
 
 #[module(

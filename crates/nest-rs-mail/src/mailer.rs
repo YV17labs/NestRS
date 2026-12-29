@@ -20,8 +20,8 @@ use crate::telling::MailTelling;
 use crate::transport::SeatedTransport;
 use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
 use crate::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailToken, MailTokenSource, MailTransport,
-    Mailbox, MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailToken, MailTokenSource,
+    MailTransport, Mailbox, MessageId, TARGET,
 };
 
 /// Sends a mail at once, through the transport it is bound to.
@@ -251,7 +251,7 @@ impl<I> Mailer<I> {
         }
     }
 
-    /// Send `mail`, and answer the Message-ID it left under, once the server accepted
+    /// Send `mail`, and answer the receipt of the server that took it, once it accepted
     /// it for every recipient: at most
     /// [`send_timeout`](crate::MailConfig::send_timeout).
     ///
@@ -262,12 +262,12 @@ impl<I> Mailer<I> {
     /// With the feature `events`, [`MailSentEvent`](crate::MailSentEvent) or
     /// [`MailFailedEvent`](crate::MailFailedEvent) is told, and its listeners are not
     /// waited for.
-    pub async fn send(&self, mail: MailMessage) -> Result<MessageId, MailError> {
+    pub async fn send(&self, mail: MailMessage) -> Result<MailReceipt, MailError> {
         let mut delivery = self.delivery(Uuid::now_v7(), mail, false);
         let sent = self.hand_over(&mut delivery, self.send_timeout).await;
         #[cfg(feature = "events")]
         self.telling.tell(&delivery, &sent);
-        sent.map(|()| delivery.message_id)
+        sent
     }
 
     /// Whether this mailer's own server takes a connection and the sign-in now, asked
@@ -297,7 +297,7 @@ impl<I> Mailer<I> {
         {
             self.telling.tell(&delivery, &sent);
         }
-        sent
+        sent.map(drop)
     }
 
     /// `mail` as it leaves, under the Message-ID `id` gives.
@@ -321,7 +321,7 @@ impl<I> Mailer<I> {
         &self,
         delivery: &mut MailDelivery,
         wait: Duration,
-    ) -> Result<(), MailError> {
+    ) -> Result<MailReceipt, MailError> {
         let cut = Instant::now() + wait;
         if delivery.as_written().is_newer() {
             return Err(MailError::NewerFormat);
@@ -338,31 +338,32 @@ impl<I> Mailer<I> {
         }
         let stored = self.files.get().map(AsRef::as_ref);
         delivery.read(stored, wait).await?;
-        let carrier = self.carry(delivery, cut, wait).await?;
+        let (carrier, receipt) = self.carry(delivery, cut, wait).await?;
         let message = delivery.message();
         tracing::debug!(
             target: TARGET,
             instance = self.own.instance().name(),
             mail = message.name(),
             backend = %carrier.backend(),
+            backend_id = receipt.backend_id(),
             fallback = (!self.is_own(carrier)).then(|| carrier.instance().label()),
             recipients = message.recipients().len(),
             message_id = %delivery.message_id(),
             "mail sent",
         );
-        Ok(())
+        Ok(receipt)
     }
 
     /// Hand `delivery` to the mailer's own server, then to each one its `FALLBACK`
     /// leads to for as long as none can have taken it, all until `cut`, `wait` after the
-    /// send began: the server that took it, or what the mailer's own answered. A fallback's
-    /// refusal never decides for the mail.
+    /// send began: the server that took it and its receipt, or what the mailer's own
+    /// answered. A fallback's refusal never decides for the mail.
     async fn carry(
         &self,
         delivery: &MailDelivery,
         cut: Instant,
         wait: Duration,
-    ) -> Result<&Arc<MailCarrier>, MailError> {
+    ) -> Result<(&Arc<MailCarrier>, MailReceipt), MailError> {
         let mut left: Vec<&Arc<MailCarrier>> = std::iter::once(&self.own)
             .chain(self.fallbacks.get().into_iter().flatten())
             .collect();
@@ -370,7 +371,7 @@ impl<I> Mailer<I> {
         let mut own = None;
         loop {
             let failed = match carrier.deliver(delivery, cut, wait, &left).await {
-                Ok(()) => return Ok(carrier),
+                Ok(receipt) => return Ok((carrier, receipt)),
                 Err(failed) => failed,
             };
             let is_own = self.is_own(carrier);

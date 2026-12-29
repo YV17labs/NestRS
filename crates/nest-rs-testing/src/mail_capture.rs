@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Result, ensure};
 use nest_rs_core::{Container, async_trait};
 use nest_rs_mail::__private::SeatedTransport;
-use nest_rs_mail::{Mail, MailDelivery, MailError, MailMessage, MailTransport, Mailbox};
+use nest_rs_mail::{
+    Mail, MailDelivery, MailError, MailMessage, MailReceipt, MailTransport, Mailbox,
+};
 
 use crate::TestAppBuilder;
 use crate::app::Kept;
@@ -262,13 +264,13 @@ impl MailCapture {
 
 #[async_trait]
 impl MailTransport for MailCapture {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let mut kept = self.kept();
         if let Some(failure) = kept.failures.pop_front() {
             return Err(failure);
         }
         kept.sent.push(delivery.message().clone());
-        Ok(())
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use nest_rs_core::{Instance, Unnamed, async_trait};
 
-use crate::{MailDelivery, MailError};
+use crate::{MailDelivery, MailError, MailReceipt};
 
 /// What hands a mail to a mail server: SMTP by default, or a vendor's own way.
 ///
@@ -21,15 +21,15 @@ use crate::{MailDelivery, MailError};
 ///
 /// ```
 /// use nest_rs_core::{async_trait, injectable, module};
-/// use nest_rs_mail::{MailDelivery, MailError, MailModule, MailTransport};
+/// use nest_rs_mail::{MailDelivery, MailError, MailModule, MailReceipt, MailTransport};
 ///
 /// #[injectable]
 /// pub struct AcmeMailTransport;
 ///
 /// #[async_trait]
 /// impl MailTransport for AcmeMailTransport {
-///     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
-///         Ok(())
+///     async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+///         Ok(MailReceipt::new(delivery).with_backend_id("acme-42"))
 ///     }
 ///
 ///     async fn check(&self) -> Result<(), MailError> {
@@ -42,15 +42,17 @@ use crate::{MailDelivery, MailError};
 /// ```
 #[async_trait]
 pub trait MailTransport<I: Instance = Unnamed>: Any + Send + Sync {
-    /// Hand `delivery` over to every recipient or to none. A failure quotes no
-    /// address and nothing the mail holds, and says what became of the mail:
+    /// Hand `delivery` over to every recipient or to none, and answer
+    /// [`MailReceipt::new`] of it, with the identifier its server gave the mail where it
+    /// gave one. A failure quotes no address and nothing the mail holds, and says what
+    /// became of the mail:
     ///
     /// - [`MailError::permanent`]: the server refused it for good;
     /// - [`MailError::transient`]: the server refused it for now;
     /// - [`MailError::unavailable`]: the server could not be used, and the mail
     ///   cannot have left;
     /// - [`MailError::unconfirmed`]: it was handed over and no answer came.
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError>;
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError>;
 
     /// Reach the server and sign in to it as a mail would, sending nothing; a failure is
     /// [`deliver`](Self::deliver)'s, and quotes as little.
@@ -74,7 +76,7 @@ pub(crate) struct OwnTransport<I: Instance>(pub(crate) Arc<dyn MailTransport<I>>
 // Each method handed on: one left to its default would answer for this adapter.
 #[async_trait]
 impl<I: Instance, J: Instance> MailTransport<J> for OwnTransport<I> {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         self.0.deliver(delivery).await
     }
 

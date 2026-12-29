@@ -5,7 +5,7 @@ use nest_rs_core::{Instance, async_trait};
 use super::smtp::SmtpMail;
 use crate::folder::{MailFolder, Turn};
 use crate::preview::{self, Sent};
-use crate::{MailDelivery, MailError, MailTransport};
+use crate::{MailDelivery, MailError, MailReceipt, MailTransport};
 
 /// The transport a `file:///` URL names: each mail is kept in a folder, as its server would have
 /// read it and as a page a browser shows, and none is sent.
@@ -37,7 +37,7 @@ impl FileTransport {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for FileTransport {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let written = SmtpMail::of(delivery)?.written;
         // `<id@domain>`, whose id is a UUID: it names a file of the folder and no other.
         let id = delivery.message_id().to_string();
@@ -58,7 +58,8 @@ impl<I: Instance> MailTransport<I> for FileTransport {
             turn.write(&format!("{name}.html"), page.as_bytes())?;
             turn.keep(Some(&row))
         });
-        kept.await.map_err(MailError::unavailable)
+        kept.await.map_err(MailError::unavailable)?;
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {

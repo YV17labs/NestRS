@@ -9,8 +9,8 @@ use nest_rs_core::{
 };
 use nest_rs_http::Request;
 use nest_rs_mail::{
-    BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailTransport,
-    Mailer,
+    BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt,
+    MailTransport, Mailer,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, printed};
 
@@ -25,12 +25,13 @@ pub(crate) struct AcmeMailTransport {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for AcmeMailTransport {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let message = delivery.message();
         if message.subject().is_empty() {
             return Err(MailError::permanent("a mail has a subject here"));
         }
-        self.sent.take(delivery)
+        self.sent.take(delivery)?;
+        Ok(MailReceipt::new(delivery).with_backend_id("acme-42"))
     }
 
     async fn check(&self) -> Result<(), MailError> {
@@ -166,7 +167,8 @@ async fn a_listed_transport_sends_wherever_it_stands_and_asks_for_no_url() {
                 .expect("the listed transport is the mailer's");
             let mailer = app.container().get::<Mailer>().expect("provided");
             mailer.check().await.expect("it answers");
-            mailer.send(welcome()).await.expect("accepted");
+            let receipt = mailer.send(welcome()).await.expect("accepted");
+            assert_eq!(receipt.backend_id(), Some("acme-42"));
             assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
             let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
             assert_eq!(line.field("backend").as_deref(), Some("AcmeMailTransport"));
@@ -292,8 +294,9 @@ struct OtherMailTransport {
 
 #[async_trait]
 impl MailTransport for OtherMailTransport {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
-        self.sent.take(delivery)
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.sent.take(delivery)?;
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {
@@ -684,10 +687,12 @@ fn each_mailer_reads_its_own_variables_and_is_refused_by_their_names() {
             let mail = || WELCOME.to("ada@acme.test").expect("a mail");
             let default = container.get::<Mailer>().expect("provided");
             let sent = default.send(mail()).await.expect("accepted");
-            assert!(sent.to_string().ends_with("@acme.test>"), "{sent}");
+            let sent = sent.message_id().to_string();
+            assert!(sent.ends_with("@acme.test>"), "{sent}");
             let named = container.get::<Mailer<Newsletter>>().expect("provided");
             let sent = named.send(mail()).await.expect("accepted");
-            assert!(sent.to_string().ends_with("@letters.test>"), "{sent}");
+            let sent = sent.message_id().to_string();
+            assert!(sent.ends_with("@letters.test>"), "{sent}");
         });
 
         jail.set_env(named("URL"), "smtps://ada:s3cr3t@mail.test");

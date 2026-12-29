@@ -403,11 +403,23 @@ impl Ability {
     /// — a denial nothing narrows among them, which no scope lifts, or an
     /// action no grant would open.
     pub fn missing_scopes(&self, action: Action, class: TypeId) -> Vec<Scope> {
-        self.read(&|rules| rules.lacking(action, class), &|mine, theirs| {
-            Some([mine?, theirs?].concat())
-        })
-        .map(|choices| smallest_cover(&choices))
-        .unwrap_or_default()
+        let lacking = self.read(&|rules| rules.lacking(action, class), &|mine, theirs| {
+            let (mut mine, theirs) = (mine?, theirs?);
+            mine.extend(theirs);
+            Some(mine)
+        });
+        let Some(lacking) = lacking else {
+            return Vec::new();
+        };
+        let mut covers = vec![
+            cover(&lacking, |set| set.own.clone()),
+            cover(&lacking, Lacking::by_the_wildcard),
+        ];
+        // One rule set never asks fewer for mixing them: a grant of the wildcard lifts it whole.
+        if lacking.len() > 1 {
+            covers.push(cover(&lacking, Lacking::by_either));
+        }
+        covers.into_iter().min_by_key(Vec::len).unwrap_or_default()
     }
 
     /// Whether these rules came from
@@ -694,26 +706,37 @@ impl RuleSet {
         }
     }
 
-    /// The grants withheld from each action a site gated on `action` asks and these rules
-    /// refuse, an action's own before the wildcard's. `None` where no scope lifts the
-    /// refusal: a denial bars one whatever the row, or nothing withheld opens it.
-    fn lacking(&self, action: Action, class: TypeId) -> Option<Vec<Vec<&[Scope]>>> {
+    /// What these rules withheld that would open a site gated on `action`, nothing where they
+    /// open it. `None` where no scope lifts the refusal: a denial bars an action whatever the
+    /// row, or nothing withheld opens it.
+    fn lacking(&self, action: Action, class: TypeId) -> Option<Vec<Lacking<'_>>> {
         if self.denied_outright(action, class) {
             return None;
         }
-        action
+        let withheld = |action| -> Vec<&[Scope]> {
+            let grants = self.withheld.get(&(action, class));
+            grants.into_iter().flatten().map(Vec::as_slice).collect()
+        };
+        let own: Vec<Vec<&[Scope]>> = action
             .concrete()
             .iter()
             .filter(|&&action| !self.can_class(action, class))
-            .map(|&action| {
-                let grants: Vec<&[Scope]> = keys_for(action, class)
-                    .filter_map(|key| self.withheld.get(&key))
-                    .flatten()
-                    .map(Vec::as_slice)
-                    .collect();
-                (!grants.is_empty()).then_some(grants)
-            })
-            .collect()
+            .map(|&action| withheld(action))
+            .collect();
+        if own.is_empty() {
+            return Some(Vec::new());
+        }
+        let wildcard = withheld(Action::Manage);
+        if !own.iter().any(Vec::is_empty) {
+            return Some(vec![Lacking { own, wildcard }]);
+        }
+        // The wildcard alone opens one of them, and opens the others with it.
+        (!wildcard.is_empty()).then(|| {
+            vec![Lacking {
+                own: vec![wildcard],
+                wildcard: Vec::new(),
+            }]
+        })
     }
 
     fn can_class(&self, action: Action, class: TypeId) -> bool {
@@ -938,6 +961,37 @@ impl RuleSet {
             },
         }
     }
+}
+
+/// What one rule set withheld at a site it refuses: a grant of each action refused lifts it,
+/// or one of the wildcard, which opens them all.
+struct Lacking<'a> {
+    own: Vec<Vec<&'a [Scope]>>,
+    wildcard: Vec<&'a [Scope]>,
+}
+
+impl<'a> Lacking<'a> {
+    /// One choice, a grant of the wildcard, where it withheld one.
+    fn by_the_wildcard(&self) -> Vec<Vec<&'a [Scope]>> {
+        match self.wildcard.is_empty() {
+            true => self.own.clone(),
+            false => vec![self.wildcard.clone()],
+        }
+    }
+
+    /// Each action's own grants, then the wildcard's.
+    fn by_either(&self) -> Vec<Vec<&'a [Scope]>> {
+        let either = |own: &Vec<&'a [Scope]>| [own.as_slice(), self.wildcard.as_slice()].concat();
+        self.own.iter().map(either).collect()
+    }
+}
+
+/// The [`smallest_cover`] of the choices `of` reads off each rule set.
+fn cover<'a>(
+    lacking: &[Lacking<'a>],
+    of: impl Fn(&Lacking<'a>) -> Vec<Vec<&'a [Scope]>>,
+) -> Vec<Scope> {
+    smallest_cover(&lacking.iter().flat_map(of).collect::<Vec<_>>())
 }
 
 /// How many partial unions [`smallest_cover`] extends before it keeps what it has: the
@@ -2521,6 +2575,65 @@ mod tests {
             named,
             ["a0:0", "a1:0", "a2:0", "a3:0"].map(Scope::new),
             "the bound met before the last grants, so each action's first stands",
+        );
+    }
+
+    /// Its own grants outlast the search's bound before the wildcard's is reached, and the
+    /// wildcard's still opens them all, alone or under a second policy lacking the same.
+    #[test]
+    fn a_site_gated_on_manage_names_the_wildcard_s_scope_however_many_grants_stand_before() {
+        let scoped = |granting: Option<Action>| {
+            let granted: std::sync::Arc<[String]> = Vec::new().into();
+            let mut b = crate::AbilityBuilder::new().with_granted_scopes(Some(granted));
+            for (action, grant) in Action::CONCRETE
+                .into_iter()
+                .zip(0..)
+                .flat_map(|(action, at)| {
+                    (0..20).map(move |grant| (action, format!("own:{at}:{grant}")))
+                })
+            {
+                b.can(action, post::Entity)
+                    .requires_scope(Scope::new(Box::leak(grant.into_boxed_str())));
+            }
+            b.can(Action::Manage, post::Entity)
+                .requires_scope(Scope::new("admin"));
+            if let Some(action) = granting {
+                b.can(action, post::Entity);
+            }
+            held(b)
+        };
+        let alone = scoped(None);
+        assert_eq!(
+            alone.missing_scopes(Action::Manage, posts()),
+            [Scope::new("admin")]
+        );
+
+        let both = alone.narrowed_to(&scoped(Some(Action::Read)));
+        assert_eq!(
+            both.missing_scopes(Action::Manage, posts()),
+            [Scope::new("admin")]
+        );
+    }
+
+    #[test]
+    fn two_policies_name_an_action_s_grant_of_one_and_the_wildcard_s_of_the_other() {
+        let withholding = |own: &[&'static str], wildcard: &[&'static str]| {
+            let granted: std::sync::Arc<[String]> = Vec::new().into();
+            let mut b = crate::AbilityBuilder::new().with_granted_scopes(Some(granted));
+            for (action, scopes) in [(Action::Read, own), (Action::Manage, wildcard)] {
+                let mut grant = b.can(action, post::Entity);
+                for &scope in scopes {
+                    grant = grant.requires_scope(Scope::new(scope));
+                }
+            }
+            held(b)
+        };
+        let both = withholding(&["posts:read"], &["posts:admin", "org:admin"])
+            .narrowed_to(&withholding(&["blog:read", "blog:member"], &["blog:admin"]));
+
+        assert_eq!(
+            both.missing_scopes(Action::Read, posts()),
+            ["posts:read", "blog:admin"].map(Scope::new),
         );
     }
 

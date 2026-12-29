@@ -472,5 +472,10 @@ that job read every row. The rules are kept beside the ability (`AmbientAbility:
 by each `with_ability` around, and `current_ability` answers them in a job alone. No envelope
 carries them, and a job under no rules given is system work as before.
 
+A capture a job took before it was narrowed held no ability to re-enter by, so a task, a commit
+hook or a batch run from it inside `with_ability` read every row too. What the running unit holds
+is left in it as rules given (`AmbientValue::__narrowing`): a job reads under them, and a request's
+capture gains no ability of the unit it is re-entered in.
+
 **Refused on this line:** the rules given narrowing what a guard attaches inside. It changes what a
 route answers for an app whose rules are right.

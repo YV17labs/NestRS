@@ -126,6 +126,15 @@ impl AmbientValue for AmbientAbility {
         policies.extend(&self.policies);
         Some(Arc::new(Self::under(captured.narrowed_to(&held), policies)))
     }
+
+    /// The rules it runs under, as rules given: a job's capture holding none reads under them,
+    /// and a request's, whose reads stay closed, answers for no caller of another's.
+    fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+        match &self.held {
+            Some(held) => Some(Self::giving(Arc::clone(held))),
+            None => self.given.is_some().then_some(self),
+        }
+    }
 }
 
 /// The ability installed for the running unit, withheld from its reads or not.
@@ -629,6 +638,103 @@ mod tests {
             None,
             "a request's reads stay closed",
         );
+    }
+
+    #[tokio::test]
+    async fn a_batch_a_job_given_rules_loads_reads_under_them() {
+        let batch = with_ability(
+            ability(),
+            with_job_executor(Arc::new(Handle), async {
+                RequestContinuation::capture(Continuation::Batch)
+            }),
+        )
+        .await
+        .expect("a unit runs");
+        let read = batch
+            .scope(with_job_executor(Arc::new(Handle), async {
+                reads_widgets()
+            }))
+            .await;
+        assert_eq!(read, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_inside_rules_given_outside_every_unit_reads_under_both() {
+        let captured = a_readers_commit().await;
+        let read = with_ability(ability(), captured.scope(async { reads_widgets() })).await;
+        assert_eq!(read, Some(false), "the rules given read no widget");
+    }
+
+    /// Whether what `captured` runs may read widgets, and whether an ability judges it.
+    async fn re_entered(captured: &RequestContinuation) -> (Option<bool>, bool) {
+        captured
+            .scope(async { (reads_widgets(), installed_id().is_some()) })
+            .await
+    }
+
+    /// What `captured` reads where it runs, and in a job it opens there.
+    async fn read_by(captured: &RequestContinuation) -> [(Option<bool>, Option<ExecutorScope>); 2] {
+        let read = || (reads_widgets(), current_executor_scope());
+        captured
+            .scope(async {
+                [
+                    read(),
+                    with_job_executor(Arc::new(Handle), async { read() }).await,
+                ]
+            })
+            .await
+    }
+
+    /// None in a job reads as system work, every row.
+    #[tokio::test]
+    async fn no_capture_re_entered_inside_rules_given_reads_as_system_work() {
+        let system = (None, Some(ExecutorScope::Job));
+        for into in [
+            Continuation::Task,
+            Continuation::Commit,
+            Continuation::Batch,
+        ] {
+            let taken = async || RequestContinuation::capture(into).expect("a unit runs");
+            let given = || with_ability(reading(), taken());
+            let captures = [
+                with_job_executor(Arc::new(Handle), taken()).await,
+                with_job_executor(Arc::new(Handle), given()).await,
+                with_request_executor(Arc::new(Handle), taken()).await,
+                with_request_executor(Arc::new(Handle), given()).await,
+            ];
+            for (at, captured) in captures.iter().enumerate() {
+                let narrowed = with_ability(ability(), read_by(captured));
+                for read in [
+                    with_job_executor(Arc::new(Handle), narrowed).await,
+                    with_ability(ability(), read_by(captured)).await,
+                ] {
+                    assert!(!read.contains(&system), "{into:?} {at}: {read:?}");
+                    assert!(
+                        read.iter().all(|read| read.0 != Some(true)),
+                        "{into:?} {at}"
+                    );
+                }
+            }
+            let bare = with_job_executor(Arc::new(Handle), read_by(&captures[0])).await;
+            assert_eq!(bare[1], system, "no rules given");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_holding_none_gains_no_ability_of_the_request_it_is_re_entered_in() {
+        let capture = async || RequestContinuation::capture(Continuation::Task);
+        for captured in [
+            with_request_executor(Arc::new(Handle), capture()).await,
+            with_job_executor(Arc::new(Handle), capture()).await,
+        ] {
+            let captured = captured.expect("a unit runs");
+            let read = with_request_executor(
+                Arc::new(Handle),
+                install_ability(reading(), re_entered(&captured)),
+            )
+            .await;
+            assert_eq!(read, (None, false), "it reads and answers as no caller");
+        }
     }
 
     #[tokio::test]

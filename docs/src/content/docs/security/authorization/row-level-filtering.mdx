@@ -128,8 +128,9 @@ buys you and what it does not.
 body's reads to `ability`, a principal's or a visitor's the job acts for, and
 nothing is withheld from it there, since `None` in a job reads every row; inside
 a unit already holding an ability, the body runs under what both allow; in a
-request no ability guard authorized, it installs nothing and the reads
-still fail closed. No function hands a body a wider ability than the one it
+request no ability guard authorized, the reads still fail closed. A job unit
+opened inside the body, outside a request or on a task it spawns, reads under
+`ability` too. No function hands a body a wider ability than the one it
 runs under — the guard is the one place an ability comes from — and work a
 unit captured, re-entered inside another, runs under what that unit allows
 too.

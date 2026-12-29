@@ -462,3 +462,15 @@ rule set a hop where the rules differ, so it spawns it outside.
 one its field was opened in, which `mask-provenance.md`'s capture says. `_entities` stands
 between the two: an entity adding nothing to it captured nothing, and since 7.0.14 its loader
 read past the policy the pool had narrowed `_entities` to.
+
+## 2026-12-29 — a job opened inside `with_ability` runs under the rules given
+
+Security. Where no ability was held, `with_ability` installed none and dropped the rules: right for
+a request, whose reads stay closed, and wrong for a job unit opened inside, where none reads as
+system work. Outside every unit, and on a task spawned off a request no ability guard authorized,
+that job read every row. The rules are kept beside the ability (`AmbientAbility::given`), narrowed
+by each `with_ability` around, and `current_ability` answers them in a job alone. No envelope
+carries them, and a job under no rules given is system work as before.
+
+**Refused on this line:** the rules given narrowing what a guard attaches inside. It changes what a
+route answers for an app whose rules are right.

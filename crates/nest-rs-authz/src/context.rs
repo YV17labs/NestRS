@@ -19,6 +19,9 @@ use crate::narrowing::Narrowing;
 pub struct AmbientAbility {
     /// `None` where [`with_ability`] had nothing to narrow.
     pub(crate) held: Option<Arc<Ability>>,
+    /// The rules [`with_ability`] was given there: what a job opened inside reads under, where
+    /// none reads as system work.
+    given: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
     /// What it is narrowed to under each further policy, kept so that every unit
@@ -44,6 +47,7 @@ impl AmbientAbility {
     fn of(held: Option<Arc<Ability>>) -> Self {
         Self {
             held,
+            given: None,
             policies: Vec::new(),
             narrowings: Mutex::default(),
         }
@@ -55,6 +59,24 @@ impl AmbientAbility {
             policies,
             ..Self::new(ability)
         }
+    }
+
+    /// Holding none, `rules` given.
+    fn giving(rules: Arc<Ability>) -> Arc<Self> {
+        Arc::new(Self {
+            given: Some(rules),
+            ..Self::of(None)
+        })
+    }
+
+    /// The ability the running unit is judged by: the one held, else in a job the rules given.
+    fn judging(&self) -> Option<&Arc<Ability>> {
+        let given = || {
+            self.given
+                .as_ref()
+                .filter(|_| current_executor_scope() == Some(ExecutorScope::Job))
+        };
+        self.held.as_ref().or_else(given)
     }
 
     /// The ability held, or `None` where nothing was narrowed.
@@ -75,39 +97,53 @@ impl AmbientValue for AmbientAbility {
     /// Re-entered inside another unit, a capture's ability is narrowed to the
     /// one that unit reads under, and holds that unit's policies with its own, since
     /// naming none reads as holding every one; kept where that unit is a job or no
-    /// unit at all — the capture continuing its own — and dropped in a request
-    /// reading under none, whose reads stay closed.
+    /// unit at all — the capture continuing its own, within the rules
+    /// [`with_ability`] was given around it — and dropped in a request reading under
+    /// none, whose reads stay closed.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let Some(captured) = self.ability() else {
+            let running = nest_rs_core::ambient::<AmbientAbility>();
+            let around = running.and_then(|running| running.ability()).or_else(given);
+            return Some(match (&self.given, around) {
+                (Some(given), Some(around)) if !Arc::ptr_eq(given, &around) => {
+                    Self::giving(given.narrowed_to(&around))
+                }
+                _ => self,
+            });
+        };
+        let held = current_ability();
+        if held.is_none() && installed_scope(ExecutorScope::Job) != ExecutorScope::Job {
+            return None;
+        }
+        let Some(held) = held.or_else(given) else {
             return Some(self);
         };
-        match current_ability() {
-            Some(held) => {
-                let mut policies = policies_held();
-                policies.retain(|policy| !self.policies.contains(policy));
-                if Arc::ptr_eq(&held, &captured) && policies.is_empty() {
-                    return Some(self);
-                }
-                policies.extend(&self.policies);
-                Some(Arc::new(Self::under(captured.narrowed_to(&held), policies)))
-            }
-            None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
+        let mut policies = policies_held();
+        policies.retain(|policy| !self.policies.contains(policy));
+        if Arc::ptr_eq(&held, &captured) && policies.is_empty() {
+            return Some(self);
         }
+        policies.extend(&self.policies);
+        Some(Arc::new(Self::under(captured.narrowed_to(&held), policies)))
     }
 }
 
 /// The ability installed for the running unit, withheld from its reads or not.
 pub(crate) fn installed() -> Option<Arc<Ability>> {
-    nest_rs_core::ambient::<AmbientAbility>().and_then(|held| held.ability())
+    nest_rs_core::ambient::<AmbientAbility>().and_then(|held| held.judging().cloned())
+}
+
+/// The rules [`with_ability`] was given where the running unit holds none.
+fn given() -> Option<Arc<Ability>> {
+    nest_rs_core::ambient::<AmbientAbility>().and_then(|running| running.given.clone())
 }
 
 /// The [`Ability::id`] of the ability [`installed`] answers, read without a clone:
 /// a wire row checks it at every column it writes.
 pub(crate) fn installed_id() -> Option<u64> {
     nest_rs_core::ambient::<AmbientAbility>()?
-        .held
-        .as_deref()
-        .map(Ability::id)
+        .judging()
+        .map(|ability| ability.id())
 }
 
 /// The ability the unit `cx` runs carries: attached earlier in its stage, else
@@ -155,8 +191,8 @@ impl AmbientValue for VisitorReadNamed {}
 /// already narrowed — `fut` runs under what both allow. A job holds none and
 /// reads unscoped, so there `fut` runs under `ability`: a job narrowing its
 /// system work to a principal's. Anywhere else — a request no ability guard
-/// authorized, outside every unit — nothing is installed, and a read that
-/// failed closed still does.
+/// authorized, outside every unit — a read that failed closed still does, and a job
+/// opened inside `fut` reads under `ability`.
 ///
 /// The same rules given again, built anew or not, never widen what the unit reads, and stop
 /// adding at the second. Each call runs `fut` under an ability of its own, so a GraphQL list's
@@ -188,17 +224,25 @@ fn policies_held() -> Vec<TypeId> {
 }
 
 /// What [`with_ability`] installs where it runs: the intersection with the
-/// ability held, `ability` in a job holding none, and nothing elsewhere.
+/// ability held, `ability` in a job holding none, and elsewhere no ability, `ability`
+/// kept for a job opened inside.
 fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     let running = nest_rs_core::ambient::<AmbientAbility>();
-    match running.and_then(|running| running.ability().map(|held| (running, held))) {
-        Some((running, held)) => Arc::new(AmbientAbility::under(
+    if let Some((running, held)) =
+        running.and_then(|running| running.ability().map(|held| (running, held)))
+    {
+        return Arc::new(AmbientAbility::under(
             held.narrowed_to(&ability),
             running.policies.clone(),
-        )),
-        None => Arc::new(AmbientAbility::of(
-            (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
-        )),
+        ));
+    }
+    let ability = match given() {
+        Some(around) => ability.narrowed_to(&around),
+        None => ability,
+    };
+    match current_executor_scope() {
+        Some(ExecutorScope::Job) => Arc::new(AmbientAbility::new(ability)),
+        _ => AmbientAbility::giving(ability),
     }
 }
 
@@ -556,6 +600,34 @@ mod tests {
             a_tasks_job_reads_widgets(visitor).await,
             Some(false),
             "none in a job reads as system work, wider than the visitor it came off",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_where_rules_are_given_reads_under_both() {
+        let reader = a_readers_commit().await;
+        let given = with_request_executor(
+            Arc::new(Handle),
+            with_ability(reading(), async {
+                RequestContinuation::capture(Continuation::Task)
+            }),
+        )
+        .await
+        .expect("a unit runs");
+        let job = || with_job_executor(Arc::new(Handle), async { reads_widgets() });
+
+        assert_eq!(given.scope(job()).await, Some(true), "the rules given");
+        for captured in [&reader, &given] {
+            assert_eq!(
+                with_ability(ability(), captured.scope(job())).await,
+                Some(false),
+                "the rules given around it read no widget",
+            );
+        }
+        assert_eq!(
+            with_request_executor(Arc::new(Handle), given.scope(async { reads_widgets() })).await,
+            None,
+            "a request's reads stay closed",
         );
     }
 

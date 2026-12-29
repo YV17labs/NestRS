@@ -84,7 +84,7 @@ calls.
 **No public function widens the unit it runs in.**
 `nest_rs::authz::with_ability` only narrows — the intersection with the
 ability the unit holds, the given one in a job, which holds none, nothing in
-a request no guard authorized — and the ability is ambient through a type only
+a request no guard authorized but what a job opened inside runs under — and the ability is ambient through a type only
 `nest-rs-authz` builds, so the ability guard is the one place it comes from
 (held by types). A unit `run_unit` opens inside a request runs under the
 request's scope whatever its spec declares, and a capture re-entered inside

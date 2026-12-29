@@ -1611,6 +1611,10 @@ A caller with no token still reads nothing through a loader
 another item was narrowed to. Each is now read under the rules it was asked under, so such a
 field may answer fewer rows, or a column as `null`. There is nothing to edit.
 
+**A job unit opened inside `with_ability`.** With no ability held around it, it ran as system
+work and read every row. It now reads and writes under the rules given. Open one that is
+system work outside the `with_ability`.
+
 **A `migrate` binary that empties a deployed database.** No upgrade rewrites yours: paste
 the two checks of [Run them](/database/migrations/#run-them).
 
@@ -2603,7 +2607,7 @@ the two checks of [Run them](/database/migrations/#run-them).
   executor** compiles and answers `None`: the handle a unit installs is private
   to `nest-rs-seaorm`. Run the statement through `Repo`, which filters it, or
   a named escape whose bar it clears.
-- **`with_ability` in a request no ability guard authorized** installs
+- **`with_ability` in a request no ability guard authorized** opens
   nothing, so the body's `Repo` reads match no row, and `nest_rs::orm` says
   `no ambient Ability outside a worker job — denying all rows` at `warn`.
   Inside a unit holding an ability it runs the body under what both allow, so

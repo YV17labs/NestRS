@@ -243,3 +243,72 @@ async fn a_jobs_capture_re_entered_inside_a_request_reads_as_the_request_does() 
         "a request no ability guard authorized stays closed",
     );
 }
+
+/// What a job unit opened where this runs lets its reads take.
+async fn a_job_opened_here(actions: &[Action]) -> Option<Vec<Action>> {
+    let binding: Arc<dyn UnitOfWork> = Arc::new(Committing);
+    run_unit(
+        Some(&binding),
+        UnitSpec::new(EXPORT, ExecutorScope::Job, TransactionPolicy::Pool),
+        allowed(actions),
+        Result::is_ok,
+        |_| Err(()),
+    )
+    .await
+    .expect("the body answers")
+}
+
+/// None in a job reads as system work, every row.
+#[tokio::test]
+async fn a_job_opened_inside_with_ability_reads_under_the_rules_given() {
+    let both = [Action::Read, Action::Delete];
+    let reader = Some(vec![Action::Read]);
+
+    assert_eq!(a_job_opened_here(&both).await, None, "system work");
+    assert_eq!(
+        with_ability(granting(&[Action::Read]), a_job_opened_here(&both)).await,
+        reader,
+        "outside every unit",
+    );
+    assert_eq!(
+        with_ability(
+            granting(&[Action::Read]),
+            with_ability(granting(&both), a_job_opened_here(&both)),
+        )
+        .await,
+        reader,
+        "the rules given around the others still hold",
+    );
+    let app = app().await;
+    let read = with_ability(
+        granting(&[Action::Read]),
+        app.system_unit(|| with_ability(granting(&both), allowed(&both))),
+    )
+    .await
+    .expect("the body answers");
+    assert_eq!(read, reader, "a job narrows the rules given around it");
+}
+
+/// A task a request spawns opens its job with the request's own scope left behind.
+#[tokio::test]
+async fn a_job_a_task_opens_off_an_unguarded_request_reads_under_the_rules_given_there() {
+    let both = [Action::Read, Action::Delete];
+
+    let (bare, given) = with_request_executor(Arc::new(Handle), async {
+        let task = || async { RequestContinuation::capture(Continuation::Task) };
+        (
+            task().await,
+            with_ability(granting(&[Action::Read]), task()).await,
+        )
+    })
+    .await;
+    let read = async |captured: Option<RequestContinuation>| {
+        captured
+            .expect("a unit runs")
+            .scope(a_job_opened_here(&both))
+            .await
+    };
+
+    assert_eq!(read(bare).await, None, "system work");
+    assert_eq!(read(given).await, Some(vec![Action::Read]));
+}

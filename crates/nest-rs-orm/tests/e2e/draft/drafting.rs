@@ -338,6 +338,52 @@ async fn what_may_be_null_is_what_its_field_says() {
     );
 }
 
+/// What another entity of the table leaves to it, `color`, keeps its default.
+#[tokio::test]
+async fn a_default_no_field_leaves_to_its_table_goes() {
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        body: Option<String>,
+        word: Option<String>,
+        color: Option<String>,
+    }
+    #[entity(table = "note")]
+    struct Painted {
+        id: Uuid,
+        #[column(default)]
+        color: Option<String>,
+    }
+    let files = Change {
+        entities: vec![Note::info(), Painted::info()],
+        said: &[
+            "Note.body: the column has a default, and a `None` writes a null over it: mark the \
+             field `#[column(default)]` to leave it to the table; its default is dropped",
+            "Note.word: the column has a default, and a `None` writes a null over it: mark the \
+             field `#[column(default)]` to leave it to the table; nothing drafted: the default is \
+             that of its domain",
+        ],
+        ..Change::of::<Note>(
+            "CREATE DOMAIN word AS text DEFAULT 'a';
+             CREATE TABLE note (id uuid PRIMARY KEY, body text DEFAULT 'it''s', word word, \
+                 color text DEFAULT 'red');",
+            "INSERT INTO note VALUES (gen_random_uuid());",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "-- a release still running that leaves body to the table writes a null from the moment \
+             this is applied\n\
+             ALTER TABLE note ALTER COLUMN body DROP DEFAULT;\n\n\
+             -- down\n\
+             ALTER TABLE note ALTER COLUMN body SET DEFAULT 'it''s';\n"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_serial_key_made_larger_takes_its_sequence_along() {
     #[entity(table = "part")]

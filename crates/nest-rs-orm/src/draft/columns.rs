@@ -279,6 +279,28 @@ pub(super) fn loosen(reading: &Reading, table: &Name, column: &str, read: bool) 
     Piece::shared(format!("change_{}_{column}", table.name), up, down)
 }
 
+/// `column` without its default, which an insert writes a null over; none where that is its
+/// domain's.
+pub(super) fn drop_default(reading: &Reading, table: &Name, column: &str) -> Option<Piece> {
+    let names = reading.names();
+    let held = reading.standing.table(table)?.column(column)?;
+    let default = held.default.as_deref().map(literal)?;
+    let alter = format!(
+        "ALTER TABLE {} ALTER COLUMN {}",
+        names.relation(table),
+        names.one(column)
+    );
+    let left = format!(
+        "a release still running that leaves {column} to the table writes a null from the moment \
+         this is applied"
+    );
+    Some(Piece::shared(
+        format!("change_{}_{column}", table.name),
+        vec![note(&left), format!("{alter} DROP DEFAULT;")],
+        vec![format!("{alter} SET DEFAULT {default};")],
+    ))
+}
+
 /// The database's own number for each row of `table`, past the greatest that stands.
 pub(super) fn count(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
     let names = reading.names();

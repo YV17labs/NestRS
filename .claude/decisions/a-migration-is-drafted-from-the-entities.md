@@ -29,6 +29,8 @@ names any of it until apps are handed the ORM.
   refusal names it.
 - A constant said for a column is the default of its table. One said for a group stays Rust's: a group
   is one value, and a default on each of its columns would fill a part of one.
+- A default an insert writes a null over is dropped, unless another entity of the table leaves the
+  column to it. It holds no value of anyone's, and its way down puts it back.
 - Every statement of a file ran on the scratch database after those before it, and so did its way
   down, then its way up again. A way down Postgres refuses becomes a line to write that says so.
 - A change of type is written where every value is kept or the statement fails whole. Any other is a

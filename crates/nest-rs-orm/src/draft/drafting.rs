@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nest_rs_core::__private::LineSafe;
 use nest_rs_database::__private::{
-    Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape, differences,
-    leftovers,
+    ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape,
+    differences, leftovers,
 };
 use tokio::time::timeout;
 
@@ -460,6 +460,15 @@ impl Drafting {
             Differing::LiveIndex(index) => {
                 one(indexes::build(reading, &table, index), "built whole")
             }
+            Differing::Defaulted => {
+                match columns::drop_default(reading, &table, &columns::name(entity, place)) {
+                    Some(piece) => one(piece, "its default is dropped"),
+                    None => {
+                        let words = "nothing drafted: the default is that of its domain";
+                        (Vec::new(), words.into())
+                    }
+                }
+            }
             Differing::View => (Vec::new(), "nothing drafted".into()),
             Differing::Generated => (
                 Vec::new(),
@@ -469,7 +478,6 @@ impl Drafting {
             ),
             Differing::Unreadable
             | Differing::Unwritable(_)
-            | Differing::Defaulted
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(..)
@@ -483,19 +491,20 @@ impl Drafting {
         })
     }
 
-    /// Whether `met` is a column its entity does without, and another of the table reads so.
+    /// Whether `met` is what its entity does without, and another of the table asks for.
     fn is_read(&self, met: &Difference) -> bool {
         let column = met.column.map(|place| columns::name(met.entity, place));
-        let (name, never_null) = match (&met.what, column) {
-            (Differing::UnknownRequired(name), _) => (name.clone(), false),
-            (Differing::Nullable(false), Some(column)) => (column, true),
+        let (name, asks): (_, fn(&ColumnInfo) -> bool) = match (&met.what, column) {
+            (Differing::UnknownRequired(name), _) => (name.clone(), |_| true),
+            (Differing::Nullable(false), Some(column)) => (column, |other| !other.nullable),
+            (Differing::Defaulted, Some(column)) => (column, |other| !other.given),
             _ => return false,
         };
         let of = self.entities_of(&self.table_of(met.entity));
         let mut others = of.iter().filter(|one| !std::ptr::eq(**one, met.entity));
         others.any(|one| {
             let mut columns = one.columns.iter();
-            columns.any(|one| one.name.to_string() == name && !(never_null && one.nullable))
+            columns.any(|other| other.name.to_string() == name && asks(other))
         })
     }
 
@@ -510,7 +519,6 @@ impl Drafting {
             // A scratch database is its role's own, and a label is added type by type.
             Differing::Unreadable
             | Differing::Unwritable(_)
-            | Differing::Defaulted
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
@@ -539,7 +547,7 @@ impl Drafting {
                     false => Stage::Null,
                 }
             }
-            Differing::Unfilled | Differing::Generated => Stage::Filled,
+            Differing::Unfilled | Differing::Defaulted | Differing::Generated => Stage::Filled,
             Differing::OnDelete(..) => Stage::ForeignKey,
             Differing::NoForeignKey(_) => {
                 let mut by = entity.relations.iter();

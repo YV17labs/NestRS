@@ -27,6 +27,7 @@ struct ByGiven {
 }
 
 /// What a policy defines its rules from: right for one caller alone.
+#[derive(Clone)]
 pub(crate) struct Caller {
     pub(crate) actor: Option<Arc<dyn Any + Send + Sync>>,
     pub(crate) scopes: Option<Arc<GrantedScopes>>,
@@ -48,6 +49,20 @@ impl Caller {
     }
 }
 
+/// A policy whose rules an ability holds, for `caller`, or for whoever asks where none was named.
+#[derive(Clone)]
+pub(crate) struct HeldPolicy {
+    pub(crate) policy: TypeId,
+    pub(crate) caller: Option<Caller>,
+}
+
+impl HeldPolicy {
+    /// Whether it is `policy`'s rules for `caller`.
+    fn is(&self, policy: TypeId, caller: &Caller) -> bool {
+        self.policy == policy && self.caller.as_ref().is_none_or(|held| held.is(caller))
+    }
+}
+
 struct ByPolicy {
     policy: TypeId,
     caller: Caller,
@@ -55,9 +70,19 @@ struct ByPolicy {
 }
 
 impl AmbientAbility {
-    /// Whether `policy`'s rules are among those it holds, or none said whose they are.
+    /// Whether `policy`'s rules are among those it holds, whomever they were defined for, or
+    /// none said whose they are.
     pub(crate) fn holds(&self, policy: TypeId) -> bool {
-        self.policies.is_empty() || self.policies.contains(&policy)
+        self.policies.is_empty() || self.policies.iter().any(|held| held.policy == policy)
+    }
+
+    /// Whether it holds the rules `policy` defines for `caller`, or none said whose they are.
+    /// A unit naming no principal runs under those its policy gave already.
+    pub(crate) fn holds_for(&self, policy: TypeId, caller: &Caller) -> bool {
+        if caller.actor.is_none() {
+            return self.holds(policy);
+        }
+        self.policies.is_empty() || self.policies.iter().any(|held| held.is(policy, caller))
     }
 
     /// `held`, its own ability, narrowed to what `policy` allows `caller` too: `rules`
@@ -78,8 +103,14 @@ impl AmbientAbility {
             return Ok(Arc::clone(&kept.ability));
         }
         let mut policies = self.policies.clone();
-        policies.push(policy);
-        let ability = Arc::new(Self::under(held.narrowed_to(&Arc::new(rules()?)), policies));
+        policies.push(HeldPolicy {
+            policy,
+            caller: Some(caller.clone()),
+        });
+        let ability = Arc::new(Self::holding(
+            held.narrowed_to(&Arc::new(rules()?)),
+            policies,
+        ));
         if let Some(stale) = kept {
             narrowings.swap_remove(stale);
         }
@@ -106,7 +137,10 @@ impl AmbientAbility {
         if let Some(kept) = narrowings.iter().find(|kept| kept.given.rules_as(&given)) {
             return Arc::clone(&kept.ability);
         }
-        let ability = Arc::new(Self::under(held.narrowed_to(&given), self.policies.clone()));
+        let ability = Arc::new(Self::holding(
+            held.narrowed_to(&given),
+            self.policies.clone(),
+        ));
         if narrowings.len() == GIVEN_KEPT {
             narrowings.pop_front();
         }

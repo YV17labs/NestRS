@@ -10,7 +10,10 @@ use nest_rs_testing::TestApp;
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
 use serde_json::json;
 
-use super::{FirstGear, assert_refused_at_the_request, gear, gears, rules_read};
+use super::{
+    ActsAsTwoGuard, FirstGear, ReaderGuard, ReaderRules, SignedInGuard,
+    assert_refused_at_the_request, gear, gears, rules_read,
+};
 use crate::widget::{self, Widget};
 use crate::ws::message_as;
 
@@ -287,6 +290,50 @@ async fn an_ability_narrowed_around_a_message_only_narrows_it() {
             "{event}"
         );
     }
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+#[gateway(path = "/ws/guard/replayed")]
+#[use_guards(SignedInGuard, ReaderGuard)]
+struct ReplayedGateway;
+
+#[messages]
+impl ReplayedGateway {
+    #[subscribe_message("own")]
+    #[authorize(Read, widget::Entity)]
+    async fn own(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscribe_message("replayed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed(&self) -> Vec<Widget> {
+        gears()
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [ReaderRules, SignedInGuard, ActsAsTwoGuard, ReaderGuard, ReplayedGateway],
+)]
+struct ReplayedModule;
+
+/// As at a route: the reader the message names reads nothing the connection's may.
+#[tokio::test]
+async fn a_guard_replayed_at_a_message_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::builder()
+        .module::<ReplayedModule>()
+        .build_ws()
+        .await
+        .expect("a message replaying its ability guard boots");
+
+    let own = message_as(&app, "/ws/guard/replayed", None, "own").await;
+    assert_eq!(own["data"], json!([{ "id": 1, "name": "gear" }]), "{own}");
+    let replayed = message_as(&app, "/ws/guard/replayed", None, "replayed").await;
+    assert_eq!(replayed["data"], json!([]), "{replayed}");
 
     app.shutdown().await.expect("the transport stops cleanly");
 }

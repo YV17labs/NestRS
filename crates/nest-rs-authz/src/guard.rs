@@ -14,7 +14,7 @@ use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardPhase, PrincipalClaim};
 
 use crate::context::{AmbientAbility, within_given};
 use crate::gate::reason;
-use crate::narrowing::Caller;
+use crate::narrowing::{Caller, HeldPolicy};
 use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 
 /// Bind after the auth guard: `#[use_guards(AuthnGuard, AuthzGuard<AuthzAbility>)]`.
@@ -31,7 +31,9 @@ use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 /// nowhere else, and each wire row the unit answers is judged under it where it
 /// is built. Another policy's guard on the same request, from the pool, a
 /// controller, a route or one list, replaces none: a row, a column or an action is
-/// granted where every one of them grants it, in whatever order they run. A
+/// granted where every one of them grants it, in whatever order they run. Run again,
+/// it changes nothing, or holds the rules of both where another principal was
+/// attached since. A
 /// controller meant to open more than the pool binds its own guard under a pool
 /// listing authentication alone.
 ///
@@ -91,6 +93,14 @@ fn misconfigured(malformed: MalformedRuleError) -> Denial {
         .with_source(malformed)
 }
 
+/// Whom the policy `F` decides for at `cx`.
+fn caller_of<F: AbilityFactory>(cx: &UnitContext<'_>) -> Caller {
+    Caller {
+        actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
+        scopes: cx.ambient::<GrantedScopes>(),
+    }
+}
+
 /// This policy's `rules`, held for the rest of the unit beside what it holds already: rules it
 /// holds change nothing, any other narrow it to what both allow.
 fn hold<F: AbilityFactory>(
@@ -103,18 +113,18 @@ fn hold<F: AbilityFactory>(
     let (Some(held), Some(ability)) = (&held, own) else {
         let own = Arc::new(rules(cx).map_err(misconfigured)?);
         let ability = within_given(held.as_deref(), own);
-        cx.attach(AmbientAbility::under(ability, vec![policy]));
+        let own = HeldPolicy {
+            policy,
+            caller: Some(caller_of::<F>(cx)),
+        };
+        cx.attach(AmbientAbility::holding(ability, vec![own]));
         return Ok(());
     };
     let narrowed = if held.holds(policy) {
-        // A replay at the request, whose principal may be another by now.
+        // A replay, whose principal may be another by now.
         Arc::clone(held).narrowed_to(&ability, Arc::new(rules(cx).map_err(misconfigured)?))
     } else {
-        let caller = Caller {
-            actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
-            scopes: cx.ambient::<GrantedScopes>(),
-        };
-        held.narrowed_by(&ability, policy, caller, || rules(cx))
+        held.narrowed_by(&ability, policy, caller_of::<F>(cx), || rules(cx))
             .map_err(misconfigured)?
     };
     cx.__attach_shared(narrowed);
@@ -151,7 +161,7 @@ impl<F: AbilityFactory> Guard for AuthzGuard<F> {
             if ability.is_visitor() && states_no_posture(cx) {
                 return Err(anonymous_denial());
             }
-            if held.holds(TypeId::of::<F>()) {
+            if held.holds_for(TypeId::of::<F>(), &caller_of::<F>(cx)) {
                 return Ok(());
             }
             let visits = ability.is_visitor() || cx.reflector().posture() == Posture::Public;
@@ -547,6 +557,23 @@ mod tests {
                 .expect("seeded ability admits the message");
         })
         .await;
+    }
+
+    /// A nested field below a unit that signed its caller in on its own: the ability crossed
+    /// with the answer, the principal did not, and no other one is named.
+    #[tokio::test]
+    async fn a_unit_naming_no_principal_runs_under_the_rules_its_policy_already_gave() {
+        let signed_in = HeldPolicy {
+            policy: TypeId::of::<NoRules>(),
+            caller: Some(super::Caller {
+                actor: Some(Arc::new(Caller)),
+                scopes: None,
+            }),
+        };
+        let held = AmbientAbility::holding(rules_of(&Wide), vec![signed_in]);
+        with_ambient(Arc::new(held), checked(&PING))
+            .await
+            .expect("the rules are its caller's already");
     }
 
     struct Handle;

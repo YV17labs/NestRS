@@ -102,3 +102,91 @@ fn gears() -> Vec<crate::widget::Widget> {
         .map(crate::widget::Widget::from)
         .collect()
 }
+
+/// Who reads: the gear of its own id alone.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[derive(Clone)]
+struct Reader(i32);
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+impl nest_rs_core::AmbientValue for Reader {}
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::injectable]
+#[derive(Default)]
+struct ReaderRules;
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+impl nest_rs_authz::AbilityFactory for ReaderRules {
+    type Actor = Reader;
+
+    fn define(&self, reader: &Reader, ability: &mut nest_rs_authz::AbilityBuilder) {
+        ability
+            .can(nest_rs_authz::Action::Read, crate::widget::Entity)
+            .when(|p| p.eq(crate::widget::Column::Id, reader.0));
+    }
+}
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+type ReaderGuard = nest_rs_authz::AuthzGuard<ReaderRules>;
+
+/// Says the first reader calls, whatever unit it runs at.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::injectable]
+#[derive(Default, nest_rs_core::Layer)]
+struct SignedInGuard;
+
+/// Says the second one does, past the guard that decided for the first.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::injectable]
+#[derive(Default, nest_rs_core::Layer)]
+struct ActsAsTwoGuard;
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::async_trait]
+impl nest_rs_guards::Guard for SignedInGuard {
+    fn phase(&self) -> nest_rs_guards::GuardPhase {
+        nest_rs_guards::GuardPhase::Authentication
+    }
+
+    fn produced_principal(&self) -> Option<nest_rs_guards::PrincipalClaim> {
+        Some(nest_rs_guards::PrincipalClaim::of::<Reader>())
+    }
+
+    async fn check(
+        &self,
+        cx: &mut nest_rs_core::UnitContext<'_>,
+    ) -> Result<(), nest_rs_guards::Denial> {
+        nest_rs_core::__private::set_actor_id("1");
+        cx.attach(Reader(1));
+        Ok(())
+    }
+}
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::async_trait]
+impl nest_rs_guards::Guard for ActsAsTwoGuard {
+    fn produced_principal(&self) -> Option<nest_rs_guards::PrincipalClaim> {
+        Some(nest_rs_guards::PrincipalClaim::of::<Reader>())
+    }
+
+    async fn check(
+        &self,
+        cx: &mut nest_rs_core::UnitContext<'_>,
+    ) -> Result<(), nest_rs_guards::Denial> {
+        cx.attach(Reader(2));
+        Ok(())
+    }
+}
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+impl nest_rs_guards::GuardFor<nest_rs_http::HttpView> for SignedInGuard {}
+
+#[cfg(feature = "graphql")]
+impl nest_rs_guards::GuardFor<nest_rs_graphql::GraphqlView> for ActsAsTwoGuard {}
+
+#[cfg(feature = "ws")]
+impl nest_rs_guards::GuardFor<nest_rs_ws::WsView> for ActsAsTwoGuard {}
+
+#[cfg(feature = "mcp")]
+impl nest_rs_guards::GuardFor<nest_rs_mcp::McpView> for ActsAsTwoGuard {}

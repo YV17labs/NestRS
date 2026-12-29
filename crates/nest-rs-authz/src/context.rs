@@ -11,7 +11,7 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
-use crate::narrowing::Narrowings;
+use crate::narrowing::{HeldPolicy, Narrowings};
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
@@ -23,7 +23,7 @@ pub struct AmbientAbility {
     /// them, and a job opened inside runs under them.
     pub(crate) given: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
-    pub(crate) policies: Vec<TypeId>,
+    pub(crate) policies: Vec<HeldPolicy>,
     /// What it is narrowed to under each further policy and each ability given, kept so that
     /// every unit one of them narrows holds one ability, and its loads share a batch.
     pub(crate) narrowings: Mutex<Narrowings>,
@@ -46,8 +46,17 @@ impl AmbientAbility {
         }
     }
 
-    /// `ability`, holding the rules of `policies`.
+    /// `ability`, holding the rules of `policies` for whoever asks.
     pub fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+        let held = |policy| HeldPolicy {
+            policy,
+            caller: None,
+        };
+        Self::holding(ability, policies.into_iter().map(held).collect())
+    }
+
+    /// `ability`, holding the rules of `policies`.
+    pub(crate) fn holding(ability: Arc<Ability>, policies: Vec<HeldPolicy>) -> Self {
         Self {
             policies,
             ..Self::new(ability)
@@ -108,15 +117,15 @@ impl AmbientValue for AmbientAbility {
             Some(held) => {
                 let both = captured.narrowed_to(&held);
                 let mut policies = policies_held();
-                policies.retain(|policy| !self.policies.contains(policy));
+                policies.retain(|held| self.policies.iter().all(|own| own.policy != held.policy));
                 if Arc::ptr_eq(&both, &captured) && policies.is_empty() {
                     return Some(self);
                 }
-                policies.extend(&self.policies);
-                Some(Arc::new(Self::under(both, policies)))
+                policies.extend(self.policies.iter().cloned());
+                Some(Arc::new(Self::holding(both, policies)))
             }
             None if installed_scope(ExecutorScope::Job) != ExecutorScope::Job => None,
-            None if around.is_some() => Some(Arc::new(Self::under(
+            None if around.is_some() => Some(Arc::new(Self::holding(
                 within_given(around, captured),
                 self.policies.clone(),
             ))),
@@ -211,7 +220,7 @@ pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Out
 }
 
 /// The policies of the ability the running unit holds.
-fn policies_held() -> Vec<TypeId> {
+fn policies_held() -> Vec<HeldPolicy> {
     nest_rs_core::ambient::<AmbientAbility>()
         .map(|held| held.policies.clone())
         .unwrap_or_default()

@@ -12,7 +12,10 @@ use nest_rs_http::EndpointGuards;
 use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::{LogCapture, TestApp, mcp::call_tool};
 
-use super::{FirstGear, assert_refused_at_the_request, gear, gears, rules_read};
+use super::{
+    ActsAsTwoGuard, FirstGear, ReaderGuard, ReaderRules, SignedInGuard,
+    assert_refused_at_the_request, gear, gears, rules_read,
+};
 use crate::widget::{self, Widget};
 
 const PATH: &str = "/mcp/guard";
@@ -538,4 +541,50 @@ async fn a_column_the_pool_s_policy_or_the_endpoint_s_withholds_is_withheld() {
         let whole = call_tool(app.http(), PATH, "whole", None).await;
         assert!(whole.contains(r#""name":null"#), "{whole}");
     }
+}
+
+#[mcp(path = "/mcp/guard/replayed")]
+#[derive(Clone, Default)]
+struct ReplayedTool;
+
+#[tools]
+impl ReplayedTool {
+    /// The caller's own gears.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn own(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+
+    /// The gears of the reader it names.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+}
+
+#[module(providers = [
+    ReaderRules,
+    SignedInGuard,
+    ActsAsTwoGuard,
+    ReaderGuard,
+    EndpointGuards<McpView, (SignedInGuard, ReaderGuard)>,
+    ReplayedTool,
+])]
+struct ReplayedModule;
+
+/// As at a route: the reader the tool names reads nothing the request's may.
+#[tokio::test]
+async fn a_guard_replayed_at_a_tool_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::for_module::<ReplayedModule>()
+        .await
+        .expect("a tool replaying its ability guard boots");
+
+    let own = call_tool(app.http(), "/mcp/guard/replayed", "own", None).await;
+    assert!(own.contains("gear"), "{own}");
+    let replayed = call_tool(app.http(), "/mcp/guard/replayed", "replayed", None).await;
+    assert!(!replayed.contains("gear"), "{replayed}");
 }

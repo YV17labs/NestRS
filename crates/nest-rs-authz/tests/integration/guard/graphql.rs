@@ -17,7 +17,10 @@ use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_testing::TestApp;
 use serde_json::json;
 
-use super::{assert_refused_at_the_request, gear, rules_read};
+use super::{
+    ActsAsTwoGuard, ReaderGuard, ReaderRules, SignedInGuard, assert_refused_at_the_request, gear,
+    gears, rules_read,
+};
 use crate::graphql::query;
 use crate::widget::{self, Widget};
 
@@ -386,5 +389,53 @@ async fn a_visitors_ability_reaches_no_federation_root_field() {
     assert_eq!(
         sdl["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
         "{sdl}",
+    );
+}
+
+#[resolver]
+struct ReplayedResolver;
+
+#[operations]
+impl ReplayedResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn own_gears(&self) -> GqlResult<Vec<Widget>> {
+        Ok(gears())
+    }
+
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed_gears(&self) -> GqlResult<Vec<Widget>> {
+        Ok(gears())
+    }
+}
+
+#[module(
+    imports = [GraphqlModule],
+    providers = [
+        ReaderRules,
+        SignedInGuard,
+        ActsAsTwoGuard,
+        ReaderGuard,
+        EndpointGuards<GraphqlView, (SignedInGuard, ReaderGuard)>,
+        ReplayedResolver,
+    ],
+)]
+struct ReplayedModule;
+
+/// As at a route: the reader the operation names reads nothing the request's may.
+#[tokio::test]
+async fn a_guard_replayed_at_an_operation_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::for_module::<ReplayedModule>()
+        .await
+        .expect("an operation replaying its ability guard boots");
+
+    let answer = query(&app, "", "{ ownGears { id } replayedGears { id } }").await;
+    assert_eq!(
+        answer["data"],
+        json!({ "ownGears": [{ "id": 1 }], "replayedGears": [] }),
+        "{answer}",
     );
 }

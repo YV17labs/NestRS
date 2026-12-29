@@ -688,8 +688,12 @@ Security. The entry above left the request itself alone: each `AuthzGuard` at on
 of the last, so a controller's policy opened what the pool's refused, a route's what its
 controller's did, and the second of two in one `EndpointGuards` gave `/graphql` and `/mcp` back
 what the first withheld. A guard at a request now narrows what the request holds, as at a unit
-it carries, whatever the order. Run again, it changes nothing for the same principal and holds
-both principals' rules for another. The owner agreed the break on 2026-12-28.
+it carries, whatever the order. Run again, there or at a unit, it changes nothing for the same
+principal and holds both principals' rules for another: the policy alone was compared, so a
+GraphQL operation, a message or an MCP operation replaying it under a principal of its own read
+the first one's rows. A unit naming no principal is no other one: the ability crosses into a
+nested field where the principal its root attached does not. The owner agreed the break on
+2026-12-28.
 Rules `with_ability` gives around the guards, from an interceptor at the unit stage, narrowed
 nothing there either, none being held yet: they are kept (`AmbientAbility::given`) for what a
 guard attaches inside. They judge nothing alone, so an answer and a loader's key carry one value

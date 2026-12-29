@@ -455,13 +455,14 @@ dependency cycle.** What they guarantee:
   ability. A field takes `nest_rs::graphql::DataLoader`, never async-graphql's.
 - **Every narrowing holds its rule sets side by side** (`Ability`): a guard over
   another policy (`AuthzGuard<F>` beside another factory's, at one request or at a unit
-  it carries), one replayed at the request under another principal, `with_ability`, a
+  it carries), one replayed under another principal at either, `with_ability`, a
   capture re-entered. A row meets each one's condition, so a host opens nothing the
   pool, its controller or its endpoint refuses, shows the columns each one alone shows,
   and rules already held add none; the
   sets are never multiplied out, capped nor dropped
   (`.claude/decisions/repo-hands-out-no-connection.md`, 2026-12-29). The ability holds
-  the policies applied to it, one of which changes nothing again, and keeps what it was
+  the policies applied to it and whom each decided for, for whom it changes nothing again
+  (`AmbientAbility::holds_for`), and keeps what it was
   narrowed to under each further one and each rules given (`narrowing.rs`), so the rows
   under a policy share one ability and a batch; a visitor's is narrowed to visitor
   rules.

@@ -102,7 +102,7 @@ pub(crate) async fn boot<M: Module + 'static>(
 
 /// The first line of a refusal that says what differs.
 pub(crate) const REFUSED: &str = "The database at blog is not what this app's entities say; \
-                                  run `migrate up`, or correct what follows:";
+                                  run `migrate up`, or draft what follows with `nestrs g migration <name>`:";
 
 /// The text the boot of `M` on `database` is refused with.
 pub(crate) async fn refused<M: Module + 'static>(database: &EphemeralDatabase) -> String {

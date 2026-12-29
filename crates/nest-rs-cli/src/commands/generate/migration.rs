@@ -15,11 +15,13 @@
 use std::path::{Path, PathBuf};
 
 use super::cargo::{Dep, OUTBOX, SCHEDULE_CLAIMS, ensure_workspace_deps, migrations_deps};
+use super::draft::{self, Answers};
 use super::support::{finish, list_dir};
 use crate::column::{ModelColumns, Table, read_model, table_name};
 use crate::commands::resolve_start;
 use crate::context::{Context, NestrsWorkspace};
 use crate::error::{CliError, CliResult, FileAction, read_if_exists};
+use crate::migration_list::MigrationList;
 use crate::naming::Names;
 use crate::scaffold::{Renderer, Scaffold, Transform, ensure_decl, rel};
 use crate::templates::{migration, workspace};
@@ -28,6 +30,9 @@ pub(crate) struct MigrationOptions {
     pub name: String,
     pub path: Option<PathBuf>,
     pub dry_run: bool,
+    pub answers: Answers,
+    /// Write a file to fill by hand.
+    pub empty: bool,
 }
 
 /// The prefix of the framework's tables and of the names `g migration`
@@ -202,15 +207,49 @@ pub(crate) fn queue_framework_entry(
 }
 
 pub(crate) fn run(opts: MigrationOptions) -> CliResult<()> {
-    let ctx = Context::detect(&resolve_start(opts.path))?;
+    let ctx = Context::detect(&resolve_start(opts.path.clone()))?;
     let ws = ctx.workspace.ok_or(CliError::NotNestrsWorkspace)?;
 
     crate::naming::validate_feature_name(&opts.name).map_err(CliError::InvalidFeatureName)?;
     let names = Names::parse(&opts.name);
+    let lib = ws.migrations_lib();
+    let source = read_if_exists(&lib)?.unwrap_or_default();
+    let shown = lib.trim_prefix(&ws.root);
+    if let Some(list) = MigrationList::read(&source, shown)? {
+        return in_sql(&ws, &list, &names.snake, &opts);
+    }
+    if opts.empty || !opts.answers.are_none() {
+        return Err(CliError::NoMigrationList {
+            path: shown.to_path_buf(),
+        });
+    }
     let subject = crate::naming::migration_subject(&opts.name);
     match framework_named(&names.snake, &subject.snake)? {
         Some(framework) => register(&ws, framework, opts.dry_run),
         None => generate(&ws, &names, &subject, opts.dry_run),
+    }
+}
+
+/// Write `name` where the migrations are files of SQL, `list` naming them.
+fn in_sql(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    name: &str,
+    opts: &MigrationOptions,
+) -> CliResult<()> {
+    if name.starts_with(RESERVED_PREFIX) {
+        return Err(CliError::ReservedMigration(name.to_owned()));
+    }
+    if let Some(listed) = list.listed(name) {
+        let path = ws.migrations_sql().join(format!("{listed}.sql"));
+        return Err(CliError::MigrationExists {
+            name: name.to_owned(),
+            path: path.trim_prefix(&ws.root).to_path_buf(),
+        });
+    }
+    match opts.empty {
+        true => draft::empty(ws, list, name, opts.dry_run),
+        false => draft::draft(ws, list, name, &opts.answers, opts.dry_run),
     }
 }
 
@@ -344,7 +383,7 @@ pub(crate) fn queue_migration(
     let mods = read_migration_mods(&lib);
 
     let date = chrono::Utc::now().format("%Y%m%d").to_string();
-    let seq = next_seq(&mods, &date);
+    let seq = next_seq(&mods, &format!("m{date}_"));
     let stem = format!("m{date}_{seq:06}_{}", names.snake);
     s.create(ws.migrations_root().join(format!("{stem}.rs")), body);
     if bootstrapping {
@@ -506,13 +545,12 @@ fn read_migration_mods(lib: &str) -> Vec<String> {
     mods
 }
 
-/// Next 6-digit sequence for `date`, one past the highest already used that day
-/// (so same-day migrations stay ordered); `000000` when it's the first.
-fn next_seq(existing: &[String], date: &str) -> u32 {
-    let prefix = format!("m{date}_");
+/// Next 6-digit sequence for the day `prefix` opens a name with, one past the highest already used
+/// that day (so same-day migrations stay ordered); `000000` when it's the first.
+pub(super) fn next_seq(existing: &[String], prefix: &str) -> u32 {
     existing
         .iter()
-        .filter_map(|m| m.strip_prefix(&prefix))
+        .filter_map(|m| m.strip_prefix(prefix))
         .filter_map(|rest| rest.split('_').next())
         .filter_map(|seq| seq.parse::<u32>().ok())
         .max()
@@ -633,8 +671,8 @@ mod tests {
             "m20260718_000001_b".to_string(),
             "m20260717_000000_c".to_string(),
         ];
-        assert_eq!(next_seq(&mods, "20260718"), 2);
-        assert_eq!(next_seq(&mods, "20260719"), 0);
+        assert_eq!(next_seq(&mods, "m20260718_"), 2);
+        assert_eq!(next_seq(&mods, "m20260719_"), 0);
     }
 
     #[test]

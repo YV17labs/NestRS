@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::templates::migration::DRAFT_BIN;
+
 /// What a command was doing to a file when the system refused it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileAction {
@@ -169,6 +171,39 @@ pub enum CliError {
         path.display()
     )]
     MigrationExists { name: String, path: PathBuf },
+
+    /// A name of the framework's own, for a migration that is a file of SQL.
+    #[error("`{0}` starts with `nestrs_`, which names the framework's own: take another name")]
+    ReservedMigration(String),
+
+    /// What only a list of SQL files takes, asked of a workspace whose migrations are not.
+    #[error(
+        "`--rename`, `--keep`, `--drop` and `--empty` belong to a list of SQL files, \
+         `migrations![…]`, and `{}` holds none",
+        path.display()
+    )]
+    NoMigrationList { path: PathBuf },
+
+    /// Several lists of SQL files, and no word for which one a draft joins.
+    #[error(
+        "`{}` holds {lists} lists `migrations![…]`, and a draft goes at the end of one: keep one",
+        path.display()
+    )]
+    MigrationLists { path: PathBuf, lists: usize },
+
+    /// A list whose last name no date written today stands after.
+    #[error(
+        "`{name}` would stand before `{last}`, the last listed: the list is in the order of its \
+         names"
+    )]
+    MigrationOutOfOrder { name: String, last: String },
+
+    /// A workspace whose entities no binary links for a draft to read.
+    #[error(
+        "`{}` is missing, and the draft runs in it. It holds:\n\n{DRAFT_BIN}",
+        path.display()
+    )]
+    NoDraft { path: PathBuf },
 
     /// `g migration create_<table>` over a table a registered `create_`
     /// migration creates.

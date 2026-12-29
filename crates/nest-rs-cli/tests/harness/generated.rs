@@ -2,6 +2,7 @@
 //! that builds it against this working tree — what the integration suite's
 //! scaffold tests and the e2e suite's tutorial replay share.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -50,21 +51,12 @@ pub(crate) fn patch_to_working_tree(workspace: &Path) {
     std::fs::write(&manifest, raw).expect("the manifest is writable");
 }
 
-/// `cargo <args>` over the generated tree, with `env` on its process.
+/// The target directory every scaffold builds into, and the lock that takes them one at a time:
+/// nextest runs each test in its own process.
 ///
-/// Every scaffold builds into one shared target directory; nextest runs each
-/// test in its own process, so a file lock takes them one at a time. The tree
-/// takes a copy of the repository's cargo config: cargo reads one only above
+/// The tree takes a copy of the repository's cargo config: cargo reads one only above
 /// where it runs, and a generated tree sits outside the repository.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "CARGO is the cargo that runs the suite, set by cargo itself"
-)]
-pub(crate) fn cargo(
-    workspace: &Path,
-    args: &[&str],
-    env: &[(&str, &str)],
-) -> Result<Output, String> {
+pub(crate) fn target_of(workspace: &Path) -> Result<(PathBuf, File), String> {
     let config = workspace.join(".cargo");
     std::fs::create_dir_all(&config)
         .and_then(|()| {
@@ -76,10 +68,24 @@ pub(crate) fn cargo(
         .map_err(|err| format!("no cargo config: {err}"))?;
     let target = repo().join("target/scaffold-check");
     std::fs::create_dir_all(&target).map_err(|err| format!("no target dir: {err}"))?;
-    let lock = std::fs::File::create(target.join("scaffold.lock"))
-        .map_err(|err| format!("no lock file: {err}"))?;
+    let lock =
+        File::create(target.join("scaffold.lock")).map_err(|err| format!("no lock file: {err}"))?;
     lock.lock()
         .map_err(|err| format!("the lock is not taken: {err}"))?;
+    Ok((target, lock))
+}
+
+/// `cargo <args>` over the generated tree, with `env` on its process.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "CARGO is the cargo that runs the suite, set by cargo itself"
+)]
+pub(crate) fn cargo(
+    workspace: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Result<Output, String> {
+    let (target, _lock) = target_of(workspace)?;
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(args)
         .current_dir(workspace)

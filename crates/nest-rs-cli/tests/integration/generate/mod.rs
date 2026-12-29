@@ -2,6 +2,7 @@
 
 mod adapter;
 mod auth;
+mod draft;
 mod entity;
 mod feature;
 mod mail;

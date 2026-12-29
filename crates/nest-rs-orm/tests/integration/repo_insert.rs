@@ -94,8 +94,8 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     assert_eq!(
         judged.expect("what it leaves").1,
         concat!(
-            r#"((t1."org_id" = $7::int8 AND t1."author_id" = $8::int8 "#,
-            r#"AND t1."status" = $9::text)) IS TRUE"#
+            r#"((t1."org_id" = $8::int8 AND t1."author_id" = $9::int8 "#,
+            r#"AND t1."status" = $10::text)) IS TRUE"#
         )
     );
     // What its caller says is never overwritten: what no grant leaves is refused unsent.

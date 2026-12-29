@@ -200,6 +200,12 @@ impl RelationInfo {
         self.broken(from, said)
     }
 
+    /// That a write gives a row of `from` a key no live one is found by.
+    pub fn missing(&self, from: &EntityInfo) -> EngineError {
+        let (table, key) = (&(self.target)().table, from.columns[self.key].name);
+        self.broken(from, format!("`{key}` points to no live row of `{table}`"))
+    }
+
     fn broken(&self, from: &EntityInfo, said: String) -> EngineError {
         EngineError::met(ErrorClass::ForeignKeyViolation, said).naming(Names {
             constraint: None,

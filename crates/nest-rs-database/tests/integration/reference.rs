@@ -37,6 +37,15 @@ struct Post {
     parent: BelongsTo<Post>,
 }
 
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity]
+struct Note {
+    id: i64,
+    author_id: i64,
+    author: BelongsTo<Author>,
+    deleted_at: Option<Timestamp>,
+}
+
 /// The same rows, whose relations it does not say.
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity(table = "article")]
@@ -88,7 +97,8 @@ fn text(statement: &Statement) -> String {
     }
 }
 
-const OF_ONE: &str = r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = $3::int8 AND t2."deleted_at" IS NULL AND "#;
+const OF_ONE: &str =
+    r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = $3::int8 AND t2."deleted_at" IS NULL"#;
 
 #[test]
 fn an_insert_asks_each_policy_for_the_row_its_key_points_to() {
@@ -96,7 +106,7 @@ fn an_insert_asks_each_policy_for_the_row_its_key_points_to() {
     let written = format!(
         "{}{OF_ONE}{}",
         r#"INSERT INTO "article" AS t1 ("author_id", "slug") SELECT $1::int8, $2::text HAVING "#,
-        r#"(t2."org_id" = $4::int8 AND t2."name" = $5::text))"#,
+        r#" AND (t2."org_id" = $4::int8 AND t2."name" = $5::text) FOR KEY SHARE)"#,
     );
     assert_eq!(text(&insert), written);
     let bound = [
@@ -118,15 +128,17 @@ fn an_insert_asks_each_policy_for_the_row_its_key_points_to() {
 const ALONE: &str = r#"INSERT INTO "article" AS t1 ("id", "author_id", "slug", "kind", "parent_id") VALUES (DEFAULT, $1::int8, $2::text, DEFAULT, DEFAULT)"#;
 
 #[test]
-fn a_key_is_asked_for_but_where_it_is_null_or_every_policy_holds_it() {
+fn a_key_is_asked_of_each_policy_that_does_not_hold_it_and_else_to_be_live() {
     let held = |author: i64| -> ErasedCondition { Post::author_id.eq(author).into() };
     let any = ErasedCondition::always;
-    let (org, name) = (r#"t2."org_id" = $4::int8"#, r#"t2."name" = $4::text"#);
-    let both = r#"(t2."org_id" = $4::int8 AND t2."name" = $5::text)"#;
+    let live = "";
+    let org = r#" AND t2."org_id" = $4::int8"#;
+    let name = r#" AND t2."name" = $4::text"#;
+    let both = r#" AND (t2."org_id" = $4::int8 AND t2."name" = $5::text)"#;
     for (filter, author, asked) in [
         (open(), None, None),
-        (RowFilter::unscoped(), Some(7), None),
-        (caller(vec![held(7), held(7)]), Some(7), None),
+        (RowFilter::unscoped(), Some(7), Some(live)),
+        (caller(vec![held(7), held(7)]), Some(7), Some(live)),
         (caller(vec![held(7), any()]), Some(7), Some(name)),
         (caller(vec![any(), held(7)]), Some(7), Some(org)),
         // It is held to another value, or its policies are not told apart.
@@ -137,11 +149,31 @@ fn a_key_is_asked_for_but_where_it_is_null_or_every_policy_holds_it() {
         match asked {
             Some(asked) => {
                 let (_, held) = text.split_once(OF_ONE).expect("its author is asked for");
-                assert_eq!(held, format!("{asked})"));
+                assert_eq!(held, format!("{asked} FOR KEY SHARE)"));
             }
             None => assert_eq!(text, ALONE),
         }
     }
+}
+
+/// The foreign key says that the row is there, and one deleted stays only where its entity keeps it.
+#[test]
+fn a_row_no_one_is_asked_to_read_is_asked_to_be_live_where_a_deleted_one_stays() {
+    let own = |id: i64| {
+        let mut own = post(None);
+        own.set(Post::parent_id, id);
+        own
+    };
+    let insert = insert(RowFilter::unscoped(), own(7));
+    assert!(text(&insert).contains(" VALUES ("), "{}", text(&insert));
+    let mut note = Changeset::default();
+    note.set(Note::author_id, 7);
+    let live = Statement::insert(Note::info(), RowFilter::unscoped(), note.clone());
+    assert!(text(&live).ends_with(" FOR KEY SHARE)"), "{}", text(&live));
+    // One that is deleted as it is written points where it likes.
+    note.set(Note::deleted_at, Timestamp::now());
+    let deleted = Statement::insert(Note::info(), RowFilter::unscoped(), note);
+    assert!(text(&deleted).contains(" VALUES ("), "{}", text(&deleted));
 }
 
 #[test]
@@ -183,7 +215,7 @@ fn given(author: i64) -> Changeset {
 fn an_update_asks_for_the_row_its_key_points_to_before_the_one_it_changes() {
     let of = |place: usize| {
         format!(
-            r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = ${place}::int8 AND t2."deleted_at" IS NULL AND (t2."org_id" = ${}::int8 AND t2."name" = ${}::text))"#,
+            r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = ${place}::int8 AND t2."deleted_at" IS NULL AND (t2."org_id" = ${}::int8 AND t2."name" = ${}::text) FOR KEY SHARE)"#,
             place + 1,
             place + 2,
         )

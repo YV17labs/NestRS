@@ -87,7 +87,10 @@ pub(crate) async fn unknown(
     let missing = missing.filter_map(|(key, (reached, live))| (!reached).then_some((key, live)));
     match missing.collect::<Vec<_>>() {
         missing if missing.is_empty() => Ok(()),
-        missing => Err(scope.unknown(entity, &missing)),
+        missing => Err(match scope {
+            RepoScope::Everyone => missing[0].0.missing().into(),
+            RepoScope::Caller(_) => scope.unknown(entity, &missing),
+        }),
     }
 }
 

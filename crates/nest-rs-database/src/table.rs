@@ -325,16 +325,17 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
     };
     let found_by = entity.columns[entity.key[0]].name;
     let to = |sql: &mut Sql| sql.off(points, |sql| sql.column(key));
-    stands(entity, &filter, (found_by, to), vec![condition], sql);
+    stands(entity, &filter, (found_by, to), vec![condition], "", sql);
 }
 
 /// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside
-/// it, and meets `conditions`.
+/// it, and meets `conditions`, a `lock` taken of it where one is said.
 fn stands(
     entity: &'static EntityInfo,
     filter: &RowFilter,
     (column, holds): (ColumnName, impl FnOnce(&mut Sql)),
     conditions: Vec<Node>,
+    lock: &'static str,
     sql: &mut Sql,
 ) {
     sql.push("EXISTS (SELECT 1 FROM ");
@@ -346,26 +347,30 @@ fn stands(
         holds(sql);
         held(entity, filter, conditions, " AND ", sql);
     });
+    sql.push(lock);
     sql.push(")");
 }
 
-/// Write whether a row that `filter` reaches is the one `reference` points to.
-fn pointed(reference: &Reference, filter: &RowFilter, sql: &mut Sql) {
+/// Write whether a row that `filter` reaches is the one `reference` points to, a `lock` taken of it.
+fn pointed(reference: &Reference, filter: &RowFilter, lock: &'static str, sql: &mut Sql) {
     let value = |sql: &mut Sql| {
         sql.writes(Some(reference.place));
         sql.bind(reference.value.clone());
         sql.writes(None);
     };
     let found = (reference.by.1.found_by().name, value);
-    stands(reference.target(), filter, found, Vec::new(), sql);
+    stands(reference.target(), filter, found, Vec::new(), lock, sql);
 }
 
 /// Keep a write to where each of `references` points to a row it may, `joint` standing before the
 /// first, and answer what stands before anything else it asks.
 fn asking(references: &[Reference], mut joint: &'static str, sql: &mut Sql) -> &'static str {
     for reference in references {
+        // What a soft delete takes of a row that others point to conflicts with it, and what an
+        // update of it takes does not.
+        let lock = reference.target().deleted_at.map(|_| " FOR KEY SHARE");
         sql.push(joint);
-        pointed(reference, &reference.reaches(), sql);
+        pointed(reference, &reference.reaches(), lock.unwrap_or(""), sql);
         joint = " AND ";
     }
     joint
@@ -381,7 +386,7 @@ impl Statement {
             for filter in [reference.reaches(), RowFilter::unscoped()] {
                 sql.push(joint);
                 sql.answers(SqlType::Bool);
-                pointed(reference, &filter, &mut sql);
+                pointed(reference, &filter, "", &mut sql);
                 joint = ", ";
             }
         }
@@ -810,12 +815,10 @@ fn inserting(
     } else {
         // A row of `VALUES` takes no condition, and a `SELECT` no `DEFAULT`.
         sql = Sql::starting(entity, entity.table.name, &texts.into);
-        for (column, _) in entity
-            .columns
-            .iter()
-            .zip(&given)
-            .filter(|(_, given)| given.is_some())
-        {
+        for (column, given) in entity.columns.iter().zip(&given) {
+            if given.is_none() {
+                continue;
+            }
             sql.push(joint);
             sql.name(column.name);
             joint = ", ";

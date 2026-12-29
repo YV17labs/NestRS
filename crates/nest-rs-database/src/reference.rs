@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
+use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
@@ -36,6 +37,10 @@ impl Reference {
         changes: &Changeset,
         insert: Option<&Changeset>,
     ) -> Vec<Self> {
+        let deleted = entity.deleted_at.map(|place| entity.columns[place].name);
+        let deleted = deleted.and_then(|deleted| changes.whole(deleted));
+        // One the database computes may be null.
+        let stamped = matches!(deleted, Some(Expr::Value(at)) if !matches!(at, Value::Null(_)));
         let of = |&(place, by): &(usize, Pointer)| {
             let column = &entity.columns[place];
             let given = match changes.whole(column.name)? {
@@ -60,15 +65,18 @@ impl Reference {
                 return None;
             }
             let given = changes.says(column.name) || column.granted;
-            if filter.is_everyones() || !given {
-                return None;
-            }
+            let readable = (given && !filter.is_everyones())
+                .then(|| filter.asks_of(target, column.name, &value))
+                .flatten();
+            // Its writer's to point to, a row that is there, as the foreign key says, may be deleted.
+            let live = || target.deleted_at.is_some() && !stamped;
+            let readable = readable.or_else(|| live().then(ErasedCondition::always))?;
             Some(Self {
                 entity,
                 place,
-                readable: filter.asks_of(target, column.name, &value)?,
                 value,
                 by,
+                readable,
             })
         };
         table::keys(entity).iter().filter_map(of).collect()
@@ -77,6 +85,12 @@ impl Reference {
     /// Its column.
     pub fn column(&self) -> ColumnName {
         self.entity.columns[self.place].name
+    }
+
+    /// That it points to no live row.
+    pub fn missing(&self) -> EngineError {
+        let (from, relation) = self.by;
+        relation.missing(from)
     }
 
     /// The entity it points to.

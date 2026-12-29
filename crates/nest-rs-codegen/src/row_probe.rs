@@ -58,18 +58,25 @@ pub fn no_row_answered(
     }
 }
 
-/// The questions asked of one type, at `at`, and of what it holds, at `opened_at`.
+/// The questions asked of one type, at `at`, and of what it holds, at `opened_at`, each probe
+/// under a name of its own: an app denying shadowed names reads the lint on its own line. The
+/// names resolve as one type's, since a macro writing one around another's spans them apart.
 fn asked_of(ty: &TokenStream, edge: &TokenStream, at: Span, opened_at: Span) -> TokenStream {
+    let probe =
+        |step: usize, named_at: Span| format_ident!("row_{step}", span = named_at.resolved_at(at));
+    let first = probe(0, at);
     let asked = quote_spanned! {at=>
-        let row = ::nest_rs_core::__private::RowProbe::<#ty, #edge>::new();
-        row.answered();
+        let #first = ::nest_rs_core::__private::RowProbe::<#ty, #edge>::new();
+        #first.answered();
     };
-    let opened = quote_spanned! {opened_at=>
-        let row = row.next();
-        row.answered();
-    };
-    let opened = std::iter::repeat_n(opened, OPENED);
-    quote! { #asked #(#opened)* }
+    let opened = (0..OPENED).map(|step| {
+        let (held, next) = (probe(step, opened_at), probe(step + 1, opened_at));
+        quote_spanned! {opened_at=>
+            let #next = #held.next();
+            #next.answered();
+        }
+    });
+    quote! {{ #asked #(#opened)* }}
 }
 
 /// Where a type is named: stable `span()` is a path's first token.

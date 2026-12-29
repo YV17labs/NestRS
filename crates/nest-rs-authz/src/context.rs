@@ -63,6 +63,23 @@ impl AmbientAbility {
         }
     }
 
+    /// Holding none, `rules` given.
+    fn giving(rules: Arc<Ability>) -> Arc<Self> {
+        Arc::new(Self {
+            given: Some(rules),
+            ..Self::of(None)
+        })
+    }
+
+    /// `ability` narrowed to the rules it runs under: the ability held, withheld from its reads
+    /// or not, else those given around it.
+    fn within(&self, ability: Arc<Ability>) -> Arc<Ability> {
+        match &self.held {
+            Some(held) => ability.narrowed_to(held),
+            None => within_given(Some(self), ability),
+        }
+    }
+
     /// The ability held, or `None` where nothing was narrowed.
     pub fn ability(&self) -> Option<Arc<Ability>> {
         self.held.clone()
@@ -88,7 +105,7 @@ impl AmbientValue for AmbientAbility {
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         match into {
             Continuation::Envelope => None,
-            Continuation::Answer | Continuation::Batch if self.in_force().is_none() => {
+            Continuation::Answer if self.in_force().is_none() => {
                 Some(Arc::clone(&NOTHING_NARROWED))
             }
             _ => Some(self),
@@ -99,9 +116,9 @@ impl AmbientValue for AmbientAbility {
     /// one that unit reads under, the same where it keeps to those rules already, and holds
     /// that unit's policies with its own, since naming none reads as holding every one;
     /// kept where that unit is a job or no unit at all — the capture continuing
-    /// its own — and dropped in a request reading under none, whose reads stay
-    /// closed. Rules given where the capture held none, and those given around where it is
-    /// re-entered, hold what runs there all the same.
+    /// its own. A request reading under none keeps its reads closed, and holds it as rules
+    /// given. Those, the ones given where the capture held none, and the ones it is re-entered
+    /// in hold what runs there all the same.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let running = nest_rs_core::ambient::<Self>();
         let around = running
@@ -111,7 +128,11 @@ impl AmbientValue for AmbientAbility {
             if around.is_some() || current_executor_scope() == Some(ExecutorScope::Job) {
                 return self.given.clone().map(narrowed).or(running);
             }
-            return Some(self);
+            return match (running, self.given.clone()) {
+                (Some(running), Some(given)) => Some(Self::giving(running.within(given))),
+                (Some(running), None) => running.__narrowing().or(Some(self)),
+                (None, _) => Some(self),
+            };
         };
         match current_ability() {
             Some(held) => {
@@ -124,7 +145,12 @@ impl AmbientValue for AmbientAbility {
                 policies.extend(self.policies.iter().cloned());
                 Some(Arc::new(Self::holding(both, policies)))
             }
-            None if installed_scope(ExecutorScope::Job) != ExecutorScope::Job => None,
+            None if installed_scope(ExecutorScope::Job) != ExecutorScope::Job => {
+                Some(Self::giving(match &running {
+                    Some(running) => running.within(captured),
+                    None => captured,
+                }))
+            }
             None if around.is_some() => Some(Arc::new(Self::holding(
                 within_given(around, captured),
                 self.policies.clone(),
@@ -136,13 +162,10 @@ impl AmbientValue for AmbientAbility {
     /// The rules it runs under, as rules given: a job's capture holding none reads under them,
     /// and a request's, whose reads stay closed, answers for no caller of another's.
     fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
-        if self.held.is_none() {
-            return self.given.is_some().then_some(self);
+        match &self.held {
+            Some(held) => Some(Self::giving(Arc::clone(held))),
+            None => self.given.is_some().then_some(self),
         }
-        Some(Arc::new(Self {
-            given: self.held.clone(),
-            ..Self::of(None)
-        }))
     }
 }
 
@@ -251,10 +274,7 @@ fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     if current_executor_scope() == Some(ExecutorScope::Job) {
         return Arc::new(AmbientAbility::new(ability));
     }
-    Arc::new(AmbientAbility {
-        given: Some(within_given(running.as_deref(), ability)),
-        ..AmbientAbility::of(None)
-    })
+    AmbientAbility::giving(within_given(running.as_deref(), ability))
 }
 
 /// `ability` narrowed to the rules given around where `running`, which holds none, runs.
@@ -482,6 +502,81 @@ mod tests {
         })
         .await;
         assert_eq!(read, Some(false));
+    }
+
+    /// What `captured` reads where it runs, and in a job it opens there.
+    async fn read_by(captured: &RequestContinuation) -> [(Option<bool>, Option<ExecutorScope>); 2] {
+        let read = || (reads_widgets(), current_executor_scope());
+        captured
+            .scope(async {
+                [
+                    read(),
+                    with_job_executor(Arc::new(Handle), async { read() }).await,
+                ]
+            })
+            .await
+    }
+
+    /// None in a job reads as system work, every row.
+    #[tokio::test]
+    async fn no_capture_re_entered_inside_rules_given_reads_as_system_work() {
+        let system = (None, Some(ExecutorScope::Job));
+        for into in [
+            Continuation::Body,
+            Continuation::Batch,
+            Continuation::Task,
+            Continuation::Commit,
+            Continuation::Connection,
+            Continuation::Envelope,
+            Continuation::Answer,
+        ] {
+            let taken = async || RequestContinuation::capture(into).expect("a unit runs");
+            let given = || with_ability(reading(), taken());
+            let captures = [
+                with_job_executor(Arc::new(Handle), taken()).await,
+                with_request_executor(Arc::new(Handle), taken()).await,
+                with_job_executor(Arc::new(Handle), given()).await,
+                with_request_executor(Arc::new(Handle), given()).await,
+                with_request_executor(Arc::new(Handle), install_ability(reading(), taken())).await,
+                given().await,
+            ];
+            for (at, captured) in captures.iter().enumerate() {
+                let none = || with_ability(ability(), read_by(captured));
+                let held = || install_ability(ability(), read_by(captured));
+                let withheld =
+                    nest_rs_core::with_ambient(Arc::new(ReadsWithheld), read_by(captured));
+                let narrowed = [
+                    none().await,
+                    with_job_executor(Arc::new(Handle), none()).await,
+                    with_request_executor(Arc::new(Handle), none()).await,
+                    with_ability(
+                        ability(),
+                        with_job_executor(Arc::new(Handle), read_by(captured)),
+                    )
+                    .await,
+                    with_request_executor(Arc::new(Handle), held()).await,
+                    with_request_executor(Arc::new(Handle), install_ability(ability(), withheld))
+                        .await,
+                ];
+                for (place, read) in narrowed.iter().enumerate() {
+                    let of = format!("{into:?}, capture {at}, place {place}: {read:?}");
+                    assert!(!read.contains(&system), "{of}");
+                    assert!(read.iter().all(|read| read.0 != Some(true)), "{of}");
+                }
+                // The first two hold no rules, an envelope carries none, and an answer none given.
+                if at < 2 || matches!(into, Continuation::Envelope | Continuation::Answer) {
+                    continue;
+                }
+                let bare = [
+                    with_job_executor(Arc::new(Handle), read_by(captured)).await,
+                    with_request_executor(Arc::new(Handle), read_by(captured)).await,
+                ];
+                for (place, read) in bare.iter().enumerate() {
+                    let of = format!("{into:?}, capture {at}, bare place {place}: {read:?}");
+                    assert!(!read.contains(&system), "{of}");
+                }
+            }
+        }
     }
 
     #[tokio::test]

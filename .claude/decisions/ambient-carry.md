@@ -198,6 +198,8 @@ nothing by default, or a value that narrows and grants nothing. The ability answ
 rules *given* (`AmbientAbility::given`), in force in a job alone, so a request's capture that
 held none stays closed in another caller's request. The refusal below stands for every other
 type: a tenant kept would serve a capture for whoever runs it.
+A request reading under none takes a capture's ability the same way, narrowed to what that
+request holds, withholds or was given: dropped there, a job the capture opened read every row.
 
 **Refused:**
 

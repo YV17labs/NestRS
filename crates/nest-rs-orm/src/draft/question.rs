@@ -98,6 +98,9 @@ pub(super) struct Asking<'a> {
     pub(super) types: &'a BTreeMap<Name, Said>,
 }
 
+/// What dropping a column does.
+const LEAVES: &str = "it leaves, with its values";
+
 /// A question, and what it is of: an answer on that settles it.
 type Asked = (Object, Question);
 
@@ -150,7 +153,9 @@ impl Asking<'_> {
                 )
             });
             let said = format!("{old} is the table of no entity, and {said}");
-            Some((of, question(said, renames, &old, "rows")))
+            let keep = "it stays beside the new one, with its rows";
+            let drop = "it leaves, with its rows";
+            Some((of, question(said, renames, &old, keep, drop)))
         });
         asked.collect()
     }
@@ -175,7 +180,8 @@ impl Asking<'_> {
                 let does = "the same type, under its new name";
                 Way::new([Answer::Rename(old.clone(), new)], does)
             });
-            Some((of, question(said, renames, &old, "")))
+            let keep = "it stays beside the new one";
+            Some((of, question(said, renames, &old, keep, "it leaves")))
         });
         asked.collect()
     }
@@ -231,11 +237,11 @@ impl Asking<'_> {
                 let does = "the same column, under its new name";
                 Way::new([Answer::Rename(old.clone(), new)], does)
             });
-            let mut question = question(said, renames, &old, "values");
-            if refuses {
-                question.keeps("it stays beside the new one, and may be null");
-            }
-            return Some((of, question));
+            let keep = match refuses {
+                true => "it stays beside the new one, and may be null",
+                false => "it stays beside the new one, with its values",
+            };
+            return Some((of, question(said, renames, &old, keep, LEAVES)));
         }
         if let Some((name, Some(stands))) = new.first() {
             let (one, reads) = (whole(name), &held.sql[0]);
@@ -250,19 +256,18 @@ impl Asking<'_> {
             let does =
                 format!("the column a field now calls {name}; {one} leaves, with its values");
             let renames = [Way::new(renamed, does)];
-            let mut question = question(said, renames, &old, "values");
-            question.keeps(&format!("it stays, and {one} is made {reads}"));
-            question.drops(&format!(", and {one} is made {reads}"));
-            return Some((of, question));
+            let made = format!("and {one} is made {reads}");
+            let keep = format!("it stays, {made}");
+            let drop = format!("{LEAVES}, {made}");
+            return Some((of, question(said, renames, &old, keep, drop)));
         }
         refuses.then(|| {
             let said = format!(
                 "{old} is read by no field, is never null, and nothing fills it: an insert is \
                  refused"
             );
-            let mut question = question(said, [], &old, "values");
-            question.keeps("it stays, and may be null");
-            (of, question)
+            let keep = "it stays, and may be null";
+            (of, question(said, [], &old, keep, LEAVES))
         })
     }
 
@@ -287,52 +292,25 @@ impl Asking<'_> {
                     let does = "the same label, under its new name";
                     Way::new([Answer::Rename(old.clone(), new.clone())], does)
                 });
-                let mut question = question(said, renames, &old, "");
-                question.keeps("it stays beside the new one: a row that holds it is not read");
-                asked.push((of, question));
+                let keep = "it stays beside the new one: a row that holds it is not read";
+                asked.push((of, question(said, renames, &old, keep, "it leaves")));
             }
         }
         asked
     }
 }
 
-impl Question {
-    /// Say what keeping it does.
-    fn keeps(&mut self, does: &str) {
-        for way in &mut self.ways {
-            if let [Answer::Keep(_)] = way.answers[..] {
-                does.clone_into(&mut way.does);
-            }
-        }
-    }
-
-    /// Say what dropping it does besides.
-    fn drops(&mut self, does: &str) {
-        for way in &mut self.ways {
-            if let [Answer::Drop(_)] = way.answers[..] {
-                way.does.push_str(does);
-            }
-        }
-    }
-}
-
-/// The question on `old`: `renames`, or it stays, or it leaves with what it `holds`.
+/// The question on `old`: one of `renames`, or it stays, or it leaves, each saying what that does.
 fn question(
     said: String,
     renames: impl IntoIterator<Item = Way>,
     old: &str,
-    holds: &str,
+    keep: impl Into<String>,
+    drop: impl Into<String>,
 ) -> Question {
-    let with = match holds {
-        "" => String::new(),
-        holds => format!(", with its {holds}"),
-    };
     let left = [
-        Way::new(
-            [Answer::Keep(old.into())],
-            format!("it stays beside the new one{with}"),
-        ),
-        Way::new([Answer::Drop(old.into())], format!("it leaves{with}")),
+        Way::new([Answer::Keep(old.into())], keep),
+        Way::new([Answer::Drop(old.into())], drop),
     ];
     Question {
         said,

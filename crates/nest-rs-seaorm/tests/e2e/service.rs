@@ -453,41 +453,50 @@ async fn a_narrowed_create_inserts_what_its_grant_permits_and_what_the_server_fi
 }
 
 /// The re-check reads the columns' grants: a fresh row meeting the one grant permitting
-/// `title`, and not the one permitting `work_status`, rolls back.
+/// `title`, and not the one permitting `work_status`, rolls back,
+/// whether the second grant's rule is one the write's own values decide or the database's alone.
 #[tokio::test]
 async fn a_create_whose_row_its_grants_do_not_permit_each_column_rolls_back() {
     let conn = db().await;
     let (pinned, elsewhere) = (Uuid::now_v7(), Uuid::now_v7());
-    let ability = granting(|b| {
-        b.can(Action::Create, article::Entity)
-            .when(|p| p.eq(article::Column::OrgId, pinned))
-            .fields([article::Column::OrgId, article::Column::Title]);
-        b.can(Action::Create, article::Entity)
-            .when(|p| p.eq(article::Column::OrgId, elsewhere))
-            .fields([article::Column::OrgId, article::Column::WorkStatus]);
-    });
+    for decided in [true, false] {
+        let ability = granting(|b| {
+            b.can(Action::Create, article::Entity)
+                .when(|p| p.eq(article::Column::OrgId, pinned))
+                .fields([article::Column::OrgId, article::Column::Title]);
+            b.can(Action::Create, article::Entity)
+                .when(|p| {
+                    if decided {
+                        p.eq(article::Column::OrgId, elsewhere)
+                    } else {
+                        p.ne(article::Column::OrgId, pinned)
+                    }
+                })
+                .fields([article::Column::OrgId, article::Column::WorkStatus]);
+        });
 
-    let rolled_back = under(
-        &conn,
-        ability,
-        ArticlesService.create_from_active(article::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            org_id: Set(pinned),
-            title: Set("first".to_owned()),
-            work_status: Set("draft".to_owned()),
-            ..Default::default()
-        }),
-    )
-    .await;
+        let rolled_back = under(
+            &conn,
+            ability,
+            ArticlesService.create_from_active(article::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                org_id: Set(pinned),
+                title: Set("first".to_owned()),
+                work_status: Set("draft".to_owned()),
+                ..Default::default()
+            }),
+        )
+        .await;
 
-    assert!(
-        matches!(rolled_back, Err(RepoError::Forbidden { ref columns, .. }) if columns.is_empty()),
-        "{rolled_back:?}",
-    );
-    let inserted = article::Entity::find()
-        .filter(article::Column::OrgId.eq(pinned))
-        .count(&conn)
-        .await
-        .expect("count");
-    assert_eq!(inserted, 0);
+        assert!(
+            matches!(rolled_back, Err(RepoError::Forbidden { ref columns, .. }) if columns.is_empty()),
+            "{rolled_back:?}",
+        );
+        let inserted = article::Entity::find()
+            .filter(article::Column::OrgId.eq(pinned))
+            .count(&conn)
+            .await
+            .expect("count");
+        assert_eq!(inserted, 0);
+    }
 }

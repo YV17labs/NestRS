@@ -31,8 +31,12 @@ pub enum RepoError {
         columns: Vec<String>,
     },
     /// A key the write gives points to no row its caller may read: one that is not there, that is
-    /// deleted, or that a policy of theirs withholds, which of them they are never told. Nothing of
-    /// it is kept, and its unit commits nothing after it.
+    /// deleted, or that a policy of theirs withholds, which of them they are never told. It is
+    /// answered before any unique key of the row, and a line at `warn` tells the operator of a live
+    /// row out of reach. A policy that itself holds the key to that value asks nothing of the row, but
+    /// that it is live, and a write of `unscoped()` answers a
+    /// [`ForeignKeyViolation`](Self::ForeignKeyViolation) in its place. Nothing of it is kept, and
+    /// its unit commits nothing after it.
     #[error("{} to no row the caller may read", pointing(.columns))]
     #[non_exhaustive]
     UnknownReference {

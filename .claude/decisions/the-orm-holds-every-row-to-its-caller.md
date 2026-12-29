@@ -91,6 +91,45 @@ of its builders and of `RowRules` says how each is written.
   keeps it out; where a key finds no row, for the operator's line; and by a soft delete and a
   restore, which go on as the next section says.
 
+## What a key points at
+
+A relation is the declaration, and nothing else is written: a key a write gives points to a live row
+its caller may read, or nothing is written.
+
+**What it guarantees** (`nest-rs-database/src/reference.rs`, `Reference::all`):
+
+- The row is asked for inside the statement that writes, first among its conditions, and by the
+  column the relation points to. So a key out of reach is answered before a unique key is looked up,
+  and the same way whether that key is free or held. A read sent before would be raced.
+- Whoever writes the key, it is held: a second entity of the table that declares no relation gives
+  it under the first one's.
+- An insert asks in the `HAVING` of `INSERT … SELECT`, and with nothing to ask stays a `VALUES`. A
+  `WHERE` would not do: `SELECT count(*), $1 WHERE false` answers a row, so an aggregate in an
+  `expression!` went past it.
+- Each of the caller's policies is asked in turn whether it lets them read the row, never the merged
+  `Read` of all. One is excused where its own rules hold the key to that very value, by an equality:
+  a caller inserts under their own id with no right to read themselves. Merged, the equality of one
+  policy would lift what another withholds.
+- Missing, deleted and out of reach are one answer, `UnknownReference`, naming each key at fault and
+  no value. A second read tells which, on a refusal alone. The operator alone is told, at `warn`, of
+  a live row out of reach.
+- A default of the app's, a key every policy holds, and any key under `unscoped()`, are asked for a
+  live row alone, and only where the entity pointed to keeps its deleted rows: the foreign key says
+  the rest. Unscoped, one at fault is a `ForeignKeyViolation`. A row inserted already deleted asks
+  nothing, nor does a row given its own key.
+- The row pointed to is locked `FOR KEY SHARE` where it can be soft-deleted, which an ordinary
+  update of it does not wait for. A write meeting a soft delete under way waits for it and is then
+  refused; one that came first holds the delete back until its transaction ends, and the delete then
+  takes its row too.
+- A key the statement computes is refused unsent for a caller: its value is known once the row is
+  written, past the unique keys. `.given()` is read as what the insert gives.
+- `.or_existing` answers a row its caller reads as it stands, its keys unasked. `.or_update` asks for
+  those of the insert and those of the row it would meet, whichever happens.
+
+A key costs one index lookup, run once a statement, and no round trip. Measured on 18.6, prepared, an
+insert takes 23 µs with one key asked for and 21 with none, 39 with three against 30, and an update of
+a key 33 against 29: what the same SQL written by hand takes, within 4 %.
+
 ## What a delete takes with it
 
 A relation's `on_delete` is one word, and it means the same whether the row it points to is erased
@@ -186,9 +225,6 @@ Of what a caller learns:
   key first: a value the database computes or a trigger writes, one `.or_update` brings from its
   insert, one its column rounds, a date or a document, and a grant asking anything else, a denial
   or a relation among them.
-- A key may point to a row its writer may not read, another tenant's or one just deleted, and so
-  tells that it exists; a row inserted once the delete began stays live on a deleted parent.
-  Closing it takes the parent locked `FOR KEY SHARE` in the insert itself, which is not built.
 - `Repo` answers whole rows. A condition, an order or a value set may read a column its caller's
   `Read` grant withholds, and the last may copy it into one they read. Closing it comes with the
   projections: a statement already knows the columns an expression reads.
@@ -202,6 +238,15 @@ Of what is judged:
   `update_many` under one to its own table judges each row against the others as they were.
   Closing it takes `SERIALIZABLE`, or a lock on the related row at each write.
 - A denial through a relation does not bar a row whose key is null: it points to nothing.
+
+- A key is asked as the write gives it: one a trigger, a default of the table or a generated column
+  sets is not asked. Closing it takes a statement that reads what it wrote.
+- What becomes of the row pointed to once it was asked for, but its soft delete, is not held: it may
+  go to another tenant. Closing it takes a lock that every update of a parent waits for.
+- An erase racing the write answers the server's `ForeignKeyViolation`, and a parent inserted after
+  its child, under a deferred foreign key, is refused: the parent goes first.
+- The lock takes `UPDATE` on one column of the entity pointed to, where it keeps its deleted rows. The
+  boot says a right withheld.
 
 Of a delete:
 

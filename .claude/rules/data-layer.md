@@ -593,10 +593,10 @@ one holding a `Secret` is never sent.
 `RowFilter`, which `held` alone writes, with what a row can fail behind its `CASE`; whose rows
 they are comes from `RepoScope`, read off the unit, every rule set of its ability asked; a verb
 is a builder of `nest-rs-orm` whose constructor stays in the crate. A write is judged by its own
-statement, and its reader asks for the answer, through `judged` or beside a count; a refusal
-names columns, never a value. What a delete takes with it is `RepoDeletion`'s alone. The types
-hold the filter; review holds that a new path joins its table in
-`nest-rs-orm/tests/e2e/repo_scope.rs`.
+statement, and its reader asks for the answer, through `judged` or beside a count; a key a write
+gives is asked in its own statement, by `Reference::all`; a refusal names columns, never a value.
+What a delete takes with it is `RepoDeletion`'s alone. The types hold the filter; review holds that
+a new path joins its table in `nest-rs-orm/tests/e2e/repo_scope.rs`.
 
 An entity belongs to the innermost module whose folder holds it, and the boot compares those of
 the modules an app imports with their tables, so a schema that is not theirs refuses it

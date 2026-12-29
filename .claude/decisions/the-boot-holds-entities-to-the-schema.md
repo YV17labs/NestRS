@@ -30,7 +30,9 @@ names any of it until apps are handed the ORM.
   still serving read behind an `Option`. An operator may withhold a write: `INSERT` is asked of
   each column the entity names, since an insert names them all, and `UPDATE` of any. A default the
   field does not say, `#[column(default)]`, may be the next release's, and until then a field left
-  `None` is a null. And a plain index missing is slow, not wrong.
+  `None` is a null. A foreign key no relation says of a column the entity reads, the tenant's apart,
+  may be the next release's too: until then what a write gives it is held to no one's rules
+  (`the-orm-holds-every-row-to-its-caller.md`). And a plain index missing is slow, not wrong.
 - An app that worked starts again after a rollback, a restart or a scale-up. So two more are said
   and pass: a `unique` whose only index holds the live rows, where the entity knows no
   `deleted_at`, and a foreign key that deletes otherwise than the relation says. A missing

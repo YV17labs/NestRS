@@ -16,6 +16,9 @@ use crate::repo_write::{RepoWrite, judged, unfound, unknown};
 /// `.from` of alone may leave it. A row gone and one that is not theirs are one answer,
 /// [`RepoError::NotFound`].
 ///
+/// Each key it gives points to a row its caller may read, or it is an
+/// [`UnknownReference`](RepoError::UnknownReference).
+///
 /// ```
 /// use nest_rs_orm::__private::Repo;
 /// use nest_rs_orm_macros::entity;

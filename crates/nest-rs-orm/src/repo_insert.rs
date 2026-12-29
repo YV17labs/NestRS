@@ -21,6 +21,9 @@ use crate::repo_write::{RepoWrite, judged, unknown};
 /// What a grant asks of any other column is judged of the row and never written. Awaited, it
 /// answers the row as the database keeps it.
 ///
+/// Each key it gives points to a row its caller may read, or it is an
+/// [`UnknownReference`](RepoError::UnknownReference).
+///
 /// `W` is `()` where `Repo::<Post>::unscoped()` makes it: its key and its dates may then be said.
 ///
 /// ```

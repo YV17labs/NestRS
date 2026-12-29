@@ -6,10 +6,11 @@ use nest_rs_database::__private::{EntityInfo, text_in_sql};
 
 use super::columns::{altered, literal};
 use super::names::{Name, Names, free};
-use super::piece::{Piece, Undone, note};
+use super::notes::{note, stops};
+use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
+use super::renames;
 use super::standing::{StandingType, Stored};
-use super::tables::{moved, stops};
 
 /// A type of labels the entities say: its labels in the order of the variants, and the first field
 /// that reads it.
@@ -118,7 +119,7 @@ pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Pi
 /// The type `old` called `new` from now on.
 pub(super) fn rename_type(reading: &Reading, old: &Name, new: &Name) -> Piece {
     let names = reading.names();
-    let (mut up, down) = moved(names, "TYPE", old, new, Names::of_type);
+    let (mut up, down) = renames::renamed(names, "TYPE", old, new, Names::of_type);
     up.insert(0, stops(&names.said(old)));
     Piece::shared(format!("rename_{}", old.name), up, down)
 }

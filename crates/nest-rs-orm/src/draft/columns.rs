@@ -5,10 +5,11 @@ use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 use super::cast::Cast;
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
+use super::notes::{FITS, HOLDS_NONE, commented, note, reads, rewrites, stops};
 use super::object::Object;
-use super::piece::{Piece, Place, Undone, commented, note};
+use super::piece::{Piece, Place, Undone};
 use super::rehearsal::Reading;
-use super::tables::{follow, stops};
+use super::renames::follow;
 
 /// What fills a column where a row is written without it.
 enum Filling {
@@ -172,28 +173,6 @@ pub(super) fn add(
     (piece, format!("added as {sql}{words}"))
 }
 
-fn rewrites(of: &str) -> String {
-    note(&format!(
-        "rewrites every row of {of}, which no one reads nor writes meanwhile"
-    ))
-}
-
-/// That a statement holds `of` for as long as it reads it.
-pub(super) fn reads(of: &str) -> String {
-    note(&format!(
-        "reads every row of {of}, which no one reads nor writes meanwhile"
-    ))
-}
-
-/// That a statement keeps `of` from being written for as long as it reads it.
-pub(super) fn reads_unwritten(of: &str) -> String {
-    note(&format!(
-        "reads every row of {of}, which no one writes meanwhile"
-    ))
-}
-
-const HOLDS_NONE: &str = "-- fails, and changes nothing, while a row holds none";
-
 /// The line giving the rows of `table` that stand the column of `entity` at `place`, which the
 /// developer writes.
 pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
@@ -240,24 +219,7 @@ pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> [Piece; 
         )],
     );
     let name = format!("validate_{}_{column}", table.name);
-    [first, validate(name, &of, &constraint, HOLDS_NONE)]
-}
-
-/// The rows of `of` that stand held to `constraint`, which each written since is already.
-pub(super) fn validate(name: String, of: &str, constraint: &str, fails: &str) -> Piece {
-    Piece::alone(
-        name,
-        vec![
-            note(&format!(
-                "reads every row of {of}, which is read and written meanwhile"
-            )),
-            fails.into(),
-            format!("ALTER TABLE {of} VALIDATE CONSTRAINT {constraint};"),
-        ],
-        Undone::By(vec![
-            "-- nothing: the constraint leaves with the file that added it".into(),
-        ]),
-    )
+    [first, Piece::validate(name, &of, &constraint, HOLDS_NONE)]
 }
 
 /// `column` null from now on, where a row holds none.
@@ -538,5 +500,3 @@ pub(super) fn retype(
     };
     (piece, words)
 }
-
-const FITS: &str = "-- fails, and changes nothing, where a value does not fit";

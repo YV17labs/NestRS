@@ -2,8 +2,9 @@
 
 use nest_rs_database::__private::{EntityInfo, ForeignKeyShape, RelationInfo};
 
-use super::columns::{name, named, reads_unwritten, validate};
+use super::columns::{name, named};
 use super::names::{Name, Suffix, derived, free};
+use super::notes::reads_unwritten;
 use super::piece::Piece;
 use super::rehearsal::Reading;
 use super::standing::StandingKey;
@@ -93,7 +94,7 @@ fn added(
 /// The rows of `table` that stand held to `constraint`.
 fn checked(reading: &Reading, table: &Name, constraint: &str) -> Piece {
     let names = reading.names();
-    validate(
+    Piece::validate(
         format!("validate_{constraint}"),
         &names.relation(table),
         &names.one(constraint),

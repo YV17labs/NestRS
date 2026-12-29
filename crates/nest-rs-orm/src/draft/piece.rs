@@ -1,6 +1,6 @@
 //! [`Piece`] — one change of the schema, and what undoes it, until a file holds it.
 
-use nest_rs_core::__private::LineSafe;
+use super::notes::{commented, note};
 
 /// Where a change stands among the files.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,6 +53,20 @@ impl Piece {
         }
     }
 
+    /// The rows of the table `of` that stand held to `constraint`, which each written since is
+    /// already.
+    pub(super) fn validate(name: String, of: &str, constraint: &str, fails: &str) -> Self {
+        let up = vec![
+            note(&format!(
+                "reads every row of {of}, which is read and written meanwhile"
+            )),
+            fails.into(),
+            format!("ALTER TABLE {of} VALIDATE CONSTRAINT {constraint};"),
+        ];
+        let down = vec!["-- nothing: the constraint leaves with the file that added it".into()];
+        Self::alone(name, up, Undone::By(down))
+    }
+
     /// What applies it on the scratch database, as one exchange.
     pub(super) fn plays(&self) -> String {
         self.rehearsed.as_ref().unwrap_or(&self.up).join("\n")
@@ -94,18 +108,4 @@ impl Piece {
 fn left(why: &str, lines: &[String]) -> Vec<String> {
     let lines = lines.iter().map(|line| commented(line));
     [note(why)].into_iter().chain(lines).collect()
-}
-
-/// `said` as a comment of its own, on its line whatever name it holds.
-pub(super) fn note(said: &str) -> String {
-    format!("-- {}", LineSafe(said))
-}
-
-/// `statement` as a comment, for the developer to correct.
-pub(super) fn commented(statement: &str) -> String {
-    let lines = statement.lines().map(|line| match line.starts_with("--") {
-        true => line.to_owned(),
-        false => format!("-- {line}"),
-    });
-    lines.collect::<Vec<_>>().join("\n")
 }

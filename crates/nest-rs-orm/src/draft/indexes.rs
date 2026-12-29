@@ -2,9 +2,9 @@
 
 use nest_rs_database::__private::IndexShape;
 
-use super::columns::reads;
 use super::names::{Name, Suffix, derived, free};
-use super::piece::{Piece, Place, note};
+use super::notes::{note, reads};
+use super::piece::{Piece, Place};
 use super::rehearsal::Reading;
 use super::standing::StandingIndex;
 

@@ -803,6 +803,28 @@ mod tests {
         }
     }
 
+    /// A value that reads what another unit carries where it is re-entered.
+    struct Looking(RequestContinuation);
+
+    impl AmbientValue for Looking {
+        fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Tenant>).is_some().then_some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_enters_another_context_where_it_is_re_entered() {
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let acme = with_ambient(Arc::new(Tenant("acme")), async { capture() }).await;
+        let looking = with_ambient(Arc::new(Looking(acme)), async { capture() }).await;
+
+        let seen = with_ambient(Arc::new(Clearance(1)), async {
+            looking.enter(|| ambient::<Looking>().is_some())
+        });
+
+        assert!(seen.await);
+    }
+
     /// A value that stands over a capture holding none, whose own grant stays its unit's.
     #[derive(Debug, PartialEq)]
     enum Rules {

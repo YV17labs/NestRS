@@ -122,15 +122,20 @@ pub(crate) fn chosen_columns<A: ActiveModelTrait>(
 /// Whether what `active` writes puts its row out of its caller's grants on its own, `chosen` being
 /// the columns its caller set. Sent, it would meet the table's unique keys before its scope, and
 /// tell of a key held out of its caller's reach. A null on a create is no value of its caller's,
-/// as [`chosen_columns`] says.
+/// as [`chosen_columns`] says, and a primary key is one on a create alone: any other write
+/// addresses its row by it.
 pub(crate) fn sends_out_of_scope<A: ActiveModelTrait>(
     action: Action,
     chosen: &[<A::Entity as EntityTrait>::Column],
     active: &A,
 ) -> bool {
     let creates = action == Action::Create;
+    let is_key = |column| <A::Entity as EntityTrait>::PrimaryKey::from_column(column).is_some();
     current_ability().is_some_and(|ability| {
         is_outside::<A::Entity>(&ability, action, chosen, &|column| {
+            if !creates && is_key(column) {
+                return None;
+            }
             let sent = match active.get(column) {
                 ActiveValue::Set(value) => value,
                 ActiveValue::Unchanged(value) if creates => value,
@@ -848,6 +853,50 @@ mod tests {
         pub(super) enum Relation {}
 
         impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    mod seat {
+        use sea_orm::entity::prelude::*;
+
+        #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+        #[sea_orm(table_name = "seats")]
+        pub(super) struct Model {
+            #[sea_orm(primary_key, auto_increment = false)]
+            pub org_id: i32,
+            #[sea_orm(primary_key, auto_increment = false)]
+            pub number: i32,
+            pub label: String,
+        }
+
+        #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+        pub(super) enum Relation {}
+
+        impl ActiveModelBehavior for ActiveModel {}
+    }
+
+    /// An update's key says which row, in its `WHERE`; a create's is written.
+    #[tokio::test]
+    async fn a_key_is_a_value_sent_by_a_create_alone() {
+        let mut held = AbilityBuilder::new();
+        held.can(Action::Manage, seat::Entity)
+            .when(|p| p.eq(seat::Column::OrgId, 1));
+        let held = Arc::new(held.build().expect("valid rules"));
+        let theirs = seat::ActiveModel {
+            org_id: Set(2),
+            number: Set(1),
+            label: Set("window".to_owned()),
+        };
+        install_ability(held, async {
+            for (action, sent) in [
+                (Action::Create, true),
+                (Action::Update, false),
+                (Action::Delete, false),
+            ] {
+                let outside = sends_out_of_scope(action, &[], &theirs);
+                assert_eq!(outside, sent, "{action:?}");
+            }
+        })
+        .await;
     }
 
     mod tombstone {

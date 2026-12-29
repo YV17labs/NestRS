@@ -54,11 +54,16 @@ app booted, answers the bare `409`. An input you write by hand names its fields
 through `CreateModel::field_for` and `UpdateModel::field_for`.
 
 A create or an update naming another tenant, `org_id` set to one the caller's grants do not
-hold, answers its `403` before the key is looked up, so the `409` never tells which slugs that
-tenant holds. The tenant must be in the key, `UNIQUE (org_id, slug)`, and the grant must pin
-`org_id` by `eq` or `is_in`: any other rule, one through
-[`related`](/security/authorization/predicates/#relational-scoping) among them, is judged after
-the key.
+hold, answers its `403` before the key is looked up, so its answer does not tell which slugs that
+tenant holds. Three things must hold, or the key answers first and the `409` still tells:
+
+- The key holds the tenant, `UNIQUE (org_id, slug)`.
+- The grant pins it by `eq` or `is_in`, not by another rule, one through
+  [`related`](/security/authorization/predicates/#relational-scoping) among them.
+- The tenant is an integer, a UUID, an enum, a boolean, bytes, or an ASCII text differing from the
+  caller's by more than case, punctuation, leading zeros, `y` for `i` or `w` for `v`: a collation
+  may hold `acme` and `ac-me` equal, so only the database can say. So it is for a date, a decimal and a
+  column written through `save_as`.
 
 A field goes by the name serde reads it under on HTTP, which the `errors` of a validation
 failure share; GraphQL spells the same key as its schema does, so a two-word field is

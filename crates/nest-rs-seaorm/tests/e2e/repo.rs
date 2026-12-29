@@ -794,6 +794,32 @@ async fn a_denial_bars_the_row_a_hook_writes() {
     );
 }
 
+/// Its key addresses a row and is written nowhere: one the caller's grants do not hold is a row
+/// out of reach, and its unit goes on.
+#[tokio::test]
+async fn an_update_of_a_row_its_grants_hold_by_key_finds_no_other() {
+    let conn = db().await;
+    let org = Uuid::now_v7();
+    let (mine, other) = (an_article(&conn, org).await, an_article(&conn, org).await);
+    let retitled = |row: &article::Model| {
+        Repo::<article::Entity>::update(article::ActiveModel {
+            id: Set(row.id),
+            title: Set("second".to_owned()),
+            ..Default::default()
+        })
+    };
+
+    let unit = with_ability(Arc::new(managing_one(org, mine.id)), async {
+        let refused = retitled(&other).await;
+        assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+        retitled(&mine).await
+    });
+
+    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+    assert_eq!(stored(&conn, &mine).await, kept);
+    assert_eq!(stored(&conn, &other).await, other);
+}
+
 /// Its unit goes on past an atomic block alone, whether the block answers for the refusal
 /// or swallows it.
 #[tokio::test]

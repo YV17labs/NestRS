@@ -1,6 +1,7 @@
 [orders]
 confirmed = "Zamówienie %{id} potwierdzone."
 greeting = "Cześć."
+total = "%{total} € do zapłaty do %{day}."
 
 [orders.items]
 one = "%{count} przedmiot"

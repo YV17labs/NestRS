@@ -137,6 +137,10 @@ url = "2.5"
 # nest-rs-i18n.
 icu_locale_core = { version = "2.4", default-features = false, features = ["alloc"] }
 icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_calendar = { version = "2.4", default-features = false }
+fixed_decimal = { version = "0.7", default-features = false }
 # The files of an app's sentences and their `%{name}`, private to nest-rs-i18n: its
 # reader and its filling alone, never its storage or its process-wide language.
 rust-i18n = "4.2"

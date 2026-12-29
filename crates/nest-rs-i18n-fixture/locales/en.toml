@@ -1,6 +1,7 @@
 [orders]
 confirmed = "Your order %{id} is confirmed."
 greeting = "Hello."
+total = "%{total} € due by %{day}."
 
 [orders.items]
 0 = "Your cart is empty."

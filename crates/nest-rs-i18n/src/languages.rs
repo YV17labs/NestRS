@@ -82,6 +82,11 @@ fn default_of(languages: &[&'static str], named: Option<&str>) -> Result<&'stati
     }
 }
 
+/// `tag` as ICU reads one; a test's own that is no tag is ICU's unknown language.
+pub(crate) fn icu(tag: &str) -> icu_locale_core::Locale {
+    icu_locale_core::Locale::try_from_str(tag).unwrap_or(icu_locale_core::Locale::UNKNOWN)
+}
+
 /// `tag`, then each wider one: `zh-Hant-TW`, `zh-Hant`, `zh`.
 pub(crate) fn widening(tag: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(tag), |tag| Some(tag.rsplit_once('-')?.0))

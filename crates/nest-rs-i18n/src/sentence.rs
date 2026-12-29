@@ -1,11 +1,12 @@
 //! Saying a sentence a `t!` holds: the text of a language, its plural form, its values.
 
-use std::fmt::Display;
+use std::fmt::{self, Display};
 
 use icu_plurals::{PluralCategory, PluralRules};
 use nest_rs_core::__private::{Locale, current_locale, default_locale, in_locale};
 
-use crate::languages::widening;
+use crate::formatted::write_number;
+use crate::languages::{icu, widening};
 
 /// What a sentence says in one language.
 #[non_exhaustive]
@@ -90,10 +91,20 @@ pub fn counted(
             Sentence::Text(text) => text,
             Sentence::Forms(forms) => form(language, forms, count),
         };
+        let count = Count(count);
         let mut said: Vec<(&str, &dyn Display)> = vec![("count", &count)];
         said.extend(values);
         fill(text, &said)
     })
+}
+
+/// A counted sentence's number, in the digits of the language it is said in.
+struct Count(i128);
+
+impl Display for Count {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_number(&self.0.into(), current_locale(), f)
+    }
 }
 
 /// Run `f` in `locale`, which the values it prints then follow, or in the reader's
@@ -139,8 +150,7 @@ fn form(language: &str, forms: &[(&'static str, &'static str)], count: i128) -> 
 
 /// The form CLDR gives `count` in `language`.
 fn category(language: &str, count: i128) -> Option<&'static str> {
-    let locale = icu_locale_core::Locale::try_from_str(language).ok()?;
-    let rules = PluralRules::try_new_cardinal((&locale).into()).ok()?;
+    let rules = PluralRules::try_new_cardinal((&icu(language)).into()).ok()?;
     Some(match rules.category_for(count) {
         PluralCategory::Zero => "zero",
         PluralCategory::One => "one",

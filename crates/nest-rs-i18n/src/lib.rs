@@ -13,6 +13,7 @@
 
 mod config;
 mod error;
+mod formatted;
 #[cfg(feature = "http")]
 mod http;
 mod languages;
@@ -21,6 +22,9 @@ mod sentence;
 
 pub use config::I18nConfig;
 pub use error::I18nError;
+pub use formatted::{
+    FormattedDate, FormattedNumber, ToDate, ToTime, date, date_time, number, time,
+};
 pub use module::{I18nModule, I18nSetup};
 pub use nest_rs_core::__private::{Locale, current_locale};
 /// Say a sentence of the crate's `locales/`, by its section and its key, in the language
@@ -46,6 +50,8 @@ pub use nest_rs_core::__private::{Locale, current_locale};
 /// - A sentence said by its number holds a text by plural form and takes `count`, a whole
 ///   number: `0` or `1` where written, then the form CLDR gives the number in the
 ///   language, then `other`.
+/// - `count` is written in the language's digits; any other number is through [`number`],
+///   and a day or a time through [`date`], [`time`] and [`date_time`].
 /// - `locale = reader` says it in that [`Locale`], or in the running unit's for a `None`.
 ///
 /// Every language holds every sentence called, with the same values; a variant,

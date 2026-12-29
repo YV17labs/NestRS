@@ -21,6 +21,12 @@ nest-rs-i18n-macros.workspace = true
 nest-rs-config.workspace = true
 # The view a unit-stage interceptor reads the request and the answer through.
 nest-rs-http = { workspace = true, optional = true }
+# What an app writes a day and a time from: public.
+chrono.workspace = true
+fixed_decimal.workspace = true
+icu_calendar.workspace = true
+icu_datetime.workspace = true
+icu_decimal.workspace = true
 icu_locale_core.workspace = true
 icu_plurals.workspace = true
 # Its filling of `%{name}`.

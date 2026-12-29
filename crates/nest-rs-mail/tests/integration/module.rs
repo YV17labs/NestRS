@@ -365,6 +365,51 @@ async fn a_listed_transport_closes_before_what_a_register_opened_for_it() {
     }
 }
 
+/// Says a last word, by a mail, as it closes.
+struct LastWord(Arc<Mailer>);
+
+struct LastWordModule;
+
+impl Module for LastWordModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory_after::<LastWord, (Mailer,), _, _>(|container| async move {
+                Ok(LastWord(container.get::<Mailer>().expect("declared")))
+            })
+            .provide_close::<LastWord, _, _>(|last| async move {
+                last.0.send(welcome()).await?;
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(
+    imports = [LastWordModule, MailModule, AmqpModule],
+    providers = [AmqpMailTransport as dyn MailTransport],
+)]
+struct LastWordBeforeThePort;
+
+#[module(
+    imports = [AmqpModule, MailModule, LastWordModule],
+    providers = [AmqpMailTransport as dyn MailTransport],
+)]
+struct LastWordAfterThePort;
+
+#[tokio::test]
+async fn what_a_factory_opened_over_the_mailer_sends_its_last_mail_before_the_transport_closes() {
+    for app in [
+        HeadlessApp::builder().module::<LastWordBeforeThePort>(),
+        HeadlessApp::builder().module::<LastWordAfterThePort>(),
+    ] {
+        let ended = ended_over_amqp(app).await;
+        assert_eq!(ended, ["mail", "transport", "channel", "connection"]);
+    }
+}
+
 #[module(
     imports = [
         MailModule::for_root(in_memory()),

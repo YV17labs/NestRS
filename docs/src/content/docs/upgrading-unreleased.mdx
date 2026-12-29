@@ -2327,8 +2327,10 @@ Complete it and your schema gains the field; drop it and the schema stays as it 
 
 ## 47. Open a controller further than the pool at the root
 
-With one `AbilityFactory` there is nothing to edit. Where two met on a request, the last
-`AuthzGuard` bound answered alone; now it answers what they all grant.
+Where two `AbilityFactory` types met on a request, the last `AuthzGuard` bound answered alone;
+now it answers what they all grant. With one factory, only
+[a replayed guard](#replaying-an-ability-guard) and
+[an interceptor narrowing around the guards](#narrowing-one-edge-around-its-guards) read otherwise.
 
 ### Binding an ability guard on each controller
 
@@ -2348,11 +2350,41 @@ its own.
 Left as it is, the controller answers `403`, fewer rows or a `null` column, visitors on
 `#[public(…)]` included.
 
-A `#[force_guards(AuthzGuard)]` replayed after a guard attached another principal answers what
-both principals are granted. Meant to widen, bind the guard attaching that principal ahead of
-the first `AuthzGuard`.
+**What to search for:** `impl AbilityFactory for`; one hit means nothing to edit here
 
-**What to search for:** `impl AbilityFactory for`; one hit means nothing to edit
+### Listing two principals at the GraphQL endpoint
+
+An `EndpointGuards<GraphqlView, …>` listing the ability guards of two `Actor` types takes a
+caller carrying one principal alone for a visitor under the other's. It served that caller by the
+last of them, and answers `UNAUTHENTICATED` now. Name both kinds of caller in one `Actor`, for
+one factory to decide:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
++#[derive(Clone)]
++pub enum Caller {
++    Reader(Claims),
++    Service(ServiceKey),
++}
++
++impl AmbientValue for Caller {}
++
+ impl AbilityFactory for AuthzAbility {
+-    type Actor = Claims;
++    type Actor = Caller;
+```
+
+The authentication guard then attaches a `Caller`, and the endpoint lists one ability guard.
+
+**What to search for:** `EndpointGuards<GraphqlView`, over two ability guards
+
+### Replaying an ability guard
+
+A `#[force_guards(AuthzGuard)]` replayed after a guard attached another principal answers what
+both principals are granted: a route answered the second's alone, a GraphQL operation, a message
+or an MCP operation the first's. Meant to widen, bind the guard attaching that principal ahead
+of the first `AuthzGuard`.
+
+**What to search for:** `#[force_guards(`, naming an ability guard
 
 ### Narrowing one edge around its guards
 
@@ -2440,6 +2472,8 @@ messages of your gateways alone says so:
 | The build says a row crosses no wire where a method answers an alias | [Step 45](#45-answer-the-wire-type-an-alias-hides) |
 | The build says `derived` names the field it serves and its type | [Step 46](#46-name-a-derived-field-and-its-type) |
 | A route answers `403`, fewer rows or a `null` column where two policies meet | [Step 47](#47-open-a-controller-further-than-the-pool-at-the-root) |
+| `/graphql` answers `UNAUTHENTICATED` to a caller it served, two ability guards at its endpoint | [Step 47](#47-open-a-controller-further-than-the-pool-at-the-root) |
+| A handler under `#[force_guards(AuthzGuard)]` answers fewer rows | [Step 47](#47-open-a-controller-further-than-the-pool-at-the-root) |
 
 ## Going further
 

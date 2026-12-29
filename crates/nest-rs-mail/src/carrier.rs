@@ -38,18 +38,19 @@ struct BoundTransport {
     named_by_a_url: bool,
 }
 
-/// The carriers whose transport of the app's own is handing a mail over here, by address:
-/// one may send by a mailer whose `FALLBACK` leads back to it.
-struct HandingOver(Vec<usize>);
+/// What transports of the app's own are handing over here, each its carrier's address and
+/// the mail's name: one may send that mail by a mailer whose `FALLBACK` leads back to it,
+/// and any other mail is one of its own.
+struct HandingOver(Vec<(usize, String)>);
 
 impl HandingOver {
-    /// `carrier` added, or its refusal where it is one of them.
-    fn entering(carrier: &MailCarrier) -> Result<Arc<Self>, MailError> {
+    /// `mail` added, handed to `carrier`, or its refusal where it is there already.
+    fn entering(carrier: &MailCarrier, mail: &str) -> Result<Arc<Self>, MailError> {
         let mut entered = ambient::<Self>().map_or_else(Vec::new, |it| it.0.clone());
-        let own = std::ptr::from_ref(carrier).addr();
+        let own = (std::ptr::from_ref(carrier).addr(), mail.to_owned());
         if entered.contains(&own) {
             return Err(MailError::unavailable(
-                "its transport is handing a mail over by a mailer that leads back to it",
+                "its transport is handing this mail over by a mailer that leads back to it",
             ));
         }
         entered.push(own);
@@ -59,7 +60,7 @@ impl HandingOver {
 
 impl AmbientValue for HandingOver {
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
-        // What the transport may wait on, never a listener it leaves behind.
+        // What the transport may wait on: a commit's listeners are told once it ended.
         matches!(into, Continuation::Batch | Continuation::Task).then_some(self)
     }
 }
@@ -147,7 +148,7 @@ impl MailCarrier {
         self.within(cut, wait, Some(delivery.message().name()), async {
             let transport = self.bound()?;
             let Some(smtp) = self.smtp() else {
-                let entered = HandingOver::entering(self)?;
+                let entered = HandingOver::entering(self, delivery.message().name())?;
                 return self.noted(with_ambient(entered, transport.deliver(delivery)).await);
             };
             // Its place is held until a failure is noted, else a mail waiting for it would
@@ -257,8 +258,9 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn what_a_transport_hands_over_reaches_a_task_it_waits_on_and_no_listener() {
-        with_ambient(Arc::new(HandingOver(vec![1])), async {
+    async fn what_a_transport_hands_over_reaches_a_task_and_no_commit_s_listener() {
+        let handing_over = HandingOver(vec![(1, "WelcomeMail".to_owned())]);
+        with_ambient(Arc::new(handing_over), async {
             let stands = async || ambient::<HandingOver>().is_some();
             for (into, stood) in [(Continuation::Task, true), (Continuation::Commit, false)] {
                 let carried = TaskContext::capture(into).carry(stands());

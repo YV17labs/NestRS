@@ -1,14 +1,18 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_config::{Environment, Namespaced as _, var_name};
-use nest_rs_core::{Instance, Instanced, Unnamed, async_trait, injectable, instance, module};
+use nest_rs_core::{
+    Instance, Instanced, TaskContext, Unnamed, async_trait, injectable, instance, module,
+};
+use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailTransport,
-    Mailer,
+    Mailer, mail,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, printed};
+use tokio::task::JoinHandle;
 
 use crate::module::{AcmeMailTransport, block_on, refused_at_boot};
 use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
@@ -527,6 +531,103 @@ async fn a_mailer_whose_transport_sends_by_one_falling_back_to_it_is_not_asked_a
     down.store(false, Ordering::SeqCst);
     let sent = mailer::<Unnamed>(&app).send(welcome()).await;
     sent.expect("the next mail is another one");
+}
+
+#[mail(subject = "A mail left", text = "It left.")]
+struct AuditMail;
+
+fn audit() -> MailMessage {
+    AuditMail.to("audit@home.test").expect("a mail")
+}
+
+#[derive(Clone)]
+struct WelcomedEvent;
+
+/// Takes every mail, and has each welcome audited by another: a listener it waits on sends
+/// one by this very mailer, and a task it leaves one by a mailer falling back to it.
+#[injectable]
+struct AuditedMailTransport {
+    #[inject]
+    letters: Arc<Mailer<Newsletter>>,
+    #[inject]
+    bus: Arc<EventBus>,
+    left: Mutex<Option<JoinHandle<Result<MailReceipt, MailError>>>>,
+}
+
+#[async_trait]
+impl MailTransport for AuditedMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        if delivery.message().name() == welcome().name() {
+            self.bus.emit(WelcomedEvent).await;
+            let letters = Arc::clone(&self.letters);
+            let sending = async move { letters.send(audit()).await };
+            let left = tokio::spawn(TaskContext::current().carry(sending));
+            *self.left.lock().expect("lock") = Some(left);
+        }
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+}
+
+#[injectable]
+struct AuditListener {
+    #[inject]
+    mailer: Arc<Mailer>,
+    sent: Mutex<Option<Result<MailReceipt, MailError>>>,
+}
+
+#[listeners]
+impl AuditListener {
+    #[on_event]
+    async fn on_welcomed(&self, _: WelcomedEvent) {
+        let sent = self.mailer.send(audit()).await;
+        *self.sent.lock().expect("lock") = Some(sent);
+    }
+}
+
+#[module(
+    imports = [EventsModule, MailModule, MailModule<Newsletter>],
+    providers = [AuditedMailTransport as dyn MailTransport, AuditListener],
+)]
+struct AuditedModule;
+
+/// An app that audits, `Newsletter`'s server down and falling back to the audited one, once
+/// a welcome left.
+async fn audited() -> HeadlessApp {
+    let app = HeadlessApp::builder()
+        .provide(sending())
+        .provide(Instanced::<Newsletter, MailConfig>::from(handing_to(
+            "default",
+        )))
+        .provide_dyn(down_for_now().1 as Arc<dyn MailTransport<Newsletter>>)
+        .module::<AuditedModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let sent = mailer::<Unnamed>(&app).send(welcome()).await;
+    sent.expect("the welcome leaves");
+    app
+}
+
+#[tokio::test]
+async fn a_task_a_transport_leaves_sends_another_mail_by_a_mailer_falling_back_to_it() {
+    let app = audited().await;
+    let transport = app.container().get::<AuditedMailTransport>();
+    let left = transport.expect("listed").left.lock().expect("lock").take();
+    let sent = left.expect("a task").await.expect("joined");
+    sent.expect("another mail is not the one being handed over");
+}
+
+#[tokio::test]
+async fn a_listener_a_transport_waits_on_sends_another_mail_by_its_mailer() {
+    let app = audited().await;
+    let listener = app.container().get::<AuditListener>().expect("listed");
+    let sent = listener.sent.lock().expect("lock").take();
+    sent.expect("heard")
+        .expect("another mail is not the one being handed over");
 }
 
 #[tokio::test]

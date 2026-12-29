@@ -449,14 +449,12 @@ costs grow by one operand each, whatever the rules read. Under one policy the li
 and its SQL is unchanged. A list and not a pair of abilities, whose reads and drop took a
 stack frame a narrowing: 1,500 of them aborted a thread of 256 KiB.
 
-**The columns are read by pair, without the pairs.** A row meets a grant of one set with each
-of the other, and a pair is decided where both are: `Met::and` folds that from what each set
-shares, or a column one set shows by a grant the row decides would be shown past a set that
-decides the row by a relation. Two answers are not the product's. A set no grant of which
-admits the row refuses it, where a pair of a `NULL` compared and a relation read as undecided
-and a write's reply showed the row. And rules given again are held once: the product then
-withheld what a grant that `NULL` rules out withholds, while the row shows what the rules
-show alone. The 7.x line keeps both, as its release answered.
+Each set judges a row alone: all of them must allow it, and it shows the columns every one
+shows. So several policies never show more than one does, by construction, and never hide
+what each shows. The product, which the 7.x line keeps as its release answered, gave both
+wrong: a pair of a `NULL` compared and a relation read as undecided, so a write's reply
+showed a row the first policy refuses, and a column one policy shows by a grant the row
+decides and the other by a relation was withheld from a caller each shows it to.
 
 A test's socket names the policy its ability stands for
 (`GraphqlSocketBuilder::ability::<F>`): an ability naming none reads as holding every one,
@@ -471,6 +469,8 @@ and a second guard narrowed nothing there.
 - **A bound on how many narrowings nest**: growth is linear, and `max_depth`,
   `max_complexity` and the list sizes hold the depth already.
 - **Dropping a set to hold the list**: what is left reads wider than what was asked.
+- **The columns of the product, folded pair by pair without the pairs**: a column each policy
+  shows would hide where both hold, for no rule anyone wrote.
 
 **Limits:** a task that spawns its successor inside the `with_ability` it runs under adds one
 rule set a hop, so it spawns it outside. The abilities a narrowing keeps for its neighbours

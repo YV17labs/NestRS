@@ -456,8 +456,8 @@ dependency cycle.** What they guarantee:
 - **Every narrowing holds its rule sets side by side** (`Ability`): a guard over
   another policy (`AuthzGuard<F>` at a unit whose request ran under another
   factory's), `with_ability`, a capture re-entered. A row meets each one's condition,
-  so a host opens nothing its endpoint refuses, and rules already held add none; its
-  columns are read by pair of grants (`Met::and`), never set by set; the
+  so a host opens nothing its endpoint refuses, shows the columns each one alone shows,
+  and rules already held add none; the
   sets are never multiplied out, capped nor dropped
   (`.claude/decisions/repo-hands-out-no-connection.md`, 2026-12-29). The ability holds
   the policies applied to it, one of which changes nothing again, and keeps what it was

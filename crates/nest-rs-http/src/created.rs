@@ -3,9 +3,11 @@
 use std::fmt::Display;
 
 use http::StatusCode;
+use nest_rs_core::__private::Holds;
 
 use crate::location::set_created_location;
 use crate::response::{IntoResponse, Response};
+use crate::view::HttpView;
 
 /// A `201 Created` answer: `body`, and the `Location` of what the request
 /// created (RFC 9110 §15.3.2).
@@ -66,6 +68,11 @@ impl<T> Created<T> {
 /// `Location`, which needs the path the caller addressed.
 #[derive(Clone)]
 struct CreatedAt(String);
+
+impl<T> Holds<HttpView> for Created<T> {
+    type Held = T;
+    type Beside<Left> = Left;
+}
 
 impl<T: IntoResponse> IntoResponse for Created<T> {
     fn into_response(self) -> Response {

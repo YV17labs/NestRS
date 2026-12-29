@@ -718,6 +718,13 @@ fn root_output(sig: &Signature, root: RootKind) -> syn::ReturnType {
     }
 }
 
+/// The item of `value`, a stream a type names.
+fn answered_item(value: &Type) -> Type {
+    syn::parse_quote_spanned! {value.span()=>
+        <#value as ::nest_rs_graphql::async_graphql::futures_util::Stream>::Item
+    }
+}
+
 /// The item a `#[subscription]` returning the `impl` type `stream` yields, read
 /// as async-graphql reads it: the `Item` its last trait bound names, else that
 /// bound's `Stream::Item`.
@@ -1103,11 +1110,22 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         let tail = tail_args(&sig);
         scoped_params.extend(scoped_types(&tail).map(|ty| (cfgs.clone(), ty)));
         let ambient = ambient_type_ids(tail.iter().map(|(_, ty, _)| ty));
+        let value = returned(&method.sig).value();
+        // An `impl Stream`'s own bound spells its item.
+        let item = (verb_attr.path().is_ident("subscription")
+            && !matches!(value, Type::ImplTrait(_)))
+        .then(|| answered_item(&value));
         let answers: Vec<&Type> = return_type(&method.sig.output)
             .into_iter()
             .chain(derived.iter().map(|field| &field.into))
+            .chain(&item)
             .collect();
-        sites.push(no_row_answered(&method_name, &cfgs, &answers));
+        sites.push(no_row_answered(
+            &method_name,
+            &cfgs,
+            &answers,
+            &quote!(::nest_rs_graphql::GraphqlView),
+        ));
         sites.push(no_tail_decoded(&method_name, &cfgs, &method.sig.inputs));
 
         if is_field {

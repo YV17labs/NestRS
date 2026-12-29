@@ -1198,7 +1198,12 @@ fn operation_sites(self_ty: &Type, base: &syn::Ident, operations: &Operations) -
             }),
             class_gate: class_gate(&op.posture),
         });
-        let no_row = no_row_answered(method, cfgs, return_type(&op.sig.output).as_slice());
+        let no_row = no_row_answered(
+            method,
+            cfgs,
+            return_type(&op.sig.output).as_slice(),
+            &quote!(::nest_rs_mcp::McpView),
+        );
         let no_tail = no_tail_decoded(method, cfgs, &op.sig.inputs);
         quote! {
             #handler

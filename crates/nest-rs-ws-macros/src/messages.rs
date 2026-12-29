@@ -259,6 +259,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             &method.sig.ident,
             &cfgs,
             return_type(&method.sig.output).as_slice(),
+            &quote!(::nest_rs_ws::WsView),
         ));
         sites.push(no_tail_decoded(
             &method.sig.ident,

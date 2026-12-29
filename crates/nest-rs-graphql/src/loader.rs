@@ -164,7 +164,7 @@ impl<L> DataLoader<L> {
 
 /// What judges a key the running unit asks for, withheld where its own reads are.
 fn judging() -> AnswerContext {
-    AnswerContext::capture().withheld_alike()
+    AnswerContext::asked_of_a_batch().withheld_alike()
 }
 
 /// A key, and what judges the field that asked for it.

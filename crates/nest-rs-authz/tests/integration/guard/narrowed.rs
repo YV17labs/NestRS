@@ -29,13 +29,13 @@ use crate::graphql::query;
 use crate::widget::{self, Widget};
 
 #[derive(Clone)]
-struct Reader;
+pub(super) struct Reader;
 
 impl AmbientValue for Reader {}
 
 #[injectable]
 #[derive(Default, Layer)]
-struct IdentifiesReader;
+pub(super) struct IdentifiesReader;
 
 #[async_trait]
 impl Guard for IdentifiesReader {

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
-use crate::expression::Expr;
+use crate::expression::{Expr, written};
 use crate::relation::Related;
 use crate::sql::{Row, Sql, operator};
 use crate::table;
@@ -267,7 +267,7 @@ impl Node {
                 sql.push(if null { " IS NULL" } else { " IS NOT NULL" });
             }
             Self::Holds(held) => held.write(sql),
-            Self::Sure(texts, slots) => Expr::Written(texts, slots).write(sql),
+            Self::Sure(texts, slots) => written(texts, slots, sql),
             Self::All(nodes) => group(nodes, " AND ", "TRUE", sql),
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
             Self::Not(node) => {

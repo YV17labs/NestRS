@@ -114,6 +114,17 @@ async fn a_commit_nothing_answers_is_in_doubt_and_said_once() {
     }
 }
 
+/// Nothing it did can stand, so it is worth another run.
+#[tokio::test]
+async fn a_unit_that_only_read_is_worth_another_run_where_its_commit_is_lost() {
+    let peer = PostgresPeer::start().await;
+    peer.script(|script| script.replies = vec![("COMMIT", Reply::Lost)]);
+    let read = unit(peer.pool(), TransactionPolicy::PerUnit, async {
+        asked().await.is_ok()
+    });
+    assert!(read.await.is_err_and(|why| why.retryable));
+}
+
 #[tokio::test]
 async fn a_rollback_nothing_answers_lets_the_failure_stand() {
     let (clock, logs) = (StillClock::hold(), LogCapture::install());
@@ -296,6 +307,46 @@ async fn a_unit_answers_how_its_transaction_ended_however_long_each_wait() {
         clock.advance_until(|| unit.is_finished()).await;
         assert_eq!(unit.await.expect("a unit that ends"), Ok(succeeds));
         assert!(logs.events_at(tracing::Level::ERROR).is_empty());
+    }
+}
+
+/// Nothing of it was sent, so nothing is undone: not its unit's transaction, nor its block's, nor
+/// what either is opened in.
+#[tokio::test]
+async fn a_write_cut_while_it_waits_condemns_nothing() {
+    let clock = StillClock::hold();
+    for nested in [false, true] {
+        let peer = PostgresPeer::start().await;
+        let pool = pool_on(DatabaseConfig {
+            max_connections: 1,
+            ..peer.config()
+        });
+        // The unit's own waits for a connection, and its block's for the turn of its unit.
+        let lent = match nested {
+            false => Some(pool.lease().await.expect("a connection")),
+            true => None,
+        };
+        let unit = tokio::spawn(unit(pool, TransactionPolicy::PerUnit, async move {
+            let cut = async || {
+                let cut = timeout(Duration::from_secs(1), write_alone()).await;
+                cut.expect_err("it waits");
+            };
+            if !nested {
+                cut().await;
+                drop(lent);
+                return true;
+            }
+            let kept = UnitTurn::to_read().await.expect("a unit runs here");
+            let block = atomic(async {
+                cut().await;
+                drop(kept);
+                Ok::<_, AtomicError>(())
+            });
+            block.await.expect("it sent nothing");
+            true
+        }));
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), Ok(true), "{nested}");
     }
 }
 

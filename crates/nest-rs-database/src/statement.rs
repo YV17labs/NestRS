@@ -53,6 +53,8 @@ pub(crate) struct Binding {
     pub(crate) read: Option<usize>,
     /// What each row it answers holds after them.
     pub(crate) beside: Vec<SqlType>,
+    /// Whether it holds SQL written out, which may call what writes.
+    pub(crate) calls: bool,
 }
 
 impl Binding {
@@ -113,6 +115,15 @@ impl Statement {
             collection,
             text: Cow::Borrowed(text),
             bound: None,
+        }
+    }
+
+    /// Whether it may change what the database holds: a read may, by a function its SQL calls.
+    pub(crate) fn may_write(&self) -> bool {
+        match self.kind {
+            Kind::Write => true,
+            Kind::Read => self.bound.as_ref().is_some_and(|bound| bound.calls),
+            _ => false,
         }
     }
 

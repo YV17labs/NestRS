@@ -84,6 +84,7 @@ impl Sql {
                 written: Vec::new(),
                 read: None,
                 beside: Vec::new(),
+                calls: false,
             },
             row: Row::Of(1),
             tables: 1,
@@ -116,6 +117,11 @@ impl Sql {
     /// Say that each row it answers holds a `sql` after its columns, which is written next.
     pub(crate) fn answers(&mut self, sql: SqlType) {
         self.bound.beside.push(sql);
+    }
+
+    /// Say that it holds SQL written out, which may call what writes.
+    pub(crate) fn calls(&mut self) {
+        self.bound.calls = true;
     }
 
     /// Say that what follows is written into the column at `place`, or into none.

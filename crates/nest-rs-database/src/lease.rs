@@ -29,6 +29,9 @@ pub struct Lease {
     transaction: Transaction,
     /// What stands around the level open last, the transaction itself first.
     around: Vec<Transaction>,
+    /// Whether a statement that may write was sent since the last `BEGIN`: else a `COMMIT` nothing
+    /// answers leaves nothing to doubt.
+    wrote: bool,
     /// Whether its connection came idle and nothing ran on it yet: it may have been
     /// lost since it last answered, without the pool knowing.
     untried: bool,
@@ -89,6 +92,7 @@ impl Lease {
             connection,
             transaction: Transaction::Closed,
             around: Vec::new(),
+            wrote: false,
             untried,
             place: Some(place),
         }
@@ -188,15 +192,6 @@ impl Lease {
         &mut self,
         work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.alone(true, work).await
-    }
-
-    /// The same, `writes` saying whether `work` leaves anything to doubt.
-    async fn alone<T, E: From<EngineError>>(
-        &mut self,
-        writes: bool,
-        work: impl AsyncFnOnce(&mut Self) -> Result<T, E>,
-    ) -> Result<T, E> {
         if self.transaction != Transaction::Closed {
             return work(self).await;
         }
@@ -204,7 +199,7 @@ impl Lease {
         match work(self).await {
             Ok(done) => match self.end(true).await {
                 Ok(()) => Ok(done),
-                Err(met) if writes && self.in_doubt() => {
+                Err(met) if self.in_doubt() => {
                     unanswered(WRITE, &met);
                     Err(met.in_doubt().into())
                 }
@@ -254,7 +249,8 @@ impl Lease {
         }
     }
 
-    /// Whether its `COMMIT` was sent, and nothing says that it was made.
+    /// Whether its `COMMIT` was sent over what it may have written, and nothing says that it was
+    /// made.
     pub(crate) fn in_doubt(&self) -> bool {
         self.transaction == Transaction::InDoubt
     }
@@ -266,7 +262,7 @@ impl Lease {
             met.class(),
             ErrorClass::ConnectionLost | ErrorClass::Unanswered
         );
-        lost && (met.code().is_none() || self.pool.dialer.config.pooler.is_some())
+        self.wrote && lost && (met.code().is_none() || self.pool.dialer.config.pooler.is_some())
     }
 
     /// Whether what it holds can no longer be kept, and then whether the same thing asked again
@@ -306,7 +302,7 @@ impl Lease {
         };
         let alone = writes || self.pool.dialer.config.pooler.is_some();
         if alone && statement.bound.is_some() {
-            return self.alone(writes, run).await;
+            return self.in_transaction(run).await;
         }
         run(self).await
     }
@@ -352,6 +348,7 @@ impl Lease {
         let started = Instant::now();
         let operation = operation(&self.pool.dialer, statement);
         let stood = self.transaction;
+        self.wrote = statement.may_write() || self.wrote && statement.kind != Kind::Begin;
         // Until it answers: a caller giving up on it does not know what it did.
         match (statement.kind, stood) {
             (Kind::Write, Transaction::Open { .. }) => {
@@ -360,7 +357,7 @@ impl Lease {
                     missing: true,
                 };
             }
-            (Kind::Commit, _) => self.transaction = Transaction::InDoubt,
+            (Kind::Commit, _) if self.wrote => self.transaction = Transaction::InDoubt,
             _ => {}
         }
         let answer = self.sent(statement).await;

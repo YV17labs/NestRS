@@ -76,8 +76,9 @@ what follows, then performance.
   the database costs it nothing. A level of it is a savepoint only where the app writes `atomic`.
 - It commits where its body succeeds, no statement of it failed, no write of it was refused or
   dropped before its answer, and no handle on it outlives it. A body that reports a success over one
-  of these gets the unit's failure. A read given up on is heard to its end: one that fails undoes
-  what it ran in, as any other does.
+  of these gets the unit's failure. A write given up on before it was sent, as it waits for its turn
+  or for the transaction to open, undoes nothing, in a unit as in a block. A read given up on is
+  heard to its end: one that fails undoes what it ran in, as any other does.
 - A failure in an `atomic` block undoes that block alone. One dropped open, or that the server does
   not settle, leaves what is around it able only to roll back; where the connection was lost there,
   the unit is worth another run.
@@ -88,6 +89,9 @@ what follows, then performance.
   So is one whose caller stopped waiting, where the unit then fails. It is one answer for a unit, for
   a block in a transaction of its own and for a lone write on the pool, and the marker is in the
   error's chain, where the queue looks for it.
+- Where the transaction only read, a `COMMIT` nothing answers is a connection lost, worth another
+  run: nothing it did can stand. A `SELECT` may call a function that writes, so one holding SQL
+  written out (`condition!`, `expression!`, a computed value) is no read there.
 - A `COMMIT` of a transaction that failed is answered by an undo, with no error
   (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
   the savepoint is refused if the transaction failed. It costs no round trip.

@@ -96,27 +96,33 @@ impl Expr {
                 held.write(sql);
                 sql.push(")");
             }
-            // The one writer of a literal, always between parentheses of its own.
             Self::Written(texts, slots) => {
-                let mut slots = slots.into_iter();
-                sql.push("(");
-                for text in texts {
-                    sql.push(text);
-                    match slots.next() {
-                        // A `[1]` written past it would otherwise be read as part of its type.
-                        Some(bound @ (Self::Value(_) | Self::Given(_))) => {
-                            sql.push("(");
-                            bound.write(sql);
-                            sql.push(")");
-                        }
-                        Some(slot) => slot.write(sql),
-                        None => {}
-                    }
-                }
-                sql.push(")");
+                sql.calls();
+                written(texts, slots, sql);
             }
         }
     }
+}
+
+/// Write `texts`, each slot between two of them: the one writer of a literal, always between
+/// parentheses of its own.
+pub(crate) fn written(texts: &'static [&'static str], slots: Vec<Expr>, sql: &mut Sql) {
+    let mut slots = slots.into_iter();
+    sql.push("(");
+    for text in texts {
+        sql.push(text);
+        match slots.next() {
+            // A `[1]` written past it would otherwise be read as part of its type.
+            Some(bound @ (Expr::Value(_) | Expr::Given(_))) => {
+                sql.push("(");
+                bound.write(sql);
+                sql.push(")");
+            }
+            Some(slot) => slot.write(sql),
+            None => {}
+        }
+    }
+    sql.push(")");
 }
 
 /// A value of type `T` the database computes for each row of `E`: a generated column,

@@ -8,13 +8,15 @@ use std::time::Duration;
 use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, ErrorClass, InstalledSavepoint,
-    Statement, UnitTurn, with_executor,
+    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, Entity as _, ErrorClass,
+    InstalledSavepoint, Pooler, Statement, UnitTurn, with_executor,
 };
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
     after_commit, atomic, current_executor, run_unit,
 };
+use nest_rs_orm::__private::Repo;
+use nest_rs_orm_macros::{condition, entity};
 use nest_rs_testing::{CapturedEvent, EphemeralDatabase, LogCapture, wait_for, wait_until};
 use tokio::time::timeout;
 
@@ -669,6 +671,49 @@ async fn a_conflict_met_at_the_commit_or_before_it_may_be_run_again() {
     let ended = timeout(Duration::from_secs(20), skews).await;
     ended.expect("neither is left waiting for the other");
     assert_eq!(met.load(Ordering::Relaxed), 1, "one of the two starts over");
+}
+
+#[expect(dead_code, reason = "no row of it is read")]
+#[entity(table = "notes")]
+struct Note {
+    id: i32,
+}
+
+/// Nothing a read did can stand, so its unit is worth another run where its commit is lost; but a
+/// `SELECT` may call what writes, and SQL written out is no such read.
+#[tokio::test]
+async fn a_unit_is_in_doubt_over_a_read_only_where_its_sql_may_write() {
+    const END: &str = "(SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity \
+                        WHERE datname = current_database() AND state = 'idle in transaction')";
+    let database = notes().await;
+    // Behind a pooler, whose word for a session that ended says nothing of its commit.
+    let pool = DatabasePool::new(&DatabaseConfig {
+        url: database.url().into(),
+        pooler: Some(Pooler::Transaction),
+        ..DatabaseConfig::default()
+    });
+    let pool = pool.expect("a URL it takes");
+    for (condition, in_doubt) in [
+        (Note::id.gte(10), false),
+        (condition!("nextval('notes_id_seq') > 0"), true),
+    ] {
+        let select = Repo::<Note>::unscoped().filter(condition);
+        let ended = unit(&pool, PerUnit, async {
+            let mut turn = UnitTurn::to_read().await?;
+            let statement = select
+                .statement()
+                .expect("everyone's rows ask for no caller");
+            turn.lease().await?.answered(statement, Note::read).await?;
+            assert_eq!(asked(&database, END).await, 1);
+            Ok(())
+        });
+        let why = match ended.await {
+            Err(Failed::Unit(why)) => why,
+            ended => panic!("its session ended before its commit: {ended:?}"),
+        };
+        assert_eq!(why == UnhonouredError::IN_DOUBT, in_doubt);
+        assert_eq!(why.retryable, !in_doubt);
+    }
 }
 
 #[tokio::test]

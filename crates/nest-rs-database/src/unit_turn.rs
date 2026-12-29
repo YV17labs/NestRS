@@ -1,5 +1,6 @@
 //! [`UnitTurn`] — the running unit's turn, which each of its statements takes.
 
+use std::mem;
 use std::sync::Arc;
 
 use tokio::sync::OwnedMutexGuard;
@@ -81,10 +82,15 @@ impl UnitTurn {
             On::Transaction {
                 transaction,
                 stands,
-            } => transaction.begun(stands).await.inspect_err(|met| {
-                // Never sent: the block goes on, and may ask again.
-                *writing &= met.class() != ErrorClass::NoTurn;
-            }),
+            } => {
+                // Cut, or refused its turn, as it waits: nothing of it was sent, so it condemns
+                // nothing, and may be asked again.
+                let writes = mem::take(writing);
+                let begun = transaction.begun(stands).await;
+                let unsent = |met: &EngineError| met.class() == ErrorClass::NoTurn;
+                *writing = writes && !begun.as_ref().is_err_and(unsent);
+                begun
+            }
         }
     }
 

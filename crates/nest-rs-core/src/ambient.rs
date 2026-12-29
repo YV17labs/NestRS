@@ -227,6 +227,12 @@ impl Entry {
         (self.carry)(Arc::clone(&self.value), Continuation::Answer).map(|value| self.holding(value))
     }
 
+    /// Whether what it hands a batch is its very value.
+    fn hands_a_batch_itself(&self) -> bool {
+        (self.carry)(Arc::clone(&self.value), Continuation::Batch)
+            .is_some_and(|handed| Arc::ptr_eq(&handed, &self.value))
+    }
+
     /// The same value's entry, holding `value` in its place.
     fn holding(&self, value: Erased) -> Self {
         Self {
@@ -355,9 +361,23 @@ impl Entries {
     /// values of the unit these were opened in, does not hold already: what the
     /// unit's own stages attached. `None` when nothing does.
     pub(crate) fn answered(&self, opened_in: Option<&Self>) -> Option<Self> {
+        self.judging_but(|entry| opened_in.is_some_and(|held| held.holds(entry)))
+    }
+
+    /// What judges the code these belong to and `batch`, the values the work it asks runs
+    /// under, does not stand for: one `batch` holds too crosses where it hands a
+    /// [`Batch`](Continuation::Batch) another value, or nothing. `None` when nothing does.
+    pub(crate) fn asked(&self, batch: Option<&Self>) -> Option<Self> {
+        self.judging_but(|entry| {
+            batch.is_some_and(|held| held.holds(entry)) && entry.hands_a_batch_itself()
+        })
+    }
+
+    /// Each value as it judges an answer, but those `skips` names; `None` when none is left.
+    fn judging_but(&self, skips: impl Fn(&Entry) -> bool) -> Option<Self> {
         let mut crossing = Self::default();
         for entry in self.iter().filter_map(Entry::judging) {
-            if !opened_in.is_some_and(|held| held.holds(&entry)) {
+            if !skips(&entry) {
                 crossing.push(entry);
             }
         }

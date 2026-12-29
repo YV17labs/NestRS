@@ -954,6 +954,30 @@ mod tests {
         assert_eq!(both, Ok(Some(("nobody", true))));
     }
 
+    /// The very value the request handed the batch, asked under: it hands a batch what its own
+    /// `carry` says all the same.
+    #[tokio::test]
+    async fn a_key_asked_under_the_value_the_batch_holds_reads_as_what_it_hands_one() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let asked_as_deputy = |deputy: Arc<Clerk>| {
+            let manager = Arc::new(Clerk {
+                name: "manager",
+                delegate: Some(Arc::clone(&deputy)),
+            });
+            let request = nest_rs_core::with_ambient(manager, async {
+                let loader = data_loader(ReadByClerk, &batches());
+                nest_rs_core::with_ambient(deputy, loader.load_one(1)).await
+            });
+            nest_rs_core::with_request_scope(None, correlation(), request)
+        };
+
+        let handing_none = asked_as_deputy(Clerk::alone("deputy")).await;
+        let delegating = asked_as_deputy(Clerk::delegating("deputy", "intern")).await;
+
+        assert_eq!(handing_none, Ok(Some(("deputy", true))));
+        assert_eq!(delegating, Ok(Some(("intern", false))));
+    }
+
     /// How far down its holder reads, a batch one step less, built where it crosses.
     struct Depth(u8);
 

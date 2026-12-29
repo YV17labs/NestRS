@@ -369,14 +369,14 @@ impl AnswerContext {
     }
 
     /// Capture what judges the code running here and what `batch`, the unit the work it asks
-    /// runs as, does not hold already: the very values, which tell the work asked under each
-    /// apart, and that work runs under what they [hand a batch](Self::handed_to_a_batch). It
-    /// reads under no value `batch` alone holds: where one judges what this code answers and none
-    /// it holds of that type does, its reads are withheld.
+    /// runs as, does not stand for already: the very values, which tell the work asked under
+    /// each apart, and that work runs under what they [hand a batch](Self::handed_to_a_batch).
+    /// It reads under no value `batch` alone holds: where one judges what this code answers and
+    /// none it holds of that type does, its reads are withheld.
     pub fn asked_of(batch: Option<&RequestContinuation>) -> Self {
         let batch = batch.map(|batch| &batch.0.ambient);
         let asked = |own: &Entries| {
-            let held = own.answered(batch);
+            let held = own.asked(batch);
             match batch {
                 Some(batch) if batch.judges_beyond(own) => {
                     Some(held.unwrap_or_default().withholding_reads())

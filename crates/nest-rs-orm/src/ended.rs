@@ -66,6 +66,11 @@ impl Ended {
         Self::failed("nothing was run").with("why", why)
     }
 
+    /// Refused or failed before a file was written.
+    pub(crate) fn unwritten(why: impl ToString) -> Self {
+        Self::failed("nothing was written").with("why", why)
+    }
+
     /// `name` holds `value`, whatever it held before.
     pub(crate) fn with(mut self, name: &'static str, value: impl ToString) -> Self {
         debug_assert!(FIELDS.contains(&name), "`{name}` is no field of the list");

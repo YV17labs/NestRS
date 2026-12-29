@@ -15,6 +15,7 @@ mod sqlstate;
 mod status;
 mod wipe;
 
+pub(crate) use failure::lost;
 pub use migration::{Down, Migration, Part};
 pub(crate) use record::CREATE;
 pub(crate) use run::apply_all;

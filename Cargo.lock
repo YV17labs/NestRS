@@ -3370,12 +3370,14 @@ dependencies = [
  "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-testing",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

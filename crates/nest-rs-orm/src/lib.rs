@@ -5,6 +5,11 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
+#[expect(
+    dead_code,
+    reason = "what changes a table that stands reads the rest of it"
+)]
+mod draft;
 mod ended;
 mod error;
 mod insertion;
@@ -32,6 +37,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
+    pub use crate::draft::{DraftFile, Outcome, drafted};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::insertion::Insertion;

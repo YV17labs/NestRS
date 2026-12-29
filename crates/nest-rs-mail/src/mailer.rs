@@ -196,7 +196,7 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     if let Some(signer) = mailer.signer() {
         signer.announce(mailer.own.instance());
     }
-    if mailer.own.is_the_apps() {
+    if mailer.own.is_the_apps() && !mailer.own.is_doubled() {
         report_unread(container, &mailer)?;
     }
     Ok(())

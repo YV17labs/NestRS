@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use nest_rs_config::{config, var_name};
 use nest_rs_core::{
-    ContainerBuilder, Instance, Instanced, Module, Registering, async_trait, injectable, instance,
-    module,
+    ContainerBuilder, Instance, Instanced, Module, Registering, Secret, async_trait, injectable,
+    instance, module,
 };
 use nest_rs_database::{
     AtomicBlock, Deferred, Executor, HeldTransaction, Holds, OpenUnit, Outbox, OutboxError,
@@ -18,7 +18,7 @@ use nest_rs_database::{
 };
 use nest_rs_encryption::{Encrypter, EncryptionConfig, EncryptionKey};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailQueue, MailReceipt,
+    MailConfig, MailDelivery, MailDkim, MailError, MailMessage, MailModule, MailQueue, MailReceipt,
     MailTransport, Mailer, mail,
 };
 use nest_rs_queue::{
@@ -748,6 +748,53 @@ async fn a_transport_built_all_the_same_is_closed_with_the_app_the_capture_recor
         assert_eq!(TRANSPORTS_CLOSED.load(Ordering::SeqCst), 0, "{built}");
         app.close().await;
         assert_eq!(TRANSPORTS_CLOSED.swap(0, Ordering::SeqCst), 1, "{built}");
+    }
+}
+
+#[tokio::test]
+async fn the_capture_holds_a_sender_to_the_signed_domain_where_the_server_it_stands_for_signs() {
+    let signing = || {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).expect("a key");
+        let config = MailConfig {
+            dkim: MailDkim {
+                selector: "s2026".into(),
+                key: Secret::new(key.serialize_pem()),
+                ..MailDkim::default()
+            },
+            ..sending()
+        };
+        HeadlessApp::builder()
+            .provide(config)
+            .provide(Instanced::<Newsletter, MailConfig>::from(sending()))
+            .mail_capture()
+    };
+    let outside = || {
+        let mail = published().with_from("news@letters.test");
+        mail.expect("an address")
+    };
+
+    let by_its_url = signing().module::<SendingModule>();
+    let app = by_its_url.build_headless().await.expect("boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let refused = mailer.send(outside()).await.expect_err("held");
+    assert!(refused.is_permanent(), "{refused:?}");
+    app.mail().assert_nothing_sent();
+
+    for (its_own, app) in [
+        ("listed", signing().module::<ListedSendingModule>()),
+        ("declared", signing().module::<VendorSendingModule>()),
+        ("opened", signing().module::<OpenedVendorSendingModule>()),
+        (
+            "seeded",
+            signing()
+                .provide_dyn::<dyn MailTransport>(Arc::new(Vendor))
+                .module::<SendingModule>(),
+        ),
+    ] {
+        let app = app.build_headless().await.expect(its_own);
+        let mailer = app.container().get::<Mailer>().expect("provided");
+        mailer.send(outside()).await.expect(its_own);
+        let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
     }
 }
 

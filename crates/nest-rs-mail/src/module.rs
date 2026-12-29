@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
 use nest_rs_core::__private::{
-    close_bound, instance_phrase, overrides_any, stand_in, typed_import, yielding,
+    close_bound, doubles_the_default, instance_phrase, overrides_any, stand_in, typed_import,
+    yielding,
 };
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance, Module,
@@ -17,7 +18,7 @@ use nest_rs_core::{
 };
 
 use crate::backend::Backend;
-use crate::carrier::MailCarrier;
+use crate::carrier::{MailCarrier, StandsFor};
 use crate::instance::MailInstance;
 use crate::mailer::{self, OpenedMailer};
 use crate::signer::MailSigner;
@@ -140,7 +141,14 @@ impl<I: Instance> Module for MailModule<I> {
                 let from = config.sender(&env)?.clone();
                 let signer = MailSigner::of(&config.dkim, &from, &env)?.map(Arc::new);
                 let redirect = config.redirect_to.resolved(&instance)?;
-                let carrier = MailCarrier::new(instance, config.fallback.clone(), doubled);
+                let double = doubled.then(|| {
+                    if doubles_the_default::<Arc<dyn MailTransport<I>>>(&container) {
+                        StandsFor::ItsUrl
+                    } else {
+                        StandsFor::TheApps
+                    }
+                });
+                let carrier = MailCarrier::new(instance, config.fallback.clone(), double);
                 // One the app lists is built with its providers: the wiring binds it.
                 if let Some(transport) = container.get_dyn::<dyn MailTransport<I>>() {
                     carrier.leaves_by(transport);

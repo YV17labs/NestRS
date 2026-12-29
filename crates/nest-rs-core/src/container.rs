@@ -566,6 +566,10 @@ pub(crate) struct Stall {
     pub(crate) root: Option<&'static str>,
 }
 
+/// The key of a port's own default a test's double stands in for, no module of the app
+/// binding another.
+struct DoubledDefault(TypeId);
+
 /// One key a test overrode: the double sits under it from before any module
 /// collects, and whatever would have registered it claims it instead.
 pub(crate) struct Override {
@@ -703,6 +707,18 @@ impl ContainerBuilder {
             }
         }
         self
+    }
+
+    /// [`stand_down`](Self::stand_down) for a port's own default of `key`, noted where a
+    /// test's override takes its place.
+    pub(crate) fn stand_down_default(self, key: TypeId) -> Self {
+        let doubled = matches!(self.origin(key), Some(Origin::Override));
+        let builder = self.stand_down(key);
+        if doubled {
+            builder.provide_meta(DoubledDefault(key))
+        } else {
+            builder
+        }
     }
 
     /// Where the registration holding `key`, of any scope, came from: an
@@ -2053,8 +2069,9 @@ pub(crate) mod __private {
     use std::collections::HashSet;
     use std::sync::{Arc, PoisonError};
 
-    use super::{Container, ContainerBuilder, Displaced, ImportSite, Importer};
+    use super::{Container, ContainerBuilder, Displaced, DoubledDefault, ImportSite, Importer};
     use crate::access::{cycle_from, labelled};
+    use crate::discovery::Discovery;
     use crate::layer_chain::__private::SiteChains;
     use crate::module::{Collecting, DynamicModule, Registering};
 
@@ -2100,6 +2117,13 @@ pub(crate) mod __private {
             queued.yields = true;
         }
         builder
+    }
+
+    /// Whether the test's double under `T`'s key stands in for the port's own
+    /// [`yielding`] default, rather than for one the app lists, declares or was seeded.
+    pub fn doubles_the_default<T: 'static>(container: &Container) -> bool {
+        let doubled = Discovery::new(container).meta::<DoubledDefault>();
+        doubled.iter().any(|it| it.meta.0 == TypeId::of::<T>())
     }
 
     /// [`provide_close`](ContainerBuilder::provide_close) for a port closing whichever

@@ -342,6 +342,41 @@ async fn a_fallback_that_signs_holds_the_sender_over_the_app_s_own_transport() {
 }
 
 #[tokio::test]
+async fn a_double_of_the_app_s_own_transport_holds_the_sender_where_a_fallback_signs_alone() {
+    async fn doubled<M: Module>() -> (HeadlessApp, Arc<Mailer>, Arc<Recorder>) {
+        let double = Arc::new(Recorder::default());
+        let app = HeadlessApp::builder()
+            .provide(MailConfig {
+                fallback: Some("newsletter".into()),
+                ..signing(sending())
+            })
+            .provide(Instanced::<Newsletter, MailConfig>::from(sending()))
+            .provide_arc(Arc::new(Recorder::default()))
+            .override_dyn::<dyn MailTransport>(double.clone())
+            .override_dyn::<dyn MailTransport<Newsletter>>(double.clone())
+            .module::<M>()
+            .build_headless()
+            .await
+            .expect("boots");
+        let mailer = app.container().get::<Mailer>().expect("provided");
+        (app, mailer, double)
+    }
+
+    let logs = LogCapture::install();
+    let (_app, alone, double) = doubled::<ListedAlone>().await;
+    alone
+        .send(from("news@letters.test"))
+        .await
+        .expect("no signature to align with, as in production");
+    assert_eq!(double.asked(), 1);
+    logs.expect_none(nest_rs_mail::TARGET, UNREAD);
+
+    let (_app, over_a_url, double) = doubled::<ListedOverSmtp>().await;
+    refused(&over_a_url, "news@letters.test").await;
+    assert_eq!(double.asked(), 0);
+}
+
+#[tokio::test]
 async fn a_named_mailer_signs_with_its_own_key() {
     let logs = LogCapture::install();
     let authority = TestAuthority::new();

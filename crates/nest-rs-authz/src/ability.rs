@@ -964,6 +964,10 @@ impl RuleSet {
                 (Truth::False, _) | (Truth::Unknown, false) => {}
             }
         }
+        // No grant admits the row, nor may: beside another set, it pairs with none either.
+        if met.decided.is_none() && met.undecided.is_none() {
+            met.shared = None;
+        }
         met
     }
 }
@@ -1077,8 +1081,8 @@ struct Met {
     decided: Option<FieldSet>,
     /// The intersection of the undecided grants' field sets, `None` while there is none.
     undecided: Option<FieldSet>,
-    /// The intersection of the field sets of every grant no column refuses, `None` while there
-    /// is none.
+    /// The intersection of the field sets of every grant no column refuses, `None` where none
+    /// of them admits the model, nor may.
     shared: Option<FieldSet>,
     denied: bool,
     undecided_denial: bool,
@@ -1980,6 +1984,35 @@ mod tests {
             for both in [one.narrowed_to(other), other.narrowed_to(one)] {
                 assert_eq!(shown(&both), Some(vec!["id"]));
             }
+        }
+    }
+
+    /// The one grant of a side compares the row's `NULL`, which SQL admits by no other: the row
+    /// a write answers is judged so too, and what the other side leaves undecided admits nothing.
+    #[test]
+    fn a_row_one_side_grants_nothing_of_is_refused_whatever_the_other_leaves_undecided() {
+        let comparing_null = || {
+            building(|b| {
+                b.can(Action::Read, post::Entity)
+                    .when(|p| p.eq(post::Column::ParentId, 1));
+            })
+        };
+        let null = comparing_null();
+        let undecided = building(|b| drop(b.can(Action::Read, post::Entity).when(in_org(7))));
+        let whole = building(|b| drop(b.can(Action::Read, post::Entity)));
+
+        let shown = |ability: &Ability| {
+            only(ability.permitted_fields::<post::Entity>(Action::Read, &a_post()))
+        };
+        assert_eq!(shown(&null), Some(vec![]));
+        for both in [
+            null.narrowed_to(&undecided),
+            undecided.narrowed_to(&null),
+            null.narrowed_to(&whole).narrowed_to(&undecided),
+            null.narrowed_to(&comparing_null()).narrowed_to(&undecided),
+            undecided.narrowed_to(&null).narrowed_to(&undecided),
+        ] {
+            assert_eq!(shown(&both), Some(vec![]));
         }
     }
 

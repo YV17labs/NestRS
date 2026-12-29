@@ -1137,10 +1137,18 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
 
         refuse_deprecated_method(&method.attrs)?;
         let mut deleg_attrs = field_attrs(&method.attrs, GRAPHQL)?;
-        let derived = match is_field {
-            true => take_derived(&mut deleg_attrs)?,
-            false => Vec::new(),
-        };
+        let derived = take_derived(&mut deleg_attrs)?;
+        if let Some(DerivedField { ident, .. }) = derived.first().filter(|_| !is_field) {
+            return Err(syn::Error::new_spanned(
+                ident,
+                format!(
+                    "`derived` serves a second field off a `#[field_resolver]`'s answer, and a \
+                     `#[{}]` is an operation with a posture of its own: write `{ident}` as a \
+                     method of its own",
+                    key_as_written(verb_attr.path()),
+                ),
+            ));
+        }
         let mut field = camel_case(&method.sig.ident.unraw().to_string());
         if !is_entity {
             match graphql_name(&method.attrs)? {
@@ -2686,6 +2694,39 @@ mod tests {
                 .expect_err("refused")
                 .to_string();
             assert!(refused.starts_with(said), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_operation_on_a_root_derives_no_field() {
+        for (kind, answer) in [
+            (quote!(#[query]), quote!(i32)),
+            (quote!(#[mutation]), quote!(i32)),
+            (quote!(#[subscription]), quote!(BoxStream<'static, i32>)),
+        ] {
+            let item: ItemImpl = parse_quote! {
+                impl DemoResolver {
+                    #kind
+                    #[public]
+                    #[graphql(derived(name = "total", into = "i64"))]
+                    async fn count(&self, id: i32) -> #answer { todo!() }
+                }
+            };
+
+            let refused = resolver_impl_inner(item)
+                .map(|_| ())
+                .expect_err("refused")
+                .to_string();
+
+            let kind = kind.to_string().replace(' ', "");
+            assert_eq!(
+                refused,
+                format!(
+                    "`derived` serves a second field off a `#[field_resolver]`'s answer, and a \
+                     `{kind}` is an operation with a posture of its own: write `total` as a \
+                     method of its own"
+                ),
+            );
         }
     }
 

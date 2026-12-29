@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use nest_rs_config::{ConfigError, ConfigModule};
-use nest_rs_core::__private::shorten;
+use nest_rs_core::__private::{shorten, typed_import};
 use nest_rs_core::{Container, Discovery, Instance, MissingDependencyError, Unnamed, async_trait};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -160,9 +160,17 @@ impl<I: Instance> MailTokenSource for OwnSource<I> {
     }
 }
 
-/// What the boot says of a test doubling the one type a listed transport is.
-const TYPE_OVERRIDDEN: &str = "A test overriding the type a module lists `as dyn MailTransport` \
-     leaves none: override the trait object, `override_dyn::<dyn MailTransport>`.";
+/// The refusal of `I`'s mailer where nothing binds its transport: a test doubled the type a
+/// module lists, and with it every key that type is listed under.
+fn without_transport<I: Instance>() -> MissingDependencyError {
+    // Leaked once, by a boot that ends there.
+    let named = |of: &str| -> &'static str { typed_import::<I>(of).leak() };
+    let port = named("dyn MailTransport");
+    MissingDependencyError::new(named("MailModule"), named("Mailer"), port).with_remedy(format!(
+        "A test overriding the type a module lists `as {port}` leaves none: override the trait \
+         object, `override_dyn::<{port}>`."
+    ))
+}
 
 /// The transport `I`'s mailer sends by; where it is the app's own and a URL is set all the
 /// same, the boot says that nothing reads it.
@@ -170,10 +178,9 @@ fn transport_of<I: Instance>(
     container: &Container,
     mailer: &Mailer<I>,
 ) -> anyhow::Result<Arc<dyn MailTransport<I>>> {
-    let transport = container.get_dyn::<dyn MailTransport<I>>().ok_or_else(|| {
-        MissingDependencyError::new("MailModule", "Mailer", "dyn MailTransport")
-            .with_remedy(TYPE_OVERRIDDEN)
-    })?;
+    let transport = container
+        .get_dyn::<dyn MailTransport<I>>()
+        .ok_or_else(without_transport::<I>)?;
     if !named_by_a_url(&transport) && container.get::<SeatedTransport>().is_none() {
         let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
         let config: &MailConfig = (*held).borrow();

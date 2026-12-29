@@ -513,7 +513,45 @@ async fn overriding_the_type_a_module_lists_is_refused_with_the_override_to_writ
         panic!("the mailer has no transport");
     };
     let said = format!("{refused:#}");
-    assert!(said.contains("override_dyn::<dyn MailTransport>"), "{said}");
+    for named in [
+        "`Mailer` (in module `MailModule`) depends on `dyn MailTransport`",
+        "override_dyn::<dyn MailTransport>",
+    ] {
+        assert!(said.contains(named), "{named} in {said}");
+    }
+
+    let Err(refused) = HeadlessApp::builder()
+        .override_value(AcmeMailTransport {
+            sent: Arc::default(),
+        })
+        .module::<ListedForNewsletter>()
+        .build_headless()
+        .await
+    else {
+        panic!("the newsletter's mailer has no transport");
+    };
+    let said = format!("{refused:#}");
+    for named in [
+        "`Mailer<Newsletter>`",
+        "`MailModule<Newsletter>`",
+        "override_dyn::<dyn MailTransport<Newsletter>>",
+    ] {
+        assert!(said.contains(named), "{named} in {said}");
+    }
+
+    let recorder = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .override_dyn::<dyn MailTransport<Newsletter>>(recorder.clone())
+        .module::<ListedForNewsletter>()
+        .build_headless()
+        .await
+        .expect("the override the refusal writes boots");
+    let mailer = app
+        .container()
+        .get::<Mailer<Newsletter>>()
+        .expect("provided");
+    mailer.send(welcome()).await.expect("accepted");
+    assert_eq!(recorder.accepted().len(), 1);
 }
 
 #[tokio::test]

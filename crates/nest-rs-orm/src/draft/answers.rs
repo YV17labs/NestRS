@@ -83,8 +83,12 @@ impl Drafting {
         }
         for nth in 0..self.answers.given.len() {
             if !self.answers.done[nth] {
-                let of = self.found(nth).map_err(|why| self.refused(nth, why))?;
-                self.answered(nth, of)?;
+                match (self.found(nth), &self.answers.given[nth]) {
+                    (Ok(of), _) => self.answered(nth, of)?,
+                    (Err(why), Answer::Rename(..)) => return Err(self.refused(nth, why)),
+                    // An index or a key may be called so once its column has its name.
+                    (Err(_), _) => {}
+                }
             }
         }
         for nth in self.renames() {
@@ -93,6 +97,10 @@ impl Drafting {
             }
         }
         for nth in 0..self.answers.given.len() {
+            if !self.answers.done[nth] && self.answers.of[nth].is_none() {
+                let of = self.found(nth).map_err(|why| self.refused(nth, why))?;
+                self.answered(nth, of)?;
+            }
             if let (false, Some(of)) = (self.answers.done[nth], &self.answers.of[nth]) {
                 self.is_free(nth, of)?;
             }

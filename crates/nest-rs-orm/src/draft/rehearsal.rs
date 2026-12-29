@@ -112,19 +112,16 @@ impl Rehearsal {
             return Ok(Played::Whole);
         };
         // One outside a transaction is a statement each way.
-        let bounds = match piece.place {
-            Place::Outside => None,
-            _ => Some(("BEGIN", "ROLLBACK")),
-        };
-        if let Some((begin, _)) = bounds {
-            self.run(begin).await.map_err(|met| unread(&met))?;
+        let whole = piece.place != Place::Outside;
+        if whole {
+            self.run("BEGIN").await.map_err(|met| unread(&met))?;
         }
         let ran = match self.run(&down).await {
             Ok(()) => self.run(&up).await,
             refused => refused,
         };
-        if let Some((_, rollback)) = bounds {
-            self.run(rollback).await.map_err(|met| unread(&met))?;
+        if whole {
+            self.run("ROLLBACK").await.map_err(|met| unread(&met))?;
         }
         let Err(met) = ran else {
             return Ok(Played::Whole);

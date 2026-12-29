@@ -84,9 +84,7 @@ pub(super) fn add(reading: &Reading, name: &Name, label: &str, said: &[&str]) ->
     );
     let mut down = vec![holds(label)];
     let held: Vec<_> = held.iter().map(String::as_str).collect();
-    down.extend(remade(reading, name, &held, |stored| {
-        stored.default.as_deref().map(literal).map(str::to_owned)
-    }));
+    down.extend(remade(reading, name, &held, stood));
     Piece::alone(format!("label_{}", name.name), vec![up], Undone::By(down))
 }
 
@@ -96,7 +94,6 @@ pub(super) fn drop(reading: &Reading, name: &Name, label: &str) -> Piece {
     let held = held.map_or(&[][..], |held| &held.labels);
     let held: Vec<_> = held.iter().map(String::as_str).collect();
     let left: Vec<_> = held.iter().copied().filter(|one| *one != label).collect();
-    let stood = |stored: &Stored| stored.default.as_deref().map(literal).map(str::to_owned);
     let written = text_in_sql(label);
     let mut up = vec![stops(&written), holds(label)];
     // One it was the default of is left without any.
@@ -134,6 +131,11 @@ pub(super) fn drop_type(reading: &Reading, held: &StandingType) -> Piece {
     let gone = format!("DROP TYPE {};", reading.names().of_type(&held.name));
     let made = creation(reading, &held.name, &labels);
     Piece::shared(format!("drop_{}", held.name.name), vec![gone], vec![made])
+}
+
+/// The default `stored` has.
+fn stood(stored: &Stored) -> Option<String> {
+    stored.default.as_deref().map(literal).map(str::to_owned)
 }
 
 fn holds(label: &str) -> String {

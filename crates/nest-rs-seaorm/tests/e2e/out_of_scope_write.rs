@@ -333,6 +333,134 @@ async fn a_write_out_of_its_callers_scope_tells_no_key_held_there() {
     assert!(told.is_empty(), "{told:#?}");
 }
 
+/// An office in the state of its tenant, sent as a text in one column and as a label in the other.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "the shape under test: `rs_type = \"Enum\"` expands to a type name"
+)]
+mod office {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+    #[sea_orm(rs_type = "String", db_type = "Enum", enum_name = "us_state")]
+    pub(super) enum AsText {
+        #[sea_orm(string_value = "WA")]
+        Wa,
+        #[sea_orm(string_value = "VA")]
+        Va,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+    #[sea_orm(rs_type = "Enum", db_type = "Enum", enum_name = "us_state")]
+    pub(super) enum AsLabel {
+        #[sea_orm(string_value = "WA")]
+        Wa,
+        #[sea_orm(string_value = "VA")]
+        Va,
+    }
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "offices")]
+    pub(super) struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub as_text: AsText,
+        pub as_label: AsLabel,
+        pub slug: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub(super) enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+struct Offices;
+
+impl ProbeTables for Offices {
+    fn ddl() -> String {
+        "CREATE TYPE us_state AS ENUM ('VA', 'WA');
+        CREATE TABLE offices (
+            id UUID PRIMARY KEY,
+            as_text us_state NOT NULL,
+            as_label us_state NOT NULL,
+            slug TEXT NOT NULL,
+            UNIQUE (as_text, slug),
+            UNIQUE (as_label, slug)
+        );"
+        .to_owned()
+    }
+}
+
+struct OfficesService;
+
+impl CrudService for OfficesService {
+    type Entity = office::Entity;
+}
+
+struct CreateOffice;
+
+impl nest_rs_seaorm::CreateModel<office::Entity> for CreateOffice {
+    fn into_active_model(self) -> office::ActiveModel {
+        unreachable!("the suite hands an active model")
+    }
+}
+
+impl Creatable for OfficesService {
+    type Create = CreateOffice;
+}
+
+/// A collation may read `WA` as `VA`; an enum never does.
+#[tokio::test]
+async fn a_tenant_kept_as_an_enum_tells_no_key_held_there() {
+    use office::{AsLabel, AsText, Column};
+    let own = EphemeralDatabase::create::<ProbeMigrator<Offices>>().await;
+    let own = own.expect("a database of the test's own");
+    let conn = DatabaseConnection::clone(&own.connection());
+    let office = |as_text, as_label, slug: &str| office::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        as_text: Set(as_text),
+        as_label: Set(as_label),
+        slug: Set(slug.to_owned()),
+    };
+    let theirs = office(AsText::Wa, AsLabel::Wa, SLUGS[0]);
+    let theirs = office::Entity::insert(theirs).exec(&conn);
+    theirs.await.expect("seed an office of Washington");
+    let mine = office(AsText::Va, AsLabel::Va, "mine");
+    let mine = office::Entity::insert(mine).exec_with_returning(&conn);
+    let mine = mine.await.expect("seed an office of Virginia");
+
+    for (column, as_text, as_label) in [
+        (Column::AsText, AsText::Wa, AsLabel::Va),
+        (Column::AsLabel, AsText::Va, AsLabel::Wa),
+    ] {
+        let of_virginia = || {
+            caller(|ab| {
+                let mine = ab.can(Action::Manage, office::Entity);
+                match column {
+                    Column::AsText => mine.when(|p| p.eq(column, AsText::Va)),
+                    _ => mine.when(|p| p.eq(column, AsLabel::Va)),
+                };
+            })
+        };
+        for slug in SLUGS {
+            let created = OfficesService.create_from_active(office(as_text, as_label, slug));
+            let created = under(&conn, of_virginia(), false, created).await;
+            let mut moved = office(as_text, as_label, slug);
+            moved.id = Set(mine.id);
+            let updated = Repo::<office::Entity>::update(moved);
+            let updated = under(&conn, of_virginia(), false, updated).await;
+            for answer in [created, updated] {
+                assert!(
+                    matches!(answer, Err(RepoError::Forbidden { .. })),
+                    "{column:?} {slug}: {answer:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A row whose database and hook hold equal what Rust reads as two texts.
 #[expect(
     clippy::disallowed_methods,

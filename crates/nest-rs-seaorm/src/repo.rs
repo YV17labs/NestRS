@@ -490,7 +490,8 @@ impl<E: EntityTrait> Repo<E> {
     /// too, its hook's, its triggers' and its generated columns included: one they do not
     /// admit is [`RepoError::Forbidden`]. A state an update leaves takes a second grant,
     /// naming the state it arrives at. One whose values alone leave an equality or a list those
-    /// rules ask is refused before it is sent, or a unique key would tell of a row held there.
+    /// rules ask is refused before it is sent, or a unique key would tell of a row held there:
+    /// an absent row, or another's, answers that `Forbidden` too, in place of `NotFound`.
     ///
     /// That refusal leaves the transaction it ran in unable to commit, and so does an update
     /// dropped before it answers. Its unit goes on past an [`atomic`] block that answers for

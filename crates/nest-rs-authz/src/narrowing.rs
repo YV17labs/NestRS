@@ -130,7 +130,7 @@ mod tests {
 
     use super::*;
     use crate::Action;
-    use crate::ability::{RuleSet, Rules};
+    use crate::ability::RuleSet;
 
     /// `held` given what lacks `scope`, as a unit it runs is.
     fn given(held: &Arc<AmbientAbility>, scope: &'static str) -> Arc<AmbientAbility> {
@@ -168,7 +168,7 @@ mod tests {
     fn lacking(scope: &'static str) -> Arc<Ability> {
         let mut rules = RuleSet::default();
         rules.withhold(Action::Read, TypeId::of::<()>(), vec![Scope::new(scope)]);
-        Arc::new(Ability::of(Rules::Written(rules)))
+        Arc::new(Ability::of(rules))
     }
 
     #[test]

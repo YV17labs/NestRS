@@ -13,7 +13,7 @@ use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic};
 
-use crate::ability::{Ability, FieldSet, Rule, RuleSet, Rules, When};
+use crate::ability::{Ability, FieldSet, Rule, RuleSet, When};
 use crate::action::Action;
 use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
@@ -117,7 +117,7 @@ impl AbilityBuilder {
     pub fn build(mut self) -> Result<Ability, MalformedRuleError> {
         match self.malformed.drain(..).next() {
             Some(err) => Err(err),
-            None => Ok(Ability::of(Rules::Written(self.rules))),
+            None => Ok(Ability::of(self.rules)),
         }
     }
 

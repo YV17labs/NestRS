@@ -201,6 +201,11 @@ type: a tenant kept would serve a capture for whoever runs it.
 A request reading under none takes a capture's ability the same way, narrowed to what that
 request holds, withholds or was given: dropped there, a job the capture opened read every row.
 
+**2026-12-29 — the reader's language crosses all six.** `Locale` carries itself into every
+continuation, the reader being the same person, and into an envelope as a member of its baggage.
+`LocaleRead`, the mark an answer is said to depend on, crosses into a `Batch` alone: work the
+answer does not wait on says nothing of it.
+
 **Refused:**
 
 - **Every running value that judges an answer kept in the capture**: the tenant is one, and an

@@ -355,7 +355,7 @@ The groups, and what each gathers:
 | Start here | the orientation: the landing, what's new, why, the batteries, benchmarks, coming from NestJS and from Laravel, getting started, the Publish demo, semver, the upgrade guides |
 | Tutorial | the path that builds a `posts` feature end to end |
 | Fundamentals | the kernel's concepts, guards and pipes, architecture and naming, configuration, testing |
-| Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, and the GraphQL, WebSocket and MCP edges |
+| Serving clients | what a client reaches on the HTTP port: the HTTP edge, its OpenAPI document and typed clients, static files, the GraphQL, WebSocket and MCP edges, and the language each answer is in |
 | Data | SeaORM, the database, the Valkey connection, file storage |
 | Security | the overview, its recipes and threat model, authentication, authorization, the three OAuth 2.0 roles, social login, encryption |
 | Background work | the queue, the queue on Valkey, mail, the schedule, the schedule on Valkey, the schedule on Postgres, events |

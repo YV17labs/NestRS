@@ -176,7 +176,9 @@ event, denials included, is attributable without threading the identity
 through each call site. `#[principal(tenant)]` is the tenant the caller acts
 within, made ambient for the request and every job it pushes
 ([Multi-tenant SaaS](/security/multi-tenant-saas/)), and `#[principal(scopes)]`
-the token's `scope` claim ([Gating on OAuth scopes](/authz/#gating-on-oauth-scopes)); both are optional.
+the token's `scope` claim ([Gating on OAuth scopes](/authz/#gating-on-oauth-scopes)).
+`#[principal(locale)]` is the language saved on the account
+([Keeping a person's choice](/i18n/#keeping-a-persons-choice)). All three are optional.
 
 An actor or a tenant is read as the text its value prints, so a `Uuid`, a
 `String` or an enum with its `Display` all serve, and an `Option` answers `None`
@@ -184,7 +186,7 @@ when it holds none. The derive also implements `AmbientValue`, which lets
 `AuthnGuard` attach the claims for the rest of the request: every guard after it,
 and `Ambient<Claims>` in a handler on any edge, a resolver below `/graphql`
 included, read them there. Claims marking no actor, or a role the derive does not
-know, are a compile error naming the three roles it takes; a role marked twice is
+know, are a compile error naming the roles it takes; a role marked twice is
 refused at its second mark, and a generic principal, or one narrowing what it
 carries, writes the two impls by hand.
 

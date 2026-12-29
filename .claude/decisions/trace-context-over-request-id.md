@@ -38,3 +38,10 @@ seeded from the system, a CSPRNG, as W3C asks of the random part, in place of a
 ordering within a millisecond, which no backend sorts traces by and which the
 flag forbids; and minting from `rand` in the kernel directly, a second generator
 beside the one every other UUID the framework mints draws from.
+
+**2026-12-29 — a job's baggage carries its reader's language.** A push made in a language
+writes the member `locale` (OpenID Connect Core §5.1's word), and the attempt speaks it. It is
+baggage and no first-class key because nothing of the posture depends on it: a forged one is
+matched against the app's languages and changes the words of a mail at most. A list already full
+keeps its members, which are the producer's, and `WIRE_FORMAT_VERSION` does not move, the key
+having been reserved for this.

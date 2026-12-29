@@ -195,7 +195,8 @@ impl AmbientValue for QueryBudget {
 | `Answer` | the answer it returned, resolved inside the unit that dispatched it: a GraphQL root field's selection set, a subscription's items | nothing crosses |
 
 A job's envelope carries its own keys alone, whatever `carry` says: the trace, the
-actor, the tenant and W3C `baggage`. An answer keeps the values of the unit that
+actor, the tenant and W3C `baggage`, whose `locale` is [the reader's
+language](/i18n/#following-the-reader). An answer keeps the values of the unit that
 dispatched it.
 
 The framework's own follow suit: the executor [steps down to the

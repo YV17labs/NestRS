@@ -94,8 +94,8 @@ breaks them names each field and the rule it broke:
   "detail": "validation failed",
   "code": "INVALID_ARGUMENT",
   "errors": {
-    "email": [{ "code": "email" }],
-    "password": [{ "code": "length" }]
+    "email": [{ "code": "email", "message": "must be a valid email address" }],
+    "password": [{ "code": "length", "message": "length must be at least 8" }]
   }
 }
 ```
@@ -106,8 +106,10 @@ sent as the body itself answers by position alone. A field may take any name,
 `params`, `message` and `code` included
 ([`validation_details`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/fn.validation_details.html)).
 
-The rule's parameters are never written, since they hold what was sent or what
-another field did. A rule that should tell its bound says so in its `message`.
+Each rule says what it refuses, [in the client's language](/i18n/#wording-a-validation-rule).
+Its sentence tells a bound the source writes as a number or a text, `max = 10`, and never
+one read from a constant or a field, which could hold what was sent. `message = "…"` says
+it your way, but for `required`, which takes none.
 
 A service building an input itself, from a seed or a provider's profile, calls
 `validate()` on it and converts the failure with

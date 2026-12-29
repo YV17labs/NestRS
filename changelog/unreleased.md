@@ -745,8 +745,8 @@ every mistake, each with the template's line, and `link("Read it")` follows a ma
 test. `text = "…"` writes a mail in plain text alone.
 ([Writing a mail in HTML](https://nestrs.dev/main/mail/templates/))
 
-`subject("en" = "…", "fr" = "…")` writes a mail in each language, its HTML in `welcome.html`
-and `welcome.fr.html`, and its field `language` says which one its reader reads
+`subject = t!("mails.welcome", name)` says a mail in each language of the app, its HTML in
+`welcome.en.html` and `welcome.fr.html`, and its field `locale` says which one its reader reads
 ([Writing in several languages](https://nestrs.dev/main/mail/templates/#writing-in-several-languages)).
 `<img src="logo.png">` shows a file beside the template and `<img src="{{ code }}">` the one a
 field holds, both carried by the mail
@@ -798,6 +798,27 @@ with `purpose!` and bound to the row it belongs to, and a keyed hash to look one
 AES-256-GCM, under a key derived for each value with HKDF-SHA-256. `nestrs new` writes a key
 into `.env.development` and another into `.env.test`
 ([Encryption](https://nestrs.dev/main/encryption/)).
+
+#### Internationalization — every answer in its reader's language
+
+`cargo add nest-rs --features i18n` brings `t!`, which says a sentence of `locales/<locale>.toml`
+in the language its reader asked for, over every edge: `t!("posts.already_published", id)` in a
+service, a denial or an error's detail. A sentence one language lacks, a value forgotten in
+one, or a plural form a language needs does not compile. `number`, `date`, `time` and
+`date_time` write a value the way of the language.
+([Internationalization](https://nestrs.dev/main/i18n/))
+
+A request speaks what `Accept-Language` prefers among the app's languages, and its answer says
+which one it is in `Content-Language`, beside a `Vary` for the caches. `#[principal(locale)]` on
+a claim wins over it, a job speaks the language its push was speaking, and
+`<PREFIX>_I18N__DEFAULT_LOCALE` names the one for everybody else.
+([Choosing the language](https://nestrs.dev/main/i18n/#choosing-the-language))
+
+The framework's own sentences ship in English and in French, and `[nest_rs]` in an app's file
+words them otherwise or says them in another language. A refused `#[input]` answers a `message`
+beside the `code` of each rule its attributes write, `must be a valid email address`, with the
+feature or without it.
+([Wording the framework's sentences](https://nestrs.dev/main/i18n/#wording-the-frameworks-sentences))
 
 #### The benchmark contract reads a database
 

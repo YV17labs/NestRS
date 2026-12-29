@@ -873,7 +873,7 @@ A feature's error type says what the client reads of each variant through
 [`ToProblem`](https://docs.rs/nest-rs-core/latest/nest_rs_core/trait.ToProblem.html),
 the one mapping every edge answers it by:
 
-```rust title="crates/features/src/posts/error.rs (from the demo, abridged)"
+```rust title="crates/features/src/posts/error.rs"
 use nest_rs::core::{Problem, ToProblem, code};
 use nest_rs::queue::QueueError;
 use nest_rs::seaorm::ServiceError;
@@ -910,7 +910,8 @@ impl ToProblem for PostError {
 The client reads the status, the `code` it branches on, and the `type` and `title`
 `with_type` names (RFC 9457 §3.1), checked when the `const` compiles; without one
 the type is `about:blank`. A `detail` and a field map leave on a `4xx` alone, and
-`None` answers the opaque `500`. A route returning `PostError` answers it, and `?`
+`None` answers the opaque `500`. A `detail` [is said in the client's
+language](/i18n/) by one `t!`. A route returning `PostError` answers it, and `?`
 converts it inside a body answering
 [`HttpError`](https://docs.rs/nest-rs-http/latest/nest_rs_http/struct.HttpError.html).
 

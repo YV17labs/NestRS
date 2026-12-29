@@ -1,0 +1,417 @@
+---
+title: Internationalization
+description: "Say each sentence in its reader's language, on every edge, with every language checked as the crate compiles."
+sidebar:
+  order: 1
+---
+
+An app answers each client in its own language, its errors included. A language is one
+file beside the crate's `Cargo.toml`, and `t!` says one of its sentences to whoever reads
+the answer:
+
+```toml title="crates/features/locales/en.toml (from the demo)"
+[posts]
+already_published = "Post %{id} is already published."
+```
+
+```toml title="crates/features/locales/fr.toml (from the demo)"
+[posts]
+already_published = "L’article %{id} est déjà publié."
+```
+
+```rust title="crates/features/src/posts/error.rs (from the demo, abridged)"
+use nest_rs::i18n::t;
+// …
+            PostError::AlreadyPublished { id } => {
+                Some(ALREADY_PUBLISHED.with_detail(t!("posts.already_published", id)))
+            }
+```
+
+The language is the one the client asked for, among those the app has a file for. A
+sentence one language lacks does not compile, nor does one that forgets `%{id}`.
+
+## Install
+
+```bash
+cargo add nest-rs --features i18n
+```
+
+The framework's own sentences ship in English and in French.
+
+## Wire it in
+
+There is nothing to import. A crate holding a `locales/` brings what it runs on through
+its modules, and the app speaks the languages of the crates it imports.
+
+A project `nestrs new` wrote already has this file at its root. In an older one, add it, so
+that editing a sentence restarts the app:
+
+```toml title="bacon.toml (from the demo)"
+watch = ["locales"]
+```
+
+## Run it
+
+Ask the running app in French, with an address that is none:
+
+```console
+$ curl -i http://localhost:3001/login -H 'Accept-Language: fr-CA, en;q=0.5' \
+>     -H 'Content-Type: application/json' -d '{"email":"ada","password":"longenough"}'
+HTTP/1.1 400 Bad Request
+content-type: application/problem+json
+vary: accept-language
+content-language: fr
+
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"données invalides","code":"INVALID_ARGUMENT","errors":{"email":[{"code":"email","message":"doit être une adresse e-mail valide"}]}}
+```
+
+The client asked for Canadian French, which this app has no file for, and read French.
+
+## Writing sentences
+
+### Naming a sentence
+
+A sentence is named by its section and its key. The section is the module's name:
+
+```toml title="crates/features/locales/fr.toml"
+[posts]
+published = "Votre article est publié"
+
+[users]
+welcome = "Bienvenue."
+```
+
+```rust title="crates/features/src/users/http/controller.rs"
+#[get("/welcome")]
+#[public]
+async fn welcome(&self) -> &'static str {
+    t!("users.welcome")
+}
+```
+
+A file's name ends with its language, so one that grows is cut by module:
+`posts.fr.toml` beside `users.fr.toml`. The format is
+[rust-i18n's](https://github.com/longbridge/rust-i18n#locale-file), and a `fr.json` is read as well.
+
+### Filling a value in
+
+A value is written `%{name}` in the file, and given by name in the call:
+
+```toml title="crates/features/locales/en.toml"
+[orgs]
+invited = "%{author} invites you to join %{org}."
+```
+
+```rust title="crates/features/src/orgs/service.rs"
+let said = t!("orgs.invited", author = user.name, org = org.name);
+```
+
+It is said as it prints. A variable already so named is given alone, `t!("orgs.invited", author, org)`.
+
+### Counting
+
+A sentence said by its number holds one text per plural form, and takes `count`:
+
+```toml title="crates/features/locales/en.toml"
+[posts.drafts]
+0     = "No draft is waiting."
+one   = "%{count} draft is waiting."
+other = "%{count} drafts are waiting."
+```
+
+```toml title="crates/features/locales/pl.toml"
+[posts.drafts]
+one   = "Czeka %{count} szkic."
+few   = "Czekają %{count} szkice."
+many  = "Czeka %{count} szkiców."
+other = "Czeka %{count} szkicu."
+```
+
+```rust title="crates/features/src/posts/service.rs"
+t!("posts.drafts", count = drafts.len())
+```
+
+`0` and `1` are said for that very number. The others are the forms the Unicode CLDR
+gives each language: Polish without its `few` does not compile.
+
+### Writing a regional variant
+
+A variant's file holds only what it says otherwise:
+
+```toml title="crates/features/locales/fr-CA.toml"
+[users]
+welcome = "Allô."
+```
+
+Everything else is read in `fr.toml`.
+
+## Choosing the language
+
+### Answering in the client's
+
+A request speaks the language its `Accept-Language` prefers, among the app's own:
+
+| The client asks for | Read, of `en`, `fr` and `fr-CA` |
+|---|---|
+| `fr-CA, en;q=0.5` | `fr-CA` |
+| `fr-BE` | `fr` |
+| `de`, or nothing | the app's default, `en` |
+
+```http
+HTTP/1.1 200 OK
+vary: accept-language
+content-language: fr
+```
+
+Both headers are written once an answer read the language. One that says no sentence
+carries neither.
+
+The operations of a GraphQL document and the tools of an MCP call speak their request's
+language, and a WebSocket message the one its socket was opened in.
+
+### Keeping a person's choice
+
+A language saved on an account goes in the token, and your claims say which field holds it:
+
+```rust title="crates/features/src/authn/claims.rs"
+#[derive(Clone, Debug, Serialize, Deserialize, PrincipalIdentity)]
+pub struct Claims {
+    #[principal(actor)]
+    pub sub: Subject,
+    #[principal(locale)]
+    pub locale: Option<String>,
+}
+```
+
+It wins over what the client asks for. One the app does not speak is left aside, and the
+client's is read.
+
+### Reading it elsewhere
+
+Anything else that knows the reader's language says so in an
+[interceptor](/fundamentals/interceptors/), here the address itself, `/fr/posts`:
+
+```rust title="crates/features/src/posts/http/interceptor.rs"
+use nest_rs::core::{Interceptor, Layer, Next, Outcome, UnitContext, async_trait, interceptor};
+use nest_rs::http::HttpView;
+use nest_rs::i18n::Locale;
+
+#[interceptor(stage = unit, view = HttpView)]
+#[derive(Layer)]
+pub struct PostLocaleHttpInterceptor;
+
+#[async_trait]
+impl Interceptor<HttpView> for PostLocaleHttpInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_, HttpView>, next: Next<'_>) -> Outcome {
+        let mut parts = cx.view().request().uri().path().split('/');
+        if let Some(locale) = parts.nth(1).and_then(Locale::matching) {
+            cx.attach(locale);
+        }
+        next.run(cx).await
+    }
+}
+```
+
+[`Locale::matching`](https://docs.rs/nest-rs-i18n/latest/nest_rs_i18n/struct.Locale.html)
+answers one of the app's languages or nothing, so no text a client wrote goes further.
+`current_locale()` answers the one being spoken.
+
+### Naming it in the call
+
+`locale` says one sentence in a language of your choosing, whoever reads the answer:
+
+```rust title="crates/features/src/orgs/service.rs"
+let title = t!("orgs.report", locale = org.locale);
+```
+
+It takes a `Locale` or an `Option` of one, whose `None` is the reader's. A `Locale` is
+stored and sent as its tag, `fr-CA`.
+
+### Following the reader
+
+Work a request starts speaks its language with nothing to write:
+
+| Where the work continues | What it speaks |
+|---|---|
+| [an event's listener](/events/), work held for the commit, a stream | the request's language |
+| [a job](/queue/), in another process | the language its push was speaking |
+| a scheduled task | the app's default |
+| [a mail](/mail/templates/#writing-in-several-languages) | its reader's, a field of it |
+
+A job carries it in its W3C `baggage`, beside its payload:
+
+```json
+{"attempt":1,"baggage":"locale=fr","id":"01a2a86d-846e-72bb-944a-c4b6a45eda94","payload":{"path":"audio/uploads/42.wav"},"v":1}
+```
+
+## Answering errors
+
+### Refusing in a guard
+
+A denial is a sentence like another:
+
+```rust title="crates/features/src/posts/guard.rs"
+Err(Denial::forbidden(t!("posts.author_only")).with_reason("not_a_user"))
+```
+
+What an operator reads stays the same whoever asks: the reason and the cause are in
+English on the line, and the sentence is not on it.
+
+### Wording a validation rule
+
+Each rule of an [`#[input]`](/pipes/#validating-input) says what it refuses in the reader's language already.
+`message` says it your way:
+
+```rust title="crates/features/src/posts/dtos/note.rs"
+use nest_rs::core::input;
+use nest_rs::i18n::t;
+
+#[input]
+pub struct NoteDto {
+    #[validate(length(max = 500, message = t!("posts.note_too_long", max = 500)))]
+    pub text: String,
+}
+```
+
+A value given here is written in the source, never read from what was sent.
+
+### Wording the framework's sentences
+
+The framework answers sentences of its own, `forbidden` or `not found`. The section
+`[nest_rs]` of a file says one otherwise, under its English text:
+
+```toml title="crates/features/locales/fr.toml"
+[nest_rs]
+"not found" = "Cette page n’existe pas."
+```
+
+It is also how the framework speaks a language it does not ship. The boot says at `warn` how
+many each language leaves in English, and
+[its French file](https://github.com/YV17labs/NestRS/blob/HEAD/crates/nest-rs-i18n/locales/fr.toml)
+lists every one.
+
+## Writing numbers and dates
+
+### Writing a number
+
+`number` writes a number with the separators of the language, and `decimals` says how many
+digits follow:
+
+```toml title="crates/features/locales/fr.toml"
+[invoices]
+due = "%{total} € à régler avant le %{day}."
+```
+
+```rust title="crates/features/src/invoices/service.rs"
+use nest_rs::i18n::{date, number, t};
+
+let due = t!("invoices.due", total = number(1234.5).decimals(2), day = date(invoice.due_on));
+```
+
+In French it reads `1 234,50 € à régler avant le 28 décembre 2026.` The currency's sign
+stands in the sentence, where each language puts it.
+
+### Writing a date
+
+`date`, `time` and `date_time` take chrono's types, a `DateTime` read in its own time zone:
+
+| Call | English | French |
+|---|---|---|
+| `date(at)` | December 28, 2026 | 28 décembre 2026 |
+| `date(at).short()` | 12/28/26 | 28/12/2026 |
+| `time(at)` | 2:05 PM | 14:05 |
+| `date_time(at)` | December 28, 2026 at 2:05 PM | 28 décembre 2026 à 14:05 |
+
+```rust title="crates/features/src/posts/service.rs"
+let at = post.published_at.with_timezone(&author.time_zone);
+t!("posts.online_since", day = date(at), hour = time(at))
+```
+
+A language stands for no place: convert to the reader's time zone first.
+
+## Testing
+
+### Asking in a language
+
+A test sends the header a browser does:
+
+```rust title="apps/api/tests/e2e/posts.rs"
+let refused = app
+    .http()
+    .post(format!("/posts/{id}/publish"))
+    .header("accept-language", "fr")
+    .send()
+    .await;
+refused.assert_header("content-language", "fr");
+```
+
+One sentence alone needs no app. `locale` of
+[the harness](/testing/) gives a call its language:
+
+```rust title="crates/features/src/posts/error.rs"
+use nest_rs::testing::locale;
+
+assert_eq!(
+    t!("posts.already_published", id = 42, locale = locale("fr")),
+    "L’article 42 est déjà publié."
+);
+```
+
+## Configuration
+
+`<PREFIX>_I18N__DEFAULT_LOCALE` names the language spoken to whoever asks for none of the
+app's. Unset, it is `en` where the app speaks it, else its only language.
+
+```rust title="apps/api/src/module.rs"
+use nest_rs::i18n::{I18nConfig, I18nModule};
+
+I18nModule::for_root(I18nConfig { default_locale: Some("fr".into()) })
+```
+
+`for_root` pins a base the process's variables overlay, never a `.env` file's ([the dual-path
+rule](/configuration/#the-dual-path-rule)).
+
+## Limits
+
+- **A sentence changed is a new build.** The files are compiled in, which is what lets the
+  compiler check them. A new file is seen once a Rust file of the crate is saved, or by a
+  clean build.
+- **Titles and codes stay in English**, as `title`, `code` and a denial's reason do: a
+  program reads them. So do log lines, a body that does not decode, and a refused handshake.
+- **A denial speaks the client's language**, not the one saved on the account, since a
+  refused request keeps nothing its guards attached.
+- **A stream's head has left when its items are said.** Read `current_locale()` before
+  answering it where a cache may keep it.
+- **A sentence your own pipe or rule refuses with is on its log line**, in the reader's
+  language.
+- **Numbers and dates are what is written**: no currency or percent style, no "three days
+  ago", and the Gregorian calendar.
+
+## What fails if you get it wrong
+
+A mistake in a sentence is a compile error at the call:
+
+```text
+error: `posts.already_published` is not said in `fr`: write it in `locales/fr.toml`
+  --> crates/features/src/posts/error.rs:26:55
+   |
+26 |                 Some(ALREADY_PUBLISHED.with_detail(t!("posts.already_published", id)))
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+| What you wrote | What it says |
+|---|---|
+| `"L’article est publié."`, and `id` in the call | `` `locales/fr.toml`: `posts.already_published` never says `%{id}`, which this call gives `` |
+| `"L’article {id}"` | `` holds `{id}`: a value is written `%{id}` `` |
+| `one` and `many` in `pl.toml` | `` lacks `few`, the form 2 takes in `pl` `` |
+| `t!(key)` | `t! takes the key of a sentence, written here`: choose with a `match`, one `t!` an arm |
+| `locales/fr_CA.toml` | `` `fr_CA` is no language tag: write `fr-CA` `` |
+| `locales/fr.yml` | `` write it in TOML; YAML reads `No` as `false` and cuts a text at ` #` `` |
+| a crate with no `fr.toml`, beside one that has it | the boot: `` `audio` says nothing in `fr`, which `features` speaks `` |
+| `de.toml` and `fr.toml`, and no default | the boot: `` the app speaks `de`, `fr`, and none is its default `` |
+
+## Going further
+
+- [Writing a mail in several languages](/mail/templates/#writing-in-several-languages) — a subject and a page in each.
+- [Error handling](/fundamentals/exception-filters/) — the problem a sentence details.
+- [Pipes](/pipes/) — the rules an input declares.

@@ -75,7 +75,8 @@ where
     }
 }
 
-/// That an insert is held to its caller's grants, who then says neither its key nor its dates.
+/// That an insert is held to its caller's grants, who then says neither its dates nor its key, but
+/// for what of it says whose the row is.
 pub struct Granted;
 
 /// An insert, whoever's.

@@ -225,8 +225,8 @@ impl Changeset {
         columns
     }
 
-    /// Of the columns an insert sets, those its caller chose: neither what they left out, nor the key,
-    /// which addresses the row, but for a part of it that says whose the row is.
+    /// Of the columns an insert sets, those its caller chose: neither what they left out, nor the
+    /// key, which addresses the row, but for a part of it that says whose the row is.
     pub fn chosen(&self, entity: &EntityInfo) -> Vec<ColumnName> {
         let key = |column| {
             entity

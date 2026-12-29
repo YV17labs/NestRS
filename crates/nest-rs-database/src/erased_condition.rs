@@ -69,8 +69,8 @@ impl ErasedCondition {
         columns
     }
 
-    /// Whether the values `set` sets say alone that no row holding them meets it: that one of them is
-    /// not what it holds its column to. What it asks otherwise is the database's to say.
+    /// Whether the values `set` sets say alone that no row holding them meets it: that one of them
+    /// is not what it holds its column to. What it asks otherwise is the database's to say.
     pub(crate) fn excludes(&self, set: &Changeset) -> bool {
         self.0.excludes(set)
     }

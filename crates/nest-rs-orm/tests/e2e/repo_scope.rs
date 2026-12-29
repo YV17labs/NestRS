@@ -338,6 +338,94 @@ async fn every_table_a_delete_names_holds_the_filter_of_its_tenant_and_of_its_li
     assert!(report.is_empty(), "nothing misses:\n{report}");
 }
 
+/// Rules on a post by its author, and on a comment by its post's: `ada`, 1, is not banned, and
+/// `mal`, 5, is.
+fn by_the_author(asks: usize) -> For {
+    let by = |banned: bool| Post::author.has(Author::banned.eq(banned));
+    For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        if asks == 1 {
+            org.can(Manage, Post).when(!by(true));
+            org.can(Manage, Comment).when(!Comment::post.has(by(true)));
+            return;
+        }
+        org.can(Manage, (Post, Comment));
+        // Barred where the author is banned, then where none who is not stands.
+        let barred = match asks {
+            0 => by(true),
+            2 => !!by(true),
+            _ => !by(false),
+        };
+        org.cannot(Manage, Post).when(barred.clone());
+        org.cannot(Manage, Comment).when(Comment::post.has(barred));
+    }))
+}
+
+/// A related row a soft delete stamped opens nothing: a denial still finds it, and a grant no more.
+#[tokio::test]
+async fn deleting_what_a_rule_asks_of_lifts_no_denial_and_opens_no_grant() {
+    for asks in 0..4 {
+        let mut lab = Lab::holding(BLOG).await;
+        let read = async |lab: &Lab| {
+            let posts = unit(lab.pool(), by_the_author(asks), async {
+                let of =
+                    || Post::id.eq(110) | Post::id.eq(111) | Post::id.eq(150) | Post::id.eq(151);
+                let posts = Repo::<Post>::with_tombstones(Read)
+                    .filter(of())
+                    .all()
+                    .await?;
+                let on = Comment::post_id.eq(110) | Comment::post_id.eq(150);
+                let comments = Repo::<Comment>::scoped(Read).filter(on).all().await?;
+                let comments = comments.iter().map(|comment| comment.post_id);
+                Ok((ids(&posts), comments.collect::<Vec<_>>()))
+            });
+            posts.await.expect("answers")
+        };
+        assert_eq!(read(&lab).await, (vec![110, 111], vec![110]), "{asks}");
+        lab.execute("UPDATE author SET deleted_at = now()").await;
+        // The last asks for an author who stands: with none, it bars them all.
+        let left = match asks {
+            3 => (vec![], vec![]),
+            _ => (vec![110, 111], vec![110]),
+        };
+        assert_eq!(read(&lab).await, left, "{asks}");
+        let kept = unit(lab.pool(), by_the_author(asks), async {
+            for id in [150, 151] {
+                let erased = Repo::<Post>::delete(id).await;
+                assert!(
+                    matches!(erased, Err(RepoError::NotFound)),
+                    "{asks}: {erased:?}"
+                );
+            }
+            let updated = Repo::<Post>::update(150).set(Post::title, "Over").await;
+            assert!(matches!(updated, Err(RepoError::NotFound)), "{asks}");
+            assert_eq!(
+                forbidden(new("his").set(Post::author_id, 5).await),
+                ["author_id"]
+            );
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))), "{asks}");
+    }
+}
+
+/// What a caller asks is of the live rows they read, a `!` before it or not: it opens nothing.
+#[tokio::test]
+async fn a_callers_own_filter_reaches_no_deleted_row_through_a_relation() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("UPDATE author SET deleted_at = now() WHERE id = 5")
+        .await;
+    let caller = For::Caller(ability(|of| rules(of, 1)));
+    let found = unit(lab.pool(), caller, async {
+        let banned = || Post::author.has(Author::banned.eq(true));
+        let his = Repo::<Post>::scoped(Read).filter(banned()).all().await?;
+        let others = Repo::<Post>::scoped(Read).filter(!banned()).all().await?;
+        Ok((ids(&his), ids(&others)))
+    });
+    let all = vec![100, 110, 120, 130, 140, 150];
+    assert_eq!(found.await.expect("answers"), (vec![], all));
+}
+
 /// The posts of org 1's authors, whom the server joins to them: it asks first what a caller does of
 /// each post.
 fn of_its_authors(rules: &mut RowRules<'_>) {

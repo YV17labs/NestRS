@@ -74,6 +74,9 @@ impl<E, R> Copy for Relation<E, R> {}
 impl<E, T: Entity> Relation<E, BelongsTo<T>> {
     /// The rows that point to one of `T` meeting `condition`: a live one, which their reader may
     /// read. It is true or false of every row, one that points to none having none.
+    ///
+    /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
+    /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it.
     pub fn has(self, condition: Condition<T>) -> Condition<E> {
         Condition::new(Node::Related(Box::new(Related {
             key: self.key,

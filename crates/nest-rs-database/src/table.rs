@@ -12,7 +12,7 @@ use crate::entity::{ColumnInfo, EntityInfo};
 use crate::erased_condition::ErasedCondition;
 use crate::inventory::{Over, Pointed};
 use crate::relation::{Related, RelationInfo};
-use crate::row_filter::{RowFilter, live_alone};
+use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Sql, operator, quoted};
 use crate::statement::{Kind, Statement};
 use crate::timestamp::Timestamp;
@@ -257,7 +257,7 @@ fn reached(
     let own = !filter.own.is_always();
     if own {
         sql.push(joint);
-        sql.reaching(live_alone, |sql| filter.own.0.clone().write(sql));
+        sql.ruled(|sql| filter.own.0.clone().write(sql));
     }
     own || stamped.is_some()
 }
@@ -291,7 +291,8 @@ fn ordered(entity: &'static EntityInfo, filter: &RowFilter, asked: Criteria, sql
 }
 
 /// Whether the row `related` points to is there, is one its reader may read, and meets its
-/// condition: false where it points to none.
+/// condition: false where it points to none. It is a live one, but where a rule bars what it finds:
+/// a soft delete of that row would else lift the bar.
 pub(crate) fn related(related: Related, sql: &mut Sql) {
     let Related {
         key,
@@ -300,6 +301,10 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
     } = related;
     let (entity, points) = (target(), sql.row());
     let filter = RowFilter::scoped(sql.reaches()(entity), sql.reaches());
+    let filter = match sql.bars() {
+        true => filter.with_deleted(),
+        false => filter,
+    };
     sql.push("EXISTS (SELECT 1 FROM ");
     let row = sql.table(&texts(entity).table);
     sql.push(" WHERE ");
@@ -641,7 +646,7 @@ fn tally(sql: &mut Sql) {
 /// Write whether a row meets `left`, an unknown being a no.
 fn judged(left: ErasedCondition, sql: &mut Sql) {
     sql.push("(");
-    sql.reaching(live_alone, |sql| left.0.write(sql));
+    sql.ruled(|sql| left.0.write(sql));
     sql.push(") IS TRUE");
 }
 

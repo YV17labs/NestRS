@@ -27,9 +27,15 @@ of its builders and of `RowRules` says how each is written.
   and nothing is sent: a line says why, once for an entity and an action.
 - `Repo::<Post>::unscoped()`, in front of any verb, is the one way out of the rules. It lifts
   nothing else: the unit still, and the live rows still.
-- A relation asked for in a condition reaches the live rows its caller may read. One a rule
-  writes reaches the live rows whosever they are: it is the policy's word, and a policy needing a
-  second grant to mean what it says would open and close by accident.
+- A relation asked for in a condition reaches the live rows its caller may read, under a `!` as
+  without one: `!Post::author.has(..)` finds the posts of a deleted author, or of one they may not
+  read, among the posts they reach. One a rule writes reaches the rows whosever they are: it is the
+  policy's word, and a policy needing a second grant to mean what it says would open and close by
+  accident.
+- A rule's relation finds live rows alone where finding one opens, and deleted ones too where
+  finding one bars: in a `cannot`, or under a `!`, two of which undo each other, through every
+  relation nested in it. Read alike in both, a denial was lifted by a soft delete of the row it
+  names, which the one it bars may be allowed to do.
 - A row out of reach fails nothing its caller asks. The server asks the conditions of a `WHERE` in
   the order it likes, so `views + n > 0` failed on a row of another tenant and told of it. What a
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition

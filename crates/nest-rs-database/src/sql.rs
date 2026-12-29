@@ -48,6 +48,17 @@ impl fmt::Display for Row {
     }
 }
 
+/// Whose word a condition is, and what more rows met through a relation of it would do.
+#[derive(Clone, Copy, PartialEq)]
+enum Voice {
+    /// What a caller asks for, or an app of everyone's rows.
+    Asked,
+    /// A rule's, where they would open more of its rows.
+    Opens,
+    /// A rule's, under a `!` or a denial, where they would bar more of them.
+    Bars,
+}
+
 /// A text made of texts of the source and of `$n::type`, each value bound beside it: nothing
 /// here takes a text a caller built.
 pub(crate) struct Sql {
@@ -60,6 +71,8 @@ pub(crate) struct Sql {
     tables: usize,
     /// What the rows of a table it reaches from here are held to.
     reaches: Reaches,
+    /// Whose word is written here.
+    voice: Voice,
     /// Whether an insert gives what `.given()` reads.
     gives: bool,
 }
@@ -89,6 +102,7 @@ impl Sql {
             row: Row::Of(1),
             tables: 1,
             reaches: live_alone,
+            voice: Voice::Asked,
             gives: false,
         }
     }
@@ -189,6 +203,31 @@ impl Sql {
         let around = mem::replace(&mut self.reaches, reaches);
         write(self);
         self.reaches = around;
+    }
+
+    /// What `write` writes, the word of a rule: a relation of it is the policy's, which no grant on
+    /// what it reaches narrows.
+    pub(crate) fn ruled(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = mem::replace(&mut self.voice, Voice::Opens);
+        self.reaching(live_alone, write);
+        self.voice = around;
+    }
+
+    /// What `write` writes, which stands under a `!`.
+    pub(crate) fn negated(&mut self, write: impl FnOnce(&mut Self)) {
+        let around = self.voice;
+        self.voice = match around {
+            Voice::Asked => Voice::Asked,
+            Voice::Opens => Voice::Bars,
+            Voice::Bars => Voice::Opens,
+        };
+        write(self);
+        self.voice = around;
+    }
+
+    /// Whether what is written here bars the rows meeting it.
+    pub(crate) fn bars(&self) -> bool {
+        self.voice == Voice::Bars
     }
 
     /// Bind `value`, and write the place it stands at, its type beside it: sqlx keeps a

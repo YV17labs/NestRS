@@ -57,7 +57,7 @@ async fn a_statement_is_held_to_what_its_action_grants_and_to_the_live_rows() {
 }
 
 #[tokio::test]
-async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_grants_own_is_live_alone() {
+async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_rules_own_is_whosever() {
     let caller = || {
         For::Caller(ability(|rules| {
             let mut org = rules.tenant(7);
@@ -68,11 +68,11 @@ async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_grants_own_is_li
     };
     let by_ada = || Post::author.has(Author::name.eq("ada"));
     let points = |to: &str| {
-        format!(
-            r#"EXISTS (SELECT 1 FROM "author" AS {to} WHERE {to}."id" = t1."author_id" AND {to}."deleted_at" IS NULL"#
-        )
+        format!(r#"EXISTS (SELECT 1 FROM "author" AS {to} WHERE {to}."id" = t1."author_id""#)
     };
-    let (own, asked_for) = (points("t2"), points("t3"));
+    let live = |to: &str| format!(r#"{} AND {to}."deleted_at" IS NULL"#, points(to));
+    // The rule's bars, so it finds the author a soft delete stamped too.
+    let (own, asked_for) = (points("t2"), live("t3"));
     assert_eq!(
         text(asked(caller(), Repo::scoped(Read).filter(by_ada())).await),
         format!(
@@ -81,7 +81,7 @@ async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_grants_own_is_li
     );
     assert_eq!(
         text(asked(caller(), Repo::unscoped().filter(by_ada())).await),
-        format!(r#"{LIVE} AND {own} AND t2."name" = $1::text)"#),
+        format!(r#"{LIVE} AND {} AND t2."name" = $1::text)"#, live("t2")),
     );
 }
 

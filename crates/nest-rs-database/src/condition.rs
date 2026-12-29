@@ -272,7 +272,7 @@ impl Node {
             Self::Any(nodes) => group(nodes, " OR ", "FALSE", sql),
             Self::Not(node) => {
                 sql.push("NOT (");
-                node.write(sql);
+                sql.negated(|sql| node.write(sql));
                 sql.push(")");
             }
             Self::Related(related) => table::related(*related, sql),

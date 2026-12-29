@@ -160,8 +160,9 @@ Of what a caller learns:
 - A unique key held by a row out of reach is told by its violation. The way out is the app's, the
   tenant in the key, `unique(org_id, slug)`, for a write is refused unsent where a value it gives
   puts the row out of an equality or a list its grants ask. What puts it out otherwise meets the
-  key first: a value the database computes or a trigger writes, one its column rounds, a date or a
-  document, and a grant asking anything else, a denial or a relation among them.
+  key first: a value the database computes or a trigger writes, one `.or_update` brings from its
+  insert, one its column rounds, a date or a document, and a grant asking anything else, a denial
+  or a relation among them.
 - A key may point to a row its writer may not read, another tenant's or one just deleted, and so
   tells that it exists; a row inserted once the delete began stays live on a deleted parent.
   Closing it takes the parent locked `FOR KEY SHARE` in the insert itself, which is not built.

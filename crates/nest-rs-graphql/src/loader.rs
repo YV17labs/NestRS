@@ -887,7 +887,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_batch_reads_as_a_value_hands_itself_to_one_and_its_keys_stay_together() {
         let correlation = || nest_rs_core::Correlation::minted(None);
         let (request, field, unhanded) = nest_rs_core::with_request_scope(
@@ -914,7 +914,8 @@ mod tests {
         assert_eq!(unhanded.0, Ok(Some(("auditor", false, 2))));
     }
 
-    /// Answers how many keys were read with each.
+    /// Answers how many keys were read with each: a test counting them pauses the clock, which a
+    /// loaded machine would otherwise run past a batch's millisecond.
     struct ReadTogether;
 
     impl Loader<i32> for ReadTogether {
@@ -929,7 +930,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_key_asked_from_a_carried_task_shares_the_batch_of_one_asked_outside_it() {
         let correlation = || nest_rs_core::Correlation::minted(None);
         let (carried, outside) = nest_rs_core::with_request_scope(
@@ -978,7 +979,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_load_run_under_rules_of_its_own_joins_no_batch_of_its_asker_s() {
         let loader = data_loader::<_, i32>(ReadTogether, &batches());
         let (asked, narrowed) = tokio::join!(loader.load_one(1), loader.load_one('2'));
@@ -1008,7 +1009,7 @@ mod tests {
     }
 
     /// Each reader's keys fill batches of their own, one ask never split.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_batch_is_cut_among_the_keys_one_reader_asked() {
         let loader = &data_loader::<_, i32>(ReadTogether, &batches());
         let asked = |reader, keys: std::ops::Range<i32>| {

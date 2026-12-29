@@ -567,6 +567,41 @@ async fn a_block_the_server_does_not_settle_leaves_what_it_sits_in_able_only_to_
     }
 }
 
+/// A caller giving up on a block as it settles drops the settle with it, and what the block held.
+#[tokio::test]
+async fn a_block_cut_as_it_settles_says_that_what_it_held_is_discarded() {
+    const RELEASE: &str = "RELEASE SAVEPOINT nestrs_atomic_1";
+    let clock = StillClock::hold();
+    for keeps_its_turn in [false, true] {
+        let (logs, peer) = (LogCapture::install(), PostgresPeer::start().await);
+        let late = Reply::Late(Duration::from_secs(2));
+        peer.script(|script| script.replies = vec![(RELEASE, late)]);
+        let (told, mut settles) = oneshot::channel();
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async move {
+            let mut kept = None;
+            let block = atomic(async {
+                write().await;
+                after_commit(async { panic!("it was never kept") }).await;
+                if keeps_its_turn {
+                    kept = Some(UnitTurn::to_read().await.expect("a unit runs here"));
+                }
+                told.send(()).expect("it is waited for");
+                Ok::<_, AtomicError>(())
+            });
+            let cut = timeout(Duration::from_secs(1), block).await;
+            cut.expect_err("it takes two");
+            false
+        }));
+        clock.until(|| settles.try_recv().is_ok()).await;
+        clock.until(|| keeps_its_turn || sent(&peer, RELEASE)).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), Ok(false));
+        let said = "after-commit work discarded: the boundary committed nothing";
+        let discarded = logs.expect_one(ORM, said).field("discarded");
+        assert_eq!(discarded.as_deref(), Some("1"), "{keeps_its_turn}");
+    }
+}
+
 /// Everything it holds is undone as the connection goes, and another run may be answered.
 #[tokio::test]
 async fn a_connection_lost_as_a_block_settles_is_worth_another_run() {

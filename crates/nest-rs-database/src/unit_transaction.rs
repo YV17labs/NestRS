@@ -1,6 +1,7 @@
 //! [`UnitTransaction`] — the transaction a unit of work runs in, or an atomic block's level of
 //! one.
 
+use std::mem;
 use std::pin::pin;
 use std::sync::{Arc, Mutex as Registry, PoisonError};
 
@@ -274,10 +275,14 @@ impl UnitTransaction {
     /// what ran in it, as `escaped` says; and hand on the work that waited for that.
     async fn settle(&self, ok: bool, escaped: bool) -> (Ended, Held) {
         // Nothing starts on it from here on, and what an escaped handle has in flight ends first.
-        let work = self.held().take().unwrap_or_default();
+        let mut held = Held {
+            transport: self.transport,
+            work: self.held().take().unwrap_or_default(),
+            kept: false,
+        };
         let stands = self.turn().await.map(|mut turn| {
             let nothing = Stands::Unbegun { undone: None };
-            std::mem::replace(&mut *turn, nothing)
+            mem::replace(&mut *turn, nothing)
         });
         let begun = !matches!(stands, Ok(Stands::Unbegun { .. }));
         let ended = match stands {
@@ -291,11 +296,7 @@ impl UnitTransaction {
         };
         let ended = if escaped { Ended::Escaped } else { ended };
         self.say(&ended, ok, begun);
-        let held = Held {
-            transport: self.transport,
-            work,
-            kept: ended.kept(),
-        };
+        held.kept = ended.kept();
         (ended, held)
     }
 
@@ -492,7 +493,8 @@ impl Drop for Begun {
     }
 }
 
-/// The work a transaction held for its commit.
+/// The work a transaction held for its commit: dropped with it where nothing was kept, as where its
+/// settle is cut.
 pub(crate) struct Held {
     transport: &'static str,
     work: Vec<Deferred>,
@@ -500,12 +502,12 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    /// Run it where the transaction was kept, and drop it otherwise.
-    pub(crate) async fn run(self) {
+    /// Run it where the transaction was kept.
+    pub(crate) async fn run(mut self) {
         if !self.kept {
-            return discarded(self.transport, self.work.len());
+            return;
         }
-        for work in self.work {
+        for work in mem::take(&mut self.work) {
             if let Err(payload) = panic::contain(work).await {
                 contained_panic!(
                     target: ORM,
@@ -517,13 +519,17 @@ impl Held {
         }
     }
 
-    /// Hand it to `around` where the block was kept, and drop it otherwise.
-    fn hand_to(self, around: &UnitTransaction) {
+    /// Hand it to `around` where the block was kept.
+    fn hand_to(mut self, around: &UnitTransaction) {
         if self.kept {
-            around.adopt(self.work);
-        } else {
-            discarded(self.transport, self.work.len());
+            around.adopt(mem::take(&mut self.work));
         }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        discarded(self.transport, self.work.len());
     }
 }
 

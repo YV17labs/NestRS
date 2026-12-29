@@ -114,6 +114,10 @@ WARN nest_rs::orm: no ambient Ability outside a worker job — denying all rows
 Grep that target the first time a route returns an empty collection you did not
 expect. The bare word costs a route that reads nothing nothing.
 
+What the body hands on reads nothing either: a [loader](/database/dataloaders/#reading-a-loader)
+a GraphQL operation asks, and the stream a subscription returns. The fields below its answer,
+each a resolver of its own, read as the caller.
+
 ## A token still takes the authenticated branch
 
 `define_visitor` answers for the anonymous caller only. On a `#[public]`
@@ -168,7 +172,8 @@ carries the request's values, and the ability the field's own guards attached wh
 its request carried none, never the license the field's posture gave its own reads,
 so a visitor's rows are read in the field's own body. A caller a token backs reads in all of these by `define`, its
 rows filtered and [each field masked by its grants](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds),
-under an `#[authorize]` operation as under a `#[public]` one.
+under an `#[authorize]` operation as under a `#[public]` one; the body of a bare `#[public]`
+operation alone reads nothing, a loader it asks included.
 
 **A gated `/mcp` refuses anonymous callers.** It carries no
 `Posture::InBand` (its requests read `Gated`), so an unauthenticated tool

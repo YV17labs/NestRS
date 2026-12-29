@@ -145,7 +145,8 @@ upgrade, and the bounds it holds.
 - **A relational rule decides no item.** The subscriber sees nothing, and
   `nest_rs::authz` logs one `warn` (`reason = "undecidable_on_push"`) per
   entity and action, not one per item.
-- **A stream's own reads.** A visitor's read nothing; a caller a token backs reads
+- **A stream's own reads.** A visitor's read nothing, and neither do those of a bare
+  `#[public]` subscription, whoever opens it; a caller a token backs otherwise reads
   under the ability its socket carried, or the one the field's own guards attached
   at its opening, and what a scalar built from those rows says is the body's own
   line. Its items are judged and answered under that same ability, so a field

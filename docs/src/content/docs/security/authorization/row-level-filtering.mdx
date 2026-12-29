@@ -135,10 +135,11 @@ unit captured, re-entered inside another, runs under what that unit allows
 too.
 
 Each policy's condition stands whole in the statement, joined to the others by
-`AND`. The same rules given again never widen what the unit reads, and stop adding
-at the second.
-Each `with_ability` still runs its body under an ability of its own, which shares no
-[dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
+`AND`, and a wire row answers only where each policy grants it. The same rules given
+again never widen what the unit reads, and stop adding at the second.
+Each `with_ability` still runs its body under an ability of its own, and a
+[dataloader](/database/dataloaders/#batches-carry-the-request-with-them) asked there reads
+under it, a query for each.
 
 ## No ambient ability: unscoped for workers, denied for requests
 

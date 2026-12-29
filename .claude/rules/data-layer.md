@@ -386,11 +386,14 @@ and a refusal a scalar meets serializing a row (async-graphql's `Json`, which wr
 
 **A dispatched method answers no `Model`**, `#[expose]`d or not, held by rustc: every
 type its return type spells is asked of `nest_rs_core::__private::RowProbe`, a
-route's `#[api(response = T)]` included. **What no type tells stays the body's
-visible line**: a column a body reads off a whole `Model` and answers as its own
-value — `initials(row.name)`, `row.email` in a DTO — and a row a body serializes by
-hand (`serde_json::to_value`, a push, a DTO field), read in review
-(`.claude/decisions/mask-provenance.md`, 2026-11-08).
+route's `#[api(response = T)]` and a GraphQL `derived` field's `into` included, then
+each type those hold, so an alias hides none. An edge says what its own wrappers hold
+by implementing `Holds<ItsView>`, and a new wrapper of an answer takes one. **What no
+type tells stays the body's visible line**: a column a body reads off a whole `Model`
+and answers as its own value — `initials(row.name)`, `row.email` in a DTO — a row a
+body serializes by hand (`serde_json::to_value`, a push), and one a DTO's field or an
+app's own generic wrapper holds, read in review
+(`.claude/decisions/mask-provenance.md`, 2026-11-08 and 2026-12-29).
 
 ## Extractors and the carried ability
 
@@ -421,23 +424,20 @@ dependency cycle.** What they guarantee:
 - **A dataloader batch** runs off-task under what its request carries into a
   batch — the request's values, never one field's, and the pool — captured
   where a field asks the loader; nothing is bound for it. A generated loader
-  answers wire rows, judged there for that request's caller. Where a field runs under an
-  ability the batch's unit does not carry (its own guards attached it, or `_entities`, the
-  unit an entity stands in, was narrowed), the batch carries it too
-  (`AnswerContext::asked_of_a_batch`), and the field reads the loaders of its judgement
-  (`JudgedLoaders`), which the fields under the very same ability share and no other's
-  keys join.
+  answers wire rows, judged under its key's ability. **Each key carries what judges the
+  code asking for it and the batch lacks** (`AnswerContext::asked_of`), so a batch runs its
+  method once for the keys asked under each ability, a key whose asker's reads are withheld
+  reads nothing, and one group's error fails its own keys alone. A request holds one loader
+  of each type.
 - **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
   a unit whose request ran under another factory's), and so does `with_ability`: the unit
   keeps what both grant, since a patch opens nothing. **The rule sets stand side by side,
-  never multiplied out** (`Ability::read` folds each question over them), so what a client
+  never multiplied out** (`Ability::sets`, one flat list), so what a client
   nests grows an ability by one set a level at most, and a set it holds twice is not added
   again (`decisions/repo-hands-out-no-connection.md`, 2026-12-29). An ability keeps what
   it was narrowed to under each policy (`narrowing.rs`), so rows narrowed alike share one
-  ability and one set of loaders; each `with_ability` mints its own, equal rules included,
-  so two items never share a batch their bodies then narrow apart. A visitor's is narrowed
-  to visitor rules. A batch runs under its first key's ability, so a loader is asked under
-  a field's interceptor, never inside a body's own `with_ability`.
+  ability and one call of a loader's method; each `with_ability` mints its own, equal rules
+  included. A visitor's is narrowed to visitor rules.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

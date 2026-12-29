@@ -1463,8 +1463,9 @@ lists what the boot, a log or the wire shows when one is missed.
 
 `cargo update` takes it, and a patch leaves what compiled and booted running but for
 what a security fix turns away: an insecure configuration, which the boot refuses
-([What a release may change](/semver/#what-a-release-may-change)), or a call that
-disclosed a row, which answers `Err`. Each is named here with what to write instead.
+([What a release may change](/semver/#what-a-release-may-change)), a call that
+disclosed a row, which answers `Err`, or a method answering one, which no longer
+compiles. Each is named here with what to write instead.
 
 **A gateway open to visitors on the registry of a guarded one.** Guarded means its
 upgrade runs a guard identifying its caller, the app's pool included: under a rate limit
@@ -1580,6 +1581,35 @@ matched every row, and a denial holding one inside `all` barred none. It now fai
 ability's build as it did at the rule's root, so the guard answers `500`, and an `error`
 line on `nest_rs::authz` names the entity and why
 ([Relational scoping](/security/authorization/predicates/#relational-scoping)).
+
+**A row answered behind a type alias.** A route, a message, a GraphQL field or a tool
+answering a `Model` through an alias compiled where the row derived what the edge asks, and
+answered every column of its table. The build now says ``a row crosses no wire``. Name the
+wire type in the alias, or a DTO naming its columns:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-type Rows = Vec<post::Model>;
++type Rows = Vec<Post>;
+```
+
+**A loader asked by a bare `#[public]` operation.** It read under what the caller's guard had
+granted, where the operation's own body reads nothing. It now reads nothing too, and so does
+the stream of a bare `#[public]` subscription. Look for a bare `#[public]` over a method taking
+a `&DataLoader`, or returning a stream that reads, and name what it reads:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+ #[query]
+-#[public]
++#[public(Read, post::Entity)]
+ async fn posts_named(&self, name: String, posts: &DataLoader<PostsServiceByName>) -> …
+```
+
+A caller with no token still reads nothing through a loader
+([Public reads](/security/authorization/public-reads/#limits)).
+
+**A loader asked inside a body's own `with_ability`.** Its keys could be read under the rules
+another item was narrowed to. Each is now read under the rules it was asked under, so such a
+field may answer fewer rows, or a column as `null`. There is nothing to edit.
 
 **A `migrate` binary that empties a deployed database.** No upgrade rewrites yours: paste
 the two checks of [Run them](/database/migrations/#run-them).

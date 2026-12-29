@@ -680,3 +680,47 @@ A `#[field_resolver]` answering `&'static [&'static T]` is the one left bare, ru
 
 **Refused on this line: the host's own policy in place of its request's.** It opens what the
 endpoint refuses, which no patch does.
+
+## 2026-12-29 — a loader's key carries what judges the code asking for it
+
+Security. This supersedes the loaders of the 2026-12-25 entry, one set for each judgement
+(`JudgedLoaders`). A field took its set where it was entered, so a body calling `load_one`
+inside its own `with_ability` had its keys read under another item's rules; and a list whose
+interceptor narrows field by field held a set an item until the operation ended, each new one
+searching the others: 39 s for 20,000 items.
+
+A request seeds one loader of each type. A public signature names async-graphql's `DataLoader`
+on 7.x, whose batch forgets who asked, so the framework's sits behind it: async-graphql's,
+held to one key a batch, calls its spawner at each ask, on the asker's own task, where what
+judges the ask is read (`AnswerContext::asked_of`). The ask then joins one shared loader whose
+key is the app's beside that judgement, and a batch runs the method once for the keys asked
+under each, one group's error failing its own keys alone.
+
+- **What a batch lacks is read against the unit it runs as**, the request's that seeded it.
+- **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
+  and the stream such a subscription opened is polled under the same withholding. What resolves
+  below its answer reads as the caller.
+- **The error of a loader's method crosses to its keys behind a lock**, since 7.x asks it to be
+  `Clone` and `Send`, never `Sync`.
+
+**Refused on this line:** the framework's own `DataLoader`, `main`'s, since a parameter's type
+moves; and a loader refused inside a narrowing, since a service narrowing its reads would have
+to know which of them go through a loader.
+
+## 2026-12-29 — a row behind an alias is refused by its type
+
+Security. The limit of 2026-11-08, an alias hiding the row inside a wrapper, is closed:
+`type Rows = Vec<secret::Model>` compiled and answered every column of its table on each edge.
+`no_row_answered` still asks every type an answer spells, then asks each type it holds, one
+after the other and sixteen at most, through `nest_rs_core::__private::Holds<Edge>`: core says
+it of the standard containers and of each member of a tuple, each edge of its own wrappers under
+its view, the one parameter coherence lets it add for another crate's type. A GraphQL stream a
+type names is asked of its item. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, is
+asked through its arguments alone, since a lifetime read as `'static` would not compile there.
+
+**Refused:** a negative bound at the answer, as on 2026-11-08; and hiding the second report of a
+misuse spelled out, told at the row and at what holds it, since telling them apart would read
+the spelling.
+
+**Left, review's:** a DTO's field, an app's own generic wrapper, the item of an app's own stream
+trait (`impl RowStream`), and what stands past sixteen types.

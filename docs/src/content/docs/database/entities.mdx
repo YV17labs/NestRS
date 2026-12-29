@@ -86,10 +86,10 @@ row where it is built, and refuses a `Serialize`, `Deserialize` or
 feature a `SimpleObject` or `InputObject` too, so it serializes nowhere but as
 `Post`, and a hidden column has no way onto a wire. A route, a message, a
 GraphQL field, a tool or a resource answering any `Model` — one no `#[expose]`
-decorates included, whatever it derives, inside a `Json`, a `Vec`, an `Option`
-or a stream — fails to compile at its type, ``a row crosses no wire``. What
-stays yours is a body serializing a row by hand: `serde_json::to_value(&row)`, a
-push, a DTO holding the row in a field.
+decorates included, whatever it derives, inside a `Json`, a list, a set, a tuple, an
+`Option`, a stream or a type alias — fails to compile at its type, ``a row crosses no
+wire``. What stays yours is a body serializing a row by hand: `serde_json::to_value(&row)`,
+a push, a DTO holding the row in a field, or a generic wrapper of your own around it.
 For everything about columns, types, relations, and migrations, the
 [official SeaORM 2 documentation](https://www.sea-ql.org/SeaORM/docs/index/)
 is the source of truth.

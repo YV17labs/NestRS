@@ -22,7 +22,7 @@ pub struct AmbientAbility {
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
     /// What it is narrowed to under each further policy, kept so that every unit
-    /// one policy narrows holds one ability, and one set of loaders.
+    /// one policy narrows holds one ability, its loaders' keys read together.
     #[cfg_attr(
         not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
         expect(
@@ -160,11 +160,11 @@ impl AmbientValue for VisitorReadNamed {}
 ///
 /// The same rules given again, built anew or not, never widen what the unit reads, and stop
 /// adding at the second. Each call runs `fut` under an ability of its own, so a GraphQL list's
-/// fields an interceptor narrows load one by one, even by the same rules.
+/// fields an interceptor narrows load one by one, even by the same rules. A loader asked
+/// inside `fut` reads under it.
 ///
-/// A batch runs under one ability, its first key's. `load_one` or `load_many` called
-/// inside `fut` may join a batch another field opened: narrow the whole field with an
-/// interceptor, or read through the service in `fut`.
+/// A task that starts its next step inside `fut`, by rules that differ at each, adds a rule set
+/// a step: start it outside.
 ///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.

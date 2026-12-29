@@ -14,7 +14,7 @@ nest-rs = { path = "../nest-rs", default-features = false, features = ["i18n"] }
 
 # Every edge a reader reaches the app through, and what carries its language on.
 [dev-dependencies]
-nest-rs = { path = "../nest-rs", features = ["events", "graphql", "http", "mcp", "testing", "ws"] }
+nest-rs = { path = "../nest-rs", features = ["authn", "events", "graphql", "http", "mcp", "testing", "ws"] }
 futures-util.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

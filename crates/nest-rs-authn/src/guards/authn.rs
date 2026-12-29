@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use nest_rs_core::__private::{MetaValue, TenantId, field, short_type_name, shorten};
+use nest_rs_core::__private::{Locale, MetaValue, TenantId, field, short_type_name, shorten};
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
@@ -32,10 +32,9 @@ mod reason {
 }
 
 /// The authentication guard: runs a [`Strategy`] on the request, attaches the
-/// resulting principal — its granted scopes and the tenant it acts within
-/// beside it — for the rest of the request, and records `actor_id` on the
-/// span. Generic over the
-/// strategy `S`. Bind it via `#[use_guards]` / `GlobalGuards`; on a
+/// resulting principal — its granted scopes, the tenant it acts within and the
+/// language it is spoken to in beside it — for the rest of the request, and
+/// records `actor_id` on the span. Generic over the strategy `S`. Bind it via `#[use_guards]` / `GlobalGuards`; on a
 /// `#[public]` route it authenticates opportunistically but never rejects, and
 /// on an in-band endpoint (`/graphql`) it admits an anonymous request while
 /// still refusing a credential that does not verify, and refuses that caller on
@@ -226,8 +225,8 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
 )]
 pub enum Verdict {
     /// The strategy authenticated the caller: its principal is attached, with
-    /// the scopes it was granted and the tenant it acts within, and its
-    /// `actor_id` recorded.
+    /// the scopes it was granted, the tenant it acts within and the language it
+    /// is spoken to in, and its `actor_id` recorded.
     Admitted,
     /// The strategy refused the credential, or found none; nothing is filed.
     Refused(AuthError),
@@ -259,8 +258,8 @@ pub fn check_unit<P: AmbientValue>(
 /// Run `strategy` on the request `cx` dispatches, as every guard over a
 /// [`Strategy`] runs it: within [`AUTHENTICATE_TIMEOUT`], a panic contained,
 /// and on success the principal attached for the rest of the request — its
-/// granted scopes and its tenant beside it — and its `actor_id` recorded on
-/// the span and in the ambient context.
+/// granted scopes, its tenant and its language beside it — and its `actor_id`
+/// recorded on the span and in the ambient context.
 ///
 /// The JWT strategy answers at the first poll — against a static key, or a
 /// JWK Set already held — so the common path pays no timer. `Err` is a unit
@@ -320,7 +319,8 @@ pub async fn authenticate<S: Strategy>(
 }
 
 /// Make `principal` the request's: its actor on the span (`enduser.id`) and in
-/// the ambient context (`actor_id`), its granted scopes and its tenant beside it.
+/// the ambient context (`actor_id`), its granted scopes, its tenant and its language
+/// beside it.
 fn attach<P: PrincipalIdentity + AmbientValue>(
     cx: &mut UnitContext<'_>,
     principal: P,
@@ -343,6 +343,10 @@ fn attach<P: PrincipalIdentity + AmbientValue>(
     // The tenant comes off the verified principal and nothing else.
     if let Some(tenant) = principal.tenant_id().and_then(TenantId::new) {
         cx.attach(tenant);
+    }
+    // One the app does not speak leaves the language the client asked for.
+    if let Some(locale) = principal.locale().as_deref().and_then(Locale::matching) {
+        cx.attach(locale);
     }
     cx.attach(principal);
 }

@@ -1,5 +1,5 @@
-//! `#[derive(PrincipalIdentity)]` — a claims type's subject, tenant and scopes,
-//! read off the fields `#[principal(…)]` marks.
+//! `#[derive(PrincipalIdentity)]` — a claims type's subject, tenant, scopes and
+//! language, read off the fields `#[principal(…)]` marks.
 
 use nest_rs_codegen::__private::takes_value;
 use nest_rs_codegen::{Grammar, take_single_attr};
@@ -10,16 +10,17 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Fields, Ident, Member, Token};
 
 /// The roles a field plays, each played by one field.
-const PRINCIPAL: Grammar =
-    Grammar::new("principal", &["actor", "tenant", "scopes"]).with_remedies(&[
+const PRINCIPAL: Grammar = Grammar::new("principal", &["actor", "tenant", "scopes", "locale"])
+    .with_remedies(&[
         ("actor", "a principal names one subject"),
         ("tenant", "a principal acts within one tenant"),
         ("scopes", "a credential carries one scope list"),
+        ("locale", "a principal is spoken to in one language"),
     ]);
 
 /// What a misplaced or empty `#[principal]` is told.
 const NAMES_A_ROLE: &str = "#[principal] names the role its field plays — `#[principal(actor)]`, \
-                            `#[principal(tenant)]` or `#[principal(scopes)]`";
+                            `#[principal(tenant)]`, `#[principal(scopes)]` or `#[principal(locale)]`";
 
 pub(crate) fn principal_identity(input: TokenStream) -> TokenStream {
     expand(input).unwrap_or_else(syn::Error::into_compile_error)
@@ -42,6 +43,7 @@ struct Roles {
     actor: Option<Marked>,
     tenant: Option<Marked>,
     scopes: Option<Marked>,
+    locale: Option<Marked>,
 }
 
 fn expand(input: TokenStream) -> syn::Result<TokenStream> {
@@ -77,7 +79,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             &item.ident,
             "#[derive(PrincipalIdentity)] requires a field marked `#[principal(actor)]`: the \
              subject the verified credential names, an access token's `sub`; \
-             `#[principal(tenant)]` and `#[principal(scopes)]` are optional",
+             `#[principal(tenant)]`, `#[principal(scopes)]` and `#[principal(locale)]` are optional",
         ));
     };
 
@@ -102,6 +104,14 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     });
+    let locale = roles.locale.map(|locale| {
+        let read = identifier(&locale, Role::Locale);
+        quote! {
+            fn locale(&self) -> ::std::option::Option<::std::string::String> {
+                #read
+            }
+        }
+    });
     Ok(quote! {
         impl ::nest_rs_authn::PrincipalIdentity for #ident {
             fn actor_id(&self) -> ::std::option::Option<::std::string::String> {
@@ -109,6 +119,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
             #tenant
             #scopes
+            #locale
         }
 
         impl ::nest_rs_core::AmbientValue for #ident {}
@@ -143,7 +154,8 @@ fn roles(fields: &Fields) -> syn::Result<Roles> {
         let role = match key.unraw().to_string().as_str() {
             "actor" => &mut roles.actor,
             "tenant" => &mut roles.tenant,
-            _ => &mut roles.scopes,
+            "scopes" => &mut roles.scopes,
+            _ => &mut roles.locale,
         };
         *role = Some(field);
     }
@@ -201,9 +213,10 @@ fn at(member: &Member, span: Span) -> Member {
 enum Role {
     Actor,
     Tenant,
+    Locale,
 }
 
-/// What an `actor` or `tenant` field answers, read by its type: the text its
+/// What an `actor`, `tenant` or `locale` field answers, read by its type: the text its
 /// value prints, `None` for an optional field holding none, and a type that
 /// prints nothing refused in its role's words at the field.
 fn identifier(field: &Marked, role: Role) -> TokenStream {
@@ -211,6 +224,7 @@ fn identifier(field: &Marked, role: Role) -> TokenStream {
     let (marker, refusal) = match role {
         Role::Actor => (quote!(Actor), quote!(ActorRefusal)),
         Role::Tenant => (quote!(Tenant), quote!(TenantRefusal)),
+        Role::Locale => (quote!(Locale), quote!(LocaleRefusal)),
     };
     // Spanned at the field, so a refusal points at the type it refuses.
     let read = quote_spanned! {*span=>
@@ -254,6 +268,8 @@ mod tests {
                 pub org_id: Uuid,
                 #[principal(scopes)]
                 pub scope: Vec<String>,
+                #[principal(locale)]
+                pub locale: Option<String>,
                 pub roles: Vec<Role>,
             }
         });
@@ -279,6 +295,12 @@ mod tests {
             expanded.contains("fn scopes") && expanded.contains("scope_list (& self . scope)"),
             "{expanded}"
         );
+        assert!(
+            expanded.contains("fn locale")
+                && expanded.contains("IdentifierProbe (& self . locale")
+                && expanded.contains("LocaleRefusal"),
+            "{expanded}"
+        );
         assert!(!expanded.contains("roles"), "{expanded}");
     }
 
@@ -293,6 +315,7 @@ mod tests {
         assert!(expanded.contains("fn actor_id"), "{expanded}");
         assert!(!expanded.contains("fn tenant_id"), "{expanded}");
         assert!(!expanded.contains("fn scopes"), "{expanded}");
+        assert!(!expanded.contains("fn locale"), "{expanded}");
     }
 
     #[test]
@@ -317,8 +340,10 @@ mod tests {
         });
         assert!(
             refusal.contains("requires a field marked `#[principal(actor)]`")
-                && refusal
-                    .contains("`#[principal(tenant)]` and `#[principal(scopes)]` are optional"),
+                && refusal.contains(
+                    "`#[principal(tenant)]`, `#[principal(scopes)]` and `#[principal(locale)]` \
+                     are optional"
+                ),
             "{refusal}"
         );
         assert!(
@@ -331,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_role_is_refused_listing_the_three() {
+    fn an_unknown_role_is_refused_listing_every_one() {
         assert_eq!(
             refused(quote! {
                 pub struct Claims {
@@ -339,7 +364,8 @@ mod tests {
                     pub sub: String,
                 }
             }),
-            "unknown #[principal] argument `subject`; expected `actor`, `tenant` or `scopes`",
+            "unknown #[principal] argument `subject`; expected `actor`, `tenant`, `scopes` or \
+             `locale`",
         );
     }
 

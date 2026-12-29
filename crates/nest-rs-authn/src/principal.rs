@@ -1,5 +1,6 @@
 //! [`PrincipalIdentity`] — what every principal says about itself: its audit
-//! identity, the tenant it acts within, and the scopes its credential carries.
+//! identity, the tenant it acts within, the scopes its credential carries and the
+//! language it is spoken to in.
 //!
 //!
 //! The framework records `actor_id` on the request span when authentication
@@ -54,9 +55,18 @@ pub trait PrincipalIdentity {
     fn scopes(&self) -> Option<&[String]> {
         None
     }
+
+    /// The language this principal is spoken to in, a BCP 47 tag as OpenID Connect's
+    /// `locale` claim holds one, or `None` (the default) for one naming none.
+    ///
+    /// Where the app speaks it, it wins over the language its client asks for; a tag
+    /// naming none of the app's leaves the client's.
+    fn locale(&self) -> Option<String> {
+        None
+    }
 }
 
-/// An `actor` or `tenant` field the claims derive reads, for the role `R`,
+/// An `actor`, `tenant` or `locale` field the claims derive reads, for the role `R`,
 /// held so the compiler can be asked whether its type is optional: called on
 /// `&&IdentifierProbe`, an `Option<T>` answers through the first impl below,
 /// autoref's first step, any other printing type through the second, and a
@@ -76,6 +86,9 @@ pub struct Actor;
 
 /// The role `#[principal(tenant)]` gives a field.
 pub struct Tenant;
+
+/// The role `#[principal(locale)]` gives a field.
+pub struct Locale;
 
 /// What [`IdentifierProbe`] answers: the text the field's value prints, or
 /// `None` for an optional field holding none.
@@ -118,6 +131,17 @@ pub trait ActorField {}
 )]
 pub trait TenantField {}
 
+/// A locale field's type, which nothing implements: what a field printing
+/// nothing is refused through, in the derive's words.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be the principal's locale: `#[principal(locale)]` reads its field \
+               as the text it prints",
+    label = "prints no language tag",
+    note = "a locale field holds a type implementing `Display` — a `String` — or an `Option` of \
+            one for a credential that may name no language"
+)]
+pub trait LocaleField {}
+
 /// The last step of an actor's probe, reached by a field printing nothing.
 pub trait ActorRefusal {
     /// The field's type.
@@ -153,6 +177,26 @@ impl<T: ?Sized> TenantRefusal for IdentifierProbe<'_, T, Tenant> {
     fn identifier(self) -> Option<String>
     where
         Self::Field: TenantField,
+    {
+        None
+    }
+}
+
+/// The last step of a locale's probe, reached by a field printing nothing.
+pub trait LocaleRefusal {
+    /// The field's type.
+    type Field: ?Sized;
+    /// Never answers: its bound refuses the field.
+    fn identifier(self) -> Option<String>
+    where
+        Self::Field: LocaleField;
+}
+
+impl<T: ?Sized> LocaleRefusal for IdentifierProbe<'_, T, Locale> {
+    type Field = T;
+    fn identifier(self) -> Option<String>
+    where
+        Self::Field: LocaleField,
     {
         None
     }

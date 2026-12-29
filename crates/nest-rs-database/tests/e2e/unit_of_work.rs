@@ -764,8 +764,11 @@ async fn a_read_whose_sql_may_write_is_sent_once_and_in_a_transaction_of_its_own
     drop(said(&logs, &mut past));
     assert_eq!(read(condition!("lost()")).await.expect("it is kept"), 1);
     assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT notes", "COMMIT"]);
-    assert_eq!(read(Note::id.gte(1)).await.expect("one"), 1);
-    assert_eq!(said(&logs, &mut past), ["SELECT notes"]);
+    // An operator of the framework's own calls the server's alone.
+    for plain in [Note::id.gte(1), (Note::id + 1).gt(1)] {
+        assert_eq!(read(plain).await.expect("one"), 1);
+        assert_eq!(said(&logs, &mut past), ["SELECT notes"]);
+    }
 }
 
 #[column_type(i32)]

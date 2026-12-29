@@ -571,9 +571,13 @@ impl Drawn {
         let place = |name: &str| read.iter().position(|column| column.name == name);
         let mut columns: Vec<_> = read
             .iter()
-            .map(|column| ColumnInfo {
-                filled: column.name == "id" && self.sql(column.kind) != SqlType::Uuid,
-                ..info(column.name, self.sql(column.kind), column.nullable)
+            .map(|column| {
+                let sql = self.sql(column.kind);
+                ColumnInfo {
+                    filled: column.name == "id" && sql != SqlType::Uuid,
+                    given: column.name != "id" && constant(column.name, sql).is_none(),
+                    ..info(column.name, sql, column.nullable)
+                }
             })
             .collect();
         columns.push(info("created_at", SqlType::Timestamp, false));
@@ -632,6 +636,7 @@ fn info(name: &'static str, sql: SqlType, nullable: bool) -> ColumnInfo {
         generated: false,
         granted: false,
         filled: false,
+        given: false,
     }
 }
 
@@ -659,14 +664,19 @@ fn held_at<const N: usize>() -> &'static EntityInfo {
 
 fn constants<const N: usize>(row: &mut Changeset) {
     for column in held_at::<N>().columns {
-        let constant = match column.sql {
-            SqlType::Text if !column.field.starts_with(['c', 'r']) => continue,
-            SqlType::Text => Value::Text(IDLE.into()),
-            sql @ SqlType::Enum(..) => Value::Label(sql, IDLE),
-            SqlType::Bool => Value::Bool(false),
-            _ => continue,
-        };
-        row.fill(column.name, constant);
+        if let Some(constant) = constant(column.field, column.sql) {
+            row.fill(column.name, constant);
+        }
+    }
+}
+
+/// What an insert leaves in the column `name`, where its field says so.
+fn constant(name: &str, sql: SqlType) -> Option<Value> {
+    match sql {
+        SqlType::Text if name.starts_with(['c', 'r']) => Some(Value::Text(IDLE.into())),
+        SqlType::Enum(..) => Some(Value::Label(sql, IDLE)),
+        SqlType::Bool => Some(Value::Bool(false)),
+        _ => None,
     }
 }
 

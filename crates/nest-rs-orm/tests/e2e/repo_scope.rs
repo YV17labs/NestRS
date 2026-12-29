@@ -116,6 +116,11 @@ async fn unmissed(lab: &mut Lab, path: Path, report: &mut String) {
             .collect();
         assert_eq!(ids, path.answers, "{}: {first}", path.said);
     }
+    // One that moves by itself, as a sequence does through an undo, would miss every filter.
+    for case in &path.cases {
+        let again = answered(lab, case).await;
+        assert_eq!(answered(lab, case).await, again, "{}: {case}", path.said);
+    }
     for (place, filter) in found.into_iter().enumerate() {
         let mut missed = false;
         for case in &path.cases {
@@ -219,6 +224,12 @@ fn new(slug: &str) -> RepoInsert<Post> {
     Repo::insert(new).set(Post::status, PostStatus::Draft)
 }
 
+/// A trigger that gives org 2 each post inserted.
+const GIVEN_AWAY: &str = "\
+    CREATE FUNCTION given() RETURNS trigger LANGUAGE plpgsql AS \
+        'BEGIN NEW.org_id := 2; RETURN NEW; END'; \
+    CREATE TRIGGER given BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION given(); ";
+
 /// The rows a write finds, in each of its cases; what it leaves of them; and, in an upsert, what
 /// it would insert.
 #[tokio::test]
@@ -266,7 +277,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
             .into_iter()
             .collect()
     });
-    let insert = insert.await;
+    let mut insert = insert.await;
     let upsert = cases(&lab, || {
         let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
         let told = [("new", 1, 1), ("new", 1, 2), ("p110", 1, 1)];
@@ -288,6 +299,14 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     // 111 is met where an index of every row stands beside the one of the live ones.
     let deleted = upsert.pop().expect("the last of them");
     upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
+    for new in [&mut insert, &mut upsert] {
+        // One of org 1's as it is sent, and org 2's as it is kept.
+        new.push(format!("{GIVEN_AWAY}{}", new[0]));
+        // An undo gives a sequence nothing back, but where the sequence itself was altered.
+        for case in new {
+            case.insert_str(0, "ALTER TABLE post ALTER id RESTART WITH 500; ");
+        }
+    }
     let path = |said, cases, filters| Path {
         said,
         cases,

@@ -119,6 +119,57 @@ fn a_row_is_met_by_what_no_two_hold_alike_and_the_insert_gives() {
     assert!(why.contains("give it with `.set`"), "{why}");
 }
 
+#[expect(dead_code, reason = "its statement is read, never a row")]
+#[entity(unique(code, slug))]
+struct Coupon {
+    id: i64,
+    #[column(unique)]
+    code: Option<String>,
+    slug: String,
+}
+
+/// No index holds it once, but one of `NULLS NOT DISTINCT`, which no entity says.
+#[tokio::test]
+async fn a_key_holding_a_null_is_refused_before_anything_is_sent() {
+    let peer = PostgresPeer::start().await;
+    let pool = peer.pool();
+    let coupon = |code: Option<&str>| {
+        let code = code.map(Into::into);
+        Repo::<Coupon>::unscoped().insert(NewCoupon {
+            code,
+            slug: "a".into(),
+        })
+    };
+    let both = (Coupon::slug, Coupon::code);
+    for refused in [
+        coupon(None)
+            .or_existing(Coupon::code)
+            .run(&pool)
+            .await
+            .map(drop),
+        coupon(None)
+            .or_update(Coupon::code)
+            .run(&pool)
+            .await
+            .map(drop),
+        coupon(None).or_existing(both).run(&pool).await.map(drop),
+        coupon(Some("a"))
+            .set(Coupon::code, None)
+            .or_update(both)
+            .run(&pool)
+            .await
+            .map(drop),
+    ] {
+        let refused = refused.expect_err("it meets no row").to_string();
+        assert!(
+            refused.starts_with("`Coupon.code` is not written: a null meets no row"),
+            "{refused}"
+        );
+    }
+    let given = coupon(Some("a")).or_existing(both).statement();
+    assert_eq!(refused(&given.expect("nobody's rules are read")), None);
+}
+
 /// No index of the live rows holds it: it would be inserted again at each call.
 #[test]
 fn a_row_inserted_deleted_meets_none() {

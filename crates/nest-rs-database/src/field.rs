@@ -174,6 +174,8 @@ pub struct FieldInfo {
     pub granted: bool,
     /// Whether an insert leaves it to the database.
     pub filled: bool,
+    /// Whether an insert is given it, in its `New…`.
+    pub given: bool,
 }
 
 /// The place of the first column of the field at `field`, or how many `fields` have in all.
@@ -202,6 +204,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         generated: false,
         granted: false,
         filled: false,
+        given: false,
     };
     let (mut columns, mut place, mut at) = ([none; N], 0, 0);
     while at < fields.len() {
@@ -237,6 +240,7 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
                 generated: field.generated,
                 granted: field.granted,
                 filled: field.filled,
+                given: field.given,
             };
             required += !nullable as usize;
             place += 1;
@@ -249,6 +253,15 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
         at += 1;
     }
     columns
+}
+
+/// Whether the column of these `members` is its table's to give, as the field marked `default` says.
+pub const fn left_to_its_table(members: &[MemberInfo]) -> bool {
+    assert!(
+        members[0].name.is_none(),
+        "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address {{ ... }})]`, or take `default` off"
+    );
+    true
 }
 
 /// The column of the member `member` of the field whose column is `group`, which

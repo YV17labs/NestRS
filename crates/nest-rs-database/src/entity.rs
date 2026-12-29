@@ -173,6 +173,8 @@ pub struct ColumnInfo {
     pub granted: bool,
     /// Whether an insert leaves it to the database.
     pub filled: bool,
+    /// Whether an insert is given it, in its `New…`.
+    pub given: bool,
 }
 
 /// The place of the column of the field at `field`, once it is known to hold when its row

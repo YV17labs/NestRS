@@ -310,9 +310,9 @@ async fn what_may_be_null_is_what_its_field_says() {
     }
     let files = Change {
         said: &[
-            "Note.body: the column is never null, and the field is an Option; may be null from \
-             now on. A release whose field is no Option refuses to start on it: --keep note.body \
-             leaves it so",
+            "Note.body: the column is never null, and the field is an Option: a `None` is \
+             refused; may be null from now on. A release whose field is no Option refuses to \
+             start on it: --keep note.body leaves it so",
             "Note.city: the column may be null, and the field is no Option; made never null",
         ],
         first: Some(("23502", "UPDATE note SET city = 'Paris'")),

@@ -469,6 +469,7 @@ impl Drafting {
             ),
             Differing::Unreadable
             | Differing::Unwritable(_)
+            | Differing::Defaulted
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(..)
@@ -509,6 +510,7 @@ impl Drafting {
             // A scratch database is its role's own, and a label is added type by type.
             Differing::Unreadable
             | Differing::Unwritable(_)
+            | Differing::Defaulted
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,

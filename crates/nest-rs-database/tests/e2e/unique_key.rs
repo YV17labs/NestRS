@@ -92,61 +92,28 @@ async fn an_insert_meets_the_live_row_holding_its_key() {
     assert_ne!(fresh.id, row.id);
 }
 
-fn nobody(slug: &str) -> NewPost {
-    NewPost {
-        email: None,
-        ..new(slug)
-    }
-}
-
-/// No row is met by a null, whatever its column holds by default and whatever kept the insert's own
-/// out.
+/// Whether its key met a row is not asked of one a trigger keeps out.
 #[tokio::test]
-async fn a_key_holding_a_null_meets_nothing() {
+async fn a_row_a_trigger_keeps_out_is_none_it_met() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
-    define(
-        lease,
-        "ALTER TABLE post ALTER email SET DEFAULT 'ada@example.com'",
-    )
-    .await;
-    for slug in ["a", "b"] {
-        let met = Repo::unscoped()
-            .insert(nobody(slug))
-            .or_existing(Post::email);
-        let met = met.run(&pool).await.expect("it runs");
-        assert!(matches!(met, Insertion::New(_)), "{met:?}");
-    }
     define(
         lease,
         "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
          CREATE TRIGGER nothing BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION nothing()",
     )
     .await;
-    let over = || {
-        let over = Repo::unscoped().insert(nobody("c")).or_update(Post::email);
-        over.set(Post::title, "Over")
-    };
-    let kept_out = over().run(&pool).await.map(drop);
-    // One whose key is no null meets none either, and says the same.
-    let or_read = Repo::unscoped().insert(new("c")).or_existing(Post::email);
-    for kept_out in [kept_out, or_read.run(&pool).await.map(drop)] {
+    let same = || Repo::unscoped().insert(new("c"));
+    let over = same().or_update(Post::email).set(Post::title, "Over");
+    let or_read = same().or_existing(Post::email).run(&pool);
+    for kept_out in [over.run(&pool).await.map(drop), or_read.await.map(drop)] {
         let kept_out = kept_out.expect_err("a trigger keeps it out");
         assert_eq!(
             kept_out.to_string(),
             "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
         );
     }
-    define(
-        lease,
-        "DROP TRIGGER nothing ON post; DELETE FROM post WHERE slug = 'b'; DROP INDEX post_email;
-         CREATE UNIQUE INDEX post_email ON post (email) NULLS NOT DISTINCT WHERE deleted_at IS NULL",
-    )
-    .await;
-    // Unless the index says that two nulls are one.
-    let met = over().run(&pool).await.expect("it runs");
-    assert!(matches!(met, Upsertion::Updated(met) if met.slug == "a" && met.title == "Over"));
 }
 
 /// A trigger keeps the first insert out, as a row deleted right after it is met does.

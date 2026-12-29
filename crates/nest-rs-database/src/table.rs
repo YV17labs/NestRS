@@ -353,8 +353,10 @@ impl Statement {
         changes: Changeset,
     ) -> Self {
         let texts = texts(entity);
+        let (said, mut unsaid) = (row.said(entity), Vec::from_iter(entity.columns));
+        unsaid.retain(|column| column.nullable && !said.contains(&column.field));
         let mut sql = inserting(entity, row, key);
-        sql.gives();
+        sql.gives(unsaid);
         sql.push(" DO UPDATE SET ");
         sets(entity, changes, &mut sql);
         // Of the live ones, though its index holds no other: one of every row may stand beside it.
@@ -672,7 +674,10 @@ const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the
                       `unique(...)` list, and this names none of them";
 
 const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leaves it to the \
-                         database: give it with `.set`";
+                         database: give it with `.set`, or name a key `New…` gives";
+
+const NULL: &str = "a null meets no row, so each call would insert one more: give it, or insert \
+                    it alone";
 
 const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
                        insert it alone";
@@ -686,22 +691,18 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
     for (place, column) in entity.columns.iter().enumerate() {
         sql.push(joint);
         sql.writes(Some(place));
+        let met = key.contains(&column.name);
         let deleted = !key.is_empty() && entity.deleted_at == Some(place);
         match row.take(column.name).next() {
             Some(change) if deleted && !change.is_null() => {
                 sql.bind(Value::Refused(SqlType::Text, DELETED));
             }
-            // What a `New…` leaves out is the database's to give, but where a row is met by it.
-            Some(change) if change.said || key.contains(&column.name) => change.to.write(&mut sql),
-            None if key.contains(&column.name) => {
-                sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+            Some(change) if met && change.is_null() => {
+                sql.bind(Value::Refused(SqlType::Text, NULL));
             }
-            _ => {
-                sql.push("DEFAULT");
-                if column.nullable {
-                    sql.unsaid(column);
-                }
-            }
+            Some(change) => change.to.write(&mut sql),
+            None if met => sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN)),
+            None => sql.push("DEFAULT"),
         }
         joint = ", ";
     }

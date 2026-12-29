@@ -243,7 +243,8 @@ pub mod __private {
         erased_condition::ErasedCondition,
         expression::{Expression, generated},
         field::{
-            Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed, member, place,
+            Constant, Field, FieldInfo, MemberInfo, Members, columns, holds, indexed,
+            left_to_its_table, member, place,
         },
         insertable::Insertable,
         inventory::{LinkedEntity, Over, Pointed, Pointer, linked_entities, over, pointing_to},

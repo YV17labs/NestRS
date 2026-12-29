@@ -63,10 +63,16 @@ of its builders and of `RowRules` says how each is written.
   anything is sent, and an unscoped insert says each of them itself.
 - Each column set needs a grant that reaches the row and permits it. One that none permits is
   refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
-  left unsaid, whose default the database gives, but a null where a row is met by it. A
-  null of a row `NewPost::from` copies is left unsaid too: `None` does not say where it came from.
+  left unsaid: a null in a new row, and nothing said of a row met. A default is the database's to
+  give only where the entity says so, `#[column(default)]`, which takes the column out of `NewPost`.
 - What an insert leaves unsaid, an `.or_update` leaves as it stands in the row it meets, and asks no
-  grant for. Its `.given()` is a null, or the table's default where the column holds none.
+  grant for. Its `.given()` is a null, whatever fills a new row there, but in a column that holds
+  none.
+- A group is one value: an insert saying one member says them all, those it leaves out being null,
+  whatever would have filled the group. No default of its table's speaks for one, so its entity
+  writes it whole, `#[column(default = Address { … })]`, and a bare `default` there does not compile.
+  A grant on it names it whole, `Shop::home`: one leaving a member of a required group out refuses
+  every insert. The restrictive reading, security decides.
 - A value that alone puts the row out of its caller's scope is refused unsent
   (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
   violation would tell of a key held there. One policy putting it out is enough. It reads what the
@@ -128,6 +134,10 @@ reached no later than the post, and is refused where more cascades lead to the r
 and `23503` under `NO ACTION`). A soft delete passes in both. Only a key `DEFERRABLE INITIALLY
 DEFERRED` would make the two agree, a migration of every table: `RESTRICT` is kept, the stricter
 of the two standing where rows are gone for good.
+
+A `DELETE` is refused too (`23503`) where a row that goes with another has two `set_null` keys
+emptied on the way: the server asks a row's other keys again at the second, the one it goes by
+included, whose row is gone. A plain `DELETE` of the same rows meets the same.
 
 ## The operators and functions are the server's
 

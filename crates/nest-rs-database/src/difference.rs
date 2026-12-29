@@ -45,6 +45,8 @@ pub enum Differing {
     Generated,
     /// Nothing fills the column, and the app leaves it to the database.
     Unfilled,
+    /// The column has a default, and an insert writes a null over it.
+    Defaulted,
     /// The column's type lacks this label.
     NoLabel(String),
     /// The column's type has this label, which no variant reads.
@@ -180,6 +182,8 @@ fn compared(
         }
         if held.generated && !said.filled {
             differs(Differing::Generated);
+        } else if held.defaulted && said.nullable && !said.defaulted {
+            differs(Differing::Defaulted);
         }
         if said.filled && !held.filled {
             differs(Differing::Unfilled);
@@ -288,12 +292,14 @@ impl Difference {
     /// Whether the app does not start on it. It starts on what a deployment may mean: a right
     /// withheld, a migration in two releases, one rolled back under an app that worked. There
     /// a write may be refused, and a row whose label no variant reads, each at its statement;
-    /// a search may be slow, a deleted row read, and a deletion may do what the table says.
+    /// a search may be slow, a deleted row read, a default unused, and a deletion may do what the
+    /// table says.
     pub fn refuses(&self) -> bool {
         !matches!(
             self.what,
             Differing::Unwritable(_)
                 | Differing::Nullable(false)
+                | Differing::Defaulted
                 | Differing::UnknownLabel(_)
                 | Differing::UnknownRequired(_)
                 | Differing::UnknownDeletedAt(_, false)
@@ -343,14 +349,21 @@ impl fmt::Display for Difference {
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }
-            Differing::Nullable(false) => {
-                f.write_str("the column is never null, and the field is an Option")
-            }
+            Differing::Nullable(false) => f.write_str(
+                "the column is never null, and the field is an Option: a `None` is refused",
+            ),
             Differing::Generated => {
                 f.write_str("the column is generated, and the field does not say so")
             }
             Differing::Unfilled => {
                 f.write_str("the column has no default, and an insert leaves it to the database")
+            }
+            Differing::Defaulted => {
+                f.write_str("the column has a default, and a `None` writes a null over it: ")?;
+                f.write_str(match column.and_then(|column| column.name.member) {
+                    Some(_) => "drop it, or say it on the group, `#[column(default = ...)]`",
+                    None => "mark the field `#[column(default)]` to leave it to the table",
+                })
             }
             Differing::NoLabel(label) => write!(f, "{sql} has no label {label:?}"),
             Differing::UnknownLabel(label) => {

@@ -80,7 +80,7 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             return said.clone();
         }
         let (kept, mut given) = (kept(E::info()), Changeset::default());
-        for column in self.insert.given.said() {
+        for column in self.insert.given.chosen(E::info()) {
             if !self.key.contains(&column) && !kept.contains(&column) {
                 given.bring(column);
             }

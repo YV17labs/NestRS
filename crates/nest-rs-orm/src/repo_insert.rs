@@ -79,7 +79,8 @@ impl<E: Entity, W> RepoInsert<E, W> {
     }
 
     /// It, or the live row already holding what it gives `key`, left as it stands: a unique
-    /// column, or a tuple of the columns one `unique(…)` names.
+    /// column, or a tuple of the columns one `unique(…)` names. A null there meets no row, and is
+    /// refused unsent.
     pub fn or_existing(self, key: impl UniqueKey<E>) -> RepoInsertOrExisting<E, W> {
         RepoInsertOrExisting::new(self, key)
     }
@@ -108,7 +109,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
         for (column, value) in self.scope.pinned(entity) {
             row.fill(column, value);
         }
-        row.put_given(self.given.clone());
+        row.put_given(entity, self.given.clone());
         let said = row.columns();
         let unsaid = entity.columns.iter().filter(|column| column.granted);
         let unsaid: Vec<_> = unsaid

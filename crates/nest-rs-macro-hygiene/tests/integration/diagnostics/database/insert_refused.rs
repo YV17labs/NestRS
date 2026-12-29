@@ -45,4 +45,16 @@ fn meet(new: NewPost) {
     let _ = Repo::insert(new).or_existing("title");
 }
 
+#[entity]
+pub struct Country {
+    #[column(key)]
+    pub code: String,
+    #[column(generated, unique)]
+    pub folded: String,
+}
+
+fn meet_by_what_the_database_computes(new: NewCountry) {
+    let _ = Repo::insert(new).or_update(Country::folded);
+}
+
 fn main() {}

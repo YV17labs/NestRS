@@ -4,16 +4,16 @@
 use nest_rs_codegen::__private::{
     cfg_attrs, invalid_mail_line, invalid_mail_name, invalid_mail_text, is_valid_mail_line,
     is_valid_mail_name, is_valid_mail_text, item_shape, mail_header_refusal, missing_argument,
-    takes_value,
+    takes_value, ungrouped_expr,
 };
 use nest_rs_codegen::{Arg, Grammar, Refusals};
-use proc_macro2::{Ident, Literal, Span, TokenStream};
-use quote::{quote, quote_spanned};
+use proc_macro2::{Ident, Literal, Span, TokenStream, TokenTree};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
-use syn::{Fields, Item, ItemStruct, LitStr, Token};
+use syn::{Expr, ExprLit, ExprMacro, Fields, Item, ItemStruct, Lit, LitStr, Token};
 
 use crate::{placeholder, template};
 
@@ -110,12 +110,10 @@ fn declared(item: Item) -> syn::Result<ItemStruct> {
 }
 
 struct MailArgs {
-    /// One a language, under its tag, the mail's own first, or one under none.
-    subject: Vec<(String, LitStr)>,
+    subject: Said,
     /// Where `html` stands, for the template beside the mail.
     html: Option<Span>,
-    /// One a language too, or none.
-    text: Vec<(String, LitStr)>,
+    text: Option<Said>,
     unsubscribe: Option<LitStr>,
     in_reply_to: Option<LitStr>,
     headers: Vec<(LitStr, LitStr)>,
@@ -124,14 +122,14 @@ struct MailArgs {
 
 impl Parse for MailArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let (mut subject, mut html, mut text) = (Vec::new(), None, Vec::new());
+        let (mut subject, mut html, mut text) = (None, None, None);
         let (mut unsubscribe, mut in_reply_to) = (None, None);
         let (mut headers, mut secrets) = (Vec::new(), Vec::new());
         MAIL.parse(input, |arg| {
             match arg.key() {
-                "subject" => subject = said(&arg, SUBJECT)?,
+                "subject" => subject = Some(Said::of(&arg, SUBJECT)?),
                 "html" => html = Some(arg.ident().span()),
-                "text" => text = said(&arg, TEXT)?,
+                "text" => text = Some(Said::of(&arg, TEXT)?),
                 "unsubscribe" => unsubscribe = Some(arg.str_lit("{leave}")?),
                 "in_reply_to" => in_reply_to = Some(arg.str_lit("{question}")?),
                 "headers" => headers = pairs(&arg, "\"X-Entity-Ref-ID\" = \"{order}\"")?,
@@ -145,7 +143,7 @@ impl Parse for MailArgs {
                 missing_argument("mail", key, &format!("{example:?}")),
             )
         };
-        if html.is_none() && text.is_empty() {
+        if html.is_none() && text.is_none() {
             return Err(syn::Error::new(
                 input.span(),
                 format!(
@@ -154,11 +152,8 @@ impl Parse for MailArgs {
                 ),
             ));
         }
-        if subject.is_empty() {
-            return Err(required("subject", SUBJECT));
-        }
         Ok(Self {
-            subject,
+            subject: subject.ok_or_else(|| required("subject", SUBJECT))?,
             html,
             text,
             unsubscribe,
@@ -169,50 +164,113 @@ impl Parse for MailArgs {
     }
 }
 
-/// What `subject` or `text` says: one literal, whose language is not named, or one in each
-/// `("en" = "…", "fr" = "…")` does, by its tag.
-fn said(arg: &Arg<'_>, example: &str) -> syn::Result<Vec<(String, LitStr)>> {
-    if !arg.input().peek(syn::token::Paren) {
-        return Ok(vec![(String::new(), arg.str_lit(example)?)]);
+/// What `subject` or `text` says.
+enum Said {
+    /// Words over the mail's fields, in one language.
+    Words(LitStr),
+    /// A sentence of the crate's `locales/`, in each of its languages.
+    Sentence(Box<Sentence>),
+}
+
+impl Said {
+    fn of(arg: &Arg<'_>, example: &str) -> syn::Result<Self> {
+        let value = arg.expr()?;
+        match ungrouped_expr(&value) {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(words),
+                ..
+            }) => Ok(Self::Words(words.clone())),
+            Expr::Macro(call) if last_segment(call) == "t" => {
+                Ok(Self::Sentence(Box::new(Sentence::of(call)?)))
+            }
+            other => {
+                let key = arg.key();
+                Err(syn::Error::new_spanned(
+                    other,
+                    takes_value(
+                        "mail",
+                        Some(key),
+                        &format!(
+                            "words, or a sentence of `locales/`, e.g. `{key} = {example:?}` or \
+                             `{key} = t!(\"mails.welcome\")`"
+                        ),
+                    ),
+                ))
+            }
+        }
     }
-    let (mut said, mut refusals) = (Vec::new(), Refusals::default());
-    for (language, literal) in pairs(arg, &format!("\"en\" = {example:?}"))? {
-        let tag = language.value();
-        let refusal = if !is_language(&tag) {
-            format!("`{tag}` is no language: one is named by its tag, `fr` or `pt-BR` (RFC 5646)")
-        } else if in_language(&said, &tag).is_some() {
-            format!("#[mail] `{}` names `{tag}` twice", arg.key())
-        } else {
-            said.push((tag, literal));
-            continue;
+
+    const fn is_sentence(&self) -> bool {
+        matches!(self, Self::Sentence(_))
+    }
+
+    fn span(&self) -> Span {
+        match self {
+            Self::Words(words) => words.span(),
+            Self::Sentence(sentence) => sentence.call.span(),
+        }
+    }
+}
+
+fn last_segment(call: &ExprMacro) -> String {
+    let name = call.mac.path.segments.last();
+    name.map(|name| name.ident.to_string()).unwrap_or_default()
+}
+
+/// A `t!` over the mail's fields.
+struct Sentence {
+    call: ExprMacro,
+    /// Absent where `t!` refuses the call.
+    key: Option<LitStr>,
+    values: Vec<Expr>,
+}
+
+impl Sentence {
+    fn of(call: &ExprMacro) -> syn::Result<Self> {
+        let given = Punctuated::<Expr, Token![,]>::parse_terminated;
+        let mut sentence = Self {
+            call: call.clone(),
+            key: None,
+            values: Vec::new(),
         };
-        refusals.push(syn::Error::new(language.span(), refusal));
+        for value in call.mac.parse_body_with(given).unwrap_or_default() {
+            match value {
+                Expr::Assign(value) if value.left.to_token_stream().to_string() == "locale" => {
+                    return Err(syn::Error::new_spanned(
+                        value,
+                        "#[mail] a sentence of a mail names no `locale`: the field `locale` says \
+                         which language its reader reads",
+                    ));
+                }
+                Expr::Assign(value) => sentence.values.push(*value.right),
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(key), ..
+                }) if sentence.key.is_none() => sentence.key = Some(key),
+                value => sentence.values.push(value),
+            }
+        }
+        Ok(sentence)
     }
-    refusals.finish()?;
-    Ok(said)
+
+    /// Whether a value names `field`, as a variable and not as what another holds.
+    fn reads(&self, field: &Ident) -> bool {
+        self.values
+            .iter()
+            .any(|value| names(value.to_token_stream(), field))
+    }
 }
 
-/// What `said` says in the language `tag`, which no case tells from another.
-fn in_language<'a>(said: &'a [(String, LitStr)], tag: &str) -> Option<&'a LitStr> {
-    let mut each = said.iter();
-    let known = each.find(|(known, _)| known.eq_ignore_ascii_case(tag));
-    known.map(|(_, literal)| literal)
-}
-
-/// The line naming each of `languages`, `subject("en" = "…", "fr" = "…")`.
-pub(crate) fn named(languages: &[&str]) -> String {
-    let each = languages.iter().map(|tag| format!("\"{tag}\" = \"…\""));
-    format!("`subject({})`", each.collect::<Vec<_>>().join(", "))
-}
-
-/// Whether `tag` is written as RFC 5646 (2.1) writes one, whatever language it names.
-pub(crate) fn is_language(tag: &str) -> bool {
-    let is_subtag = |it: &str| {
-        (1..=8).contains(&it.len()) && it.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    };
-    let first = tag.split('-').next().unwrap_or_default();
-    let is_named = first.len() > 1 && first.bytes().all(|byte| byte.is_ascii_alphabetic());
-    is_named && tag.split('-').all(is_subtag)
+fn names(value: TokenStream, field: &Ident) -> bool {
+    let mut is_held = false;
+    value.into_iter().any(|tree| {
+        let found = match &tree {
+            TokenTree::Ident(name) => !is_held && name.unraw() == field.unraw(),
+            TokenTree::Group(group) => names(group.stream(), field),
+            _ => false,
+        };
+        is_held = matches!(&tree, TokenTree::Punct(dot) if dot.as_char() == '.');
+        found
+    })
 }
 
 /// What stands inside a key's `(…)`, each a name and what it says, at least one.
@@ -276,29 +334,46 @@ fn secret_names(input: ParseStream, at: Span) -> syn::Result<Vec<Ident>> {
     Ok(names.into_iter().collect())
 }
 
-/// One literal of a declaration: the key it is given to, and the fields it writes.
+/// One part a declaration writes: the key it is given to, and the fields it reads.
 struct Written<'a> {
     key: &'static str,
-    literal: &'a LitStr,
+    words: Words<'a>,
     fields: Vec<&'a Ident>,
+}
+
+#[derive(Clone, Copy)]
+enum Words<'a> {
+    Literal(&'a LitStr),
+    Sentence(&'a Sentence),
+}
+
+impl Words<'_> {
+    fn span(self) -> Span {
+        match self {
+            Self::Literal(literal) => literal.span(),
+            Self::Sentence(sentence) => sentence.call.span(),
+        }
+    }
 }
 
 /// The keys whose literal reveals what `secrets(…)` names.
 const REVEALING: [&str; 2] = ["text", "unsubscribe"];
 
 impl MailArgs {
-    /// Each literal, `headers` giving one a header, `subject` and `text` one a language, in
-    /// one order.
+    /// What `subject` and `text` say, by key.
+    fn said(&self) -> impl Iterator<Item = (&'static str, &Said)> {
+        let text = self.text.as_ref().map(|text| ("text", text));
+        std::iter::once(("subject", &self.subject)).chain(text)
+    }
+
+    /// Each literal, `headers` giving one a header, in one order.
     fn literals(&self) -> Vec<(&'static str, &LitStr)> {
         let one = |key, literal| Option::map(literal, |literal| (key, literal));
-        let subject = self.subject.iter().map(|(_, literal)| ("subject", literal));
-        let text = self
-            .subject
-            .iter()
-            .filter_map(|(tag, _)| in_language(&self.text, tag));
-        subject
-            .chain(text.map(|literal| ("text", literal)))
-            .chain(one("unsubscribe", self.unsubscribe.as_ref()))
+        let said = self.said().filter_map(|(key, said)| match said {
+            Said::Words(words) => Some((key, words)),
+            Said::Sentence(_) => None,
+        });
+        said.chain(one("unsubscribe", self.unsubscribe.as_ref()))
             .chain(one("in_reply_to", self.in_reply_to.as_ref()))
             .chain(self.headers.iter().map(|(_, value)| ("headers", value)))
             .collect()
@@ -349,42 +424,49 @@ impl MailArgs {
             }
             written.push(Written {
                 key,
-                literal,
+                words: Words::Literal(literal),
                 fields,
             });
         }
-        self.check_headers(&mut refusals);
-        let in_each = written.iter().filter(|it| it.key == "text").count();
-        if let Some((_, first)) = self.text.first()
-            && [in_each, self.text.len()] != [self.subject.len(); 2]
-        {
-            let mut said = "#[mail] `text` is written in each language `subject` is, and in no \
-                            other"
-                .to_owned();
-            if self.subject[0].0.is_empty() {
-                let languages: Vec<&str> = self.text.iter().map(|(tag, _)| tag.as_str()).collect();
-                said += &format!(": {}", named(&languages));
+        for (key, said) in self.said() {
+            if let Said::Sentence(sentence) = said {
+                let fields = known.fields.iter().copied();
+                written.push(Written {
+                    key,
+                    words: Words::Sentence(sentence),
+                    fields: fields.filter(|field| sentence.reads(field)).collect(),
+                });
             }
-            refusals.push(syn::Error::new(first.span(), said));
         }
-        // The field saying which language its reader reads, one or several being written.
-        let languages: Vec<&str> = self.subject.iter().map(|(tag, _)| tag.as_str()).collect();
-        let is_translated = languages.len() > 1;
-        let is_named = languages.iter().any(|tag| !tag.is_empty());
-        let reader = known.field("language").filter(|_| is_named);
+        self.check_headers(&mut refusals);
+        let is_translated = self.subject.is_sentence();
+        if let Some(text) = &self.text
+            && text.is_sentence() != is_translated
+        {
+            let (one, several) = match is_translated {
+                true => ("text", "subject"),
+                false => ("subject", "text"),
+            };
+            refusals.push(syn::Error::new(
+                text.span(),
+                format!(
+                    "#[mail] `{one}` is written in one language and `{several}` in each of \
+                     `locales/`: both are words, or both a `t!(…)`"
+                ),
+            ));
+        }
+        let reader = known.field("locale").filter(|_| is_translated);
         if is_translated && reader.is_none() {
             refusals.push(syn::Error::new(
-                self.subject[0].1.span(),
-                format!(
-                    "#[mail] `subject` is written in `{}`, and no field says which its reader \
-                     reads: `language: String`",
-                    languages.join("`, `")
-                ),
+                self.subject.span(),
+                "#[mail] `subject` is said in each language of `locales/`, and no field says which \
+                 its reader reads: `locale: Locale`, or `locale: Option<Locale>` where it may be \
+                 the app's default",
             ));
         }
         let html = self.html.and_then(|key| {
             let (read, fields) = (self.read(&known), known.said());
-            let html = template::html(&known.mail, key, &languages, &read, &fields);
+            let html = template::html(&known.mail, key, is_translated, &read, &fields);
             refusals.handle(html)
         });
         let mut shown: Vec<&Ident> = match &html {
@@ -423,8 +505,8 @@ impl MailArgs {
         }
         let files = quote!(<[&[::nest_rs_mail::MailAttachment]]>::concat(&[#(#files),*]));
         let part = |key| {
-            let part = written.iter().filter(|it| it.key == key);
-            in_its_language(part.map(|it| it.rendered(key, &secrets)))
+            let part = written.iter().find(|it| it.key == key);
+            part.map(|it| it.rendered(key, &secrets))
         };
         let optional = |key| match part(key) {
             Some(value) => quote!(::core::option::Option::Some(#value)),
@@ -433,23 +515,17 @@ impl MailArgs {
         let subject = part("subject");
         let text = part("text").unwrap_or_else(|| quote!(::std::string::String::new()));
         let (unsubscribe, in_reply_to) = (optional("unsubscribe"), optional("in_reply_to"));
-        let html = match html.and_then(|html| in_its_language(html.code)) {
+        let pages = self.pages(html.as_ref());
+        let html = match html.and_then(in_its_language) {
             Some(html) => quote!(::core::option::Option::Some(#html)),
             None => quote!(::core::option::Option::None),
         };
-        let language = reader.filter(|_| is_translated).map(|name| {
-            let at = Span::call_site().located_at(name.span());
-            quote_spanned!(at=>
-                let language = ::nest_rs_mail::__private::language(&mail.#name, &[#(#languages),*]);
-            )
-        });
         let names = self.headers.iter().map(|(name, _)| name);
         let values = written
             .iter()
             .filter(|it| it.key == "headers")
             .map(|it| it.rendered("header", &secrets));
-        Ok(quote!(
-            #language
+        let parts = quote!(
             let subject = #subject;
             let unsubscribe: ::core::option::Option<::std::string::String> = #unsubscribe;
             ::core::result::Result::Ok(::nest_rs_mail::__private::MailParts {
@@ -461,7 +537,30 @@ impl MailArgs {
                 headers: ::std::vec![#((#names, #values)),*],
                 attachments: #files,
             })
+        );
+        let Some(reader) = reader else {
+            return Ok(parts);
+        };
+        let at = Span::call_site().located_at(reader.span());
+        Ok(quote_spanned!(at=>
+            #pages
+            ::nest_rs_mail::__private::read_in(&mail.#reader, || { #parts })
         ))
+    }
+
+    /// What holds a subject said in several languages to the mail's pages, `t!` saying the
+    /// rest it refuses.
+    fn pages(&self, html: Option<&template::Html>) -> Option<TokenStream> {
+        let Said::Sentence(sentence) = &self.subject else {
+            return None;
+        };
+        let subject = sentence.key.as_ref()?;
+        let pages = html.zip(self.html).map(|(html, key)| {
+            let stem = LitStr::new(&html.stem, key);
+            let languages = html.pages.iter().map(|(language, _)| language);
+            quote!(, #stem #(, #languages)*)
+        });
+        Some(quote!(::nest_rs_i18n::__private::pages!(#subject #pages);))
     }
 
     /// What a template reads: what the mail says of itself, for its layout, then each
@@ -542,9 +641,9 @@ impl MailArgs {
                 .iter()
                 .filter(|it| it.fields.contains(&field))
                 .partition(|it| REVEALING.contains(&it.key));
-            for Written { key, literal, .. } in showing {
+            for Written { key, words, .. } in showing {
                 refusals.push(syn::Error::new(
-                    literal.span(),
+                    words.span(),
                     format!(
                         "#[mail] `{key}` writes `{{{}}}`, a field `secrets(…)` names: a mailbox \
                          lists a subject and a server may log a header, so a secret is written \
@@ -567,16 +666,20 @@ impl MailArgs {
     }
 }
 
-/// Of `said`, one a language, what is said in the reader's, the first in any other.
-fn in_its_language(said: impl IntoIterator<Item = TokenStream>) -> Option<TokenStream> {
-    let mut said: Vec<TokenStream> = said.into_iter().collect();
-    let others = said.split_off(said.len().min(1));
-    let own = said.pop()?;
-    if others.is_empty() {
-        return Some(own);
+/// The page in the reader's language, of one a language.
+fn in_its_language(html: template::Html) -> Option<TokenStream> {
+    let (languages, mut pages): (Vec<_>, Vec<_>) = html.pages.into_iter().unzip();
+    let last = pages.pop()?;
+    if pages.is_empty() {
+        return Some(last);
     }
-    let at = (1..).map(Literal::usize_unsuffixed);
-    Some(quote!(match language { #(#at => #others,)* _ => #own }))
+    let at = (0..).map(Literal::usize_unsuffixed);
+    Some(
+        quote!(match ::nest_rs_mail::__private::page_in(&[#(#languages),*]) {
+            #(#at => #pages,)*
+            _ => #last,
+        }),
+    )
 }
 
 /// The fields a mail may write.
@@ -636,21 +739,34 @@ impl Written<'_> {
     /// refused there; the block keeps a field named `address` off the argument of that
     /// name.
     fn rendered(&self, name: &str, secrets: &[&Ident]) -> TokenStream {
-        let literal = self.literal;
+        let span = match self.words {
+            Words::Literal(literal) => literal.span(),
+            // As the values reading them, which stand in the call.
+            Words::Sentence(_) => Span::call_site(),
+        };
+        let at = Span::call_site().located_at(self.words.span());
         let bound = self.fields.iter().map(|field| {
             let mut captured = (*field).clone();
-            captured.set_span(literal.span());
-            let at = Span::call_site().located_at(literal.span());
-            let read = if secrets.contains(field) {
-                quote_spanned!(at=> ::nest_rs_mail::__private::revealed(&mail.#field))
-            } else {
-                quote_spanned!(at=> ::nest_rs_mail::__private::shown(&mail.#field))
+            captured.set_span(span);
+            let read = match self.words {
+                _ if secrets.contains(field) => {
+                    quote_spanned!(at=> ::nest_rs_mail::__private::revealed(&mail.#field))
+                }
+                Words::Literal(_) => {
+                    quote_spanned!(at=> ::nest_rs_mail::__private::shown(&mail.#field))
+                }
+                // `t!` writes what it is given, or counts by it.
+                Words::Sentence(_) => quote_spanned!(at=> &mail.#field),
             };
             quote!(let #captured = #read;)
         });
+        let written = match self.words {
+            Words::Literal(literal) => quote!(::core::format_args!(#literal)),
+            Words::Sentence(Sentence { call, .. }) => quote!(::core::format_args!("{}", #call)),
+        };
         quote!({
             #(#bound)*
-            ::nest_rs_mail::__private::written(#name, ::core::format_args!(#literal))?
+            ::nest_rs_mail::__private::written(#name, #written)?
         })
     }
 }

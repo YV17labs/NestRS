@@ -66,7 +66,7 @@ pub use nest_rs_i18n_macros::t;
 pub mod __private {
     //! Called by this framework's macro expansions. Not API: may change in any release.
 
-    pub use nest_rs_i18n_macros::locales;
+    pub use nest_rs_i18n_macros::{locales, pages};
 
     pub use crate::languages::Locales;
     pub use crate::module::RUNTIME;

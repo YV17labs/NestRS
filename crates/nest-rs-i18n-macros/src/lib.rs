@@ -7,6 +7,7 @@
 mod catalog;
 mod forms;
 mod locales;
+mod pages;
 mod t;
 
 use std::path::PathBuf;
@@ -26,6 +27,13 @@ pub fn t(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn locales(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(locales::expand(input.into(), &this_crate())).into()
+}
+
+/// What `#[mail]` writes for a mail whose subject is a `t!`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn pages(input: TokenStream) -> TokenStream {
+    pages::expand(input.into(), &this_crate()).into()
 }
 
 /// The framework's own sentences in the languages of `nest-rs-i18n`'s `locales/`.

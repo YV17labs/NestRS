@@ -1,0 +1,88 @@
+//! A mail is written whole in the language of its reader, whoever sends it.
+
+use nest_rs::core::__private::in_locale;
+use nest_rs::i18n::{Locale, date, t};
+use nest_rs::mail::{MailMessage, mail};
+use nest_rs::prelude::*;
+use nest_rs::testing::TestApp;
+
+const TO: &str = "ada@acme.test";
+
+#[mail(
+    subject = t!("mails.welcome", name, count = orders.len()),
+    html
+)]
+struct WelcomeMail<'a> {
+    locale: Option<Locale>,
+    name: &'a str,
+    orders: Vec<u32>,
+    since: nest_rs::i18n::FormattedDate,
+}
+
+#[mail(subject = t!("mails.code"), text = t!("mails.typed", code = code), secrets(code))]
+struct CodeMail {
+    locale: Locale,
+    code: nest_rs::core::Secret<String>,
+}
+
+#[module]
+struct MailsModule;
+
+fn locale(tag: &str) -> Locale {
+    Locale::matching(tag).expect("the app speaks it")
+}
+
+fn welcome(reader: Option<&str>) -> MailMessage {
+    let mail = WelcomeMail {
+        locale: reader.map(locale),
+        name: "Ada & <b>",
+        orders: vec![1, 2],
+        since: date(chrono::NaiveDate::from_ymd_opt(2026, 12, 28).expect("a day")),
+    };
+    mail.to(TO).expect("a mail")
+}
+
+#[tokio::test]
+async fn a_mail_is_said_in_its_readers_language_whatever_its_senders() {
+    let _app = TestApp::for_module::<MailsModule>().await.expect("boots");
+    for (reader, subject, said) in [
+        (
+            Some("fr"),
+            "Bienvenue Ada & <b>, vos 2 commandes",
+            "Bonjour Ada & <b>, inscrite le 28 décembre 2026.\n\nL’équipe Acme",
+        ),
+        (
+            // It has no page of its own, nor a subject.
+            Some("fr-CA"),
+            "Bienvenue Ada & <b>, vos 2 commandes",
+            "Bonjour Ada & <b>, inscrite le 28 décembre 2026.\n\nL’équipe Acme",
+        ),
+        (
+            Some("pl"),
+            "Witaj Ada & <b>, 2 zamówienia",
+            "Witaj Ada & <b>, od 28 grudnia 2026.\n\nThe Acme team",
+        ),
+        (
+            None,
+            "Welcome Ada & <b>, your 2 orders",
+            "Hello Ada & <b>, since December 28, 2026.\n\nThe Acme team",
+        ),
+    ] {
+        let mail = in_locale(locale("pl"), || welcome(reader));
+        assert_eq!((mail.subject(), mail.text()), (subject, said), "{reader:?}");
+        let html = mail.html().expect("a page");
+        assert!(html.contains("Ada &amp; &lt;b&gt;"), "{html}");
+        assert!(mail.attachments().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_text_is_said_in_its_readers_language_and_reveals_a_secret_there_alone() {
+    let _app = TestApp::for_module::<MailsModule>().await.expect("boots");
+    let mail = CodeMail {
+        locale: locale("fr"),
+        code: "4242".to_owned().into(),
+    };
+    let mail = mail.to(TO).expect("a mail");
+    assert_eq!((mail.subject(), mail.text()), ("Votre code", "Tapez 4242."));
+}

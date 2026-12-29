@@ -9,3 +9,11 @@ total = "%{total} € due by %{day}."
 0 = "Your cart is empty."
 one = "%{count} item in your cart."
 other = "%{count} items in your cart."
+
+[mails]
+code = "Your code"
+typed = "Type %{code}."
+
+[mails.welcome]
+one = "Welcome %{name}, your order"
+other = "Welcome %{name}, your %{count} orders"

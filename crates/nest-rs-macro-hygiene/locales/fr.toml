@@ -1,5 +1,6 @@
 [hygiene]
 greeting = "Bonjour."
+welcomed = "Bonjour, %{name}"
 renamed = "%{from} s'appelle maintenant %{to}."
 
 [hygiene.renames]

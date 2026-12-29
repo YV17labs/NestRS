@@ -5,11 +5,11 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
-use nest_rs_core::__private::{current_locale, sentences};
+use nest_rs_core::__private::{current_locale, sentences, widening};
 use parking_lot::RwLock;
 
 use crate::error::I18nError;
-use crate::languages::{ENGLISH, widening};
+use crate::languages::ENGLISH;
 
 /// Sentences of the framework's: a language, an English text and what it says there.
 pub type Worded = &'static [(&'static str, &'static str, &'static str)];

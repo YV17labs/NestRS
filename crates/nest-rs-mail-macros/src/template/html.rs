@@ -118,8 +118,8 @@ const ELIF: &str = "another condition is written `{% elif count > 1 %}`";
 const LAYOUT: &str = "a mail stands in the layout, `src/mails/layout.html`, where it writes \
                       `{{ content }}`";
 
-const LANGUAGE: &str = "a mail is written whole in each language, `welcome.html` and \
-                        `welcome.fr.html`, which its `subject(…)` names";
+const LANGUAGE: &str = "a mail is written whole in each language, `welcome.en.html` and \
+                        `welcome.fr.html`, where its `subject` is a `t!(…)`";
 
 const IMAGE: &str = "an image beside the template is shown by its name, `<img src=\"logo.png\" \
                      alt=\"Acme\" width=\"120\">`";

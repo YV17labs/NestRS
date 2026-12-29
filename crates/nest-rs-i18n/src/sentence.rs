@@ -3,10 +3,10 @@
 use std::fmt::{self, Display};
 
 use icu_plurals::{PluralCategory, PluralRules};
-use nest_rs_core::__private::{Locale, current_locale, default_locale, in_locale};
+use nest_rs_core::__private::{Locale, current_locale, in_locale, said_in};
 
 use crate::formatted::write_number;
-use crate::languages::{icu, widening};
+use crate::languages::icu;
 
 /// What a sentence says in one language.
 #[non_exhaustive]
@@ -116,18 +116,9 @@ fn speaking<T>(locale: impl Into<Option<Locale>>, f: impl FnOnce(Locale) -> T) -
     }
 }
 
-/// What a sentence says in `locale`, and in which language: its own, then each wider one.
-/// A language the sentence lacks altogether, which no boot lets an app speak, is said in
-/// the app's default.
+/// What a sentence says in `locale`, and in which language.
 fn in_language<'a, T>(said: &'a [(&'static str, T)], locale: Locale) -> &'a (&'static str, T) {
-    let find = |locale: Locale| {
-        widening(locale.as_str()).find_map(|tag| said.iter().find(|(language, _)| *language == tag))
-    };
-    let found = find(locale).or_else(|| find(default_locale()));
-    match (found, said) {
-        (Some(found), _) | (None, [found, ..]) => found,
-        (None, []) => unreachable!("a `t!` compiles with a language or more"),
-    }
+    &said[said_in(locale, said.iter().map(|(language, _)| *language))]
 }
 
 fn form(language: &str, forms: &[(&'static str, &'static str)], count: i128) -> &'static str {

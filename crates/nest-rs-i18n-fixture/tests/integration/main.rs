@@ -9,6 +9,7 @@
 
 mod edges;
 mod http;
+mod mail;
 mod principal;
 mod refusal;
 mod sentence;

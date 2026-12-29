@@ -228,6 +228,23 @@ pub fn default_locale() -> Locale {
     SPOKEN.read().default
 }
 
+/// `tag`, then each wider one: `zh-Hant-TW`, `zh-Hant`, `zh`.
+pub fn widening(tag: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(tag), |tag| Some(tag.rsplit_once('-')?.0))
+}
+
+/// The place in `languages` of the one `locale` reads: its own, then each wider one. One
+/// they lack altogether, which no boot lets an app speak, reads the app's default, then
+/// the first.
+pub fn said_in<'a>(locale: Locale, languages: impl Iterator<Item = &'a str> + Clone) -> usize {
+    let find = |locale: Locale| {
+        widening(locale.0).find_map(|tag| languages.clone().position(|language| language == tag))
+    };
+    find(locale)
+        .or_else(|| find(default_locale()))
+        .unwrap_or_default()
+}
+
 /// Run `f` speaking `locale`: what reads the language there leaves no mark on the
 /// running unit, whose answer does not depend on its own.
 pub fn in_locale<T>(locale: Locale, f: impl FnOnce() -> T) -> T {

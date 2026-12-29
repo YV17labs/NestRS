@@ -9,3 +9,11 @@ total = "%{total} € à régler avant le %{day}."
 0 = "Votre panier est vide."
 one = "%{count} article dans votre panier."
 other = "%{count} articles dans votre panier."
+
+[mails]
+code = "Votre code"
+typed = "Tapez %{code}."
+
+[mails.welcome]
+one = "Bienvenue %{name}, votre commande"
+other = "Bienvenue %{name}, vos %{count} commandes"

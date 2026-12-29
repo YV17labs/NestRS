@@ -1,6 +1,6 @@
 //! `#[mail]` on each shape it takes: named fields, a generic struct, a unit
 //! struct, one revealing a `Secret`, one writing every key and carrying files, one whose
-//! template reads a value each way it can, and one written in two languages.
+//! template reads a value each way it can, and one said in two languages.
 
 use nest_rs::core::Secret;
 use nest_rs::mail::{MailAttachment, MailError, MailMessage, mail};
@@ -59,13 +59,13 @@ pub struct HygienePost<'a> {
 }
 
 #[mail(
-    subject("en" = "Welcome, {name}", "pt-BR" = "Bem-vinda, {name}"),
-    text("pt-BR" = "Olá, {name}", "en" = "Hello, {name}"),
+    subject = nest_rs::i18n::t!("hygiene.greeting"),
+    text = nest_rs::i18n::t!("hygiene.welcomed", name),
     html
 )]
 pub struct HygieneWelcomeMail {
     pub name: String,
-    pub language: Option<String>,
+    pub locale: Option<nest_rs::i18n::Locale>,
 }
 
 /// What each `to` answers, by type.
@@ -97,7 +97,7 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
     };
     let welcome = HygieneWelcomeMail {
         name: "Ada".into(),
-        language: None,
+        locale: None,
     };
     Ok([
         published.to(address)?,

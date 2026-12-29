@@ -10,9 +10,9 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28 and 31 to 34, part of step 3, one entry
-each of steps 14, 17, 38 and 41, two each of steps 19, 26 and 29, and three each of steps
-35, 36 and 40 change behaviour alone, so no compiler sends you there.
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43 and 48, part of step 3, one
+entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
+steps 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -2186,6 +2186,273 @@ async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<
 
 **What to search for:** `must be a UUID v7`, in a client or a test
 
+## 42. Keep the name your clients list by
+
+A `#[crud]` resolver lists under its own name, where it listed under its singular and an `s`:
+`CountriesResolver` serves `countries` instead of `countrys`, and `CoursesResolver` `courses`
+instead of `courss`. Only a name ending in `ies`, `ses`, `xes`, `zes`, `ches` or `shes` moves:
+`UsersResolver` lists `users` as before.
+
+### Writing the old plural
+
+A client asking `countrys` reads `Unknown field`. Keep the name until your clients have moved:
+
+```diff lang="rust" title="crates/features/src/countries/graphql/resolver.rs"
+-#[crud(service = CountriesService)]
++#[crud(service = CountriesService, plural = "countrys")]
+ impl CountriesResolver {}
+```
+
+A list you wrote by hand as `fn countrys` no longer replaces the generated one: rename it to
+`fn countries`. Left as it is, the generated `countries` is served beside it, with every row
+the caller may read. One you had added as `fn countries` now takes the generated list's place.
+
+**What to search for:** `(ies|ses|xes|zes|ches|shes)Resolver`, over a `#[crud(`
+
+### Committing the new summaries
+
+A controller's generated list is documented under the controller's own name: `List Users`, where it was
+`List User`. No path and no operation id moves. A test pinning your OpenAPI document fails on
+those lines: commit the new document.
+
+**What to search for:** `"summary": "List `, in a committed `openapi.json`
+
+## 43. Break a cycle through what a factory reads
+
+A module written by hand is refused where a factory of its own declares that it reads a
+provider which injects, itself or through another, what that factory builds. The app booted
+before; an app with no `provide_factory_after` of its own has nothing to do.
+
+### Dropping an input the factory never had
+
+The boot names the chain, the factory's output first:
+
+```text
+module `SearchModule`: singleton provider cycle `SearchClient` → `SearchService` → `SearchClient` — break it by moving what both need into a third provider both inject, by passing the value as a method argument, or by publishing an event one side listens to
+```
+
+A provider a module lists is built after every factory ran, so the factory never read that one.
+Take it out of the inputs:
+
+```diff lang="rust" title="crates/features/src/search/module.rs"
+-builder.provide_factory_after::<SearchClient, (SearchService,), _, _>(connect)
++builder.provide_factory::<SearchClient, _, _>(connect)
+```
+
+Where the factory does need something of `SearchService`, move it into a value a factory of its
+own provides: `SearchClient`'s declares it, and `SearchService` injects it.
+
+**What to search for:** `provide_factory_after`, `provide_declared_factory_after`,
+`provide_factory_dyn_after`
+
+## 44. Name the policy a test's ability stands for
+
+An ability given to a test's GraphQL socket names the factory it comes from, the one your
+request's `AuthzGuard` names:
+
+```diff lang="rust" title="crates/features/tests/integration/posts/graphql/resolver.rs"
+-let mut socket = app.graphql_socket().ability(ability).open();
++let mut socket = app.graphql_socket().ability::<AuthzAbility>(ability).open();
+```
+
+It stood for every policy, so a second `AuthzGuard`, naming another factory on a resolver,
+withheld nothing in the test. That guard now decides as your app's does, and a test expecting
+a column it withholds fails. Give the caller it decides for with `attach(principal)`; without
+one, it answers `UNAUTHENTICATED`.
+
+**What to search for:** `.graphql_socket()` followed by `.ability(`
+
+## 45. Take a loader from `nest_rs::graphql`
+
+A loader reads each key under the ability in force where it is asked, `with_ability`'s
+included. It read under the ability its field was entered with.
+
+### Importing the loader
+
+A field's `&DataLoader<L>` parameter names the framework's type:
+
+```diff lang="rust" title="crates/features/src/authors/graphql/resolver.rs"
+-use nest_rs::graphql::async_graphql::dataloader::DataLoader;
++use nest_rs::graphql::DataLoader;
+```
+
+Its `load_one` and `load_many` are called as before. A body reading the loader off its context
+compiles with the old type and fails at each request, so take the parameter instead.
+
+async-graphql's other methods are gone from the type:
+
+| You call | Write instead |
+|---|---|
+| `enable_cache`, `enable_all_cache`, `feed_one`, `feed_many`, `clear`, `get_cached_values` | nothing: the loader a request was given kept no cache, so none of them did anything |
+| `loader()` | a parameter naming the service that holds the `#[dataloader]` method, `posts: &PostsService`, and a call to that method |
+
+**What to search for:** `dataloader::DataLoader`, `ctx.data::<DataLoader`, and each name above
+
+### Answering an error a batch shares
+
+The error of a `#[dataloader]` method is `Sync` too, beside `Send` and `Clone`:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-pub struct PostsUnavailable(Cell<u8>);
++pub struct PostsUnavailable(u8);
+```
+
+`ServiceError` and `Infallible` already are.
+
+**What to search for:** `#[dataloader]`, over a method answering an error of your own
+
+### Reading a loader under its asker's rules
+
+A loader asked inside `with_ability` reads what its rules allow:
+
+```rust title="crates/features/src/authors/graphql/resolver.rs"
+with_ability(published, posts.load_one(author.name.clone())).await
+```
+
+It answered every post the field could read. Asked by a bare `#[public]` operation, a loader
+reads nothing, and neither does the stream of a bare `#[public]` subscription, as the body's own
+reads do: name what it reads, `#[public(Read, posts::Entity)]`.
+
+A policy an `AuthzGuard` names beside the request's defines its rules once a caller, where 7.1.1
+defined them for each item an interceptor narrows. Two policies show a column each shows alone,
+where 7.x withheld one that needs a rule reading a relation under one of them.
+
+**What to search for:** `with_ability(`, and `#[public]` over a method taking a `&DataLoader`
+
+### Handing a batch what judges an answer
+
+A value of your own that crosses into an answer goes with the keys the answer asks a loader for,
+as its `carry` hands it to a batch, where 7.x handed the batch the answer's. A `carry` that
+answers nothing for `Batch` leaves the reads of those keys withheld, and so does one that
+answers nothing for `Answer` where the request's own value answers one. Answer a value for both:
+
+```diff lang="rust" title="crates/features/src/posts/audience.rs"
+ impl AmbientValue for Audience {
+     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+-        matches!(into, Continuation::Answer).then_some(self)
++        matches!(into, Continuation::Answer | Continuation::Batch).then_some(self)
+     }
+ }
+```
+
+**What to search for:** `Continuation::Answer`
+
+## 46. Answer the wire type an alias hides
+
+### Naming the wire type in the alias
+
+A method answering a row fails to compile behind an alias too, on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-type Rows = Vec<posts::Model>;
++type Rows = Vec<Post>;
+```
+
+It compiled where the `Model` derived what the edge asks, and answered every column of its table.
+Build each `Post` from its row, or answer a DTO naming its columns.
+
+**What to search for:** `a row crosses no wire`, in what the build prints
+
+## 47. Name a derived field and its type
+
+### Completing `derived`
+
+A `derived` field without its name or its type was left out of your schema in silence. It is refused,
+and so is `owned`:
+
+```diff lang="rust" title="crates/features/src/authors/graphql/resolver.rs"
+ #[field_resolver]
+-#[graphql(derived(name = "total", owned))]
++#[graphql(derived(name = "total", into = "i64"))]
+ async fn posts_count(&self, author: &Author) -> Result<i32, ServiceError> {
+```
+
+Complete it and your schema gains the field; drop it and the schema stays as it is.
+
+**What to search for:** `derived(`
+
+## 48. Open a controller further than the pool at the root
+
+Where two `AbilityFactory` types met on a request, the last `AuthzGuard` bound answered alone;
+now it answers what they all grant. With one factory, only
+[a replayed guard](#replaying-an-ability-guard) and
+[an interceptor narrowing around the guards](#narrowing-one-edge-around-its-guards) read otherwise.
+
+### Binding an ability guard on each controller
+
+A controller, or a route, meant to open more than the pool's policy names its own under a
+pool listing authentication alone:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-    providers = [GlobalGuards<(AuthnGuard, AuthzGuard)>],
++    providers = [GlobalGuards<(AuthnGuard,)>],
+```
+
+The pool's policy then holds only where it is named. List its guard on each controller and
+gateway it must still cover, and in each `EndpointGuards`: an endpoint left with another policy
+answers that one alone. A route meant to open more than its controller moves to a controller of
+its own.
+
+Left as it is, the controller answers `403`, fewer rows or a `null` column, visitors on
+`#[public(…)]` included.
+
+**What to search for:** `impl AbilityFactory for`; one hit means nothing to edit here
+
+### Listing two principals at the GraphQL endpoint
+
+An `EndpointGuards<GraphqlView, …>` listing the ability guards of two `Actor` types takes a
+caller carrying one principal alone for a visitor under the other's. It served that caller by the
+last of them, and answers `UNAUTHENTICATED` now. Name both kinds of caller in one `Actor`, for
+one factory to decide:
+
+```diff lang="rust" title="crates/features/src/authz/ability.rs"
++#[derive(Clone)]
++pub enum Caller {
++    Reader(Claims),
++    Service(ServiceKey),
++}
++
++impl AmbientValue for Caller {}
++
+ impl AbilityFactory for AuthzAbility {
+-    type Actor = Claims;
++    type Actor = Caller;
+```
+
+The authentication guard then attaches a `Caller`, and the endpoint lists one ability guard.
+
+**What to search for:** `EndpointGuards<GraphqlView`, over two ability guards
+
+### Replaying an ability guard
+
+A `#[force_guards(AuthzGuard)]` replayed after a guard attached another principal answers what
+both principals are granted: a route answered the second's alone, a GraphQL operation, a message
+or an MCP operation the first's. Meant to widen, bind the guard attaching that principal ahead
+of the first `AuthzGuard`.
+
+**What to search for:** `#[force_guards(`, naming an ability guard
+
+### Narrowing one edge around its guards
+
+An `#[interceptor(stage = unit)]` calling `with_ability` now narrows each HTTP request too, a
+`/graphql` one and a gateway's upgrade included, where it withheld nothing. One meant for the
+messages of your gateways alone says so:
+
+```diff lang="rust" title="crates/features/src/chat/ws/interceptor.rs"
+-#[interceptor(stage = unit)]
++#[interceptor(stage = unit, view = WsView)]
+ #[derive(Layer)]
+ pub struct RoomWsInterceptor;
+
+ #[async_trait]
+-impl Interceptor for RoomWsInterceptor {
++impl Interceptor<WsView> for RoomWsInterceptor {
+-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
++    async fn intercept(&self, cx: &mut UnitContext<'_, WsView>, next: Next<'_>) -> Outcome {
+```
+
+**What to search for:** `stage = unit`, over a `with_ability(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2241,6 +2508,19 @@ async fn get(&self, Piped(id): Piped<ParseUuidV7, Path<String>>) -> Result<Json<
 | The boot says a guard on a gateway is never asked about a message's `#[meta]` | [Step 40](#40-let-a-gateways-guards-decide-its-messages) |
 | The build finds no `parse_v7` or no `UUID_V7_REQUIRED` | [Step 41](#41-read-a-row-by-any-uuid) |
 | An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
+| A client asking `countrys` reads `Unknown field` | [Step 42](#42-keep-the-name-your-clients-list-by) |
+| The pinned OpenAPI document says `List Users` where it said `List User` | [Step 42](#42-keep-the-name-your-clients-list-by) |
+| The boot says `singleton provider cycle`, naming what a factory builds | [Step 43](#43-break-a-cycle-through-what-a-factory-reads) |
+| The build says type annotations are needed on a test socket's `ability` | [Step 44](#44-name-the-policy-a-tests-ability-stands-for) |
+| A subscription's test reads `null` or `UNAUTHENTICATED` where it read a column | [Step 44](#44-name-the-policy-a-tests-ability-stands-for) |
+| The build says it expected `DataLoader<…>` and found a different `DataLoader<…>` | [Step 45](#45-take-a-loader-from-nest_rsgraphql) |
+| A field reading its loader with `ctx.data` answers `INTERNAL` | [Step 45](#45-take-a-loader-from-nest_rsgraphql) |
+| A field reads fewer rows through a loader | [Step 45](#45-take-a-loader-from-nest_rsgraphql) |
+| The build says a row crosses no wire where a method answers an alias | [Step 46](#46-answer-the-wire-type-an-alias-hides) |
+| The build says `derived` names the field it serves and its type | [Step 47](#47-name-a-derived-field-and-its-type) |
+| A route answers `403`, fewer rows or a `null` column where two policies meet | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
+| `/graphql` answers `UNAUTHENTICATED` to a caller it served, two ability guards at its endpoint | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
+| A handler under `#[force_guards(AuthzGuard)]` answers fewer rows | [Step 48](#48-open-a-controller-further-than-the-pool-at-the-root) |
 
 ## Going further
 

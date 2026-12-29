@@ -24,34 +24,34 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
   },
   "dependencies": {
-    "@nestjs/common": "^12.5.0",
-    "@nestjs/core": "^12.5.0",
+    "@nestjs/common": "^12.7.6",
+    "@nestjs/core": "^12.7.6",
     "@nestjs/drizzle": "^0.0.2",
-    "@nestjs/platform-express": "^12.5.0",
-    "@nestjs/platform-node": "^12.5.0",
+    "@nestjs/platform-express": "^12.7.6",
+    "@nestjs/platform-node": "^12.7.6",
     "drizzle-orm": "^1.0.0-rc.6",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@nestjs/cli": "^12.0.12",
+    "@nestjs/cli": "^12.1.0",
     "@nestjs/mau": "^0.2.9",
-    "@nestjs/schematics": "^12.0.13",
-    "@nestjs/testing": "^12.5.0",
+    "@nestjs/schematics": "^12.1.0",
+    "@nestjs/testing": "^12.7.6",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "^1.0.0-rc.6",
-    "oxlint": "^1.93.0",
-    "oxlint-tsgolint": "^7.0.2006",
-    "prettier": "^3.10.1",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "prettier": "^3.10.3",
     "source-map-support": "^0.5.21",
     "supertest": "^7.3.2",
     "typescript": "^6.0.3",
     "vite-tsconfig-paths": "^6.1.1",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

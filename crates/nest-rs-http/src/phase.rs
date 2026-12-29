@@ -27,6 +27,11 @@ use crate::window::Window;
 /// stream's window has room for a byte of it (`window.rs`).
 pub(crate) const PIECE: usize = 64 * 1024;
 
+/// The most one read hands hyper while no request is in flight. hyper refuses a
+/// head on what it has buffered (`MAX_HTTP1_BUFFER`) once it finds it unfinished,
+/// so a read as large as that bound would let a whole head past it through.
+const HEAD_PIECE: usize = 8 * 1024;
+
 /// What an HTTP/2 client sends first (RFC 9113 §3.4).
 const H2_PREFACE: &[u8; 24] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
@@ -103,6 +108,11 @@ impl Phases {
     pub(crate) fn request(self: &Arc<Self>) -> InFlight {
         self.in_flight.fetch_add(1, Ordering::Relaxed);
         InFlight(Some(Arc::clone(self)))
+    }
+
+    /// Whether no request is in flight, so an HTTP/1 read is a head's.
+    fn between_requests(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) == 0
     }
 
     /// Resolves once a phase outlives its deadline, rechecking only when one
@@ -387,7 +397,18 @@ impl<Io: AsyncRead + Unpin> AsyncRead for PhasedIo<Io> {
     ) -> Poll<IoResult<()>> {
         let this = self.get_mut();
         let before = buf.filled().len();
-        let polled = Pin::new(&mut this.inner).poll_read(cx, buf);
+        let polled = if buf.remaining() > HEAD_PIECE
+            && !matches!(this.protocol, Protocol::Http2)
+            && this.phases.between_requests()
+        {
+            let mut piece = ReadBuf::new(buf.initialize_unfilled_to(HEAD_PIECE));
+            let polled = Pin::new(&mut this.inner).poll_read(cx, &mut piece);
+            let read = piece.filled().len();
+            buf.advance(read);
+            polled
+        } else {
+            Pin::new(&mut this.inner).poll_read(cx, buf)
+        };
         if polled.is_ready() && buf.filled().len() > before {
             this.observe(&buf.filled()[before..]);
         }

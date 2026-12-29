@@ -14,9 +14,10 @@ use anyhow::Result;
 
 use crate::RequestScope;
 use crate::access::{
-    ModuleDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle, unbuilt_cause,
+    ModuleDescriptor, ProviderDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle,
+    unbuilt_cause,
 };
-use crate::close::InstallRecord;
+use crate::close::{InstallRecord, Reads};
 use crate::cycle_guard::{BuildStack, Cycle, CycleGuard};
 use crate::error::FactoryKind;
 use crate::factory_inputs::FactoryInputs;
@@ -107,6 +108,9 @@ pub(crate) struct QueuedFactory {
     /// Whether the factory reads `T`'s value rather than builds it — a
     /// `#[config]` from the environment — so its refusal is the boot's.
     pub(crate) reads: bool,
+    /// Whether this default leaves the queue where a collected module lists a
+    /// provider under `T`'s key.
+    pub(crate) yields: bool,
     /// The trait objects bound off `T` once it is present, whoever built it:
     /// this entry's factory, a seed, or the declaration that superseded it.
     pub(crate) derives: Vec<Registrar>,
@@ -510,15 +514,21 @@ pub struct ContainerBuilder {
     /// The providers a `#[module]` never built because a test overrode one of
     /// their keys, each with the keys the override left absent.
     overridden_providers: Vec<OverriddenProvider>,
+    /// The overridden keys a port seated a double under ([`__private::stand_in`]).
+    seats: HashSet<TypeId>,
+    /// The providers a double stands in for that one this app builds injects by a key no
+    /// double holds, by their own type: a port's seat leaves them built.
+    injected_beside: HashSet<TypeId>,
     /// The layers an app-wide pool registered, in order, then those it could
     /// not: no module lists any of them, and nothing else registers one.
     pooled_providers: Vec<TypeId>,
     /// The checks a seed of a factory's output passes before anything reads
     /// it, by the output's type ([`__private::check_seed`]).
     seed_checks: HashMap<TypeId, SeedCheck>,
-    /// Every type in the order its first registration installed it, the
-    /// reverse of which the closes run in.
+    /// Every type in the order its first registration installed it.
     installed: Vec<TypeId>,
+    /// What each factory that ran, and each provider a module lists, says it reads.
+    pub(crate) reads: Vec<Reads>,
 }
 
 /// A provider a `#[module]`'s register step built without some of its
@@ -747,6 +757,32 @@ impl ContainerBuilder {
         self.overrides.iter().any(|o| o.key == key)
     }
 
+    /// Whether a double stands in for the provider registering `keys`, its own type among
+    /// them. One the test gave takes the provider whole; one a port seated takes its own key
+    /// alone, where this app injects the provider by another.
+    pub(crate) fn stood_in_for(&self, keys: &[TypeId]) -> bool {
+        let beside = keys.iter().any(|key| self.injected_beside.contains(key));
+        keys.iter()
+            .any(|key| self.overrides(*key) && !(beside && self.seats.contains(key)))
+    }
+
+    /// The providers of `listed` a double stands in for, and the layers its app-wide
+    /// pools list, by their own type.
+    pub(crate) fn doubled<'a>(
+        &self,
+        listed: impl IntoIterator<Item = &'a ProviderDescriptor>,
+    ) -> HashSet<TypeId> {
+        listed
+            .into_iter()
+            .flat_map(|it| {
+                let layers = (it.pooled)().into_iter().map(|layer| [layer.key(); 2]);
+                std::iter::once([(it.provider)(), (it.provides)()]).chain(layers)
+            })
+            .filter(|keys| self.stood_in_for(keys))
+            .map(|[provider, _]| provider)
+            .collect()
+    }
+
     /// The first override nothing claimed, in the order the test gave them.
     pub(crate) fn unclaimed_override(&self) -> Option<&'static str> {
         self.overrides
@@ -821,10 +857,32 @@ impl ContainerBuilder {
         }
     }
 
-    /// What the close step reads off the registrations so far: the order each
-    /// type was installed in, and the types the app handed in rather than a
-    /// module opening them — what it seeded before any root was entered, and
-    /// what a test overrode.
+    /// Note what the factory or the listed provider registering `provides` says it reads.
+    pub(crate) fn note_reads(&mut self, reads: Reads) {
+        self.reads.push(reads);
+    }
+
+    /// Note what each provider the app lists injects, `linked` being every module the
+    /// binary links.
+    pub(crate) fn note_listed_reads(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        let listed: Vec<_> = self.collected_providers(linked).collect();
+        let doubled = self.doubled(listed.iter().copied());
+        for it in listed {
+            let also = (it.also_provides)().into_iter().map(|(key, _)| key);
+            let provides = [(it.provider)(), (it.provides)()].into_iter().chain(also);
+            let inputs = it.asks_for(&doubled).into_iter().map(|(key, ..)| key);
+            self.note_reads(Reads {
+                factory: None,
+                provides: provides.collect(),
+                inputs: inputs.collect(),
+            });
+        }
+        self
+    }
+
+    /// What the close step reads off the registrations so far: the order the closes run
+    /// back through, and the types the app handed in rather than a module opening them —
+    /// what it seeded before any root was entered, and what a test overrode.
     pub(crate) fn install_record(&self) -> InstallRecord {
         let handed_in = self
             .origins
@@ -833,7 +891,7 @@ impl ContainerBuilder {
             .map(|(id, _)| *id)
             .chain(self.overrides.iter().map(|o| o.key))
             .collect();
-        InstallRecord::new(&self.installed, handed_in)
+        InstallRecord::new(&self.installed, &self.reads, handed_in)
     }
 
     /// Run `steps` — a factory's output and the trait objects bound off it —
@@ -864,7 +922,12 @@ impl ContainerBuilder {
         }
         self.providers
             .insert(TypeId::of::<Arc<T>>(), Arc::new(value));
-        self
+        self.bound::<Arc<T>>()
+    }
+
+    /// Say that the app bound `K`, by its type's name.
+    fn bound<K: 'static>(self) -> Self {
+        self.attach_meta::<K, _>(crate::wiring::BoundKey(std::any::type_name::<K>()))
     }
 
     /// Attach metadata of type `M` to the provider type `P`, discovered via
@@ -1034,14 +1097,18 @@ impl ContainerBuilder {
     }
 
     /// Close the `T` this module opened once the app ends: after every shutdown
-    /// hook, the `T` installed last closing first — a client a factory opened
-    /// over a pool closes before the pool, whatever the import order — within
-    /// what the hooks left of their budget
-    /// (`SHUTDOWN_HOOKS_TIMEOUT`).
+    /// hook, the `T` installed last closing first, within what the hooks left of
+    /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory opened closes before all it
+    /// declared it reads ([`FactoryInputs`]), and a provider a module lists before all it
+    /// injects, whatever the import order: a client over a pool before the pool. A value
+    /// `register` builds says nothing of what it reads: one whose close still uses what
+    /// another module opened is queued by
+    /// [`provide_factory_after`](Self::provide_factory_after) instead.
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not
-    /// the module's to close and is skipped. An error is filed at `error`, a
+    /// the module's to close and is skipped; what a module built for a key a test's
+    /// override holds is dropped, never closed. An error is filed at `error`, a
     /// close still waiting when the budget is spent is abandoned at `warn`, and
     /// the next close still starts.
     ///
@@ -1262,7 +1329,7 @@ impl ContainerBuilder {
                 ..QueueSpec::default()
             },
             factory,
-            |builder, value| builder.provide(value),
+            |builder, value| builder.provide(value).bound::<T>(),
         )
     }
 
@@ -1271,6 +1338,10 @@ impl ContainerBuilder {
     /// tuple: `provide_factory_after::<Client, (Pool,), _, _>`. The drain runs
     /// it once each input is present, wherever the factories fall in
     /// `imports = [..]`.
+    ///
+    /// What it builds counts as holding each input, a provider a module lists included:
+    /// it closes first, and an input that injects it back, at any depth, fails the boot
+    /// as a cycle.
     pub fn provide_factory_after<T, I, F, Fut>(self, factory: F) -> Self
     where
         T: Any + Send + Sync,
@@ -1309,7 +1380,7 @@ impl ContainerBuilder {
                 ..QueueSpec::default()
             },
             factory,
-            |builder, value| builder.provide(value),
+            |builder, value| builder.provide(value).bound::<T>(),
         )
     }
 
@@ -1422,6 +1493,7 @@ impl ContainerBuilder {
             after,
             declared: remedy.is_some(),
             reads: false,
+            yields: false,
             derives: Vec::new(),
             factory: boxed,
         };
@@ -1530,6 +1602,69 @@ impl ContainerBuilder {
 
     pub(crate) fn take_factories(&mut self) -> Vec<QueuedFactory> {
         std::mem::take(&mut self.factories)
+    }
+
+    /// Drop each default that yields to a provider a module of this app lists
+    /// under its key, `linked` being every module the binary links.
+    pub(crate) fn yield_to_listed(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        let listed: HashSet<TypeId> = self
+            .collected_providers(linked)
+            .map(|provider| (provider.provides)())
+            .collect();
+        self.factories
+            .retain(|queued| !(queued.yields && listed.contains(&queued.id())));
+        self
+    }
+
+    /// Every provider a module of this app lists, `linked` being every module the binary
+    /// links.
+    fn collected_providers(
+        &self,
+        linked: &[&ModuleDescriptor],
+    ) -> impl Iterator<Item = &'static ProviderDescriptor> {
+        linked
+            .iter()
+            .filter(move |module| self.collected_modules.contains(&(module.module)()))
+            .flat_map(|module| module.providers)
+    }
+
+    /// Find what a port's seat leaves built: each listed provider that one this app builds
+    /// injects by a key no double holds, read once every module has collected.
+    pub(crate) fn build_beside_seats(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        if self.seats.is_empty() {
+            return self;
+        }
+        let listed: Vec<_> = self.collected_providers(linked).collect();
+        // Again for as long as one more is built, since what it injects then counts.
+        loop {
+            let doubled = self.doubled(listed.iter().copied());
+            let (waiting, built): (Vec<_>, Vec<_>) = listed
+                .iter()
+                .copied()
+                .partition(|it| doubled.contains(&(it.provider)()));
+            let injected: HashSet<TypeId> = built
+                .into_iter()
+                .flat_map(|it| {
+                    let per_request = (it.injects_per_request)().into_iter().map(|(key, _)| key);
+                    let asked = it.asks_for(&doubled).into_iter().map(|(key, ..)| key);
+                    asked.chain(per_request)
+                })
+                .collect();
+            let beside: Vec<TypeId> = waiting
+                .into_iter()
+                .filter(|it| {
+                    [(it.provider)(), (it.provides)()]
+                        .iter()
+                        .any(|key| injected.contains(key) && !self.overrides(*key))
+                })
+                .map(|it| (it.provider)())
+                .filter(|provider| !self.injected_beside.contains(provider))
+                .collect();
+            if beside.is_empty() {
+                return self;
+            }
+            self.injected_beside.extend(beside);
+        }
     }
 
     /// The refusal of the first factory still queued that would provide a type
@@ -1749,6 +1884,7 @@ impl ContainerBuilder {
                 &scopes,
                 &waiting,
                 &self.injecting_nothing(),
+                &self.reads,
             )
         {
             return Err(cycle.into());
@@ -1907,7 +2043,7 @@ impl ContainerBuilder {
 pub(crate) mod __private {
     use std::any::TypeId;
     use std::collections::HashSet;
-    use std::sync::PoisonError;
+    use std::sync::{Arc, PoisonError};
 
     use super::{Container, ContainerBuilder, ImportSite, Importer};
     use crate::access::{cycle_from, labelled};
@@ -1939,6 +2075,51 @@ pub(crate) mod __private {
         if let Some(queued) = builder.factories.iter_mut().find(|q| q.id() == id) {
             queued.reads = true;
         }
+        builder
+    }
+
+    /// Let the default factory queued last for `T` stand down where a module
+    /// of the app lists a provider under `T`'s key, `Foo as dyn Port`; a
+    /// declaration in its place is left as it is. For a port taking the object
+    /// at its wiring alone: a listed provider is built after every factory ran.
+    pub fn yielding<T: 'static>(mut builder: ContainerBuilder) -> ContainerBuilder {
+        let id = TypeId::of::<T>();
+        let queued = builder
+            .factories
+            .iter_mut()
+            .rfind(|queued| queued.id() == id);
+        if let Some(queued) = queued.filter(|queued| !queued.declared) {
+            queued.yields = true;
+        }
+        builder
+    }
+
+    /// [`provide_close`](ContainerBuilder::provide_close) for a port closing whichever
+    /// `Arc<D>` is bound to it, one a seed or a test's double gave included.
+    pub fn close_bound<D, F, Fut>(builder: ContainerBuilder, close: F) -> ContainerBuilder
+    where
+        D: ?Sized + Send + Sync + 'static,
+        F: Fn(Arc<Arc<D>>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        let close = crate::close::CloseContribution::new::<Arc<D>, _, _>(close);
+        builder.provide_meta(close.whoever_opened())
+    }
+
+    /// Put `double` in the place of whatever would register `Arc<D>`, which claims it:
+    /// how a port seats a test's double from its own `collect`. It takes that one key: a
+    /// provider listed under it is not built, unless one this app builds injects it by
+    /// another. One the test itself gave stays.
+    pub fn stand_in<D: ?Sized + Send + Sync + 'static>(
+        builder: ContainerBuilder,
+        double: Arc<D>,
+    ) -> ContainerBuilder {
+        let key = TypeId::of::<Arc<D>>();
+        if builder.overrides(key) {
+            return builder;
+        }
+        let mut builder = builder.install_override::<Arc<D>>(Arc::new(double));
+        builder.seats.insert(key);
         builder
     }
 
@@ -2023,11 +2204,23 @@ pub(crate) mod __private {
         builder.leave_import()
     }
 
-    /// Whether a test overrode any of `keys` — the keys one provider
-    /// registers. `#[module]` emits it before building a provider, which it
-    /// then never builds.
+    /// Whether a double stands in for the provider registering `keys`. `#[module]`
+    /// emits it before building a provider, which it then never builds.
     pub fn overrides_any(builder: &ContainerBuilder, keys: &[TypeId]) -> bool {
-        keys.iter().any(|key| builder.overrides(*key))
+        builder.stood_in_for(keys)
+    }
+
+    /// Whether what registers `provides` says it reads `input`, itself or through what it
+    /// reads: for a port's `register`, once every factory ran.
+    pub fn reads_through(builder: &ContainerBuilder, provides: TypeId, input: TypeId) -> bool {
+        let (mut left, mut seen) = (vec![provides], HashSet::new());
+        while let Some(key) = left.pop() {
+            if seen.insert(key) {
+                let of_key = builder.reads.iter().filter(|it| it.provides.contains(&key));
+                left.extend(of_key.flat_map(|it| &it.inputs));
+            }
+        }
+        seen.contains(&input)
     }
 
     /// Stand a test's override in for the provider `provider`, named `name`
@@ -2043,16 +2236,17 @@ pub(crate) mod __private {
         scope: crate::ProviderScope,
         keys: &[(TypeId, &'static str)],
     ) -> ContainerBuilder {
-        let mut through = None;
+        let mut claimed = Vec::new();
         let mut absent = Vec::new();
         for (key, type_name) in keys {
             builder.note(*key, type_name, scope);
             match builder.claim(*key) {
-                Some(name) => through = through.or(Some(name)),
+                Some(name) => claimed.push((builder.seats.contains(key), name)),
                 None => absent.push(*key),
             }
         }
-        if let Some(through) = through {
+        // The key the test itself overrode, before one a port seated.
+        if let Some((_, through)) = claimed.into_iter().min_by_key(|(seated, _)| *seated) {
             builder
                 .overridden_providers
                 .push(super::OverriddenProvider {

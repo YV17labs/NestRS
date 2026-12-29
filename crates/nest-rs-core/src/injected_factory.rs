@@ -50,16 +50,19 @@ impl InjectedFactory {
 
 inventory::collect!(InjectedFactory);
 
-/// Queue the factory of every registered type a provider of `reached`
-/// requires and no import queued, as the collect phase ends.
+/// Queue the factory of every registered type a provider of `reached` that no
+/// double stands in for requires and no import queued, as the collect phase
+/// ends.
 pub(crate) fn queue_injected(
     mut builder: ContainerBuilder,
     reached: &[&ModuleDescriptor],
 ) -> ContainerBuilder {
-    let mut required: HashSet<TypeId> = reached
-        .iter()
-        .flat_map(|module| module.providers)
-        .flat_map(|provider| (provider.injects)())
+    let listed = || reached.iter().flat_map(|module| module.providers);
+    // A double stands in for the whole provider: what it injects need not exist.
+    let doubled = builder.doubled(listed());
+    let mut required: HashSet<TypeId> = listed()
+        .flat_map(|it| it.asks_for(&doubled))
+        .filter_map(|(key, _, optional)| (!optional).then_some(key))
         .collect();
     for entry in inventory::iter::<InjectedFactory>() {
         let key = entry.key();

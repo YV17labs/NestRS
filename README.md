@@ -244,6 +244,7 @@ NestRS is stable and actively developed — contributors shape where it goes
 next, and you don't have to write Rust to help.
 
 - 💬 **Ask a question, propose an idea, or just say hi** in [Discussions](https://github.com/YV17labs/NestRS/discussions).
+- 🚀 **Running NestRS in production?** [Tell us about it](https://github.com/YV17labs/NestRS/discussions/168) — with your permission, your project is listed here, with a link.
 - 🐛 **Report a bug or request a feature** through [issues](https://github.com/YV17labs/NestRS/issues/new/choose).
 - 🌱 **Pick up a** [`good first issue`](https://github.com/YV17labs/NestRS/labels/good%20first%20issue) — [CONTRIBUTING.md](CONTRIBUTING.md) is the short path from idea to merged PR.
 - 🗺️ **See what just shipped** in the [changelog](CHANGELOG.md).

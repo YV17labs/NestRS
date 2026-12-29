@@ -662,3 +662,105 @@ its status alone. `HttpRouteMeta::names_an_entity()` stays, the document's `403`
 - **A literal the macro writes**: a test asserting it would copy it (`testing.md`, the shared
   constant), where an exported macro is one place the expansion and the suites read.
 - **The sentence on the object's description**: it would not say which property.
+
+## 2026-12-25 — a host's policy narrows its request's, a nested field's included
+
+An `AuthzGuard` at a unit took whatever ability its request had attached, so a host naming a
+narrower policy than its endpoint's answered under the wider one. Each ability now holds
+the set of policies applied to it: a guard over one of them changes nothing, and one over
+another narrows what it finds to what both grant, once, the narrowed ability kept on the one it
+narrows for the caller it was built for. Remembering the last policy alone intersected again at
+each field whose hosts alternate two, multiplying the grants, and opened a loader set a row.
+A `#[field_resolver]` runs its host's guards too, so what a root field had is every field's: its
+answer is a `FieldAnswer`, and its loaders are those of its judgement (`JudgedLoaders`), one set
+for the fields of an operation under the very same ability, in place of one for each root field.
+A subscription reads them too: they live as long as its operation.
+No field is left out: rustc proves no `Send` future of a wrapped `&'static [_]` whose items name
+a lifetime, `&'static str` or `Cow<'static, Post>` (E0477), so a field answers the list of what
+the slice lends, on a root as under one, each item in a `LentItem` that publishes it as its own
+type: async-graphql promises a reference to an `Option` never missing. Answered bare, its rows
+resolved under the parent's ability, past its own guard.
+
+**Refused: the host's own policy in place of its request's.** It opens what the endpoint refuses.
+
+## 2026-12-29 — an HTTP request holds every policy its guards ran
+
+Security. The entry above left the request itself alone: each `AuthzGuard` at one took the place
+of the last, so a controller's policy opened what the pool's refused, a route's what its
+controller's did, and the second of two in one `EndpointGuards` gave `/graphql` and `/mcp` back
+what the first withheld. A guard at a request now narrows what the request holds, as at a unit
+it carries, whatever the order. Run again, there or at a unit, it changes nothing for the same
+principal and holds both principals' rules for another: the policy alone was compared, so a
+GraphQL operation, a message or an MCP operation replaying it under a principal of its own read
+the first one's rows. A unit naming no principal is no other one: the ability crosses into a
+nested field where the principal its root attached does not. The owner agreed the break on
+2026-12-28.
+Rules `with_ability` gives around the guards, from an interceptor at the unit stage, narrowed
+nothing there either, none being held yet: they are kept (`AmbientAbility::given`) for what a
+guard attaches inside. They judge nothing alone, so an answer and a loader's key carry one value
+in their place, or each item of a list would load apart where no ability guard ran.
+
+**Refused:**
+
+- **A controller's policy in place of the pool's**: a pool covers every route, so what opens one
+  further is read where the pool is, a root listing authentication alone.
+- **An opt-out on the controller**: a new attribute for what that root already writes.
+- **`#[force_guards]` as that opening**: it replays a guard, and says nothing of the others.
+
+## 2026-12-29 — a loader's key carries what judges the code asking for it
+
+Security. This supersedes the loaders of the 2026-12-25 entry, one set for each judgement
+(`JudgedLoaders`). A field took its set where it was entered, so a body calling `load_one`
+inside its own `with_ability` had its keys read under the wider rules; and a list whose
+interceptor narrows field by field held a set an item until the operation ended, 2,005 alive
+for a list of 2,000.
+
+A request seeds one loader of each type, `nest_rs::graphql::DataLoader`, which holds
+async-graphql's own. Each key carries what judges the code asking for it and its batch lacks
+(`AnswerContext::asked_of`), captured where `load_one` or `load_many` is first polled, and a
+batch runs the method once for the keys asked under each, one group's error failing its own
+keys alone.
+
+- **What a batch lacks is read against the unit it runs as**, the request's that seeded it,
+  never against the one its field was opened in. `_entities` stands between the two: an
+  entity adding nothing to it captured nothing, and since 7.0.14 its loader read past the
+  policy the pool had narrowed `_entities` to.
+- **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
+  and so does one asked under none of the abilities the request holds, or under a value of an
+  app's own that judges no answer where the request's of that type does.
+- **A batch runs under what a value hands a batch**, never what it hands an answer: an app's own
+  value narrower into a `Batch` was carried whole, so the batch read as the asker. A key holds
+  the value as it judges an answer, whose address groups it, and the group crosses it into a
+  `Batch` once: a `carry` building the narrower one anew would load a key at a time. One that
+  hands a batch nothing leaves the group's reads withheld, whoever holds it: the request's own is
+  no substitute for the asker's, and a batch holding neither would read as though nothing judged.
+- **The groups of a batch run in turn**, so one request never holds the pool, and none starts
+  once the operation dropped its loaders: a client that left cannot leave them running.
+
+**Refused:**
+
+- **A set of loaders for each judgement**: it is what is superseded.
+- **A loader refused inside a narrowing**: a service narrowing its reads would have to know
+  which of them go through a loader.
+- **Keeping async-graphql's type in the parameter**: its spawner is called for a window's
+  first key alone, so nothing of its own can carry what judges the others.
+
+## 2026-12-29 — a row behind an alias is refused by its type
+
+Security. The limit of 2026-11-08 naming "a type alias hiding the row inside a wrapper the
+probe cannot open" is closed: `type Rows = Vec<secret::Model>` compiled and answered every
+column of its table on each edge. `no_row_answered` still asks every type an answer spells,
+then each type that one holds, a tuple's every member and what each holds in turn, sixteen in
+all, through `nest_rs_core::__private::Holds<Edge>`: core says it of the standard containers,
+each edge of its own wrappers under its view, the one parameter coherence lets it add for
+another crate's type. A probe carries the ones still to ask, so a tuple needs no branch. A
+GraphQL stream a type names is asked of its item, `Pin<Box<_>>` being fundamental.
+
+**Refused:** a negative bound at the answer, as on 2026-11-08; and hiding the second report
+of a misuse spelled out, told at the row and at what holds it, since telling them apart
+would read the spelling.
+
+**Left, review's:** a DTO's field, an app's own generic wrapper, a map's key, and what stands
+past the sixteenth type. A type of the app's says nothing of what it holds until a decorator is
+written on it. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, cannot be named in
+the probe, so it is asked through the types it spells.

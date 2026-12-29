@@ -9,9 +9,8 @@ use std::collections::HashMap;
 
 use nest_rs_authz::{AbilityBuilder, Action, Read};
 use nest_rs_core::{injectable, module};
-use nest_rs_graphql::async_graphql::dataloader::DataLoader;
 use nest_rs_graphql::async_graphql::{Json, Result as GqlResult, SimpleObject};
-use nest_rs_graphql::{GraphqlModule, GraphqlView, dataloader, operations, resolver};
+use nest_rs_graphql::{DataLoader, GraphqlModule, GraphqlView, dataloader, operations, resolver};
 use nest_rs_http::EndpointGuards;
 use nest_rs_seaorm::graphql::{PkLoadable, RelatedTo, RelationKey, RelationPage};
 use nest_rs_seaorm::{CrudService, PageCursor, SeaOrmDatabaseModule, ServiceError};

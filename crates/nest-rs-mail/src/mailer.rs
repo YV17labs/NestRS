@@ -1,11 +1,17 @@
+use std::any::{TypeId, type_name};
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use nest_rs_config::ConfigError;
-use nest_rs_core::{Container, Discovery, Instance, Unnamed, async_trait};
+use nest_rs_config::{ConfigError, ConfigModule};
+use nest_rs_core::__private::{BoundKey, LifecycleHook, listed_as, shorten, typed_import};
+use nest_rs_core::{
+    Composition, Container, Discovered, Discovery, Instance, LifecyclePhase,
+    MissingDependencyError, Unnamed, async_trait,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -15,8 +21,8 @@ use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
 use crate::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailToken, MailTokenSource, Mailbox,
-    MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailToken, MailTokenSource,
+    MailTransport, Mailbox, MessageId, TARGET,
 };
 
 /// Sends a mail at once, through the transport it is bound to.
@@ -146,7 +152,7 @@ pub fn sends(container: &Container) -> bool {
 }
 
 /// The token source of `I`'s mailer, as the transport asks it.
-struct OwnSource<I>(Arc<dyn MailTokenSource<I>>);
+struct OwnSource<I: Instance>(Arc<dyn MailTokenSource<I>>);
 
 #[async_trait]
 impl<I: Instance> MailTokenSource for OwnSource<I> {
@@ -155,13 +161,29 @@ impl<I: Instance> MailTokenSource for OwnSource<I> {
     }
 }
 
-/// Give `I`'s mailer what exists only once every provider does: the token source it
-/// signs in by, the storage its files are read from, the bus its events go on, and the
-/// servers its `FALLBACK` leads to.
+/// The refusal of `I`'s mailer where nothing binds its transport: a test doubled the type a
+/// module lists, and with it every key that type is listed under.
+fn without_transport<I: Instance>() -> MissingDependencyError {
+    // Leaked once, by a boot that ends there.
+    let named = |of: &str| -> &'static str { typed_import::<I>(of).leak() };
+    let port = named("dyn MailTransport");
+    MissingDependencyError::new(named("MailModule"), named("Mailer"), port).with_remedy(format!(
+        "A test overriding the type a module lists `as {port}` leaves none: override the trait \
+         object, `override_dyn::<{port}>`."
+    ))
+}
+
+/// Give `I`'s mailer what exists only once every provider does: the transport the app
+/// lists, the token source it signs in by, the storage its files are read from, the bus its
+/// events go on, and the servers its `FALLBACK` leads to. Then say what its mails are signed
+/// with.
 pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let Some(mailer) = container.get::<Mailer<I>>() else {
         return Ok(());
     };
+    let transport = container.get_dyn::<dyn MailTransport<I>>();
+    let transport = transport.ok_or_else(without_transport::<I>)?;
+    mailer.own.leaves_by(transport);
     if let Some(smtp) = mailer.own.smtp() {
         let source = container.get_dyn::<dyn MailTokenSource<I>>();
         smtp.signs_in_by(source.map(|source| Arc::new(OwnSource(source)) as _))?;
@@ -175,6 +197,83 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     }
     let fallbacks = fallbacks_of(&mailer.own, &opened(container))?;
     mailer.fallbacks.get_or_init(|| fallbacks);
+    if let Some(signer) = mailer.signer() {
+        signer.announce(mailer.own.instance());
+    }
+    Ok(())
+}
+
+/// [`wire`], for a mailer whose transport does not read its settings.
+pub(crate) fn wire_and_report<I: Instance>(container: &Container) -> anyhow::Result<()> {
+    wire::<I>(container)?;
+    report_unread::<I>(container)
+}
+
+/// Name each setting nothing the mailer opens reads, beside a transport of the app's own:
+/// one environment may serve another binary that does, so none is refused.
+fn report_unread<I: Instance>(container: &Container) -> anyhow::Result<()> {
+    let mailer = container.get::<Mailer<I>>();
+    let Some(mailer) = mailer.filter(|mailer| mailer.own.is_the_apps()) else {
+        return Ok(());
+    };
+    let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
+    let config: &MailConfig = (*held).borrow();
+    let instance = mailer.own.instance();
+    for variable in config.unread(&instance.reader(), mailer.signs())? {
+        tracing::warn!(
+            target: TARGET,
+            instance = instance.name(),
+            variable = variable.as_str(),
+            backend = %mailer.own.backend(),
+            "nothing the mailer opens reads this setting: the app binds a transport of its own",
+        );
+    }
+    Ok(())
+}
+
+// No wiring of `MailModule` can say it: the app may import none.
+nest_rs_core::inventory::submit! {
+    LifecycleHook {
+        phase: LifecyclePhase::OnApplicationBootstrap,
+        host: "MailModule",
+        method: "report_unopened",
+        declaration_index: 0,
+        origin: module_path!(),
+        host_type_id: None,
+        present: |container| !unopened(container).is_empty(),
+        run: |container| Box::pin(report_unopened(container)),
+    }
+}
+
+/// Each transport neither a mailer nor another provider reads, by its key, with its marker
+/// as a type writes it.
+fn unopened(container: &Container) -> Vec<(TypeId, String)> {
+    let composition = container.get::<Composition>();
+    // `Arc<dyn MailTransport>`, and its marker before the last `>`.
+    let port = type_name::<Arc<dyn MailTransport>>().trim_end_matches('>');
+    let takes_none = |bound: Discovered<BoundKey>| {
+        let key = bound.host_type_id?;
+        let marker = bound.meta.0.strip_prefix(port)?.strip_suffix('>')?;
+        let is_read = composition.as_ref().is_some_and(|it| it.reads(key));
+        (!is_read).then(|| (key, shorten(marker)))
+    };
+    let bound = Discovery::new(container).meta::<BoundKey>();
+    bound.into_iter().filter_map(takes_none).collect()
+}
+
+/// Name each transport no mail leaves by.
+async fn report_unopened(container: &Container) -> anyhow::Result<()> {
+    for (key, marker) in unopened(container) {
+        let (transport, module) = listed_as(container, key).unzip();
+        tracing::warn!(
+            target: TARGET,
+            mailer = format!("Mailer{marker}"),
+            transport,
+            module,
+            import = format!("nest_rs::mail::MailModule{marker}"),
+            "no module opens the mailer this transport is bound for",
+        );
+    }
     Ok(())
 }
 
@@ -208,7 +307,7 @@ impl<I> Mailer<I> {
         }
     }
 
-    /// Send `mail`, and answer the Message-ID it left under, once the server accepted
+    /// Send `mail`, and answer the receipt of the server that took it, once it accepted
     /// it for every recipient: at most
     /// [`send_timeout`](crate::MailConfig::send_timeout).
     ///
@@ -219,12 +318,12 @@ impl<I> Mailer<I> {
     /// With the feature `events`, [`MailSentEvent`](crate::MailSentEvent) or
     /// [`MailFailedEvent`](crate::MailFailedEvent) is told, and its listeners are not
     /// waited for.
-    pub async fn send(&self, mail: MailMessage) -> Result<MessageId, MailError> {
+    pub async fn send(&self, mail: MailMessage) -> Result<MailReceipt, MailError> {
         let mut delivery = self.delivery(Uuid::now_v7(), mail, false);
         let sent = self.hand_over(&mut delivery, self.send_timeout).await;
         #[cfg(feature = "events")]
         self.telling.tell(&delivery, &sent);
-        sent.map(|()| delivery.message_id)
+        sent
     }
 
     /// Whether this mailer's own server takes a connection and the sign-in now, asked
@@ -254,7 +353,7 @@ impl<I> Mailer<I> {
         {
             self.telling.tell(&delivery, &sent);
         }
-        sent
+        sent.map(drop)
     }
 
     /// `mail` as it leaves, under the Message-ID `id` gives.
@@ -278,14 +377,13 @@ impl<I> Mailer<I> {
         &self,
         delivery: &mut MailDelivery,
         wait: Duration,
-    ) -> Result<(), MailError> {
+    ) -> Result<MailReceipt, MailError> {
         let cut = Instant::now() + wait;
         if delivery.as_written().is_newer() {
             return Err(MailError::NewerFormat);
         }
         if self
-            .signer
-            .as_ref()
+            .signer()
             .is_some_and(|signer| !signer.covers(delivery.from()))
         {
             return Err(MailError::invalid(
@@ -295,39 +393,38 @@ impl<I> Mailer<I> {
         }
         let stored = self.files.get().map(AsRef::as_ref);
         delivery.read(stored, wait).await?;
-        let carrier = self.carry(delivery, cut, wait).await?;
+        let (carrier, receipt) = self.carry(delivery, cut, wait).await?;
         let message = delivery.message();
         tracing::debug!(
             target: TARGET,
             instance = self.own.instance().name(),
             mail = message.name(),
             backend = %carrier.backend(),
+            backend_id = receipt.backend_id(),
             fallback = (!self.is_own(carrier)).then(|| carrier.instance().label()),
             recipients = message.recipients().len(),
             message_id = %delivery.message_id(),
             "mail sent",
         );
-        Ok(())
+        Ok(receipt)
     }
 
     /// Hand `delivery` to the mailer's own server, then to each one its `FALLBACK`
     /// leads to for as long as none can have taken it, all until `cut`, `wait` after the
-    /// send began: the server that took it, or what the mailer's own answered. A fallback's
-    /// refusal never decides for the mail.
+    /// send began: the server that took it and its receipt, or what the mailer's own
+    /// answered. A fallback's refusal never decides for the mail.
     async fn carry(
         &self,
         delivery: &MailDelivery,
         cut: Instant,
         wait: Duration,
-    ) -> Result<&Arc<MailCarrier>, MailError> {
-        let mut left: Vec<&Arc<MailCarrier>> = std::iter::once(&self.own)
-            .chain(self.fallbacks.get().into_iter().flatten())
-            .collect();
+    ) -> Result<(&Arc<MailCarrier>, MailReceipt), MailError> {
+        let mut left: Vec<_> = self.servers().collect();
         let mut carrier = next_of(&mut left).unwrap_or(&self.own);
         let mut own = None;
         loop {
             let failed = match carrier.deliver(delivery, cut, wait, &left).await {
-                Ok(()) => return Ok(carrier),
+                Ok(receipt) => return Ok((carrier, receipt)),
                 Err(failed) => failed,
             };
             let is_own = self.is_own(carrier);
@@ -348,16 +445,28 @@ impl<I> Mailer<I> {
         }
     }
 
+    /// Its own server, then each one its `FALLBACK` leads to, in order.
+    fn servers(&self) -> impl Iterator<Item = &Arc<MailCarrier>> {
+        std::iter::once(&self.own).chain(self.fallbacks.get().into_iter().flatten())
+    }
+
+    /// Whether a server that signs may take its mails: a transport of the app's own signs
+    /// for itself.
+    fn signs(&self) -> bool {
+        self.servers().any(|server| !server.is_the_apps())
+    }
+
+    /// What signs its mails, where any server would.
+    fn signer(&self) -> Option<&MailSigner> {
+        self.signer.as_deref().filter(|_| self.signs())
+    }
+
     fn is_own(&self, carrier: &Arc<MailCarrier>) -> bool {
         Arc::ptr_eq(carrier, &self.own)
     }
 
     pub(crate) const fn send_timeout(&self) -> Duration {
         self.send_timeout
-    }
-
-    pub(crate) async fn close(&self) -> Result<(), MailError> {
-        self.own.close().await
     }
 }
 

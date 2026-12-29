@@ -30,11 +30,13 @@ async fn a_mail_is_delivered_by_implicit_tls_by_starttls_and_in_a_declared_plain
         let (_app, mailer) = booted(signing_in(dialling(&peer, &authority))).await;
         // The header holds whole seconds.
         let asked = SystemTime::now() - Duration::from_secs(1);
-        let id = mailer
+        let receipt = mailer
             .send(WELCOME.to("Ada <ada@home.test>").expect("a mail"))
             .await
             .unwrap_or_else(|refused| panic!("{}: {refused:?}", peer.url()));
         let answered = SystemTime::now();
+        let id = receipt.message_id();
+        assert_eq!(receipt.backend_id(), None);
         let accepted = peer.messages();
         assert_eq!(accepted.len(), 1, "{}", peer.url());
         assert_eq!(accepted[0].from, "no-reply@acme.test");
@@ -66,6 +68,7 @@ async fn a_mail_is_delivered_by_implicit_tls_by_starttls_and_in_a_declared_plain
         assert!(data.contains("Text-marked Name-marked"), "{data}");
         let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
         assert_eq!(line.field("backend").as_deref(), Some("smtp"));
+        assert_eq!(line.field("backend_id"), None);
     }
 }
 
@@ -105,7 +108,8 @@ async fn a_bounce_returns_to_the_configured_address_and_no_header_shows_it() {
     };
     let (_app, mailer) = booted(config).await;
     let mail = WELCOME.to("ada@home.test").expect("a mail");
-    let id = mailer.send(mail).await.expect("accepted");
+    let receipt = mailer.send(mail).await.expect("accepted");
+    let id = receipt.message_id();
     let accepted = peer.messages().remove(0);
     assert_eq!(accepted.from, "bounces@mail.acme.test");
     let head = headers(&accepted.data);

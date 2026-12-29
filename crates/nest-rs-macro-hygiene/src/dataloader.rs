@@ -6,8 +6,7 @@ use std::collections::HashMap;
 
 use nest_rs::core::injectable;
 use nest_rs::graphql::async_graphql::SimpleObject;
-use nest_rs::graphql::async_graphql::dataloader::DataLoader;
-use nest_rs::graphql::{dataloader, operations, resolver};
+use nest_rs::graphql::{DataLoader, dataloader, operations, resolver};
 
 /// A batch failure: `Loader::Error` must be `Clone`, which `std::io::Error` is not.
 #[derive(Debug, Clone)]

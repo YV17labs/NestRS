@@ -8,9 +8,13 @@ use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::HttpView;
 use nest_rs_testing::TestApp;
 use nest_rs_ws::{WsError, WsModule, gateway, messages};
+use serde_json::json;
 
-use super::{assert_refused_at_the_request, rules_read};
-use crate::widget;
+use super::{
+    ActsAsTwoGuard, FirstGear, FirstGearHttp, OpenGuard, OpenRules, ReaderGuard, ReaderRules,
+    SignedInGuard, assert_refused_at_the_request, gear, gears, rules_read,
+};
+use crate::widget::{self, Widget};
 use crate::ws::message_as;
 
 const PATH: &str = "/ws/guard/visitor";
@@ -191,4 +195,180 @@ async fn a_message_declaring_meta_the_ability_guard_alone_decides_refuses_the_bo
         refused.contains("impl GuardFor<WsView> for ActorGuard {}"),
         "{refused}",
     );
+}
+
+/// Reads a widget, and withholds its name.
+#[injectable]
+#[derive(Default)]
+struct UnnamedRules;
+
+impl AbilityFactory for UnnamedRules {
+    type Actor = Actor;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, widget::Entity)
+            .fields([widget::Column::Id]);
+    }
+}
+
+type UnnamedGuard = nest_rs_authz::AuthzGuard<UnnamedRules>;
+
+#[gateway(path = "/ws/guard/unnamed")]
+#[use_guards(ActorGuard, AuthzGuard)]
+struct UnnamedGateway;
+
+#[messages]
+impl UnnamedGateway {
+    #[subscribe_message("whole")]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Widget {
+        gear()
+    }
+
+    #[subscribe_message("unnamed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(UnnamedGuard)]
+    async fn unnamed(&self) -> Widget {
+        gear()
+    }
+
+    #[subscribe_message("first")]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscribe_message("first_unnamed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(UnnamedGuard)]
+    #[use_interceptors(FirstGear)]
+    async fn first_unnamed(&self) -> Vec<Widget> {
+        gears()
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [Rules, UnnamedRules, ActorGuard, AuthzGuard, UnnamedGuard, FirstGear, UnnamedGateway],
+)]
+struct UnnamedModule;
+
+/// Its gateway's policy reads the name, and so does the message beside it.
+#[tokio::test]
+async fn a_column_a_message_s_policy_withholds_is_withheld_whatever_its_gateway_s_reads() {
+    let app = TestApp::builder()
+        .module::<UnnamedModule>()
+        .build_ws()
+        .await
+        .expect("a message binding its own policy boots");
+
+    let whole = message_as(&app, "/ws/guard/unnamed", None, "whole").await;
+    assert_eq!(whole["data"]["name"], "gear", "{whole}");
+    let unnamed = message_as(&app, "/ws/guard/unnamed", None, "unnamed").await;
+    assert_eq!(unnamed["data"]["id"], 1, "{unnamed}");
+    assert!(unnamed["data"]["name"].is_null(), "{unnamed}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+/// An ability narrowed around a message leaves the message's policy on, and never widens it.
+#[tokio::test]
+async fn an_ability_narrowed_around_a_message_only_narrows_it() {
+    let app = TestApp::builder()
+        .module::<UnnamedModule>()
+        .build_ws()
+        .await
+        .expect("a message binding its own policy boots");
+
+    for (event, name) in [("first", json!("gear")), ("first_unnamed", json!(null))] {
+        let answer = message_as(&app, "/ws/guard/unnamed", None, event).await;
+        assert_eq!(
+            answer["data"],
+            json!([{ "id": 1, "name": name }]),
+            "{event}"
+        );
+    }
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+#[gateway(path = "/ws/guard/replayed")]
+#[use_guards(SignedInGuard, ReaderGuard)]
+struct ReplayedGateway;
+
+#[messages]
+impl ReplayedGateway {
+    #[subscribe_message("own")]
+    #[authorize(Read, widget::Entity)]
+    async fn own(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscribe_message("replayed")]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed(&self) -> Vec<Widget> {
+        gears()
+    }
+}
+
+#[module(
+    imports = [WsModule],
+    providers = [ReaderRules, SignedInGuard, ActsAsTwoGuard, ReaderGuard, ReplayedGateway],
+)]
+struct ReplayedModule;
+
+/// As at a route: the reader the message names reads nothing the connection's may.
+#[tokio::test]
+async fn a_guard_replayed_at_a_message_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::builder()
+        .module::<ReplayedModule>()
+        .build_ws()
+        .await
+        .expect("a message replaying its ability guard boots");
+
+    let own = message_as(&app, "/ws/guard/replayed", None, "own").await;
+    assert_eq!(own["data"], json!([{ "id": 1, "name": "gear" }]), "{own}");
+    let replayed = message_as(&app, "/ws/guard/replayed", None, "replayed").await;
+    assert_eq!(replayed["data"], json!([]), "{replayed}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+#[gateway(path = "/ws/guard/given")]
+struct GivenGateway;
+
+#[messages]
+impl GivenGateway {
+    #[subscribe_message("listed")]
+    #[public(Read, widget::Entity)]
+    #[use_guards(OpenGuard)]
+    async fn listed(&self) -> Vec<Widget> {
+        gears()
+    }
+}
+
+#[module(imports = [WsModule], providers = [OpenRules, OpenGuard, FirstGearHttp, GivenGateway])]
+struct GivenModule;
+
+/// No ability guard runs at the upgrade, so the rules given there wait for the message's.
+#[tokio::test]
+async fn rules_given_around_an_upgrade_hold_what_a_message_s_guard_attaches() {
+    let app = TestApp::builder()
+        .module::<GivenModule>()
+        .build_ws()
+        .await
+        .expect("a public message beside its ability guard boots");
+
+    let listed = message_as(&app, "/ws/guard/given", None, "listed").await;
+    assert_eq!(
+        listed["data"],
+        json!([{ "id": 1, "name": "gear" }]),
+        "{listed}"
+    );
+
+    app.shutdown().await.expect("the transport stops cleanly");
 }

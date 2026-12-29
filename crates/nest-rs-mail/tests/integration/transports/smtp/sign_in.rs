@@ -1,6 +1,6 @@
 //! Signing in with a token: whose, by which mechanism, and what a refused one costs.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,8 +9,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use nest_rs_config::{Environment, var_name};
 use nest_rs_core::__private::current_correlation;
 use nest_rs_core::{
-    AmbientValue, App, Correlation, Instanced, Secret, TraceId, ambient, async_trait, injectable,
-    module, with_ambient, with_request_scope,
+    AmbientValue, App, Collecting, ContainerBuilder, Correlation, Instanced, Module,
+    ProviderCycleError, Registering, Secret, TraceId, ambient, async_trait, injectable, module,
+    with_ambient, with_request_scope,
 };
 use nest_rs_mail::{
     MailConfig, MailError, MailModule, MailOAuth, MailToken, MailTokenSource, Mailer,
@@ -23,10 +24,10 @@ use tokio::net::TcpListener;
 
 use super::{SHORT, certificate, dialling, signing_in};
 use crate::mailer::RolledBack;
-use crate::module::block_on;
+use crate::module::{LastWordModule, block_on};
 use crate::smtp_peer::SmtpPeer;
 use crate::system_store::stand_in_system_store;
-use crate::{Newsletter, WELCOME};
+use crate::{Newsletter, WELCOME, sending};
 
 #[injectable]
 struct VaultTokenSource;
@@ -542,4 +543,126 @@ fn five_variables_sign_a_mailer_in_with_a_token_of_their_endpoint() {
         });
         Ok(())
     });
+}
+
+/// The session a token is asked over, until it closes.
+#[derive(Default)]
+struct VaultClient {
+    closed: AtomicBool,
+}
+
+struct VaultModule;
+
+impl Module for VaultModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory::<VaultClient, _, _>(|_| async { Ok(VaultClient::default()) })
+            .provide_close::<VaultClient, _, _>(|vault| async move {
+                vault.closed.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[injectable]
+struct SessionTokenSource {
+    #[inject]
+    vault: Arc<VaultClient>,
+}
+
+#[async_trait]
+impl MailTokenSource for SessionTokenSource {
+    async fn token(&self) -> Result<MailToken, MailError> {
+        if self.vault.closed.load(Ordering::SeqCst) {
+            return Err(MailError::unavailable("the vault is closed"));
+        }
+        Ok(MailToken::new("vault", Duration::from_mins(60)))
+    }
+}
+
+#[module(
+    imports = [VaultModule, MailModule, LastWordModule],
+    providers = [SessionTokenSource as dyn MailTokenSource],
+)]
+struct VaultFirstModule;
+
+#[module(
+    imports = [LastWordModule, MailModule, VaultModule],
+    providers = [SessionTokenSource as dyn MailTokenSource],
+)]
+struct VaultLastModule;
+
+#[tokio::test]
+async fn a_last_mail_signs_in_before_what_its_token_comes_from_closes() {
+    let authority = TestAuthority::new();
+    for app in [
+        HeadlessApp::builder().module::<VaultFirstModule>(),
+        HeadlessApp::builder().module::<VaultLastModule>(),
+    ] {
+        let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+        peer.extensions(&["AUTH OAUTHBEARER"]);
+        let app = app.provide(naming_a_user(dialling(&peer, &authority)));
+        let app = app.build_headless().await.expect("boots");
+        app.init().await.expect("serves");
+        app.close().await;
+        assert_eq!(peer.messages().len(), 1, "the last mail left");
+    }
+}
+
+/// Tells by a mail that the vault answers nothing.
+#[injectable]
+struct AlertsService {
+    #[inject]
+    _mailer: Arc<Mailer>,
+}
+
+#[injectable]
+struct AlertingTokenSource {
+    #[inject]
+    _alerts: Arc<AlertsService>,
+}
+
+#[async_trait]
+impl MailTokenSource for AlertingTokenSource {
+    async fn token(&self) -> Result<MailToken, MailError> {
+        Err(MailError::unavailable("the vault answers nothing"))
+    }
+}
+
+#[module(
+    imports = [MailModule],
+    providers = [AlertingTokenSource as dyn MailTokenSource, AlertsService],
+)]
+struct AlertingModule;
+
+#[tokio::test]
+async fn a_token_source_that_reaches_its_own_mailer_fails_the_boot_naming_the_chain() {
+    let booted = HeadlessApp::builder()
+        .provide(naming_a_user(MailConfig {
+            url: "smtps://localhost".into(),
+            ..sending()
+        }))
+        .module::<AlertingModule>()
+        .build_headless()
+        .await;
+    let Err(refused) = booted else {
+        panic!("a mail would wait on the token its own alert waits on");
+    };
+    let cycle = refused
+        .downcast_ref::<ProviderCycleError>()
+        .unwrap_or_else(|| panic!("not the cycle refusal: {refused:#}"));
+    assert_eq!(
+        cycle.chain,
+        [
+            "Arc<dyn MailTransport>",
+            "AlertingTokenSource",
+            "AlertsService",
+            "Mailer",
+            "Arc<dyn MailTransport>"
+        ]
+    );
 }

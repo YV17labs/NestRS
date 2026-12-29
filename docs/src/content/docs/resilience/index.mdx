@@ -879,7 +879,7 @@ Closed again, it sends the next one, which fails where nothing listens.
 ### Driving the middleware in a test
 
 An [`HttpsPeer`](/reqwest/#pointing-the-client-at-a-double) answers a script and keeps
-every request's head. The policy retries twice, a millisecond or two apart, so a test
+every request. The policy retries twice, a millisecond or two apart, so a test
 of what it sends again runs at once:
 
 ```rust title="crates/features/tests/integration/posts/client.rs"

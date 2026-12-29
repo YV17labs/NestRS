@@ -249,7 +249,11 @@ impl<E: Entity, A, K> Drop for RowRuleSpec<'_, E, A, K> {
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_database::__private::{Changeset, Criteria, RowFilter, Statement, Value};
+    use std::sync::Arc;
+
+    use nest_rs_database::__private::{
+        BelongsTo, Changeset, Criteria, RowFilter, Statement, Value,
+    };
     use nest_rs_orm_macros::entity;
     use nest_rs_testing::LogCapture;
 
@@ -277,13 +281,26 @@ mod tests {
         org_id: i64,
     }
 
-    fn ability(rules: impl FnOnce(&mut RowRules<'_>)) -> Ability {
+    #[expect(dead_code, reason = "its rules are read, never a row")]
+    #[entity]
+    struct Gauge {
+        id: i64,
+        widget_id: i64,
+        widget: BelongsTo<Widget>,
+        gadget_id: i64,
+        gadget: BelongsTo<Gadget>,
+    }
+
+    fn ability(rules: impl FnOnce(&mut RowRules<'_>)) -> Arc<Ability> {
         ability_of(AbilityBuilder::new(), rules)
     }
 
-    fn ability_of(mut builder: AbilityBuilder, rules: impl FnOnce(&mut RowRules<'_>)) -> Ability {
+    fn ability_of(
+        mut builder: AbilityBuilder,
+        rules: impl FnOnce(&mut RowRules<'_>),
+    ) -> Arc<Ability> {
         rules(&mut RowRules::of(&mut builder));
-        builder.build().expect("rules as they are meant")
+        Arc::new(builder.build().expect("rules as they are meant"))
     }
 
     /// `text` as SQL is said: a column and an operator by their names alone.
@@ -497,8 +514,8 @@ mod tests {
         assert!(missing(&denied).is_empty());
         // Met by another ability, it is named where that one opens what it would.
         let opens = ability(|rules| drop(rules.can(Read, Widget).when(Widget::id.eq(1))));
-        assert_eq!(missing(&withheld.intersection(&opens)), [AUDIT]);
-        assert!(missing(&withheld.intersection(&ability(|_| {}))).is_empty());
+        assert_eq!(missing(&withheld.narrowed_to(&opens)), [AUDIT]);
+        assert!(missing(&withheld.narrowed_to(&ability(|_| {}))).is_empty());
     }
 
     #[test]
@@ -611,11 +628,8 @@ mod tests {
         let mine = of(|rules| drop(rules.tenant(7).can(Create, Widget)));
         let theirs = of(|rules| drop(rules.can(Create, Widget).when(Widget::sold.eq(true))));
         let apart = of(|rules| drop(rules.tenant(8).can(Create, Widget)));
-        assert_eq!(
-            said(held(&mine.intersection(&theirs))),
-            "org_id=7 sold=true"
-        );
-        assert_eq!(said(held(&mine.intersection(&apart))), "");
+        assert_eq!(said(held(&mine.narrowed_to(&theirs))), "org_id=7 sold=true");
+        assert_eq!(said(held(&mine.narrowed_to(&apart))), "");
     }
 
     #[test]
@@ -628,10 +642,21 @@ mod tests {
             let grant = rules.can(Manage, Widget).when(Widget::id.lt(9));
             drop(grant.fields(Widget::sold));
         });
-        for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
-            let both = one.intersection(other);
-            let expected = "(id < $2::bigint AND sold = $3::boolean) \
-                            -> ((id < $4::bigint AND old.sold = $5::boolean)) IS TRUE";
+        for (one, other, expected) in [
+            (
+                &mine,
+                &theirs,
+                "(sold = $2::boolean AND id < $3::bigint) \
+                 -> ((old.sold = $4::boolean AND id < $5::bigint)) IS TRUE",
+            ),
+            (
+                &theirs,
+                &mine,
+                "(id < $2::bigint AND sold = $3::boolean) \
+                 -> ((id < $4::bigint AND old.sold = $5::boolean)) IS TRUE",
+            ),
+        ] {
+            let both = one.narrowed_to(other);
             assert_eq!(written(&both, Widget::sold).as_deref(), Ok(expected));
             assert_eq!(written(&both, Widget::org_id), Err("org_id".to_owned()));
         }
@@ -648,7 +673,7 @@ mod tests {
             rules.cannot(Read, Widget).when(Widget::id.eq(1));
         });
         for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
-            let both = one.intersection(other);
+            let both = one.narrowed_to(other);
             let read = asked(&both, Action::Read).expect("each grants it");
             for held in ["org_id = 7", "id < 9", "NOT (", "sold = true", "id = 1"] {
                 assert!(read.contains(held), "{held} in {read}");
@@ -662,7 +687,7 @@ mod tests {
             rules.cannot(Create, Widget);
         });
         for (one, other) in [(&every, &but_one), (&but_one, &every)] {
-            let both = one.intersection(other);
+            let both = one.narrowed_to(other);
             assert!(both.denied_outright(Action::Create, CLASS));
             assert!(both.can_class(Action::Update, CLASS));
         }
@@ -687,12 +712,107 @@ mod tests {
                 );
             })
         };
-        for mine in rows {
-            for theirs in rows {
-                let both = read(&[mine]).intersection(&read(&[theirs]));
-                let one = read(&[mine, theirs]);
+        for (place, mine) in rows.into_iter().enumerate() {
+            for (other, theirs) in rows.into_iter().enumerate() {
+                let both = read(&[mine]).narrowed_to(&read(&[theirs]));
+                // Rules held already are held once.
+                let one = if place == other {
+                    read(&[mine])
+                } else {
+                    read(&[mine, theirs])
+                };
                 assert_eq!(asked(&both, Action::Read), asked(&one, Action::Read));
             }
         }
+    }
+
+    #[test]
+    fn rules_an_ability_holds_already_narrow_it_to_itself_and_any_other_to_another() {
+        let nine = || Widget::id.eq(9);
+        let of: [fn(&mut RowRules<'_>); 9] = [
+            |rules| drop(rules.can(Read, Widget)),
+            |rules| drop(rules.can(Update, Widget)),
+            |rules| drop(rules.cannot(Read, Widget)),
+            |rules| drop(rules.can(Read, Gadget)),
+            |rules| drop(rules.can(Read, Widget).when(Widget::id.eq(1))),
+            |rules| drop(rules.can(Read, Widget).when(Widget::id.eq(2))),
+            |rules| drop(rules.can(Read, Widget).when(Widget::id.ne(1))),
+            |rules| drop(rules.can(Read, Widget).fields(Widget::sold)),
+            |rules| drop(rules.can(Update, Widget).from(Widget::id.eq(1))),
+        ];
+        for (place, mine) in of.into_iter().enumerate() {
+            for (other, theirs) in of.into_iter().enumerate() {
+                let held = ability(mine).narrowed_to(&ability(|rules| {
+                    rules.can(Delete, Widget).when(nine());
+                }));
+                let both = held.narrowed_to(&ability(theirs));
+                assert_eq!(Arc::ptr_eq(&held, &both), place == other, "{place} {other}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_relation_a_rule_asks_of_is_told_from_one_to_another_entity() {
+        let by_widget = |id: i64| {
+            let of = Gauge::widget.has(Widget::id.eq(id));
+            ability(|rules| drop(rules.can(Read, Gauge).when(of)))
+        };
+        let by_gadget = || {
+            let of = Gauge::gadget.has(Gadget::id.eq(1));
+            ability(|rules| drop(rules.can(Read, Gauge).when(of)))
+        };
+        let held = by_widget(1);
+        assert!(Arc::ptr_eq(&held, &held.narrowed_to(&by_widget(1))));
+        for other in [by_widget(2), by_gadget()] {
+            assert!(!Arc::ptr_eq(&held, &held.narrowed_to(&other)));
+        }
+    }
+
+    #[test]
+    fn a_fresh_row_is_held_to_nothing_where_a_rule_set_creates_none() {
+        let mine = ability(|rules| drop(rules.tenant(7).can(Create, Widget)));
+        let theirs = ability(|rules| drop(rules.can(Read, Widget)));
+        assert_eq!(pinned_columns(&mine, Widget::info()).len(), 1);
+        for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
+            let both = one.narrowed_to(other);
+            assert!(pinned_columns(&both, Widget::info()).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_write_a_rule_set_grants_nothing_of_reaches_no_row() {
+        let mine = ability(|rules| drop(rules.can(Update, Widget)));
+        let theirs = ability(|rules| drop(rules.can(Read, Widget)));
+        for (one, other) in [(&mine, &theirs), (&theirs, &mine)] {
+            let (both, entity) = (one.narrowed_to(other), Widget::info());
+            let reaches = |_| ErasedCondition::always();
+            let rows = written_rows(&both, Action::Update, entity, &[], reaches);
+            assert!(matches!(rows, Ok(None)));
+        }
+    }
+
+    #[test]
+    fn every_column_is_granted_where_no_grant_of_any_rule_set_names_one() {
+        let whole = ability(|rules| drop(rules.tenant(7).can(Read, Widget)));
+        let some = ability(|rules| drop(rules.can(Read, Widget).fields(Widget::sold)));
+        let every = |ability: &Ability| ability.grants_every_column(Action::Read, CLASS);
+        assert!(every(&whole));
+        assert!(!every(&some));
+        assert!(!every(&whole.narrowed_to(&some)));
+        assert!(!every(&some.narrowed_to(&whole)));
+        assert!(!every(&ability(|_| {})));
+    }
+
+    #[test]
+    fn a_column_one_rule_set_withholds_is_refused_in_the_order_it_was_asked() {
+        let mine = ability(|rules| drop(rules.tenant(7).can(Update, Widget).fields(Widget::sold)));
+        let theirs = ability(|rules| {
+            let columns = (Widget::sold, Widget::org_id);
+            drop(rules.can(Update, Widget).fields(columns));
+        });
+        let both = mine.narrowed_to(&theirs);
+        assert!(written(&both, Widget::sold).is_ok());
+        let asked = (Widget::org_id, Widget::sold, Widget::id);
+        assert_eq!(written(&both, asked), Err("org_id, id".to_owned()));
     }
 }

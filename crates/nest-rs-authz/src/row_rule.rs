@@ -1,18 +1,18 @@
-//! [`RowRule`] — one rule on the rows of an entity the framework's own ORM reads, and
-//! [`RowRuleSet`], what those of an ability answer of a row.
+//! [`RowRule`] — one rule on the rows of an entity the framework's own ORM reads, [`RowRuleSet`],
+//! those of one factory, and what an ability holding several sets answers of a row.
 
 use std::any::TypeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use nest_rs_database::__private::{
     ColumnName, EntityInfo, ErasedCondition, Reaches, RowFilter, Value,
 };
 
-use crate::ability::Ability;
+use crate::ability::{Ability, all_setting};
 use crate::action::Action;
 
 /// One grant or denial on the rows of the entity its set keeps it under.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct RowRule {
     pub(crate) inverted: bool,
     /// What a row meets, the one an update leaves as the one it found.
@@ -58,23 +58,10 @@ impl RowRule {
         columns.retain(|column| self.permits(column));
         self.columns = Some(columns);
     }
-
-    /// The grant a row meets by meeting both, of the columns both permit.
-    fn and(&self, other: &Self) -> Self {
-        let mut both = Self {
-            when: ErasedCondition::all(vec![self.when.clone(), other.when.clone()]),
-            from: ErasedCondition::all(vec![self.from.clone(), other.from.clone()]),
-            ..self.clone()
-        };
-        if let Some(columns) = &other.columns {
-            both.keep(columns.clone());
-        }
-        both
-    }
 }
 
-/// The rules of one ability on the rows of the entities the framework's own ORM reads.
-#[derive(Default)]
+/// The rules one factory wrote on the rows of the entities the framework's own ORM reads.
+#[derive(Default, PartialEq)]
 pub(crate) struct RowRuleSet {
     rules: HashMap<(Action, TypeId), Vec<RowRule>>,
 }
@@ -137,66 +124,6 @@ impl RowRuleSet {
         held.push(any(denials).negated());
         Ok(Some(ErasedCondition::all(held)))
     }
-
-    /// The columns every grant of a fresh row constraining them holds to one same value, which
-    /// is what it holds to meet one. Two values, or anything else a grant asks of a column, leave
-    /// it out: nothing says which row its caller meant.
-    fn pinned(&self, entity: TypeId) -> Vec<(ColumnName, Value)> {
-        let mut agreed: Vec<(ColumnName, Value)> = Vec::new();
-        let (mut pinned, mut contested) = (Vec::new(), Vec::new());
-        for grant in self
-            .of(Action::Create, entity)
-            .filter(|rule| !rule.inverted)
-        {
-            grant.when.pins(&mut pinned, &mut contested);
-            for (column, value) in pinned.drain(..) {
-                match agreed.iter().find(|(held, _)| *held == column) {
-                    Some((_, held)) if *held == value => {}
-                    Some(_) => contested.push(column),
-                    None => agreed.push((column, value)),
-                }
-            }
-        }
-        agreed.retain(|(column, _)| !contested.contains(column));
-        agreed
-    }
-
-    /// The rules both sets allow: a row where a grant of each admits it, a column where both
-    /// permit it, and either's denial.
-    pub(crate) fn intersection(&self, other: &Self) -> Self {
-        let mut both = Self::default();
-        let keys: HashSet<_> = self.rules.keys().chain(other.rules.keys()).collect();
-        for &(action, entity) in keys {
-            let of = |set: &Self, under, inverted| -> Vec<RowRule> {
-                let rules = set.rules.get(&(under, entity)).into_iter().flatten();
-                rules
-                    .filter(|rule| rule.inverted == inverted)
-                    .cloned()
-                    .collect()
-            };
-            for denial in [of(self, action, true), of(other, action, true)].concat() {
-                both.add(action, entity, denial);
-            }
-            // A read meets its action's rules and the wildcard's, so each pair of grants it
-            // would meet lands under one key.
-            let pairs: &[_] = match action {
-                Action::Manage => &[(action, action)],
-                _ => &[
-                    (action, action),
-                    (action, Action::Manage),
-                    (Action::Manage, action),
-                ],
-            };
-            for &(mine, theirs) in pairs {
-                for grant in of(self, mine, false) {
-                    for their in of(other, theirs, false) {
-                        both.add(action, entity, grant.and(&their));
-                    }
-                }
-            }
-        }
-        both
-    }
 }
 
 /// Whether two sets hold the same rules, each in the order it was written.
@@ -209,24 +136,30 @@ fn same(one: &[&RowRule], other: &[&RowRule]) -> bool {
 }
 
 /// What a row of `entity` meets for the caller of `ability` to reach it by `action`, each of the
-/// four for [`Action::Manage`]: `None` where no grant opens it, and no row is then reached.
+/// four for [`Action::Manage`]: what every rule set of theirs asks of it. `None` where one of them
+/// has no grant opening it, and no row is then reached.
 pub fn row_condition(
     ability: &Ability,
     action: Action,
     entity: &'static EntityInfo,
 ) -> Option<ErasedCondition> {
-    let actions = ability.actions_at_site(action, entity.id).iter();
-    let standing = |&action: &Action| ability.rows.held(action, entity.id, &[], RowRule::standing);
-    let each = actions.map(|action| standing(action).ok().flatten());
+    let each = ability.sets().flat_map(|set| {
+        let actions = set.actions_at_site(action, entity.id).iter();
+        actions.map(|&action| {
+            let standing = set.rows.held(action, entity.id, &[], RowRule::standing);
+            standing.ok().flatten()
+        })
+    });
     each.collect::<Option<_>>().map(ErasedCondition::all)
 }
 
 /// The rows of `entity` the caller of `ability` may write `columns` of by `action`, and what one
 /// so written meets, a relation of what is asked of them reaching what `reaches` says: `None`
-/// where no grant opens the entity, and refused naming the columns no grant permits.
+/// where one of their rule sets has no grant opening the entity, and refused naming the columns
+/// that one of them has no grant permitting.
 ///
-/// A row's columns are the union of the grants it meets, on a write as on a reply: it takes one
-/// where, for each column, it meets a grant permitting it.
+/// A row's columns are the union of the grants it meets in one set, on a write as on a reply: it
+/// takes one where, in each set, it meets a grant permitting it.
 pub fn written_rows(
     ability: &Ability,
     action: Action,
@@ -234,12 +167,45 @@ pub fn written_rows(
     columns: &[ColumnName],
     reaches: Reaches,
 ) -> Result<Option<RowFilter>, Vec<ColumnName>> {
-    let held = |said| ability.rows.held(action, entity.id, columns, said);
-    let both = held(RowRule::standing)?.zip(held(RowRule::written)?);
-    Ok(both.map(|(found, left)| RowFilter::scoped(found, reaches).leaving(left)))
+    if !ability.grants(action, entity.id) {
+        return Ok(None);
+    }
+    let readings = ability.sets().map(|set| {
+        let held = |said| set.rows.held(action, entity.id, columns, said);
+        Ok(held(RowRule::standing)?.zip(held(RowRule::written)?))
+    });
+    let each: Option<Vec<_>> = all_setting(columns, readings)?.into_iter().collect();
+    let Some(each) = each else { return Ok(None) };
+    let (found, left) = each.into_iter().unzip();
+    let left = ErasedCondition::all(left);
+    Ok(Some(
+        RowFilter::scoped(ErasedCondition::all(found), reaches).leaving(left),
+    ))
 }
 
-/// What the `Create` grants of `ability` hold a fresh row of `entity` to, column by column.
+/// The columns of a fresh row of `entity` that every `Create` grant constraining them, whichever
+/// rule set of `ability` it is of, holds to one same value, which is what the row holds to meet
+/// one. Two values, or anything else a grant asks of a column, leave it out: nothing says which
+/// row its caller meant. Where a set has no grant at all there is none.
 pub fn pinned_columns(ability: &Ability, entity: &'static EntityInfo) -> Vec<(ColumnName, Value)> {
-    ability.rows.pinned(entity.id)
+    if !ability.grants(Action::Create, entity.id) {
+        return Vec::new();
+    }
+    let rules = ability
+        .sets()
+        .flat_map(|set| set.rows.of(Action::Create, entity.id));
+    let mut agreed: Vec<(ColumnName, Value)> = Vec::new();
+    let (mut pinned, mut contested) = (Vec::new(), Vec::new());
+    for grant in rules.filter(|rule| !rule.inverted) {
+        grant.when.pins(&mut pinned, &mut contested);
+        for (column, value) in pinned.drain(..) {
+            match agreed.iter().find(|(held, _)| *held == column) {
+                Some((_, held)) if *held == value => {}
+                Some(_) => contested.push(column),
+                None => agreed.push((column, value)),
+            }
+        }
+    }
+    agreed.retain(|(column, _)| !contested.contains(column));
+    agreed
 }

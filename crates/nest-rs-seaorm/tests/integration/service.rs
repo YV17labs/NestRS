@@ -1,9 +1,10 @@
 //! `src/service.rs` in process: a `#[crud]` create a grant's `.fields` refuses
 //! answers `403` on HTTP and GraphQL, naming the input's field by its client's
 //! spelling, on a pool whose every acquire is refused, so an attempt at a statement
-//! would answer its `500`; a service's `?` on the same refusal; and the id a `#[crud]`
+//! would answer its `500`; a service's `?` on the same refusal; the id a `#[crud]`
 //! operation looks for, whichever system drew it, refused before any load where it is
-//! no UUID.
+//! no UUID; and a `#[crud]` resolver's operations served under the nouns its block
+//! writes.
 
 use std::sync::Arc;
 
@@ -127,6 +128,20 @@ struct NotesResolver {
 #[nest_rs_graphql::crud(service = NotesService, ops = [list, create, get])]
 impl NotesResolver {}
 
+#[resolver]
+struct StatusResolver {
+    #[inject]
+    svc: Arc<NotesService>,
+}
+
+#[nest_rs_graphql::crud(
+    service = NotesService,
+    singular = "status",
+    plural = "statuses",
+    ops = [list, create, get],
+)]
+impl StatusResolver {}
+
 #[module(
     imports = [
         SeaOrmDatabaseModule,
@@ -141,6 +156,7 @@ impl NotesResolver {}
         NotesController,
         StampsController,
         NotesResolver,
+        StatusResolver,
     ],
 )]
 struct NotesModule;
@@ -190,18 +206,11 @@ async fn a_crud_create_on_http_names_the_field_its_grant_withholds() {
 async fn a_crud_create_on_graphql_names_the_field_its_grant_withholds() {
     let app = boot().await;
 
-    let body: Value = app
-        .http()
-        .post("/graphql")
-        .body_json(&json!({
-            "query": r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
-        }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize();
+    let body = crate::graphql(
+        &app,
+        r#"mutation { createNote(input: { title: "minutes", status: "secret-value" }) { id } }"#,
+    )
+    .await;
 
     let error = &body["errors"][0];
     assert_eq!(error["message"], "forbidden", "{body}");
@@ -262,24 +271,10 @@ async fn a_crud_route_reads_an_id_of_any_version() {
 #[tokio::test]
 async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
     let app = boot().await;
-    let ask = |query: String| {
-        let app = &app;
-        async move {
-            app.http()
-                .post("/graphql")
-                .body_json(&json!({ "query": query }))
-                .send()
-                .await
-                .json()
-                .await
-                .value()
-                .deserialize::<Value>()
-        }
-    };
 
-    let typed = ask(
-        r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#
-            .to_owned(),
+    let typed = crate::graphql(
+        &app,
+        r#"{ __type(name: "Query") { fields { name args { name type { kind ofType { name } } } } } }"#,
     )
     .await;
     let field = typed["data"]["__type"]["fields"]
@@ -292,7 +287,7 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
     assert_eq!(field["args"][0]["type"]["kind"], "NON_NULL", "{typed}");
     assert_eq!(field["args"][0]["type"]["ofType"]["name"], "ID", "{typed}");
 
-    let refused = ask(r#"{ note(id: "67e55044-not-a-uuid") { id } }"#.to_owned()).await;
+    let refused = crate::graphql(&app, r#"{ note(id: "67e55044-not-a-uuid") { id } }"#).await;
     let error = &refused["errors"][0];
     assert_eq!(
         error["extensions"]["code"],
@@ -304,4 +299,28 @@ async fn a_crud_id_argument_is_graphql_s_id_held_to_a_uuid() {
         !refused.to_string().contains("67e55044"),
         "quotes the value: {refused}"
     );
+}
+
+#[tokio::test]
+async fn a_crud_resolver_serves_its_operations_under_the_nouns_its_block_writes() {
+    let app = boot().await;
+
+    let served = crate::graphql(
+        &app,
+        "{ __schema { queryType { fields { name } } mutationType { fields { name } } } }",
+    )
+    .await;
+
+    let schema = &served["data"]["__schema"];
+    let names: Vec<&str> = [&schema["queryType"], &schema["mutationType"]]
+        .into_iter()
+        .flat_map(|root| root["fields"].as_array().expect("the root's fields"))
+        .filter_map(|field| field["name"].as_str())
+        .collect();
+    for name in ["statuses", "status", "createStatus"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    for read_off_the_host in ["statu", "createStatu"] {
+        assert!(!names.contains(&read_off_the_host), "{names:?}");
+    }
 }

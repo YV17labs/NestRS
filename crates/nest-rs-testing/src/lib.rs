@@ -85,7 +85,7 @@ mod tls;
 #[cfg(feature = "tls")]
 mod upstream;
 #[cfg(feature = "tls")]
-pub use https_peer::{HttpsPeer, PeerAnswer, RequestHead};
+pub use https_peer::{HttpsPeer, PeerAnswer, PeerRequest};
 #[cfg(feature = "tls")]
 pub use tls::{TestAuthority, TestCertificate, system_connector};
 #[cfg(feature = "tls")]

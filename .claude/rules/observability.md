@@ -5,6 +5,8 @@ paths:
   - "crates/nest-rs-core/src/operation_log.rs"
   - "crates/nest-rs-core/src/panic.rs"
   - "crates/nest-rs-core/src/error_message.rs"
+  - "crates/nest-rs-core/src/said_errors.rs"
+  - "crates/nest-rs-core/src/beside_console.rs"
   - "crates/nest-rs-core/src/request_scope.rs"
   - "crates/nest-rs-http/src/trace_context.rs"
   - "crates/nest-rs-http/src/access_log.rs"

@@ -3476,10 +3476,7 @@ mod tests {
             async_graphql::EmptyMutation,
             EmptySubscription,
         )
-        .extension(RequestExtensionFactory::new(
-            std::sync::Arc::new(loaders),
-            &config,
-        ))
+        .extension(RequestExtensionFactory::new(loaders, &config))
         .finish();
         let text = nesting::painted(nesting::PAINTED_AT_THE_BOUND);
         let started = thread_cpu_time();

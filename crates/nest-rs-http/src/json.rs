@@ -3,6 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use http::{HeaderValue, StatusCode};
+use nest_rs_core::__private::{Holds, RowProbe};
 use nest_rs_core::DecodeError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -11,6 +12,7 @@ use crate::error::{JsonError, Result};
 use crate::problem::ProblemDetails;
 use crate::request::{FromRequest, Request, RequestBody};
 use crate::response::{IntoResponse, Response};
+use crate::view::HttpView;
 
 /// A JSON body: as a parameter, the request's body read under the
 /// transport's cap (`current_body_limit`) and
@@ -134,6 +136,10 @@ impl<'a, T: DeserializeOwned> FromRequest<'a> for Json<T> {
             JsonError::Malformed(DecodeError::new(&error).located::<T, _>(again)).into()
         })
     }
+}
+
+impl<T> Holds<HttpView> for Json<T> {
+    type Held<Rest: Default> = RowProbe<T, HttpView, Rest>;
 }
 
 impl<T: Serialize + Send> IntoResponse for Json<T> {

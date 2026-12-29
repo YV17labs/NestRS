@@ -14,12 +14,13 @@
 //! of its shutdown window.
 
 use std::any::TypeId;
-use std::cell::RefCell;
-use std::mem::DropGuard;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::hash::Hash;
+use std::sync::{Arc, Weak};
 
-use async_graphql::dataloader::DataLoader;
-use async_graphql::{Context, ContextBase, Data, Request};
+use async_graphql::dataloader::Loader;
+use async_graphql::{Context, Request};
 use futures_util::future::Either;
 use nest_rs_core::__private::AnswerContext;
 use nest_rs_core::{
@@ -40,7 +41,7 @@ pub struct GraphqlLoaderRegistration {
     /// The `#[dataloader]` owner's type, read against the reachable providers.
     pub owner_type_id: fn() -> TypeId,
     /// Attach the owner's loaders to the request's data.
-    pub seed: fn(&Container, &DetachedWork, Request) -> Request,
+    pub seed: LoaderSeed,
 }
 
 inventory::collect!(GraphqlLoaderRegistration);
@@ -100,15 +101,15 @@ pub struct GraphqlRootLoaderRegistration {
 
 inventory::collect!(GraphqlRootLoaderRegistration);
 
-/// The request's `L` loader for the field `ctx` resolves. Its absence fails the
-/// field, never panics: the schema build refuses a field whose loader's owner
-/// the app does not reach, so only a schema no `GraphqlModule` built gets here,
-/// and the type goes on the operator's line, never to the client.
+/// The `L` loader of the operation `ctx` resolves a field of. Its absence fails the field,
+/// never panics: the schema build refuses a field whose loader's owner the app does not reach,
+/// so only a schema no `GraphqlModule` built gets here, and the type goes on the operator's
+/// line, never to the client.
 pub fn seeded_loader<'c, L>(ctx: &Context<'c>) -> Result<&'c DataLoader<L>, FieldFailure>
 where
     L: Send + Sync + 'static,
 {
-    ctx.data_opt::<DataLoader<L>>().ok_or_else(|| {
+    ctx.data_opt().ok_or_else(|| {
         FieldFailure::unanswered(Failure::from(UnseededLoader {
             field: field_name(ctx).to_owned(),
             loader: std::any::type_name::<L>(),
@@ -116,66 +117,234 @@ where
     })
 }
 
-/// The loaders a query's or a mutation's own `&DataLoader<L>` parameters read:
-/// the request's, or, where the field's unit holds what its request does not —
-/// an ability its own guards attached — loaders of the field's own, whose
-/// batches judge under it ([`batch_spawner`]).
-pub struct UnitLoaders(Option<Data>);
+/// The loader `L` a `#[dataloader]` method generated, one an operation, which a field's
+/// `&DataLoader<L>` parameter reads: the keys its fields ask for load in one batch.
+///
+/// Each key is read under the ability in force where it was asked, [`with_ability`]'s
+/// included, so a batch runs its method once for the keys asked under each. One whose
+/// operation is gone starts no further call.
+///
+/// [`with_ability`]: https://docs.rs/nest-rs-authz/latest/nest_rs_authz/fn.with_ability.html
+///
+/// ```
+/// use std::collections::HashMap;
+/// use std::convert::Infallible;
+/// use nest_rs_core::{injectable, module};
+/// use nest_rs_graphql::async_graphql::SimpleObject;
+/// use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
+///
+/// #[injectable]
+/// #[derive(Default)]
+/// struct PostsService;
+///
+/// #[dataloader]
+/// impl PostsService {
+///     async fn count_by_author(&self, authors: &[i32]) -> HashMap<i32, i32> {
+///         authors.iter().map(|author| (*author, author * 10)).collect()
+///     }
+/// }
+///
+/// #[derive(SimpleObject)]
+/// #[graphql(complex)]
+/// struct Author {
+///     id: i32,
+/// }
+///
+/// #[resolver]
+/// struct AuthorsResolver;
+///
+/// #[operations]
+/// impl AuthorsResolver {
+///     #[query]
+///     #[public]
+///     async fn authors(&self) -> Vec<Author> {
+///         vec![Author { id: 1 }, Author { id: 2 }]
+///     }
+///
+///     #[field_resolver]
+///     async fn posts(
+///         &self,
+///         author: &Author,
+///         counts: &DataLoader<PostsServiceCountByAuthor>,
+///     ) -> Result<i32, Infallible> {
+///         Ok(counts.load_one(author.id).await?.unwrap_or_default())
+///     }
+/// }
+/// # #[module(imports = [GraphqlModule], providers = [PostsService, AuthorsResolver])]
+/// # struct AppModule;
+/// #
+/// # #[nest_rs_core::main]
+/// # async fn main() -> nest_rs_core::anyhow::Result<()> {
+/// # let app = nest_rs_testing::TestApp::for_module::<AppModule>().await?;
+/// # let resp = app.http().post("/graphql")
+/// #     .body_json(&serde_json::json!({ "query": "{ authors { posts } }" })).send().await;
+/// # let reply: serde_json::Value = resp.json().await.value().deserialize();
+/// # assert_eq!(reply["data"]["authors"], serde_json::json!([{ "posts": 10 }, { "posts": 20 }]));
+/// # Ok(())
+/// # }
+/// ```
+pub struct DataLoader<L> {
+    batches: async_graphql::dataloader::DataLoader<Judged<L>>,
+    run_in: Arc<RequestBatches>,
+    /// Held as long as the operation holds the loader, which its batches outlive.
+    _asked: Arc<()>,
+}
 
-impl UnitLoaders {
-    /// The loaders of the root field `ctx` resolves, read inside its unit.
-    pub fn of(ctx: &Context<'_>) -> Self {
-        if AnswerContext::capture().is_empty() {
-            return Self(None);
-        }
-        Self(LoaderSeeds::seed_own(ctx))
+impl<L> DataLoader<L> {
+    /// The value of `key`, `None` where the method answers none.
+    pub async fn load_one<K>(&self, key: K) -> Result<Option<L::Value>, L::Error>
+    where
+        K: Send + Sync + Hash + Eq + Clone + 'static,
+        L: Loader<K>,
+        L::Error: Sync,
+    {
+        let judged_by = self.judging();
+        let Ok(found) = self.batches.load_one(JudgedKey { key, judged_by }).await;
+        found.transpose()
     }
 
-    /// The `L` loader the field reads, failing as [`seeded_loader`] does.
-    pub fn get<'a, L>(&'a self, ctx: &Context<'a>) -> Result<&'a DataLoader<L>, FieldFailure>
+    /// The value of each of `keys` the method answers.
+    pub async fn load_many<K>(
+        &self,
+        keys: impl IntoIterator<Item = K>,
+    ) -> Result<HashMap<K, L::Value>, L::Error>
     where
-        L: Send + Sync + 'static,
+        K: Send + Sync + Hash + Eq + Clone + 'static,
+        L: Loader<K>,
+        L::Error: Sync,
     {
-        match self.0.as_ref().and_then(held_by::<DataLoader<L>>) {
-            Some(own) => Ok(own),
-            None => seeded_loader(ctx),
-        }
+        let judged_by = self.judging();
+        let asked = keys.into_iter().map(|key| JudgedKey {
+            key,
+            judged_by: judged_by.clone(),
+        });
+        let Ok(found) = self.batches.load_many(asked).await;
+        found
+            .into_iter()
+            .map(|(asked, value)| Ok((asked.key, value?)))
+            .collect()
+    }
+
+    /// What judges a key asked where this runs, withheld where that code's own reads are.
+    fn judging(&self) -> AnswerContext {
+        AnswerContext::asked_of(self.run_in.unit.as_ref()).withheld_alike()
     }
 }
 
-/// The spawner a request's DataLoader batches run through, filed under
-/// `batches`.
-///
-/// async-graphql calls it on the resolver's task, inside `load_many`, so the
-/// capture taken there sees the request: the batch runs under what the request
-/// carries into a [`Batch`](Continuation::Batch) — its trace, the caller's
-/// ability, the pool rather than its transaction — whichever field triggered
-/// it. Built where the request seeds its loaders, before any field runs, it
-/// holds the span of the unit whose identity the batch carries — the request's,
-/// outside the operation's own — so the export files a batch where its lines
-/// do. A field whose unit holds what its request does not — an ability a root
-/// field's own guards attached — carries that too, merged over the request's
-/// ([`AnswerContext`]): a query's or a mutation's root field reads through
-/// loaders of its own there ([`UnitLoaders`], `LoaderSeeds::seed_own`), so no
-/// other root field's keys join its batches, and a subscription's operation
-/// holds one root field, another refused before it opens (`operation_units`).
-pub fn batch_spawner(
-    batches: &DetachedWork,
+/// A key, and what judges the field that asked for it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct JudgedKey<K> {
+    key: K,
+    judged_by: AnswerContext,
+}
+
+/// `L`, its keys read under what judged each, as long as the operation asking them runs.
+struct Judged<L> {
+    loader: L,
+    asked: Weak<()>,
+}
+
+impl<K, L> Loader<JudgedKey<K>> for Judged<L>
+where
+    K: Send + Sync + Hash + Eq + Clone + 'static,
+    L: Loader<K>,
+    L::Error: Sync,
+{
+    type Value = Result<L::Value, L::Error>;
+    type Error = Infallible;
+
+    async fn load(
+        &self,
+        asked: &[JudgedKey<K>],
+    ) -> Result<HashMap<JudgedKey<K>, Self::Value>, Infallible> {
+        let mut together: HashMap<&AnswerContext, Vec<K>> = HashMap::new();
+        for JudgedKey { key, judged_by } in asked {
+            together.entry(judged_by).or_default().push(key.clone());
+        }
+        let mut answered = HashMap::with_capacity(asked.len());
+        for (judged_by, keys) in together {
+            if self.asked.strong_count() == 0 {
+                break;
+            }
+            let judged = |key| JudgedKey {
+                key,
+                judged_by: judged_by.clone(),
+            };
+            let run_under = judged_by.handed_to_a_batch();
+            let loaded = run_under.scope(self.loader.load(&keys)).await;
+            match loaded {
+                Ok(values) => {
+                    answered.extend(
+                        values
+                            .into_iter()
+                            .map(|(key, value)| (judged(key), Ok(value))),
+                    );
+                }
+                Err(error) => {
+                    answered.extend(
+                        keys.into_iter()
+                            .map(|key| (judged(key), Err(error.clone()))),
+                    );
+                }
+            }
+        }
+        Ok(answered)
+    }
+}
+
+/// What the batches of one request's loaders run in, captured where the request seeds them,
+/// before any field runs: whichever field triggers a batch, it runs as the request's.
+pub struct RequestBatches {
+    /// The `/graphql` mount's.
+    carried_by: DetachedWork,
+    /// What the request carries into a [`Batch`](Continuation::Batch) — its trace, the
+    /// caller's ability, the pool rather than its transaction. What a field adds to that
+    /// comes with its keys ([`JudgedKey`]).
+    unit: Option<RequestContinuation>,
+    /// The span of the unit whose identity a batch carries — the request's, outside the
+    /// operation's own — so the export files a batch where its lines do.
+    span: tracing::Span,
+}
+
+impl RequestBatches {
+    fn new(carried_by: DetachedWork, span: tracing::Span) -> Arc<Self> {
+        Arc::new(Self {
+            carried_by,
+            unit: RequestContinuation::capture(Continuation::Batch),
+            span,
+        })
+    }
+}
+
+/// `loader` for one request, its batches run in `batches`.
+pub fn data_loader<L>(loader: L, batches: &Arc<RequestBatches>) -> DataLoader<L> {
+    let asked = Arc::new(());
+    let loader = Judged {
+        loader,
+        asked: Arc::downgrade(&asked),
+    };
+    DataLoader {
+        batches: async_graphql::dataloader::DataLoader::new(loader, batch_spawner(batches)),
+        run_in: Arc::clone(batches),
+        _asked: asked,
+    }
+}
+
+/// The spawner a request's DataLoader batches run through, in `batches`: async-graphql
+/// calls it inside the `load_many` of the first field to ask.
+fn batch_spawner(
+    batches: &Arc<RequestBatches>,
 ) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
-    let batches = batches.clone();
-    let span = SEEDING
-        .with_borrow(Option::clone)
-        .unwrap_or_else(tracing::Span::current);
+    let batches = Arc::clone(batches);
     move |batch| {
-        let batch = AnswerContext::capture().scope(batch);
-        let batch = match RequestContinuation::capture(Continuation::Batch) {
-            Some(carried) => Either::Left(carried.scope(batch)),
+        let batch = match &batches.unit {
+            Some(unit) => Either::Left(unit.scope(batch)),
             None => Either::Right(batch),
         };
-        let batch = nest_rs_core::panic::contain(batch.instrument(span.clone()));
-        let batches = batches.clone();
+        let batch = nest_rs_core::panic::contain(batch.instrument(batches.span.clone()));
+        let batches = Arc::clone(&batches);
         tokio::spawn(async move {
-            if let Some(Err(unwound)) = batches.run(batch).await {
+            if let Some(Err(unwound)) = batches.carried_by.run(batch).await {
                 nest_rs_core::contained_panic!(
                     target: crate::TARGET,
                     unwound.as_ref(),
@@ -187,18 +356,12 @@ pub fn batch_spawner(
 }
 
 /// The per-request seeding step of one reachable dataloader.
-type LoaderSeed = fn(&Container, &DetachedWork, Request) -> Request;
+type LoaderSeed = fn(&Container, &Arc<RequestBatches>, Request) -> Request;
 
 /// The span a request's batches run in, put in its data by the operation's
 /// unit before it opens its own: a batch carries its outermost unit's
 /// identity, so it runs in that unit's span, never the operation's.
 pub(crate) struct BatchSpan(pub(crate) tracing::Span);
-
-thread_local! {
-    /// The [`BatchSpan`] of the request whose loaders are being seeded, for the
-    /// spawners built there; set around the seeding alone, which is synchronous.
-    static SEEDING: RefCell<Option<tracing::Span>> = const { RefCell::new(None) };
-}
 
 /// What seeds every discovered DataLoader into each GraphQL request.
 pub(crate) struct LoaderSeeds {
@@ -226,28 +389,16 @@ impl LoaderSeeds {
         })
     }
 
-    /// A loader of each owner the app reaches, of the root field `ctx` resolves
-    /// alone, its batches in the span its request's run in: a request's loaders
-    /// are shared by every field reading through them, so a batch of theirs would
-    /// join the keys of root fields whose units hold different abilities. `None`
-    /// in a schema no `GraphqlModule` built, which seeds none.
-    pub(crate) fn seed_own<T>(ctx: &ContextBase<'_, T>) -> Option<Data> {
-        let seeds = ctx.data_opt::<Arc<Self>>()?;
-        let mut request = Request::new("");
-        if let Some(span) = ctx.data_opt::<BatchSpan>() {
-            request = request.data(BatchSpan(span.0.clone()));
-        }
-        Some(seeds.seed(request).data)
-    }
-
     /// `request`, holding a loader of each owner the app reaches.
     pub(crate) fn seed(&self, mut request: Request) -> Request {
-        let held = held_by::<BatchSpan>(&request.data).map(|held| held.0.clone());
-        // An ancestor of the current span cannot be entered again, so the
-        // spawners read it off the seeding instead.
-        let _seeding = DropGuard::new(SEEDING.replace(held), |outer| SEEDING.set(outer));
+        if self.seeds.is_empty() {
+            return request;
+        }
+        let span = held_by::<BatchSpan>(&request.data)
+            .map_or_else(tracing::Span::current, |held| held.0.clone());
+        let batches = RequestBatches::new(self.batches.clone(), span);
         for seed in self.seeds.iter() {
-            request = seed(&self.container, &self.batches, request);
+            request = seed(&self.container, &batches, request);
         }
         request
     }
@@ -406,15 +557,12 @@ mod tests {
 
         struct Unseeded;
 
-        impl async_graphql::dataloader::Loader<i32> for Unseeded {
+        impl Loader<i32> for Unseeded {
             type Value = i32;
-            type Error = std::convert::Infallible;
+            type Error = Infallible;
 
-            async fn load(
-                &self,
-                _: &[i32],
-            ) -> Result<std::collections::HashMap<i32, i32>, Self::Error> {
-                Ok(std::collections::HashMap::new())
+            async fn load(&self, _: &[i32]) -> Result<HashMap<i32, i32>, Self::Error> {
+                Ok(HashMap::new())
             }
         }
 
@@ -522,6 +670,11 @@ mod tests {
         assert!(!seeds.is_empty(), "and it is seeded rather than skipped");
     }
 
+    /// The batches of a request seeded where this runs.
+    fn batches() -> Arc<RequestBatches> {
+        RequestBatches::new(DetachedWork::new(), tracing::Span::none())
+    }
+
     /// A value the triggering unit carries, read back by the batch.
     #[derive(Debug, PartialEq)]
     struct Caller(&'static str);
@@ -533,14 +686,13 @@ mod tests {
         clippy::let_underscore_must_use,
         reason = "the test's receiver may already be gone"
     )]
-    async fn a_batch_runs_under_what_its_unit_carried_when_it_was_spawned() {
-        let spawner = batch_spawner(&DetachedWork::new());
+    async fn a_batch_runs_under_what_its_unit_carried_when_its_loader_was_seeded() {
         let correlation = nest_rs_core::Correlation::minted(None);
         let trace = correlation.trace_id();
         let (tx, rx) = tokio::sync::oneshot::channel();
         nest_rs_core::with_request_scope(None, correlation, async {
             nest_rs_core::with_ambient(Arc::new(Caller("alice")), async {
-                spawner(Box::pin(async move {
+                batch_spawner(&batches())(Box::pin(async move {
                     let _ = tx.send((
                         nest_rs_core::current_trace_id(),
                         nest_rs_core::ambient::<Caller>(),
@@ -554,5 +706,397 @@ mod tests {
         let (seen_trace, seen_caller) = rx.await.expect("the batch runs");
         assert_eq!(seen_trace, Some(trace), "the batch keeps its unit's trace");
         assert_eq!(seen_caller.as_deref(), Some(&Caller("alice")));
+    }
+
+    /// Who a shelf is read for, which judges the answers of the unit it is attached to.
+    struct Reader(&'static str);
+
+    impl nest_rs_core::AmbientValue for Reader {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            (into != Continuation::Envelope).then_some(self)
+        }
+    }
+
+    /// Answers each key who read it, and refuses one reader.
+    struct ReadBy;
+
+    impl Loader<i32> for ReadBy {
+        type Value = &'static str;
+        type Error = &'static str;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Self::Error> {
+            match nest_rs_core::ambient::<Reader>().map(|reader| reader.0) {
+                Some("barred") => Err("refused"),
+                reader => Ok(keys
+                    .iter()
+                    .map(|&key| (key, reader.unwrap_or("nobody")))
+                    .collect()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn one_reader_s_refusal_fails_the_keys_it_asked_alone() {
+        let loader = data_loader(ReadBy, &batches());
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let under =
+            |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
+
+        let field = async {
+            let both =
+                nest_rs_core::with_ambient(Arc::new(Reader("ada")), loader.load_many([1, 2]));
+            tokio::join!(under("barred"), both, under("bob"), loader.load_one(2))
+        };
+        // Nested, as a field is in its request: what each attached is its own.
+        let (barred, ada, bob, unjudged) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_request_scope(None, correlation(), field),
+        )
+        .await;
+
+        assert_eq!(barred, Err("refused"));
+        let ada = ada.expect("ada's keys are read apart from the refused");
+        assert_eq!((ada.get(&1), ada.get(&2)), (Some(&"ada"), Some(&"ada")));
+        assert_eq!(bob, Ok(Some("bob")), "one key, read for each who asked it");
+        assert_eq!(unjudged, Ok(Some("nobody")));
+    }
+
+    /// Work a field carries as a task holds that field's values as its own unit's.
+    #[tokio::test]
+    async fn the_first_field_to_ask_judges_no_other_s_keys() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (first, neighbour) = nest_rs_core::with_request_scope(None, correlation(), async {
+            let loader = data_loader(ReadBy, &batches());
+            let carried = async {
+                let task = nest_rs_core::TaskContext::current();
+                task.carry(loader.load_one(1)).await
+            };
+            let field = async {
+                tokio::join!(
+                    nest_rs_core::with_ambient(Arc::new(Reader("ada")), carried),
+                    loader.load_one(2),
+                )
+            };
+            nest_rs_core::with_request_scope(None, correlation(), field).await
+        })
+        .await;
+
+        assert_eq!(neighbour, Ok(Some("nobody")));
+        assert_eq!(first, Ok(Some("ada")));
+    }
+
+    /// Work a narrowed field carries as a task, opening a unit of its own to ask, asks under the
+    /// field's reader: the batch runs as the request, whose own reader it never falls back to.
+    #[tokio::test]
+    async fn a_unit_opened_in_the_work_a_field_carries_asks_under_the_field_s_reader() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let read = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(ReadBy, &batches());
+                let field = async {
+                    nest_rs_core::TaskContext::current()
+                        .carry(nest_rs_core::with_request_scope(
+                            None,
+                            correlation(),
+                            loader.load_one(1),
+                        ))
+                        .await
+                };
+                nest_rs_core::with_request_scope(
+                    None,
+                    correlation(),
+                    nest_rs_core::with_ambient(Arc::new(Reader("ada")), field),
+                )
+                .await
+            }),
+        )
+        .await;
+
+        assert_eq!(read, Ok(Some("ada")));
+    }
+
+    /// Answers whether its reads are withheld.
+    struct Withheld;
+
+    impl Loader<i32> for Withheld {
+        type Value = bool;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, bool>, Infallible> {
+            let withheld =
+                nest_rs_core::ambient::<nest_rs_core::__private::ReadsWithheld>().is_some();
+            Ok(keys.iter().map(|&key| (key, withheld)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_asked_by_code_nothing_judges_reads_nothing_the_request_may() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let withheld = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(Withheld, &batches());
+                RequestContinuation::new(None, correlation())
+                    .scope(loader.load_one(1))
+                    .await
+            }),
+        )
+        .await;
+
+        assert_eq!(withheld, Ok(Some(true)));
+    }
+
+    /// Who a shelf is read for, a batch on behalf of whom it delegates to alone.
+    struct Clerk {
+        name: &'static str,
+        delegate: Option<Arc<Clerk>>,
+    }
+
+    impl Clerk {
+        fn alone(name: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                name,
+                delegate: None,
+            })
+        }
+
+        fn delegating(name: &'static str, delegate: &'static str) -> Arc<Self> {
+            let delegate = Self {
+                name: delegate,
+                delegate: Some(Self::alone(delegate)),
+            };
+            Arc::new(Self {
+                name,
+                delegate: Some(Arc::new(delegate)),
+            })
+        }
+    }
+
+    impl nest_rs_core::AmbientValue for Clerk {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Envelope => None,
+                Continuation::Batch => self.delegate.clone(),
+                _ => Some(self),
+            }
+        }
+    }
+
+    /// Answers each key the clerk it was read for, and whether reads were withheld.
+    struct ReadByClerk;
+
+    impl Loader<i32> for ReadByClerk {
+        type Value = (&'static str, bool);
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Infallible> {
+            let clerk = nest_rs_core::ambient::<Clerk>().map_or("nobody", |clerk| clerk.name);
+            let withheld =
+                nest_rs_core::ambient::<nest_rs_core::__private::ReadsWithheld>().is_some();
+            Ok(keys.iter().map(|&key| (key, (clerk, withheld))).collect())
+        }
+    }
+
+    /// What judges the asker crosses into the batch as its own `carry` says of a batch, never
+    /// as it judges an answer; one it hands no batch at all leaves the reads withheld, whoever
+    /// holds it: the batch holds the request's alone, or none.
+    #[tokio::test]
+    async fn a_batch_never_runs_under_more_than_a_value_hands_a_batch() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (request, field, handing_none) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Clerk::delegating("manager", "assistant"), async {
+                let loader = data_loader(ReadByClerk, &batches());
+                let under = |clerk| nest_rs_core::with_ambient(clerk, loader.load_one(2));
+                nest_rs_core::with_request_scope(None, correlation(), async {
+                    tokio::join!(
+                        loader.load_one(1),
+                        under(Clerk::delegating("director", "deputy")),
+                        under(Clerk::alone("auditor")),
+                    )
+                })
+                .await
+            }),
+        )
+        .await;
+
+        assert_eq!(request, Ok(Some(("assistant", false))));
+        assert_eq!(field, Ok(Some(("deputy", false))));
+        assert_eq!(handing_none, Ok(Some(("assistant", true))));
+    }
+
+    #[tokio::test]
+    async fn a_value_handing_a_batch_nothing_withholds_its_reads_whoever_holds_it() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let asked = || async {
+            let loader = data_loader(ReadByClerk, &batches());
+            let auditor = nest_rs_core::with_ambient(Clerk::alone("auditor"), loader.load_one(2));
+            let field = async { tokio::join!(loader.load_one(1), auditor) };
+            nest_rs_core::with_request_scope(None, correlation(), field).await
+        };
+        let (unjudged, asker_alone) =
+            nest_rs_core::with_request_scope(None, correlation(), asked()).await;
+        let (request_alone, both) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Clerk::alone("manager"), asked()),
+        )
+        .await;
+
+        assert_eq!(unjudged, Ok(Some(("nobody", false))));
+        assert_eq!(asker_alone, Ok(Some(("nobody", true))));
+        assert_eq!(request_alone, Ok(Some(("nobody", true))));
+        assert_eq!(both, Ok(Some(("nobody", true))));
+    }
+
+    /// The very value the request handed the batch, asked under: it hands a batch what its own
+    /// `carry` says all the same.
+    #[tokio::test]
+    async fn a_key_asked_under_the_value_the_batch_holds_reads_as_what_it_hands_one() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let asked_as_deputy = |deputy: Arc<Clerk>| {
+            let manager = Arc::new(Clerk {
+                name: "manager",
+                delegate: Some(Arc::clone(&deputy)),
+            });
+            let request = nest_rs_core::with_ambient(manager, async {
+                let loader = data_loader(ReadByClerk, &batches());
+                nest_rs_core::with_ambient(deputy, loader.load_one(1)).await
+            });
+            nest_rs_core::with_request_scope(None, correlation(), request)
+        };
+
+        let handing_none = asked_as_deputy(Clerk::alone("deputy")).await;
+        let delegating = asked_as_deputy(Clerk::delegating("deputy", "intern")).await;
+
+        assert_eq!(handing_none, Ok(Some(("deputy", true))));
+        assert_eq!(delegating, Ok(Some(("intern", false))));
+    }
+
+    /// How far down its holder reads, a batch one step less, built where it crosses.
+    struct Depth(u8);
+
+    impl nest_rs_core::AmbientValue for Depth {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Batch => self.0.checked_sub(1).map(|less| Arc::new(Self(less))),
+                _ => Some(self),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_asked_under_one_value_load_in_one_call_whatever_it_builds_for_the_batch() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let read = nest_rs_core::with_request_scope(None, correlation(), async {
+            let loader = data_loader(ReadTogether, &batches());
+            let fields =
+                async { tokio::join!(loader.load_one(1), loader.load_one(2), loader.load_one(3)) };
+            nest_rs_core::with_request_scope(
+                None,
+                correlation(),
+                nest_rs_core::with_ambient(Arc::new(Depth(2)), fields),
+            )
+            .await
+        })
+        .await;
+
+        assert_eq!(read, (Ok(Some(3)), Ok(Some(3)), Ok(Some(3))));
+    }
+
+    /// Answers how many keys were read with each.
+    struct ReadTogether;
+
+    impl Loader<i32> for ReadTogether {
+        type Value = usize;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, usize>, Infallible> {
+            Ok(keys.iter().map(|&key| (key, keys.len())).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_asked_from_a_carried_task_shares_the_batch_of_one_asked_outside_it() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (carried, outside) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(ReadTogether, &batches());
+                let field = async {
+                    let task = nest_rs_core::TaskContext::current();
+                    tokio::join!(task.carry(loader.load_one(1)), loader.load_one(2))
+                };
+                nest_rs_core::with_request_scope(None, correlation(), field).await
+            }),
+        )
+        .await;
+
+        assert_eq!((carried, outside), (Ok(Some(2)), Ok(Some(2))));
+    }
+
+    /// Says who it reads for, then waits to be let go.
+    struct Held {
+        reading: tokio::sync::mpsc::UnboundedSender<&'static str>,
+        let_go: Arc<tokio::sync::Notify>,
+    }
+
+    impl Loader<i32> for Held {
+        type Value = ();
+        type Error = Infallible;
+
+        async fn load(&self, _: &[i32]) -> Result<HashMap<i32, ()>, Infallible> {
+            let reader = nest_rs_core::ambient::<Reader>().expect("a reader asks");
+            self.reading.send(reader.0).expect("the test reads it");
+            self.let_go.notified().await;
+            Ok(HashMap::new())
+        }
+    }
+
+    /// Two readers asking `held` in one operation, which owns the loader.
+    async fn asked_by_two(held: Held) {
+        let loader = data_loader(held, &batches());
+        let under =
+            |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
+        let (_, _) = tokio::join!(under("ada"), under("bob"));
+    }
+
+    #[tokio::test]
+    async fn a_batch_whose_operation_is_gone_starts_no_read_for_the_next_reader() {
+        let (reading, mut read_for) = tokio::sync::mpsc::unbounded_channel();
+        let let_go = Arc::new(tokio::sync::Notify::new());
+        let mut operation = Box::pin(asked_by_two(Held {
+            reading,
+            let_go: Arc::clone(&let_go),
+        }));
+        tokio::select! {
+            () = &mut operation => panic!("no read is let go"),
+            first = read_for.recv() => assert!(first.is_some()),
+        }
+
+        drop(operation);
+        let_go.notify_one();
+
+        assert_eq!(read_for.recv().await, None, "nobody waits for the second");
+    }
+
+    #[tokio::test]
+    async fn a_batch_whose_operation_is_gone_before_it_starts_reads_nothing() {
+        let (reading, mut read_for) = tokio::sync::mpsc::unbounded_channel();
+        let mut operation = Box::pin(asked_by_two(Held {
+            reading,
+            let_go: Arc::default(),
+        }));
+        assert!(futures_util::poll!(&mut operation).is_pending());
+
+        drop(operation);
+
+        assert_eq!(read_for.recv().await, None);
     }
 }

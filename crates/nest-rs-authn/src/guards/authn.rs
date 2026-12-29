@@ -11,7 +11,7 @@ use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
 };
-use nest_rs_guards::__private::anonymous_denial;
+use nest_rs_guards::__private::{NoCredential, anonymous_denial};
 use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::__private::RejectedCredential;
 use nest_rs_http::HttpView;
@@ -139,6 +139,7 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
             }
             Verdict::Refused(AuthError::MissingCredentials) if posture == Posture::InBand => {
                 tracing::debug!(target: crate::TARGET, strategy = short_type_name::<S>(), "anonymous request on an in-band endpoint");
+                cx.attach(NoCredential);
                 Ok(())
             }
             Verdict::Refused(error) if is_public => {
@@ -183,6 +184,10 @@ impl<S: Strategy> Guard for AuthnGuard<S> {
         'u: 'fut,
         Self: 'fut,
     {
+        let unmet = cx.ambient::<NoCredential>().is_some();
+        if unmet && cx.reflector().posture() == Posture::Gated {
+            return Box::pin(std::future::ready(Err(anonymous_denial())));
+        }
         check_unit::<S::Principal>(cx)
     }
 

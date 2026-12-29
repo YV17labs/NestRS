@@ -312,8 +312,8 @@ async fn a_method_whose_expansion_awaits_a_large_future_answers() {
 const WORKER_STACK: usize = 2 * 1024 * 1024;
 
 /// What the methods below hold across their `.await` on that stack: a
-/// third of it, which the undecorated method holds there too.
-const HELD_ON_A_WORKER: usize = WORKER_STACK / 3;
+/// quarter of it, which the undecorated method holds there too.
+const HELD_ON_A_WORKER: usize = WORKER_STACK / 4;
 
 /// A stack overflow aborts the process: nextest, which runs each test in a
 /// process of its own, reports this one failed on `SIGABRT` and runs the

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use nest_rs::graphql::async_graphql::SimpleObject;
-use nest_rs::graphql::async_graphql::dataloader::{DataLoader, Loader};
-use nest_rs::graphql::{operations, resolver};
+use nest_rs::graphql::async_graphql::dataloader::Loader;
+use nest_rs::graphql::{DataLoader, operations, resolver};
 
 struct HandWritten;
 

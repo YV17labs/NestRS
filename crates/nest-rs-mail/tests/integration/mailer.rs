@@ -6,8 +6,8 @@ use std::time::Duration;
 use nest_rs_core::{Correlation, async_trait, injectable, module, with_request_scope};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule, MailSentEvent,
-    MailTransport, Mailer,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailMessage, MailModule, MailReceipt,
+    MailSentEvent, MailTransport, Mailer,
 };
 use nest_rs_queue::__private::nest_rs_database::__private::with_executor;
 use nest_rs_queue::__private::nest_rs_database::{
@@ -46,8 +46,9 @@ async fn a_mail_leaves_from_the_configured_sender_or_its_own() {
         .expect("an address");
     let second = mailer.send(own).await.expect("accepted");
 
+    let (first, second) = (first.message_id(), second.message_id());
     assert_ne!(first, second);
-    for (id, domain) in [(&first, "acme.test"), (&second, "letters.test")] {
+    for (id, domain) in [(first, "acme.test"), (second, "letters.test")] {
         let shown = id.to_string();
         let (minted, at) = shown
             .strip_circumfix('<', '>')
@@ -75,14 +76,18 @@ async fn a_mail_sent_is_one_line_naming_no_one() {
         .and_then(|mail| mail.with_bcc("eve@home.test"))
         .and_then(|mail| mail.with_bcc("ada@home.test"))
         .expect("a mail");
-    let id = mailer.send(mail).await.expect("accepted");
+    let receipt = mailer.send(mail).await.expect("accepted");
 
     let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
     assert_eq!(line.level, "debug");
     assert_eq!(line.field("mail").as_deref(), Some("WelcomeMail"));
     assert_eq!(line.field("backend").as_deref(), Some("Recorder"));
     assert_eq!(line.field("recipients").as_deref(), Some("3"));
-    assert_eq!(line.field("message_id"), Some(id.to_string()));
+    assert_eq!(
+        line.field("message_id"),
+        Some(receipt.message_id().to_string())
+    );
+    assert_eq!(line.field("backend_id"), None, "the transport gave none");
     for marked in ["home.test", "no-reply", "marked"] {
         assert!(!logs.quotes(marked), "a line quotes {marked}");
     }
@@ -93,7 +98,7 @@ struct Silent;
 
 #[async_trait]
 impl MailTransport for Silent {
-    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         pending().await
     }
 
@@ -184,11 +189,41 @@ async fn hearing(
 #[tokio::test]
 async fn a_mail_sent_is_heard_by_its_name_and_its_message_id() {
     let (app, mailer) = hearing(|| Ok(())).await;
-    let id = mailer.send(welcome()).await.expect("accepted");
+    let receipt = mailer.send(welcome()).await.expect("accepted");
+    let id = receipt.message_id();
     assert_eq!(
         heard(app).await,
         [format!(
-            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: {id:?} }}"
+            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: {id:?}, backend_id: None }}"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn the_identifier_a_transport_gives_is_answered_told_and_said() {
+    let logs = LogCapture::install();
+    let transport = Arc::new(Recorder {
+        backend_id: Some("acme-42"),
+        ..Recorder::default()
+    });
+    let app = over(transport.clone(), sending())
+        .module::<HearingModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let receipt = mailer.send(welcome()).await.expect("accepted");
+    assert_eq!(receipt.backend_id(), Some("acme-42"));
+    let id = receipt.message_id();
+    assert_eq!(id.to_string(), transport.accepted()[0].0);
+    let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+    assert_eq!(line.field("backend_id").as_deref(), Some("acme-42"));
+    assert_eq!(line.field("message_id"), Some(id.to_string()));
+    assert_eq!(
+        heard(app).await,
+        [format!(
+            "MailSentEvent {{ mail: \"WelcomeMail\", message_id: {id:?}, \
+             backend_id: Some(\"acme-42\") }}"
         )]
     );
 }

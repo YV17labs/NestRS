@@ -45,3 +45,13 @@ among them, each named once more than it stands. The body's hash covers the file
 **Refused:** signing every header the mail writes. A provider removes the ones it reads, a
 tag's for instance, and a signature naming a header that is gone no longer verifies
 (RFC 6376 §5.4.1).
+
+## 2026-12-29 — a sender is held to the domain where a server that signs may take the mail
+
+SMTP alone signs, and a mail nobody signs has no domain to align with. The check reads the
+mailer's own server and each one its fallback leads to, before any is asked, so what a mail
+becomes never depends on which server is up. A test's double counts as a server that signs,
+which holds a suite tighter than a production whose transport signs nothing.
+
+**Refused:** the check in the SMTP writer, under which a suite would accept what production
+refuses.

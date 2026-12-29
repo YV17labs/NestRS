@@ -7,8 +7,8 @@ use std::time::Duration;
 use nest_rs_core::async_trait;
 use nest_rs_mail::__private::{MailPage, MailParts, StoredFiles, addressed};
 use nest_rs_mail::{
-    MailAttachment, MailConfig, MailDelivery, MailError, MailMessage, MailRedirect, MailTransport,
-    Mailer, TARGET, mail,
+    MailAttachment, MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailRedirect,
+    MailTransport, Mailer, TARGET, mail,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, printed};
 
@@ -38,10 +38,10 @@ impl Files {
 
 #[async_trait]
 impl MailTransport for Files {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let files = delivery.message().attachments().to_vec();
         self.0.lock().expect("lock").push(files);
-        Ok(())
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {

@@ -17,4 +17,7 @@ pub struct MailSentEvent {
     pub mail: String,
     /// The Message-ID it left under.
     pub message_id: MessageId,
+    /// What the server that took it named it by, where it said: the identifier a
+    /// provider's webhooks repeat.
+    pub backend_id: Option<String>,
 }

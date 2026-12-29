@@ -93,6 +93,18 @@ pub(crate) struct Related {
     pub(crate) condition: Node,
 }
 
+/// Its entity is compared by what it is: two addresses may be one function's.
+impl PartialEq for Related {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            key,
+            target,
+            condition,
+        } = other;
+        self.key == *key && (self.target)().id == target().id && self.condition == *condition
+    }
+}
+
 /// What deleting a row does to the rows that point to it, whether it is erased or a soft delete
 /// stamps it.
 #[non_exhaustive]

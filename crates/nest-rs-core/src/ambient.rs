@@ -10,8 +10,9 @@
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::future::Future;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use tokio::time::Instant;
 
@@ -42,7 +43,9 @@ use crate::request_scope;
 /// ```
 pub trait AmbientValue: Any + Send + Sync {
     /// What crosses into `into`: the value itself (the default, everywhere but
-    /// a job's envelope and an answer), a narrower value, or nothing.
+    /// a job's envelope and an answer), a narrower value, or nothing. Answer the
+    /// value itself wherever it need not change: a new one at each call reads as
+    /// another, and work asked under two values shares no DataLoader batch.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         (!matches!(into, Continuation::Envelope | Continuation::Answer)).then_some(self)
     }
@@ -53,6 +56,14 @@ pub trait AmbientValue: Any + Send + Sync {
     /// running unit already holds.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         Some(self)
+    }
+
+    /// What the running unit's value leaves in a capture holding none of its type, re-entered
+    /// there: nothing (the default), or a value that narrows what the capture does and grants
+    /// it nothing.
+    #[doc(hidden)]
+    fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+        None
     }
 }
 
@@ -66,7 +77,8 @@ pub enum Continuation {
     Body,
     /// A DataLoader batch it triggers, run on another task while it waits.
     /// Shared by every field of the request that loads through the loader, so
-    /// it carries the request unit's values, never a nested field's.
+    /// it carries the request unit's values, never a nested field's: what judges
+    /// a field crosses with its keys, as an [`Answer`](Self::Answer)'s does.
     Batch,
     /// A task it hands work to with `TaskContext`, which may outlive it.
     Task,
@@ -81,7 +93,9 @@ pub enum Continuation {
     /// The answer it returned, resolved once it returned, inside the unit that
     /// dispatched it: a GraphQL root field's selection set, a subscription's
     /// items. Only what judges the rows it answers crosses, merged over what
-    /// resolves it; nothing else does unless its `carry` says so.
+    /// resolves it; nothing else does unless its `carry` says so. The keys it
+    /// asks a DataLoader for are read under the same, as it crosses into a
+    /// [`Batch`](Self::Batch), or withheld where nothing does.
     Answer,
 }
 
@@ -173,23 +187,28 @@ pub struct ReadsWithheld;
 
 impl AmbientValue for ReadsWithheld {}
 
+/// The one marker what a unit hands on holds: values are told apart by their address, and a
+/// loader's keys asked under two would share no statement.
+static READS_WITHHELD: LazyLock<Arc<ReadsWithheld>> = LazyLock::new(|| Arc::new(ReadsWithheld));
+
 /// A value as the map holds it.
 type Erased = Arc<dyn Any + Send + Sync>;
 
 /// How one erased value crosses a continuation: its type's own `carry`.
 type CarryFn = fn(Erased, Continuation) -> Option<Erased>;
 
-/// How one erased value is re-entered: its type's own `reenter`.
+/// How one erased value is re-entered: its type's own `reenter`, or its `__narrowing`.
 type ReenterFn = fn(Erased) -> Option<Erased>;
 
-/// One ambient value, with the `carry` and `reenter` of the type it was added
-/// as.
+/// One ambient value, with the `carry`, `reenter` and `__narrowing` of the type it was
+/// added as.
 #[derive(Clone)]
 pub(crate) struct Entry {
     id: TypeId,
     value: Erased,
     carry: CarryFn,
     reenter: ReenterFn,
+    narrowing: ReenterFn,
 }
 
 impl Entry {
@@ -199,7 +218,19 @@ impl Entry {
             value,
             carry: carry_erased::<T>,
             reenter: reenter_erased::<T>,
+            narrowing: narrowing_erased::<T>,
         }
+    }
+
+    /// What it is where it judges an answer.
+    fn judging(&self) -> Option<Self> {
+        (self.carry)(Arc::clone(&self.value), Continuation::Answer).map(|value| self.holding(value))
+    }
+
+    /// Whether what it hands a batch is its very value.
+    fn hands_a_batch_itself(&self) -> bool {
+        (self.carry)(Arc::clone(&self.value), Continuation::Batch)
+            .is_some_and(|handed| Arc::ptr_eq(&handed, &self.value))
     }
 
     /// The same value's entry, holding `value` in its place.
@@ -209,6 +240,7 @@ impl Entry {
             value,
             carry: self.carry,
             reenter: self.reenter,
+            narrowing: self.narrowing,
         }
     }
 }
@@ -226,6 +258,13 @@ fn reenter_erased<T: AmbientValue>(value: Erased) -> Option<Erased> {
     let typed = value.downcast::<T>().ok()?;
     let reentered: Erased = T::reenter(typed)?;
     Some(reentered)
+}
+
+/// `T::__narrowing` behind the erased value, as [`carry_erased`].
+fn narrowing_erased<T: AmbientValue>(value: Erased) -> Option<Erased> {
+    let typed = value.downcast::<T>().ok()?;
+    let narrowing: Erased = T::__narrowing(typed)?;
+    Some(narrowing)
 }
 
 /// How many values ride inside the context's own allocation.
@@ -284,6 +323,12 @@ impl Entries {
         }
     }
 
+    /// These, a read under them withheld.
+    pub(crate) fn withholding_reads(mut self) -> Self {
+        self.set(Entry::of(Arc::clone(&READS_WITHHELD)));
+        self
+    }
+
     /// Whether `entry`'s very value is already the one held for its type.
     pub(crate) fn holds(&self, entry: &Entry) -> bool {
         self.iter()
@@ -297,32 +342,56 @@ impl Entries {
     }
 
     /// What a capture holding these values installs inside the running unit,
-    /// each value through its own `reenter`, called there; `None` when every
-    /// value is re-entered unchanged.
-    pub(crate) fn reentered(&self) -> Option<Self> {
-        self.mapped(|entry| (entry.reenter)(Arc::clone(&entry.value)))
-    }
-
-    /// Whether `other` holds the very values these are, and no other.
-    pub(crate) fn alike(&self, other: &Self) -> bool {
-        self.len() == other.len() && other.iter().all(|entry| self.holds(entry))
+    /// each value through its own `reenter`, called there, and what the values
+    /// `running` there leave in one lacking their type; `None` when every value
+    /// is re-entered unchanged and nothing is left.
+    pub(crate) fn reentered(&self, running: &Self) -> Option<Self> {
+        let mut reentered = self.mapped(|entry| (entry.reenter)(Arc::clone(&entry.value)));
+        for entry in running.iter().filter(|entry| !self.holds_type(entry.id)) {
+            if let Some(left) = (entry.narrowing)(Arc::clone(&entry.value)) {
+                reentered
+                    .get_or_insert_with(|| self.clone())
+                    .push(entry.holding(left));
+            }
+        }
+        reentered
     }
 
     /// What crosses into an [`Answer`](Continuation::Answer) that `opened_in`, the
     /// values of the unit these were opened in, does not hold already: what the
     /// unit's own stages attached. `None` when nothing does.
     pub(crate) fn answered(&self, opened_in: Option<&Self>) -> Option<Self> {
+        self.judging_but(|entry| opened_in.is_some_and(|held| held.holds(entry)))
+    }
+
+    /// What judges the code these belong to and `batch`, the values the work it asks runs
+    /// under, does not stand for: one `batch` holds too crosses where it hands a
+    /// [`Batch`](Continuation::Batch) another value, or nothing. `None` when nothing does.
+    pub(crate) fn asked(&self, batch: Option<&Self>) -> Option<Self> {
+        self.judging_but(|entry| {
+            batch.is_some_and(|held| held.holds(entry)) && entry.hands_a_batch_itself()
+        })
+    }
+
+    /// Each value as it judges an answer, but those `skips` names; `None` when none is left.
+    fn judging_but(&self, skips: impl Fn(&Entry) -> bool) -> Option<Self> {
         let mut crossing = Self::default();
-        for entry in self.iter() {
-            let Some(value) = (entry.carry)(Arc::clone(&entry.value), Continuation::Answer) else {
-                continue;
-            };
-            let entry = entry.holding(value);
-            if !opened_in.is_some_and(|held| held.holds(&entry)) {
+        for entry in self.iter().filter_map(Entry::judging) {
+            if !skips(&entry) {
                 crossing.push(entry);
             }
         }
         (!crossing.is_empty()).then_some(crossing)
+    }
+
+    /// Whether one of these judges an answer and none `asker` holds of its type does: one held
+    /// that judges nothing is no judge either. The very value is read first: `asker` holds each
+    /// on the everyday path, which carries nothing.
+    pub(crate) fn judges_beyond(&self, asker: &Self) -> bool {
+        self.iter().any(|entry| {
+            let judged = |own: &Entry| own.id == entry.id && own.judging().is_some();
+            !asker.holds(entry) && entry.judging().is_some() && !asker.iter().any(judged)
+        })
     }
 
     /// Each value as `map` returns it, or dropped; `None` when every value is
@@ -348,6 +417,24 @@ impl Entries {
             Some(slot) => *slot = Some(entry),
             None => self.spill.push(entry),
         }
+    }
+}
+
+/// Equal where they hold the very values, and no other, in whatever order.
+impl PartialEq for Entries {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && other.iter().all(|entry| self.holds(entry))
+    }
+}
+
+impl Eq for Entries {}
+
+impl Hash for Entries {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.iter()
+            .map(|entry| Arc::as_ptr(&entry.value).addr())
+            .fold(0, usize::wrapping_add)
+            .hash(state);
     }
 }
 
@@ -493,6 +580,27 @@ mod tests {
         .await
         .expect("a unit is running where it was captured");
         carried.enter(ambient::<T>)
+    }
+
+    #[test]
+    fn entries_holding_the_very_values_are_one_key_whatever_attached_first() {
+        let (tenant, handle) = (Arc::new(Tenant("acme")), Arc::new(Handle::Pool));
+        let mut first = Pending::default();
+        first.attach(Arc::clone(&tenant));
+        first.attach(Arc::clone(&handle));
+        let mut reversed = Pending::default();
+        reversed.attach(handle);
+        reversed.attach(tenant);
+        let mut lookalike = Pending::default();
+        lookalike.attach(Arc::new(Tenant("acme")));
+        lookalike.attach(Arc::new(Handle::Pool));
+
+        let held = std::collections::HashSet::from([&first.0]);
+        assert!(held.contains(&reversed.0));
+        assert!(
+            !held.contains(&lookalike.0),
+            "two judgements that read alike are still two",
+        );
     }
 
     #[tokio::test]
@@ -693,6 +801,88 @@ mod tests {
                 _ => Some(self),
             }
         }
+    }
+
+    /// A value that reads what another unit carries where it is re-entered.
+    struct Looking(RequestContinuation);
+
+    impl AmbientValue for Looking {
+        fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Tenant>).is_some().then_some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_enters_another_context_where_it_is_re_entered() {
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let acme = with_ambient(Arc::new(Tenant("acme")), async { capture() }).await;
+        let looking = with_ambient(Arc::new(Looking(acme)), async { capture() }).await;
+
+        let seen = with_ambient(Arc::new(Clearance(1)), async {
+            looking.enter(|| ambient::<Looking>().is_some())
+        });
+
+        assert!(seen.await);
+    }
+
+    /// A value that reads what another unit carries where it crosses.
+    struct Consulting(RequestContinuation);
+
+    impl AmbientValue for Consulting {
+        fn carry(self: Arc<Self>, _: Continuation) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Tenant>).is_some().then_some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_enters_another_context_where_it_is_carried() {
+        use crate::request_scope::AnswerContext;
+
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let acme = with_ambient(Arc::new(Tenant("acme")), async { capture() }).await;
+        let consulting = || ambient::<Consulting>().is_some();
+
+        let crossed = with_ambient(Arc::new(Consulting(acme)), async {
+            [
+                std::panic::catch_unwind(|| capture().enter(consulting)).ok(),
+                std::panic::catch_unwind(|| AnswerContext::capture().enter(consulting)).ok(),
+                std::panic::catch_unwind(|| AnswerContext::asked_of(None).enter(consulting)).ok(),
+            ]
+        });
+
+        assert_eq!(crossed.await, [Some(true); 3]);
+    }
+
+    /// A value that stands over a capture holding none, whose own grant stays its unit's.
+    #[derive(Debug, PartialEq)]
+    enum Rules {
+        Granted,
+        Standing,
+    }
+
+    impl AmbientValue for Rules {
+        fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+            Some(Arc::new(Self::Standing))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_lacking_a_running_value_gains_what_narrows_it_alone() {
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let read = || (ambient::<Rules>(), ambient::<Tenant>());
+        let holding_none = with_ambient(Arc::new(Clearance(1)), async { capture() }).await;
+        let seen = with_ambient(
+            Arc::new(Rules::Granted),
+            with_ambient(Arc::new(Tenant("acme")), async {
+                (holding_none.enter(read), capture().enter(read))
+            }),
+        )
+        .await;
+
+        let acme = Some(Arc::new(Tenant("acme")));
+        assert_eq!(seen.0, (Some(Arc::new(Rules::Standing)), None));
+        assert_eq!(seen.1, (Some(Arc::new(Rules::Granted)), acme), "its own");
+        assert_eq!(holding_none.enter(read), (None, None), "outside every unit");
     }
 
     #[tokio::test]

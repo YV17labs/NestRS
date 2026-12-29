@@ -62,6 +62,19 @@ pub(crate) async fn over_a_pool_refusing_every_acquire() -> nest_rs_testing::Tes
     nest_rs_testing::TestApp::builder().provide(db)
 }
 
+/// What `POST /graphql` answers `query`.
+pub(crate) async fn graphql(app: &nest_rs_testing::TestApp, query: &str) -> serde_json::Value {
+    app.http()
+        .post("/graphql")
+        .body_json(&serde_json::json!({ "query": query }))
+        .send()
+        .await
+        .json()
+        .await
+        .value()
+        .deserialize()
+}
+
 /// The `SSLRequest` a Postgres client opens with: its length, then the code
 /// 80877103.
 pub(crate) const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];

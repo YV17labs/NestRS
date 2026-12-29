@@ -100,7 +100,8 @@ pub struct ApiModule;
 ```
 
 Consumers inject `dyn Port`, and a vendor binding supersedes the port's default
-anywhere in `imports`. Two fail the boot naming both and the port's
+anywhere in `imports`. Mail's default also gives way to a provider an app lists
+[`as dyn MailTransport`](/mail/writing-a-transport/). Two fail the boot naming both and the port's
 `BACKEND_REMEDY`, which an app importing none hears as its `DependencyRemedy`.
 
 ### Naming an implementation by type
@@ -225,7 +226,8 @@ follow each [driver page](#choosing-the-seam).
 ### Closing what it opened
 
 `provide_close` runs once the app ends, after the shutdown hooks, last installed
-first ([the way down](/fundamentals/shutdown/#the-way-down)):
+first, and what a factory or a listed provider opened before all it says it reads
+([the way down](/fundamentals/shutdown/#the-way-down)):
 
 ```rust title="from nest-rs-core's ContainerBuilder::provide_close example"
 impl Module for PoolModule {

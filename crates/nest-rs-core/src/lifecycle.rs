@@ -154,10 +154,11 @@ pub(crate) mod __private {
         /// [`inert_host`](crate::inert_host).
         pub origin: &'static str,
         /// The host provider's type, which ranks the hook in the run order
-        /// and is read by [`inert_host`](crate::inert_host).
-        pub host_type_id: fn() -> TypeId,
-        /// Whether this hook's provider is resolvable in the assembled container;
-        /// a hook that self-gates inside `run` passes `|_| true`.
+        /// and is read by [`inert_host`](crate::inert_host); `None` for a hook a
+        /// crate submits of its own, whose absence is no provider's to say.
+        pub host_type_id: Option<fn() -> TypeId>,
+        /// Whether this hook has something to run on: its provider in the assembled
+        /// container, or what a crate's own hook reads there.
         pub present: fn(&Container) -> bool,
         /// Resolve the provider and invoke the hook method against the container.
         pub run: for<'a> fn(&'a Container) -> HookFuture<'a>,
@@ -197,7 +198,7 @@ enum Host {
     Unranked {
         host: &'static str,
         origin: &'static str,
-        id: TypeId,
+        id: Option<TypeId>,
     },
     Ranked(usize),
 }
@@ -210,20 +211,21 @@ fn sort_hooks(
     phase: LifecyclePhase,
     order: Option<&HookOrder>,
 ) {
-    let mut first_origin: HashMap<TypeId, &'static str> = HashMap::new();
+    let host_id = |hook: &LifecycleHook| hook.host_type_id.map(|id| id());
+    let mut first_origin: HashMap<_, &'static str> = HashMap::new();
     for hook in hooks.iter() {
         first_origin
-            .entry((hook.host_type_id)())
+            .entry((hook.host, host_id(hook)))
             .and_modify(|origin| *origin = (*origin).min(hook.origin))
             .or_insert(hook.origin);
     }
     let host = |hook: &LifecycleHook| {
-        let id = (hook.host_type_id)();
-        match order.and_then(|order| order.rank(id)) {
+        let id = host_id(hook);
+        match order.and_then(|order| order.rank(id?)) {
             Some(rank) => Host::Ranked(rank),
             None => Host::Unranked {
                 host: hook.host,
-                origin: first_origin[&id],
+                origin: first_origin[&(hook.host, id)],
                 id,
             },
         }
@@ -237,13 +239,17 @@ fn sort_hooks(
 }
 
 /// Report a hook linked but whose host the booted container does not hold:
-/// `warn` for the app's own code, `debug` for what is not the app's.
+/// `warn` for the app's own code, `debug` for what is not the app's. A crate's own hook
+/// has no host to hold, and is skipped in silence.
 fn report_inert_hook(container: &Container, hook: &LifecycleHook, phase: LifecyclePhase) {
+    let Some(host_type_id) = hook.host_type_id else {
+        return;
+    };
     crate::report_inert_host!(
         target: crate::target::LIFECYCLE,
         what: "lifecycle hook",
         origin: hook.origin,
-        host: (hook.host_type_id)(),
+        host: host_type_id(),
         container: container,
         phase = phase.as_str(),
         host = hook.host,
@@ -526,7 +532,7 @@ mod tests {
             method: "touch",
             declaration_index: 0,
             origin: module_path!(),
-            host_type_id: TypeId::of::<Probe>,
+            host_type_id: Some(TypeId::of::<Probe>),
             present: |container| container.get::<Probe>().is_some(),
             run: run_touch,
         }
@@ -582,7 +588,21 @@ mod tests {
             method: "never",
             declaration_index: 0,
             origin: module_path!(),
-            host_type_id: TypeId::of::<Unreachable>,
+            host_type_id: Some(TypeId::of::<Unreachable>),
+            present: |_| false,
+            run: run_unreachable,
+        }
+    }
+
+    // A crate's own, with nothing to run on.
+    inventory::submit! {
+        LifecycleHook {
+            phase: LifecyclePhase::BeforeApplicationShutdown,
+            host: "UnreachableModule",
+            method: "nothing_to_say",
+            declaration_index: 0,
+            origin: module_path!(),
+            host_type_id: None,
             present: |_| false,
             run: run_unreachable,
         }
@@ -623,7 +643,7 @@ mod tests {
             method,
             declaration_index,
             origin,
-            host_type_id,
+            host_type_id: Some(host_type_id),
             present: |_| true,
             run: noop,
         }))
@@ -733,6 +753,7 @@ mod tests {
                 "{:?}",
                 line.fields
             );
+            assert_eq!(line.field("host").as_deref(), Some("Unreachable"));
         }
     }
 }

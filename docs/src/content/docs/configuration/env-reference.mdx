@@ -207,6 +207,8 @@ How mail is sent, read by `MailModule`, which `MailQueueModule` imports, and
 pinned through `MailModule::for_root`. An app that only pushes its mail reads none
 of it ([Mail](/mail/)). A [named mailer](/mail/several-mailers/) reads the same keys
 under its marker's name, `<PREFIX>_MAIL__NEWSLETTER__*`, and none of the default one's.
+Beside [a transport of the app's own](/mail/writing-a-transport/#knowing-which-settings-still-count),
+the boot names at `warn` each key a mail server alone reads.
 
 | Key | Meaning |
 |---|---|
@@ -223,7 +225,7 @@ under its marker's name, `<PREFIX>_MAIL__NEWSLETTER__*`, and none of the default
 | `OAUTH_SCOPES` | the scopes asked for, separated by commas; the endpoint's own where unset |
 | `OAUTH_REFRESH_TOKEN` | the refresh token to ask with, in place of the client credentials grant. One the endpoint issues in its place is held in memory alone |
 | `DKIM_SELECTOR` / `DKIM_KEY` | the name the public key is published under, `<selector>._domainkey.<domain>`, and the private key each mail sent by SMTP is signed with, in PEM: RSA from 2048 bits, or Ed25519. Both or neither |
-| `DKIM_DOMAIN` | the domain the keys are published under, the one of `FROM` or a parent of it. Defaults to the one of `FROM` |
+| `DKIM_DOMAIN` | the domain the keys are published under, the one of `FROM` or a parent of it. It holds each mail's sender where a server that signs may take the mail. Defaults to the one of `FROM` |
 | `DKIM_SECOND_SELECTOR` / `DKIM_SECOND_KEY` | a second key, signing beside the first |
 | `TLS_CA_CERT` | PEM certificates of the authorities the server's certificate must chain to, replacing the system's; `TLS_CA_CERT_FILE` reads them from a path instead |
 | `TLS_CERT` / `TLS_KEY` | the certificate presented to the server and its key, both or neither. Beside `?tls=none`, any of the three fails the boot |

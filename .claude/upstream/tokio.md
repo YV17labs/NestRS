@@ -2,7 +2,7 @@
 
 ## The size past which a spawned future is boxed is private
 
-- **Seen** — 1.54.1: `runtime::BOX_FUTURE_THRESHOLD` (`src/runtime/mod.rs`)
+- **Seen** — 1.55.0: `runtime::BOX_FUTURE_THRESHOLD` (`src/runtime/mod.rs`)
   is `pub(crate)`, 2048 bytes in a debug build and 16384 in a release one:
   past it, `spawn` boxes a future before it becomes a task, decided per type
   by `AutoBox::SHOULD_BOX`, so a large one is not moved through the stack.

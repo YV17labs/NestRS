@@ -111,6 +111,8 @@ mod app_identity;
 mod app_lifecycle;
 mod audience;
 mod backoff;
+#[cfg(feature = "logging")]
+mod beside_console;
 mod budget;
 pub mod client_operation;
 mod close;
@@ -165,6 +167,8 @@ mod proof;
 mod remedy;
 mod request_scope;
 mod row_probe;
+#[cfg(feature = "logging")]
+mod said_errors;
 mod scope;
 mod secret;
 mod served_address;
@@ -261,7 +265,8 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::access::__private::{
-        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, reachable_providers,
+        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, listed_as,
+        reachable_providers,
     };
     pub use crate::access::ModuleFolders;
     pub use crate::ambient::{
@@ -281,16 +286,16 @@ pub mod __private {
     pub use crate::client_operation::__private::set_client_recorder;
     pub use crate::connection_pool::__private::observed_pools;
     pub use crate::container::__private::{
-        StalledProvider, check_seed, claim_override, claim_own_override, collect_dynamic_import,
-        declaring_site, enter_import, leave_import, overrides_any, reading, record_absent_optional,
-        record_stall, refuse_site, register_dynamic_import, site_chains, stand_down,
-        take_site_refusal,
+        StalledProvider, check_seed, claim_override, claim_own_override, close_bound,
+        collect_dynamic_import, declaring_site, enter_import, leave_import, overrides_any, reading,
+        reads_through, record_absent_optional, record_stall, refuse_site, register_dynamic_import,
+        site_chains, stand_down, stand_in, take_site_refusal, yielding,
     };
     pub use crate::discoverable::__private::Residency;
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};
     pub use crate::env_prefix::__private::RETIRED_VARIABLE;
     pub use crate::error_message::__private::{
-        AnswerBoundary, SaidChain, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
+        AnswerBoundary, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
         find_in_chain, header_refused, held_by_io, link_as,
     };
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
@@ -349,7 +354,9 @@ pub mod __private {
         ExtendedContext, RequestScopes, nested_continuation,
     };
     pub use crate::request_scope::AnswerContext;
-    pub use crate::row_probe::{CrossesAWire, RowProbe, RowProbeFallback};
+    pub use crate::row_probe::{CrossesAWire, Holds, RowProbe, RowProbeFallback};
+    #[cfg(feature = "logging")]
+    pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,
@@ -370,6 +377,7 @@ pub mod __private {
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
+    pub use crate::wiring::BoundKey;
 
     pub use schemars;
     pub use serde;

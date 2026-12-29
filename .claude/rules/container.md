@@ -49,7 +49,10 @@ framework half.
   every module's wiring.
 - **A factory comes in three kinds** — a default, a declaration, a dyn binding
   — each with or without the factory outputs it reads, written as one tuple
-  (`FactoryInputs`, sealed): a new arity is an impl, never a new form.
+  (`FactoryInputs`, sealed): a new arity is an impl, never a new form. A default a
+  port marks `yielding` leaves the queue for a provider a collected module lists
+  under its key, only where the port takes the object at its wiring: a listed
+  provider is built after every factory ran.
 - **A `register` refuses, never panics**: what it cannot build it files with
   `ContainerBuilder::refuse` and returns, as a factory returns `Err`. So does a
   site a transport composes at `configure` against the built container: a
@@ -119,7 +122,9 @@ framework half.
   `ResolvesProvider`, checked for reach but never for scope, since a request is
   its consumer; `Container::get` at runtime is an unchecked escape hatch. **A provider a module lists is built, or the boot
   refuses naming why** (`UnbuiltProviderError`, after the access graph): an
-  import cycle is tolerated while no provider waits across it. One built
+  import cycle is tolerated while no provider waits across it, and a cycle
+  through what a factory declared it reads is refused (`ProviderCycleError`),
+  since nothing would wait and nothing would drop. One built
   without an optional dependency the boot registers afterwards would run as if
   it were absent, and is refused too (`LateOptionalDependencyError`).
 - **A test override replaces its provider before anything is built from
@@ -133,7 +138,9 @@ framework half.
   neither the cycle walks nor the hook order read the replaced provider's
   dependencies. A binding `as dyn Trait` is overridden whole through either
   key, and a consumer of the key left absent fails the boot
-  (`OverriddenDependencyError`).
+  (`OverriddenDependencyError`). None of the configs it injects is loaded. A port
+  seats a test's double from its own `collect` (`stand_in`), which takes that one
+  key: a provider the app injects by another is still built.
 
 ## `for_root` — one seam, one value, no chain
 
@@ -683,8 +690,10 @@ and the teardown in `way_down.rs`'s `//!`:
   `error`. **An early end stops the app**: a `serve` returning before the stop,
   `Ok` included, is a failure. What each edge owes is in `edges.md` and
   `queue.md`.
-- **A resource the framework opens closes after the shutdown hooks**, in
-  reverse, within their budget (`ContainerBuilder::provide_close`), and the
+- **A resource the framework opens closes after the shutdown hooks**, the last
+  installed first and each before what it says it reads (a factory its inputs, a
+  listed provider what it injects), within their budget
+  (`ContainerBuilder::provide_close`), and the
   container then drops off the runtime thread within what is left of it: a
   provider whose `Drop` blocks is abandoned with a line. Every end of an app —
   `run`, `close`, a failed init — shares this tail; a build that fails runs

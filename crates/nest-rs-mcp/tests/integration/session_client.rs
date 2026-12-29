@@ -207,11 +207,12 @@ async fn a_session_given_up_with_a_call_in_flight_reads_as_one_the_mount_does_no
         "held while rmcp waits on the call"
     );
     nest_rs_testing::wait_for(Duration::from_secs(6), || opens_a_session(&app, WRITING)).await;
-    let cancelled = logs
-        .find("nest_rs::operation", "mcp.operation")
-        .into_iter()
-        .filter(|line| line.field("outcome").as_deref() == Some("cancelled"))
-        .count();
-    assert_eq!(cancelled, 1, "the call is cancelled");
+    let cancelled = || {
+        logs.find("nest_rs::operation", "mcp.operation")
+            .into_iter()
+            .filter(|line| line.field("outcome").as_deref() == Some("cancelled"))
+            .count()
+    };
+    nest_rs_testing::wait_for(Duration::from_secs(6), async || cancelled() == 1).await;
     in_flight.await.expect("the call's stream ends");
 }

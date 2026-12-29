@@ -19,7 +19,7 @@ use crate::access::{
 };
 use crate::app_identity::AppIdentity;
 use crate::app_lifecycle::{AppLifecycle, StopCause};
-use crate::close::InstallRecord;
+use crate::close::{InstallRecord, Reads};
 use crate::container::ProviderScope;
 use crate::container::{Container, ContainerBuilder, Phase, Registrar};
 use crate::discovery::Discovery;
@@ -156,6 +156,7 @@ fn check_singleton_cycles(
         scopes,
         &builder.waiting(),
         &injecting_nothing,
+        &builder.reads,
     ) {
         Some(cycle) => Err(cycle.into()),
         None => Ok(()),
@@ -921,9 +922,7 @@ impl AppBuilder {
         #[cfg(feature = "logging")]
         crate::logging::init_fallback()?;
         // After the fallback, which reads whether a subscriber was set.
-        if !crate::fenced::installed() {
-            crate::panic::hold_dispatch_reentrance();
-        }
+        crate::panic::hold_dispatch_reentrance();
         let identity = AppIdentity::current();
         tracing::info!(
             target: crate::target::APP,
@@ -981,6 +980,10 @@ async fn assemble(
     let roots: Vec<(TypeId, &'static str)> = modules.iter().map(|h| (h.type_id, h.name)).collect();
     let ids: Vec<TypeId> = roots.iter().map(|(id, _)| *id).collect();
     let reached = reachable_descriptors(&descriptors, &ids);
+    let builder = builder
+        .yield_to_listed(&descriptors)
+        .build_beside_seats(&descriptors)
+        .note_listed_reads(&descriptors);
     *slot = crate::injected_factory::queue_injected(builder, &reached)
         .provide(ModuleFolders::from_descriptors(&descriptors, &reached));
     check_contested_declarations(slot)?;
@@ -1013,6 +1016,11 @@ async fn assemble(
             }
             Box::new(move |builder| builder.stand_down(id))
         } else {
+            slot.note_reads(Reads {
+                factory: Some(queued.name),
+                provides: queued.provides.clone(),
+                inputs: queued.after,
+            });
             let (type_name, reads) = (queued.name, queued.reads);
             let step = if reads {
                 BootStep::Read { type_name }
@@ -1156,7 +1164,8 @@ fn seal(
             roots,
             overridden,
             builder.registered_modules(),
-        ),
+        )
+        .reading(builder.reads.iter().flat_map(|it| &it.inputs).copied()),
         hook_order,
     })
 }

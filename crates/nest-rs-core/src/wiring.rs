@@ -38,6 +38,10 @@ impl WiringContribution {
     }
 }
 
+/// The type name of a key the app bound, a trait object's or a declared factory's,
+/// attached to that key.
+pub struct BoundKey(pub &'static str);
+
 /// Check every app-wide layer pool, then run every attached wiring against the
 /// sealed `container`, in registration order; the first that fails ends the
 /// boot naming its registry.

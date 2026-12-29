@@ -83,8 +83,9 @@ NESTRS_MAIL__FROM="Publish <no-reply@news.publish.example>"
 NESTRS_MAIL__DKIM_DOMAIN=publish.example
 ```
 
-A mail naming a sender of its own is sent if that domain covers it, and refused for good
-otherwise: a signature by another domain proves nothing of its sender.
+A mail naming a sender of its own is sent if that domain covers it. Where a server that signs
+may take the mail, it is refused for good otherwise: a signature by another domain proves
+nothing of its sender.
 
 ### Signing with two keys
 
@@ -126,7 +127,9 @@ Your provider then gives you the records to publish, and the app names the serve
 NESTRS_MAIL__URL=smtp://email-smtp.eu-west-1.amazonaws.com
 ```
 
-A [transport of a vendor's own API](/mail/writing-a-transport/) signs nothing either.
+A [transport of the app's own](/mail/writing-a-transport/) signs nothing either, and its mailer
+holds no sender to the domain unless a [fallback](/mail/several-mailers/#naming-a-fallback)
+signs.
 
 ## Being recognized as the sender
 

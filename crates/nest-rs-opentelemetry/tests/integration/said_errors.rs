@@ -1,6 +1,6 @@
-//! Covers `src/said_errors.rs` as `init` installs it: an error value leaves in
-//! both exports as `error_message` says it, and nothing a claimed type displays
-//! for itself leaves in either.
+//! Covers the kernel's `SaidErrors` as `init` installs it around both export
+//! layers: an error value leaves in both exports as `error_message` says it, and
+//! nothing a claimed type displays for itself leaves in either.
 
 use nest_rs_core::SafeLink;
 use opentelemetry_proto::tonic::common::v1::KeyValue;

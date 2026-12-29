@@ -66,7 +66,7 @@ pub trait Unequal<E> {
     fn unequal(self) -> Condition<E>;
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Node {
     Compare(Expr, Op, Expr),
     /// That its two sides are two values, a null being one.
@@ -86,7 +86,7 @@ pub(crate) enum Node {
     OfOld(Box<Node>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Op {
     Eq,
     Ne,

@@ -190,8 +190,19 @@ obstacle stands, a batch spawned from inside a field's block that the field
 cannot share while it awaits it; closing it takes a spawner that joins its
 batches before the block settles.
 
+**2026-12-29 — a running value may narrow a capture lacking its type.** Security. A job's
+capture taken before `with_ability` narrowed the job held no ability, so re-entered inside it
+no `reenter` ran, and none in a job reads as system work: every row. `AmbientValue` gains a
+hidden `__narrowing`, asked of each value the running unit holds and the capture does not:
+nothing by default, or a value that narrows and grants nothing. The ability answers its rules as
+rules *given* (`AmbientAbility::given`), in force in a job alone, so a request's capture that
+held none stays closed in another caller's request. The refusal below stands for every other
+type: a tenant kept would serve a capture for whoever runs it.
+
 **Refused:**
 
+- **Every running value that judges an answer kept in the capture**: the tenant is one, and an
+  identity.
 - **`reenter` folded into `carry` as a seventh `Continuation`.** `carry` runs
   where the capture is taken, `reenter` where it is re-entered: two moments,
   two methods.

@@ -568,7 +568,7 @@ another ends by the sooner.
 `PeerAnswer::header` adds ride every answer that writes a head, a body answer
 included), a body cut short or
 stalled halfway, a body in two parts the suite lets through one at a time, or no
-answer at all — and keeping each `RequestHead`.
+answer at all — and keeping each `PeerRequest`, its body included.
 
 #### `Upstream`, the service a TLS double stands in front of
 
@@ -709,10 +709,23 @@ wrote, and for one whose `lib.rs` or entity does not parse, since the lint now r
 `PoolConnections::with_pending` and `pending` hold the callers waiting for a connection, exported
 as `db.client.connection.pending_requests`. SeaORM's pool counts none, and reports none.
 
+#### An app adds a log layer of its own beside the console
+
+`nest_rs::core::logging::install_console_with(&settings, layer)` installs the kernel's console
+with a `tracing-subscriber` layer of the app's own beside it: an error tracker, a file or a
+counter hears what the console writes, and nothing its filter or a library's clamp withholds.
+`tracing-subscriber` is now a public dependency.
+([Adding a layer of your own](https://nestrs.dev/main/logging/#adding-a-layer-of-your-own))
+
 #### A setting read from a file is read again
 
 `Setting::read_again` answers what the file a `<KEY>_FILE` variable names holds now, so a
 credential a deployment renews in a mounted file is taken without a restart.
+
+#### `ClientTls` says which of its material is set
+
+`ClientTls::holds` answers whether the material of a `TlsSetting` is set: the authorities, the
+certificate or its key.
 
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
@@ -720,9 +733,8 @@ A struct under `#[mail(subject = "…", html)]` is a mail written in the HTML fi
 whose placeholders are checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
 worker importing `MailQueueModule` sends it, retried by the queue; `Mailer::send` sends one
 at once. One revealing a `Secret` is pushed like any other, since every mailer's queue is
-encrypted. A test reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
-`MailTransport` of its own, and `nestrs lint` reads a mail's name, `PostPublishedMail` in
-`mail.rs`.
+encrypted. A test reads what an app sent and pushed through `.mail_capture()`, and `nestrs lint`
+reads a mail's name, `PostPublishedMail` in `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
 
 A template is compiled with the app: `{{ name }}` writes a field, `{% if %}`, `{% for %}` and
@@ -740,6 +752,11 @@ and `welcome.fr.html`, and its field `language` says which one its reader reads
 field holds, both carried by the mail
 ([Showing an image](https://nestrs.dev/main/mail/templates/#showing-an-image)).
 
+A page another tool wrote is taken without a layout or a style: pasted in a template opening
+with `<!doctype html>`. One the app holds as it sends, rendered from MJML for instance, leaves
+as it stands, written by `<!doctype html>{{ page|safe }}`
+([Taking a page the app made](https://nestrs.dev/main/mail/templates/#taking-a-page-the-app-made)).
+
 `nestrs g mail posts/post_published` writes a mail, its HTML and a test in which `preview` draws
 it on a page to open in a browser. In development, `<PREFIX>_MAIL__URL=file:///` keeps each mail
 the app sends as such a page, listed in `target/mail/mails.html`, and sends none
@@ -752,6 +769,12 @@ one that takes over when a server is down
 ([Several mailers](https://nestrs.dev/main/mail/several-mailers/)). The server is signed in to
 with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
 asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
+
+An app sends through a provider's own API by one line of a module, `Foo as dyn MailTransport`,
+for each mailer, and reads the identifier the provider gave a mail off `MailReceipt` and
+`MailSentEvent`. The boot names each setting such a transport leaves unread, and a mail's sender
+is held to the signed domain where a server that signs may take it
+([Writing a mail transport](https://nestrs.dev/main/mail/writing-a-transport/)).
 
 A field holding a `MailAttachment` is a file the mail carries: one the app made, one the
 storage holds, read when the mail leaves, or an invitation its reader answers
@@ -792,6 +815,8 @@ A developer runs it on their own machine, like every other provider
 
 ### Changed
 
+- Two providers bound to one trait in one `providers` list do not compile, where the boot
+  refused them naming one module twice.
 - **The queue's documentation is one page per capability.**
   [Queue](https://nestrs.dev/main/queue/) holds the port, from the first job to
   its retries, its scaling and its tests;
@@ -1332,6 +1357,20 @@ A developer runs it on their own machine, like every other provider
   **Breaking**: an id of another version answers its row, a `403` or a `404`, where it
   answered `400`; `nest_rs::seaorm::graphql::parse_v7` is `parse_id`, and
   `nest_rs::core::UUID_V7_REQUIRED` is gone (upgrading, step 41).
+- **`#[crud]` lists a resource under its host's own name.** `CountriesResolver` serves
+  `countries`, where it served `countrys`, its singular and an `s`, and a controller's default
+  summary reads `List Countries`, where it read `List Country`. `singular` and `plural`, which
+  7.1 added, still write what the name cannot give.
+  ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
+  **Breaking** for a GraphQL client asking the old name, and a pinned OpenAPI document moves by
+  its summaries (upgrading, step 42).
+- **A test names the policy its socket's ability stands for.**
+  `app.graphql_socket().ability::<AuthzAbility>(ability)` holds that factory's rules alone, where
+  the ability stood for every policy: an `AuthzGuard` a resolver names under a second factory
+  withheld nothing, and a test read a column the app withholds.
+  ([Driving a GraphQL subscription](https://nestrs.dev/main/testing/#driving-a-graphql-subscription))
+  **Breaking**: a suite calling `ability` names the factory, and a test expecting what a second
+  policy withholds fails (upgrading, step 44).
 
 ### Security
 
@@ -1608,9 +1647,88 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for a gateway binding `ThrottlerGuard`, a guard repeated beside one of its
   messages, one whose `check` reads the request, or one declaring the request alone over such
   a message (upgrading, step 40).
+- **A nested GraphQL query no longer exhausts the process's memory.** `with_ability` and a
+  second policy multiplied the grants an ability held by those they gave. Around a
+  `#[field_resolver]` whose type leads back to itself, each level a client nested multiplied
+  them again, and one small query within the default limits could abort the process. An
+  ability now holds each set of rules whole, side by side, and rules it holds already add
+  nothing. Two policies show the columns each shows alone, and no other.
+  Exposed on 7.0.14 to 7.1.0: an app whose interceptor calls `with_ability` on such a field,
+  giving two grants or more for one action on one entity, a grant on `Manage` counting for
+  every action, to any caller the root field above it admits. Also fixed in 7.1.1.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+- **A loader reads each key under the ability in force where it is asked.** A field took its
+  loader under the ability it was entered with, so a body calling `load_one` inside its own
+  `with_ability` answered rows its rules refuse. One asked by a bare `#[public]` operation
+  read under what the caller's guard had granted, and so did the stream of a bare `#[public]`
+  subscription, where the body's own reads are refused: they now read nothing. A key carries
+  what judges it, so a batch runs its method once for the keys asked under each ability, and
+  one operation holds one loader of a type, where a list narrowed field by field held one an
+  item. The type is `nest_rs::graphql::DataLoader`.
+  ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for a field importing async-graphql's `DataLoader`, a method whose error is not
+  `Sync`, and a loader asked under narrower rules (upgrading, step 45).
+- **A loader's batch never runs under more than an app's own value hands it.** An
+  `AmbientValue` whose `carry` answers a narrower value for `Continuation::Batch` than for
+  `Continuation::Answer` crossed whole with a field's keys. It crosses as it says of a batch now;
+  one handing a batch nothing leaves those keys' reads withheld, whether the field or its request
+  holds it, and so does one judging no answer where the request's judges one. A `carry` building
+  the value it answers a batch costs no batch.
+  ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for an `AmbientValue` crossing into an answer and not into a batch, or into an
+  answer for some of its values alone (upgrading, step 45).
+- **An `#[entity]`'s loader reads what its body may read.** It read under what the
+  `/graphql` request was granted, past what a policy in `GlobalGuards`, or an interceptor
+  around `_entities`, narrowed the entity to. Exposed on 7.0.14 to 7.1.0: a subgraph whose
+  `#[entity]` body asks a loader, where two `AbilityFactory` types meet on `/graphql`, or an
+  interceptor narrows `_entities` and not the entity again. Also fixed in 7.1.1.
+- **A row behind a type alias is refused where a method answers it.** `Json<Rows>`, with
+  `type Rows = Vec<secret::Model>`, compiled and answered every column of its table, on every
+  edge, where the `Model` derived what that edge asks. The build now says ``a row crosses no
+  wire``, as it did of the type spelled out.
+  ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
+  **Breaking** for a method answering one (upgrading, step 46).
+- **A route answers what every policy over it grants.** At a request, an `AuthzGuard` took the
+  place of the one before it: under a pool's policy granting nothing, a controller's granting
+  all answered `200`. Each now narrows what the request holds, as at a GraphQL field, an MCP
+  tool or a WebSocket message.
+  ([The modules](https://nestrs.dev/main/authz/#the-modules))
+  **Breaking** for an app writing two `AbilityFactory` types that meet on one request (the
+  pool's and a controller's, a controller's and a route's, two in one list, the pool's and an
+  endpoint's over a hand-written MCP handler), or replaying its `AuthzGuard` after another
+  principal was attached (upgrading, step 48).
+- **A replayed `AuthzGuard` narrows a GraphQL operation, a message and an MCP operation too.**
+  Under `#[force_guards(AuthzGuard)]`, after a guard attached another principal, the unit went
+  on reading the first one's rows. It now reads what both are granted, as a route does.
+  ([The modules](https://nestrs.dev/main/authz/#the-modules))
+  **Breaking** for an app replaying it so (upgrading, step 48).
+- **`with_ability` around a route's guards narrows it.** In an `#[interceptor(stage = unit)]` it
+  runs before any guard attached an ability, so it withheld nothing on HTTP, where a message, an
+  MCP operation or a job was narrowed. The ability a guard attaches inside now holds those rules
+  too, on a route, a `/graphql` or `/mcp` request and a gateway's upgrade.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+  **Breaking** for an app declaring such an interceptor (upgrading, step 48).
+- **A job opened inside `with_ability` runs under the rules it was given.** Where no unit ran
+  around it, the rules were lost where the job began, and its reads took every row. A batch, a
+  task or a commit hook captured there, or re-entered there, holds them too, one the job
+  captured before it was narrowed included.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed
 
+- What a factory opened closes before all it declared it reads, and what a listed provider
+  opened before all it injects, whatever the order of `imports`: a client could find its pool
+  closed.
+  ([Closing what it opened](https://nestrs.dev/main/extending/#closing-what-it-opened))
+- A cycle of singletons through what a factory declared it reads fails the boot, which names
+  the chain. It booted: the factory ran without the input it declared or, where a port handed
+  it over later, neither side was ever dropped. **Breaking** for a module written by hand whose
+  `provide_factory_after` names a provider that injects, at any depth, what the factory builds:
+  drop that input, or move what both need into a factory of its own (upgrading, step 43).
+- The boot no longer files `skipped lifecycle hook` for a hook of the framework's own with
+  nothing to do, `EventsModule`'s on an app that imports it.
+- A provider a test's double stands in for no longer has its configs loaded, where a missing
+  variable of one failed the test.
 - A `Denial` a handler returns answers its class, its sentence and its wait over HTTP and
   WebSocket, as over GraphQL and MCP. Both said `INTERNAL` and filed an `error` line; behind a
   `503` the chain is now filed once, at `warn`. A status stated by hand,
@@ -1773,6 +1891,21 @@ A developer runs it on their own machine, like every other provider
   challenges standing in the same way, where it replaced the header; its parameters now
   read `error`, `scope`, `resource_metadata`.
   ([Completing a challenge of your own](https://nestrs.dev/main/oauth-resource/#completing-a-challenge-of-your-own))
+- `#[graphql(derived(name = "…", into = "…"))]` on a `#[field_resolver]` serves the field it
+  names, converted from that one's answer under the same guards. The schema left it out, and
+  since 7.0.14 it did not compile. It is refused where it names no field or no type, or says
+  `owned`, which left the field out in silence, on a `#[query]`, a `#[mutation]` or a
+  `#[subscription]`, and where `into` spells a `Model`. A second `#[graphql(…)]` on a method or
+  an argument is read as the first is, where rustc refused it.
+  ([Deriving a second field](https://nestrs.dev/main/graphql/#deriving-a-second-field))
+  **Breaking** for one of the first (upgrading, step 47).
+- A query or a mutation answers a slice lent as long as the program, `&'static [&'static str]`,
+  in an `Option`, a `Vec` or another such slice too. It did not compile (`E0477`).
+- A refusal under several policies names the fewest scopes that open what each refusing one
+  lacks, where it named none and the client could not tell that a wider token would do.
+  ([Answering a token that is too narrow](https://nestrs.dev/main/authz/#answering-a-token-that-is-too-narrow))
+- A write refused at a site gated on `Manage` names each column one of its actions refuses,
+  where it named the first refusing action's alone.
 - A percent-encoded resource, or one with a slash before its query, is served at the URL
   its challenge advertises, where it answered `404`.
   ([Serving a resource with a path](https://nestrs.dev/main/oauth-resource/#serving-a-resource-with-a-path))
@@ -1792,6 +1925,9 @@ A developer runs it on their own machine, like every other provider
   ([Picking text or JSON](https://nestrs.dev/main/logging/#picking-text-or-json))
 - `LogCapture` reads an error value as its line says it, its causes included, and a
   record of the `log` crate under the target its line names.
+- A second `install_console`, or an `OpenTelemetry::init` beside the console, is refused and
+  changes nothing: it left every line filed while another is written discarded for the rest of
+  the process, and `tracing`'s level at the refused subscriber's where that was more verbose.
 - An `#[inject]` field under a `#[cfg]` leaves its host compiling where the condition is
   false: its initialiser and its entries in the access graph stayed, naming a field no
   longer there.

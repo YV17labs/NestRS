@@ -10,7 +10,7 @@ use crate::sql::Sql;
 use crate::value::{ColumnType, Value};
 
 /// A value of one row, as a statement writes it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Expr {
     /// One a caller holds, bound.
     Value(Value),

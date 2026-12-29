@@ -1,5 +1,7 @@
 //! [`ErasedCondition`] — a condition whose entity its keeper knows, and not its type.
 
+use std::collections::HashSet;
+
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
 use crate::expression::Expr;
@@ -7,7 +9,7 @@ use crate::value::Value;
 
 /// What a row meets, its entity said beside it: an ability keeps one for each of the entities
 /// its rules name.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ErasedCondition(pub(crate) Node);
 
 impl<E> From<Condition<E>> for ErasedCondition {
@@ -57,10 +59,12 @@ impl ErasedCondition {
         self.0.is_never()
     }
 
-    /// The columns of its row it reads, but in `old`.
+    /// The columns of its row it reads, but in `old`, each once.
     pub fn columns(&self) -> Vec<ColumnName> {
         let mut columns = Vec::new();
         self.0.columns(&mut columns);
+        let mut named = HashSet::new();
+        columns.retain(|column| named.insert(*column));
         columns
     }
 

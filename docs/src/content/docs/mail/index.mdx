@@ -158,7 +158,10 @@ impl MailTokenSource for VaultTokenSource {
 ```
 
 List it in `providers` as `VaultTokenSource as dyn MailTokenSource`. It answers within
-a minute, outside any mail's transaction: the token is every mail's.
+a minute, outside any mail's transaction: the token is every mail's. One that reaches the
+mailer it signs in, itself or through what it injects, fails the boot, which names the chain.
+One sending by another mailer, whose `FALLBACK` leads to the mailer it signs in, boots, and
+waits on its own token until `<PREFIX>_MAIL__COMMAND_TIMEOUT_SECS`: name no such fallback.
 
 ## Run it
 
@@ -223,8 +226,10 @@ impl PostsService {
 }
 ```
 
-It answers the Message-ID the mail left under, once the server accepted it for
-every recipient.
+It answers a `MailReceipt` once the server accepted the mail for every recipient: the
+Message-ID it left under and, where [a transport of the
+app's](/mail/writing-a-transport/#answering-its-identifier) gives one, the identifier its
+provider gave it.
 
 <Aside type="caution">
 **A mail sent this way leaves immediately, whatever becomes of an open
@@ -603,7 +608,8 @@ impl PostsListener {
 }
 ```
 
-Both name the mail and its Message-ID, never an address. A queued mail that fails is
+Both name the mail and its Message-ID, never an address, and `MailSentEvent::backend_id` the
+identifier a provider's API gave it. A queued mail that fails is
 told once no attempt follows. Nobody waits for the listeners, neither `Mailer::send`
 nor the job, and a rollback of the sender's transaction drops no event, since the mail
 left.
@@ -632,6 +638,25 @@ which a mail client opens. `file:///home/ada/mails` names another folder.
 A mail's page shows it at the width of a computer and of a telephone, with its text and its
 files. To look at one before anything sends it, [draw it from a
 test](/mail/templates/#looking-at-a-mail).
+
+### Reading mails in an inbox
+
+An app sends to [Mailpit](https://mailpit.axllent.org), or any local server keeping what it
+is sent, by its address in plaintext:
+
+```bash title=".env.development"
+NESTRS_MAIL__URL=smtp://localhost:1025?tls=none
+```
+
+```yaml title="compose.yml"
+services:
+  mailpit:
+    image: axllent/mailpit:v1.35
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+```
+
+`http://localhost:8025` shows each mail with its page, its text and its unsubscribe link. An app
+in a container of the same compose file names the service instead, `smtp://mailpit:1025?tls=none`.
 
 ### Opening the connection in plaintext
 
@@ -760,7 +785,7 @@ variables overlay, never a `.env` file's
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `<PREFIX>_MAIL__URL` | required | the mail server, and how the connection to it is encrypted |
+| `<PREFIX>_MAIL__URL` | required, unless the app [binds a transport of its own](/mail/writing-a-transport/#the-binding) | the mail server, and how the connection to it is encrypted |
 | `<PREFIX>_MAIL__FROM` | required | who a mail is from when it names no sender |
 | `<PREFIX>_MAIL__REPLY_TO` | the mail's sender | where a mail's answers go when it names no reply address |
 | `<PREFIX>_MAIL__HEADERS` | none | [the headers added to every mail](#adding-a-header-to-every-mail) |
@@ -829,8 +854,8 @@ variables overlay, never a `.env` file's
 - Pushing a mail with no `<PREFIX>_ENCRYPTION__KEY` fails with
   [`no encryption key is set`](/encryption/#what-fails-if-you-get-it-wrong), nothing
   stored, and a worker with none fails its boot.
-- An app importing `MailModule` with no `<PREFIX>_MAIL__URL` or no
-  `<PREFIX>_MAIL__FROM` fails its boot, which names the variable.
+- An app importing `MailModule` with no `<PREFIX>_MAIL__FROM`, or with no
+  `<PREFIX>_MAIL__URL` and no transport of its own, fails its boot, which names the variable.
 - A staging deployment with no `<PREFIX>_MAIL__REDIRECT_TO` fails the boot, which asks
   for one address or `none`.
 - A user with neither a password nor a token fails the boot, and so do both at once, and

@@ -1,7 +1,7 @@
 //! What an entity says of its table past its columns: what is unique, what is indexed,
 //! which row each relation points to, and what deleting that row does.
 
-use nest_rs_database::__private::{BelongsTo, Entity, IndexInfo, OnDelete};
+use nest_rs_database::__private::{BelongsTo, Entity, ErasedCondition, IndexInfo, OnDelete};
 use nest_rs_orm_macros::entity;
 use uuid::Uuid;
 
@@ -78,4 +78,32 @@ fn a_relation_says_its_key_its_target_and_what_a_delete_does() {
     let user = (post.relations[0].target)();
     assert_eq!(said(user), [(1, "Post", OnDelete::Restrict)]);
     assert!(std::ptr::eq((user.relations[0].target)(), post));
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Portrait {
+    id: i64,
+    author_id: i64,
+    author: BelongsTo<Cover>,
+}
+
+#[test]
+fn one_condition_is_another_where_the_rows_they_ask_of_are_one_entitys() {
+    let of_user = |id: i64| ErasedCondition::from(Post::author.has(User::id.eq(id)));
+    let of_cover = ErasedCondition::from(Portrait::author.has(Cover::id.eq(1)));
+    assert!(of_user(1) == of_user(1));
+    assert!(of_user(1) != of_user(2));
+    assert!(of_user(1) != of_cover, "the same key, to another table");
+}
+
+#[test]
+fn a_condition_names_each_column_it_reads_once() {
+    let once = ErasedCondition::all(vec![
+        Post::votes.gt(1).into(),
+        (Post::author.has(User::id.eq(1)) | Post::votes.lt(9)).into(),
+        Post::author_id.eq(1).into(),
+    ]);
+    let named: Vec<String> = once.columns().iter().map(ToString::to_string).collect();
+    assert_eq!(named, ["votes", "author_id"]);
 }

@@ -84,6 +84,8 @@ serde_json.workspace = true
 # authority issuing what the suites' mail server presents; and, for the e2e, a
 # database of its own and the unit a mail is pushed in.
 nest-rs-testing = { path = "../nest-rs-testing", features = ["database", "orm", "queue", "tls"] }
+# The client an app builds itself, which `transport.rs` calls a provider's API with.
+reqwest.workspace = true
 # `test-util` pauses time, so a transport that never answers meets the send's
 # bound without the suite waiting it.
 tokio = { workspace = true, features = ["test-util"] }

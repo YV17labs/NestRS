@@ -46,7 +46,7 @@ until it stabilises.
 | opentelemetry (metrics API) | **Private**: an app records through `nest_rs::opentelemetry::Metrics` and its instruments — `Counter`, `UpDownCounter`, `Histogram`, `Gauge`, with `Attribute` and `Describe` — named by the OpenTelemetry Metrics API, and no public signature names an `opentelemetry` type. `nest-rs-resilience` records a breaker's transitions on the API's global meter behind its `opentelemetry` feature, naming no `opentelemetry` type either. |
 | argon2 | **Private**: its errors are boxed sources of `PasswordError`, shared behind an `Arc` so the error stays `Clone`. |
 | object_store | **Private**: its errors are boxed sources of `StorageError`, read with `downcast_ref`, and the backend a store opens is picked by its URL (`storage-port-by-url.md`), so no public signature names an object_store type. |
-| tracing-subscriber | **Private**: no public error carries one of its errors, since `nest_rs::core::logging::LogSettings` reads the console's settings into nestrs's own, and no tier-1 type implements one of its traits: the kernel's console writer and formats sit behind core's `__private`, and a binary with no `App` installs the kernel's console through `nest_rs::core::logging::install_console`. The filter syntax `RUST_LOG` takes is its `EnvFilter`'s, so a major that changes what parses is taken only with that syntax kept, or in a nestrs major. |
+| tracing-subscriber 0.3 | **Public** since 2026-12-28: `nest_rs::core::logging::install_console_with` takes an app's own `Layer` (`a-layer-beside-the-console.md`). A `0.x`, so its next minor is a nestrs major. Nothing else of it is: no public error carries one of its errors, since `LogSettings` reads the console's settings into nestrs's own, no tier-1 type implements one of its traits, and the console's writer and formats sit behind core's `__private`. The filter syntax `RUST_LOG` takes is its `EnvFilter`'s, so a major that changes what parses is taken only with that syntax kept, or in a nestrs major. |
 | rustls, outside `nest-rs-testing` | **Private**: the process's rustls `CryptoProvider`, which `nest-rs-config` hands to its sibling crates, is reached through its `__private` alone. |
 | croner, jiff, jiff-tzdb | **Private**. The cron grammar and the zone names they read are `#[cron]`'s grammar, so a major of either that changes what parses is taken only with that grammar kept, or in a nestrs major. |
 | reqwest 0.13, reqwest-middleware 0.5 | **Public** since 2026-11-12, in `nest-rs-reqwest` alone since 2026-11-13, and in `nest-rs-resilience` too since 2026-11-20: `nest_rs::reqwest::ReqwestMiddleware` and `nest_rs::resilience::ResilienceMiddleware` implement reqwest-middleware's `Middleware`, around the reqwest client an app builds and calls in reqwest's own words, `nest_rs::reqwest::ReqwestError` converts from either crate's error and reads a `reqwest::Response` and its `StatusCode`, and an app enables the `reqwest` feature to name any. Elsewhere the framework's reqwest clients stay private to the crate whose protocol needs them. |
@@ -280,8 +280,8 @@ its DTOs, since time's default serde is a tuple of nine integers and schemars
 1.2.3 has no `time` support, and chrono stays in every app with migrations.
 jiff, the advisory's other recommendation, is carried by neither sea-orm 2.0.4
 nor sqlx 0.9: it is the next nestrs major's target. `deny.toml` ignores RUSTSEC-2026-0543
-with this reason, and RUSTSEC-2026-0542, humantime, which object_store alone
-brings, with its own.
+with this reason; it ignored RUSTSEC-2026-0542, humantime, which object_store
+alone brought, until object_store 0.14.3 dropped it (2026-12-25).
 
 ## 2026-11-18 — a release candidate never holds a release
 

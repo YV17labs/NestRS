@@ -209,6 +209,7 @@ fn queue_root_files(
     let r = with_env_prefix(Renderer::new(names), env_prefix);
     queue_env_files(s, base, &r)?;
     s.create_if_missing(base.join("Justfile"), r.render(workspace::JUSTFILE));
+    s.create_if_missing(base.join("bacon.toml"), workspace::BACON);
     s.create_if_missing(base.join("test.just"), r.render(workspace::TEST_JUSTFILE));
     s.create_if_missing(base.join("db.just"), r.render(shared::DB_JUSTFILE));
     s.create_if_missing(base.join("compose.yml"), r.render(shared::COMPOSE));

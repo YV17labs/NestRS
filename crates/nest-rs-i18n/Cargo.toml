@@ -1,0 +1,30 @@
+[package]
+name = "nest-rs-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Internationalization for NestRS: sentences checked as they compile, said in each reader's language on every edge."
+keywords = ["framework", "nestrs", "i18n", "l10n", "translation"]
+categories = ["internationalization", "localization"]
+
+[dependencies]
+nest-rs-core.workspace = true
+nest-rs-i18n-macros.workspace = true
+# `I18nModule` owns its `#[config]` `I18nConfig` (namespace `i18n`).
+nest-rs-config.workspace = true
+icu_locale_core.workspace = true
+icu_plurals.workspace = true
+# Its filling of `%{name}`.
+rust-i18n.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+nest-rs-testing = { path = "../nest-rs-testing" }
+tokio.workspace = true
+
+[lints]
+workspace = true

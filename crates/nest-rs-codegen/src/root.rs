@@ -137,6 +137,7 @@ const FRAMEWORK: &[FrameworkCrate] = &[
     row("nest_rs_storage", "storage", "storage"),
     row("nest_rs_mail", "mail", "mail"),
     row("nest_rs_encryption", "encryption", "encryption"),
+    row("nest_rs_i18n", "i18n", "i18n"),
 ];
 
 /// Never kept here: rust-analyzer expands every crate's macros in one process,
@@ -148,6 +149,20 @@ fn umbrella() -> Option<Umbrella> {
         // No umbrella in this manifest: a framework crate, which reaches
         // every concern by its sibling name already.
         Err(_) => None,
+    }
+}
+
+/// `items` as an app built with the `i18n` feature compiles them, and nothing in
+/// any other: the umbrella keeps or drops them, since a macro cannot read its
+/// features. Nothing at a framework crate's own call site, which speaks no
+/// language of its own.
+pub fn with_i18n(items: TokenStream) -> TokenStream {
+    match umbrella() {
+        Some(umbrella) => {
+            let root = root_prefix(&umbrella);
+            quote! { #root::__i18n! { #items } }
+        }
+        None => TokenStream::new(),
     }
 }
 

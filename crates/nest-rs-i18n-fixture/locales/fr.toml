@@ -1,0 +1,8 @@
+[orders]
+confirmed = "Votre commande %{id} est confirmée."
+greeting = "Bonjour."
+
+[orders.items]
+0 = "Votre panier est vide."
+one = "%{count} article dans votre panier."
+other = "%{count} articles dans votre panier."

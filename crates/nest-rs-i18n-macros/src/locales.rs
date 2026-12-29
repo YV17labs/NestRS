@@ -1,0 +1,97 @@
+//! `locales!` — what a module says of its crate's `locales/`: the languages it speaks,
+//! and that it runs on `I18nModule`.
+
+use std::path::Path;
+
+use nest_rs_codegen::__private::{HostMount, host_runtime_entry};
+use proc_macro2::{Span, TokenStream};
+use quote::quote;
+use syn::Ident;
+
+use crate::catalog::Catalog;
+use crate::t::watched;
+
+pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
+    let module: Ident = match syn::parse2(input) {
+        Ok(module) => module,
+        Err(error) => return error.into_compile_error(),
+    };
+    let refuse = |why: String| syn::Error::new(Span::call_site(), why).into_compile_error();
+    let catalog = match Catalog::of(root) {
+        Ok(Some(catalog)) => catalog,
+        Ok(None) => return TokenStream::new(),
+        Err(why) => return refuse(why),
+    };
+    if !catalog.is_written() {
+        return TokenStream::new();
+    }
+    if let Some(why) = catalog.refusal() {
+        return refuse(why);
+    }
+    let languages = catalog.languages();
+    let languages = languages.iter();
+    let watched = watched(&catalog);
+    let runtime = host_runtime_entry(
+        &module,
+        &quote!(::nest_rs_i18n::__private::RUNTIME),
+        HostMount::Linked,
+        &[],
+    );
+    quote! {
+        #watched
+        ::nest_rs_core::inventory::submit! {
+            ::nest_rs_i18n::__private::Locales {
+                module: || ::core::any::TypeId::of::<#module>(),
+                krate: ::core::env!("CARGO_PKG_NAME"),
+                languages: &[#(#languages),*],
+            }
+        }
+        #runtime
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn written_for(files: &[(&str, &str)]) -> String {
+        let root = TempDir::new().unwrap();
+        std::fs::create_dir(root.path().join("locales")).unwrap();
+        for (name, text) in files {
+            std::fs::write(root.path().join("locales").join(name), text).unwrap();
+        }
+        expand(quote!(OrdersModule), root.path()).to_string()
+    }
+
+    #[test]
+    fn a_module_says_the_languages_its_crate_speaks() {
+        let said = written_for(&[("fr.toml", "a = \"a\""), ("shop.en.toml", "a = \"a\"")]);
+        assert!(said.contains(r#"languages : & ["en" , "fr"]"#), "{said}");
+        assert!(
+            said.contains("HostRuntime"),
+            "it brings `I18nModule`: {said}"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_no_app_s_of_ours_brings_nothing() {
+        assert_eq!(written_for(&[]), "");
+        assert_eq!(written_for(&[("en.yml", "a: b")]), "", "another library's");
+        let root = TempDir::new().unwrap();
+        assert!(
+            expand(quote!(OrdersModule), root.path()).is_empty(),
+            "no folder"
+        );
+    }
+
+    #[test]
+    fn a_folder_holding_a_mistake_is_refused_where_no_sentence_is_called() {
+        let said = written_for(&[("fr_CA.toml", "a = \"a\"")]);
+        assert!(
+            said.contains("compile_error") && said.contains("write `fr-CA`"),
+            "{said}"
+        );
+    }
+}

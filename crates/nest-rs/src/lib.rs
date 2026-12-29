@@ -252,6 +252,14 @@ pub mod encryption {
     pub use nest_rs_encryption::*;
 }
 
+/// The languages an app speaks: `t!`, the language its reader is spoken to in, and
+/// the numbers and dates written their way.
+#[cfg(feature = "i18n")]
+pub mod i18n {
+    #[doc(no_inline)]
+    pub use nest_rs_i18n::*;
+}
+
 // What codegen appends after an expansion reaching a feature an attribute
 // pulls in (`#[authorize]`, `#[crud]`): one chain per expansion, each link
 // adding its feature when this build lacks it, the last saying one sentence
@@ -332,6 +340,24 @@ macro_rules! __requires_end {
             $(, ", \"", $more, "\"")+, "] }"
         ));
     };
+}
+
+// What an expansion writes for the crate's `locales/`: kept by a build with the
+// feature, and nothing in any other, whose folder of that name is another
+// library's.
+
+#[cfg(feature = "i18n")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __i18n {
+    ($($items:tt)*) => { $($items)* };
+}
+
+#[cfg(not(feature = "i18n"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __i18n {
+    ($($items:tt)*) => {};
 }
 
 /// The everyday import — covers the decorators and types an app reaches for

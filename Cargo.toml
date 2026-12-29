@@ -133,6 +133,13 @@ validator = { version = "0.21", features = ["derive"] }  # public
 # syscall (`nest-rs-core`'s `trace_context` bench).
 uuid = { version = "1.30", features = ["v4", "v7", "serde", "fast-rng"] }  # public
 url = "2.5"
+# Unicode's own library: plural forms, digits and dates in every language, private to
+# nest-rs-i18n.
+icu_locale_core = { version = "2.4", default-features = false, features = ["alloc"] }
+icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The files of an app's sentences and their `%{name}`, private to nest-rs-i18n: its
+# reader and its filling alone, never its storage or its process-wide language.
+rust-i18n = "4.2"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 # Public. `=`: sea-orm's types are `Repo`'s API, so even a minor is a reviewed
@@ -241,6 +248,8 @@ nest-rs-throttler = { version = "=7.0.0", path = "crates/nest-rs-throttler" }
 nest-rs-config = { version = "=7.0.0", path = "crates/nest-rs-config" }
 nest-rs-config-macros = { version = "=7.0.0", path = "crates/nest-rs-config-macros" }
 nest-rs-encryption = { version = "=7.0.0", path = "crates/nest-rs-encryption" }
+nest-rs-i18n = { version = "=7.0.0", path = "crates/nest-rs-i18n" }
+nest-rs-i18n-macros = { version = "=7.0.0", path = "crates/nest-rs-i18n-macros" }
 nest-rs-events = { version = "=7.0.0", path = "crates/nest-rs-events" }
 nest-rs-events-macros = { version = "=7.0.0", path = "crates/nest-rs-events-macros" }
 nest-rs-authz = { version = "=7.0.0", path = "crates/nest-rs-authz" }

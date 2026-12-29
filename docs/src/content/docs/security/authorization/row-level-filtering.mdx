@@ -134,6 +134,12 @@ runs under — the guard is the one place an ability comes from — and work a
 unit captured, re-entered inside another, runs under what that unit allows
 too.
 
+Each policy's condition stands whole in the statement, joined to the others by
+`AND`. The same rules given again never widen what the unit reads, and stop adding
+at the second.
+Each `with_ability` still runs its body under an ability of its own, which shares no
+[dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
+
 ## No ambient ability: unscoped for workers, denied for requests
 
 Two paths reach `Repo::scoped(...)` without an ability, and they get

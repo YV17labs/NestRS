@@ -354,8 +354,22 @@ impl AnswerContext {
         )
     }
 
-    /// Whether the unit held nothing its answer needs beyond what it was opened
-    /// with.
+    /// Capture, inside the running unit, what a batch it asks lacks of the same: a
+    /// [`Batch`](Continuation::Batch) carries the outermost unit's values, so read against
+    /// the unit this one was opened in, what a unit between the two attached would go unsaid.
+    pub fn asked_of_a_batch() -> Self {
+        Self(
+            current_request_ctx(|ctx| {
+                let batch = ctx.unit_root();
+                ctx.ambient
+                    .answered((!Arc::ptr_eq(batch, ctx)).then_some(&batch.ambient))
+            })
+            .flatten()
+            .map(Arc::new),
+        )
+    }
+
+    /// Whether the unit held nothing beyond what it was captured against.
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
     }
@@ -987,5 +1001,30 @@ mod tests {
             inherited.is_empty(),
             "a unit holding only what it was opened with captures nothing to install",
         );
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_asked_for_what_a_unit_between_it_and_the_asking_one_attached() {
+        let innermost = || {
+            with_request_scope(None, crate::Correlation::minted(None), async {
+                (AnswerContext::capture(), AnswerContext::asked_of_a_batch())
+            })
+        };
+        let request = Arc::new(Judge("request"));
+        let (answer, batch) = nested_in(
+            Arc::clone(&request),
+            crate::with_ambient(Arc::new(Judge("between")), innermost()),
+        )
+        .await;
+        assert!(answer.is_empty(), "it resolves inside the unit between");
+        let read = || crate::ambient::<Judge>().map(|judge| judge.0);
+        assert_eq!(
+            batch.enter(read),
+            Some("between"),
+            "the batch runs outside it, under the request's",
+        );
+
+        let (_, batch) = nested_in(request, innermost()).await;
+        assert!(batch.is_empty(), "the batch carries the request's already");
     }
 }

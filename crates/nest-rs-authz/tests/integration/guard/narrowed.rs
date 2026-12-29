@@ -2,38 +2,41 @@
 //! operation: each runs under what every policy above it allows, one ability a policy.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nest_rs_authz::{
-    AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, current_ability, with_ability,
+    Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, current_ability,
+    with_ability,
 };
 use nest_rs_core::{
     AmbientValue, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
     interceptor, module,
 };
 use nest_rs_graphql::async_graphql::dataloader::DataLoader;
-use nest_rs_graphql::async_graphql::{OutputType as _, SimpleObject};
+use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
+use nest_rs_graphql::async_graphql::{OutputType as _, Result as GqlResult, SimpleObject};
 use nest_rs_graphql::{
     GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
-use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
+use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_testing::TestApp;
+use nest_rs_testing::ws::{WsFrame, WsSocket};
 use serde_json::{Value, json};
 
-use super::gear;
+use super::{FirstGear, gear, gears};
 use crate::graphql::query;
 use crate::widget::{self, Widget};
 
 #[derive(Clone)]
-struct Reader;
+pub(super) struct Reader;
 
 impl AmbientValue for Reader {}
 
 #[injectable]
 #[derive(Default, Layer)]
-struct IdentifiesReader;
+pub(super) struct IdentifiesReader;
 
 #[async_trait]
 impl Guard for IdentifiesReader {
@@ -126,7 +129,7 @@ impl Gears {
     }
 }
 
-/// Holds what it opens to its own rules, ahead of any host's guards.
+/// Holds what it opens to its own rules, built anew at each unit, ahead of any host's guards.
 #[interceptor(stage = unit)]
 #[derive(Default, Layer)]
 struct Tenant;
@@ -135,10 +138,41 @@ struct Tenant;
 impl Interceptor for Tenant {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
         let mut rules = AbilityBuilder::new();
-        rules.can(Action::Read, widget::Entity);
-        let rules = Arc::new(rules.build().expect("one grant builds"));
+        for id in [1, 3] {
+            rules
+                .can(Action::Read, widget::Entity)
+                .when(|p| p.eq(widget::Column::Id, id));
+        }
+        let rules = Arc::new(rules.build().expect("two grants build"));
         with_ability(rules, next.run(cx)).await
     }
+}
+
+/// The next widget [`Window`] reads: always four digits.
+static NEXT: AtomicI32 = AtomicI32::new(1000);
+
+/// Holds what it opens to rules no other unit is given, as one reading the clock does.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Window;
+
+#[async_trait]
+impl Interceptor for Window {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let mut rules = AbilityBuilder::new();
+        for _ in 0..3 {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            rules
+                .can(Action::Read, widget::Entity)
+                .when(|p| p.eq(widget::Column::Id, id));
+        }
+        let rules = Arc::new(rules.build().expect("three grants build"));
+        with_ability(rules, next.run(cx)).await
+    }
+}
+
+fn card_of(gear: Widget) -> String {
+    serde_json::to_string(&gear).expect("a widget writes")
 }
 
 /// A rack's label, its fields lent to the rack.
@@ -180,6 +214,24 @@ impl RacksResolver {
         Rack { id: 1 }
     }
 
+    #[subscription]
+    #[authorize(Read, widget::Entity)]
+    async fn rack_stream(&self, n: i32) -> impl Stream<Item = Rack> {
+        stream::iter((0..n).map(|id| Rack { id }))
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant(&self, parent: &Rack) -> Rack {
+        parent.clone()
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Window)]
+    async fn window(&self, parent: &Rack) -> Rack {
+        parent.clone()
+    }
+
     #[field_resolver]
     #[use_guards(WholeGuard)]
     async fn whole(&self, parent: &Rack) -> Rack {
@@ -212,6 +264,17 @@ impl RacksResolver {
     async fn plate(&self, parent: &Rack) -> Plate {
         let _ = parent;
         Plate { engraved: gear() }
+    }
+
+    #[field_resolver]
+    #[graphql(
+        derived(name = "spare_gear", into = "Option<Widget>"),
+        derived(name = "gear_card", into = "String", with = "card_of")
+    )]
+    #[use_guards(NamelessGuard)]
+    async fn only_gear(&self, parent: &Rack) -> Widget {
+        let _ = parent;
+        gear()
     }
 
     #[field_resolver]
@@ -254,6 +317,7 @@ impl RacksResolver {
         EndpointGuards<GraphqlView, (IdentifiesReader, WholeGuard)>,
         Gears,
         Tenant,
+        Window,
         RacksResolver,
     ],
 )]
@@ -265,30 +329,81 @@ async fn app() -> TestApp {
         .expect("hosts naming two policies boot")
 }
 
-/// The condition read under `levels` fields whose hosts alternate the two policies.
-async fn condition_under(app: &TestApp, levels: usize) -> Value {
-    let fields = ["nameless", "whole"].into_iter().cycle().take(levels);
+/// The condition read under `levels` fields narrowing what they hold, one of `narrowed` after
+/// the other.
+async fn condition_under(app: &TestApp, narrowed: [&str; 2], levels: usize) -> Value {
+    let fields = narrowed.into_iter().cycle().take(levels);
     let nested = fields.fold(String::from("racks(n: 1)"), |nested, field| {
         format!("{nested} {{ {field}")
     });
     let document = format!("{{ {nested} {{ condition }} {}", "}".repeat(levels + 1));
     let mut at = &query(app, "reader", &document).await["data"]["racks"][0];
     while at["condition"].is_null() {
-        at = match (&at["nameless"], &at["whole"]) {
-            (Value::Null, Value::Null) => panic!("{document} answers no condition"),
-            (Value::Null, whole) => whole,
-            (nameless, _) => nameless,
-        };
+        at = narrowed
+            .iter()
+            .map(|field| &at[field])
+            .find(|nested| !nested.is_null())
+            .unwrap_or_else(|| panic!("{document} answers no condition"));
     }
     at["condition"].clone()
 }
 
-#[tokio::test]
-async fn twelve_levels_under_two_policies_hold_the_grants_of_one() {
-    let app = app().await;
+/// Run `nested` where its levels fit: unoptimized, one takes about 100 KiB, and a test's thread
+/// has 2 MiB.
+fn on_a_deep_stack(nested: impl AsyncFnOnce() + Send + 'static) {
+    let deep = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime starts")
+                .block_on(nested());
+        })
+        .expect("a thread starts");
+    if let Err(panicked) = deep.join() {
+        std::panic::resume_unwind(panicked);
+    }
+}
 
-    let once = condition_under(&app, 1).await;
-    assert_eq!(condition_under(&app, 12).await, once);
+#[test]
+fn twelve_levels_under_two_policies_hold_the_grants_of_one() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        let policies = ["nameless", "whole"];
+        let once = condition_under(&app, policies, 1).await;
+        assert_eq!(condition_under(&app, policies, 12).await, once);
+    });
+}
+
+/// Each rule set is held twice at most, which four levels reach for two of them.
+#[test]
+fn twelve_levels_an_interceptor_narrows_alike_hold_the_grants_of_four() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        for narrowed in [["tenant", "tenant"], ["tenant", "nameless"]] {
+            let held = condition_under(&app, narrowed, 4).await;
+            assert_eq!(condition_under(&app, narrowed, 12).await, held);
+        }
+    });
+}
+
+/// Five levels at most: were the grants multiplied, each would hold four times the last.
+#[test]
+fn a_level_an_interceptor_narrows_by_rules_of_its_own_adds_those_rules_alone() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        let mut lengths = [0; 3];
+        for (length, levels) in lengths.iter_mut().zip(3..) {
+            let condition = condition_under(&app, ["window", "window"], levels).await;
+            *length = condition.as_str().expect("a condition").len();
+        }
+        let [three, four, five] = lengths;
+        assert_eq!(five - four, four - three, "{lengths:?}");
+    });
 }
 
 /// Each parent's field shares the ability its host narrowed the first one's to, whether that
@@ -355,5 +470,185 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
         json!({ "data": { "racks": [
             { "engraved": { "id": 1, "name": null }, "sizes": ["small", "large"] },
         ] } }),
+    );
+}
+
+#[derive(SimpleObject, Clone)]
+struct Crate {
+    id: i32,
+    gears: Vec<Widget>,
+}
+
+#[resolver]
+struct CratesResolver;
+
+#[operations]
+impl CratesResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn crated_gears(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first_crated_gear(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscription]
+    #[authorize(Read, widget::Entity)]
+    async fn gears_crated(&self) -> impl Stream<Item = Widget> {
+        stream::iter(gears())
+    }
+
+    #[entity]
+    #[authorize(Read, widget::Entity)]
+    async fn crate_by_id(&self, id: i32) -> GqlResult<Crate> {
+        Ok(Crate { id, gears: gears() })
+    }
+}
+
+#[module(
+    imports = [
+        GraphqlModule::for_root(GraphqlConfig { federation: true, ..GraphqlConfig::default() }),
+    ],
+    providers = [
+        WholeRules,
+        WholeGuard,
+        NamelessRules,
+        NamelessGuard,
+        IdentifiesReader,
+        GlobalGuards<(IdentifiesReader, WholeGuard)>,
+        EndpointGuards<GraphqlView, (NamelessGuard,)>,
+        FirstGear,
+        CratesResolver,
+    ],
+)]
+struct CratesModule;
+
+async fn next_message(socket: &mut WsSocket) -> Value {
+    match socket.next_frame().await {
+        Some(WsFrame::Text(text)) => serde_json::from_str(&text).expect("a protocol message"),
+        other => panic!("expected a protocol message, got {other:?}"),
+    }
+}
+
+/// A derived field is served beside the one it converts, under the policy that one's host names.
+#[tokio::test]
+async fn a_nested_field_s_derived_fields_answer_under_its_policy() {
+    assert_eq!(
+        query(
+            &app().await,
+            "reader",
+            "{ racks(n: 1) { onlyGear { name } spareGear { id name } gearCard } }"
+        )
+        .await,
+        json!({ "data": { "racks": [
+            {
+                "onlyGear": { "name": null },
+                "spareGear": { "id": 1, "name": null },
+                "gearCard": r#"{"id":1,"name":null}"#,
+            },
+        ] } }),
+    );
+}
+
+/// The pool folds into each field's chain after its request ran the endpoint's guards, and gives
+/// back nothing they withheld, whichever root the field stands under.
+#[tokio::test]
+async fn a_column_the_endpoint_s_policy_withholds_is_withheld_whatever_the_pool_s_reads() {
+    let app = TestApp::builder()
+        .module::<CratesModule>()
+        .build_ws()
+        .await
+        .expect("an endpoint naming its own policy boots under the pool");
+    let nameless = json!([{ "id": 1, "name": null }, { "id": 2, "name": null }]);
+
+    let document = r#"{
+        cratedGears { id name }
+        firstCratedGear { id name }
+        _entities(representations: [{ __typename: "Crate", id: 7 }]) {
+            ... on Crate { gears { id name } }
+        }
+    }"#;
+    let mut socket = app
+        .socket("/graphql")
+        .header("sec-websocket-protocol", "graphql-transport-ws")
+        .header("x-role", "reader")
+        .connect()
+        .await;
+    socket.send_text(r#"{"type":"connection_init"}"#).await;
+    assert_eq!(next_message(&mut socket).await["type"], "connection_ack");
+    let ask = |id: &str, query: &str| {
+        json!({ "id": id, "type": "subscribe", "payload": { "query": query } }).to_string()
+    };
+
+    socket.send_text(ask("1", document)).await;
+    let roots = next_message(&mut socket).await;
+    assert_eq!(
+        roots["payload"],
+        json!({ "data": {
+            "cratedGears": nameless,
+            "firstCratedGear": [{ "id": 1, "name": null }],
+            "_entities": [{ "gears": nameless }],
+        } }),
+    );
+    assert_eq!(next_message(&mut socket).await["type"], "complete");
+
+    socket
+        .send_text(ask("2", "subscription { gearsCrated { id name } }"))
+        .await;
+    for gear in nameless.as_array().expect("two gears") {
+        let item = next_message(&mut socket).await;
+        assert_eq!(item["payload"], json!({ "data": { "gearsCrated": gear } }));
+    }
+}
+
+/// A caller granted every widget whole.
+fn granted_whole() -> Arc<Ability> {
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    Arc::new(rules.build().expect("one grant builds"))
+}
+
+/// The ability a test's socket is given stands for the policy its endpoint's request ran, and a
+/// host naming another narrows it, as under a real upgrade.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_leaves_a_host_s_further_policy_on() {
+    let mut socket = app()
+        .await
+        .graphql_socket()
+        .attach(Arc::new(Reader))
+        .ability(granted_whole())
+        .open();
+    socket.connect().await;
+    socket.subscribe(
+        "1",
+        "subscription { rackStream(n: 1) { namelessGear { id name } } }",
+    );
+    let item = socket.next_item("1").await.expect("a rack");
+    assert_eq!(
+        item["data"]["rackStream"],
+        json!({ "namelessGear": { "id": 1, "name": null } }),
+        "{item}",
+    );
+}
+
+/// Where the pool and the endpoint name a policy each, it stands for the one the request attached
+/// last: the other asks who the caller is, and a socket naming none is refused.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_stands_for_the_policy_its_request_attached_last() {
+    let app = TestApp::for_module::<CratesModule>()
+        .await
+        .expect("an endpoint naming its own policy boots under the pool");
+    let mut socket = app.graphql_socket().ability(granted_whole()).open();
+    socket.connect().await;
+    socket.subscribe("1", "subscription { gearsCrated { id } }");
+    let item = socket.next_item("1").await.expect("the refusal");
+    assert_eq!(
+        item["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+        "{item}",
     );
 }

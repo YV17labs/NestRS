@@ -223,14 +223,24 @@ logs carries the request's `trace_id`.
 A batch is shared by every field of the request that loads through the
 loader, so it belongs to the **request**: it carries the request's values,
 never one field's, and its lines and spans sit in the request's span, not
-under the field that asked first. A field whose own guards attached an ability
-its request does not carry is the exception: its batches judge their rows under
+under the field that asked first. A field running under an ability its request
+does not carry, one its own guards attached or an `#[entity]`'s under a pool that
+narrowed it, is the exception: its batches judge their rows under
 that ability, and join the keys of the fields judged under the same one, no
 other's. Its executor is the **pool**, never the
 request transaction — a batch runs beside the request, and a write inside a
 loader would race the commit. So a relation resolved in a mutation's own
 response reads the rows as they stood before the mutation's transaction: a
 row the mutation wrote is not there yet. Loaders are reads.
+
+<Aside type="caution">
+A batch runs under one ability, the one its first key was asked under. Never call
+`load_one` or `load_many` inside a body's own
+[`with_ability`](/security/authorization/row-level-filtering/#the-ambient-ability): keys
+other items narrowed differently join that batch, and are read under its rules. Narrow the
+whole field with an interceptor, which gives each item an ability and loaders of its own,
+or read through the service inside `with_ability`: either way, a query an item.
+</Aside>
 
 A batch that panics is contained on its task and said once, at `error` on
 `nest_rs::graphql`, with the panic's message; the fields waiting on it fail

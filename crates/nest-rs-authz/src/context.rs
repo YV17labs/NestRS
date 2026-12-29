@@ -37,15 +37,20 @@ impl AmbientAbility {
     /// `ability`, held as a guard attaches the caller's, whatever policy an ability guard
     /// reading it decides under.
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
+        Self::of(Some(ability.into()))
+    }
+
+    /// `held`, no policy named.
+    fn of(held: Option<Arc<Ability>>) -> Self {
         Self {
-            held: Some(ability.into()),
+            held,
             policies: Vec::new(),
             narrowings: Mutex::default(),
         }
     }
 
     /// `ability`, holding the rules of `policies`.
-    pub(crate) fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+    pub fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
         Self {
             policies,
             ..Self::new(ability)
@@ -68,22 +73,23 @@ impl AmbientValue for AmbientAbility {
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
-    /// one that unit reads under, kept where that unit is a job or no unit at
-    /// all — the capture continuing its own — and dropped in a request reading
-    /// under none, whose reads stay closed.
+    /// one that unit reads under, and holds that unit's policies with its own, since
+    /// naming none reads as holding every one; kept where that unit is a job or no
+    /// unit at all — the capture continuing its own — and dropped in a request
+    /// reading under none, whose reads stay closed.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let Some(captured) = self.ability() else {
             return Some(self);
         };
         match current_ability() {
-            Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
             Some(held) => {
-                let mut policies = self.policies.clone();
-                policies.extend(policies_held());
-                Some(Arc::new(Self::under(
-                    Arc::new(held.intersection(&captured)),
-                    policies,
-                )))
+                let mut policies = policies_held();
+                policies.retain(|policy| !self.policies.contains(policy));
+                if Arc::ptr_eq(&held, &captured) && policies.is_empty() {
+                    return Some(self);
+                }
+                policies.extend(&self.policies);
+                Some(Arc::new(Self::under(captured.narrowed_to(&held), policies)))
             }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
@@ -152,6 +158,14 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
+/// The same rules given again, built anew or not, never widen what the unit reads, and stop
+/// adding at the second. Each call runs `fut` under an ability of its own, so a GraphQL list's
+/// fields an interceptor narrows load one by one, even by the same rules.
+///
+/// A batch runs under one ability, its first key's. `load_one` or `load_many` called
+/// inside `fut` may join a batch another field opened: narrow the whole field with an
+/// interceptor, or read through the service in `fut`.
+///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.
 ///
@@ -163,16 +177,7 @@ impl AmbientValue for VisitorReadNamed {}
 /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
 /// ```
 pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
-        move || {
-            Arc::new(AmbientAbility {
-                held: narrowed(ability),
-                policies: policies_held(),
-                narrowings: Mutex::default(),
-            })
-        },
-        fut,
-    )
+    nest_rs_core::__private::with_ambient_from(move || narrowed(ability), fut)
 }
 
 /// The policies of the ability the running unit holds.
@@ -184,11 +189,16 @@ fn policies_held() -> Vec<TypeId> {
 
 /// What [`with_ability`] installs where it runs: the intersection with the
 /// ability held, `ability` in a job holding none, and nothing elsewhere.
-fn narrowed(ability: Arc<Ability>) -> Option<Arc<Ability>> {
-    match installed() {
-        Some(held) if Arc::ptr_eq(&held, &ability) => Some(held),
-        Some(held) => Some(Arc::new(held.intersection(&ability))),
-        None => (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
+fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
+    let running = nest_rs_core::ambient::<AmbientAbility>();
+    match running.and_then(|running| running.ability().map(|held| (running, held))) {
+        Some((running, held)) => Arc::new(AmbientAbility::under(
+            held.narrowed_to(&ability),
+            running.policies.clone(),
+        )),
+        None => Arc::new(AmbientAbility::of(
+            (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
+        )),
     }
 }
 
@@ -458,6 +468,44 @@ mod tests {
             Some(true),
             "outside every unit, the capture continues its own",
         );
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_under_another_ability_runs_under_one_of_its_own() {
+        let naming = {
+            let mut ab = AbilityBuilder::new();
+            ab.can(Action::Read, widget::Entity)
+                .fields([widget::Column::Id]);
+            Arc::new(ab.build().expect("a valid rule set"))
+        };
+        let held = reading();
+        let (captured, ability) = with_request_executor(
+            Arc::new(Handle),
+            install_ability(
+                Arc::clone(&held),
+                with_ability(naming, async {
+                    (
+                        RequestContinuation::capture(Continuation::Commit).expect("a unit runs"),
+                        current_ability().expect("narrowed"),
+                    )
+                }),
+            ),
+        )
+        .await;
+
+        for (running, own) in [
+            (held, false),
+            (reading(), false),
+            (Arc::clone(&ability), true),
+        ] {
+            let entered = with_request_executor(
+                Arc::new(Handle),
+                install_ability(running, captured.scope(async { current_ability() })),
+            )
+            .await
+            .expect("both read widgets");
+            assert_eq!(entered.id() == ability.id(), own);
+        }
     }
 
     #[tokio::test]

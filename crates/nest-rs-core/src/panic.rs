@@ -155,7 +155,9 @@ macro_rules! contained_panic {
 
 /// Hold tracing-core on its per-thread dispatch path for the rest of the
 /// process, where a dispatch re-entered on one thread is answered with no
-/// subscriber, once a subscriber no fence wraps is set — the app's own.
+/// subscriber, when the subscriber set is the app's own, which no fence wraps.
+/// Where it is fenced nothing is held, a second install refused beside it
+/// included.
 ///
 /// While no scoped dispatcher was ever set, tracing-core hands the global
 /// subscriber out even inside its own dispatch: a layer holding a lock while it
@@ -167,6 +169,9 @@ macro_rules! contained_panic {
 /// and every line filed inside an event or a span's creation is discarded.
 pub(crate) fn hold_dispatch_reentrance() {
     static HELD: std::sync::Once = std::sync::Once::new();
+    if crate::fenced::installed() {
+        return;
+    }
     HELD.call_once(|| {
         let held = std::thread::Builder::new()
             .name("nestrs-dispatch".to_owned())

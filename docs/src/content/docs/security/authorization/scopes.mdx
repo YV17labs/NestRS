@@ -210,6 +210,10 @@ grants opening `Read` — or a grant of the wildcard, which opens the four at on
 when it asks for fewer. A site no scope could lift, a denial barring one action or
 an action no grant opens, names none and answers a plain `403`.
 
+Where [several policies hold](/security/authorization/endpoint-guards/#the-modules), each has
+to allow the operation. The list is then the fewest scopes that open what every refusing
+policy lacks, and it names none where one of them refuses for a reason no scope lifts.
+
 The sentence is RFC 6750 §3.1's own description of `insufficient_scope`, and
 it is the same on every transport: one class gate,
 [`class_gate`](/security/authorization/#one-class-gate-on-every-edge), decides

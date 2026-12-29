@@ -38,6 +38,15 @@ impl<T> FieldAnswer<T> {
             unit: AnswerContext::capture(),
         }
     }
+
+    /// What `with` makes of it, inside the unit that built it.
+    pub fn map<U>(self, with: impl FnOnce(T) -> U) -> FieldAnswer<U> {
+        let Self { value, unit } = self;
+        FieldAnswer {
+            value: unit.enter(|| with(value)),
+            unit,
+        }
+    }
 }
 
 impl<T: OutputType> OutputType for FieldAnswer<T> {

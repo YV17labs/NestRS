@@ -176,3 +176,23 @@ sufficient. The refusal path pays it; a granted call pays nothing.
 
 **Refused:** the union of each action's first grant, kept as "a little more than
 needed": the client and its user pay for it, the server would not.
+
+## 2026-12-29 — several policies name what each refusing one lacks
+
+An ability narrowed by another holds both rule sets, not their product
+(`repo-hands-out-no-connection.md`, 2026-12-29), so nothing withheld is carried into a new
+rule set. This supersedes the sentence of 2026-11-05 on an intersection keeping a withheld
+wildcard whole.
+
+`missing_scopes` reads each rule set that refuses: what it withholds from every action it
+refuses. Each action's own grants, the wildcard's, and the two mixed where several rule sets
+refuse, are searched apart, each within the bound, since a long list of the first would spend
+it before the wildcard is met; the smallest is named, each scope once, an action's own on a
+tie. Two policies each withholding a grant named nothing before, and the caller was never
+told a wider token would do.
+
+It names none where one rule set refuses by a denial no `when` narrows, or withholds no
+grant for the action: no token opens that one.
+
+**Refused:** naming what the first refusing policy lacks. The client would come back with
+that scope and be refused by the next.

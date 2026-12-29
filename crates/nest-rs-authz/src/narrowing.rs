@@ -30,6 +30,7 @@ impl Caller {
     }
 }
 
+/// What one ability was narrowed to under one further policy.
 pub(crate) struct Narrowing {
     policy: TypeId,
     caller: Caller,
@@ -46,7 +47,7 @@ impl AmbientAbility {
     /// defines that once for one caller, and another's takes its place.
     pub(crate) fn narrowed_by(
         &self,
-        held: &Ability,
+        held: &Arc<Ability>,
         policy: TypeId,
         caller: Caller,
         rules: impl FnOnce() -> Result<Ability, MalformedRuleError>,
@@ -63,8 +64,7 @@ impl AmbientAbility {
         }
         let mut policies = self.policies.clone();
         policies.push(policy);
-        let both = Arc::new(held.intersection(&rules()?));
-        let ability = Arc::new(Self::under(both, policies));
+        let ability = Arc::new(Self::under(held.narrowed_to(&Arc::new(rules()?)), policies));
         if let Some(stale) = kept {
             narrowings.swap_remove(stale);
         }
@@ -92,15 +92,13 @@ mod tests {
 
     #[test]
     fn a_policy_s_narrowing_is_kept_for_its_caller_and_built_again_for_another() {
-        let held = AmbientAbility::under(Arc::default(), vec![TypeId::of::<()>()]);
+        let own = Arc::default();
+        let held = AmbientAbility::under(Arc::clone(&own), vec![TypeId::of::<()>()]);
         let (ada, bob) = (Arc::new(1), Arc::new(1));
         let narrowed = |actor| {
-            held.narrowed_by(
-                &Ability::default(),
-                TypeId::of::<Policy>(),
-                caller(actor),
-                || Ok(Ability::default()),
-            )
+            held.narrowed_by(&own, TypeId::of::<Policy>(), caller(actor), || {
+                Ok(Ability::default())
+            })
             .expect("no rule to refuse")
         };
 

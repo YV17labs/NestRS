@@ -106,13 +106,16 @@ impl GraphqlSocketBuilder {
 
     /// Subscribe as a caller granted `ability`, as the ability guard at a
     /// real upgrade attaches it: every operation's class gate reads it, and
-    /// each wire row an item carries is judged under it.
+    /// each wire row an item carries is judged under it. It stands for that
+    /// guard's policy alone: a guard naming another decides for the principal
+    /// [`attach`](Self::attach) gives.
     #[cfg(feature = "authz")]
     #[must_use]
     pub fn ability(self, ability: Arc<nest_rs_authz::Ability>) -> Self {
-        self.attach(Arc::new(nest_rs_authz::__private::AmbientAbility::new(
-            ability,
-        )))
+        use nest_rs_authz::__private::AmbientAbility;
+
+        let policies = request_policy(&self.container).into_iter().collect();
+        self.attach(Arc::new(AmbientAbility::under(ability, policies)))
     }
 
     /// Put `value` in the connection's context, beside what the app's seeds
@@ -148,6 +151,20 @@ impl GraphqlSocketBuilder {
             carried,
         }
     }
+}
+
+/// The policy of the last guard naming one in the chain `GET /graphql` composes, read off that
+/// chain and not off a run; none where no guard of it names one.
+#[cfg(feature = "authz")]
+fn request_policy(container: &Container) -> Option<std::any::TypeId> {
+    nest_rs_http::__private::carried_request_chain::<nest_rs_graphql::GraphqlView>(
+        container,
+        "GET /graphql",
+    )
+    .expect("a test app's boot resolved its request's guards")
+    .iter()
+    .rev()
+    .find_map(|guard| guard.layer.__policy())
 }
 
 /// What an upgrade whose guards attached `attached` hands its socket: `data`

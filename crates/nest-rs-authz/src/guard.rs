@@ -187,6 +187,10 @@ impl<F: AbilityFactory> Guard for AbilityGuard<F> {
         posture == Posture::Public
     }
 
+    fn __policy(&self) -> Option<TypeId> {
+        Some(TypeId::of::<F>())
+    }
+
     /// None: a request is refused here only for a wiring defect, a `500`. The
     /// `403` an ability earns is answered by what reads it — the route's class
     /// gate, the row its `bind` loads, its service.
@@ -534,5 +538,91 @@ mod tests {
                 .expect("seeded ability admits the message");
         })
         .await;
+    }
+
+    struct Handle;
+
+    impl nest_rs_database::Executor for Handle {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    /// Reads every post.
+    struct Wide;
+
+    impl AbilityFactory for Wide {
+        type Actor = Caller;
+        fn define(&self, _actor: &Caller, builder: &mut AbilityBuilder) {
+            builder.can(Action::Read, post::Entity);
+        }
+    }
+
+    /// Reads the published posts.
+    struct Published;
+
+    impl AbilityFactory for Published {
+        type Actor = Caller;
+        fn define(&self, _actor: &Caller, builder: &mut AbilityBuilder) {
+            builder
+                .can(Action::Read, post::Entity)
+                .when(|p| p.eq(post::Column::Published, true));
+        }
+    }
+
+    fn rules_of(factory: &impl AbilityFactory<Actor = Caller>) -> Arc<Ability> {
+        let mut builder = AbilityBuilder::new();
+        factory.define(&Caller, &mut builder);
+        Arc::new(builder.build().expect("a valid rule set"))
+    }
+
+    /// Its job named no policy, which reads as holding every one: its capture holds the
+    /// running unit's no less, whether it already keeps to their rules or is narrowed to them.
+    #[tokio::test]
+    async fn a_job_s_capture_re_entered_in_a_request_leaves_its_host_s_policy_on() {
+        use nest_rs_core::{Continuation, RequestContinuation};
+        use nest_rs_database::__private::{with_job_executor, with_request_executor};
+
+        let mut first = AbilityBuilder::new();
+        first
+            .can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Id, 1));
+        let first = Arc::new(first.build().expect("a valid rule set"));
+
+        for given in [rules_of(&Wide), first] {
+            let captured = with_job_executor(
+                Arc::new(Handle),
+                with_ambient(
+                    Arc::new(Caller),
+                    crate::with_ability(given, async {
+                        RequestContinuation::capture(Continuation::Commit)
+                    }),
+                ),
+            )
+            .await
+            .expect("a unit runs");
+
+            let requested = AmbientAbility::under(rules_of(&Wide), vec![TypeId::of::<Wide>()]);
+            let read = with_request_executor(
+                Arc::new(Handle),
+                with_ambient(
+                    Arc::new(requested),
+                    captured.scope(async {
+                        let mut view = Message;
+                        let mut cx = new_unit_context(&PING, &mut view, None, None);
+                        AbilityGuard {
+                            factory: Arc::new(Published),
+                        }
+                        .check(&mut cx)
+                        .await
+                        .expect("its caller is identified");
+                        let held = crate::context::carried(&cx).expect("an ability is held");
+                        format!("{:?}", held.condition_for::<post::Entity>(Action::Read))
+                    }),
+                ),
+            )
+            .await;
+            assert!(read.contains("published"), "{read}");
+        }
     }
 }

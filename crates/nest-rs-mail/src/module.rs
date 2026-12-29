@@ -23,7 +23,7 @@ use crate::mailer::{self, OpenedMailer};
 use crate::signer::MailSigner;
 use crate::transport::{OwnTransport, SeatedTransport};
 use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
-use crate::{MailConfig, MailTransport, Mailer, TARGET};
+use crate::{MailConfig, MailTokenSource, MailTransport, Mailer, TARGET};
 
 impl<I: Instance> CarriesRemedy for Mailer<I> {
     fn remedy() -> Cow<'static, str> {
@@ -85,6 +85,10 @@ impl MailModule {
 /// The configured import [`MailModule::for_root`] returns.
 pub type MailSetup<I = Unnamed> = ConfigSetup<MailModule<I>, MailConfig, I>;
 
+/// What the transport the URL names reads: its settings, and the token source the wiring
+/// hands it, so neither closes before it and one reaching the mailer is refused.
+type DefaultReads<I> = (Arc<dyn MailTokenSource<I>>, <I as Instance>::Of<MailConfig>);
+
 impl<I: Instance> Module for MailModule<I> {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         let instance = MailInstance::of::<I>();
@@ -98,7 +102,7 @@ impl<I: Instance> Module for MailModule<I> {
         // An *ordinary* factory, so a declared one supersedes it wherever the two fall in
         // `imports`; it yields, so one the app lists does too.
         yielding::<Arc<dyn MailTransport<I>>>(
-            builder.provide_factory_after::<Arc<dyn MailTransport<I>>, (I::Of<MailConfig>,), _, _>(
+            builder.provide_factory_after::<Arc<dyn MailTransport<I>>, DefaultReads<I>, _, _>(
                 |container| async move {
                     let held = ConfigModule::resolved_for::<I, MailConfig>(&container)?;
                     let config: &MailConfig = (*held).borrow();

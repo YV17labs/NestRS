@@ -158,7 +158,8 @@ impl MailTokenSource for VaultTokenSource {
 ```
 
 List it in `providers` as `VaultTokenSource as dyn MailTokenSource`. It answers within
-a minute, outside any mail's transaction: the token is every mail's.
+a minute, outside any mail's transaction: the token is every mail's. One that reaches the
+mailer it signs in, itself or through what it injects, fails the boot, which names the chain.
 
 ## Run it
 

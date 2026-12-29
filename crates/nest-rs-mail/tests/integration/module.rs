@@ -368,7 +368,7 @@ async fn a_listed_transport_closes_before_what_a_register_opened_for_it() {
 /// Says a last word, by a mail, as it closes.
 struct LastWord(Arc<Mailer>);
 
-struct LastWordModule;
+pub(crate) struct LastWordModule;
 
 impl Module for LastWordModule {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {

@@ -134,6 +134,13 @@ runs under — the guard is the one place an ability comes from — and work a
 unit captured, re-entered inside another, runs under what that unit allows
 too.
 
+Each policy's condition stands whole in the statement, joined to the others by
+`AND`. Rules the unit already holds change nothing, however often they are given.
+Fields given the same rules share one ability, and one
+[dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
+An interceptor whose rule compares with the time takes the instant once per request,
+never at each call: a new instant is a new rule, and a batch of its own.
+
 ## No ambient ability: unscoped for workers, denied for requests
 
 Two paths reach `Repo::scoped(...)` without an ability, and they get

@@ -426,11 +426,15 @@ dependency cycle.** What they guarantee:
   and the field reads the loaders of its judgement (`JudgedLoaders`), which the
   fields under the very same ability share and no other's keys join.
 - **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
-  a unit whose request ran under another factory's): the unit keeps what both grant,
-  since a patch opens nothing. The ability holds the set of policies applied to it, one
-  of which changes nothing again, and keeps what it was narrowed to under each further
-  one (`narrowing.rs`), so every row under a policy shares one ability and one set of
-  loaders; `with_ability` keeps the set, and a visitor's is narrowed to visitor rules.
+  a unit whose request ran under another factory's), and so does `with_ability`: the unit
+  keeps what both grant, since a patch opens nothing. **The rule sets stand side by side,
+  never multiplied out** (`Ability::read` folds each question over them), so what a client
+  nests grows an ability by one set a level at most, and a set it already holds changes
+  nothing (`decisions/repo-hands-out-no-connection.md`, 2026-12-29). An ability keeps what
+  it was narrowed to under each policy and each ability given (`narrowing.rs`), so rows
+  narrowed alike share one ability and one set of loaders; a visitor's is narrowed to
+  visitor rules. A batch runs under its first key's ability, so a loader is asked under a
+  field's interceptor, never inside a body's own `with_ability`.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

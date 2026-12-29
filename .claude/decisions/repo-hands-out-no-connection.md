@@ -416,3 +416,32 @@ denial, seen on the merge base, where `#[crud]` answered `403`. sea-orm's own
 - **`DbOutcome` kept public**: two ways to tell a class, and it read a `DbErr`.
 - **A variant per integrity condition now** (`23502`, `23514`, `23P01`): no caller branches
   on one; `<Condition>Violation(Diagnostics)` places each when one does (`TODO.md`).
+
+## 2026-12-29 — an ability narrowed again keeps its rule sets side by side
+
+Security. This reverses "the intersection kept as a pair of abilities, each read in turn",
+refused on 2026-10-31 because "the cost is paid once, by the narrowing". It is not: since
+7.0.14 a nested GraphQL field answers under the ability it was narrowed to, so an
+interceptor calling `with_ability` around a field whose type leads back to itself narrows
+once a level the client nests. The flat rule set multiplied the grants held by those given
+at each one: under `ulimit -v 4194304`, one short query within the default limits aborted
+7.1.0, and now peaks at 21 MiB.
+
+An ability is the rules one factory wrote, or two abilities that both have to allow, folded
+by one private function (`Ability::read`). A narrowing adds once the rule sets not yet
+held, so conditions, memory and the work a row costs grow by one operand each, whatever
+the rules read. Under one policy a read pays one enum check, and its SQL is unchanged.
+
+**Refused:**
+
+- **Recognising the rules already held, and still multiplying the others**: rules read off
+  a clock or a counter differ at each call, so nothing is recognised.
+- **A cap on the grants an ability holds**: it refuses a legitimate app, or lets the
+  product grow to the cap.
+- **A bound on how many narrowings nest**: growth is linear, and `max_depth`,
+  `max_complexity` and the list sizes hold the depth already.
+
+**Limit on 7.x:** a dataloader batch runs under what its first key was asked under, so a
+loader asked inside a body's own `with_ability` may be read under another item's rules.
+What crosses stays within what the caller's guard granted. Closing it takes a loader type
+of the framework's own, which a line's patch cannot add.

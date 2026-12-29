@@ -151,8 +151,14 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
-/// Every unit given the same rules, built anew or not, runs under one ability, so a
-/// GraphQL list's fields each narrowed alike load in one batch.
+/// Rules the unit already holds, built anew or not, change nothing, and every unit given the
+/// same ones runs under one ability, so a GraphQL list's fields an interceptor narrows alike
+/// load in one batch. Rules that differ at each call, as those reading the clock do, share
+/// none: read the clock once per request.
+///
+/// A batch runs under one ability, its first key's. `load_one` or `load_many` called
+/// inside `fut` may join a batch another field opened: narrow the whole field with an
+/// interceptor, or read through the service in `fut`.
 ///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.

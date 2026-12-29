@@ -1,5 +1,5 @@
-//! An update sets a column of its entity to what the column holds, leaves its key and its
-//! dates, and says something before it runs.
+//! An update sets a column of its entity to what the column holds, leaves its key, whatever its
+//! columns are marked, and its dates, and says something before it runs.
 
 use nest_rs::database::__private::Timestamp;
 use nest_rs_orm::__private::{Repo, RepoUpdate};
@@ -29,6 +29,15 @@ pub struct Post {
     pub updated_at: Timestamp,
 }
 
+#[entity]
+pub struct Setting {
+    #[column(key, tenant)]
+    pub org_id: i64,
+    #[column(key, granted)]
+    pub author_id: i64,
+    pub value: String,
+}
+
 fn post() -> RepoUpdate<Post> {
     Repo::update(7)
 }
@@ -47,6 +56,8 @@ async fn update() {
     let _ = post().await;
     let _ = Repo::<Post>::update_many(Post::views.gt(7)).await;
     let _ = Repo::<Post>::update_many(User::name.eq("x"));
+    let _ = Repo::<Setting>::update((1, 2)).set(Setting::org_id, 3);
+    let _ = Repo::<Setting>::update((1, 2)).set(Setting::author_id, 3);
 }
 
 fn main() {}

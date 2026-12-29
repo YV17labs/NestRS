@@ -375,6 +375,71 @@ struct Setting {
     value: String,
 }
 
+#[entity]
+struct Seat {
+    #[column(key, granted)]
+    org_id: i64,
+    #[column(key)]
+    place: i64,
+    holder: String,
+}
+
+/// By each verb that inserts, the row met being another's where another's was said.
+#[tokio::test]
+async fn a_granted_column_of_the_key_is_its_callers_to_say_and_no_other() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TABLE seat (org_id bigint, place bigint, holder text NOT NULL, PRIMARY KEY (org_id, place)); \
+         INSERT INTO seat VALUES (1, 7, 'one'), (2, 7, 'two'), (3, 7, 'three')",
+    )
+    .await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            let of_theirs = Seat::org_id.is_in([1, 2]);
+            rules.can((Create, Read, Update), Seat).when(of_theirs);
+        }))
+    };
+    let seat = |org: Option<i64>, place| {
+        let new = NewSeat {
+            place,
+            holder: "ada".into(),
+        };
+        Repo::<Seat>::insert(new).set_if_some(Seat::org_id, org)
+    };
+    let key = || (Seat::org_id, Seat::place);
+    let kept = unit(lab.pool(), member(), async {
+        let new = seat(Some(2), 8).await?;
+        let met = seat(Some(1), 7).or_existing(key()).await?;
+        let changed = seat(Some(2), 7).or_update(key()).await?;
+        Ok((new, met, changed))
+    });
+    let (new, met, changed) = kept.await.expect("each of an org of theirs");
+    let held = |seat: Seat| (seat.org_id, seat.place, seat.holder);
+    assert_eq!(held(new), (2, 8, "ada".into()));
+    let (Insertion::Existing(met), Upsertion::Updated(changed)) = (met, changed) else {
+        panic!("both were there");
+    };
+    assert_eq!(held(met), (1, 7, "one".into()));
+    assert_eq!(held(changed), (2, 7, "ada".into()));
+    for (org, place) in [(Some(3), 7), (Some(3), 8), (None, 7), (None, 8)] {
+        let refused = unit(lab.pool(), member(), async {
+            assert_eq!(forbidden(seat(org, place).await), ["org_id"]);
+            let met = seat(org, place).or_existing(key()).await;
+            assert_eq!(forbidden(met), ["org_id"]);
+            let changed = seat(org, place).or_update(key()).await;
+            assert_eq!(forbidden(changed), ["org_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    let rows: Vec<(i64, i64, String)> = lab.rows("SELECT * FROM seat ORDER BY org_id, place").await;
+    let expected = [(1, 7, "one"), (2, 7, "ada"), (2, 8, "ada"), (3, 7, "three")];
+    assert_eq!(
+        rows,
+        expected.map(|(org, place, holder)| (org, place, holder.to_owned()))
+    );
+}
+
 /// Whose a row is may be part of its key, and is said where its caller's grants leave it open.
 #[tokio::test]
 async fn a_tenant_in_the_key_is_said_by_a_caller_of_several() {

@@ -1,7 +1,7 @@
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, i64>` to a `&str`
-  --> tests/integration/diagnostics/database/update_refused.rs:37:20
+  --> tests/integration/diagnostics/database/update_refused.rs:46:20
    |
-37 |     let _ = post().set(Post::views, "12");
+46 |     let _ = post().set(Post::views, "12");
    |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, i64>` doesn't satisfy the trait bound
    |                    |
    |                    no such write
@@ -18,9 +18,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::string::String>` to a `std::option::Option<std::string::String>`
-  --> tests/integration/diagnostics/database/update_refused.rs:38:20
+  --> tests/integration/diagnostics/database/update_refused.rs:47:20
    |
-38 |     let _ = post().set(Post::title, None::<String>);
+47 |     let _ = post().set(Post::title, None::<String>);
    |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, std::string::String>` doesn't satisfy the trait bound
    |                    |
    |                    no such write
@@ -37,9 +37,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::string::String>` to a `nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>`
-  --> tests/integration/diagnostics/database/update_refused.rs:39:20
+  --> tests/integration/diagnostics/database/update_refused.rs:48:20
    |
-39 |     let _ = post().set(Post::title, Post::nick);
+48 |     let _ = post().set(Post::title, Post::nick);
    |                    ^^^ ----------- `nest_rs::database::__private::Column<Post, std::string::String>` doesn't satisfy the trait bound
    |                    |
    |                    no such write
@@ -56,9 +56,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, std::option::Option<std::string::String>>` to a `std::option::Option<&str>`
-  --> tests/integration/diagnostics/database/update_refused.rs:40:24
+  --> tests/integration/diagnostics/database/update_refused.rs:49:24
    |
-40 |     let _ = post().set(Post::nick, Some("x"));
+49 |     let _ = post().set(Post::nick, Some("x"));
    |                    --- ^^^^^^^^^^ no such write
    |                    |
    |                    required by a bound introduced by this call
@@ -75,9 +75,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::InGroup<std::string::String>>` to a `std::option::Option<std::string::String>`
-  --> tests/integration/diagnostics/database/update_refused.rs:41:24
+  --> tests/integration/diagnostics/database/update_refused.rs:50:24
    |
-41 |     let _ = post().set(Post::billing.city, None::<String>);
+50 |     let _ = post().set(Post::billing.city, None::<String>);
    |                    --- ^^^^^^^^^^^^^^^^^^ no such write
    |                    |
    |                    required by a bound introduced by this call
@@ -94,9 +94,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` to a `{integer}`
-  --> tests/integration/diagnostics/database/update_refused.rs:42:20
+  --> tests/integration/diagnostics/database/update_refused.rs:51:20
    |
-42 |     let _ = post().set(Post::id, 8);
+51 |     let _ = post().set(Post::id, 8);
    |                    ^^^ -------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>` doesn't satisfy the trait bound
    |                    |
    |                    no such write
@@ -113,9 +113,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` to a `nest_rs::database::__private::Timestamp`
-  --> tests/integration/diagnostics/database/update_refused.rs:43:20
+  --> tests/integration/diagnostics/database/update_refused.rs:52:20
    |
-43 |     let _ = post().set(Post::updated_at, Timestamp::now());
+52 |     let _ = post().set(Post::updated_at, Timestamp::now());
    |                    ^^^ ---------------- `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<nest_rs::database::__private::Timestamp>>` doesn't satisfy the trait bound
    |                    |
    |                    no such write
@@ -132,9 +132,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Expression<Post, i64>` to a `_`
-  --> tests/integration/diagnostics/database/update_refused.rs:44:24
+  --> tests/integration/diagnostics/database/update_refused.rs:53:24
    |
-44 |     let _ = post().set(Post::total, 8);
+53 |     let _ = post().set(Post::total, 8);
    |                    --- ^^^^^^^^^^^ no such write
    |                    |
    |                    required by a bound introduced by this call
@@ -151,9 +151,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0277]: a write of `Post` does not set a `nest_rs::database::__private::Column<User, std::string::String>` to a `_`
-  --> tests/integration/diagnostics/database/update_refused.rs:45:24
+  --> tests/integration/diagnostics/database/update_refused.rs:54:24
    |
-45 |     let _ = post().set(User::name, "x");
+54 |     let _ = post().set(User::name, "x");
    |                    --- ^^^^^^^^^^ no such write
    |                    |
    |                    required by a bound introduced by this call
@@ -170,9 +170,9 @@ note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
    |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
 
 error[E0369]: cannot add `{integer}` to `nest_rs::database::__private::Column<Post, std::string::String>`
-  --> tests/integration/diagnostics/database/update_refused.rs:46:49
+  --> tests/integration/diagnostics/database/update_refused.rs:55:49
    |
-46 |     let _ = post().set(Post::title, Post::title + 1);
+55 |     let _ = post().set(Post::title, Post::title + 1);
    |                                     ----------- ^ - {integer}
    |                                     |
    |                                     nest_rs::database::__private::Column<Post, std::string::String>
@@ -184,9 +184,9 @@ note: `std::string::String` does not implement `nest_rs::database::__private::St
    | ^^^^^^^^^^^^^^^^^ `std::string::String` is defined in another crate
 
 error[E0277]: `nest_rs_orm::__private::RepoUpdate<Post>` is not a future
-  --> tests/integration/diagnostics/database/update_refused.rs:47:20
+  --> tests/integration/diagnostics/database/update_refused.rs:56:20
    |
-47 |     let _ = post().await;
+56 |     let _ = post().await;
    |             ------ ^^^^^ `nest_rs_orm::__private::RepoUpdate<Post>` is not a future
    |             |
    |             this call returns `nest_rs_orm::__private::RepoUpdate<Post>`
@@ -201,18 +201,18 @@ help: the trait `std::future::IntoFuture` is implemented for `nest_rs_orm::__pri
    = note: required for `nest_rs_orm::__private::RepoUpdate<Post>` to implement `std::future::IntoFuture`
 help: remove the `.await`
    |
-47 -     let _ = post().await;
-47 +     let _ = post();
+56 -     let _ = post().await;
+56 +     let _ = post();
    |
 help: alternatively, consider making `fn post` asynchronous
    |
-32 | async fn post() -> RepoUpdate<Post> {
+41 | async fn post() -> RepoUpdate<Post> {
    | +++++
 
 error[E0277]: `nest_rs_orm::__private::RepoUpdateMany<Post>` is not a future
-  --> tests/integration/diagnostics/database/update_refused.rs:48:58
+  --> tests/integration/diagnostics/database/update_refused.rs:57:58
    |
-48 |     let _ = Repo::<Post>::update_many(Post::views.gt(7)).await;
+57 |     let _ = Repo::<Post>::update_many(Post::views.gt(7)).await;
    |             -------------------------------------------- ^^^^^ `nest_rs_orm::__private::RepoUpdateMany<Post>` is not a future
    |             |
    |             this call returns `nest_rs_orm::__private::RepoUpdateMany<Post>`
@@ -227,14 +227,14 @@ help: the trait `std::future::IntoFuture` is implemented for `nest_rs_orm::__pri
    = note: required for `nest_rs_orm::__private::RepoUpdateMany<Post>` to implement `std::future::IntoFuture`
 help: remove the `.await`
    |
-48 -     let _ = Repo::<Post>::update_many(Post::views.gt(7)).await;
-48 +     let _ = Repo::<Post>::update_many(Post::views.gt(7));
+57 -     let _ = Repo::<Post>::update_many(Post::views.gt(7)).await;
+57 +     let _ = Repo::<Post>::update_many(Post::views.gt(7));
    |
 
 error[E0308]: mismatched types
-  --> tests/integration/diagnostics/database/update_refused.rs:49:39
+  --> tests/integration/diagnostics/database/update_refused.rs:58:39
    |
-49 |     let _ = Repo::<Post>::update_many(User::name.eq("x"));
+58 |     let _ = Repo::<Post>::update_many(User::name.eq("x"));
    |             ------------------------- ^^^^^^^^^^^^^^^^^^ expected `Condition<Post>`, found `Condition<User>`
    |             |
    |             arguments to this function are incorrect
@@ -246,3 +246,41 @@ note: associated function defined here
    |
    |     pub fn update_many(condition: Condition<E>) -> RepoUpdateMany<E> {
    |            ^^^^^^^^^^^
+
+error[E0277]: a write of `Setting` does not set a `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>` to a `{integer}`
+  --> tests/integration/diagnostics/database/update_refused.rs:59:45
+   |
+59 |     let _ = Repo::<Setting>::update((1, 2)).set(Setting::org_id, 3);
+   |                                             ^^^ --------------- `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>` doesn't satisfy the trait bound
+   |                                             |
+   |                                             no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Setting, Setting, {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_update.rs
+   |
+   | impl<E: Entity, S> RepoUpdate<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> RepoUpdate<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`
+
+error[E0277]: a write of `Setting` does not set a `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>` to a `{integer}`
+  --> tests/integration/diagnostics/database/update_refused.rs:60:45
+   |
+60 |     let _ = Repo::<Setting>::update((1, 2)).set(Setting::author_id, 3);
+   |                                             ^^^ ------------------ `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>` doesn't satisfy the trait bound
+   |                                             |
+   |                                             no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Setting, Setting, {integer}, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Setting, nest_rs::database::__private::Whose<i64>>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `nest_rs_orm::__private::RepoUpdate::<E, S>::set`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_update.rs
+   |
+   | impl<E: Entity, S> RepoUpdate<E, S> {
+...
+   |     pub fn set<V, M>(self, what: impl Settable<E, E, V, M>, value: V) -> RepoUpdate<E, Set> {
+   |                                       ^^^^^^^^^^^^^^^^^^^^ required by this bound in `RepoUpdate::<E, S>::set`

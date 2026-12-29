@@ -1,3 +1,4 @@
+use nest_rs_core::__private::Sentence;
 use nest_rs_core::{Problem, ToProblem, code};
 
 /// Why a pipe rejected its input: a human `message` plus optional structured
@@ -39,6 +40,16 @@ impl PipeError {
     pub fn with_details(message: impl Into<String>, details: serde_json::Value) -> Self {
         Self {
             problem: Self::new(message).problem.with_errors(details),
+        }
+    }
+
+    /// [`new`](Self::new), for a sentence of the framework's holding values: its
+    /// [`message`](Self::message) is in English, and its client reads it in its own
+    /// language.
+    #[doc(hidden)]
+    pub fn __saying(sentence: Sentence) -> Self {
+        Self {
+            problem: Problem::new(400, code::INVALID_ARGUMENT).__saying(sentence),
         }
     }
 

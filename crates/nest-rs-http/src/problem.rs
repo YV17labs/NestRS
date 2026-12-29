@@ -124,7 +124,7 @@ impl ProblemDetails {
         if let Some((type_uri, title)) = problem.type_uri().zip(problem.title()) {
             document = document.with_type(type_uri).with_title(title);
         }
-        if let Some(detail) = problem.detail() {
+        if let Some(detail) = problem.__said_detail() {
             document = document.with_detail(detail);
         }
         if let Some(errors) = problem.errors() {

@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::ambient::{AmbientValue, Continuation, Entries, Entry};
 use crate::request_scope;
+use crate::sentence::Words;
 
 /// What an app speaks before any boot said: the language the framework's own
 /// sentences are written in.
@@ -124,12 +125,15 @@ impl AmbientValue for LocaleRead {
 struct Spoken {
     languages: Vec<&'static str>,
     default: Locale,
+    /// What a language says for the framework's own sentences.
+    words: Option<Words>,
 }
 
 /// One per process, as one app runs in it: the last boot's.
 static SPOKEN: RwLock<Spoken> = RwLock::new(Spoken {
     languages: Vec::new(),
     default: ENGLISH,
+    words: None,
 });
 
 impl Spoken {
@@ -178,12 +182,18 @@ impl Spoken {
     }
 }
 
-/// The app speaks `languages`, and `default`, one of them, to whom asks for none.
-pub fn speak(languages: Vec<&'static str>, default: &'static str) {
+/// The app speaks `languages`, and `default`, one of them, to whom asks for none; `words`
+/// says the framework's own sentences in them.
+pub fn speak(languages: Vec<&'static str>, default: &'static str, words: Words) {
     *SPOKEN.write() = Spoken {
         languages,
         default: Locale(default),
+        words: Some(words),
     };
+}
+
+pub(crate) fn words() -> Option<Words> {
+    SPOKEN.read().words
 }
 
 /// The language `tag`, whether or not a booted app speaks it: a test's own.
@@ -237,6 +247,7 @@ mod tests {
         Spoken {
             languages: languages.to_vec(),
             default: Locale(languages[0]),
+            words: None,
         }
     }
 
@@ -268,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_payload_naming_no_language_of_the_app_is_told_which_it_speaks_and_never_what_it_wrote() {
-        speak(vec!["en", "fr"], "en");
+        speak(vec!["en", "fr"], "en", |_| None);
         let read = serde_json::from_str::<Locale>("\"fr-BE\"").unwrap();
         assert_eq!(read, Locale("fr"));
         assert_eq!(serde_json::to_string(&read).unwrap(), "\"fr\"");
@@ -288,7 +299,7 @@ mod tests {
     #[test]
     fn a_unit_given_no_language_speaks_the_apps_default() {
         assert_eq!(current_locale().as_str(), "en", "before any boot");
-        speak(vec!["de", "fr"], "de");
+        speak(vec!["de", "fr"], "de", |_| None);
         assert_eq!(current_locale().as_str(), "de");
         assert_eq!(spoken_locale(), None);
     }

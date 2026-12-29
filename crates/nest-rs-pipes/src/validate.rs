@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use nest_rs_core::__private::sentence;
 use serde_json::{Map, Value};
 use validator::{ValidationError, ValidationErrors, ValidationErrorsKind};
 
@@ -43,7 +44,7 @@ use crate::rules::Rules;
 /// ```
 impl From<ValidationErrors> for PipeError {
     fn from(errors: ValidationErrors) -> Self {
-        PipeError::with_details("validation failed", validation_details(&errors))
+        PipeError::with_details(sentence::VALIDATION_FAILED, validation_details(&errors))
     }
 }
 

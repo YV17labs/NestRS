@@ -28,6 +28,13 @@ pub fn locales(input: TokenStream) -> TokenStream {
     ::nest_rs_codegen::reroot(locales::expand(input.into(), &this_crate())).into()
 }
 
+/// The framework's own sentences in the languages of `nest-rs-i18n`'s `locales/`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn shipped(_: TokenStream) -> TokenStream {
+    locales::shipped(&this_crate()).into()
+}
+
 /// The folder of the crate being compiled, which Cargo names.
 #[expect(
     clippy::disallowed_methods,

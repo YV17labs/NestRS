@@ -60,7 +60,7 @@ mod tests {
     use super::*;
 
     fn asked(lines: &[&str]) -> Option<&'static str> {
-        speak(vec!["de", "en", "fr", "fr-CA"], "de");
+        speak(vec!["de", "en", "fr", "fr-CA"], "de", |_| None);
         let mut headers = HeaderMap::new();
         for line in lines {
             headers.append(ACCEPT_LANGUAGE, line.parse().unwrap());

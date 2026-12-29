@@ -3,6 +3,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::str::FromStr;
 
+use nest_rs_core::__private::{Sentence, sentence};
 use nest_rs_pipes::PipeError;
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::{
@@ -57,11 +58,6 @@ impl<M> Page<M> {
     }
 }
 
-/// Why a cursor no page issued is refused, never the value a client sent: each
-/// edge says it after where it read the cursor, as it places a value its type
-/// refused.
-const NOT_A_CURSOR: &str = "not a cursor this endpoint issued";
-
 /// Where a keyset page starts: the last key of the page before.
 ///
 /// Its text is the key's own — a UUID's hyphenated form — so a client passes
@@ -109,7 +105,7 @@ impl FromStr for PageCursor {
     fn from_str(text: &str) -> Result<Self, PipeError> {
         Uuid::parse_str(text)
             .map(Self)
-            .map_err(|_| PipeError::new(NOT_A_CURSOR))
+            .map_err(|_| PipeError::new(sentence::NOT_A_CURSOR))
     }
 }
 
@@ -128,6 +124,11 @@ pub(crate) fn parse_after(after: Option<&str>) -> Result<Option<PageCursor>, Pip
     }
 }
 
+/// `template`, saying where a cursor was read, then why it is `refused`.
+fn because(template: &'static str, refused: &PipeError) -> Sentence {
+    Sentence::new(template, [("why", refused.message().to_owned().into())])
+}
+
 /// An `after` argument read at the GraphQL edge, a `#[crud]` list's or a
 /// relation's: its refusal is the `INVALID_ARGUMENT` field error a malformed
 /// id answers there, naming the argument as async-graphql names one its type
@@ -136,12 +137,8 @@ pub(crate) fn parse_after(after: Option<&str>) -> Result<Option<PageCursor>, Pip
 pub fn graphql_page_cursor(after: Option<&str>) -> async_graphql::Result<Option<PageCursor>> {
     parse_after(after).map_err(|refused| {
         nest_rs_graphql::problem_error(
-            &nest_rs_core::Problem::new(400, nest_rs_core::code::INVALID_ARGUMENT).with_detail(
-                format!(
-                    r#"Invalid value for argument "after", {}"#,
-                    refused.message()
-                ),
-            ),
+            &nest_rs_core::Problem::new(400, nest_rs_core::code::INVALID_ARGUMENT)
+                .__saying(because(sentence::AFTER_ARGUMENT, &refused)),
         )
     })
 }
@@ -259,9 +256,8 @@ impl PageParams {
     /// The page's start: `None` when `after` is absent or empty, the refusal
     /// when it is not a cursor a page issued, naming the query parameter.
     pub fn cursor(&self) -> Result<Option<PageCursor>, PipeError> {
-        parse_after(self.after.as_deref()).map_err(|refused| {
-            PipeError::new(format!("query parameter `after`: {}", refused.message()))
-        })
+        parse_after(self.after.as_deref())
+            .map_err(|refused| PipeError::__saying(because(sentence::AFTER_PARAMETER, &refused)))
     }
 }
 

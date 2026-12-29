@@ -168,6 +168,18 @@ impl Catalog {
         Some((file, Sentence::Forms(forms_said.collect())))
     }
 
+    /// The sentences of `section`: each one's language, its key and what it says.
+    pub(crate) fn section(&self, section: &str) -> Vec<(&str, &str, &str)> {
+        let under = format!("{section}.");
+        let mut sentences = Vec::new();
+        for File { language, said, .. } in &self.files {
+            sentences.extend(said.iter().filter_map(|(key, text)| {
+                Some((language.as_str(), key.strip_prefix(&under)?, text.as_str()))
+            }));
+        }
+        sentences
+    }
+
     /// The file a sentence missing from `language` belongs in.
     pub(crate) fn home(&self, language: &str, key: &str) -> String {
         let section = key.split_once('.').map_or(key, |(section, _)| section);

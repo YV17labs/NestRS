@@ -50,6 +50,25 @@ pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
     }
 }
 
+/// The section of the framework's own sentences, each keyed by its English text.
+const FRAMEWORK: &str = "nest_rs";
+
+/// The framework's own sentences the crate at `root` says.
+pub(crate) fn shipped(root: &Path) -> TokenStream {
+    let refuse = |why: &str| syn::Error::new(Span::call_site(), why).into_compile_error();
+    match Catalog::of(root) {
+        Ok(Some(catalog)) => {
+            let watched = watched(&catalog);
+            let worded = catalog.section(FRAMEWORK).into_iter();
+            let worded =
+                worded.map(|(language, english, said)| quote!((#language, #english, #said)));
+            quote!({ #watched &[#(#worded),*] })
+        }
+        Ok(None) => refuse("no `locales/`"),
+        Err(why) => refuse(&why),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;

@@ -19,6 +19,7 @@ mod http;
 mod languages;
 mod module;
 mod sentence;
+mod wording;
 
 pub use config::I18nConfig;
 pub use error::I18nError;

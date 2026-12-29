@@ -9,6 +9,7 @@ use nest_rs_core::{Composition, Container, anyhow};
 
 use crate::config::I18nConfig;
 use crate::error::I18nError;
+use crate::wording;
 
 /// What a module says of its crate's `locales/`, submitted by `#[module]`.
 pub struct Locales {
@@ -39,7 +40,7 @@ pub(crate) fn wire(container: &Container) -> anyhow::Result<()> {
         .collect();
     let languages = spoken(&speakers)?;
     let default = default_of(&languages, config.default_locale.as_deref())?;
-    speak(languages, default);
+    speak(languages, default, wording::say);
     Ok(())
 }
 

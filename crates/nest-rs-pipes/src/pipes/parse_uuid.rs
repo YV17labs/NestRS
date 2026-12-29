@@ -1,3 +1,4 @@
+use nest_rs_core::__private::sentence;
 use uuid::Uuid;
 
 use crate::{PipeError, pipe::Pipe};
@@ -15,7 +16,7 @@ impl Pipe for ParseUuid {
         reason = "the refusal is the client's 400: it names the expected shape, never a parser's internals"
     )]
     fn transform(input: String) -> Result<Uuid, PipeError> {
-        Uuid::parse_str(&input).map_err(|_| PipeError::new("must be a valid UUID"))
+        Uuid::parse_str(&input).map_err(|_| PipeError::new(sentence::NOT_A_UUID))
     }
 }
 

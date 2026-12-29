@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::error::Error;
 use std::fmt;
 
-use nest_rs_core::__private::{Withheld, find_in_chain, withheld_over};
+use nest_rs_core::__private::{Sentence, Withheld, find_in_chain, sentence, withheld_over};
 use nest_rs_core::{
     Code, DecodeError, Failure, Handler, OPAQUE_CLIENT_MESSAGE, Problem, ServedAddress, ToProblem,
     code,
@@ -369,7 +369,12 @@ impl WsReply {
     /// at `debug` on `nest_rs::ws`: the client's error, which the message's
     /// line files.
     pub fn pipe_error(event: &str, what: &str, error: PipeError) -> WsReply {
-        let message = format!("invalid {what} for `{event}`: {}", error.message());
+        let refused = [
+            ("what", what.to_owned().into()),
+            ("event", event.to_owned().into()),
+            ("why", error.problem().client_message()),
+        ];
+        let message = Sentence::new(sentence::MESSAGE_REFUSED, refused).said();
         tracing::debug!(
             target: crate::TARGET,
             path = crate::gateway::served_path().as_deref(),

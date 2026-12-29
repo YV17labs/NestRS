@@ -1333,7 +1333,7 @@ mod tests {
 
     /// What a job pushed under `fut`'s language, carrying `baggage`, is sealed with.
     async fn pushed_in(locale: Option<&str>, baggage: Option<&str>) -> Value {
-        speak(vec!["en", "fr", "fr-CA"], "en");
+        speak(vec!["en", "fr", "fr-CA"], "en", |_| None);
         let push = async { seal(json!({}), JobId::mint(), None) };
         let sealed = under(Correlation::minted(None), async {
             match locale {
@@ -1390,7 +1390,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_speaks_a_member_naming_one_of_its_languages_and_no_other() {
-        speak(vec!["en", "fr"], "en");
+        speak(vec!["en", "fr"], "en", |_| None);
         for (baggage, spoken) in [
             ("region=eu, locale = fr-BE ;ttl=60", "fr"),
             ("locale=klingon", "en"),

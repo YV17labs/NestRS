@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use nest_rs_core::__private::short_type_name;
+use nest_rs_core::__private::{Sentence, sentence, short_type_name};
 
 use crate::{PipeError, pipe::Pipe};
 
@@ -17,9 +17,13 @@ impl<T: FromStr> Pipe for Parse<T> {
         reason = "the refusal is the client's 400: it names the expected shape, never a parser's internals"
     )]
     fn transform(input: String) -> Result<T, PipeError> {
-        input
-            .parse::<T>()
-            .map_err(|_| PipeError::new(format!("must be a valid {}", short_type_name::<T>())))
+        input.parse::<T>().map_err(|_| {
+            let wanted = short_type_name::<T>();
+            PipeError::__saying(Sentence::new(
+                sentence::NOT_PARSED,
+                [("type", wanted.into())],
+            ))
+        })
     }
 }
 

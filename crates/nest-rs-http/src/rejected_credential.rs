@@ -2,6 +2,7 @@
 
 use std::any::TypeId;
 
+use nest_rs_core::__private::said;
 use nest_rs_guards::{BearerErrorCode, Denial};
 
 use crate::problem::ProblemDetails;
@@ -59,7 +60,7 @@ impl RejectedCredential {
     /// challenge it would have stamped.
     pub(crate) fn deferred(&self) -> Response {
         let mut response = ProblemDetails::unauthorized()
-            .with_detail(self.client_message.clone())
+            .with_detail(said(&*self.client_message))
             .into_response();
         if let Some(code) = self.bearer_error {
             crate::challenge::stamp_bearer_error_on(response.headers_mut(), code);

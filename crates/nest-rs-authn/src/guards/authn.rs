@@ -6,7 +6,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
 
-use nest_rs_core::__private::{Locale, MetaValue, TenantId, field, short_type_name, shorten};
+use nest_rs_core::__private::{
+    Locale, MetaValue, TenantId, field, sentence, short_type_name, shorten,
+};
 use nest_rs_core::{
     AmbientValue, Container, ContainerBuilder, Discoverable, Layer, Net, Posture,
     ProviderResidency, Unanswered, UnitContext, async_trait, within,
@@ -17,7 +19,7 @@ use nest_rs_http::__private::RejectedCredential;
 use nest_rs_http::HttpView;
 
 use crate::PrincipalIdentity;
-use crate::error::{AuthError, UNAVAILABLE, UnansweredError};
+use crate::error::{AuthError, UnansweredError};
 use crate::strategy::{AUTHENTICATE_TIMEOUT, Strategy};
 
 /// The edge this guard authenticates on: `http` whichever edge the request is
@@ -297,7 +299,7 @@ pub async fn authenticate<S: Strategy>(
                     },
                 ),
             };
-            let denial = Denial::unavailable(None, UNAVAILABLE)
+            let denial = Denial::unavailable(None, sentence::AUTHENTICATION_UNAVAILABLE)
                 .with_reason(reason)
                 .with_source(cause);
             return Ok(Verdict::Unavailable(denial));

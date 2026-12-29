@@ -283,7 +283,10 @@ guard, filter or interceptor loop of its own.
     a sentence written for the client, never an error's `Display`: HTTP's
     `HttpError::new(e, status)` and a `ResponseError` writing no
     `as_response` answer the status's problem with none, and the edge's own
-    refusals write theirs. GraphQL holds the rule at
+    refusals write theirs. A sentence of the framework's is built in English and
+    said in the reader's language where the answer is written alone (core's
+    `said`), so no line holds one said; what a program reads — a code, a title, a
+    challenge, a decode report — stays English. GraphQL holds the rule at
     compile time: async-graphql's `custom-error-conversion` is on, so a `?`
     cannot turn a foreign error's `Display` into a client message. An
     `Opaque` trait beside the edge's error type says the same at a call

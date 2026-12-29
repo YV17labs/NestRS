@@ -14,7 +14,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use http::{HeaderValue, StatusCode, header};
 use nest_rs_core::__private::{
-    GuardStage, Pending, ResolvedLayer, install_pending, new_unit_context, pending_of,
+    GuardStage, Pending, ResolvedLayer, install_pending, new_unit_context, pending_of, said,
     take_pending, withhold_from_reads,
 };
 use nest_rs_core::{AmbientValue, DenialDocument, Failure, Handler, UnitContext};
@@ -433,7 +433,7 @@ pub(crate) fn denial_response(denial: &Denial) -> Response {
         StatusCode::from_u16(denial.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut problem = ProblemDetails::about_blank(status).with_code(denial_code(denial));
     if status.is_client_error() {
-        problem = problem.with_detail(denial.message().to_owned());
+        problem = problem.with_detail(said(denial.message()));
     }
     let mut response = problem.into_response();
     // RFC 6750 §3/§3.1: a rejected credential names its code. Not gated on the

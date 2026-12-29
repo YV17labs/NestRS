@@ -29,9 +29,9 @@ pub fn denial_to_mcp_error(denial: Denial) -> McpError {
     // answer, which JSON-RPC files under its internal error, with the reason
     // and the wait a client acts on.
     if denial.http_status() == 503 {
-        return McpError::internal_error(client_message(&denial).to_owned(), data);
+        return McpError::internal_error(client_message(&denial).into_owned(), data);
     }
-    McpError::invalid_request(client_message(&denial).to_owned(), data)
+    McpError::invalid_request(client_message(&denial).into_owned(), data)
 }
 
 #[cfg(test)]

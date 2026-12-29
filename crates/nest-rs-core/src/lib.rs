@@ -172,6 +172,7 @@ mod row_probe;
 mod said_errors;
 mod scope;
 mod secret;
+mod sentence;
 mod served_address;
 mod site;
 mod stderr_lines;
@@ -363,6 +364,7 @@ pub mod __private {
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;
+    pub use crate::sentence::{Sentence, Words, constants as sentence, said, sentences};
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,
         declare_site,

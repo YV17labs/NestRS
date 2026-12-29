@@ -1,6 +1,7 @@
 [orders]
 confirmed = "Zamówienie %{id} potwierdzone."
 greeting = "Cześć."
+closed = "Sklep jest zamknięty."
 total = "%{total} € do zapłaty do %{day}."
 
 [orders.items]

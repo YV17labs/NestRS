@@ -88,7 +88,7 @@ pub enum ServiceError {
 impl fmt::Display for ServiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Validation(_) => "validation failed",
+            Self::Validation(_) => nest_rs_core::__private::sentence::VALIDATION_FAILED,
             Self::Db(_) => "database error",
             Self::Invalid(said)
             | Self::Conflict(said)

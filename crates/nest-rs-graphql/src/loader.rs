@@ -14,11 +14,10 @@
 //! of its shutdown window.
 
 use std::any::TypeId;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::Hash;
-use std::mem::DropGuard;
+use std::sync::Arc;
 
 use async_graphql::dataloader::Loader;
 use async_graphql::{Context, Request};
@@ -42,7 +41,7 @@ pub struct GraphqlLoaderRegistration {
     /// The `#[dataloader]` owner's type, read against the reachable providers.
     pub owner_type_id: fn() -> TypeId,
     /// Attach the owner's loaders to the request's data.
-    pub seed: fn(&Container, &DetachedWork, Request) -> Request,
+    pub seed: LoaderSeed,
 }
 
 inventory::collect!(GraphqlLoaderRegistration);
@@ -217,40 +216,52 @@ where
     }
 }
 
-/// `loader` for one request, its batches carried by `batches`.
-pub fn data_loader<L>(loader: L, batches: &DetachedWork) -> DataLoader<L> {
+/// What the batches of one request's loaders run in, captured where the request seeds them,
+/// before any field runs: whichever field triggers a batch, it runs as the request's.
+pub struct RequestBatches {
+    /// The `/graphql` mount's.
+    carried_by: DetachedWork,
+    /// What the request carries into a [`Batch`](Continuation::Batch) — its trace, the
+    /// caller's ability, the pool rather than its transaction. What a field adds to that
+    /// comes with its keys ([`JudgedKey`]).
+    unit: Option<RequestContinuation>,
+    /// The span of the unit whose identity a batch carries — the request's, outside the
+    /// operation's own — so the export files a batch where its lines do.
+    span: tracing::Span,
+}
+
+impl RequestBatches {
+    fn new(carried_by: DetachedWork, span: tracing::Span) -> Arc<Self> {
+        Arc::new(Self {
+            carried_by,
+            unit: RequestContinuation::capture(Continuation::Batch),
+            span,
+        })
+    }
+}
+
+/// `loader` for one request, its batches run in `batches`.
+pub fn data_loader<L>(loader: L, batches: &Arc<RequestBatches>) -> DataLoader<L> {
     DataLoader {
         batches: async_graphql::dataloader::DataLoader::new(Judged(loader), batch_spawner(batches)),
     }
 }
 
-/// The spawner a request's DataLoader batches run through, filed under
-/// `batches`.
-///
-/// async-graphql calls it on the resolver's task, inside `load_many`, so the
-/// capture taken there sees the request: the batch runs under what the request
-/// carries into a [`Batch`](Continuation::Batch) — its trace, the caller's
-/// ability, the pool rather than its transaction — whichever field triggered
-/// it. What a field adds to that comes with its keys ([`JudgedKey`]). Built where
-/// the request seeds its loaders, before any field runs, it holds the span of the
-/// unit whose identity the batch carries — the request's, outside the operation's
-/// own — so the export files a batch where its lines do.
+/// The spawner a request's DataLoader batches run through, in `batches`: async-graphql
+/// calls it inside the `load_many` of the first field to ask.
 fn batch_spawner(
-    batches: &DetachedWork,
+    batches: &Arc<RequestBatches>,
 ) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
-    let batches = batches.clone();
-    let span = SEEDING
-        .with_borrow(Option::clone)
-        .unwrap_or_else(tracing::Span::current);
+    let batches = Arc::clone(batches);
     move |batch| {
-        let batch = match RequestContinuation::capture(Continuation::Batch) {
-            Some(carried) => Either::Left(carried.scope(batch)),
+        let batch = match &batches.unit {
+            Some(unit) => Either::Left(unit.scope(batch)),
             None => Either::Right(batch),
         };
-        let batch = nest_rs_core::panic::contain(batch.instrument(span.clone()));
-        let batches = batches.clone();
+        let batch = nest_rs_core::panic::contain(batch.instrument(batches.span.clone()));
+        let batches = Arc::clone(&batches);
         tokio::spawn(async move {
-            if let Some(Err(unwound)) = batches.run(batch).await {
+            if let Some(Err(unwound)) = batches.carried_by.run(batch).await {
                 nest_rs_core::contained_panic!(
                     target: crate::TARGET,
                     unwound.as_ref(),
@@ -262,18 +273,12 @@ fn batch_spawner(
 }
 
 /// The per-request seeding step of one reachable dataloader.
-type LoaderSeed = fn(&Container, &DetachedWork, Request) -> Request;
+type LoaderSeed = fn(&Container, &Arc<RequestBatches>, Request) -> Request;
 
 /// The span a request's batches run in, put in its data by the operation's
 /// unit before it opens its own: a batch carries its outermost unit's
 /// identity, so it runs in that unit's span, never the operation's.
 pub(crate) struct BatchSpan(pub(crate) tracing::Span);
-
-thread_local! {
-    /// The [`BatchSpan`] of the request whose loaders are being seeded, for the
-    /// spawners built there; set around the seeding alone, which is synchronous.
-    static SEEDING: RefCell<Option<tracing::Span>> = const { RefCell::new(None) };
-}
 
 /// What seeds every discovered DataLoader into each GraphQL request.
 pub(crate) struct LoaderSeeds {
@@ -303,12 +308,14 @@ impl LoaderSeeds {
 
     /// `request`, holding a loader of each owner the app reaches.
     pub(crate) fn seed(&self, mut request: Request) -> Request {
-        let held = held_by::<BatchSpan>(&request.data).map(|held| held.0.clone());
-        // An ancestor of the current span cannot be entered again, so the
-        // spawners read it off the seeding instead.
-        let _seeding = DropGuard::new(SEEDING.replace(held), |outer| SEEDING.set(outer));
+        if self.seeds.is_empty() {
+            return request;
+        }
+        let span = held_by::<BatchSpan>(&request.data)
+            .map_or_else(tracing::Span::current, |held| held.0.clone());
+        let batches = RequestBatches::new(self.batches.clone(), span);
         for seed in self.seeds.iter() {
-            request = seed(&self.container, &self.batches, request);
+            request = seed(&self.container, &batches, request);
         }
         request
     }
@@ -405,8 +412,6 @@ fn warn_unreachable_loaders(reachable: &ReachableProviders) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use async_graphql::registry::Registry;
 
     use super::*;
@@ -582,6 +587,11 @@ mod tests {
         assert!(!seeds.is_empty(), "and it is seeded rather than skipped");
     }
 
+    /// The batches of a request seeded where this runs.
+    fn batches() -> Arc<RequestBatches> {
+        RequestBatches::new(DetachedWork::new(), tracing::Span::none())
+    }
+
     /// A value the triggering unit carries, read back by the batch.
     #[derive(Debug, PartialEq)]
     struct Caller(&'static str);
@@ -593,14 +603,13 @@ mod tests {
         clippy::let_underscore_must_use,
         reason = "the test's receiver may already be gone"
     )]
-    async fn a_batch_runs_under_what_its_unit_carried_when_it_was_spawned() {
-        let spawner = batch_spawner(&DetachedWork::new());
+    async fn a_batch_runs_under_what_its_unit_carried_when_its_loader_was_seeded() {
         let correlation = nest_rs_core::Correlation::minted(None);
         let trace = correlation.trace_id();
         let (tx, rx) = tokio::sync::oneshot::channel();
         nest_rs_core::with_request_scope(None, correlation, async {
             nest_rs_core::with_ambient(Arc::new(Caller("alice")), async {
-                spawner(Box::pin(async move {
+                batch_spawner(&batches())(Box::pin(async move {
                     let _ = tx.send((
                         nest_rs_core::current_trace_id(),
                         nest_rs_core::ambient::<Caller>(),
@@ -645,7 +654,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_reader_s_refusal_fails_the_keys_it_asked_alone() {
-        let loader = data_loader(ReadBy, &DetachedWork::new());
+        let loader = data_loader(ReadBy, &batches());
         let correlation = || nest_rs_core::Correlation::minted(None);
         let under =
             |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
@@ -668,5 +677,29 @@ mod tests {
         assert_eq!((ada.get(&1), ada.get(&2)), (Some(&"ada"), Some(&"ada")));
         assert_eq!(bob, Ok(Some("bob")), "one key, read for each who asked it");
         assert_eq!(unjudged, Ok(Some("nobody")));
+    }
+
+    /// Work a field carries as a task holds that field's values as its own unit's.
+    #[tokio::test]
+    async fn the_first_field_to_ask_judges_no_other_s_keys() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (first, neighbour) = nest_rs_core::with_request_scope(None, correlation(), async {
+            let loader = data_loader(ReadBy, &batches());
+            let carried = async {
+                let task = nest_rs_core::TaskContext::current();
+                task.carry(loader.load_one(1)).await
+            };
+            let field = async {
+                tokio::join!(
+                    nest_rs_core::with_ambient(Arc::new(Reader("ada")), carried),
+                    loader.load_one(2),
+                )
+            };
+            nest_rs_core::with_request_scope(None, correlation(), field).await
+        })
+        .await;
+
+        assert_eq!(neighbour, Ok(Some("nobody")));
+        assert_eq!(first, Ok(Some("ada")));
     }
 }

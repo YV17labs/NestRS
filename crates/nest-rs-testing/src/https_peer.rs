@@ -15,7 +15,8 @@ use crate::tls::TestCertificate;
 /// An HTTPS peer on loopback, for a suite whose subject is an HTTP client — an
 /// app's own reqwest client, a middleware around it: one request per
 /// connection, each answered from its script in turn, the last answer again
-/// once the script ran out, and the head of every request kept. An answer's
+/// once the script ran out, and every request kept, its body included where it
+/// declares a length. An answer's
 /// body comes whole, cut short, stalled, or in two parts the suite lets
 /// through one at a time ([`release`](Self::release)), and its head carries
 /// the headers the suite gives it ([`PeerAnswer::header`]), whichever it is.
@@ -44,7 +45,7 @@ use crate::tls::TestCertificate;
 #[derive(Debug)]
 pub struct HttpsPeer {
     addr: SocketAddr,
-    heads: Arc<Mutex<Vec<RequestHead>>>,
+    requests: Arc<Mutex<Vec<PeerRequest>>>,
     /// Closed once the held-back parts are released: a closed semaphore wakes
     /// every part waiting on it, and each one that comes after.
     held_back: Arc<Semaphore>,
@@ -171,17 +172,21 @@ impl PeerAnswer {
     }
 }
 
-/// A request's line and its header lines, names lowercased.
+/// A request an [`HttpsPeer`] read: its line, its headers, names lowercased, and its
+/// body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct RequestHead {
+pub struct PeerRequest {
     /// The request line — `GET /parcels/42 HTTP/1.1`.
     pub line: String,
     /// Every header line, its name lowercased and both sides trimmed.
     pub headers: Vec<(String, String)>,
+    /// Its body, as long as its `content-length` declares; empty where it declares
+    /// none, a chunked one included.
+    pub body: Vec<u8>,
 }
 
-impl RequestHead {
+impl PeerRequest {
     /// The value of the header `name` (lowercase), the first when it repeats.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -190,6 +195,7 @@ impl RequestHead {
             .map(|(_, value)| value.as_str())
     }
 
+    /// The request `head` opens, its body still to read.
     fn read(head: &[u8]) -> Self {
         let text = String::from_utf8_lossy(head);
         let mut lines = text.lines();
@@ -199,6 +205,7 @@ impl RequestHead {
                 .filter_map(|line| line.split_once(':'))
                 .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_owned()))
                 .collect(),
+            body: Vec::new(),
         }
     }
 }
@@ -214,14 +221,14 @@ impl HttpsPeer {
             .await
             .expect("a loopback port");
         let addr = listener.local_addr().expect("its address");
-        let heads = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::new(Mutex::new(Vec::new()));
         let mut script: VecDeque<PeerAnswer> = script.into_iter().collect();
         if script.is_empty() {
             script.push_back(PeerAnswer::status(200));
         }
         let script = Arc::new(Mutex::new(script));
         let acceptor = certificate.acceptor(None);
-        let kept = Arc::clone(&heads);
+        let kept = Arc::clone(&requests);
         let held_back = Arc::new(Semaphore::new(0));
         let released = Arc::clone(&held_back);
         tokio::spawn(async move {
@@ -238,13 +245,31 @@ impl HttpsPeer {
                     };
                     let mut read = Vec::new();
                     let mut buf = [0_u8; 1024];
-                    while !read.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let ends = loop {
+                        if let Some(ends) = read.windows(4).position(|window| window == b"\r\n\r\n")
+                        {
+                            break ends + 4;
+                        }
                         match tls.read(&mut buf).await {
                             Ok(0) | Err(_) => return,
                             Ok(count) => read.extend_from_slice(&buf[..count]),
                         }
+                    };
+                    let mut request = PeerRequest::read(&read[..ends]);
+                    let declared = request
+                        .header("content-length")
+                        .and_then(|length| length.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let mut body = read.split_off(ends);
+                    while body.len() < declared {
+                        match tls.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(count) => body.extend_from_slice(&buf[..count]),
+                        }
                     }
-                    lock(&kept).push(RequestHead::read(&read));
+                    body.truncate(declared);
+                    request.body = body;
+                    lock(&kept).push(request);
                     let answer = {
                         let mut script = lock(&script);
                         if script.len() > 1 {
@@ -314,7 +339,7 @@ impl HttpsPeer {
         });
         Self {
             addr,
-            heads,
+            requests,
             held_back,
         }
     }
@@ -335,10 +360,9 @@ impl HttpsPeer {
         self.addr.port()
     }
 
-    /// The head of every request the peer read so far, in the order it read
-    /// them.
-    pub fn requests(&self) -> Vec<RequestHead> {
-        lock(&self.heads).clone()
+    /// Every request the peer read so far, whole, in the order it read them.
+    pub fn requests(&self) -> Vec<PeerRequest> {
+        lock(&self.requests).clone()
     }
 }
 
@@ -390,15 +414,17 @@ mod tests {
         }
     }
 
-    /// The head `answer` is given by a peer scripted with it, read off the
-    /// socket as it is written, up to the blank line ending it.
-    async fn head_of(answer: PeerAnswer) -> String {
+    /// The head of what `peer`, whose certificate is `authority`'s, answers `request`,
+    /// each read off the socket as it is written, up to the blank line ending it.
+    async fn head_answering(
+        peer: &HttpsPeer,
+        authority: &crate::TestAuthority,
+        request: &[u8],
+    ) -> String {
         use tokio_rustls::rustls::pki_types::pem::PemObject as _;
         use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
         use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-        let authority = crate::TestAuthority::new();
-        let peer = HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [answer]).await;
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(
             CertificateDer::pem_slice_iter(authority.pem().as_bytes()).map_while(Result::ok),
@@ -419,7 +445,7 @@ mod tests {
             )
             .await
             .expect("the peer's certificate is the authority's");
-        tls.write_all(b"GET /parcels/42 HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n")
+        tls.write_all(request)
             .await
             .expect("the request is written");
         let mut read = Vec::new();
@@ -433,6 +459,30 @@ mod tests {
             read.extend_from_slice(&buf[..count]);
         };
         String::from_utf8(read[..ends].to_vec()).expect("a head is text")
+    }
+
+    /// The head `answer` is given by a peer scripted with it.
+    async fn head_of(answer: PeerAnswer) -> String {
+        let authority = crate::TestAuthority::new();
+        let peer = HttpsPeer::answering(&authority.server(&["127.0.0.1"]), [answer]).await;
+        let request = b"GET /parcels/42 HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n";
+        head_answering(&peer, &authority, request).await
+    }
+
+    /// A chunked body declares no length, so the peer waits for none of it.
+    #[tokio::test]
+    async fn a_request_declaring_no_length_is_kept_with_an_empty_body_and_answered() {
+        let authority = crate::TestAuthority::new();
+        let peer = HttpsPeer::answering(&authority.server(&["127.0.0.1"]), []).await;
+        let request = b"POST /parcels HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n\
+            8\r\na parcel\r\n0\r\n\r\n";
+        let head = head_answering(&peer, &authority, request).await;
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+        let [kept] = &peer.requests()[..] else {
+            panic!("one request");
+        };
+        assert_eq!(kept.header("transfer-encoding"), Some("chunked"));
+        assert_eq!(kept.body, b"");
     }
 
     /// Each answer writes the headers it carries in its head, beside the
@@ -469,7 +519,7 @@ mod tests {
     #[test]
     fn a_head_reads_its_line_and_its_headers_by_lowercased_name() {
         let head =
-            RequestHead::read(b"POST /parcels HTTP/1.1\r\nIdempotency-Key: k\r\nX-A:  b \r\n\r\n");
+            PeerRequest::read(b"POST /parcels HTTP/1.1\r\nIdempotency-Key: k\r\nX-A:  b \r\n\r\n");
         assert_eq!(head.line, "POST /parcels HTTP/1.1");
         assert_eq!(head.header("idempotency-key"), Some("k"));
         assert_eq!(head.header("x-a"), Some("b"));

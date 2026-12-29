@@ -2197,6 +2197,19 @@ pub(crate) mod __private {
         builder.stood_in_for(keys)
     }
 
+    /// Whether what registers `provides` says it reads `input`, itself or through what it
+    /// reads: for a port's `register`, once every factory ran.
+    pub fn reads_through(builder: &ContainerBuilder, provides: TypeId, input: TypeId) -> bool {
+        let (mut left, mut seen) = (vec![provides], HashSet::new());
+        while let Some(key) = left.pop() {
+            if seen.insert(key) {
+                let of_key = builder.reads.iter().filter(|it| it.provides.contains(&key));
+                left.extend(of_key.flat_map(|it| &it.inputs));
+            }
+        }
+        seen.contains(&input)
+    }
+
     /// Stand a test's override in for the provider `provider`, named `name`
     /// and built under `scope`, which registers `keys`, each with its type's
     /// name: each overridden key is claimed, the others are left absent, and

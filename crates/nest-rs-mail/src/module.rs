@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
 use nest_rs_core::__private::{
-    close_bound, instance_phrase, overrides_any, stand_in, typed_import, yielding,
+    close_bound, instance_phrase, overrides_any, reads_through, stand_in, typed_import, yielding,
 };
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance, Module,
@@ -163,9 +163,15 @@ impl<I: Instance> Module for MailModule<I> {
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        builder
+        let own = TypeId::of::<Arc<dyn MailTransport<I>>>();
+        let reads_config = reads_through(&builder, own, TypeId::of::<I::Of<MailConfig>>());
+        let builder = builder
             .provide_meta(OpenedMailer::of::<I>())
-            .provide_wiring("nest_rs::mail::mailers", mailer::wire::<I>)
+            .provide_wiring("nest_rs::mail::mailers", mailer::wire::<I>);
+        if reads_config {
+            return builder;
+        }
+        builder.provide_wiring("nest_rs::mail::unread", mailer::report_unread::<I>)
     }
 }
 

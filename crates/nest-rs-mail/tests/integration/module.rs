@@ -613,6 +613,72 @@ async fn each_setting_beside_a_listed_transport_is_said_once_to_be_read_by_nothi
     logs.expect_none(nest_rs_mail::TARGET, UNREAD);
 }
 
+/// An app's client over the server the mailer's settings name.
+#[injectable]
+struct RelayClient {
+    #[inject]
+    _config: Arc<MailConfig>,
+}
+
+#[injectable]
+struct RelayMailTransport {
+    #[inject]
+    _client: Arc<RelayClient>,
+}
+
+#[async_trait]
+impl<I: Instance> MailTransport<I> for RelayMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [MailModule],
+    providers = [RelayMailTransport as dyn MailTransport, RelayClient],
+)]
+struct RelayedModule;
+
+#[module(
+    imports = [
+        MailModule::for_root(in_memory()),
+        MailModule::for_root((Newsletter, MailConfig {
+            url: "smtps://marked.test".into(),
+            ..sending()
+        })),
+    ],
+    providers = [RelayMailTransport as dyn MailTransport<Newsletter>, RelayClient],
+)]
+struct RelayedForNewsletter;
+
+#[tokio::test]
+async fn a_transport_that_reads_its_mailer_s_settings_leaves_none_to_say() {
+    let logs = LogCapture::install();
+    let of_a_server = MailConfig {
+        url: "smtps://marked.test".into(),
+        ..sending()
+    };
+    HeadlessApp::builder()
+        .provide(of_a_server)
+        .module::<RelayedModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    logs.expect_none(nest_rs_mail::TARGET, UNREAD);
+
+    HeadlessApp::builder()
+        .module::<RelayedForNewsletter>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let line = logs.expect_one(nest_rs_mail::TARGET, UNREAD);
+    assert_eq!(line.field("instance").as_deref(), Some("newsletter"));
+}
+
 /// Another vendor's.
 #[injectable]
 struct OtherMailTransport {

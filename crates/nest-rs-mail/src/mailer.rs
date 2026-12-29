@@ -172,7 +172,7 @@ fn without_transport<I: Instance>() -> MissingDependencyError {
 /// Give `I`'s mailer what exists only once every provider does: the transport the app
 /// lists, the token source it signs in by, the storage its files are read from, the bus its
 /// events go on, and the servers its `FALLBACK` leads to. Then say what its mails are signed
-/// with, and what it leaves unread.
+/// with.
 pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let Some(mailer) = container.get::<Mailer<I>>() else {
         return Ok(());
@@ -196,15 +196,16 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     if let Some(signer) = mailer.signer() {
         signer.announce(mailer.own.instance());
     }
-    if mailer.own.is_the_apps() {
-        report_unread(container, &mailer)?;
-    }
     Ok(())
 }
 
 /// Name each setting nothing the mailer opens reads, beside a transport of the app's own:
 /// one environment may serve another binary that does, so none is refused.
-fn report_unread<I: Instance>(container: &Container, mailer: &Mailer<I>) -> anyhow::Result<()> {
+pub(crate) fn report_unread<I: Instance>(container: &Container) -> anyhow::Result<()> {
+    let mailer = container.get::<Mailer<I>>();
+    let Some(mailer) = mailer.filter(|mailer| mailer.own.is_the_apps()) else {
+        return Ok(());
+    };
     let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
     let config: &MailConfig = (*held).borrow();
     let instance = mailer.own.instance();

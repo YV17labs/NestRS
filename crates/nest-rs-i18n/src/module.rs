@@ -30,6 +30,17 @@ impl Module for I18nModule {
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        #[cfg(feature = "http")]
+        let builder = {
+            use nest_rs_core::__private::register_interceptor;
+            use nest_rs_http::HttpView;
+
+            use crate::http::I18nHttpInterceptor;
+
+            register_interceptor::<HttpView, I18nHttpInterceptor>(
+                builder.provide(I18nHttpInterceptor),
+            )
+        };
         builder.provide_wiring("nest_rs::i18n::languages", languages::wire)
     }
 }

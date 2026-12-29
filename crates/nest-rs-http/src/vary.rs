@@ -6,7 +6,7 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 
 /// Add `name` to `Vary`, unless it is already there or `Vary` is `*`; a value
 /// already set is kept, so each layer adds what it read.
-pub(crate) fn vary_on(headers: &mut HeaderMap, name: HeaderName) {
+pub fn vary_on(headers: &mut HeaderMap, name: HeaderName) {
     let varied = headers
         .get_all(VARY)
         .iter()

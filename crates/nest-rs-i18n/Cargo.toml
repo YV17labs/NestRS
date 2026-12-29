@@ -10,11 +10,17 @@ description = "Internationalization for NestRS: sentences checked as they compil
 keywords = ["framework", "nestrs", "i18n", "l10n", "translation"]
 categories = ["internationalization", "localization"]
 
+[features]
+# A request speaks its client's language: the umbrella's `http` turns it on beside `i18n`.
+http = ["dep:nest-rs-http"]
+
 [dependencies]
 nest-rs-core.workspace = true
 nest-rs-i18n-macros.workspace = true
 # `I18nModule` owns its `#[config]` `I18nConfig` (namespace `i18n`).
 nest-rs-config.workspace = true
+# The view a unit-stage interceptor reads the request and the answer through.
+nest-rs-http = { workspace = true, optional = true }
 icu_locale_core.workspace = true
 icu_plurals.workspace = true
 # Its filling of `%{name}`.

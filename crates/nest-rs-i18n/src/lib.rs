@@ -13,6 +13,8 @@
 
 mod config;
 mod error;
+#[cfg(feature = "http")]
+mod http;
 mod languages;
 mod module;
 mod sentence;

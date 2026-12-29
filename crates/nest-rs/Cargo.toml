@@ -71,6 +71,7 @@ http = [
     "pipes",
     "nest-rs-seaorm?/http",
     "nest-rs-authz?/http",
+    "nest-rs-i18n?/http",
     "nest-rs-testing?/http",
 ]
 # `pipes`: a config's custom rule, or its hand-written `Validate`, names

@@ -3308,6 +3308,7 @@ dependencies = [
  "icu_plurals",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-http",
  "nest-rs-i18n-macros",
  "nest-rs-testing",
  "parking_lot 0.13.0",
@@ -3320,7 +3321,9 @@ dependencies = [
 name = "nest-rs-i18n-fixture"
 version = "7.0.0"
 dependencies = [
+ "futures-util",
  "nest-rs",
+ "serde_json",
  "tokio",
 ]
 

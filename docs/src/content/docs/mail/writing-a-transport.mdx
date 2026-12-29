@@ -158,8 +158,11 @@ as its `backend`, your type's name by default.
 `written` is the mail as this API reads it:
 
 ```rust title="crates/features/src/mailpit/transport.rs"
-/// The mail as the API reads it: nothing it holds is left out.
+/// The mail as the API reads it: what it has no place for refuses the mail.
 fn written(delivery: &MailDelivery) -> Result<Value, MailError> {
+    if delivery.return_path().address() != delivery.from().address() {
+        return Err(MailError::permanent("the mail API takes no return path"));
+    }
     let mail = delivery.message();
     let message_id = delivery.message_id().to_string();
     let mut headers: BTreeMap<&str, &str> = mail.headers().collect();
@@ -203,7 +206,8 @@ fn file(file: &MailAttachment) -> Result<Value, MailError> {
 
 [`MailDelivery`](https://docs.rs/nest-rs-mail/latest/nest_rs_mail/struct.MailDelivery.html)
 holds who sends the mail, `from()`, and where a failed delivery is reported, `return_path()`,
-which this API has no place for. Its `message_id()` is the same on every attempt at one queued
+the sender unless `<PREFIX>_MAIL__RETURN_PATH` names another address. This API has no place for
+one, so `written` refuses the mail. `message_id()` is the same on every attempt at one queued
 mail: give it as the idempotency key of an API that takes one, since a mail is delivered
 [at least once](/mail/#recognizing-a-mail-sent-twice).
 
@@ -268,7 +272,8 @@ async fn answered(call: RequestBuilder) -> Result<Response, MailError> {
         | StatusCode::PAYLOAD_TOO_LARGE
         | StatusCode::UNPROCESSABLE_ENTITY => MailError::permanent(said),
         StatusCode::TOO_MANY_REQUESTS => MailError::transient(said),
-        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => MailError::unconfirmed(said),
+        StatusCode::SERVICE_UNAVAILABLE => MailError::unavailable(said),
+        _ if status.is_server_error() => MailError::unconfirmed(said),
         _ => MailError::unavailable(said),
     })
 }
@@ -278,11 +283,11 @@ async fn answered(call: RequestBuilder) -> Result<Response, MailError> {
 |---|---|---|---|
 | `permanent` | would refuse this mail again: an unknown address | a dead letter at once | is not asked |
 | `transient` | refused it for now: a limit on this mail | tries again | is asked |
-| `unavailable` | could not be used, and the mail cannot have left: an outage, a key an operator can mend | tries again | is asked, and this provider last for a while |
-| `unconfirmed` | was handed the mail and never said it took it | tries again | is not asked |
+| `unavailable` | could not be used, and the mail cannot have left: nobody reached, a `503`, a key an operator can mend | tries again | is asked, and this provider last for a while |
+| `unconfirmed` | was handed the mail and never said what it did with it: no answer, a `500` | tries again | is not asked |
 
-A `502` and a `504` come from a proxy, which may hide a mail that was accepted. Quote the
-status, never the body, which often repeats an address, and log nothing: the framework files
+Any `5xx` but a `503` may hide a mail that was accepted: the API failed past it, or a proxy in
+front gave up on its answer. Quote the status, never the body, which often repeats an address, and log nothing: the framework files
 the failure.
 
 ### Letting go at the close
@@ -352,9 +357,10 @@ certificate always.
 
 ### Knowing which settings still count
 
-`FROM`, `REPLY_TO`, `RETURN_PATH`, `HEADERS`, `REDIRECT_TO`, `FALLBACK` and
-`SEND_TIMEOUT_SECS` hold whatever the transport, and `MAX_CONNECTIONS` still bounds how many
-queued mails leave at once. The boot names each other one left set:
+`REDIRECT_TO`, `FALLBACK` and `SEND_TIMEOUT_SECS` hold whatever the transport, and
+`MAX_CONNECTIONS` still bounds how many queued mails leave at once. `FROM`, `REPLY_TO`,
+`HEADERS` and `RETURN_PATH` reach it in the delivery, for it to pass on or refuse. The boot
+names each other one left set:
 
 ```text frame="terminal"
  WARN nest_rs::mail: nothing the mailer opens reads this setting: the app binds a transport of its own variable="NESTRS_MAIL__URL" backend=mailpit
@@ -474,7 +480,8 @@ Script one answer for each status your provider gives, and hold each to its kind
 A test of the app keeps [`.mail_capture()`](/mail/#reading-what-the-app-sent), which takes the
 transport's place: it is not built, and none of its settings is asked for. It is built where
 a provider injects it by its own type, `Arc<MailpitTransport>`, and the mails still go to the
-capture; double that type with `override_value` where the test must not reach the provider.
+capture: seed its `MailpitConfig` with a peer's address, as above, where what that provider calls
+must not reach yours.
 
 Under a double, the sender of a mail is held to
 [the signed domain](/mail/deliverability/#signing-for-a-parent-domain) wherever the app sets a

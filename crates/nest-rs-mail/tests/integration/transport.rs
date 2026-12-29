@@ -11,8 +11,8 @@ use base64::prelude::BASE64_STANDARD;
 use nest_rs_config::{config, var_name};
 use nest_rs_core::{Secret, async_trait, injectable, module};
 use nest_rs_mail::{
-    MailAttachment, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailTransport,
-    Mailbox, Mailer, mail,
+    MailAttachment, MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt,
+    MailTransport, Mailbox, Mailer, mail,
 };
 use nest_rs_testing::{
     HeadlessApp, HttpsPeer, PeerAnswer, TestAppBuilder, TestAuthority, printed, wait_until,
@@ -105,13 +105,17 @@ async fn answered(call: RequestBuilder) -> Result<Response, MailError> {
         | StatusCode::PAYLOAD_TOO_LARGE
         | StatusCode::UNPROCESSABLE_ENTITY => MailError::permanent(said),
         StatusCode::TOO_MANY_REQUESTS => MailError::transient(said),
-        StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => MailError::unconfirmed(said),
+        StatusCode::SERVICE_UNAVAILABLE => MailError::unavailable(said),
+        _ if status.is_server_error() => MailError::unconfirmed(said),
         _ => MailError::unavailable(said),
     })
 }
 
-/// The mail as the API reads it: nothing it holds is left out.
+/// The mail as the API reads it: what it has no place for refuses the mail.
 fn written(delivery: &MailDelivery) -> Result<Value, MailError> {
+    if delivery.return_path().address() != delivery.from().address() {
+        return Err(MailError::permanent("the mail API takes no return path"));
+    }
     let mail = delivery.message();
     let message_id = delivery.message_id().to_string();
     let mut headers: BTreeMap<&str, &str> = mail.headers().collect();
@@ -289,13 +293,14 @@ async fn each_status_is_the_failure_it_means() {
         (413, "permanent"),
         (422, "permanent"),
         (429, "transient"),
+        (500, "unconfirmed"),
         (502, "unconfirmed"),
         (504, "unconfirmed"),
+        (524, "unconfirmed"),
         (401, "unavailable"),
         (403, "unavailable"),
         (404, "unavailable"),
         (408, "unavailable"),
-        (500, "unavailable"),
         (503, "unavailable"),
     ];
     let quoting = r#"{"Error":"ada@home.test is unknown-marked"}"#;
@@ -314,6 +319,21 @@ async fn each_status_is_the_failure_it_means() {
         }
     }
     assert_eq!(peer.requests().len(), means.len() + 1, "none is followed");
+}
+
+#[tokio::test]
+async fn a_return_path_the_api_has_no_place_for_refuses_the_mail() {
+    let authority = TestAuthority::new();
+    let peer = HttpsPeer::answering(&authority.server(&["127.0.0.1"]), []).await;
+    let app = app(&authority, peer.url("")).override_value(MailConfig {
+        return_path: Some("bounces@acme.test".parse().expect("an address")),
+        ..sending()
+    });
+    let app = app.build_headless().await.expect("boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let failed = mailer.send(shipped()).await.expect_err("it would be lost");
+    assert_eq!(kind(&failed), "permanent", "{failed:?}");
+    assert!(peer.requests().is_empty());
 }
 
 #[tokio::test]

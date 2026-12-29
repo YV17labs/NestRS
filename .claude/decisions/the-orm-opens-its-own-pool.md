@@ -92,10 +92,11 @@ what follows, then performance.
   error's chain, where the queue looks for it.
 - Where the transaction only read, a `COMMIT` nothing answers is a connection lost, worth another
   run: nothing it did can stand.
-- A `SELECT` may call a function that writes, so one holding SQL written out (`condition!`,
-  `expression!`, a computed value) is no read here: it is held to all that a write is, but for one
-  refused before it was sent, which called nothing. It costs a `BEGIN` and a `COMMIT` where its unit
-  has no transaction: correctness decides.
+- A `SELECT` may call a function that writes, so one holding SQL an app wrote (`condition!`,
+  `expression!`) is no read here: it is held to all that a write is, but for one refused before it
+  was sent, which called nothing. It costs a `BEGIN` and a `COMMIT` where its unit has no
+  transaction: correctness decides. What the framework writes (`+`, `.len()`, `.append()`,
+  `.date_in()`) calls functions of `pg_catalog` that write nothing, and is a read.
 - A `COMMIT` of a transaction that failed is answered by an undo, with no error
   (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
   the savepoint is refused if the transaction failed. It costs no round trip.

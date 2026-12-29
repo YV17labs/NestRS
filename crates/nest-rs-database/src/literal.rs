@@ -31,14 +31,18 @@ impl<E> Literal<E> {
         self
     }
 
+    fn expr(self) -> Expr {
+        Expr::Literal(Box::new(Expr::Written(self.texts, self.slots)))
+    }
+
     /// The condition it writes.
     pub fn condition(self) -> Condition<E> {
-        Condition::new(Node::Holds(Expr::Written(self.texts, self.slots)))
+        Condition::new(Node::Holds(self.expr()))
     }
 
     /// The value it writes, which a field of type `T` would read.
     pub fn expression<T: ColumnType>(self) -> Expression<E, T> {
-        Expression::new(Expr::Written(self.texts, self.slots))
+        Expression::new(self.expr())
     }
 }
 

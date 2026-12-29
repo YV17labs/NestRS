@@ -8,7 +8,7 @@
 )]
 
 use nest_rs_database::__private::{BelongsTo, Entity, EntityInfo, LocalDateTime, Timestamp};
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 use super::Bench;
@@ -214,6 +214,48 @@ async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
              CREATE INDEX CONCURRENTLY post_org_id_idx ON post (org_id);\n\n\
              -- down\nDROP INDEX CONCURRENTLY post_org_id_idx;\n",
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_group_is_one_value_and_none_of_its_columns_is_given_a_default() {
+    #[column_group]
+    struct Size {
+        wide: i32,
+        high: Option<i32>,
+    }
+    const SMALL: Size = Size {
+        wide: 1,
+        high: None,
+    };
+    #[entity]
+    struct Post {
+        id: Uuid,
+        title: String,
+        votes: i32,
+        #[column(default = SMALL)]
+        cover: Size,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        said: &[
+            r#"Post.cover.wide: no column "cover_wide"; added as integer; to write: the cover_wide of each row that stands"#,
+            r#"Post.cover.high: no column "cover_high"; added as integer, may be null"#,
+        ],
+        written: &[(
+            "-- UPDATE post SET cover_wide = … WHERE cover_wide IS NULL;",
+            "UPDATE post SET cover_wide = 1 WHERE cover_wide IS NULL;",
+        )],
+        holds: "(SELECT count(*) = 9 FROM post WHERE cover_wide = 1 AND cover_high IS NULL)",
+        ..Change::of::<Post>(POST, POSTS)
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[1],
+        "-- to write: the cover_wide of each row of post that stands\n\
+         -- UPDATE post SET cover_wide = … WHERE cover_wide IS NULL;\n\n\
+         -- down\n-- nothing: the column leaves with the file that added it\n"
     );
 }
 

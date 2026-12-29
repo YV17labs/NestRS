@@ -6,7 +6,7 @@ use nest_rs_core::Secret;
 use nest_rs_database::__private::{
     Column, ColumnInfo, ColumnName, Entity, Expression, SqlType, Timestamp,
 };
-use nest_rs_orm_macros::{column_enum, entity};
+use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
@@ -128,7 +128,18 @@ impl Stage {
     const FIRST: Self = Self::Draft;
 }
 
+/// A group is one value: none of its columns has a default of its own.
+#[column_group]
+struct Size {
+    wide: i32,
+    high: Option<i32>,
+}
+
 const WEIGHT: i64 = 1 << 40;
+const SMALL: Size = Size {
+    wide: 1,
+    high: None,
+};
 const NIL: Uuid = Uuid::nil();
 const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -163,6 +174,10 @@ struct Parcel {
     host: IpAddr,
     #[column(default = f64::INFINITY)]
     limit: f64,
+    #[column(default = Size { wide: 1, high: None })]
+    size: Size,
+    #[column(default = SMALL)]
+    inner: Size,
     #[column(default = code())]
     rank: i32,
     #[column(default)]

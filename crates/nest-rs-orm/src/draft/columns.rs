@@ -194,14 +194,18 @@ pub(super) fn reads_unwritten(of: &str) -> String {
 
 const HOLDS_NONE: &str = "-- fails, and changes nothing, while a row holds none";
 
-/// The line giving the rows of `table` that stand their `column`, which the developer writes.
-pub(super) fn fill(reading: &Reading, table: &Name, column: &str) -> Piece {
+/// The line giving the rows of `table` that stand the column of `entity` at `place`, which the
+/// developer writes.
+pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Piece {
     let names = reading.names();
-    let (of, written) = (names.relation(table), names.one(column));
-    let line = format!(
-        "to write: the {column} of each row of {of} that stands; where one value is right for \
-         every row, #[column(default = …)] does it in one file"
-    );
+    let column = name(entity, place);
+    let (of, written) = (names.relation(table), names.one(&column));
+    let mut line = format!("to write: the {column} of each row of {of} that stands");
+    if !entity.columns[place].name.is_of_a_group() {
+        line.push_str(
+            "; where one value is right for every row, #[column(default = …)] does it in one file",
+        );
+    }
     let update = format!("-- UPDATE {of} SET {written} = … WHERE {written} IS NULL;");
     Piece {
         rehearsed: Some(Vec::new()),

@@ -399,7 +399,7 @@ impl Drafting {
                 let column = columns::name(entity, place);
                 let required = columns::require(reading, &table, &column);
                 if self.is_unfilled(&table, &column) {
-                    let fill = columns::fill(reading, &table, &column);
+                    let fill = columns::fill(reading, &table, entity, place);
                     let pieces = [fill].into_iter().chain(required).collect();
                     return Ok(Step {
                         settles: met,

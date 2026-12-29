@@ -18,6 +18,11 @@ impl ColumnName {
         }
     }
 
+    /// Whether it is one of a group's.
+    pub const fn is_of_a_group(&self) -> bool {
+        self.member.is_some()
+    }
+
     /// Its byte at `place`, where it has one.
     pub(crate) const fn byte(self, place: usize) -> Option<u8> {
         let column = self.column.as_bytes();

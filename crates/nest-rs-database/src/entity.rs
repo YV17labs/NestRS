@@ -106,8 +106,11 @@ pub struct EntityInfo {
 
 impl EntityInfo {
     /// The constant that fills the column at `place`, in SQL, where one does and SQL has a word for
-    /// it.
+    /// it. A group is one value, which no column of it has a part of as its default.
     pub fn constant(&self, place: usize) -> Option<String> {
+        if self.columns[place].name.is_of_a_group() {
+            return None;
+        }
         let mut row = Changeset::default();
         (self.constants)(&mut row);
         match row.given(&[self.columns[place].name]).next()? {

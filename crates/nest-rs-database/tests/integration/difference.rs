@@ -33,6 +33,9 @@ struct Post {
     title: String,
     slug: String,
     status: Status,
+    lang: Option<String>,
+    #[column(default = "calm")]
+    tone: Option<String>,
     votes: i32,
     #[column(generated)]
     words: i32,
@@ -123,6 +126,7 @@ fn unknown(name: &str) -> ColumnShape {
         nullable: true,
         generated: false,
         filled: false,
+        defaulted: false,
         readable: true,
     }
 }
@@ -130,7 +134,7 @@ fn unknown(name: &str) -> ColumnShape {
 #[test]
 fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold() {
     type Case = (fn(&mut TableShape), &'static [(&'static str, bool)]);
-    let cases: [Case; 30] = [
+    let cases: [Case; 31] = [
         (|_| {}, &[]),
         (
             |post| post.view = true,
@@ -191,6 +195,18 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             &[(
                 "Post.words: the column has no default, and an insert leaves it to the database",
                 true,
+            )],
+        ),
+        (
+            // What fills a new row stands over a default, and one no `None` can reach is no loss.
+            |post| {
+                post.columns
+                    .iter_mut()
+                    .for_each(|column| column.defaulted = true)
+            },
+            &[(
+                "Post.lang: the column has a default, and a `None` writes a null over it: mark the field `#[column(default)]` to leave it to the table",
+                false,
             )],
         ),
         (

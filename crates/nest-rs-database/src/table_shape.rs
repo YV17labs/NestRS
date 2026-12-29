@@ -41,6 +41,8 @@ pub struct ColumnShape {
     pub generated: bool,
     /// Whether the database fills it where a row is written without it.
     pub filled: bool,
+    /// Whether its table has a default for it; of an entity's, whether no insert is given it.
+    pub defaulted: bool,
     /// Whether the app's role reads it.
     pub readable: bool,
 }
@@ -92,6 +94,7 @@ impl From<&EntityInfo> for TableShape {
             nullable: column.nullable,
             generated: column.generated,
             filled: column.filled,
+            defaulted: !column.given,
             readable: true,
         });
         let foreign_keys = entity.relations.iter().map(|by| {

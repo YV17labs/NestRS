@@ -669,6 +669,7 @@ impl Column {
             let by_default = matches!(self.default, Some((_, None)));
             (generated || by_default).to_token_stream()
         };
+        let given = self.filler().is_none();
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
@@ -678,6 +679,7 @@ impl Column {
                 generated: #generated,
                 granted: #granted,
                 filled: #filled,
+                given: #given,
             }
         }
     }

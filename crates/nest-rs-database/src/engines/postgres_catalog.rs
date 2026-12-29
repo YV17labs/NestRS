@@ -70,6 +70,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                     AND conkey[1] = a.attnum),
             'generated', a.attgenerated <> '' OR a.attidentity = 'a',
             'filled', a.atthasdef OR a.attidentity <> '' OR d.typdefault IS NOT NULL OR c.triggered,
+            'defaulted', a.atthasdef OR d.typdefault IS NOT NULL,
             'readable', has_schema_privilege(c.relnamespace, 'USAGE')
                 AND has_schema_privilege(s.oid, 'USAGE')
                 AND has_column_privilege(c.oid, a.attnum, 'SELECT'))

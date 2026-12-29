@@ -57,6 +57,7 @@ mod blog {
         status: Status,
         votes: i32,
         currency: Currency,
+        lang: Option<String>,
         author_id: Uuid,
         #[relation(on_delete = cascade)]
         author: BelongsTo<User>,
@@ -85,7 +86,7 @@ const TABLES: &str = "
     CREATE TABLE post (
         id uuid PRIMARY KEY, org_id uuid NOT NULL, title text NOT NULL, slug text NOT NULL,
         status post_status NOT NULL, votes int NOT NULL, currency billing.currency NOT NULL,
-        author_id uuid NOT NULL REFERENCES \"user\" (id) ON DELETE CASCADE,
+        lang text, author_id uuid NOT NULL REFERENCES \"user\" (id) ON DELETE CASCADE,
         created_at timestamptz NOT NULL, deleted_at timestamptz
     );
     CREATE UNIQUE INDEX ON post (slug, org_id) INCLUDE (title) WHERE deleted_at IS NULL;
@@ -236,6 +237,7 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
         ALTER TYPE post_status ADD VALUE 'archived';
         ALTER TABLE post ADD note text, ADD seq int GENERATED ALWAYS AS IDENTITY,
             ADD legacy text NOT NULL;
+        ALTER TABLE post ALTER lang SET DEFAULT 'fr';
         ALTER TABLE billing.invoice ADD deleted_at timestamptz;
         DROP INDEX billing.invoice_ref_idx, post_author_id_idx;
         CREATE UNIQUE INDEX ON billing.invoice (ref) WHERE deleted_at IS NULL;
@@ -250,6 +252,7 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
         r#"Invoice: no field is "deleted_at": it reads the deleted rows too"#,
         "Invoice.reference: the unique index on (ref) leaves the deleted rows out",
         r#"Post.status: "post_status" has a label no variant reads, "archived""#,
+        "Post.lang: the column has a default, and a `None` writes a null over it: mark the field `#[column(default)]` to leave it to the table",
         r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
         "Post.author_id: no index on (author_id)",
         "Post.author_id: the foreign key is on delete restrict, and the relation says cascade",

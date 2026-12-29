@@ -637,58 +637,47 @@ async fn what_one_register_opened_closes_in_reverse_across_an_import_cycle() {
     assert!(logs.events_at(tracing::Level::WARN).is_empty());
 }
 
-struct Ledger(&'static str);
-struct Lines;
+/// Binds a line off the client it opens, or off the one already there, and closes the line.
+struct LineModule;
 
-struct LinesModule;
-
-impl Module for LinesModule {
+impl Module for LineModule {
     fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
-        saying::<Lines>(builder.provide_factory(|_| async { Ok(Lines) }), "Lines")
+        builder.provide_factory_dyn::<Client, dyn Line, _, _>(
+            |_| async { Ok(Client) },
+            |client| Arc::new(client),
+        )
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        builder
+        saying::<Arc<dyn Line>>(builder, "Line")
     }
 }
 
-/// Builds a ledger over the lines, whether or not a double holds its place.
-struct LedgerModule;
+/// Keeps the line it finds, and opens one where there is none.
+struct FallbackLineModule;
 
-impl Module for LedgerModule {
+impl Module for FallbackLineModule {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        let read = builder.snapshot().get::<Lines>();
-        assert!(read.is_some(), "the lines are open before any `register`");
-        builder
-            .provide(Ledger("Ledger"))
-            .provide_close::<Ledger, _, _>(|ledger| async move {
-                BY_WHAT_WAS_READ
-                    .lock()
-                    .expect("log mutex is not poisoned")
-                    .push(ledger.0);
-                Ok(())
-            })
+        let held = builder.snapshot().get_dyn::<dyn Line>();
+        let line = held.unwrap_or_else(|| Arc::new(Client));
+        saying::<Arc<dyn Line>>(builder.provide_dyn(line), "Line")
     }
 }
-
-#[module(imports = [LinesModule, LedgerModule])]
-struct LedgersModule;
 
 #[tokio::test]
-async fn what_a_register_built_under_a_double_is_closed_and_the_double_is_the_tests() {
-    let app = App::builder()
-        .module::<LedgersModule>()
-        .override_value(Ledger("the test's"))
-        .build()
-        .await
-        .expect("boots");
-    let held = app.container().get::<Ledger>().expect("provided");
-    assert_eq!(held.0, "the test's");
-
-    app.close().await;
-
-    assert_eq!(
-        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
-        ["Ledger", "Lines"],
-    );
+async fn what_the_app_or_a_test_handed_in_is_closed_by_neither_binding_nor_keeping_it() {
+    let line: Arc<dyn Line> = Arc::new(Client);
+    for app in [
+        App::builder()
+            .provide(Client)
+            .provide_dyn(line.clone())
+            .module::<LineModule>(),
+        App::builder()
+            .override_dyn(line)
+            .module::<FallbackLineModule>(),
+    ] {
+        app.build().await.expect("boots").close().await;
+    }
+    let closed = BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned");
+    assert!(closed.is_empty(), "{closed:?}");
 }

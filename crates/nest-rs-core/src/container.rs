@@ -17,7 +17,7 @@ use crate::access::{
     ModuleDescriptor, ProviderDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle,
     unbuilt_cause,
 };
-use crate::close::{Displaced, InstallRecord, Reads};
+use crate::close::{InstallRecord, Reads};
 use crate::cycle_guard::{BuildStack, Cycle, CycleGuard};
 use crate::error::FactoryKind;
 use crate::factory_inputs::FactoryInputs;
@@ -438,13 +438,11 @@ where
     T: Any,
     D: ?Sized + Send + Sync + 'static,
 {
-    let (key, bound) = (TypeId::of::<Arc<D>>(), bind(value));
+    let key = TypeId::of::<Arc<D>>();
     if builder.contains(key) {
-        builder
-            .stand_down(key)
-            .provide_meta(Displaced(Arc::new(bound)))
+        builder.stand_down(key)
     } else {
-        builder.provide_dyn(bound)
+        builder.provide_dyn(bind(value))
     }
 }
 
@@ -653,7 +651,7 @@ impl ContainerBuilder {
     pub fn provide_arc<T: Any + Send + Sync>(mut self, value: Arc<T>) -> Self {
         self.record::<T>(ProviderScope::Singleton);
         if self.claim(TypeId::of::<T>()).is_some() {
-            return self.provide_meta(Displaced(value));
+            return self;
         }
         self.providers.insert(TypeId::of::<T>(), value);
         self
@@ -813,19 +811,14 @@ impl ContainerBuilder {
     /// Note the registration of `T` under `scope` by whatever is registering
     /// now ([`note`](Self::note)).
     fn record<T: ?Sized + 'static>(&mut self, scope: ProviderScope) {
-        let key = TypeId::of::<T>();
-        if self.note(key, std::any::type_name::<T>(), scope) {
-            // One under a double takes the place it is built at, not the double's.
-            if self.overrides(key) {
-                self.installed.retain(|it| *it != key);
-            }
-            self.installed.push(key);
+        if self.note(TypeId::of::<T>(), std::any::type_name::<T>(), scope) {
+            self.installed.push(TypeId::of::<T>());
         }
     }
 
     /// Note the registration of `key`, named `type_name`, under `scope` by
-    /// whatever is registering now, true when it is the key's first beside a
-    /// test's override. One holds the key until the first registration that would have
+    /// whatever is registering now, true when it is the key's first. A test's
+    /// override holds the key until the first registration that would have
     /// made it takes its place; a second registration of one type, whatever
     /// the two scopes and with an override or without, is kept for
     /// [`App`](crate::App) to refuse once the register phase ends, naming
@@ -835,7 +828,7 @@ impl ContainerBuilder {
         match self.origins.entry(key) {
             Entry::Occupied(mut first) if matches!(first.get().0, Origin::Override) => {
                 first.insert(second);
-                true
+                false
             }
             Entry::Occupied(first) => {
                 self.duplicates.push(DuplicateProvider {
@@ -921,7 +914,7 @@ impl ContainerBuilder {
     pub fn provide_dyn<T: ?Sized + Send + Sync + 'static>(mut self, value: Arc<T>) -> Self {
         self.record::<Arc<T>>(ProviderScope::Singleton);
         if self.claim(TypeId::of::<Arc<T>>()).is_some() {
-            return self.provide_meta(Displaced(Arc::new(value)));
+            return self;
         }
         self.providers
             .insert(TypeId::of::<Arc<T>>(), Arc::new(value));
@@ -1102,8 +1095,7 @@ impl ContainerBuilder {
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not
-    /// the module's to close and is skipped, while the `T` a `register` built
-    /// under that override is closed. An error is filed at `error`, a
+    /// the module's to close and is skipped. An error is filed at `error`, a
     /// close still waiting when the budget is spent is abandoned at `warn`, and
     /// the next close still starts.
     ///
@@ -2035,7 +2027,7 @@ pub(crate) mod __private {
     use std::collections::HashSet;
     use std::sync::{Arc, PoisonError};
 
-    use super::{Container, ContainerBuilder, Displaced, ImportSite, Importer};
+    use super::{Container, ContainerBuilder, ImportSite, Importer};
     use crate::access::{cycle_from, labelled};
     use crate::layer_chain::__private::SiteChains;
     use crate::module::{Collecting, DynamicModule, Registering};
@@ -2108,11 +2100,7 @@ pub(crate) mod __private {
         if builder.overrides(key) {
             return builder;
         }
-        let seeded = builder.get::<Arc<D>>();
         let mut builder = builder.install_override::<Arc<D>>(Arc::new(double));
-        if let Some(seeded) = seeded {
-            builder = builder.provide_meta(Displaced(seeded));
-        }
         builder.seats.insert(key);
         builder
     }

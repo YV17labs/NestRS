@@ -172,8 +172,11 @@ and copy them only into a workspace that was not scaffolded.
 | `AuthzGraphqlModule` | `EndpointGuards<GraphqlView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/graphql` request; every operation it carries runs under the ability they attached, the dataloader batches it triggers included |
 | `AuthzMcpModule` | `EndpointGuards<McpView, (AuthnGuard, AuthzGuard)>` | Both guards on each `/mcp` request; each tool call runs under the ability they attached |
 
-A resolver, a tool or a gateway's message whose own `AuthzGuard` names another policy
-answers what both policies grant.
+Every `AuthzGuard` over a unit holds, whatever their order: the pool's, a controller's, a
+route's, two in one `EndpointGuards`, a resolver's, a tool's or a message's. Where they name
+several policies, it answers what they all grant. A controller meant to open more than the
+others names its own guard under a pool listing authentication alone,
+`GlobalGuards<(AuthnGuard,)>`.
 
 A handler **without** the authz module imported has no request `Ability`, and every
 path fails closed: an `#[authorize]` gate refuses the boot, and a `Repo` read on the

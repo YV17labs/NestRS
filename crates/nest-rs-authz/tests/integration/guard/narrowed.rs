@@ -1,5 +1,6 @@
-//! Units whose hosts name a policy their request did not run, nested in one GraphQL
-//! operation: each runs under what every policy above it allows, one ability a policy.
+//! Units under several policies: an HTTP route its pool, its controller and its own guards
+//! cover, a request its endpoint runs two for, and what one GraphQL operation nests under hosts
+//! naming one its request did not run. Each runs under what every policy above it allows.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
@@ -19,7 +20,7 @@ use nest_rs_graphql::{
     DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
-use nest_rs_http::{EndpointGuards, HttpView};
+use nest_rs_http::{EndpointGuards, HttpView, Json, StatusCode, controller, routes};
 use nest_rs_testing::TestApp;
 use nest_rs_testing::graphql::GraphqlSocketBuilder;
 use nest_rs_testing::ws::{WsFrame, WsSocket};
@@ -110,6 +111,133 @@ impl AbilityFactory for NamelessRules {
 }
 
 type NamelessGuard = AuthzGuard<NamelessRules>;
+
+/// Grants nothing.
+#[injectable]
+#[derive(Default)]
+struct NoRules;
+
+impl AbilityFactory for NoRules {
+    type Actor = Reader;
+
+    fn define(&self, _reader: &Reader, _ability: &mut AbilityBuilder) {}
+}
+
+#[controller(path = "/whole")]
+#[use_guards(WholeGuard)]
+#[derive(Default)]
+struct WholeController;
+
+#[routes]
+impl WholeController {
+    #[get("/")]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Json<Widget> {
+        Json(gear())
+    }
+
+    #[get("/nameless")]
+    #[use_guards(NamelessGuard)]
+    #[authorize(Read, widget::Entity)]
+    async fn nameless(&self) -> Json<Widget> {
+        Json(gear())
+    }
+
+    #[get("/forced")]
+    #[force_guards(WholeGuard)]
+    #[authorize(Read, widget::Entity)]
+    async fn forced(&self) -> Json<Widget> {
+        Json(gear())
+    }
+
+    #[get("/open")]
+    #[public(Read, widget::Entity)]
+    async fn open(&self) -> Json<Widget> {
+        Json(gear())
+    }
+}
+
+#[controller(path = "/nameless")]
+#[use_guards(NamelessGuard)]
+#[derive(Default)]
+struct NamelessController;
+
+#[routes]
+impl NamelessController {
+    #[get("/whole")]
+    #[use_guards(WholeGuard)]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Json<Widget> {
+        Json(gear())
+    }
+}
+
+#[module(providers = [
+    IdentifiesReader,
+    WholeRules,
+    WholeGuard,
+    NamelessRules,
+    NamelessGuard,
+    NoRules,
+    AuthzGuard<NoRules>,
+    WholeController,
+    NamelessController,
+])]
+struct RoutesModule;
+
+#[module(
+    imports = [RoutesModule],
+    providers = [GlobalGuards<(IdentifiesReader,)>],
+)]
+struct NoPolicyPoolModule;
+
+#[module(
+    imports = [RoutesModule],
+    providers = [GlobalGuards<(IdentifiesReader, NamelessGuard)>],
+)]
+struct NamelessPoolModule;
+
+#[module(
+    imports = [RoutesModule],
+    providers = [GlobalGuards<(IdentifiesReader, AuthzGuard<NoRules>)>],
+)]
+struct GrantlessPoolModule;
+
+/// Whichever policy a route's pool, its controller and its own guards name, and in whatever
+/// order they run.
+#[tokio::test]
+async fn a_route_answers_what_every_policy_over_it_grants() {
+    let nameless = json!({ "id": 1, "name": null });
+    let whole = json!({ "id": 1, "name": "gear" });
+
+    let app = TestApp::for_module::<GrantlessPoolModule>()
+        .await
+        .expect("a controller naming its own policy boots under the pool's");
+    let refused = app.http().get("/whole").header("x-role", "reader");
+    refused.send().await.assert_status(StatusCode::FORBIDDEN);
+
+    let app = TestApp::for_module::<NamelessPoolModule>()
+        .await
+        .expect("a controller naming its own policy boots under the pool's");
+    for path in ["/whole", "/whole/forced"] {
+        let answered = app.http().get(path).header("x-role", "reader").send().await;
+        answered.assert_json(&nameless).await;
+    }
+    let visited = app.http().get("/whole/open").send().await;
+    visited.assert_json(&nameless).await;
+
+    let app = TestApp::for_module::<NoPolicyPoolModule>()
+        .await
+        .expect("a route naming a policy of its own boots");
+    for (path, answer) in [
+        ("/nameless/whole", &nameless),
+        ("/whole/nameless", &nameless),
+        ("/whole", &whole),
+    ] {
+        let answered = app.http().get(path).header("x-role", "reader").send().await;
+        answered.assert_json(answer).await;
+    }
+}
 
 /// The size of every batch the operations of one test ran.
 static BATCHES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -670,6 +798,12 @@ impl CratesResolver {
     }
 
     #[query]
+    #[public(Read, widget::Entity)]
+    async fn open_gear(&self) -> Widget {
+        gear()
+    }
+
+    #[query]
     #[authorize(Read, widget::Entity)]
     #[use_interceptors(FirstGear)]
     async fn first_crated_gear(&self) -> Vec<Widget> {
@@ -706,6 +840,45 @@ impl CratesResolver {
     ],
 )]
 struct CratesModule;
+
+#[module(
+    imports = [
+        GraphqlModule::for_root(GraphqlConfig { federation: true, ..GraphqlConfig::default() }),
+    ],
+    providers = [
+        WholeRules,
+        WholeGuard,
+        NamelessRules,
+        NamelessGuard,
+        IdentifiesReader,
+        EndpointGuards<GraphqlView, (IdentifiesReader, NamelessGuard, WholeGuard)>,
+        FirstGear,
+        CratesResolver,
+    ],
+)]
+struct TwoPoliciesModule;
+
+/// An operation reads under every policy its endpoint lists, the last one replacing none.
+#[tokio::test]
+async fn an_operation_answers_what_both_policies_of_its_endpoint_grant() {
+    let app = TestApp::for_module::<TwoPoliciesModule>()
+        .await
+        .expect("an endpoint naming two policies boots");
+
+    for role in ["reader", ""] {
+        let answered = query(&app, role, "{ openGear { id name } }").await;
+        assert_eq!(
+            answered,
+            json!({ "data": { "openGear": { "id": 1, "name": null } } }),
+        );
+    }
+    let answered = query(&app, "reader", "{ cratedGears { id name } }").await;
+    assert_eq!(
+        answered["data"]["cratedGears"],
+        json!([{ "id": 1, "name": null }, { "id": 2, "name": null }]),
+        "{answered}",
+    );
+}
 
 async fn next_message(socket: &mut WsSocket) -> Value {
     match socket.next_frame().await {

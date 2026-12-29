@@ -1667,6 +1667,15 @@ A developer runs it on their own machine, like every other provider
   wire``, as it did of the type spelled out.
   ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
   **Breaking** for a method answering one (upgrading, step 45).
+- **A route answers what every policy over it grants.** At a request, an `AuthzGuard` took the
+  place of the one before it: under a pool's policy granting nothing, a controller's granting
+  all answered `200`. Each now narrows what the request holds, as at a GraphQL field, an MCP
+  tool or a WebSocket message.
+  ([The modules](https://nestrs.dev/main/authz/#the-modules))
+  **Breaking** for an app writing two `AbilityFactory` types that meet on one request (the
+  pool's and a controller's, a controller's and a route's, two in one list, the pool's and an
+  endpoint's over a hand-written MCP handler), or replaying its `AuthzGuard` after another
+  principal was attached (upgrading, step 47).
 
 ### Fixed
 

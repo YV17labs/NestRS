@@ -513,13 +513,26 @@ struct UnnamedUnderThePool;
 ])]
 struct UnderTheUnnamedPool;
 
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    EndpointGuards<McpView, (ActorGuard, UnnamedGuard, AuthzGuard)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnderBothAtTheEndpoint;
+
 /// The pool folds into the operation's chain after its request ran the endpoint's guards, and
-/// neither gives back what the other withheld.
+/// neither gives back what the other withheld, nor does the last of two the endpoint lists.
 #[tokio::test]
 async fn a_column_the_pool_s_policy_or_the_endpoint_s_withholds_is_withheld() {
     for app in [
         TestApp::for_module::<UnnamedUnderThePool>().await,
         TestApp::for_module::<UnderTheUnnamedPool>().await,
+        TestApp::for_module::<UnderBothAtTheEndpoint>().await,
     ] {
         let app = app.expect("an endpoint naming its own policy boots under the pool");
         let whole = call_tool(app.http(), PATH, "whole", None).await;

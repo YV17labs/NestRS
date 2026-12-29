@@ -10,9 +10,9 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34 and 42, part of step 3, one entry
-each of steps 14, 17, 38, 41 and 44, two each of steps 19, 26 and 29, and three each of steps
-35, 36 and 40 change behaviour alone, so no compiler sends you there.
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42 and 47, part of step 3, one
+entry each of steps 14, 17, 38, 41 and 44, two each of steps 19, 26 and 29, and three each of
+steps 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
 
@@ -2318,6 +2318,35 @@ Complete it and your schema gains the field; drop it and the schema stays as it 
 
 **What to search for:** `derived(`
 
+## 47. Open a controller further than the pool at the root
+
+With one `AbilityFactory` there is nothing to edit. Where two met on a request, the last
+`AuthzGuard` bound answered alone; now it answers what they all grant.
+
+### Binding an ability guard on each controller
+
+A controller, or a route, meant to open more than the pool's policy names its own under a
+pool listing authentication alone:
+
+```diff lang="rust" title="apps/api/src/module.rs"
+-    providers = [GlobalGuards<(AuthnGuard, AuthzGuard)>],
++    providers = [GlobalGuards<(AuthnGuard,)>],
+```
+
+The pool's policy then holds only where it is named. List its guard on each controller and
+gateway it must still cover, and in each `EndpointGuards`: an endpoint left with another policy
+answers that one alone. A route meant to open more than its controller moves to a controller of
+its own.
+
+Left as it is, the controller answers `403`, fewer rows or a `null` column, visitors on
+`#[public(…)]` included.
+
+A `#[force_guards(AuthzGuard)]` replayed after a guard attached another principal answers what
+both principals are granted. Meant to widen, bind the guard attaching that principal ahead of
+the first `AuthzGuard`.
+
+**What to search for:** `impl AbilityFactory for`; one hit means nothing to edit
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2382,6 +2411,7 @@ Complete it and your schema gains the field; drop it and the schema stays as it 
 | A field reads fewer rows through a loader | [Step 44](#44-take-a-loader-from-nest_rsgraphql) |
 | The build says a row crosses no wire where a method answers an alias | [Step 45](#45-answer-the-wire-type-an-alias-hides) |
 | The build says `derived` names the field it serves and its type | [Step 46](#46-name-a-derived-field-and-its-type) |
+| A route answers `403`, fewer rows or a `null` column where two policies meet | [Step 47](#47-open-a-controller-further-than-the-pool-at-the-root) |
 
 ## Going further
 

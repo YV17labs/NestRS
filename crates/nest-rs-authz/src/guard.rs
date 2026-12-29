@@ -29,7 +29,11 @@ use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 /// The ability is attached for the rest of the request: on every edge, the reads
 /// it scopes run where the unit's posture names an entity or a capability, and
 /// nowhere else, and each wire row the unit answers is judged under it where it
-/// is built.
+/// is built. Another policy's guard on the same request, from the pool, a
+/// controller, a route or one list, replaces none: a row, a column or an action is
+/// granted where every one of them grants it, in whatever order they run. A
+/// controller meant to open more than the pool binds its own guard under a pool
+/// listing authentication alone.
 ///
 /// An app aliases it once at its authz module's root, as it does `AuthnGuard`:
 /// `pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;`.
@@ -87,13 +91,31 @@ fn misconfigured(malformed: MalformedRuleError) -> Denial {
         .with_source(malformed)
 }
 
-/// `built` attached for the rest of the unit.
-fn attach<F: AbilityFactory>(
+/// This policy's `rules`, held for the rest of the unit beside what it holds already: rules it
+/// holds change nothing, any other narrow it to what both allow.
+fn hold<F: AbilityFactory>(
     cx: &mut UnitContext<'_>,
-    built: Result<Ability, MalformedRuleError>,
+    rules: impl FnOnce(&UnitContext<'_>) -> Result<Ability, MalformedRuleError>,
 ) -> Result<(), Denial> {
-    let ability = Arc::new(built.map_err(misconfigured)?);
-    cx.attach(AmbientAbility::under(ability, vec![TypeId::of::<F>()]));
+    let policy = TypeId::of::<F>();
+    let held = cx.ambient::<AmbientAbility>();
+    let Some((held, ability)) = held.and_then(|held| held.ability().map(|own| (held, own))) else {
+        let ability = Arc::new(rules(cx).map_err(misconfigured)?);
+        cx.attach(AmbientAbility::under(ability, vec![policy]));
+        return Ok(());
+    };
+    let narrowed = if held.holds(policy) {
+        // A replay at the request, whose principal may be another by now.
+        held.narrowed_to(&ability, Arc::new(rules(cx).map_err(misconfigured)?))
+    } else {
+        let caller = Caller {
+            actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
+            scopes: cx.ambient::<GrantedScopes>(),
+        };
+        held.narrowed_by(&ability, policy, caller, || rules(cx))
+            .map_err(misconfigured)?
+    };
+    cx.__attach_shared(narrowed);
     Ok(())
 }
 
@@ -112,44 +134,32 @@ impl<F: AbilityFactory> Guard for AuthzGuard<F> {
             // work: its absence is a wiring defect.
             None => return Err(MissingAmbientError::of::<F::Actor>().into()),
         };
-        attach::<F>(cx, built)
+        hold::<F>(cx, |_| built)
     }
 
-    /// Read the ability the unit's request attached; a visitor's reaches no
-    /// federation root field, which states no posture its grant could answer to.
-    /// One holding no rule of this guard's policy is narrowed to what that policy
-    /// allows too, a visitor's to its visitor rules. With none, a `#[public]` unit
-    /// takes its actor's rules or the visitor's, as a `#[public]` route does; any
-    /// other is refused, for what its request ran.
+    /// Read the ability the unit's request attached, holding this guard's policy
+    /// too; a visitor's reaches no federation root field, which states no posture
+    /// its grant could answer to. With none, a `#[public]` unit takes its actor's
+    /// rules or the visitor's, as a `#[public]` route does; any other is refused,
+    /// for what its request ran.
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        let rules = |cx: &UnitContext<'_>| self.actor(cx).unwrap_or_else(|| self.visitor());
         let held = cx.ambient::<AmbientAbility>();
         if let Some((held, ability)) = held.and_then(|held| held.ability().map(|own| (held, own))) {
             if ability.is_visitor() && states_no_posture(cx) {
                 return Err(anonymous_denial());
             }
-            let policy = TypeId::of::<F>();
-            if held.holds(policy) {
+            if held.holds(TypeId::of::<F>()) {
                 return Ok(());
             }
-            let caller = Caller {
-                actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
-                scopes: cx.ambient::<GrantedScopes>(),
-            };
             let visits = ability.is_visitor() || cx.reflector().posture() == Posture::Public;
-            if caller.actor.is_none() && !visits {
+            if !visits && cx.ambient::<F::Actor>().is_none() {
                 return Err(anonymous_denial());
             }
-            let narrowed = held
-                .narrowed_by(&ability, policy, caller, || {
-                    self.actor(cx).unwrap_or_else(|| self.visitor())
-                })
-                .map_err(misconfigured)?;
-            cx.__attach_shared(narrowed);
-            return Ok(());
+            return hold::<F>(cx, rules);
         }
         if cx.reflector().posture() == Posture::Public {
-            let built = self.actor(cx).unwrap_or_else(|| self.visitor());
-            return attach::<F>(cx, built);
+            return hold::<F>(cx, rules);
         }
         let refused = Denial::unauthorized(match cx.edge() {
             _ if cx.ambient::<F::Actor>().is_some() => {

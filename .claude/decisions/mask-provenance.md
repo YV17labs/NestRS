@@ -680,6 +680,22 @@ A `#[field_resolver]` answering `&'static [&'static T]` is the one left bare, ru
 
 **Refused: the host's own policy in place of its request's.** It opens what the endpoint refuses.
 
+## 2026-12-29 — an HTTP request holds every policy its guards ran
+
+Security. The entry above left the request itself alone: each `AuthzGuard` at one took the place
+of the last, so a controller's policy opened what the pool's refused, a route's what its
+controller's did, and the second of two in one `EndpointGuards` gave `/graphql` and `/mcp` back
+what the first withheld. A guard at a request now narrows what the request holds, as at a unit
+it carries, whatever the order. Run again, it changes nothing for the same principal and holds
+both principals' rules for another. The owner agreed the break on 2026-12-28.
+
+**Refused:**
+
+- **A controller's policy in place of the pool's**: a pool covers every route, so what opens one
+  further is read where the pool is, a root listing authentication alone.
+- **An opt-out on the controller**: a new attribute for what that root already writes.
+- **`#[force_guards]` as that opening**: it replays a guard, and says nothing of the others.
+
 ## 2026-12-29 — a loader's key carries what judges the code asking for it
 
 Security. This supersedes the loaders of the 2026-12-25 entry, one set for each judgement

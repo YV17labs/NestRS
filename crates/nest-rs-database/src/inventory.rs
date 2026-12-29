@@ -4,7 +4,8 @@
 use nest_rs_core::__private::ModuleFolders;
 use nest_rs_core::{Container, UngatedDiscoveryError};
 
-use crate::entity::EntityInfo;
+use crate::column_name::ColumnName;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::relation::RelationInfo;
 use crate::sql::quoted;
 use crate::target::ORM;
@@ -49,22 +50,59 @@ pub(crate) fn standing_in(text: &str) -> Option<&'static EntityInfo> {
     })
 }
 
-/// The relations through which a row may point to one of `entity`'s table, each key once, beside
-/// the entity it is one of. They are every linked entity's, whichever modules the app imports: their
-/// rows stand in its database all the same.
-pub fn pointing_to(entity: &EntityInfo) -> Vec<(&'static EntityInfo, &'static RelationInfo)> {
-    let mut pointing: Vec<(&EntityInfo, &RelationInfo)> = Vec::new();
+/// A relation, and the entity it is one of.
+pub type Pointer = (&'static EntityInfo, &'static RelationInfo);
+
+/// The relations of every linked entity that `kept` keeps, each key once: a table's rows are the
+/// same whichever of its entities reads them. An app need not import their modules: their rows stand
+/// in its database all the same.
+fn relations(kept: impl Fn(Pointer) -> bool) -> Vec<Pointer> {
+    let key = |(of, by): Pointer| of.columns[by.key].name;
+    let mut relations: Vec<Pointer> = Vec::new();
     for LinkedEntity(info) in nest_rs_core::inventory::iter::<LinkedEntity>() {
         let from = info();
         for relation in from.relations {
-            let key = |of: &EntityInfo, relation: &RelationInfo| of.columns[relation.key].name;
-            let known = pointing
+            let one = (from, relation);
+            let known = relations
                 .iter()
-                .any(|(of, by)| of.table == from.table && key(of, by) == key(from, relation));
-            if (relation.target)().table == entity.table && !known {
-                pointing.push((from, relation));
+                .any(|known| known.0.table == from.table && key(*known) == key(one));
+            if !known && kept(one) {
+                relations.push(one);
             }
         }
     }
-    pointing
+    relations
+}
+
+/// A column of a table, and the relations through which a row may point to one of it by that column.
+pub type Pointed = (&'static ColumnInfo, Vec<Pointer>);
+
+/// The columns by which a row may point to one of `entity`'s table, each once: another entity of it
+/// may have another key.
+pub fn pointing_to(entity: &EntityInfo) -> Vec<Pointed> {
+    let mut pointed: Vec<Pointed> = Vec::new();
+    for pointer in relations(|(_, relation)| (relation.target)().table == entity.table) {
+        let column = pointer.1.found_by();
+        match pointed.iter_mut().find(|(by, _)| by.name == column.name) {
+            Some((_, pointers)) => pointers.push(pointer),
+            None => pointed.push((column, vec![pointer])),
+        }
+    }
+    pointed
+}
+
+/// A relation to an entity whose deleted rows stay, the entity it is one of, and the column of its
+/// table that says since when one is deleted.
+pub type Over = (Pointer, ColumnName);
+
+/// The relations by which a row of `entity`'s table may point to a deleted one.
+pub fn over(entity: &EntityInfo) -> Vec<Over> {
+    let deleted = |relation: &RelationInfo| {
+        let target = (relation.target)();
+        Some(target.columns[target.deleted_at?].name)
+    };
+    let own = relations(|(from, by)| from.table == entity.table && deleted(by).is_some());
+    let own = own.into_iter();
+    own.filter_map(|pointer| Some((pointer, deleted(pointer.1)?)))
+        .collect()
 }

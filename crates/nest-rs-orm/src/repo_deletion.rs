@@ -5,7 +5,7 @@ use std::iter;
 
 use nest_rs_database::__private::{
     Changeset, Criteria, Entity, EntityInfo, Lease, OnDelete, RelationInfo, RowFilter, RowReader,
-    Statement, Timestamp, Value, keyed, pointing_to,
+    Statement, Timestamp, Value, keyed, over, pointing_to,
 };
 
 use crate::error::RepoError;
@@ -37,11 +37,11 @@ impl RepoDeletion {
     ) -> Statement {
         match self {
             Self::Erase => Statement::delete(entity, reached.with_deleted(), asked),
-            Self::Stamp => {
-                let pointed = !pointing_to(entity).is_empty();
-                Statement::soft_delete(entity, reached, asked, at, pointed)
+            Self::Stamp => Statement::soft_delete(entity, reached, asked, at, &pointing_to(entity)),
+            Self::Restore => {
+                let reached = reached.deleted_alone();
+                Statement::restore(entity, reached, asked, at, &pointing_to(entity))
             }
-            Self::Restore => Statement::restore(entity, reached.deleted_alone(), asked, at),
         }
     }
 
@@ -121,6 +121,23 @@ struct Walk<'l> {
 /// The key of a row, a value for each of its columns.
 type Key = Vec<Value>;
 
+/// What a row holds in each column others point to one of its table by, as `pointing_to` orders them.
+type PointedBy = Vec<Value>;
+
+/// A row given back.
+struct Restored {
+    key: Key,
+    /// Since when it was deleted.
+    since: Timestamp,
+    by: PointedBy,
+}
+
+/// What `by` holds in the column at `place`, where some row may point to it.
+fn held_at(by: &PointedBy, place: usize) -> Option<Value> {
+    let held = by.get(place).cloned();
+    held.filter(|held| !matches!(held, Value::Null(_)))
+}
+
 /// Whether deleting the row that `relation`, one of `from`'s, points to deletes the one pointing.
 fn cascades(from: &EntityInfo, relation: &RelationInfo) -> bool {
     relation.on_delete == OnDelete::Cascade && from.deleted_at.is_some()
@@ -136,18 +153,21 @@ impl Walk<'_> {
         let mut taken = Vec::new();
         let count = self.stamped(entity, first, &mut taken).await?;
         let mut held = Vec::new();
-        while let Some((entity, keys)) = taken.pop() {
-            for (from, relation) in pointing_to(entity) {
-                let mut asked = Criteria::default();
-                asked.pointing(from, relation, keys.clone());
-                if cascades(from, relation) {
-                    let every = RowFilter::unscoped();
-                    let next = RepoDeletion::Stamp.statement(from, every, asked, self.at);
-                    self.stamped(from, next, &mut taken).await?;
-                } else if relation.on_delete == OnDelete::SetNull {
-                    self.emptied(from, relation, asked).await?;
-                } else {
-                    held.push((from, relation, asked));
+        while let Some((entity, rows)) = taken.pop() {
+            for (place, (_, pointers)) in pointing_to(entity).into_iter().enumerate() {
+                let keys: Vec<Value> = rows.iter().filter_map(|by| held_at(by, place)).collect();
+                for (from, relation) in pointers {
+                    let mut asked = Criteria::default();
+                    asked.pointing(from, relation, keys.clone());
+                    if cascades(from, relation) {
+                        let every = RowFilter::unscoped();
+                        let next = RepoDeletion::Stamp.statement(from, every, asked, self.at);
+                        self.stamped(from, next, &mut taken).await?;
+                    } else if relation.on_delete == OnDelete::SetNull {
+                        self.emptied(from, relation, asked).await?;
+                    } else {
+                        held.push((from, relation, asked));
+                    }
                 }
             }
         }
@@ -161,21 +181,23 @@ impl Walk<'_> {
         Ok(count)
     }
 
-    /// Delete the rows of `entity` that `stamp` finds, answer how many they were, and leave the
-    /// keys of those that other rows point to in `taken`.
+    /// Delete the rows of `entity` that `stamp` finds, answer how many they were, and leave what
+    /// other rows may point to them by in `taken`.
     async fn stamped(
         &mut self,
         entity: &'static EntityInfo,
         stamp: Statement,
-        taken: &mut Vec<(&'static EntityInfo, Vec<Value>)>,
+        taken: &mut Vec<(&'static EntityInfo, Vec<PointedBy>)>,
     ) -> Result<u64, RepoError> {
-        if pointing_to(entity).is_empty() {
+        let pointed = pointing_to(entity).len();
+        if pointed == 0 {
             return Ok(self.lease.run(&stamp).await?);
         }
-        let keys = self.lease.answered(stamp, |row| row.value()).await?;
-        let count = keys.len() as u64;
-        if !keys.is_empty() {
-            taken.push((entity, keys));
+        let read = |row: &mut RowReader<'_>| (0..pointed).map(|_| row.value()).collect();
+        let rows: Vec<PointedBy> = self.lease.answered(stamp, read).await?;
+        let count = rows.len() as u64;
+        if !rows.is_empty() {
+            taken.push((entity, rows));
         }
         Ok(count)
     }
@@ -210,35 +232,38 @@ impl Walk<'_> {
             return Ok(0);
         }
         let count = rows.len() as u64;
-        let asked: Vec<Key> = rows.iter().map(|(key, _)| key.clone()).collect();
+        let asked: Vec<Key> = rows.iter().map(|row| row.key.clone()).collect();
         let mut others: Vec<(&'static EntityInfo, Vec<Key>)> = Vec::new();
         let mut depth = vec![(entity, rows)];
         while let Some((entity, rows)) = depth.pop() {
-            for (from, relation) in pointing_to(entity) {
-                if !cascades(from, relation) {
-                    continue;
+            for (place, (_, pointers)) in pointing_to(entity).into_iter().enumerate() {
+                for (from, relation) in pointers {
+                    if !cascades(from, relation) {
+                        continue;
+                    }
+                    let rows = rows.iter();
+                    let rows = rows.filter_map(|row| Some((held_at(&row.by, place)?, row.since)));
+                    let pointed = pointing_to(from);
+                    let next = Statement::restore_pointing(from, relation, rows, self.at, &pointed);
+                    let rows = self.restored(from, next).await?;
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    let keys = rows.iter().map(|row| row.key.clone());
+                    match others.iter_mut().find(|(of, _)| of.id == from.id) {
+                        Some((_, held)) => held.extend(keys),
+                        None => others.push((from, keys.collect())),
+                    }
+                    depth.push((from, rows));
                 }
-                // What a relation points to has a key of one column.
-                let rows = rows.iter();
-                let rows = rows.filter_map(|(key, since)| Some((key.first()?.clone(), *since)));
-                let next = Statement::restore_pointing(from, relation, rows, self.at);
-                let rows = self.restored(from, next).await?;
-                if rows.is_empty() {
-                    continue;
-                }
-                let keys = rows.iter().map(|(key, _)| key.clone());
-                match others.iter_mut().find(|(of, _)| of.id == from.id) {
-                    Some((_, held)) => held.extend(keys),
-                    None => others.push((from, keys.collect())),
-                }
-                depth.push((from, rows));
             }
         }
         self.hold_back(&others).await?;
         for (entity, keys) in iter::once((entity, asked)).chain(others) {
-            for over in entity.over() {
+            for over in over(entity) {
                 if self.holds(Statement::dangling(entity, &keys, over)).await? {
-                    return Err(over.0.dangling(entity).into());
+                    let (from, relation) = over.0;
+                    return Err(relation.dangling(from).into());
                 }
             }
         }
@@ -254,7 +279,8 @@ impl Walk<'_> {
         loop {
             let mut held = false;
             for (entity, keys) in others {
-                for over in entity.over().filter(|(by, _)| cascades(entity, by)) {
+                let over = over(entity).into_iter();
+                for over in over.filter(|((from, by), _)| cascades(from, by)) {
                     if self.holds(Statement::dangling(entity, keys, over)).await? {
                         let hold = Statement::held_back(entity, keys, over);
                         held |= self.lease.run(&hold).await? > 0;
@@ -267,16 +293,22 @@ impl Walk<'_> {
         }
     }
 
-    /// The rows of `entity` that `restore` gives back, each by its key and since when it was
-    /// deleted.
+    /// The rows of `entity` that `restore` gives back.
     async fn restored(
         &mut self,
         entity: &'static EntityInfo,
         restore: Statement,
-    ) -> Result<Vec<(Key, Timestamp)>, RepoError> {
+    ) -> Result<Vec<Restored>, RepoError> {
+        let pointed = pointing_to(entity).len();
         let read = |row: &mut RowReader<'_>| {
             let key = entity.key.iter().map(|_| row.value());
-            Ok((key.collect::<Result<_, _>>()?, row.read()?))
+            Ok(Restored {
+                key: key.collect::<Result<_, _>>()?,
+                since: row.read()?,
+                by: (0..pointed)
+                    .map(|_| row.value())
+                    .collect::<Result<_, _>>()?,
+            })
         };
         Ok(self.lease.answered(restore, read).await?)
     }

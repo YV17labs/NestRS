@@ -8,8 +8,9 @@ use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::Node;
 use crate::criteria::Criteria;
-use crate::entity::{ColumnInfo, EntityInfo, Over};
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::erased_condition::ErasedCondition;
+use crate::inventory::{Over, Pointed};
 use crate::relation::{Related, RelationInfo};
 use crate::row_filter::{RowFilter, live_alone};
 use crate::sql::{ROW, Row, Sql, operator, quoted};
@@ -140,7 +141,7 @@ impl Statement {
     /// relation of `over` to a deleted one. Where none does, those they point to stay live until the
     /// transaction ends.
     pub fn dangling(entity: &'static EntityInfo, keys: &[Vec<Value>], over: Over) -> Self {
-        let (relation, deleted) = over;
+        let ((from, relation), deleted) = over;
         let (target, head) = (
             (relation.target)(),
             "WITH nestrs_over AS MATERIALIZED (SELECT ",
@@ -150,9 +151,9 @@ impl Statement {
         sql.push(" FROM ");
         let row = sql.table(&texts(target).table);
         sql.push(" WHERE ");
-        sql.off(row, |sql| sql.column(target.columns[target.key[0]].name));
+        sql.off(row, |sql| sql.column(relation.found_by().name));
         sql.push(concat!(operator!("="), "ANY (SELECT "));
-        sql.column(entity.columns[relation.key].name);
+        sql.column(from.columns[relation.key].name);
         sql.push(&texts(entity).from);
         live_among(entity, keys, " WHERE ", &mut sql);
         // What a soft delete takes of a row that others point to conflicts with it.
@@ -427,53 +428,57 @@ impl Statement {
     }
 
     /// The one saying that the live rows of `entity` that `filter` reaches and `asked` asks for are
-    /// deleted since `at`. Where other rows are `pointing` to them, it answers the key of each, once
-    /// no transaction is left writing one more.
+    /// deleted since `at`. Where other rows point to them, by one of the columns `pointed`, it
+    /// answers these of each, once no transaction is left writing one more.
     pub fn soft_delete(
         entity: &'static EntityInfo,
         filter: RowFilter,
         asked: Criteria,
         at: Timestamp,
-        pointing: bool,
+        pointed: &[Pointed],
     ) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "");
         // An update's own lock lets a row pointing to them in, which nothing would delete.
-        let lock = (pointing || asked.is_ordered()).then_some(LOCKED);
+        let lock = (!pointed.is_empty() || asked.is_ordered()).then_some(LOCKED);
         let apart = found(entity, filter, asked, lock, false, &mut sql);
         sql.push(&texts(entity).update);
         sets(entity, stamped(entity, Value::Timestamp(at), at), &mut sql);
         kept_to(entity, apart, " FROM", &mut sql);
-        if pointing {
-            sql.push(" RETURNING ");
-            answer(&entity.columns[entity.key[0]], &mut sql);
+        let mut joint = " RETURNING ";
+        for (column, _) in pointed {
+            sql.push(joint);
+            answer(column, &mut sql);
+            joint = ", ";
         }
         sql.ended(Kind::Write, "UPDATE")
     }
 
     /// The one giving back, at `at`, the deleted rows of `entity` that `filter` reaches and `asked`
-    /// asks for. It answers the key of each, then since when it was deleted.
+    /// asks for. It answers the key of each, since when it was deleted, then the columns `pointed`.
     pub fn restore(
         entity: &'static EntityInfo,
         filter: RowFilter,
         asked: Criteria,
         at: Timestamp,
+        pointed: &[Pointed],
     ) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "");
         let lock = asked.is_ordered().then_some(LOCKED);
         let apart = found(entity, filter, asked, lock, false, &mut sql);
         given_back(entity, at, &mut sql);
         kept_to(entity, apart, " FROM", &mut sql);
-        restored(entity, sql)
+        restored(entity, pointed, sql)
     }
 
     /// The one giving back, at `at`, the rows of `entity` whose `relation` points to one of `rows`,
-    /// each a key of one column, and that are deleted since the instant beside it. It answers them
-    /// as [`restore`](Self::restore) does.
+    /// each what its key finds one by, and that are deleted since the instant beside it. It answers
+    /// them as [`restore`](Self::restore) does.
     pub fn restore_pointing(
         entity: &'static EntityInfo,
         relation: &RelationInfo,
         rows: impl IntoIterator<Item = (Value, Timestamp)>,
         at: Timestamp,
+        pointed: &[Pointed],
     ) -> Self {
         let rows = rows.into_iter();
         let (keys, since) = rows
@@ -496,26 +501,26 @@ impl Statement {
             sql.column(entity.columns[deleted].name);
             sql.push(concat!(operator!("="), "nestrs_undone.since"));
         }
-        restored(entity, sql)
+        restored(entity, pointed, sql)
     }
 
     /// The one deleting again the live rows of `entity`, their key one of `keys`, that point by the
     /// relation of `over` to a deleted one: since that one was, so that they come back with it.
     pub fn held_back(entity: &'static EntityInfo, keys: &[Vec<Value>], over: Over) -> Self {
-        let (relation, deleted) = over;
+        let ((from, relation), deleted) = over;
         let target = (relation.target)();
         let mut sql = Sql::starting(entity, entity.table.name, &texts(entity).update);
         if let Some(deleted) = entity.deleted_at {
             sql.name(entity.columns[deleted].name);
         }
         sql.push(" = nestrs_over.since FROM (SELECT ");
-        sql.name(target.columns[target.key[0]].name);
+        sql.name(relation.found_by().name);
         sql.push(", ");
         sql.name(deleted);
         sql.push(" FROM ");
         sql.table(&texts(target).table);
         sql.push(") AS nestrs_over (key, since) WHERE nestrs_over.since IS NOT NULL AND ");
-        sql.column(entity.columns[relation.key].name);
+        sql.column(from.columns[relation.key].name);
         sql.push(concat!(operator!("="), "nestrs_over.key"));
         live_among(entity, keys, " AND ", &mut sql);
         sql.ended(Kind::Write, "UPDATE")
@@ -529,8 +534,9 @@ fn given_back(entity: &'static EntityInfo, at: Timestamp, sql: &mut Sql) {
     sets(entity, changes, sql);
 }
 
-/// The write `sql` is, answering the key of each row, then since when it was deleted.
-fn restored(entity: &'static EntityInfo, mut sql: Sql) -> Statement {
+/// The write `sql` is, answering the key of each row, since when it was deleted, then the columns
+/// `pointed`.
+fn restored(entity: &'static EntityInfo, pointed: &[Pointed], mut sql: Sql) -> Statement {
     let mut joint = " RETURNING ";
     for place in entity.key {
         sql.push(joint);
@@ -540,6 +546,10 @@ fn restored(entity: &'static EntityInfo, mut sql: Sql) -> Statement {
     if let Some(deleted) = entity.deleted_at {
         sql.push(", ");
         sql.off(Row::Old, |sql| answer(&entity.columns[deleted], sql));
+    }
+    for (column, _) in pointed {
+        sql.push(", ");
+        answer(column, &mut sql);
     }
     sql.ended(Kind::Write, "UPDATE")
 }

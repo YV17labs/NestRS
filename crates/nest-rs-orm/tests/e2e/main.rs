@@ -9,6 +9,9 @@
     reason = "a suite fails by panicking and discards what it does not assert; clippy.toml's allow-*-in-tests reaches #[test] bodies, not their helpers"
 )]
 
+#[path = "../harness/accounts.rs"]
+#[expect(dead_code, reason = "no test reads a row of it")]
+mod accounts;
 #[path = "../harness/blog.rs"]
 #[expect(
     dead_code,

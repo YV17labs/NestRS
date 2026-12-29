@@ -89,6 +89,10 @@ or keeps a `deleted_at`. `restrict` stands where none is written.
 - Everything a soft delete stamps bears one instant. A restore gives back the rows asked for, and
   each row deleted since that same instant as the one it points to: what was deleted before stays
   so.
+- What points to a row is followed by the column each relation points to, never by the key of the
+  entity the delete was asked of: two entities may read one table by different keys, and the key of
+  one names another tenant's row by the other. A restore checks the relations of every entity of the
+  table too, whichever it was asked of.
 - `restrict` is asked once, when every cascade has ended: a row deleted with the one it points to
   holds nothing, whatever the depth it was reached at.
 - A row is locked before it is stamped where others may point to it, so the delete waits for one

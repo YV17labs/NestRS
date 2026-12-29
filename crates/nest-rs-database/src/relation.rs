@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
 use crate::engine_error::{EngineError, ErrorClass, Names};
-use crate::entity::{Entity, EntityInfo};
+use crate::entity::{ColumnInfo, Entity, EntityInfo};
 use crate::soft_deletable::Erased;
 use crate::value::{ColumnType, Scalar};
 
@@ -174,6 +174,12 @@ pub struct RelationInfo {
 }
 
 impl RelationInfo {
+    /// The column of the row it points to that its key finds.
+    pub fn found_by(&self) -> &'static ColumnInfo {
+        let target = (self.target)();
+        &target.columns[target.key[0]]
+    }
+
     /// That a live row of `from`, the entity it is one of, points to one being deleted.
     pub fn held(&self, from: &EntityInfo) -> EngineError {
         let (table, key) = (&from.table, from.columns[self.key].name);

@@ -10,6 +10,7 @@ use nest_rs_orm::__private::{Repo, RepoError};
 use tokio::sync::Notify;
 
 use crate::BLOG;
+use crate::accounts::{ACCOUNTS, Account, ExternalAccount};
 use crate::blog::{Author, Comment, Failed, For, Post, Report, Vote, ability, unit};
 use crate::lab::Lab;
 
@@ -478,4 +479,76 @@ async fn a_row_is_not_given_back_as_the_one_it_points_to_is_deleted() {
     assert!(matches!(answer(restored).await, Err(Failed::Unit(_))));
     let live = "comment WHERE post_id = 110 AND deleted_at IS NULL";
     assert!(ids(&mut lab, live).await.is_empty());
+}
+
+/// Rows are followed by the column each relation points to, whichever entity they are deleted by.
+#[tokio::test]
+async fn what_points_to_a_row_follows_it_by_the_key_it_points_to_and_no_other() {
+    let holder = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can((Read, Delete), (Account, ExternalAccount));
+        }))
+    };
+    let live = "session WHERE deleted_at IS NULL UNION ALL SELECT id FROM badge \
+                WHERE deleted_at IS NULL UNION ALL SELECT id FROM device WHERE account_id IS NOT NULL";
+    for by_its_own_key in [true, false] {
+        let mut lab = Lab::new().await;
+        lab.execute(ACCOUNTS).await;
+        let kept = unit(lab.pool(), holder(), async {
+            match by_its_own_key {
+                true => Repo::<Account>::soft_delete(1).await,
+                false => Repo::<ExternalAccount>::soft_delete(2).await,
+            }
+        });
+        kept.await.expect("an account of theirs");
+        assert_eq!(ids(&mut lab, live).await, [20, 21, 22]);
+
+        // The parent of the account, which its other entity says nothing of, is gone.
+        lab.execute("UPDATE region SET deleted_at = now()").await;
+        let pool = lab.pool();
+        let restored = async || {
+            let back = unit(pool.clone(), holder(), async {
+                match by_its_own_key {
+                    true => Repo::<Account>::restore(1).await.map(drop),
+                    false => Repo::<ExternalAccount>::restore(2).await.map(drop),
+                }
+            });
+            back.await
+        };
+        let refused = restored().await;
+        assert!(
+            matches!(
+                refused,
+                Err(Failed::Repo(RepoError::ForeignKeyViolation(_)))
+            ),
+            "{refused:?}"
+        );
+        lab.execute("UPDATE region SET deleted_at = NULL").await;
+        restored().await.expect("nothing holds it");
+        // A key emptied stays so.
+        assert_eq!(ids(&mut lab, live).await, [10, 11, 20, 21, 22]);
+
+        let held_back = unit(lab.pool(), holder(), async {
+            match by_its_own_key {
+                true => Repo::<Account>::soft_delete(3).await,
+                false => Repo::<ExternalAccount>::soft_delete(4).await,
+            }
+        });
+        match held_back.await {
+            Err(Failed::Repo(refused)) => {
+                held(Err::<(), _>(refused), "invoice", Some("account_id"))
+            }
+            other => panic!("its invoice holds it: {other:?}"),
+        };
+        // Erased, the foreign keys follow them.
+        let erased = unit(lab.pool(), holder(), async {
+            match by_its_own_key {
+                true => Repo::<Account>::delete(1).await,
+                false => Repo::<ExternalAccount>::delete(2).await,
+            }
+        });
+        erased.await.expect("an account of theirs");
+        assert_eq!(ids(&mut lab, live).await, [20, 21, 22]);
+    }
 }

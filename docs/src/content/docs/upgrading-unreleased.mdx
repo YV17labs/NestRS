@@ -2251,7 +2251,14 @@ A field's `&DataLoader<L>` parameter names the framework's type:
 Its `load_one` and `load_many` are called as before. A body reading the loader off its context
 compiles with the old type and fails at each request, so take the parameter instead.
 
-**What to search for:** `dataloader::DataLoader`, `ctx.data::<DataLoader`
+async-graphql's other methods are gone from the type:
+
+| You call | Write instead |
+|---|---|
+| `enable_cache`, `enable_all_cache`, `feed_one`, `feed_many`, `clear`, `get_cached_values` | nothing: the loader a request was given kept no cache, so none of them did anything |
+| `loader()` | a parameter naming the service that holds the `#[dataloader]` method, `posts: &PostsService`, and a call to that method |
+
+**What to search for:** `dataloader::DataLoader`, `ctx.data::<DataLoader`, and each name above
 
 ### Answering an error a batch shares
 

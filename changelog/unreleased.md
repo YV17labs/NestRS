@@ -1851,8 +1851,10 @@ A developer runs it on their own machine, like every other provider
   names, converted from that one's answer under the same guards. The schema left it out, and
   since 7.0.14 it did not compile. It is refused where it names no field or no type, or says
   `owned`, which left the field out in silence, on a `#[query]`, a `#[mutation]` or a
-  `#[subscription]`, and where `into` spells a `Model`. **Breaking** for one of the first
-  (upgrading, step 46).
+  `#[subscription]`, and where `into` spells a `Model`. A second `#[graphql(…)]` on a method or
+  an argument is read as the first is, where rustc refused it.
+  ([Deriving a second field](https://nestrs.dev/main/graphql/#deriving-a-second-field))
+  **Breaking** for one of the first (upgrading, step 46).
 - A refusal under several policies names the fewest scopes that open what each refusing one
   lacks, where it named none and the client could not tell that a wider token would do.
   ([Answering a token that is too narrow](https://nestrs.dev/main/authz/#answering-a-token-that-is-too-narrow))

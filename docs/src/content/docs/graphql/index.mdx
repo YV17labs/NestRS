@@ -662,6 +662,34 @@ parent declares `#[graphql(complex)]`, an exposed entity `complex` on its
 relations are exposed does not compile (`E0119`). Leave the relation unexposed,
 or put the field on a sibling type.
 
+### Deriving a second field
+
+`derived` serves another field off the same method, its answer converted to `into`:
+
+```rust title="crates/features/src/profiles/graphql/resolver.rs"
+#[field_resolver]
+#[graphql(derived(name = "name_length", into = "u64", with = "length"))]
+async fn display_name(&self, parent: &Profile, upper: bool) -> String {
+    if upper { parent.name.to_uppercase() } else { parent.name.clone() }
+}
+
+fn length(name: String) -> u64 {
+    name.chars().count() as u64
+}
+```
+
+```graphql title="the SDL it produces"
+type Profile {
+    displayName(upper: Boolean!): String!
+    nameLength(upper: Boolean!): Int!
+}
+```
+
+It takes the method's arguments, runs under its guards, and runs it again where a client selects
+both. Without `with`, `Into` converts the answer. `name` and `into` are required, an answer
+that is an `Option` or a `Vec` is converted whole, and an operation at a root takes no
+`derived`: write that one as a method of its own.
+
 ### Reading the parent a field is handed
 
 A field resolver injects services like any operation:

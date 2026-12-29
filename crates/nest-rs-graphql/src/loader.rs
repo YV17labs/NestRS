@@ -101,16 +101,16 @@ pub struct GraphqlRootLoaderRegistration {
 inventory::collect!(GraphqlRootLoaderRegistration);
 
 /// The `L` loader of the field `ctx` resolves: the request's, or, where the field runs under
-/// what its request does not hold, an ability its own guards attached, the one every field of
-/// the operation under the very same shares. Its absence fails the field, never panics: the
-/// schema build refuses a field whose loader's owner the app does not reach, so only a schema
-/// no `GraphqlModule` built gets here, and the type goes on the operator's line, never to the
-/// client.
+/// what its request does not hold, an ability its own guards or an enclosing `_entities`'s
+/// attached, the one every field of the operation under the very same shares. Its absence
+/// fails the field, never panics: the schema build refuses a field whose loader's owner the
+/// app does not reach, so only a schema no `GraphqlModule` built gets here, and the type goes
+/// on the operator's line, never to the client.
 pub fn seeded_loader<'c, L>(ctx: &Context<'c>) -> Result<&'c DataLoader<L>, FieldFailure>
 where
     L: Send + Sync + 'static,
 {
-    let judged_by = AnswerContext::capture();
+    let judged_by = AnswerContext::asked_of_a_batch();
     let own = match judged_by.is_empty() {
         true => None,
         false => ctx.data_opt::<JudgedLoaders>(),
@@ -181,9 +181,10 @@ impl JudgedLoaders {
 /// it. Built where the request seeds its loaders, before any field runs, it
 /// holds the span of the unit whose identity the batch carries — the request's,
 /// outside the operation's own — so the export files a batch where its lines
-/// do. A field whose unit holds what its request does not, an ability its own guards
-/// attached, carries that too, merged over the request's ([`AnswerContext`]), and reads
-/// through loaders no other judgement's fields share ([`seeded_loader`]).
+/// do. A field whose unit holds what its request does not, an ability its own guards or an
+/// enclosing `_entities`'s attached, carries that too, merged over the request's
+/// ([`AnswerContext`]), and reads through loaders no other judgement's fields share
+/// ([`seeded_loader`]).
 pub fn batch_spawner(
     batches: &DetachedWork,
 ) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
@@ -192,7 +193,7 @@ pub fn batch_spawner(
         .with_borrow(Option::clone)
         .unwrap_or_else(tracing::Span::current);
     move |batch| {
-        let batch = AnswerContext::capture().scope(batch);
+        let batch = AnswerContext::asked_of_a_batch().scope(batch);
         let batch = match RequestContinuation::capture(Continuation::Batch) {
             Some(carried) => Either::Left(carried.scope(batch)),
             None => Either::Right(batch),

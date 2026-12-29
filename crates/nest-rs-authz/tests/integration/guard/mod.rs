@@ -1,7 +1,9 @@
 //! Mirror tests for `src/guard.rs`; each file covers one of the guard's four
 //! entries and is gated on the feature that compiles it, `narrowed.rs` a unit under several
-//! policies.
+//! policies, `entity.rs` the loaders of an entity its enclosing unit narrowed.
 
+#[cfg(feature = "graphql")]
+mod entity;
 #[cfg(feature = "graphql")]
 mod graphql;
 #[cfg(feature = "http")]

@@ -66,7 +66,8 @@ impl AmbientValue for AmbientAbility {
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
-    /// one that unit reads under, itself where it keeps to those rules already;
+    /// one that unit reads under, the same where it keeps to those rules already, and holds
+    /// that unit's policies with its own, since naming none reads as holding every one;
     /// kept where that unit is a job or no unit at all — the capture continuing
     /// its own — and dropped in a request reading under none, whose reads stay
     /// closed.
@@ -77,11 +78,12 @@ impl AmbientValue for AmbientAbility {
         match current_ability() {
             Some(held) => {
                 let both = captured.narrowed_to(&held);
-                if Arc::ptr_eq(&both, &captured) {
+                let mut policies = policies_held();
+                policies.retain(|policy| !self.policies.contains(policy));
+                if Arc::ptr_eq(&both, &captured) && policies.is_empty() {
                     return Some(self);
                 }
-                let mut policies = self.policies.clone();
-                policies.extend(policies_held());
+                policies.extend(&self.policies);
                 Some(Arc::new(Self::under(both, policies)))
             }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),

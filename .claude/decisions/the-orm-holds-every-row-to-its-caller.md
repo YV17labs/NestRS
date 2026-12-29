@@ -63,6 +63,8 @@ of its builders and of `RowRules` says how each is written.
 - Each column set needs a grant that reaches the row and permits it. One that none permits is
   refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
   left unsaid.
+- A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
+  marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it
   where they may update it. Met out of reach, both answer the unique violation of a plain insert.
 - `NotFound` says the same words of a row that is gone and of one out of reach. The operator alone

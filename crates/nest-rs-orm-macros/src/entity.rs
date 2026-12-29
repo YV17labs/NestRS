@@ -636,7 +636,10 @@ impl Column {
             let key = self.key;
             (kind, quote_spanned!(at=> #database::generated(#name, #key)))
         } else {
-            let kind = if self.key || self.named().is_some() {
+            let whose = self.granted.is_some() || self.tenant.is_some();
+            let kind = if self.key && whose {
+                quote_spanned!(at=> #database::Column<#entity, #database::Whose<#ty>>)
+            } else if self.key || self.named().is_some() {
                 quote_spanned!(at=> #database::Column<#entity, #database::Kept<#ty>>)
             } else {
                 quote_spanned!(at=> #database::Constant<#entity, #ty>)

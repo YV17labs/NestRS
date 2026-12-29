@@ -5,8 +5,8 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, Criteria, Entity, Insertable, Lease, RowFilter, Settable, Statement,
-    UniqueKey, Value,
+    Changeset, ColumnName, Criteria, Entity, Granted, Insertable, Lease, RowFilter, Settable,
+    Statement, UniqueKey, Value,
 };
 
 use crate::error::RepoError;
@@ -54,9 +54,6 @@ pub struct RepoInsert<E, W = Granted> {
     pub(crate) given: Changeset,
     of: PhantomData<fn() -> (E, W)>,
 }
-
-/// That an insert is held to its caller's grants, who then says neither its key nor its dates.
-pub struct Granted;
 
 const UNSAID: &str = "what its caller is granted fills it, and an insert of \
                       `Repo::<Post>::unscoped()` has none: say it with `.set`";

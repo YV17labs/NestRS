@@ -3,11 +3,11 @@
 use std::pin::Pin;
 
 use nest_rs_authz::Action;
-use nest_rs_database::__private::{ColumnName, Entity, Statement, UniqueKey};
+use nest_rs_database::__private::{ColumnName, Entity, Granted, Statement, UniqueKey};
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
-use crate::repo_insert::{Granted, RepoInsert};
+use crate::repo_insert::RepoInsert;
 
 /// An insert, or the live row it meets as it stands. A row its caller may not read is met as a
 /// plain insert meets it, by the unique key it breaks. So is one where rows took the key and let go

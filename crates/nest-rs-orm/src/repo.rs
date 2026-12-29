@@ -3,12 +3,12 @@
 use std::marker::PhantomData;
 
 use nest_rs_authz::{Action, ActionMarker};
-use nest_rs_database::__private::{Condition, Entity, Insertable, SoftDeletable};
+use nest_rs_database::__private::{Condition, Entity, Granted, Insertable, SoftDeletable};
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
-use crate::repo_insert::{Granted, RepoInsert};
+use crate::repo_insert::RepoInsert;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_unscoped::RepoUnscoped;

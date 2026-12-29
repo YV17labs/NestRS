@@ -259,7 +259,7 @@ pub mod __private {
         },
         row_filter::{Reaches, RowFilter},
         row_reader::RowReader,
-        settable::{InGroup, Kept, Settable},
+        settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},
         statement::Statement,
         stored_as::{ConvertedInto, ParsedFrom, StoredAs, deserialize_stored, serialize_stored},

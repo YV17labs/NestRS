@@ -201,14 +201,15 @@ impl Changeset {
         columns
     }
 
-    /// Of the columns an insert sets, those its caller chose: neither the key, which addresses the
-    /// row, nor what they left out.
+    /// Of the columns an insert sets, those its caller chose: neither what they left out, nor the key,
+    /// which addresses the row, but for a part of it that says whose the row is.
     pub fn chosen(&self, entity: &EntityInfo) -> Vec<ColumnName> {
         let key = |column| {
             entity
                 .key
                 .iter()
-                .any(|&place| entity.columns[place].name == column)
+                .map(|&place| &entity.columns[place])
+                .any(|key| key.name == column && !key.granted)
         };
         let changes = self.changes.iter();
         let chosen = changes.filter(|change| change.said && !key(change.column));

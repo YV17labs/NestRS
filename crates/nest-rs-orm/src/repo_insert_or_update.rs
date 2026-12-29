@@ -4,13 +4,13 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EngineError, Entity, EntityInfo, Lease, RowReader, Settable, Statement,
-    UniqueKey,
+    Changeset, ColumnName, EngineError, Entity, EntityInfo, Granted, Lease, RowReader, Settable,
+    Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
-use crate::repo_insert::{Granted, RepoInsert};
+use crate::repo_insert::RepoInsert;
 use crate::repo_scope::RepoScope;
 use crate::repo_write::{RepoWrite, judged};
 use crate::upsertion::Upsertion;

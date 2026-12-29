@@ -4,6 +4,7 @@
 use nest_rs_authz::{Create, Read, Update};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
+use nest_rs_orm_macros::entity;
 
 use crate::BLOG;
 use crate::blog::{
@@ -214,4 +215,48 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
         matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
         "{held:?}"
     );
+}
+
+#[entity]
+struct Setting {
+    #[column(key, tenant)]
+    org_id: i64,
+    #[column(key)]
+    name: String,
+    value: String,
+}
+
+/// Whose a row is may be part of its key, and is said where its caller's grants leave it open.
+#[tokio::test]
+async fn a_tenant_in_the_key_is_said_by_a_caller_of_several() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TABLE setting (org_id bigint, name text, value text NOT NULL, PRIMARY KEY (org_id, name))",
+    )
+    .await;
+    let member = |orgs: &'static [i64]| {
+        For::Caller(ability(move |rules| {
+            for org in orgs {
+                rules.tenant(*org).can(Create, Setting);
+            }
+        }))
+    };
+    let new = || {
+        Repo::<Setting>::insert(NewSetting {
+            name: "theme".into(),
+            value: "dark".into(),
+        })
+    };
+    let own = unit(lab.pool(), member(&[1]), async { new().await });
+    assert_eq!(own.await.expect("their one org's").org_id, 1);
+    let said = unit(lab.pool(), member(&[1, 2]), async {
+        new().set(Setting::org_id, 2).await
+    });
+    assert_eq!(said.await.expect("one of theirs").org_id, 2);
+    let refused = unit(lab.pool(), member(&[1, 2]), async {
+        assert_eq!(forbidden(new().await), ["org_id"]);
+        assert_eq!(forbidden(new().set(Setting::org_id, 3).await), ["org_id"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
 }

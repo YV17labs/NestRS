@@ -252,6 +252,18 @@ impl When {
         }
     }
 
+    /// Whether the values `set` gives say alone that a row holding them does not meet it.
+    fn excludes<E: EntityTrait>(&self, set: &dyn Fn(E::Column) -> Option<Value>) -> bool {
+        match self {
+            When::Predicate(predicate) => {
+                predicate_of::<E>(&**predicate).is_some_and(|predicate| predicate.excludes(set))
+            }
+            // The row an update starts from holds nothing it sets.
+            When::From(_) => false,
+            When::Both(mine, theirs) => mine.excludes::<E>(set) || theirs.excludes::<E>(set),
+        }
+    }
+
     /// Whether it reads `column` of a row an update writes; `true` when a predicate is not the
     /// keyed entity's, so an update it cannot be read for is judged, never let through.
     fn reads<E: EntityTrait>(&self, column: E::Column) -> bool {
@@ -1110,6 +1122,30 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
         );
     }
     predicate
+}
+
+/// Whether the values `set` gives say alone that the row a write of `action`, a concrete one,
+/// leaves is outside its caller's grants: under one rule set at least, no grant permitting some
+/// column of `chosen`, its caller's, admits them. It reads no row.
+pub fn is_outside<E: EntityTrait>(
+    ability: &Ability,
+    action: Action,
+    chosen: &[E::Column],
+    set: &dyn Fn(E::Column) -> Option<Value>,
+) -> bool {
+    ability.sets().any(|rules| {
+        let grants = rules.rules_for(action, TypeId::of::<E>());
+        let admitting: Vec<&FieldSet> = grants
+            .filter(|rule| !rule.inverted)
+            .filter(|rule| !(rule.when.as_ref()).is_some_and(|when| when.excludes::<E>(set)))
+            .map(|rule| &rule.fields)
+            .collect();
+        let permitted = |column: &E::Column| {
+            let column = column.as_str();
+            admitting.iter().any(|fields| fields.permits(column))
+        };
+        admitting.is_empty() || !chosen.iter().all(permitted)
+    })
 }
 
 /// What the row an update writes is held to ([`written_row`]).
@@ -3398,6 +3434,51 @@ mod tests {
             .condition_for_columns::<post::Entity>(Action::Update, &[ParentId, Title, OrgId, Id])
             .unwrap_err();
         assert_eq!(refused.columns, ["parent_id", "org_id", "id"]);
+    }
+
+    /// One policy is enough, whichever holds it, and a grant says nothing of a column its
+    /// `.fields` leaves out.
+    #[test]
+    fn a_write_is_outside_where_no_grant_of_one_policy_admits_what_it_sets() {
+        use post::Column::{OrgId, Title};
+        let of_org = |org: i32| {
+            building(|b| {
+                b.can(Action::Update, post::Entity)
+                    .when(|p| p.eq(OrgId, org));
+            })
+        };
+        let anywhere = building(|b| drop(b.can(Action::Update, post::Entity)));
+        let outside = |ability: &Ability, chosen: &[post::Column], org: i32| {
+            is_outside::<post::Entity>(ability, Action::Update, chosen, &|column| match column {
+                OrgId => Some(org.into()),
+                _ => None,
+            })
+        };
+
+        assert!(outside(&of_org(7), &[OrgId], 8));
+        assert!(!outside(&of_org(7), &[OrgId], 7));
+        assert!(!outside(&anywhere, &[OrgId], 8));
+        for both in [
+            of_org(7).narrowed_to(&anywhere),
+            anywhere.narrowed_to(&of_org(7)),
+        ] {
+            assert!(outside(&both, &[OrgId], 8));
+            assert!(!outside(&both, &[OrgId], 7));
+        }
+
+        let titling_elsewhere = building(|b| {
+            b.can(Action::Update, post::Entity).when(|p| p.eq(OrgId, 7));
+            b.can(Action::Update, post::Entity)
+                .when(|p| p.eq(OrgId, 8))
+                .fields([OrgId]);
+            b.cannot(Action::Update, post::Entity)
+                .when(|p| p.eq(OrgId, 9));
+        });
+        assert!(!outside(&titling_elsewhere, &[OrgId], 8));
+        assert!(outside(&titling_elsewhere, &[OrgId, Title], 8));
+        assert!(!outside(&titling_elsewhere, &[OrgId, Title], 7));
+        let hook_moves_it = outside(&titling_elsewhere, &[], 10);
+        assert!(hook_moves_it, "its caller chose no column");
     }
 
     mod renamed {

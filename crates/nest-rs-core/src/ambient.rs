@@ -195,6 +195,12 @@ impl Entry {
         (self.carry)(Arc::clone(&self.value), Continuation::Answer).is_some()
     }
 
+    /// Whether what it hands a batch is its very value.
+    fn hands_a_batch_itself(&self) -> bool {
+        (self.carry)(Arc::clone(&self.value), Continuation::Batch)
+            .is_some_and(|handed| Arc::ptr_eq(&handed, &self.value))
+    }
+
     /// The same value's entry, holding `value` in its place.
     fn holding(&self, value: Erased) -> Self {
         Self {
@@ -340,12 +346,15 @@ impl Entries {
         judging
     }
 
-    /// What judges the code these are held by and neither `opened_by`, what judged the unit a
-    /// [`Batch`](Continuation::Batch) was taken of, nor `carried`, what that batch holds: as this
-    /// code holds it, so that asks judged alike are told so. Where the batch holds a type this
-    /// code is judged by none of, its reads are withheld.
+    /// What judges the code these are held by, as it holds it, so that asks judged alike are told
+    /// so. Left out is what a batch already hands on: `opened_by`, what judged the unit its
+    /// [`Batch`](Continuation::Batch) was taken of, and what it holds, `carried`, that crosses into
+    /// a batch as it is. Where the batch holds a type this code is judged by none of, its reads are
+    /// withheld.
     pub(crate) fn asked_of(&self, opened_by: &Self, carried: &Self) -> Option<Self> {
-        let own = |entry: &&Entry| !opened_by.holds(entry) && !carried.holds(entry);
+        let own = |entry: &&Entry| {
+            !opened_by.holds(entry) && !(carried.holds(entry) && entry.hands_a_batch_itself())
+        };
         let mut asked = Self::default();
         for entry in self.iter().filter(own).filter(|entry| entry.judges()) {
             asked.push(entry.clone());

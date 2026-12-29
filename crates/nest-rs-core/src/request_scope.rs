@@ -430,11 +430,10 @@ impl AnswerContext {
 /// called there, beside what narrows a capture holding none, so a capture never
 /// takes a unit past what that unit already runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
-    let reentered = current_request_ctx(|running| {
-        let alike = Arc::ptr_eq(running, captured) || running.ambient == captured.ambient;
-        (!alike).then(|| captured.ambient.reentered(&running.ambient))
-    });
-    match reentered.flatten().flatten() {
+    // Held, not borrowed: a `reenter` may enter a capture of its own.
+    let running = current_request_ctx(Arc::clone)
+        .filter(|running| !Arc::ptr_eq(running, captured) && running.ambient != captured.ambient);
+    match running.and_then(|running| captured.ambient.reentered(&running.ambient)) {
         None => Arc::clone(captured),
         Some(ambient) => Arc::new(RequestCtx {
             scope: captured.scope.clone(),
@@ -1125,6 +1124,72 @@ mod tests {
             assert_eq!(read, (Some("unhanded"), false));
         })
         .await;
+    }
+
+    /// How many times it was handed to a batch; past the last it judges nothing.
+    struct Handed(u8);
+
+    impl crate::AmbientValue for Handed {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Batch => Some(Arc::new(Self(self.0 + 1))),
+                Continuation::Answer if self.0 == u8::MAX => None,
+                _ => Some(self),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ask_is_read_against_what_its_asker_holds_whatever_the_batch_does() {
+        let read = || {
+            (
+                ambient::<Handed>().map(|handed| handed.0),
+                ambient::<ReadsWithheld>().is_some(),
+            )
+        };
+        nested_in(Arc::new(Handed(0)), async {
+            let batch = BatchUnit::capture().expect("a unit runs");
+            let under = async |held: Arc<Handed>| {
+                let asked = async { AnswerContext::asked_of(Some(&batch)) };
+                let asked = crate::with_ambient(held, asked).await.into_batch();
+                batch.scope(asked.scope(async { read() })).await
+            };
+            let its_own = batch.scope(async { ambient::<Handed>() }).await;
+            let its_own = its_own.expect("the batch holds one");
+
+            assert_eq!(its_own.0, 1);
+            assert_eq!(
+                under(its_own).await,
+                (Some(2), false),
+                "the batch's own, handed on"
+            );
+            assert!(
+                under(Arc::new(Handed(u8::MAX))).await.1,
+                "it judges nothing"
+            );
+        })
+        .await;
+    }
+
+    /// Re-entered, it reads another capture where it runs.
+    struct Rereading(RequestContinuation);
+
+    impl crate::AmbientValue for Rereading {
+        fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Judge>)?;
+            Some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_re_entered_may_enter_a_capture_of_its_own() {
+        let capture = || RequestContinuation::capture(Continuation::Task).expect("a unit runs");
+        let judged = nested_in(Arc::new(Judge("request")), async { capture() }).await;
+        let captured = nested_in(Arc::new(Rereading(judged)), async { capture() }).await;
+
+        let held = || ambient::<Rereading>().is_some();
+        let read = nested_in(Arc::new(Judge("other")), captured.scope(async { held() })).await;
+        assert!(read);
     }
 
     #[tokio::test]

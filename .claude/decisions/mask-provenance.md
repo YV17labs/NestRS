@@ -701,8 +701,9 @@ own keys alone.
 
 - **What a batch lacks is read against the unit it runs as**, the request's that seeded it.
 - **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
-  and the stream such a subscription opened is polled under the same withholding. What resolves
-  below its answer reads as the caller.
+  nor does one asked under a value of an app's own that judges no answer where the request's of
+  that type does, and the stream such a subscription opened is polled under the same
+  withholding. What resolves below its answer reads as the caller.
 - **An ask is told by the values as its asker holds them, which cross once a group, where it
   runs** (`AnswerContext::into_batch`): as each hands itself to an answer then to a batch, never
   wider. One that hands a batch nothing judges it as it judges the answer, as on 7.1.1: `main`

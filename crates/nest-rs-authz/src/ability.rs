@@ -58,7 +58,7 @@ pub(crate) enum Provenance {
 }
 
 /// Which columns of an entity a grant permits.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 #[non_exhaustive]
 pub enum FieldSet {
     /// No restriction — every column is permitted.
@@ -107,12 +107,30 @@ impl FieldSet {
 /// values are known then); the typed [`Predicate`] is kept type-erased for the
 /// in-memory check, downcast at the call site where the entity's type is known,
 /// and absent from a rule nothing narrowed, which holds for every row.
-#[derive(PartialEq)]
 pub(crate) struct Rule {
     pub(crate) inverted: bool,
     pub(crate) condition: Condition,
     pub(crate) when: Option<When>,
     pub(crate) fields: FieldSet,
+}
+
+impl PartialEq for Rule {
+    fn eq(&self, other: &Rule) -> bool {
+        let Rule {
+            inverted,
+            condition,
+            when,
+            fields,
+        } = other;
+        self.inverted == *inverted
+            && self.condition == *condition
+            && self.when == *when
+            && match (&self.fields, fields) {
+                (FieldSet::All, FieldSet::All) => true,
+                (FieldSet::Only(mine), FieldSet::Only(theirs)) => mine == theirs,
+                (FieldSet::All, FieldSet::Only(_)) | (FieldSet::Only(_), FieldSet::All) => false,
+            }
+    }
 }
 
 impl Rule {
@@ -1308,7 +1326,7 @@ mod tests {
 
     #[test]
     fn two_abilities_are_one_where_every_rule_reads_alike() {
-        let variants: [fn(&mut crate::AbilityBuilder); 8] = [
+        let variants: [fn(&mut crate::AbilityBuilder); 9] = [
             |_| {},
             |b| drop(b.can(Action::Update, post::Entity)),
             |b| drop(b.cannot(Action::Update, post::Entity)),
@@ -1327,6 +1345,10 @@ mod tests {
             |b| {
                 b.can(Action::Update, post::Entity)
                     .fields([post::Column::Id]);
+            },
+            |b| {
+                b.can(Action::Update, post::Entity)
+                    .fields([post::Column::Title]);
             },
             |b| {
                 b.can(Action::Update, post::Entity)

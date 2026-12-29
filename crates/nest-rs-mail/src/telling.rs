@@ -1,6 +1,5 @@
 //! [`MailTelling`] — what tells the app's bus what became of its mails.
 
-use std::any::TypeId;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -12,9 +11,7 @@ use nest_rs_events::EventBus;
 use tokio_util::task::TaskTracker;
 
 use crate::mailer::tellings;
-use crate::{
-    MailDelivery, MailError, MailFailedEvent, MailModule, MailReceipt, MailSentEvent, TARGET,
-};
+use crate::{MailDelivery, MailError, MailFailedEvent, MailReceipt, MailSentEvent, TARGET};
 
 /// How long a shutdown waits for the listeners of a mail's end: most of the hooks'
 /// budget, what is left being the closes'.
@@ -100,7 +97,7 @@ nest_rs_core::inventory::submit! {
         method: "hear_listeners_out",
         declaration_index: 0,
         origin: module_path!(),
-        host_type_id: TypeId::of::<MailModule>,
+        host_type_id: None,
         present: |container| tellings(container).iter().any(|it| it.bus.get().is_some()),
         run: |container| Box::pin(hear_listeners_out(container)),
     }

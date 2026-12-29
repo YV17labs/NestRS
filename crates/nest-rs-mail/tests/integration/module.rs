@@ -510,6 +510,22 @@ async fn a_listed_transport_that_reaches_its_own_mailer_fails_the_boot_naming_th
         .expect("one mailer's transport may send by another");
 }
 
+#[tokio::test]
+async fn an_app_with_nothing_to_report_skips_no_hook_of_the_framework() {
+    let logs = LogCapture::install();
+    let app = HeadlessApp::builder()
+        .provide(in_memory())
+        .module::<MailModule>()
+        .build_headless();
+    crate::stopped(app.await.expect("boots")).await;
+    let mut lines = logs.events();
+    lines.retain(|line| {
+        let host = line.field("host").unwrap_or_default();
+        line.message.starts_with("skipped lifecycle hook") && host.ends_with("Module")
+    });
+    assert!(lines.is_empty(), "{lines:#?}");
+}
+
 pub(crate) const UNREAD: &str =
     "nothing the mailer opens reads this setting: the app binds a transport of its own";
 

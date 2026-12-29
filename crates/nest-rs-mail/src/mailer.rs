@@ -21,8 +21,8 @@ use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
 use crate::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailToken,
-    MailTokenSource, MailTransport, Mailbox, MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailToken, MailTokenSource,
+    MailTransport, Mailbox, MessageId, TARGET,
 };
 
 /// Sends a mail at once, through the transport it is bound to.
@@ -239,7 +239,7 @@ nest_rs_core::inventory::submit! {
         method: "report_unopened",
         declaration_index: 0,
         origin: module_path!(),
-        host_type_id: TypeId::of::<MailModule>,
+        host_type_id: None,
         present: |container| !unopened(container).is_empty(),
         run: |container| Box::pin(report_unopened(container)),
     }

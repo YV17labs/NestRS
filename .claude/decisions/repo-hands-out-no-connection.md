@@ -432,3 +432,43 @@ those two types, and `SeaOrmExecutor`'s ten methods matching the old trait's wen
 with them. Held by seaorm's
 `unit::no_handle_a_unit_installs_downcasts_to_an_executor_a_service_can_name`, which
 also tries sea-orm's `DatabaseConnection` and `DatabaseTransaction`.
+
+## 2026-12-29 — an ability narrowed again keeps its rule sets side by side
+
+Security. This reverses "the intersection kept as a pair of abilities, each read in turn",
+refused on 2026-10-31 because "the cost is paid once, by the narrowing". It is not: since
+7.0.14 a nested GraphQL field answers under the ability it was narrowed to, so an
+interceptor calling `with_ability` around a field whose type leads back to itself narrows
+once a level the client nests. The flat rule set multiplied the grants held by those given
+at each one, and under `ulimit -v 4194304` one short query within the default limits aborted
+7.1.0.
+
+An ability is the rules one factory wrote, and a list of every further rule set it was
+narrowed to. A narrowing adds the sets not held yet, so conditions, memory and the work a row
+costs grow by one operand each, whatever the rules read. Under one policy the list is empty
+and its SQL is unchanged. A list and not a pair of abilities, whose reads and drop took a
+stack frame a narrowing: 1,500 of them aborted a thread of 256 KiB.
+
+A row shows a column where each set, read by itself, shows it. The 7.x line reads the grants
+of two sets by pair, and withholds a column one set shows by a grant the row decides and the
+other by one it cannot, because its last release did: a patch shows nothing more. Here what
+two policies show is what each shows alone.
+
+A test's socket names the policy its ability stands for
+(`GraphqlSocketBuilder::ability::<F>`): an ability naming none reads as holding every one,
+and a second guard narrowed nothing there.
+
+**Refused:**
+
+- **Recognising the rules already held, and still multiplying the others**: rules read off
+  a clock or a counter differ at each call, so nothing is recognised.
+- **A cap on the grants an ability holds**: it refuses a legitimate app, or lets the
+  product grow to the cap.
+- **A bound on how many narrowings nest**: growth is linear, and `max_depth`,
+  `max_complexity` and the list sizes hold the depth already.
+- **Dropping a set to hold the list**: what is left reads wider than what was asked.
+
+**Limits:** a task that spawns its successor inside the `with_ability` it runs under adds one
+rule set a hop, so it spawns it outside. The abilities a narrowing keeps for its neighbours
+hold one another, and still drop one inside the other: thousands of hops of such a task, no
+query, reach that.

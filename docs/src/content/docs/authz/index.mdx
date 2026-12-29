@@ -621,7 +621,10 @@ grant is `Predicate::Always`, lowered to `Condition::all()` (SQL `TRUE`); each
 conditional grant's `.when` lowers through `Predicate::to_condition()` and is
 `OR`-ed in, and the denials' union is `NOT`-ed onto the outer `AND`. `Action::Manage`
 itself reads every action's condition, `AND`-ed, so a row must pass all four; when
-only `Manage` rules exist every action reads them alike. `Repo::all()`,
+only `Manage` rules exist every action reads them alike. Under several policies, a
+resolver's `AuthzGuard` naming another factory than the request's, each one's condition
+stands whole, `AND`-ed with the others, and a row shows a column each of them
+shows. `Repo::all()`,
 `Repo::page(first, after, extra)` and `Repo::find_by_id(id)` read through
 `scoped(Read)`, and `Repo::update(active)` and `Repo::delete(model)` join the
 filter into their by-id write, so a denied-but-existing row is never touched.
@@ -655,7 +658,11 @@ scopes the body's reads to `ability`, a principal's or a visitor's the job acts 
 there, since `None` in a job reads every row;
 inside a unit already holding an ability, the body runs under what both allow; in a
 request no ability guard authorized, it installs nothing and the reads still fail
-closed.
+closed. Rules the unit already holds change nothing.
+
+A [loader](/seaorm/#reading-a-loader) asked inside `with_ability` reads under it, one
+statement for each distinct set of rules. A set differing at each call, such as one
+reading the clock, costs a list a statement an item, so read the clock once a request.
 
 No function hands a body a wider ability than the one it runs under — the guard is
 the one place an ability comes from — and work a unit captured, re-entered inside
@@ -1073,7 +1080,7 @@ A withheld column is no value in the row, so there is nothing for any shape to
 leak: a scalar a body builds (`Json<Vec<User>>` in GraphQL), an object holding a row
 or copying its columns (`#[graphql(flatten)]`), a map column, a column renamed onto
 a field resolver's name — each holds the row as it was judged. A generated loader
-answers wire rows too, judged for the caller whose request runs the batch, and a
+answers wire rows too, judged under the ability its key was asked under, and a
 `has_many` groups its children by their key inside the batch, each child judged on
 its own:
 
@@ -1114,8 +1121,9 @@ row, so a key the grant withholds is no link to follow and the relation reads
 
 No type tells a column a body copies into a value of its own from a column it
 derives: `initials(row.name)` and `row.email` in a DTO read alike. A method answering
-a `Model` itself, whatever wraps it and whatever it derives, does not compile:
-return the exposed type, built from the row, and the judgement is the framework's:
+a `Model` itself, in a list, an edge's wrapper or an alias, does not compile whatever
+it derives: return the exposed type, built from the row, and the judgement is the
+framework's:
 
 ```rust title="crates/features/src/posts/mcp/tool.rs (from the demo, abridged)"
 #[resource(
@@ -1596,7 +1604,9 @@ list is the smallest that lifts all of them: one grant of each refused action, e
 scope once — `posts:write` alone where it opens `Update` and is one of the two
 grants opening `Read` — or a grant of the wildcard, which opens the four at once,
 when it asks for fewer. A site no scope could lift, a denial barring one action or
-an action no grant opens, names none and answers a plain `403`. The demo's
+an action no grant opens, names none and answers a plain `403`. Under several policies
+the list is the smallest that opens what each refusing one lacks, and none where one of
+them refuses for a reason no scope lifts. The demo's
 `demo-service` client is an admin of its org: asking for `posts:read` alone, it
 reads posts, an edit or a delete answers the challenge, and creating a post
 answers a plain `403` whatever the scope: a post's author is a user, and no scope
@@ -1901,11 +1911,10 @@ The `403`, `404` and `400` a by-id route answers across tenants are asserted on
   names one, so a visitor's ability is withheld there, with a `warn` of its own
   saying so: a relation reads `null` or an empty page, even of the entity its root
   names. A [batch loader](/seaorm/#reading-a-loader) reads nothing for a visitor
-  either, even from the root field naming the read: a batch carries the request's
-  values, and the ability the field's own guards attached where its request carried
-  none, never the license the field's posture gave its own reads, so a visitor's rows
-  are read in the field's own body. A caller a token backs reads in all of these by
-  `define`, its rows filtered and
+  either, even from the root field naming the read: a key carries the ability in force
+  where it is asked, never the license the field's posture gave its own reads, so a
+  visitor's rows are read in the field's own body. A caller a token backs reads in all
+  of these by `define`, its rows filtered and
   [each field masked by its grants](#every-shape-holds-only-what-the-row-holds),
   under an `#[authorize]` operation as under a `#[public]` one.
 - **A gated `/mcp` refuses anonymous callers.** Its requests read `Gated`, so an

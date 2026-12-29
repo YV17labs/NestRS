@@ -1635,13 +1635,38 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for a gateway binding `ThrottlerGuard`, a guard repeated beside one of its
   messages, one whose `check` reads the request, or one declaring the request alone over such
   a message (upgrading, step 40).
-- **`with_ability` given the same rules narrows once, whatever nests under it.** An
-  interceptor calling it around a `#[field_resolver]` multiplied the rules held by those it
-  gave at each level a client nested, up to `max_depth`, and opened a set of DataLoaders at
-  each item of a list or of a subscription, so 20 000 took twice their time and none of
-  their loads shared a batch. A unit already holding the rules keeps its ability, and every
-  unit given them runs under one, built anew at each call or not.
+- **A nested GraphQL query no longer exhausts the process's memory.** `with_ability` and a
+  second policy multiplied the grants an ability held by those they gave. Around a
+  `#[field_resolver]` whose type leads back to itself, each level a client nested multiplied
+  them again, and one small query within the default limits could abort the process. An
+  ability now holds each set of rules whole, side by side, and rules it holds already add
+  nothing. A row is judged by each set alone, so two policies show every column each shows.
+  Exposed on 7.0.14 to 7.1.0: an app whose interceptor calls `with_ability` on such a field,
+  giving two grants or more for one action on one entity, a grant on `Manage` counting for
+  every action, to any caller the root field above it admits. Also fixed in 7.1.1.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+- **A loader reads each key under the ability in force where it is asked.** A field took its
+  loader under the ability it was entered with, so a body calling `load_one` inside its own
+  `with_ability` answered rows its rules refuse. One asked by a bare `#[public]` operation
+  read under what the caller's guard had granted, and so did the stream of a bare `#[public]`
+  subscription, where the body's own reads are refused: they now read nothing. A key carries
+  what judges it, so a batch runs its method once for the keys asked under each ability, and
+  one operation holds one loader of a type, where a list narrowed field by field held one an
+  item. The type is `nest_rs::graphql::DataLoader`.
+  ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for a field importing async-graphql's `DataLoader`, a method whose error is not
+  `Sync`, and a loader asked under narrower rules (upgrading, step 44).
+- **An `#[entity]`'s loader reads what its body may read.** It read under what the
+  `/graphql` request was granted, past what a policy in `GlobalGuards`, or an interceptor
+  around `_entities`, narrowed the entity to. Exposed on 7.0.14 to 7.1.0: a subgraph whose
+  `#[entity]` body asks a loader, where two `AbilityFactory` types meet on `/graphql`, or an
+  interceptor narrows `_entities` and not the entity again. Also fixed in 7.1.1.
+- **A row behind a type alias is refused where a method answers it.** `Json<Rows>`, with
+  `type Rows = Vec<secret::Model>`, compiled and answered every column of its table, on every
+  edge, where the `Model` derived what that edge asks. The build now says ``a row crosses no
+  wire``, as it did of the type spelled out.
+  ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
+  **Breaking** for a method answering one (upgrading, step 45).
 
 ### Fixed
 
@@ -1809,7 +1834,15 @@ A developer runs it on their own machine, like every other provider
   ([Completing a challenge of your own](https://nestrs.dev/main/oauth-resource/#completing-a-challenge-of-your-own))
 - `#[graphql(derived(name = "…", into = "…"))]` on a `#[field_resolver]` serves the field it
   names, converted from that one's answer under the same guards. The schema left it out, and
-  since 7.0.14 it did not compile.
+  since 7.0.14 it did not compile. It is refused where it names no field or no type, or says
+  `owned`, which left the field out in silence, on a `#[query]`, a `#[mutation]` or a
+  `#[subscription]`, and where `into` spells a `Model`. **Breaking** for one of the first
+  (upgrading, step 46).
+- A refusal under several policies names the fewest scopes that open what each refusing one
+  lacks, where it named none and the client could not tell that a wider token would do.
+  ([Answering a token that is too narrow](https://nestrs.dev/main/authz/#answering-a-token-that-is-too-narrow))
+- A write refused at a site gated on `Manage` names each column one of its actions refuses,
+  where it named the first refusing action's alone.
 - A percent-encoded resource, or one with a slash before its query, is served at the URL
   its challenge advertises, where it answered `404`.
   ([Serving a resource with a path](https://nestrs.dev/main/oauth-resource/#serving-a-resource-with-a-path))

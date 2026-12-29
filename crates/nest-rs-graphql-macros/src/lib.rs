@@ -49,8 +49,9 @@ pub fn resolver(args: TokenStream, input: TokenStream) -> TokenStream {
 /// what a guard attached — a miss of either answers the opaque internal error,
 /// the type filed at `error`.
 ///
-/// A `&DataLoader<L>` parameter, read the same way, on a root field as on a
-/// `#[field_resolver]`, is the request's loader, and no argument of the schema.
+/// A `&DataLoader<L>` parameter (`nest_rs_graphql::DataLoader`), read the same way,
+/// on a root field as on a `#[field_resolver]`, is the request's loader, and no
+/// argument of the schema.
 /// It declares the need, as the method itself does for its resolver: the schema
 /// build refuses a served field whose resolver, or whose loader's owner, the app
 /// does not reach, naming the module to import.
@@ -215,8 +216,9 @@ pub fn crud(args: TokenStream, input: TokenStream) -> TokenStream {
 /// | `PostsService` | `author` | `PostsServiceAuthor` |
 ///
 /// Name the loader exactly that from the field that reads it:
-/// `author: &DataLoader<UsersServiceById>`. A generated loader answers wire rows,
-/// judged for the caller whose request runs the batch.
+/// `author: &DataLoader<UsersServiceById>`, `nest_rs::graphql::DataLoader`. The
+/// method runs once for the keys asked under each ability, and the wire rows a
+/// generated loader answers are judged under it.
 ///
 /// # Expands to
 ///

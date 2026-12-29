@@ -679,3 +679,52 @@ A `#[field_resolver]` answering `&'static [&'static T]` is the one left bare, ru
 `Send` future of it behind a wrapper (E0477): what it selects resolves under its parent's ability.
 
 **Refused: the host's own policy in place of its request's.** It opens what the endpoint refuses.
+
+## 2026-12-29 — a loader's key carries what judges the code asking for it
+
+Security. This supersedes the loaders of the 2026-12-25 entry, one set for each judgement
+(`JudgedLoaders`). A field took its set where it was entered, so a body calling `load_one`
+inside its own `with_ability` had its keys read under the wider rules; and a list whose
+interceptor narrows field by field held a set an item until the operation ended, 2,005 alive
+for a list of 2,000.
+
+A request seeds one loader of each type, `nest_rs::graphql::DataLoader`, which holds
+async-graphql's own. Each key carries what judges the code asking for it and its batch lacks
+(`AnswerContext::asked_of`), captured where `load_one` or `load_many` is first polled, and a
+batch runs the method once for the keys asked under each, one group's error failing its own
+keys alone.
+
+- **What a batch lacks is read against the unit it runs as**, the request's that seeded it,
+  never against the one its field was opened in. `_entities` stands between the two: an
+  entity adding nothing to it captured nothing, and since 7.0.14 its loader read past the
+  policy the pool had narrowed `_entities` to.
+- **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
+  and so does one asked under none of the abilities the request holds.
+- **The groups of a batch run in turn**, so one request never holds the pool, and none starts
+  once the operation dropped its loaders: a client that left cannot leave them running.
+
+**Refused:**
+
+- **A set of loaders for each judgement**: it is what is superseded.
+- **A loader refused inside a narrowing**: a service narrowing its reads would have to know
+  which of them go through a loader.
+- **Keeping async-graphql's type in the parameter**: its spawner is called for a window's
+  first key alone, so nothing of its own can carry what judges the others.
+
+## 2026-12-29 — a row behind an alias is refused by its type
+
+Security. The limit of 2026-11-08 naming "a type alias hiding the row inside a wrapper the
+probe cannot open" is closed: `type Rows = Vec<secret::Model>` compiled and answered every
+column of its table on each edge. `no_row_answered` still asks every type an answer spells,
+and opens each as deep as it holds another, eight levels, through
+`nest_rs_core::__private::Holds<Edge>`: core says it of the standard containers, each edge of
+its own wrappers under its view, the one parameter coherence lets it add for another crate's
+type. A GraphQL stream a type names is asked of its item, `Pin<Box<_>>` being fundamental.
+
+**Refused:** a negative bound at the answer, as on 2026-11-08; and hiding the second report
+of a misuse spelled out, told at the row and at what holds it, since telling them apart
+would read the spelling.
+
+**Left, review's:** a DTO's field, an app's own generic wrapper, `Cow`, and what stands past
+eight levels. A type of the app's says nothing of what it holds until a decorator is written
+on it.

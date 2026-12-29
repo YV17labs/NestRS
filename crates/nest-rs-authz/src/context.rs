@@ -22,7 +22,7 @@ pub struct AmbientAbility {
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
     /// What it is narrowed to under each further policy and each ability given, kept so that
-    /// every unit one of them narrows holds one ability, and one set of loaders.
+    /// every unit one of them narrows holds one ability, and its loads share a batch.
     pub(crate) narrowings: Mutex<Narrowings>,
 }
 
@@ -153,8 +153,13 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
-/// Every unit given the same rules, built anew or not, runs under one ability, so a
-/// GraphQL list's fields each narrowed alike load in one batch.
+/// Rules `fut` already runs under change nothing, and units given the same rules, built
+/// anew or not, run under one ability: the fields of a GraphQL list, each narrowed alike,
+/// load in one batch. Rules differing at each call, such as those reading the clock, load
+/// apart, so read it once a request.
+///
+/// An ability holds every rule set it was narrowed to. A task that spawns its own
+/// successor spawns it outside `fut`, or each one runs under one rule set more.
 ///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.

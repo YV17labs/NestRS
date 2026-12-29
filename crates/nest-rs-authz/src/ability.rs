@@ -253,6 +253,10 @@ impl When {
 /// ([`condition_for`](Ability::condition_for)), and the judgement each wire row
 /// passes where it is built ([`can`](Ability::can) /
 /// [`permitted_fields`](Ability::permitted_fields)).
+///
+/// Narrowed by another policy or by [`with_ability`](crate::with_ability), it holds
+/// each rule set whole beside the first and allows what every one of them allows: a
+/// row meets the condition of each, and a column shows where each shows it.
 pub struct Ability {
     /// Which ability this is, minted once: a wire row judged under it names it,
     /// and answers only where it is the one installed. A pointer would be reused
@@ -367,10 +371,13 @@ impl Ability {
     /// fewer. Ties go to each action's own smallest grant. The search over those
     /// choices is bounded; past its bound it keeps the smallest set it met.
     ///
+    /// Under several policies the set opens what each refusing one lacks, so the
+    /// next does not refuse the token it asks for.
+    ///
     /// Read it only after [`can_class`](Self::can_class) said no: a withheld rule
     /// and a granted one can coexist. Empty means the refusal was not about scope
     /// — a denial nothing narrows among them, which no scope lifts, or an
-    /// action no grant would open.
+    /// action no grant would open, under one policy that refuses.
     pub fn missing_scopes(&self, action: Action, class: TypeId) -> Vec<Scope> {
         let mut lacking = Vec::new();
         for rules in self.sets() {

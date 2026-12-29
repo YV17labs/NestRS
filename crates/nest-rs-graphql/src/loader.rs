@@ -120,8 +120,69 @@ where
 /// The loader `L` a `#[dataloader]` method generated, one an operation, which a field's
 /// `&DataLoader<L>` parameter reads: the keys its fields ask for load in one batch.
 ///
-/// Each key is read under the ability in force where it was asked, so a batch runs its
-/// method once for the keys asked under each.
+/// Each key is read under the ability in force where it was asked, [`with_ability`]'s
+/// included, so a batch runs its method once for the keys asked under each. One whose
+/// operation is gone starts no further call.
+///
+/// [`with_ability`]: https://docs.rs/nest-rs-authz/latest/nest_rs_authz/fn.with_ability.html
+///
+/// ```
+/// use std::collections::HashMap;
+/// use std::convert::Infallible;
+/// use nest_rs_core::{injectable, module};
+/// use nest_rs_graphql::async_graphql::SimpleObject;
+/// use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
+///
+/// #[injectable]
+/// #[derive(Default)]
+/// struct PostsService;
+///
+/// #[dataloader]
+/// impl PostsService {
+///     async fn count_by_author(&self, authors: &[i32]) -> HashMap<i32, i32> {
+///         authors.iter().map(|author| (*author, author * 10)).collect()
+///     }
+/// }
+///
+/// #[derive(SimpleObject)]
+/// #[graphql(complex)]
+/// struct Author {
+///     id: i32,
+/// }
+///
+/// #[resolver]
+/// struct AuthorsResolver;
+///
+/// #[operations]
+/// impl AuthorsResolver {
+///     #[query]
+///     #[public]
+///     async fn authors(&self) -> Vec<Author> {
+///         vec![Author { id: 1 }, Author { id: 2 }]
+///     }
+///
+///     #[field_resolver]
+///     async fn posts(
+///         &self,
+///         author: &Author,
+///         counts: &DataLoader<PostsServiceCountByAuthor>,
+///     ) -> Result<i32, Infallible> {
+///         Ok(counts.load_one(author.id).await?.unwrap_or_default())
+///     }
+/// }
+/// # #[module(imports = [GraphqlModule], providers = [PostsService, AuthorsResolver])]
+/// # struct AppModule;
+/// #
+/// # #[nest_rs_core::main]
+/// # async fn main() -> nest_rs_core::anyhow::Result<()> {
+/// # let app = nest_rs_testing::TestApp::for_module::<AppModule>().await?;
+/// # let resp = app.http().post("/graphql")
+/// #     .body_json(&serde_json::json!({ "query": "{ authors { posts } }" })).send().await;
+/// # let reply: serde_json::Value = resp.json().await.value().deserialize();
+/// # assert_eq!(reply["data"]["authors"], serde_json::json!([{ "posts": 10 }, { "posts": 20 }]));
+/// # Ok(())
+/// # }
+/// ```
 pub struct DataLoader<L> {
     batches: async_graphql::dataloader::DataLoader<Judged<L>>,
     run_in: Arc<RequestBatches>,

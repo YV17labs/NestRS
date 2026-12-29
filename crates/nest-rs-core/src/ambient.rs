@@ -43,7 +43,9 @@ use crate::request_scope;
 /// ```
 pub trait AmbientValue: Any + Send + Sync {
     /// What crosses into `into`: the value itself (the default, everywhere but
-    /// a job's envelope and an answer), a narrower value, or nothing.
+    /// a job's envelope and an answer), a narrower value, or nothing. Answer the
+    /// value itself wherever it need not change: a new one at each call reads as
+    /// another, and work asked under two values shares no DataLoader batch.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         (!matches!(into, Continuation::Envelope | Continuation::Answer)).then_some(self)
     }
@@ -67,7 +69,8 @@ pub enum Continuation {
     Body,
     /// A DataLoader batch it triggers, run on another task while it waits.
     /// Shared by every field of the request that loads through the loader, so
-    /// it carries the request unit's values, never a nested field's.
+    /// it carries the request unit's values, never a nested field's: what judges
+    /// a field crosses with its keys, as an [`Answer`](Self::Answer)'s does.
     Batch,
     /// A task it hands work to with `TaskContext`, which may outlive it.
     Task,
@@ -82,7 +85,8 @@ pub enum Continuation {
     /// The answer it returned, resolved once it returned, inside the unit that
     /// dispatched it: a GraphQL root field's selection set, a subscription's
     /// items. Only what judges the rows it answers crosses, merged over what
-    /// resolves it; nothing else does unless its `carry` says so.
+    /// resolves it; nothing else does unless its `carry` says so. The keys it
+    /// asks a DataLoader for are read under the same.
     Answer,
 }
 

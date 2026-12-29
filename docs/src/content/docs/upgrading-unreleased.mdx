@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34 and 42, part of step 3, one entry
-each of steps 14, 17, 38 and 41, two each of steps 19, 26 and 29, and three each of steps
+each of steps 14, 17, 38, 41 and 44, two each of steps 19, 26 and 29, and three each of steps
 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
@@ -2234,6 +2234,90 @@ one, it answers `UNAUTHENTICATED`.
 
 **What to search for:** `.graphql_socket()` followed by `.ability(`
 
+## 44. Take a loader from `nest_rs::graphql`
+
+A loader reads each key under the ability in force where it is asked, `with_ability`'s
+included. It read under the ability its field was entered with.
+
+### Importing the loader
+
+A field's `&DataLoader<L>` parameter names the framework's type:
+
+```diff lang="rust" title="crates/features/src/authors/graphql/resolver.rs"
+-use nest_rs::graphql::async_graphql::dataloader::DataLoader;
++use nest_rs::graphql::DataLoader;
+```
+
+Its `load_one` and `load_many` are called as before. A body reading the loader off its context
+compiles with the old type and fails at each request, so take the parameter instead.
+
+**What to search for:** `dataloader::DataLoader`, `ctx.data::<DataLoader`
+
+### Answering an error a batch shares
+
+The error of a `#[dataloader]` method is `Sync` too, beside `Send` and `Clone`:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+-pub struct PostsUnavailable(Cell<u8>);
++pub struct PostsUnavailable(u8);
+```
+
+`ServiceError` and `Infallible` already are.
+
+**What to search for:** `#[dataloader]`, over a method answering an error of your own
+
+### Reading a loader under its asker's rules
+
+A loader asked inside `with_ability` reads what its rules allow:
+
+```rust title="crates/features/src/authors/graphql/resolver.rs"
+with_ability(published, posts.load_one(author.name.clone())).await
+```
+
+It answered every post the field could read. Asked by a bare `#[public]` operation, a loader
+reads nothing, and neither does the stream of a bare `#[public]` subscription, as the body's own
+reads do: name what it reads, `#[public(Read, posts::Entity)]`.
+
+A policy an `AuthzGuard` names beside the request's defines its rules once a caller, where 7.1.1
+defined them for each item an interceptor narrows. Two policies show a column each shows alone,
+where 7.x withheld one that needs a rule reading a relation under one of them.
+
+**What to search for:** `with_ability(`, and `#[public]` over a method taking a `&DataLoader`
+
+## 45. Answer the wire type an alias hides
+
+### Naming the wire type in the alias
+
+A method answering a row fails to compile behind an alias too, on every edge:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-type Rows = Vec<posts::Model>;
++type Rows = Vec<Post>;
+```
+
+It compiled where the `Model` derived what the edge asks, and answered every column of its table.
+Build each `Post` from its row, or answer a DTO naming its columns.
+
+**What to search for:** `a row crosses no wire`, in what the build prints
+
+## 46. Name a derived field and its type
+
+### Completing `derived`
+
+A `derived` field without its name or its type was left out of your schema in silence. It is refused,
+and so is `owned`:
+
+```diff lang="rust" title="crates/features/src/authors/graphql/resolver.rs"
+ #[field_resolver]
+-#[graphql(derived(name = "total", owned))]
++#[graphql(derived(name = "total", into = "i64"))]
+ async fn posts_count(&self, author: &Author) -> Result<i32, ServiceError> {
+```
+
+Complete it and your schema gains the field; drop it and the schema stays as it is.
+
+**What to search for:** `derived(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2293,6 +2377,11 @@ one, it answers `UNAUTHENTICATED`.
 | The pinned OpenAPI document says `List Users` where it said `List User` | [Step 42](#42-keep-the-name-your-clients-list-by) |
 | The build says type annotations are needed on a test socket's `ability` | [Step 43](#43-name-the-policy-a-tests-ability-stands-for) |
 | A subscription's test reads `null` or `UNAUTHENTICATED` where it read a column | [Step 43](#43-name-the-policy-a-tests-ability-stands-for) |
+| The build says it expected `DataLoader<…>` and found a different `DataLoader<…>` | [Step 44](#44-take-a-loader-from-nest_rsgraphql) |
+| A field reading its loader with `ctx.data` answers `INTERNAL` | [Step 44](#44-take-a-loader-from-nest_rsgraphql) |
+| A field reads fewer rows through a loader | [Step 44](#44-take-a-loader-from-nest_rsgraphql) |
+| The build says a row crosses no wire where a method answers an alias | [Step 45](#45-answer-the-wire-type-an-alias-hides) |
+| The build says `derived` names the field it serves and its type | [Step 46](#46-name-a-derived-field-and-its-type) |
 
 ## Going further
 

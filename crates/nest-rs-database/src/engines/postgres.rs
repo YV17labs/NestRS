@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::{BoxFuture, ready};
+use futures_util::future::BoxFuture;
 use futures_util::{FutureExt as _, TryStreamExt as _};
 use nest_rs_config::{ClientTls, ConfigError};
 use nest_rs_core::{AppIdentity, error_message};
@@ -241,18 +241,7 @@ impl Session for PostgresSession {
         &mut self,
         entities: &[&'static EntityInfo],
     ) -> BoxFuture<'_, Result<Catalog, EngineError>> {
-        let (text, asked) = (postgres_catalog::text(entities), entities.len());
-        let answers = self.connection.fetch(sqlx::raw_sql(AssertSqlSafe(text)));
-        async move {
-            let mut rows = Vec::new();
-            let ended = answers.try_for_each(|row| {
-                rows.push(row);
-                ready(Ok(()))
-            });
-            let ended = ended.await.map_err(|met| refused(&met));
-            postgres_catalog::read(&rows, ended, asked)
-        }
-        .boxed()
+        postgres_catalog::catalog(&mut self.connection, entities).boxed()
     }
 
     fn goodbye(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {

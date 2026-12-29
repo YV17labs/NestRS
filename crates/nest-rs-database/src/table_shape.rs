@@ -48,6 +48,8 @@ pub struct ColumnShape {
 /// One index.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct IndexShape {
+    /// Its name, where the database says it.
+    pub name: Option<String>,
     /// Its columns, in its order: `None` stands for an expression.
     pub columns: Vec<Option<String>>,
     /// Whether no two of its rows hold the same values.
@@ -59,6 +61,8 @@ pub struct IndexShape {
 /// One foreign key.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ForeignKeyShape {
+    /// Its name, where the database says it.
+    pub name: Option<String>,
     /// Each of its columns, beside the one it points to.
     pub columns: Vec<(String, String)>,
     /// Each word for the table it points to.
@@ -72,6 +76,7 @@ impl From<&EntityInfo> for TableShape {
     fn from(entity: &EntityInfo) -> Self {
         let name = |place: usize| entity.columns[place].name.to_string();
         let index = |places: &[usize], unique, live: Option<usize>| IndexShape {
+            name: None,
             columns: places.iter().map(|place| Some(name(*place))).collect(),
             unique,
             live: live.map(name),
@@ -97,6 +102,7 @@ impl From<&EntityInfo> for TableShape {
         let foreign_keys = entity.relations.iter().map(|by| {
             let to = (by.target)();
             ForeignKeyShape {
+                name: None,
                 columns: vec![(name(by.key), to.columns[to.key[0]].name.to_string())],
                 tables: vec![to.table.to_string()],
                 on_delete: by.on_delete.to_string(),

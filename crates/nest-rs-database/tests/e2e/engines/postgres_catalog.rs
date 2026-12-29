@@ -2,8 +2,10 @@
 //! what a statement of an app compares and relies on.
 
 use nest_rs_core::module;
-use nest_rs_database::__private::{BelongsTo, DatabaseModule};
+use nest_rs_database::__private::{BelongsTo, DatabaseModule, Entity as _, TableShape, catalog};
 use nest_rs_orm_macros::{column_enum, entity};
+use sqlx::Connection as _;
+use sqlx::postgres::PgConnection;
 
 use crate::harness::{REFUSED, holding, refused};
 
@@ -123,4 +125,39 @@ async fn a_column_an_index_and_a_key_count_where_a_statement_may_rely_on_them() 
         refused::<CatalogModule>(&database).await,
         lines.join("\n  ")
     );
+}
+
+#[tokio::test]
+async fn an_index_and_a_foreign_key_bear_their_names_on_any_session() {
+    let database = holding(TABLES).await;
+    let session = PgConnection::connect(database.url()).await;
+    let mut session = session.expect("a session");
+    let held = catalog(&mut session, &[Pair::info(), Word::info()]).await;
+    let held = held.expect("its catalog");
+    let [Some(pair), Some(word)] = &held.tables[..] else {
+        panic!("a table for each entity");
+    };
+    let indexes = |table: &TableShape| {
+        let mut names: Vec<_> = table
+            .indexes
+            .iter()
+            .map(|index| index.name.clone())
+            .collect();
+        names.sort_unstable();
+        names.into_iter().map(Option::unwrap).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        indexes(pair),
+        ["pair_c_d_key", "pair_pkey", "pair_word_id_idx"]
+    );
+    assert_eq!(indexes(word), ["word_pkey", "word_rank_id_key"]);
+    let keys: Vec<_> = pair
+        .foreign_keys
+        .iter()
+        .map(|key| key.name.as_deref())
+        .collect();
+    assert_eq!(keys, [Some("pair_rank_word_id_fkey")]);
+    let said = TableShape::from(Pair::info());
+    assert!(said.indexes.iter().all(|index| index.name.is_none()));
+    assert!(said.foreign_keys.iter().all(|key| key.name.is_none()));
 }

@@ -80,14 +80,14 @@ impl Default for Answer {
 }
 
 /// What a database holds of the tables asked for.
-pub(crate) struct Catalog {
+pub struct Catalog {
     /// Whether a migration was running as they were read.
-    pub(crate) migrating: bool,
+    pub migrating: bool,
     /// The schemas a table named with none is looked for in, as a list reads.
-    pub(crate) schemas: String,
+    pub schemas: String,
     /// What stands under each name, in the order asked, where something does: nothing under
     /// any, where the migration holds one of them.
-    pub(crate) tables: Vec<Option<TableShape>>,
+    pub tables: Vec<Option<TableShape>>,
 }
 
 /// The engine a URL's `scheme` names.

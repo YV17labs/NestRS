@@ -18,6 +18,7 @@ mod entity;
 mod entity_proof;
 mod field;
 mod insert;
+mod inventory;
 mod json_path;
 mod lease;
 mod literal;

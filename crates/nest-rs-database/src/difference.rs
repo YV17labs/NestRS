@@ -21,7 +21,10 @@ pub struct Difference {
 }
 
 /// How an entity and its table differ.
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "tier 2, matched whole by nest-rs-orm's draft"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Differing {
     /// There is no such table: in none of these schemas, where its name says none.

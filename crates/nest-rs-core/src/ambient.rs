@@ -190,6 +190,11 @@ impl Entry {
         }
     }
 
+    /// Whether it judges what its unit answers.
+    fn judges(&self) -> bool {
+        (self.carry)(Arc::clone(&self.value), Continuation::Answer).is_some()
+    }
+
     /// The same value's entry, holding `value` in its place.
     fn holding(&self, value: Erased) -> Self {
         Self {
@@ -324,13 +329,50 @@ impl Entries {
         (!crossing.is_empty()).then_some(crossing)
     }
 
-    /// Whether one of these judges an answer and `other` holds none of its type. The type is
-    /// read first: `other` lacks none on the everyday path, which carries nothing.
-    pub(crate) fn judges_beyond(&self, other: &Self) -> bool {
-        self.iter().any(|entry| {
-            !other.holds_type(entry.id)
-                && (entry.carry)(Arc::clone(&entry.value), Continuation::Answer).is_some()
-        })
+    /// Those judging an answer, as the unit holds them.
+    pub(crate) fn judging(&self) -> Self {
+        let mut judging = Self::default();
+        for entry in self.iter() {
+            if entry.judges() {
+                judging.push(entry.clone());
+            }
+        }
+        judging
+    }
+
+    /// What judges the code these are held by and neither `opened_by`, what judged the unit a
+    /// [`Batch`](Continuation::Batch) was taken of, nor `carried`, what that batch holds: as this
+    /// code holds it, so that asks judged alike are told so. Where the batch holds a type this
+    /// code is judged by none of, its reads are withheld.
+    pub(crate) fn asked_of(&self, opened_by: &Self, carried: &Self) -> Option<Self> {
+        let own = |entry: &&Entry| !opened_by.holds(entry) && !carried.holds(entry);
+        let mut asked = Self::default();
+        for entry in self.iter().filter(own).filter(|entry| entry.judges()) {
+            asked.push(entry.clone());
+        }
+        let lacking = opened_by.iter().any(|held| {
+            let mut of_its_type = self.iter().filter(|own| own.id == held.id);
+            carried.holds_type(held.id)
+                && !of_its_type.any(|own| opened_by.holds(own) || own.judges())
+        });
+        if lacking {
+            asked = asked.withholding_reads();
+        }
+        (!asked.is_empty()).then_some(asked)
+    }
+
+    /// These as each hands itself to a [`Batch`](Continuation::Batch): one handing it nothing
+    /// judges it as it judges an answer, since a batch without it would read wider.
+    pub(crate) fn crossed_into_batch(&self) -> Self {
+        let mut crossing = Self::default();
+        for entry in self.iter() {
+            let into = |value: &Erased, into| (entry.carry)(Arc::clone(value), into);
+            let judge = into(&entry.value, Continuation::Answer);
+            let judge = judge.unwrap_or_else(|| Arc::clone(&entry.value));
+            let handed = into(&judge, Continuation::Batch).unwrap_or(judge);
+            crossing.push(entry.holding(handed));
+        }
+        crossing
     }
 
     /// Each value as `map` returns it, or dropped; `None` when every value is

@@ -127,7 +127,7 @@ fn dataloader_for_method(
                 Self::Error,
             > {
                 if let ::std::option::Option::Some(__answered) =
-                    ::nest_rs_graphql::__private::answered_together::<Self, #key_ty>(__keys).await
+                    ::nest_rs_graphql::__private::answered_together(self, __keys).await
                 {
                     return __answered;
                 }
@@ -140,10 +140,8 @@ fn dataloader_for_method(
             ::nest_rs_graphql::__private::GraphqlLoaderRegistration {
                 owner_type_id: || ::core::any::TypeId::of::<#self_ty>(),
                 seed: |__container, __batches, __request| {
-                    let __loader = || <#loader_name>::from_container(__container);
-                    __request.data(::nest_rs_graphql::__private::data_loader(
-                        __loader(),
-                        __loader(),
+                    __request.data(::nest_rs_graphql::__private::data_loader::<_, #key_ty>(
+                        <#loader_name>::from_container(__container),
                         __batches,
                     ))
                 },

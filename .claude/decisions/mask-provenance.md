@@ -692,22 +692,30 @@ interceptor narrows field by field held a set an item until the operation ended,
 searching the others: 39 s for 20,000 items.
 
 A request seeds one loader of each type. A public signature names async-graphql's `DataLoader`
-on 7.x, whose batch forgets who asked, so the framework's sits behind it: async-graphql's,
-held to one key a batch, calls its spawner at each ask, on the asker's own task, where what
-judges the ask is read (`AnswerContext::asked_of`). The ask then joins one shared loader whose
-key is the app's beside that judgement, and a batch runs the method once for the keys asked
-under each, one group's error failing its own keys alone.
+on 7.x, whose batch forgets who asked: held to one key a batch, it calls its spawner at each
+ask, on the asker's own task, where what judges the ask is read (`AnswerContext::asked_of`).
+The first ask opens one task, as the request, which waits as async-graphql would, then runs the
+asks that joined it, those judged alike under what judges them: the generated `load` joins their
+keys there and one of them reads for all, a thousand at most a call. One group's error fails its
+own keys alone.
 
 - **What a batch lacks is read against the unit it runs as**, the request's that seeded it.
 - **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
   and the stream such a subscription opened is polled under the same withholding. What resolves
   below its answer reads as the caller.
-- **The error of a loader's method crosses to its keys behind a lock**, since 7.x asks it to be
-  `Clone` and `Send`, never `Sync`.
+- **An ask is told by the values as its asker holds them, which cross once a group, where it
+  runs** (`AnswerContext::into_batch`): as each hands itself to an answer then to a batch, never
+  wider. One that hands a batch nothing judges it as it judges the answer, as on 7.1.1: `main`
+  withholds the group's reads there, which on this line would take rows an app was served.
+- **A second key an app writes, `impl Loader<OtherKey>` beside the block, is read as the asker,
+  one call an ask.** Only the generated `load` can join: async-graphql's loader gives every key
+  type one batch size and one spawner, and nothing else tells an ask from another.
 
 **Refused on this line:** the framework's own `DataLoader`, `main`'s, since a parameter's type
-moves; and a loader refused inside a narrowing, since a service narrowing its reads would have
-to know which of them go through a loader.
+moves; a loader refused inside a narrowing, since a service narrowing its reads would have to
+know which of them go through a loader; a task an ask, each joining a shared loader, twice the
+processor time a key; and crossing a value at each ask, which gives one that builds itself anew a
+call a key.
 
 ## 2026-12-29 — a row behind an alias is refused by its type
 

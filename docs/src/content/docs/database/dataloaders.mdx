@@ -215,8 +215,8 @@ new feature reaches it through the existing one.
 ## Batches carry the request with them
 
 async-graphql runs each batch on a task of its own, which starts with
-nothing ambient. The spawner captures what the request carries the moment a
-field asks the loader — its trace, the caller's ability, every value it
+nothing ambient. The framework captures what the request carries before any
+field runs — its trace, the caller's ability, every value it
 carries — and runs the batch under it. You bind nothing for this: a batch
 reads through `Repo` filtered by the caller's ability, and every line it
 logs carries the request's `trace_id`.
@@ -234,7 +234,12 @@ row the mutation wrote is not there yet. Loaders are reads.
 or an interceptor left the field, or a body's own
 [`with_ability`](/security/authorization/row-level-filtering/#the-ambient-ability). The batch
 calls your method once for the keys asked under each. Each `with_ability` is an ability of its
-own, even given the same rules, so a list narrowed item by item costs a query an item.
+own, even given the same rules, so a list narrowed item by item costs a query an item. A call
+takes a thousand keys at most.
+
+What batches is the method `#[dataloader]` reads. An `impl Loader<OtherKey>` you write for a
+generated loader reads under the same ability, one call for each `load_one` or `load_many`: write
+a second method in the block to batch that key too.
 
 A batch that panics is contained on its task and said once, at `error` on
 `nest_rs::graphql`, with the panic's message; the fields waiting on it fail

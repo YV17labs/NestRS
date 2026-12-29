@@ -3,14 +3,18 @@
 //! a column a `.fields` grant withholds reading `null` whatever the selection.
 //! `tests/integration/graphql/relations.rs` holds the rule.
 
+use std::collections::HashMap;
+
 use nest_rs_authz::{AbilityBuilder, Action, Read};
 use nest_rs_core::{injectable, module};
-use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
+use nest_rs_graphql::async_graphql::dataloader::DataLoader;
+use nest_rs_graphql::{GraphqlModule, GraphqlView, dataloader, operations, resolver};
 use nest_rs_http::EndpointGuards;
 use nest_rs_seaorm::{
     CrudService, Repo, SeaOrmConfig, SeaOrmDatabaseModule, SeaOrmModule, ServiceError,
 };
 use nest_rs_testing::{LogCapture, TestApp};
+use sea_orm::ColumnTrait;
 use serde_json::{Value, json};
 
 #[path = "../../harness/role_guard.rs"]
@@ -119,6 +123,23 @@ impl CrudService for WritersService {
     type Entity = writer::Entity;
 }
 
+#[dataloader]
+impl WritersService {
+    async fn by_name(
+        &self,
+        names: &[String],
+    ) -> Result<HashMap<String, writer::ProbeWriter>, ServiceError> {
+        let rows = Repo::<writer::Entity>::scoped(Action::Read)
+            .filter(writer::Column::Name.is_in(names.iter().cloned()))
+            .all()
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| (row.name.clone(), writer::ProbeWriter::from(row)))
+            .collect())
+    }
+}
+
 #[injectable]
 #[derive(Default)]
 pub(crate) struct BooksService;
@@ -191,6 +212,26 @@ impl ProbeResolver {
     async fn public_probe_books(&self) -> Result<Vec<book::ProbeBook>, ServiceError> {
         let rows = Repo::<book::Entity>::all().await?;
         Ok(rows.iter().map(book::ProbeBook::from).collect())
+    }
+
+    /// Names no read, and asks a loader for a row.
+    #[query]
+    #[public]
+    async fn bare_probe_writer(
+        &self,
+        writers: &DataLoader<WritersServiceByName>,
+    ) -> Result<Option<writer::ProbeWriter>, ServiceError> {
+        writers.load_one("Ada".to_owned()).await
+    }
+
+    /// Names a visitor's read of writers, and asks a loader for one.
+    #[query]
+    #[public(Read, writer::Entity)]
+    async fn public_probe_writer(
+        &self,
+        writers: &DataLoader<WritersServiceByName>,
+    ) -> Result<Option<writer::ProbeWriter>, ServiceError> {
+        writers.load_one("Ada".to_owned()).await
     }
 
     /// Names no read: it answers a value of its own.
@@ -445,4 +486,28 @@ async fn a_visitors_relation_reads_nothing_under_a_root_naming_its_read_or_not()
     );
 
     assert_no_error_line(&logs);
+}
+
+/// The batch a bare `#[public]` body asks reads nothing, and its line names what to write
+/// there; a posture naming the read opens it to a caller a token backs, never to a visitor.
+#[tokio::test]
+async fn a_loader_a_bare_public_operation_asks_names_the_posture_to_write() {
+    let logs = LogCapture::install();
+    let app = boot().await;
+
+    let unnamed = answer(&app, "reader", "{ bareProbeWriter { name } }").await;
+    assert_eq!(unnamed, json!({ "data": { "bareProbeWriter": null } }));
+    let line = logs.expect_one(
+        "nest_rs::orm",
+        "no ambient Ability outside a worker job — denying all rows",
+    );
+    assert_eq!(line.fields["entity"], "relation_probe_writers");
+    let hint = &line.fields["hint"];
+    assert!(hint.contains("#[public(Read, Entity)]"), "{hint}");
+
+    let named = answer(&app, "reader", "{ publicProbeWriter { name } }").await;
+    assert_eq!(named["data"]["publicProbeWriter"]["name"], "Ada", "{named}");
+
+    let visitor = answer(&app, "", "{ publicProbeWriter { name } }").await;
+    assert_eq!(visitor, json!({ "data": { "publicProbeWriter": null } }));
 }

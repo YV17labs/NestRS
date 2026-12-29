@@ -428,7 +428,7 @@ dependency cycle.** What they guarantee:
   code asking for it and the batch lacks** (`AnswerContext::asked_of`), so a batch runs its
   method once for the keys asked under each ability, a key whose asker's reads are withheld
   reads nothing, and one group's error fails its own keys alone. A request holds one loader
-  of each type.
+  of each type; a key an app's own `impl Loader` adds to it is read as the asker, unbatched.
 - **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
   a unit whose request ran under another factory's), and so does `with_ability`: the unit
   keeps what both grant, since a patch opens nothing. **The rule sets stand side by side,

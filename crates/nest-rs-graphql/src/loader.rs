@@ -14,20 +14,23 @@
 //! of its shutdown window.
 
 use std::any::TypeId;
-use std::collections::HashMap;
-use std::convert::Infallible;
+use std::collections::{HashMap, HashSet};
+use std::future::poll_fn;
 use std::hash::Hash;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
+use std::time::Duration;
 
 use async_graphql::dataloader::{DataLoader, Loader};
 use async_graphql::{Context, Request};
 use futures_util::future::{Either, join_all};
-use nest_rs_core::__private::AnswerContext;
+use nest_rs_core::__private::{AnswerContext, BatchUnit, ambient_place};
 use nest_rs_core::{
-    AmbientValue, Container, Continuation, Failure, ReachableProviders, RequestContinuation,
-    UngatedDiscoveryError, ambient, anyhow, with_ambient,
+    AmbientValue, Container, Continuation, Failure, ReachableProviders, UngatedDiscoveryError,
+    ambient, anyhow, with_ambient,
 };
 use nest_rs_http::DetachedWork;
+use tokio::time::Instant;
 use tracing::Instrument;
 
 use crate::context::held_by;
@@ -117,116 +120,185 @@ where
     })
 }
 
+/// How long an ask waits for others to join its batch, as async-graphql's own does.
+const BATCH_DELAY: Duration = Duration::from_millis(1);
+
+/// How many keys close a batch, as async-graphql's own does.
+const BATCH_KEYS: usize = 1000;
+
 /// The loader a request's fields ask, one an operation, each key read under what judges the
 /// code asking for it.
 ///
 /// A field holds async-graphql's own `DataLoader`, whose batch forgets who asked: held to one
 /// key, it calls its spawner at each ask, on the asker's own task, where what judges it is
-/// read. The ask then joins the others of the operation in the loader `batched` answers
-/// through ([`answered_together`]).
-pub fn data_loader<L>(loader: L, batched: L, batches: &Arc<RequestBatches>) -> DataLoader<L>
+/// read. One task then runs the asks that waited together, those judged alike under what
+/// judges them, where the generated `load` joins their keys ([`answered_together`]).
+pub fn data_loader<L, K>(loader: L, batches: &Arc<RequestBatches>) -> DataLoader<L>
 where
-    L: Send + Sync + 'static,
+    L: Loader<K>,
+    K: Send + Sync + Hash + Eq + Clone + 'static,
 {
-    let batched = Arc::new(DataLoader::new(Judged(batched), batch_spawner(batches)));
     let batches = Arc::clone(batches);
-    let ask = move |ask: crate::BoxFuture<'static, ()>| {
-        let asked = Asked {
-            batched: Arc::clone(&batched),
+    let waiting: Arc<Mutex<Vec<Ask>>> = Arc::default();
+    let ask = move |load| {
+        let ask = Ask {
             judged_by: batches.judging(),
+            load,
         };
-        let ask = nest_rs_core::panic::contain(with_ambient(Arc::new(asked), ask));
-        tokio::spawn(async move {
-            // It unwinds where its batch did, whose own line says it, or was stopped.
-            drop(ask.await);
-        });
+        let first = {
+            let mut waiting = lock(&waiting);
+            waiting.push(ask);
+            waiting.len() == 1
+        };
+        if first {
+            let waiting = Arc::clone(&waiting);
+            batches.spawn(async move {
+                let asked = Instant::now();
+                // Tokio's timer counts whole milliseconds and rounds up: asked for less than one,
+                // it waits what is left of this one, where asked for one it waits up to two.
+                while asked.elapsed() < BATCH_DELAY {
+                    tokio::time::sleep(Duration::from_nanos(1)).await;
+                }
+                let asks = std::mem::take(&mut *lock(&waiting));
+                run_together::<L, K>(asks).await;
+            });
+        }
     };
     DataLoader::new(loader, ask).max_batch_size(1)
 }
 
-/// One ask of the loader `L`, ambient where its keys are loaded.
-struct Asked<L> {
-    batched: Arc<DataLoader<Judged<L>>>,
+/// One ask of a loader: what judges it, and the `load` answering it.
+struct Ask {
     judged_by: AnswerContext,
+    load: crate::BoxFuture<'static, ()>,
+}
+
+/// Run `asks`, those judged alike in one [`Gathered`].
+async fn run_together<L, K>(asks: Vec<Ask>)
+where
+    L: Loader<K>,
+    K: Send + Sync + Hash + Eq + Clone + 'static,
+{
+    let mut alike: HashMap<AnswerContext, Vec<_>> = HashMap::new();
+    for Ask { judged_by, load } in asks {
+        alike.entry(judged_by).or_default().push(load);
+    }
+    let run = alike.into_iter().map(|(judged_by, loads)| {
+        let gathered = Arc::new(Gathered::<L, K>::default());
+        let keys = Arc::clone(&gathered);
+        judged_by
+            .into_batch()
+            .scope(with_ambient(gathered, async move {
+                lock(&keys.0).open_in = ambient_place();
+                let mut batches: Vec<Vec<_>> = Vec::new();
+                let mut alone = Vec::new();
+                for mut load in loads {
+                    // Asked once, so its keys are joined before any batch is read.
+                    if poll_fn(|cx| Poll::Ready(load.as_mut().poll(cx).is_ready())).await {
+                        continue;
+                    }
+                    match lock(&keys.0).joined.take() {
+                        Some(batch) if batch < batches.len() => batches[batch].push(load),
+                        Some(_) => batches.push(vec![load]),
+                        None => alone.push(vec![load]),
+                    }
+                }
+                lock(&keys.0).open_in = None;
+                // The first ask of a batch reads it, and the others find it read.
+                join_all(batches.into_iter().chain(alone).map(async |batch| {
+                    for load in batch {
+                        load.await;
+                    }
+                }))
+                .await;
+            }))
+    });
+    join_all(run).await;
+}
+
+/// The keys the asks running together join, ambient where they load.
+struct Gathered<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static>(Mutex<Keys<L, K>>);
+
+/// Their batches, the one the last ask `joined`, and the place whose code alone joins one: a
+/// load narrowing itself further reads its own keys.
+struct Keys<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> {
+    batches: Vec<Batch<L, K>>,
+    joined: Option<usize>,
+    open_in: Option<usize>,
+}
+
+/// One call of the loader's method, and what it `answered`.
+struct Batch<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> {
+    keys: HashSet<K>,
+    answered: Option<Answered<L, K>>,
+}
+
+/// What a loader's method answers.
+type Answered<L, K> = Result<HashMap<K, <L as Loader<K>>::Value>, <L as Loader<K>>::Error>;
+
+impl<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> Default for Gathered<L, K> {
+    fn default() -> Self {
+        Self(Mutex::new(Keys {
+            batches: Vec::new(),
+            joined: None,
+            open_in: None,
+        }))
+    }
 }
 
 /// Its own task's alone.
-impl<L: Send + Sync + 'static> AmbientValue for Asked<L> {
+impl<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> AmbientValue for Gathered<L, K> {
     fn carry(self: Arc<Self>, _into: Continuation) -> Option<Arc<Self>> {
         None
     }
 }
 
-/// `keys` as the batch the operation's asks share answers them, or `None` where no ask runs:
-/// in that batch itself, which the loader's method reads, and in a loader built by hand.
-pub async fn answered_together<L, K>(keys: &[K]) -> Option<Result<HashMap<K, L::Value>, L::Error>>
+/// `keys` as the batch they join answers them, or `None` where the method reads them itself:
+/// for that batch, under rules of its own, and in a loader built by hand.
+pub async fn answered_together<L, K>(loader: &L, keys: &[K]) -> Option<Answered<L, K>>
 where
-    K: Send + Sync + Hash + Eq + Clone + 'static,
     L: Loader<K>,
-{
-    let ask = ambient::<Asked<L>>()?;
-    let asked = keys.iter().map(|key| JudgedKey {
-        key: key.clone(),
-        judged_by: ask.judged_by.clone(),
-    });
-    let Ok(found) = ask.batched.load_many(asked).await;
-    let read = found.into_iter().map(|(asked, value)| {
-        let refused = |error: Arc<Mutex<L::Error>>| {
-            error.lock().unwrap_or_else(PoisonError::into_inner).clone()
-        };
-        Ok((asked.key, value.map_err(refused)?))
-    });
-    Some(read.collect())
-}
-
-/// A key, and what judges the code that asked for it.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct JudgedKey<K> {
-    key: K,
-    judged_by: AnswerContext,
-}
-
-/// `L`, its keys read under what judged each.
-struct Judged<L>(L);
-
-impl<K, L> Loader<JudgedKey<K>> for Judged<L>
-where
     K: Send + Sync + Hash + Eq + Clone + 'static,
-    L: Loader<K>,
 {
-    /// The error behind a lock: a value crosses to other tasks by reference, an `Error` need
-    /// not.
-    type Value = Result<L::Value, Arc<Mutex<L::Error>>>;
-    type Error = Infallible;
-
-    async fn load(
-        &self,
-        asked: &[JudgedKey<K>],
-    ) -> Result<HashMap<JudgedKey<K>, Self::Value>, Infallible> {
-        let mut together: HashMap<&AnswerContext, Vec<K>> = HashMap::new();
-        for JudgedKey { key, judged_by } in asked {
-            together.entry(judged_by).or_default().push(key.clone());
+    let gathered = ambient::<Gathered<L, K>>()?;
+    let (batch, first) = {
+        let mut held = lock(&gathered.0);
+        if held.open_in.is_none() || held.open_in != ambient_place() {
+            return None;
         }
-        let read = together.into_iter().map(async |(judged_by, keys)| {
-            let judged = |key| JudgedKey {
-                key,
-                judged_by: judged_by.clone(),
-            };
-            match judged_by.scope(self.0.load(&keys)).await {
-                Ok(values) => values
-                    .into_iter()
-                    .map(|(key, value)| (judged(key), Ok(value)))
-                    .collect::<Vec<_>>(),
-                Err(error) => {
-                    let error = Arc::new(Mutex::new(error));
-                    keys.into_iter()
-                        .map(|key| (judged(key), Err(Arc::clone(&error))))
-                        .collect()
-                }
-            }
-        });
-        Ok(join_all(read).await.into_iter().flatten().collect())
+        let open = held.batches.last();
+        let first = open.is_none_or(|batch| batch.keys.len() >= BATCH_KEYS);
+        if first {
+            held.batches.push(Batch {
+                keys: HashSet::new(),
+                answered: None,
+            });
+        }
+        let batch = held.batches.len() - 1;
+        held.batches[batch].keys.extend(keys.iter().cloned());
+        held.joined = Some(batch);
+        (batch, first)
+    };
+    tokio::task::yield_now().await;
+    if first {
+        let keys = std::mem::take(&mut lock(&gathered.0).batches[batch].keys);
+        let keys: Vec<K> = keys.into_iter().collect();
+        let read: crate::BoxFuture<'_, _> = Box::pin(loader.load(&keys));
+        let read = read.await;
+        lock(&gathered.0).batches[batch].answered = Some(read);
     }
+    let held = lock(&gathered.0);
+    Some(match held.batches[batch].answered.as_ref()? {
+        Ok(values) => Ok(keys
+            .iter()
+            .filter_map(|key| Some((key.clone(), values.get(key)?.clone())))
+            .collect()),
+        Err(refused) => Err(refused.clone()),
+    })
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the batches of one request's loaders run in, captured where the request seeds them,
@@ -236,8 +308,8 @@ pub struct RequestBatches {
     carried_by: DetachedWork,
     /// What the request carries into a [`Batch`](Continuation::Batch) — its trace, the
     /// caller's ability, the pool rather than its transaction. What a field adds to that
-    /// comes with its keys ([`JudgedKey`]).
-    unit: Option<RequestContinuation>,
+    /// comes with its keys ([`Ask`]).
+    unit: Option<BatchUnit>,
     /// The span of the unit whose identity a batch carries — the request's, outside the
     /// operation's own — so the export files a batch where its lines do.
     span: tracing::Span,
@@ -247,7 +319,7 @@ impl RequestBatches {
     fn new(carried_by: DetachedWork, span: tracing::Span) -> Arc<Self> {
         Arc::new(Self {
             carried_by,
-            unit: RequestContinuation::capture(Continuation::Batch),
+            unit: BatchUnit::capture(),
             span,
         })
     }
@@ -256,23 +328,17 @@ impl RequestBatches {
     fn judging(&self) -> AnswerContext {
         AnswerContext::asked_of(self.unit.as_ref()).withheld_alike()
     }
-}
 
-/// The spawner a request's DataLoader batches run through, in `batches`: async-graphql
-/// calls it inside the `load_many` of the first field to ask.
-fn batch_spawner(
-    batches: &Arc<RequestBatches>,
-) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
-    let batches = Arc::clone(batches);
-    move |batch| {
-        let batch = match &batches.unit {
+    /// Run `batch` as the request's.
+    fn spawn(&self, batch: impl Future<Output = ()> + Send + 'static) {
+        let batch = match &self.unit {
             Some(unit) => Either::Left(unit.scope(batch)),
             None => Either::Right(batch),
         };
-        let batch = nest_rs_core::panic::contain(batch.instrument(batches.span.clone()));
-        let batches = Arc::clone(&batches);
+        let batch = nest_rs_core::panic::contain(batch.instrument(self.span.clone()));
+        let carried_by = self.carried_by.clone();
         tokio::spawn(async move {
-            if let Some(Err(unwound)) = batches.carried_by.run(batch).await {
+            if let Some(Err(unwound)) = carried_by.run(batch).await {
                 nest_rs_core::contained_panic!(
                     target: crate::TARGET,
                     unwound.as_ref(),
@@ -424,6 +490,10 @@ fn warn_unreachable_loaders(reachable: &ReachableProviders) {
 #[cfg(test)]
 mod tests {
     use async_graphql::registry::Registry;
+
+    use std::convert::Infallible;
+
+    use nest_rs_core::RequestContinuation;
 
     use super::*;
 
@@ -623,12 +693,12 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel();
         nest_rs_core::with_request_scope(None, correlation, async {
             nest_rs_core::with_ambient(Arc::new(Caller("alice")), async {
-                batch_spawner(&batches())(Box::pin(async move {
+                batches().spawn(async move {
                     let _ = tx.send((
                         nest_rs_core::current_trace_id(),
                         nest_rs_core::ambient::<Caller>(),
                     ));
-                }));
+                });
             })
             .await;
         })
@@ -656,7 +726,7 @@ mod tests {
         type Error = &'static str;
 
         async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Self::Error> {
-            if let Some(answered) = answered_together::<Self, i32>(keys).await {
+            if let Some(answered) = answered_together(self, keys).await {
                 return answered;
             }
             match nest_rs_core::ambient::<Reader>().map(|reader| reader.0) {
@@ -671,7 +741,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_reader_s_refusal_fails_the_keys_it_asked_alone() {
-        let loader = data_loader(ReadBy, ReadBy, &batches());
+        let loader = data_loader::<_, i32>(ReadBy, &batches());
         let correlation = || nest_rs_core::Correlation::minted(None);
         let under =
             |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
@@ -701,7 +771,7 @@ mod tests {
     async fn the_first_field_to_ask_judges_no_other_s_keys() {
         let correlation = || nest_rs_core::Correlation::minted(None);
         let (first, neighbour) = nest_rs_core::with_request_scope(None, correlation(), async {
-            let loader = data_loader(ReadBy, ReadBy, &batches());
+            let loader = data_loader::<_, i32>(ReadBy, &batches());
             let carried = async {
                 let task = nest_rs_core::TaskContext::current();
                 task.carry(loader.load_one(1)).await
@@ -729,7 +799,7 @@ mod tests {
             None,
             correlation(),
             nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
-                let loader = data_loader(ReadBy, ReadBy, &batches());
+                let loader = data_loader::<_, i32>(ReadBy, &batches());
                 let field = async {
                     nest_rs_core::TaskContext::current()
                         .carry(nest_rs_core::with_request_scope(
@@ -760,7 +830,7 @@ mod tests {
         type Error = Infallible;
 
         async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, bool>, Infallible> {
-            if let Some(answered) = answered_together::<Self, i32>(keys).await {
+            if let Some(answered) = answered_together(self, keys).await {
                 return answered;
             }
             let withheld =
@@ -776,7 +846,7 @@ mod tests {
             None,
             correlation(),
             nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
-                let loader = data_loader(Withheld, Withheld, &batches());
+                let loader = data_loader::<_, i32>(Withheld, &batches());
                 RequestContinuation::new(None, correlation())
                     .scope(loader.load_one(1))
                     .await
@@ -787,6 +857,63 @@ mod tests {
         assert_eq!(withheld, Ok(Some(true)));
     }
 
+    /// Who a shelf is read for, and by whom a batch reads it, built anew at each crossing.
+    struct Clerk(&'static str, Option<&'static str>);
+
+    impl nest_rs_core::AmbientValue for Clerk {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Batch => self.1.map(|deputy| Arc::new(Self(deputy, Some(deputy)))),
+                _ => Some(self),
+            }
+        }
+    }
+
+    /// Answers the clerk a batch was read for, whether its reads were withheld, and its size.
+    struct ReadByClerk;
+
+    impl Loader<i32> for ReadByClerk {
+        type Value = (&'static str, bool, usize);
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Infallible> {
+            if let Some(answered) = answered_together(self, keys).await {
+                return answered;
+            }
+            let clerk = ambient::<Clerk>().map_or("nobody", |clerk| clerk.0);
+            let withheld = ambient::<nest_rs_core::__private::ReadsWithheld>().is_some();
+            let read = (clerk, withheld, keys.len());
+            Ok(keys.iter().map(|&key| (key, read)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_batch_reads_as_a_value_hands_itself_to_one_and_its_keys_stay_together() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (request, field, unhanded) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Clerk("manager", Some("assistant"))), async {
+                let loader = data_loader::<_, i32>(ReadByClerk, &batches());
+                let both = || async { tokio::join!(loader.load_one(1), loader.load_one(2)) };
+                let under = |clerk| nest_rs_core::with_ambient(Arc::new(clerk), both());
+                nest_rs_core::with_request_scope(None, correlation(), async {
+                    tokio::join!(
+                        both(),
+                        under(Clerk("director", Some("deputy"))),
+                        under(Clerk("auditor", None)),
+                    )
+                })
+                .await
+            }),
+        )
+        .await;
+
+        assert_eq!(request.0, Ok(Some(("assistant", false, 2))));
+        assert_eq!(field.0, Ok(Some(("deputy", false, 2))));
+        assert_eq!(unhanded.0, Ok(Some(("auditor", false, 2))));
+    }
+
     /// Answers how many keys were read with each.
     struct ReadTogether;
 
@@ -795,7 +922,7 @@ mod tests {
         type Error = Infallible;
 
         async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, usize>, Infallible> {
-            if let Some(answered) = answered_together::<Self, i32>(keys).await {
+            if let Some(answered) = answered_together(self, keys).await {
                 return answered;
             }
             Ok(keys.iter().map(|&key| (key, keys.len())).collect())
@@ -809,7 +936,7 @@ mod tests {
             None,
             correlation(),
             nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
-                let loader = data_loader(ReadTogether, ReadTogether, &batches());
+                let loader = data_loader::<_, i32>(ReadTogether, &batches());
                 let field = async {
                     let task = nest_rs_core::TaskContext::current();
                     tokio::join!(task.carry(loader.load_one(1)), loader.load_one(2))
@@ -820,5 +947,88 @@ mod tests {
         .await;
 
         assert_eq!((carried, outside), (Ok(Some(2)), Ok(Some(2))));
+    }
+
+    /// Read by another key too, its impl written beside the generated one.
+    impl Loader<String> for ReadTogether {
+        type Value = &'static str;
+        type Error = Infallible;
+
+        async fn load(&self, names: &[String]) -> Result<HashMap<String, Self::Value>, Infallible> {
+            let ids: Vec<i32> = names.iter().filter_map(|name| name.parse().ok()).collect();
+            let Ok(found) = Loader::<i32>::load(self, &ids).await;
+            assert_eq!(found.len(), names.len());
+            let reader = nest_rs_core::ambient::<Reader>().map_or("nobody", |reader| reader.0);
+            Ok(names.iter().map(|name| (name.clone(), reader)).collect())
+        }
+    }
+
+    /// Read by a third, which narrows itself first.
+    impl Loader<char> for ReadTogether {
+        type Value = usize;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[char]) -> Result<HashMap<char, usize>, Infallible> {
+            let ids: Vec<i32> = keys.iter().map(|&key| key as i32).collect();
+            let narrowed = Arc::new(Reader("narrowed"));
+            let Ok(found) =
+                nest_rs_core::with_ambient(narrowed, Loader::<i32>::load(self, &ids)).await;
+            let read = found.values().copied().next().unwrap_or_default();
+            Ok(keys.iter().map(|&key| (key, read)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_load_run_under_rules_of_its_own_joins_no_batch_of_its_asker_s() {
+        let loader = data_loader::<_, i32>(ReadTogether, &batches());
+        let (asked, narrowed) = tokio::join!(loader.load_one(1), loader.load_one('2'));
+
+        assert_eq!((asked, narrowed), (Ok(Some(1)), Ok(Some(1))));
+    }
+
+    #[tokio::test]
+    async fn a_key_the_block_does_not_generate_is_read_as_the_code_asking_for_it() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (own, narrowed) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader::<_, i32>(ReadTogether, &batches());
+                let asked = |name: &str| loader.load_one(name.to_owned());
+                let field = async {
+                    let ada = nest_rs_core::with_ambient(Arc::new(Reader("ada")), asked("2"));
+                    tokio::join!(asked("1"), ada)
+                };
+                nest_rs_core::with_request_scope(None, correlation(), field).await
+            }),
+        )
+        .await;
+
+        assert_eq!((own, narrowed), (Ok(Some("request")), Ok(Some("ada"))));
+    }
+
+    /// Each reader's keys fill batches of their own, one ask never split.
+    #[tokio::test]
+    async fn a_batch_is_cut_among_the_keys_one_reader_asked() {
+        let loader = &data_loader::<_, i32>(ReadTogether, &batches());
+        let asked = |reader, keys: std::ops::Range<i32>| {
+            let asks = keys.map(|key| loader.load_one(key));
+            nest_rs_core::with_ambient(Arc::new(Reader(reader)), join_all(asks))
+        };
+        let (ada, bob, whole) = tokio::join!(
+            asked("ada", 0..600),
+            asked("bob", 0..1_100),
+            loader.load_many(0..2_000),
+        );
+
+        let read_with = |found: Vec<Result<Option<usize>, Infallible>>| {
+            let mut sizes: Vec<_> = found.into_iter().map(|Ok(size)| size).collect();
+            sizes.dedup();
+            sizes
+        };
+        assert_eq!(read_with(ada), [Some(600)]);
+        assert_eq!(read_with(bob), [Some(1_000), Some(100)]);
+        let Ok(whole) = whole;
+        assert_eq!(whole.get(&0), Some(&2_000));
     }
 }

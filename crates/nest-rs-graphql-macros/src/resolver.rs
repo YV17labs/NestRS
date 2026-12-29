@@ -1141,7 +1141,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         }
 
         refuse_deprecated_method(&method.attrs)?;
-        let mut deleg_attrs = field_attrs(&method.attrs, GRAPHQL)?;
+        let mut deleg_attrs = in_one_graphql(field_attrs(&method.attrs, GRAPHQL)?)?;
         let derived = take_derived(&mut deleg_attrs)?;
         if let Some(DerivedField { ident, .. }) = derived.first().filter(|_| !is_field) {
             return Err(syn::Error::new_spanned(
@@ -1195,7 +1195,7 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         normalize_forwarded_args(sig.inputs.iter_mut())?;
         for input in sig.inputs.iter_mut() {
             if let FnArg::Typed(pt) = input {
-                pt.attrs = field_attrs(&pt.attrs, GRAPHQL)?;
+                pt.attrs = in_one_graphql(field_attrs(&pt.attrs, GRAPHQL)?)?;
             }
         }
         let sig = sig;
@@ -2249,6 +2249,25 @@ fn graphql_name(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     Ok(None)
 }
 
+/// `attrs`, what each `#[graphql(...)]` says in the first: async-graphql reads and strips
+/// that one alone, so rustc would refuse the next as an attribute it does not know.
+fn in_one_graphql(mut attrs: Vec<Attribute>) -> syn::Result<Vec<Attribute>> {
+    let Some(first) = attrs.iter().position(|attr| attr.path().is_ident(GRAPHQL)) else {
+        return Ok(attrs);
+    };
+    let mut said = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::new();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident(GRAPHQL)) {
+        said.extend(attr.parse_args_with(
+            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        )?);
+    }
+    let path = attrs[first].path();
+    attrs[first] = parse_quote!(#[#path(#said)]);
+    let mut at = 0..;
+    attrs.retain(|attr| at.next() == Some(first) || !attr.path().is_ident(GRAPHQL));
+    Ok(attrs)
+}
+
 /// State `field` as the name async-graphql serves a method under. It joins the
 /// developer's `#[graphql(...)]`: async-graphql strips only the first.
 fn name_the_field(attrs: &mut Vec<Attribute>, field: &str) -> syn::Result<()> {
@@ -2734,6 +2753,29 @@ mod tests {
                 .expect_err("refused")
                 .to_string();
             assert!(refused.starts_with(said), "{refused}");
+        }
+    }
+
+    #[test]
+    fn each_graphql_attribute_of_a_method_or_an_argument_is_read() {
+        let item: ItemImpl = parse_quote! {
+            impl DemoResolver {
+                #[query]
+                #[public]
+                #[graphql(deprecation = "gone",)]
+                #[graphql(name = "tally")]
+                async fn count(
+                    &self,
+                    #[graphql(name = "from")] #[graphql(default = 1)] since: i32,
+                ) -> i32 { 0 }
+            }
+        };
+        let expanded = resolver_impl_inner(item).expect("expands").to_string();
+        for said in [
+            r#"# [graphql (deprecation = "gone" , name = "tally")]"#,
+            r#"# [graphql (name = "from" , default = 1)]"#,
+        ] {
+            assert!(expanded.contains(said), "{expanded}");
         }
     }
 

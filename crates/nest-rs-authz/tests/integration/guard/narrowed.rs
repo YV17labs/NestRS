@@ -497,10 +497,8 @@ impl RacksResolver {
     }
 
     #[field_resolver]
-    #[graphql(
-        derived(name = "spare_gear", into = "Option<Widget>"),
-        derived(name = "gear_card", into = "String", with = "card_of")
-    )]
+    #[graphql(derived(name = "spare_gear", into = "Option<Widget>"))]
+    #[graphql(derived(name = "gear_card", into = "String", with = "card_of"))]
     #[use_guards(NamelessGuard)]
     async fn only_gear(&self, parent: &Rack) -> Widget {
         let _ = parent;

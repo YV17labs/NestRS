@@ -7,7 +7,7 @@ use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Executor as _, Row as _};
 
 use super::names::{Name, Names};
-use super::piece::Piece;
+use super::piece::{Piece, Place};
 use super::standing::{STANDING, Standing};
 use crate::ended::Ended;
 use crate::migrations::lost;
@@ -40,6 +40,19 @@ pub(super) enum Played {
 impl Reading {
     pub(super) fn names(&self) -> Names<'_> {
         Names(&self.standing)
+    }
+
+    /// What the boot sees of `table`, one of an entity's.
+    pub(super) fn shape(&self, table: &Name) -> Option<&TableShape> {
+        let whole = table.to_string();
+        let mut shapes = self.catalog.tables.iter().flatten();
+        shapes.find(|shape| shape.name == whole)
+    }
+
+    /// Whether a constraint of `table` is named `name`.
+    pub(super) fn constrains(&self, table: &Name, name: &str) -> bool {
+        let table = self.standing.table(table);
+        table.is_some_and(|table| table.constraints.contains(name))
     }
 }
 
@@ -99,7 +112,7 @@ impl Rehearsal {
         };
         // One outside a transaction is a statement each way.
         let bounds = match piece.place {
-            super::piece::Place::Outside => None,
+            Place::Outside => None,
             _ => Some(("BEGIN", "ROLLBACK")),
         };
         if let Some((begin, _)) = bounds {
@@ -120,6 +133,9 @@ impl Rehearsal {
     }
 
     async fn run(&mut self, sql: &str) -> Result<(), sqlx::Error> {
+        if sql.is_empty() {
+            return Ok(());
+        }
         let ran = sqlx::raw_sql(AssertSqlSafe(sql.to_owned()));
         self.session.execute(ran).await.map(drop)
     }
@@ -143,13 +159,4 @@ fn words(met: &sqlx::Error) -> Result<String, Ended> {
         [] => refused.field("code").unwrap_or_default().to_owned(),
         _ => said.join(": "),
     })
-}
-
-impl Reading {
-    /// What each of `entities`' tables is, whole.
-    pub(super) fn shape(&self, table: &Name) -> Option<&TableShape> {
-        let whole = table.to_string();
-        let mut shapes = self.catalog.tables.iter().flatten();
-        shapes.find(|shape| shape.name == whole)
-    }
 }

@@ -2,10 +2,10 @@
 
 use nest_rs_database::__private::{EntityInfo, RelationInfo};
 
-use super::columns::{Definition, definition, name, named};
+use super::columns::{Definition, definition, name, named, reads};
 use super::foreign_keys::{inline, may_point};
-use super::names::{Name, Suffix, derived, is_given};
-use super::piece::{Piece, note};
+use super::names::{Name, Suffix, derived, free, is_given};
+use super::piece::{Piece, Undone, commented, note};
 use super::rehearsal::Reading;
 
 /// The entity whose key is the table's: the one whose key is `id`, else the first by its name.
@@ -103,6 +103,54 @@ fn constraint(reading: &Reading, table: &Name) -> String {
             format!(" CONSTRAINT {}", reading.names().one(&named))
         }
     }
+}
+
+/// The key of `entity` made that of `table`, which has none, or another: that one is the developer's
+/// to write, for what points to it is lost with it.
+pub(super) fn key(reading: &Reading, table: &Name, entity: &EntityInfo) -> (Piece, String) {
+    let names = reading.names();
+    let (of, key) = (names.relation(table), named(entity, entity.key));
+    let file = format!("change_{}", table.name);
+    let mut indexes = reading.standing.table(table).into_iter();
+    let held = indexes.find_map(|table| table.indexes.iter().find(|index| index.primary));
+    let list = names.list(&key);
+    if let Some(held) = held {
+        let said = format!(
+            "to write: its key is ({}), and the one that stands is ({})",
+            key.join(", "),
+            held.columns.join(", ")
+        );
+        let written = names.one(&held.name);
+        let held = names.list(&held.columns);
+        let swapped = |list: &str| {
+            format!("ALTER TABLE {of} DROP CONSTRAINT {written}, ADD PRIMARY KEY ({list});")
+        };
+        let undone = vec![note("to write: what undoes it"), commented(&swapped(&held))];
+        let up = vec![note(&said), commented(&swapped(&list))];
+        let piece = Piece {
+            rehearsed: Some(vec![swapped(&list)]),
+            ..Piece::alone(file, up, Undone::By(undone))
+        };
+        return (piece, said);
+    }
+    let given = derived(&table.name, &[], Suffix::PrimaryKey);
+    let constraint = free(&given, |name| {
+        reading.standing.taken.contains(&table.beside(name))
+    });
+    let constraint = names.one(&constraint);
+    let up = vec![
+        reads(&of),
+        note(&format!(
+            "fails, and changes nothing, while two rows hold the same {}, or one holds none",
+            key.join(", ")
+        )),
+        format!("ALTER TABLE {of} ADD CONSTRAINT {constraint} PRIMARY KEY ({list});"),
+    ];
+    let undone = vec![format!("ALTER TABLE {of} DROP CONSTRAINT {constraint};")];
+    (
+        Piece::alone(file, up, Undone::By(undone)),
+        "made its key".into(),
+    )
 }
 
 /// The schema `name`, which nothing is yet.

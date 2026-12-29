@@ -1,22 +1,25 @@
 //! [`Drafting`] — from what differs to the files that settle it.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nest_rs_core::__private::LineSafe;
 use nest_rs_database::__private::{
-    Difference, Differing, EntityInfo, IndexShape, SqlType, differences,
+    Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape, differences,
+    leftovers,
 };
 use tokio::time::timeout;
 
 use super::columns;
 use super::file::files;
-use super::foreign_keys::close;
+use super::foreign_keys::{self, may_point};
 use super::indexes;
 use super::labels::{self, Said};
 use super::names::Name;
 use super::outcome::Outcome;
 use super::piece::Piece;
 use super::rehearsal::{Played, Reading, Rehearsal};
+use super::standing::StandingIndex;
 use super::tables;
 use crate::ended::Ended;
 use crate::migrations::Waits;
@@ -68,14 +71,16 @@ struct Drafting {
     settled: BTreeMap<Key, bool>,
     /// The tables this draft made, which are empty.
     made: BTreeSet<Name>,
+    /// The columns this draft added, null on each row that stood until the developer fills them.
+    unfilled: BTreeSet<(Name, String)>,
 }
 
-/// What settles one difference: its pieces, in the order they are applied in.
+/// What settles one difference: its pieces, in the order they are applied in, none where it is left.
 struct Step {
     settles: Difference,
     pieces: Vec<Piece>,
-    /// What its line says was done.
-    words: String,
+    /// What its line says was done, where it has one.
+    words: Option<String>,
 }
 
 impl Drafting {
@@ -92,6 +97,7 @@ impl Drafting {
             said: Vec::new(),
             settled: BTreeMap::new(),
             made: BTreeSet::new(),
+            unfilled: BTreeSet::new(),
         })
     }
 
@@ -104,28 +110,95 @@ impl Drafting {
     }
 
     async fn take(&mut self, step: Step) -> Result<(), Ended> {
-        let mut words = step.words;
-        let mut ran = true;
-        for mut piece in step.pieces {
-            let played = self.rehearsal.play(&mut piece).await?;
-            self.pieces.push(piece);
+        let Step {
+            settles,
+            pieces,
+            mut words,
+        } = step;
+        let mut ran = !pieces.is_empty();
+        for piece in pieces {
+            let (went, _) = self.play(piece, &mut words).await?;
+            ran &= went;
+            if !ran {
+                break;
+            }
+        }
+        self.reading = self.rehearsal.read().await?;
+        let table = self.table_of(settles.entity);
+        match &settles.what {
+            Differing::NoTable(_) if ran => self.complete(table).await?,
+            Differing::NoIndex(index) | Differing::LiveIndex(index) if ran => {
+                self.replace(&table, index, &mut words).await?;
+            }
+            _ => {}
+        }
+        if ran && let (Differing::NoColumn, Some(place)) = (&settles.what, settles.column) {
+            // Null where the field says never: the rows that stand hold none.
+            let column = columns::name(settles.entity, place);
+            self.unfilled
+                .insert((self.table_of(settles.entity), column));
+        }
+        let key = key(&settles);
+        if let Some(words) = words {
+            self.say(&format!("{settles}; {words}"));
+        }
+        self.settled.insert(key, ran);
+        Ok(())
+    }
+
+    /// Play `piece` and keep it, `words` saying what is left of it to write: whether it ran.
+    async fn play(
+        &mut self,
+        mut piece: Piece,
+        words: &mut Option<String>,
+    ) -> Result<(bool, Played), Ended> {
+        let played = self.rehearsal.play(&mut piece).await?;
+        self.pieces.push(piece);
+        if let Some(words) = words {
             match played {
                 Played::Whole => {}
                 Played::NotUndone => words.push_str("; to write: what undoes it"),
                 Played::Refused => {
-                    "to write: Postgres refuses it as drafted".clone_into(&mut words);
-                    ran = false;
-                    break;
+                    "to write: Postgres refuses it as drafted".clone_into(words);
                 }
             }
         }
-        self.reading = self.rehearsal.read().await?;
-        self.say(&format!("{}; {words}", step.settles));
-        self.settled.insert(key(&step.settles), ran);
-        if ran && matches!(step.settles.what, Differing::NoTable(_)) {
-            self.complete(self.table_of(step.settles.entity)).await?;
+        Ok((played != Played::Refused, played))
+    }
+
+    /// Drop each index of `table` that `index`, which was just built, does the work of: one on the
+    /// same columns that no entity says any more.
+    async fn replace(
+        &mut self,
+        table: &Name,
+        index: &IndexShape,
+        words: &mut Option<String>,
+    ) -> Result<(), Ended> {
+        while let Some(old) = self.replaced(table, index) {
+            let piece = indexes::drop(&self.reading, table, old);
+            let name = old.name.clone();
+            if let Some(words) = words {
+                words.push_str(&format!(", in place of {name}"));
+            }
+            let (ran, _) = self.play(piece, words).await?;
+            self.reading = self.rehearsal.read().await?;
+            if !ran {
+                break;
+            }
         }
         Ok(())
+    }
+
+    fn replaced(&self, table: &Name, index: &IndexShape) -> Option<&StandingIndex> {
+        let standing = self.reading.standing.table(table)?;
+        let left = leftovers(&self.entities_of(table), self.reading.shape(table)?);
+        let mut columns: Vec<_> = index.columns.iter().flatten().collect();
+        columns.sort_unstable();
+        standing.indexes.iter().find(|held| {
+            let mut same: Vec<_> = held.columns.iter().collect();
+            same.sort_unstable();
+            same == columns && held.plain && left.contains(&Leftover::Index(held.name.clone()))
+        })
     }
 
     /// Add to the last piece, which made `table`, each index its entities say.
@@ -191,52 +264,167 @@ impl Drafting {
 
     /// The next difference to settle, and how; `None` once each is.
     fn next(&self) -> Result<Option<Step>, Ended> {
-        let mut left = Vec::new();
-        for met in self
-            .differences()
-            .into_iter()
-            .filter(|met| !self.is_read(met))
-        {
-            match self.settled.get(&key(&met)) {
-                None => left.push(met),
-                Some(false) => {}
-                Some(true) => return Err(self.in_turn(&met)),
+        let types = self.types();
+        if let Some(step) = self.next_label(&types) {
+            return Ok(Some(step));
+        }
+        let (mut left, mut unlike) = (Vec::new(), Vec::new());
+        for met in self.differences() {
+            match (self.stage(&met), self.settled.get(&key(&met))) {
+                (Stage::Never, _) => unlike.push(met.to_string()),
+                (Stage::Kept, _) | (_, Some(false)) => {}
+                (stage, None) => left.push((stage, met)),
+                (_, Some(true)) => return Err(self.in_turn(&met)),
             }
         }
-        left.sort_by_key(|met| self.stage(met));
-        let Some(met) = left.into_iter().next() else {
-            return Ok(None);
-        };
-        let types = self.types();
-        let step = match &met.what {
+        if !unlike.is_empty() {
+            let said = Ended::unwritten("no migration changes what an entity says: correct it");
+            return Err(said.with("error", unlike.join("; ")));
+        }
+        left.sort_by_key(|(stage, _)| *stage);
+        let next = left.into_iter().next();
+        next.map(|(_, met)| self.step(met, &types)).transpose()
+    }
+
+    /// The first label a type that stands lacks: no statement uses it before it is committed.
+    fn next_label(&self, types: &BTreeMap<Name, Said>) -> Option<Step> {
+        types.iter().find_map(|(name, said)| {
+            let held = &self.reading.standing.of_type(name)?.labels;
+            let lacking = said.labels.iter().filter(|label| {
+                let label: &str = label;
+                !held.iter().any(|held| held == label)
+            });
+            let (entity, place) = said.by;
+            let mut lacking = lacking.map(|label| Difference {
+                entity,
+                column: Some(place),
+                what: Differing::NoLabel((*label).to_owned()),
+            });
+            let settles = lacking.find(|met| !self.settled.contains_key(&key(met)))?;
+            let Differing::NoLabel(label) = &settles.what else {
+                return None;
+            };
+            Some(Step {
+                pieces: vec![labels::add(&self.reading, name, label, &said.labels)],
+                settles,
+                words: Some("added".into()),
+            })
+        })
+    }
+
+    /// What settles `met`.
+    fn step(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Result<Step, Ended> {
+        let (reading, entity) = (&self.reading, met.entity);
+        let table = self.table_of(entity);
+        let place = met.column.unwrap_or_default();
+        let one = |piece: Piece, words: &str| (vec![piece], words.to_owned());
+        let (pieces, words) = match &met.what {
             Differing::NoTable(_) => {
                 let table = self.next_table();
                 let entities = self.entities_of(&table);
-                let mut pieces = self.made_for(&table, &entities, &types);
-                pieces.push(tables::create(&self.reading, &table, &entities));
-                Step {
+                let read = entities.iter().flat_map(|entity| entity.columns);
+                let mut pieces = self.made_for(Some(&table), read.map(|column| column.sql), types);
+                pieces.push(tables::create(reading, &table, &entities));
+                return Ok(Step {
                     settles: self.missing(entities[0]).unwrap_or(met),
                     pieces,
-                    words: "created".into(),
-                }
+                    words: Some("created".into()),
+                });
             }
-            Differing::NoForeignKey(key) if self.made.contains(&self.table_of(met.entity)) => {
-                let column = &key.columns[0].0;
-                let mut relations = met.entity.relations.iter();
-                let by = relations.find(|by| columns::name(met.entity, by.key) == *column);
-                let Some(by) = by else {
-                    return Err(refused(&met));
+            Differing::NoColumn => {
+                let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
+                let (piece, words) = columns::add(reading, &table, entity, place);
+                pieces.push(piece);
+                (pieces, words)
+            }
+            Differing::Type(held) => {
+                let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
+                let (piece, words) = columns::retype(reading, &table, entity, place, held);
+                pieces.push(piece);
+                (pieces, words)
+            }
+            Differing::Nullable(true) => {
+                let column = columns::name(entity, place);
+                let required = columns::require(reading, &table, &column);
+                if self.is_unfilled(&table, &column) {
+                    let fill = columns::fill(reading, &table, &column);
+                    let pieces = [fill].into_iter().chain(required).collect();
+                    return Ok(Step {
+                        settles: met,
+                        pieces,
+                        words: None,
+                    });
+                }
+                (required.into(), "made never null".into())
+            }
+            Differing::Nullable(false) => {
+                let column = columns::name(entity, place);
+                let words = format!(
+                    "may be null from now on. A release whose field is no Option refuses to \
+                     start on it: --keep {}.{column} leaves it so",
+                    reading.names().said(&table)
+                );
+                one(columns::loosen(reading, &table, &column, true), &words)
+            }
+            Differing::Unfilled => match columns::unfilled(entity, place) {
+                None => one(
+                    columns::count(reading, &table, entity, place),
+                    "made an identity",
+                ),
+                Some(what) => one(
+                    columns::give(reading, &table, entity, place),
+                    &format!("to write: {what}"),
+                ),
+            },
+            Differing::NoForeignKey(_) => {
+                let by = entity.relations.iter().find(|by| by.key == place);
+                let pieces = match by {
+                    Some(by) if self.made.contains(&table) => {
+                        vec![foreign_keys::close(reading, &table, entity, by)]
+                    }
+                    Some(by) => foreign_keys::add(reading, &table, entity, by).into(),
+                    None => return Err(refused(&met)),
                 };
-                let table = self.table_of(met.entity);
-                Step {
-                    pieces: vec![close(&self.reading, &table, met.entity, by)],
-                    settles: met,
-                    words: "added".into(),
-                }
+                (pieces, "added".into())
             }
-            _ => return Err(refused(&met)),
+            Differing::OnDelete(held, _) => {
+                let column = columns::name(entity, place);
+                let said = TableShape::from(entity).foreign_keys;
+                let mut said = said.iter().filter(|key| key.columns[0].0 == column);
+                let changed =
+                    said.find_map(|said| foreign_keys::change(reading, &table, said, held));
+                let changed = changed.ok_or_else(|| refused(&met))?;
+                (changed.into(), "changed".into())
+            }
+            Differing::NoIndex(index) if self.is_key_of(entity, index) => {
+                let (piece, words) = tables::key(reading, &table, entity);
+                one(piece, &words)
+            }
+            Differing::NoIndex(index) => one(indexes::build(reading, &table, index), "built"),
+            Differing::LiveIndex(index) => {
+                one(indexes::build(reading, &table, index), "built whole")
+            }
+            Differing::View => (Vec::new(), "nothing drafted".into()),
+            Differing::Generated => (
+                Vec::new(),
+                "nothing drafted: write `#[column(generated)]` on the field, or take its \
+                 expression off in a migration of your own"
+                    .into(),
+            ),
+            Differing::Unreadable
+            | Differing::Unwritable(_)
+            | Differing::NoLabel(_)
+            | Differing::UnknownLabel(_)
+            | Differing::UnknownRequired(_)
+            | Differing::UnknownDeletedAt(..)
+            | Differing::UnknownTenant(_)
+            | Differing::UnlikeOnDelete(..) => return Err(refused(&met)),
         };
-        Ok(Some(step))
+        Ok(Step {
+            settles: met,
+            pieces,
+            words: Some(words),
+        })
     }
 
     /// Whether `met` is a column its entity does without, and another of the table reads so.
@@ -256,11 +444,59 @@ impl Drafting {
     }
 
     /// When `met` is settled among the others.
-    fn stage(&self, met: &Difference) -> u8 {
+    fn stage(&self, met: &Difference) -> Stage {
+        let entity = met.entity;
         match &met.what {
-            Differing::NoTable(_) => 1,
-            _ => 2,
+            Differing::UnlikeOnDelete(..)
+            | Differing::UnknownTenant(_)
+            | Differing::UnknownDeletedAt(_, true) => Stage::Never,
+            // A scratch database is its role's own, and a label is added type by type.
+            Differing::Unreadable
+            | Differing::Unwritable(_)
+            | Differing::NoLabel(_)
+            | Differing::UnknownLabel(_)
+            | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
+            _ if self.is_read(met) => Stage::Kept,
+            Differing::Nullable(false) => Stage::Null,
+            Differing::NoTable(_) => Stage::Table,
+            Differing::NoColumn if entity.columns[met.column.unwrap_or_default()].generated => {
+                Stage::Computed
+            }
+            Differing::NoColumn => Stage::Column,
+            Differing::Type(_) | Differing::View | Differing::UnknownRequired(_) => Stage::Type,
+            Differing::Nullable(true) => {
+                let column = columns::name(entity, met.column.unwrap_or_default());
+                match self.is_unfilled(&self.table_of(entity), &column) {
+                    true => Stage::Fill,
+                    false => Stage::Null,
+                }
+            }
+            Differing::Unfilled | Differing::Generated => Stage::Filled,
+            Differing::OnDelete(..) => Stage::ForeignKey,
+            Differing::NoForeignKey(_) => {
+                let mut by = entity.relations.iter();
+                let by = by.find(|by| Some(by.key) == met.column);
+                match by.is_some_and(|by| may_point(&self.reading, by)) {
+                    true => Stage::ForeignKey,
+                    false => Stage::Waiting,
+                }
+            }
+            Differing::NoIndex(index) if self.is_key_of(entity, index) => Stage::Key,
+            Differing::NoIndex(index) | Differing::LiveIndex(index) => Stage::Index(order(index)),
         }
+    }
+
+    /// Whether `index` is the key of `entity`, and that of its table with it.
+    fn is_key_of(&self, entity: &'static EntityInfo, index: &IndexShape) -> bool {
+        let key: Vec<_> = columns::named(entity, entity.key);
+        let same = index.columns.iter().flatten().eq(&key) && index.unique && index.live.is_none();
+        let of = self.entities_of(&self.table_of(entity));
+        same && std::ptr::eq(tables::keyed(&of), entity)
+    }
+
+    fn is_unfilled(&self, table: &Name, column: &str) -> bool {
+        let mut unfilled = self.unfilled.iter();
+        unfilled.any(|(of, name)| of == table && name == column)
     }
 
     fn missing(&self, entity: &'static EntityInfo) -> Option<Difference> {
@@ -284,7 +520,7 @@ impl Drafting {
         let next = missing.iter().min_by_key(|table| {
             let waiting = missing.iter().filter(|other| waits(table, other)).count();
             let waited = missing.iter().filter(|other| waits(other, table)).count();
-            (waiting, std::cmp::Reverse(waited))
+            (waiting, Reverse(waited))
         });
         next.cloned()
             .unwrap_or_else(|| self.table_of(self.entities[0]))
@@ -294,40 +530,33 @@ impl Drafting {
         labels::said(&self.reading, &self.entities)
     }
 
-    /// The schema of `table` and each type its `entities` read, where none is yet.
+    /// The schema of `table` and each type of labels among those `read`, where none is yet.
     fn made_for(
         &self,
-        table: &Name,
-        entities: &[&'static EntityInfo],
+        table: Option<&Name>,
+        read: impl IntoIterator<Item = SqlType>,
         types: &BTreeMap<Name, Said>,
     ) -> Vec<Piece> {
         let standing = &self.reading.standing;
-        let read = |name: &Name| {
-            let mut columns = entities.iter().flat_map(|entity| entity.columns);
-            columns.any(|column| match column.sql {
-                SqlType::Enum(of, _) | SqlType::Array(&SqlType::Enum(of, _)) => {
-                    standing.type_of(of) == *name
-                }
-                _ => false,
-            })
-        };
-        let types = types.iter().filter(|(name, _)| read(name));
-        let types: Vec<_> = types
-            .filter(|(name, _)| standing.of_type(name).is_none())
-            .collect();
-        let schemas: BTreeSet<_> = [table]
-            .into_iter()
-            .chain(types.iter().map(|(name, _)| *name))
-            .map(|name| &name.schema)
-            .filter(|schema| !standing.schemas.contains(*schema))
-            .collect();
-        let schemas = schemas.into_iter();
-        let mut made: Vec<_> = schemas
+        let read = read.into_iter().filter_map(|sql| match sql {
+            SqlType::Enum(of, _) | SqlType::Array(&SqlType::Enum(of, _)) => {
+                Some(standing.type_of(of))
+            }
+            _ => None,
+        });
+        let read: BTreeSet<_> = read.filter(|of| standing.of_type(of).is_none()).collect();
+        let named = table.into_iter().chain(&read);
+        let schemas: BTreeSet<_> = named.map(|name| &name.schema).collect();
+        let schemas = schemas
+            .difference(&standing.schemas.iter().collect::<BTreeSet<_>>())
+            .copied()
             .map(|schema| tables::schema(&self.reading, schema))
-            .collect();
-        let types = types.into_iter();
-        made.extend(types.map(|(name, said)| labels::create(&self.reading, name, &said.labels)));
-        made
+            .collect::<Vec<_>>();
+        let types = read
+            .iter()
+            .filter_map(|name| Some((name, types.get(name)?)));
+        let types = types.map(|(name, said)| labels::create(&self.reading, name, &said.labels));
+        schemas.into_iter().chain(types).collect()
     }
 
     /// Two entities of a table that say two things of it, one after the other, for ever.
@@ -337,13 +566,39 @@ impl Drafting {
     }
 }
 
+/// When a difference is settled: what it needs comes before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Stage {
+    /// No migration does: an entity is to be corrected.
+    Never,
+    /// It stays as it is.
+    Kept,
+    Table,
+    Column,
+    /// Once what it is computed from stands.
+    Computed,
+    Type,
+    Null,
+    Filled,
+    ForeignKey,
+    /// The rows that stand are given their value, which is then held to them.
+    Fill,
+    Key,
+    Index(Order),
+    /// A foreign key whose target no whole unique index finds yet.
+    Waiting,
+}
+
 fn key(met: &Difference) -> Key {
     (std::ptr::from_ref(met.entity).addr(), met.to_string())
 }
 
-/// Which index is made first: one that another may do the work of comes after it.
-fn order(index: &IndexShape) -> (bool, std::cmp::Reverse<usize>) {
-    (!index.unique, std::cmp::Reverse(index.columns.len()))
+/// Which index is made first: a unique one, then one of more columns, for each may do the work of those
+/// after it.
+type Order = (bool, Reverse<usize>);
+
+fn order(index: &IndexShape) -> Order {
+    (!index.unique, Reverse(index.columns.len()))
 }
 
 fn refused(met: &Difference) -> Ended {

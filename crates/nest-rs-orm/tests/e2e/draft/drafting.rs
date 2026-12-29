@@ -1,0 +1,818 @@
+//! Covers `src/draft/drafting.rs`, `columns.rs`, `indexes.rs`, `foreign_keys.rs` and `labels.rs`
+//! where a table stands: each change is drafted from what an entity says, applied on rows, undone,
+//! and applied again.
+
+#![expect(
+    dead_code,
+    reason = "an entity is declared for its table, and no test reads a row of one"
+)]
+
+use nest_rs_database::__private::{BelongsTo, Entity, EntityInfo, LocalDateTime, Timestamp};
+use nest_rs_orm_macros::{column_enum, entity};
+use uuid::Uuid;
+
+use super::Bench;
+
+/// A table that stands, and what an entity says of it.
+struct Change {
+    stands: &'static str,
+    rows: &'static str,
+    entities: Vec<&'static EntityInfo>,
+    /// Each line of the draft.
+    said: &'static [&'static str],
+    /// What the developer writes in place of what is left to write.
+    written: &'static [(&'static str, &'static str)],
+    /// The code the rows make `migrate up` fail with, and what corrects them.
+    first: Option<(&'static str, &'static str)>,
+    /// What is true of the rows once each file is applied.
+    holds: &'static str,
+    undone: bool,
+}
+
+impl Change {
+    fn of<E: Entity>(stands: &'static str, rows: &'static str) -> Self {
+        Self {
+            stands,
+            rows,
+            entities: vec![E::info()],
+            said: &[],
+            written: &[],
+            first: None,
+            holds: "true",
+            undone: true,
+        }
+    }
+
+    /// Draft it, hold it to all it says, and answer its files.
+    async fn drafted(self) -> Vec<String> {
+        let mut bench = Bench::new(self.stands).await;
+        bench.lab.execute(self.rows).await;
+        let (files, said) = bench.drawn(&self.entities).await;
+        let text = || {
+            let files = files.iter();
+            let files = files.map(|file| format!("=== {}\n{}", file.name, file.sql));
+            files.collect::<String>()
+        };
+        assert_eq!(said, self.said, "{}", text());
+        bench.correct(self.written);
+        if let Some((code, corrected)) = self.first {
+            let printed = bench.fails();
+            assert!(printed.contains(code), "{code}: {printed}\n{}", text());
+            bench.lab.execute(corrected).await;
+        }
+        if self.undone {
+            bench.holds(files.len(), &self.entities).await;
+        } else {
+            bench.up();
+            let (again, said) = bench.drawn(&self.entities).await;
+            assert_eq!(again, [], "{said:#?}");
+        }
+        assert!(bench.lab.is(self.holds).await, "{}\n{}", self.holds, text());
+        files.into_iter().map(|file| file.sql).collect()
+    }
+}
+
+const POST: &str = "\
+CREATE TABLE org (id uuid PRIMARY KEY);
+CREATE TABLE post (id uuid PRIMARY KEY, title text NOT NULL, votes integer NOT NULL, deleted_at timestamptz);";
+
+const POSTS: &str = "\
+INSERT INTO org VALUES ('00000000-0000-0000-0000-000000000001');
+INSERT INTO post SELECT gen_random_uuid(), 'Title ' || n, n FROM generate_series(1, 9) n;";
+
+#[entity]
+struct Org {
+    id: Uuid,
+}
+
+#[tokio::test]
+async fn a_column_and_its_index_are_added() {
+    #[entity]
+    struct Post {
+        id: Uuid,
+        title: String,
+        votes: i32,
+        #[column(unique)]
+        slug: Option<String>,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        said: &[
+            r#"Post.slug: no column "slug"; added as text, may be null"#,
+            "Post.slug: no unique index on (slug) where deleted_at is null; built",
+        ],
+        ..Change::of::<Post>(POST, POSTS)
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "ALTER TABLE post ADD COLUMN slug text;\n\n\
+             -- down\nALTER TABLE post DROP COLUMN slug;\n",
+            "-- outside a transaction\n\
+             -- fails while two rows that stand hold the same slug\n\
+             CREATE UNIQUE INDEX CONCURRENTLY post_slug_live_key ON post (slug) \
+             WHERE deleted_at IS NULL;\n\n\
+             -- down\nDROP INDEX CONCURRENTLY post_slug_live_key;\n",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_column_with_a_constant_is_required_at_once() {
+    #[column_enum(type = "post_status")]
+    enum Status {
+        Draft,
+        Published,
+    }
+    #[entity]
+    struct Post {
+        id: Uuid,
+        title: String,
+        votes: i32,
+        #[column(default = Status::Published)]
+        status: Status,
+        #[column(default = 0)]
+        views: i32,
+        created_at: Timestamp,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        said: &[
+            r#"Post.status: no column "status"; added as post_status, 'published' for the rows that stand"#,
+            r#"Post.views: no column "views"; added as integer, 0 for the rows that stand"#,
+            r#"Post.created_at: no column "created_at"; added as timestamptz, now() for the rows that stand"#,
+        ],
+        holds: "(SELECT count(*) = 9 FROM post WHERE status = 'published' AND views = 0)",
+        ..Change::of::<Post>(POST, POSTS)
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "CREATE TYPE post_status AS ENUM ('draft', 'published');\n\n\
+          ALTER TABLE post ADD COLUMN status post_status NOT NULL DEFAULT 'published';\n\n\
+          ALTER TABLE post ADD COLUMN views integer NOT NULL DEFAULT 0;\n\n\
+          ALTER TABLE post ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();\n\n\
+          -- down\n\
+          ALTER TABLE post DROP COLUMN created_at;\n\n\
+          ALTER TABLE post DROP COLUMN views;\n\n\
+          ALTER TABLE post DROP COLUMN status;\n\n\
+          DROP TYPE post_status;\n"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_required_column_is_filled_by_the_developer_then_held_to_its_rows() {
+    #[entity]
+    struct Post {
+        id: Uuid,
+        title: String,
+        votes: i32,
+        org_id: Uuid,
+        org: BelongsTo<Org>,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        entities: vec![Org::info(), Post::info()],
+        said: &[
+            r#"Post.org_id: no column "org_id"; added as uuid; to write: the org_id of each row that stands"#,
+            "Post.org_id: no index on (org_id); built",
+        ],
+        written: &[
+            (
+                "-- UPDATE post SET org_id = … WHERE org_id IS NULL;",
+                "UPDATE post SET org_id = (SELECT id FROM org) WHERE org_id IS NULL;",
+            ),
+        ],
+        holds: "(SELECT count(*) = 9 FROM post JOIN org ON org.id = org_id)",
+        ..Change::of::<Post>(POST, POSTS)
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "ALTER TABLE post ADD COLUMN org_id uuid REFERENCES org (id) ON DELETE RESTRICT;\n\n\
+             -- down\nALTER TABLE post DROP COLUMN org_id;\n",
+            "-- to write: the org_id of each row of post that stands; where one value is right \
+             for every row, #[column(default = …)] does it in one file\n\
+             -- UPDATE post SET org_id = … WHERE org_id IS NULL;\n\n\
+             -- down\n-- nothing: the column leaves with the file that added it\n",
+            "-- a release still running that does not fill it is refused its inserts from the \
+             moment this is applied\n\
+             ALTER TABLE post ADD CONSTRAINT post_org_id_not_null NOT NULL org_id NOT VALID;\n\n\
+             -- down\nALTER TABLE post ALTER COLUMN org_id DROP NOT NULL;\n",
+            "-- reads every row of post, which is read and written meanwhile\n\
+             -- fails, and changes nothing, while a row holds none\n\
+             ALTER TABLE post VALIDATE CONSTRAINT post_org_id_not_null;\n\n\
+             -- down\n-- nothing: the constraint leaves with the file that added it\n",
+            "-- outside a transaction\n\
+             CREATE INDEX CONCURRENTLY post_org_id_idx ON post (org_id);\n\n\
+             -- down\nDROP INDEX CONCURRENTLY post_org_id_idx;\n",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_generated_column_is_added_after_those_it_reads() {
+    #[entity]
+    struct Post {
+        id: Uuid,
+        title: String,
+        votes: i32,
+        #[column(generated)]
+        total: i32,
+        #[column(default = 1)]
+        weight: i32,
+        #[column(default)]
+        code: String,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        said: &[
+            r#"Post.weight: no column "weight"; added as integer, 1 for the rows that stand"#,
+            r#"Post.code: no column "code"; added as text; to write: the default of Post.code"#,
+            r#"Post.total: no column "total"; added as integer; to write: what Post.total is computed from"#,
+        ],
+        written: &[
+            ("(…)", "(votes * weight)"),
+            ("DEFAULT …", "DEFAULT 'none'"),
+        ],
+        holds: "(SELECT sum(total) = 45 AND min(code) = 'none' FROM post)",
+        ..Change::of::<Post>(POST, POSTS)
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[2],
+        "-- rewrites every row of post, which no one reads nor writes meanwhile\n\
+         ALTER TABLE post ADD COLUMN total integer GENERATED ALWAYS AS (…) STORED NOT NULL; \
+         -- to write: what Post.total is computed from, in place of the …\n\n\
+         -- down\nALTER TABLE post DROP COLUMN total;\n"
+    );
+}
+
+#[tokio::test]
+async fn what_may_be_null_is_what_its_field_says() {
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        body: Option<String>,
+        city: String,
+    }
+    let files = Change {
+        said: &[
+            "Note.body: the column is never null, and the field is an Option; may be null from \
+             now on. A release whose field is no Option refuses to start on it: --keep note.body \
+             leaves it so",
+            "Note.city: the column may be null, and the field is no Option; made never null",
+        ],
+        first: Some(("23502", "UPDATE note SET city = 'Paris'")),
+        ..Change::of::<Note>(
+            "CREATE TABLE note (id uuid PRIMARY KEY, body text NOT NULL, city text);",
+            "INSERT INTO note VALUES (gen_random_uuid(), 'a', NULL);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[0],
+        "-- a release still running whose field is no Option refuses to start on it\n\
+         ALTER TABLE note ALTER COLUMN body DROP NOT NULL;\n\n\
+         -- a release still running that does not fill it is refused its inserts from the moment \
+         this is applied\n\
+         ALTER TABLE note ADD CONSTRAINT note_city_not_null NOT NULL city NOT VALID;\n\n\
+         -- down\n\
+         ALTER TABLE note ALTER COLUMN city DROP NOT NULL;\n\n\
+         -- reads every row of note, which no one reads nor writes meanwhile\n\
+         -- fails, and changes nothing, while a row holds none\n\
+         ALTER TABLE note ALTER COLUMN body SET NOT NULL;\n"
+    );
+}
+
+#[tokio::test]
+async fn a_serial_key_made_larger_takes_its_sequence_along() {
+    #[entity(table = "part")]
+    struct Part {
+        #[column(key, default)]
+        id: i64,
+        large: i16,
+    }
+    let files = Change {
+        said: &[
+            "Part.id: the column is integer, and the field reads bigint; made bigint",
+            "Part.large: the column is integer, and the field reads smallint; made smallint, \
+             where every value fits",
+        ],
+        first: Some(("22003", "UPDATE part SET large = 7")),
+        holds: "(SELECT max_value = 9223372036854775807 FROM pg_sequences \
+                WHERE sequencename = 'part_id_seq') AND (SELECT large = 7 FROM part)",
+        ..Change::of::<Part>(
+            "CREATE TABLE part (id serial PRIMARY KEY, large integer NOT NULL);",
+            "INSERT INTO part (large) VALUES (40000);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[0],
+        "-- rewrites every row of part, which no one reads nor writes meanwhile\n\
+         -- a release still running that reads part.id as integer fails from the moment this is \
+         applied\n\
+         ALTER TABLE part ALTER COLUMN id TYPE bigint;\n\
+         ALTER SEQUENCE part_id_seq AS bigint;\n\n\
+         -- down\n\
+         -- rewrites every row of part, which no one reads nor writes meanwhile\n\
+         -- fails, and changes nothing, where a value does not fit\n\
+         ALTER SEQUENCE part_id_seq AS integer;\n\
+         ALTER TABLE part ALTER COLUMN id TYPE integer;\n"
+    );
+}
+
+#[tokio::test]
+async fn a_text_becomes_a_type_that_refuses_what_does_not_fit() {
+    #[column_enum(type = "state")]
+    enum State {
+        Draft,
+        #[column(name = "in-review")]
+        InReview,
+    }
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        subject: Uuid,
+        state: State,
+    }
+    let files = Change {
+        said: &[
+            "Sheet.subject: the column is text, and the field reads uuid; made uuid, where every \
+             value fits",
+            r#"Sheet.state: the column is text, and the field reads "state"; made state, where every value fits"#,
+        ],
+        first: Some((
+            "22P02",
+            "UPDATE sheet SET subject = '00000000-0000-0000-0000-000000000042'",
+        )),
+        holds: "(SELECT count(*) = 1 FROM sheet WHERE state = 'in-review')",
+        ..Change::of::<Sheet>(
+            "CREATE TABLE sheet (id uuid PRIMARY KEY, subject text NOT NULL, \
+             state text NOT NULL DEFAULT 'draft');",
+            "INSERT INTO sheet VALUES (gen_random_uuid(), 'nobody', 'in-review');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[2],
+        "-- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         -- a release still running that reads sheet.state as text fails from the moment this is \
+         applied\n\
+         -- fails, and changes nothing, where a value does not fit\n\
+         ALTER TABLE sheet\n    ALTER COLUMN state DROP DEFAULT,\n    \
+         ALTER COLUMN state TYPE state USING state::state,\n    \
+         ALTER COLUMN state SET DEFAULT 'draft';\n\n\
+         -- down\n\
+         -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         ALTER TABLE sheet\n    ALTER COLUMN state DROP DEFAULT,\n    \
+         ALTER COLUMN state TYPE text,\n    \
+         ALTER COLUMN state SET DEFAULT 'draft';\n"
+    );
+}
+
+#[tokio::test]
+async fn an_enum_becomes_another_or_a_text() {
+    #[column_enum(type = "grade")]
+    enum Grade {
+        Low,
+        High,
+    }
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        grade: Grade,
+        past: Vec<Grade>,
+        state: String,
+    }
+    Change {
+        said: &[
+            r#"Sheet.grade: the column is "public"."level", and the field reads "grade"; made grade, where every value fits"#,
+            r#"Sheet.past: the column is "public"."level"[], and the field reads "grade"[]; made grade[], where every value fits"#,
+            r#"Sheet.state: the column is "public"."state", and the field reads text; made text"#,
+        ],
+        holds: "(SELECT grade = 'high' AND past = '{low}' AND state = 'draft' FROM sheet)",
+        ..Change::of::<Sheet>(
+            "CREATE TYPE level AS ENUM ('low', 'high');
+             CREATE TYPE state AS ENUM ('draft');
+             CREATE TABLE sheet (id uuid PRIMARY KEY, grade level NOT NULL DEFAULT 'low', \
+             past level[] NOT NULL DEFAULT '{}', state state NOT NULL DEFAULT 'draft');",
+            "INSERT INTO sheet VALUES (gen_random_uuid(), 'high', '{low}');",
+        )
+    }
+    .drafted()
+    .await;
+}
+
+#[tokio::test]
+async fn a_text_that_compares_otherwise_is_made_a_plain_one() {
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        folded: String,
+        ruled: String,
+    }
+    Change {
+        said: &[
+            "Sheet.folded: the column is public.citext, and the field reads text; made text: \
+             what it found equal may differ from now on",
+            "Sheet.ruled: the column is text under the nondeterministic collation folding, and \
+             the field reads text; made text: what it found equal may differ from now on",
+        ],
+        holds: "(SELECT folded <> 'a' AND ruled <> 'b' FROM sheet)",
+        ..Change::of::<Sheet>(
+            "CREATE EXTENSION IF NOT EXISTS citext;
+             CREATE COLLATION folding (provider = icu, locale = 'und-u-ks-level2', \
+             deterministic = false);
+             CREATE TABLE sheet (id uuid PRIMARY KEY, folded citext NOT NULL UNIQUE, \
+             ruled text COLLATE folding NOT NULL);",
+            "INSERT INTO sheet VALUES (gen_random_uuid(), 'A', 'B');",
+        )
+    }
+    .drafted()
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_that_would_alter_a_value_is_the_developers_to_write() {
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        code: i32,
+        at: Timestamp,
+        day: LocalDateTime,
+    }
+    let files = Change {
+        said: &[
+            "Sheet.code: the column is text, and the field reads integer; to write: by itself, \
+             007 becomes 7",
+            "Sheet.at: the column is timestamp, and the field reads timestamptz; to write: by \
+             itself, the time zone is the session's",
+            "Sheet.day: the column is date, and the field reads timestamp; made timestamp, where \
+             every value fits",
+        ],
+        written: &[("-- ALTER TABLE", "ALTER TABLE")],
+        holds: "(SELECT code = 7 AND at = '2026-01-01 00:00+00' FROM sheet)",
+        undone: false,
+        ..Change::of::<Sheet>(
+            "CREATE TABLE sheet (id uuid PRIMARY KEY, code text NOT NULL, at timestamp NOT NULL, \
+             day date NOT NULL);",
+            "INSERT INTO sheet VALUES (gen_random_uuid(), '007', '2026-01-01', '2026-01-01');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[0],
+        "-- to write: how each text becomes integer. By itself, 007 becomes 7\n\
+         -- ALTER TABLE sheet ALTER COLUMN code TYPE integer USING code::integer;\n\n\
+         -- down\n\
+         -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         ALTER TABLE sheet ALTER COLUMN code TYPE text;\n"
+    );
+}
+
+#[tokio::test]
+async fn a_label_is_added_at_the_place_of_its_variant() {
+    #[column_enum(type = "stage")]
+    enum Stage {
+        Pending,
+        Paid,
+        Sent,
+        Late,
+    }
+    #[entity(table = "purchase")]
+    struct Purchase {
+        id: Uuid,
+        #[column(default = Stage::Late)]
+        state: Stage,
+        past: Vec<Stage>,
+    }
+    let files = Change {
+        said: &[
+            r#"Purchase.state: "stage" has no label "paid"; added"#,
+            r#"Purchase.state: "stage" has no label "late"; added"#,
+        ],
+        holds: "(SELECT array_agg(state ORDER BY state) = '{pending,sent}' FROM purchase)",
+        ..Change::of::<Purchase>(
+            "CREATE TYPE stage AS ENUM ('pending', 'sent');
+             CREATE TABLE purchase (id uuid PRIMARY KEY, state stage NOT NULL DEFAULT 'pending', \
+             past stage[] NOT NULL DEFAULT '{}');",
+            "INSERT INTO purchase VALUES (gen_random_uuid(), 'sent', '{pending}'), \
+             (gen_random_uuid(), DEFAULT, DEFAULT);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "ALTER TYPE stage ADD VALUE 'paid' AFTER 'pending';\n\n\
+             -- down\n\
+             -- fails, and changes nothing, while a row holds 'paid'\n\
+             ALTER TYPE stage RENAME TO stage_old;\n\
+             CREATE TYPE stage AS ENUM ('pending', 'sent');\n\
+             ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
+             ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
+             ALTER COLUMN state SET DEFAULT 'pending';\n\
+             ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
+             ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
+             ALTER COLUMN past SET DEFAULT '{}';\n\
+             DROP TYPE stage_old;\n",
+            "ALTER TYPE stage ADD VALUE 'late';\n\n\
+             -- down\n\
+             -- fails, and changes nothing, while a row holds 'late'\n\
+             ALTER TYPE stage RENAME TO stage_old;\n\
+             CREATE TYPE stage AS ENUM ('pending', 'paid', 'sent');\n\
+             ALTER TABLE purchase\n    ALTER COLUMN state DROP DEFAULT,\n    \
+             ALTER COLUMN state TYPE stage USING state::text::stage,\n    \
+             ALTER COLUMN state SET DEFAULT 'pending';\n\
+             ALTER TABLE purchase\n    ALTER COLUMN past DROP DEFAULT,\n    \
+             ALTER COLUMN past TYPE stage[] USING past::text[]::stage[],\n    \
+             ALTER COLUMN past SET DEFAULT '{}';\n\
+             DROP TYPE stage_old;\n",
+        ]
+    );
+}
+
+/// A type made again leaves a check and a partial index comparing it with the old one's labels.
+#[tokio::test]
+async fn a_way_down_postgres_refuses_is_left_to_write() {
+    #[column_enum(type = "stage")]
+    enum Stage {
+        Sent,
+        Late,
+    }
+    #[entity(table = "purchase")]
+    struct Purchase {
+        id: Uuid,
+        state: Stage,
+    }
+    let files = Change {
+        said: &[r#"Purchase.state: "stage" has no label "late"; added; to write: what undoes it"#],
+        undone: false,
+        ..Change::of::<Purchase>(
+            "CREATE TYPE stage AS ENUM ('sent');
+             CREATE TABLE purchase (id uuid PRIMARY KEY, state stage NOT NULL);
+             CREATE INDEX purchase_sent ON purchase (id) WHERE state = 'sent';",
+            "INSERT INTO purchase VALUES (gen_random_uuid(), 'sent');",
+        )
+    }
+    .drafted()
+    .await;
+    let [file] = &files[..] else {
+        panic!("{files:#?}");
+    };
+    assert!(
+        file.contains("\n-- ALTER TYPE stage RENAME TO stage_old;\n"),
+        "{file}"
+    );
+}
+
+#[tokio::test]
+async fn an_index_is_built_before_the_one_it_replaces_is_dropped() {
+    #[entity(table = "note", unique(org_id, code))]
+    struct Note {
+        id: Uuid,
+        org_id: Uuid,
+        #[column(unique)]
+        slug: String,
+        code: String,
+        #[column(index)]
+        kind: String,
+        deleted_at: Option<Timestamp>,
+    }
+    let files = Change {
+        said: &[
+            "Note: no unique index on (org_id, code) where deleted_at is null; built",
+            "Note.slug: no unique index on (slug) where deleted_at is null; built, in place of \
+             note_slug_key",
+            "Note.kind: no index on (kind); built",
+        ],
+        first: Some(("23505", "DELETE FROM note WHERE slug = 'b'")),
+        ..Change::of::<Note>(
+            "CREATE TABLE note (id uuid PRIMARY KEY, org_id uuid NOT NULL, \
+             slug text NOT NULL UNIQUE, code text NOT NULL, kind text NOT NULL, \
+             deleted_at timestamptz);
+             CREATE INDEX note_kind_lower ON note (lower(kind));",
+            "INSERT INTO note SELECT gen_random_uuid(), \
+             '00000000-0000-0000-0000-000000000001', slug, 'same', 'k' FROM \
+             (VALUES ('a'), ('b')) v (slug);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files[2],
+        "ALTER TABLE note DROP CONSTRAINT note_slug_key;\n\n\
+         -- down\n\
+         -- reads every row of note, which no one reads nor writes meanwhile\n\
+         ALTER TABLE note ADD CONSTRAINT note_slug_key UNIQUE (slug);\n"
+    );
+}
+
+#[tokio::test]
+async fn a_foreign_key_holds_what_is_written_then_what_stands() {
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        org_id: Uuid,
+        #[relation(on_delete = cascade)]
+        org: BelongsTo<Org>,
+        by_id: Option<Uuid>,
+        #[relation(on_delete = set_null)]
+        by: BelongsTo<Org>,
+    }
+    let files = Change {
+        entities: vec![Note::info(), Org::info()],
+        said: &[
+            r#"Note.org_id: no foreign key to "org" (id) on delete cascade; added"#,
+            "Note.by_id: the foreign key is on delete cascade, and the relation says set null; \
+             changed",
+        ],
+        first: Some(("23503", "DELETE FROM note WHERE by_id IS NULL")),
+        ..Change::of::<Note>(
+            "CREATE TABLE org (id uuid PRIMARY KEY);
+             CREATE TABLE note (id uuid PRIMARY KEY, org_id uuid NOT NULL, \
+             by_id uuid REFERENCES org ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE);
+             CREATE INDEX note_org ON note (org_id);
+             CREATE INDEX note_by ON note (by_id);",
+            "INSERT INTO org VALUES ('00000000-0000-0000-0000-000000000001');
+             INSERT INTO note SELECT gen_random_uuid(), id, id FROM org;
+             INSERT INTO note VALUES (gen_random_uuid(), gen_random_uuid(), NULL);",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "-- a row written from the moment this is applied is refused where it points at \
+             nothing\n\
+             ALTER TABLE note ADD CONSTRAINT note_org_id_fkey FOREIGN KEY (org_id) \
+             REFERENCES org (id) ON DELETE CASCADE NOT VALID;\n\n\
+             -- down\nALTER TABLE note DROP CONSTRAINT note_org_id_fkey;\n",
+            "-- reads every row of note, which is read and written meanwhile\n\
+             -- fails, and changes nothing, while a row points at nothing\n\
+             ALTER TABLE note VALIDATE CONSTRAINT note_org_id_fkey;\n\n\
+             -- down\n-- nothing: the constraint leaves with the file that added it\n",
+            "ALTER TABLE note DROP CONSTRAINT note_by_id_fkey, ADD CONSTRAINT note_by_id_fkey \
+             FOREIGN KEY (by_id) REFERENCES org(id) ON UPDATE CASCADE ON DELETE SET NULL \
+             DEFERRABLE NOT VALID;\n\n\
+             -- down\n\
+             -- reads every row of note, which no one writes meanwhile\n\
+             ALTER TABLE note DROP CONSTRAINT note_by_id_fkey, ADD CONSTRAINT note_by_id_fkey \
+             FOREIGN KEY (by_id) REFERENCES org(id) ON UPDATE CASCADE ON DELETE CASCADE \
+             DEFERRABLE;\n",
+            "-- reads every row of note, which is read and written meanwhile\n\
+             -- fails, and changes nothing, while a row points at nothing\n\
+             ALTER TABLE note VALIDATE CONSTRAINT note_by_id_fkey;\n\n\
+             -- down\n-- nothing: the constraint leaves with the file that added it\n",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_key_is_made_and_counted() {
+    #[entity(table = "part")]
+    struct Part {
+        id: i32,
+        name: String,
+    }
+    let files = Change {
+        said: &[
+            "Part.id: the column has no default, and an insert leaves it to the database; made \
+             an identity",
+            "Part.id: no unique index on (id); made its key",
+        ],
+        first: Some(("23505", "UPDATE part SET id = 8 WHERE name = 'b'")),
+        holds: "(SELECT nextval(pg_get_serial_sequence('part', 'id')) = 9)",
+        ..Change::of::<Part>(
+            "CREATE TABLE part (id integer NOT NULL, name text NOT NULL);",
+            "INSERT INTO part VALUES (7, 'a'), (7, 'b');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(files.len(), 2, "{files:#?}");
+}
+
+#[tokio::test]
+async fn another_key_is_the_developers_to_write() {
+    #[entity(table = "part")]
+    struct Part {
+        id: Uuid,
+        org_id: Uuid,
+    }
+    let files = Change {
+        said: &[
+            "Part.id: no unique index on (id); to write: its key is (id), and the one that \
+             stands is (org_id, id)",
+        ],
+        written: &[("-- ALTER", "ALTER")],
+        ..Change::of::<Part>(
+            "CREATE TABLE part (id uuid, org_id uuid, PRIMARY KEY (org_id, id));",
+            "INSERT INTO part VALUES (gen_random_uuid(), gen_random_uuid());",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(
+        files,
+        [
+            "-- to write: its key is (id), and the one that stands is (org_id, id)\n\
+          -- ALTER TABLE part DROP CONSTRAINT part_pkey, ADD PRIMARY KEY (id);\n\n\
+          -- down\n-- to write: what undoes it\n\
+          -- ALTER TABLE part DROP CONSTRAINT part_pkey, ADD PRIMARY KEY (org_id, id);\n"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn what_postgres_refuses_is_said_and_never_written_as_if_it_ran() {
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        views: i64,
+    }
+    let mut bench = Bench::new(
+        "CREATE TABLE sheet (id uuid PRIMARY KEY, views integer NOT NULL);
+         CREATE VIEW seen AS SELECT views FROM sheet;",
+    )
+    .await;
+    let (files, said) = bench.drawn(&[Sheet::info()]).await;
+    assert_eq!(
+        said,
+        [
+            "Sheet.views: the column is integer, and the field reads bigint; to write: Postgres \
+          refuses it as drafted"
+        ]
+    );
+    let [file] = &files[..] else {
+        panic!("{files:#?}");
+    };
+    assert_eq!(
+        file.sql,
+        "-- to write: Postgres refuses this as it stands: cannot alter type of a column used by \
+         a view or rule: rule _RETURN on view seen depends on column \"views\"\n\
+         -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         -- a release still running that reads sheet.views as integer fails from the moment this \
+         is applied\n\
+         -- ALTER TABLE sheet ALTER COLUMN views TYPE bigint;\n\n\
+         -- down\n\
+         -- to write: what undoes it\n\
+         -- rewrites every row of sheet, which no one reads nor writes meanwhile\n\
+         -- fails, and changes nothing, where a value does not fit\n\
+         -- ALTER TABLE sheet ALTER COLUMN views TYPE integer;\n"
+    );
+}
+
+#[tokio::test]
+async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
+    #[entity(table = "digest")]
+    struct Digest {
+        id: Uuid,
+    }
+    let mut bench = Bench::new(
+        "CREATE TABLE sheet (id uuid PRIMARY KEY, views integer NOT NULL);
+         CREATE VIEW digest AS SELECT id FROM sheet;",
+    )
+    .await;
+    let (files, said) = bench.drawn(&[Digest::info()]).await;
+    assert_eq!(files, []);
+    assert_eq!(
+        said,
+        [
+            r#"Digest: "digest" is a view or a foreign table, and an entity reads a table; nothing drafted"#
+        ]
+    );
+
+    #[entity(table = "sheet")]
+    struct Sheet {
+        id: Uuid,
+        views: i64,
+    }
+    #[entity(table = "sheet")]
+    struct Page {
+        id: Uuid,
+        views: i32,
+    }
+    let ended = bench.asked(&[Page::info(), Sheet::info()]).await;
+    assert_eq!(
+        ended.expect_err("two entities of one table").to_string(),
+        "nothing was written\n      why        two entities of \"sheet\" say two things: \
+         Sheet.views: the column is integer, and the field reads bigint"
+    );
+}

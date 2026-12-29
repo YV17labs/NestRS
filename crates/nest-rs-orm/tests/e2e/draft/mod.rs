@@ -1,6 +1,7 @@
 //! Covers `src/draft/`: what is drafted is applied, undone and applied again by the very runner an
 //! app's `migrate` binary is.
 
+mod drafting;
 mod tables;
 
 use nest_rs_database::__private::EntityInfo;
@@ -74,6 +75,12 @@ impl Bench {
     #[track_caller]
     pub(crate) fn up(&self) {
         self.migrate().run("up", 0);
+    }
+
+    /// What `up` prints where the rows refuse a file.
+    #[track_caller]
+    pub(crate) fn fails(&self) -> String {
+        self.migrate().run("up", 1)
     }
 
     #[track_caller]

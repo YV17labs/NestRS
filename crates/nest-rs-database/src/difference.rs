@@ -278,7 +278,7 @@ impl IndexShape {
 
 impl ForeignKeyShape {
     /// Whether it points where `said` does, whatever column it holds besides.
-    pub(crate) fn serves(&self, said: &Self) -> bool {
+    pub fn serves(&self, said: &Self) -> bool {
         said.columns.iter().all(|pair| self.columns.contains(pair))
             && said.tables.iter().any(|table| self.tables.contains(table))
     }

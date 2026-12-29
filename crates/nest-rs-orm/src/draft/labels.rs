@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 
-use super::names::Name;
-use super::piece::Piece;
+use super::columns::{altered, literal};
+use super::names::{Name, free};
+use super::piece::{Piece, Undone, note};
 use super::rehearsal::Reading;
+use super::standing::Stored;
 
 /// A type of labels the entities say: its labels in the order of the variants, and the first field
 /// that reads it.
@@ -54,4 +56,103 @@ pub(super) fn create(reading: &Reading, name: &Name, labels: &[&str]) -> Piece {
         vec![creation(reading, name, labels)],
         vec![format!("DROP TYPE {};", reading.names().of_type(name))],
     )
+}
+
+/// Where `label` goes among `held`, as `said` orders them: Postgres compares by that order. The end
+/// of the statement, empty where it is the last.
+fn place(label: &str, said: &[&str], held: &[String]) -> String {
+    let before = said.iter().take_while(|one| **one != label);
+    let before = before.filter(|one| held.iter().any(|held| held == *one));
+    match (before.last(), held.first()) {
+        (Some(before), _) if held.last().is_some_and(|last| last == before) => String::new(),
+        (Some(before), _) => format!(" AFTER {}", text_in_sql(before)),
+        (None, Some(first)) => format!(" BEFORE {}", text_in_sql(first)),
+        (None, None) => String::new(),
+    }
+}
+
+/// `label`, one of `said`, added to the type `name`, which stands. What uses it needs it committed.
+pub(super) fn add(reading: &Reading, name: &Name, label: &str, said: &[&str]) -> Piece {
+    let held = reading.standing.of_type(name);
+    let held = held.map_or(&[][..], |held| &held.labels);
+    let up = format!(
+        "ALTER TYPE {} ADD VALUE {}{};",
+        reading.names().of_type(name),
+        text_in_sql(label),
+        place(label, said, held)
+    );
+    let mut down = vec![holds(label)];
+    let held: Vec<_> = held.iter().map(String::as_str).collect();
+    down.extend(remade(reading, name, &held, |stored| {
+        stored.default.as_deref().map(literal).map(str::to_owned)
+    }));
+    Piece::alone(format!("label_{}", name.name), vec![up], Undone::By(down))
+}
+
+fn holds(label: &str) -> String {
+    let label = text_in_sql(label);
+    note(&format!(
+        "fails, and changes nothing, while a row holds {label}"
+    ))
+}
+
+/// The type `name` made again of `labels`, for Postgres takes none off one: each column it is
+/// stored in goes to the new one by its text, and takes `default` again.
+fn remade(
+    reading: &Reading,
+    name: &Name,
+    labels: &[&str],
+    default: impl Fn(&Stored) -> Option<String>,
+) -> Vec<String> {
+    let names = reading.names();
+    let old = free(&format!("{}_old", name.name), |old| {
+        let old = name.beside(old);
+        reading.standing.of_type(&old).is_some() || reading.standing.taken.contains(&old)
+    });
+    let written = names.of_type(name);
+    let mut remade = vec![
+        format!("ALTER TYPE {written} RENAME TO {};", names.one(&old)),
+        creation(reading, name, labels),
+    ];
+    let stored = reading.standing.of_type(name);
+    for stored in stored.into_iter().flat_map(|held| &held.stored_in) {
+        let (column, list) = (
+            names.one(&stored.column),
+            if stored.list { "[]" } else { "" },
+        );
+        let mut ways = vec![format!(
+            "ALTER COLUMN {column} TYPE {written}{list} USING {column}::text{list}::{written}{list}"
+        )];
+        if stored.default.is_some() {
+            ways.insert(0, format!("ALTER COLUMN {column} DROP DEFAULT"));
+        }
+        if let Some(default) = default(stored) {
+            ways.push(format!("ALTER COLUMN {column} SET DEFAULT {default}"));
+        }
+        remade.push(altered(&names.relation(&stored.table), &ways));
+    }
+    remade.push(format!("DROP TYPE {};", names.of_type(&name.beside(&old))));
+    remade
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_label_goes_where_its_variant_stands() {
+        let cases = [
+            ("late", ["sent", "late"], &["sent"][..], ""),
+            ("late", ["sent", "late"], &["sent", "paid"], " AFTER 'sent'"),
+            ("new", ["new", "sent"], &["sent"], " BEFORE 'sent'"),
+            ("new", ["gone", "new"], &["it's"], " BEFORE 'it''s'"),
+            ("new", ["new", "sent"], &[], ""),
+        ];
+        for (label, said, held, place) in cases {
+            let held: Vec<_> = held.iter().map(ToString::to_string).collect();
+            assert_eq!(
+                super::place(label, &said, &held),
+                place,
+                "{label} in {held:?}"
+            );
+        }
+    }
 }

@@ -503,6 +503,19 @@ async fn the_capture_takes_the_place_of_a_vendor_s_transport() {
     let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
 }
 
+#[tokio::test]
+async fn the_capture_takes_the_place_of_a_transport_the_test_seeded() {
+    let app = capturing()
+        .provide_dyn::<dyn MailTransport>(Arc::new(Vendor))
+        .module::<SendingModule>()
+        .build_headless()
+        .await
+        .expect("a seeded transport is no second one");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("captured");
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
 #[instance]
 struct Newsletter;
 

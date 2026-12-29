@@ -320,8 +320,10 @@ impl Drafting {
                 (_, Some(true)) => return Err(self.in_turn(&met)),
             }
         }
-        left.sort_by_key(|(stage, _)| *stage);
-        let next = left.into_iter().next();
+        // The first of those it finds equal.
+        let next = left
+            .into_iter()
+            .min_by(|(one, _), (other, _)| one.cmp(other));
         next.map(|(_, met)| self.step(met, &types)).transpose()
     }
 
@@ -359,16 +361,11 @@ impl Drafting {
         let one = |piece: Piece, words: &str| (vec![piece], words.to_owned());
         let (pieces, words) = match &met.what {
             Differing::NoTable(_) => {
-                let table = self.next_table();
-                let entities = self.reading.entities_of(&table);
+                let entities = reading.entities_of(&table);
                 let read = entities.iter().flat_map(|entity| entity.columns);
                 let mut pieces = self.made_for(Some(&table), read.map(|column| column.sql), types);
                 pieces.push(tables::create(reading, &table, entities));
-                return Ok(Step {
-                    settles: self.missing(entities[0]).unwrap_or(met),
-                    pieces,
-                    words: Some("created".into()),
-                });
+                (pieces, "created".into())
             }
             Differing::NoColumn => {
                 let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
@@ -521,7 +518,7 @@ impl Drafting {
                 Stage::Kept
             }
             Differing::UnknownRequired(_) => Stage::Null,
-            Differing::NoTable(_) => Stage::Table,
+            Differing::NoTable(_) => self.turn(self.reading.table_of(entity)),
             Differing::NoColumn if entity.columns[met.column.unwrap_or_default()].generated => {
                 Stage::Computed
             }
@@ -562,37 +559,21 @@ impl Drafting {
         unfilled.any(|(of, name)| of == table && name == column)
     }
 
-    fn missing(&self, entity: &'static EntityInfo) -> Option<Difference> {
-        let mut met = self.differences().into_iter();
-        met.find(|met| {
-            std::ptr::eq(met.entity, entity) && matches!(met.what, Differing::NoTable(_))
-        })
-    }
-
-    /// The missing table that points to the fewest missing ones, and the one the most point to among
-    /// those: a key that points to none yet is added once it stands.
-    fn next_table(&self) -> Name {
-        let held = self
-            .reading
-            .entities
-            .iter()
-            .zip(&self.reading.catalog.tables);
+    /// When `table`, a missing one, is made: first the one that points to the fewest others, then the
+    /// one the most point to. A key that points to none yet is added once it stands.
+    fn turn(&self, table: Name) -> Stage {
+        let reading = &self.reading;
+        let held = reading.entities.iter().zip(&reading.catalog.tables);
         let missing = held.filter(|(_, held)| held.is_none());
-        let missing: BTreeSet<_> = missing
-            .map(|(entity, _)| self.reading.table_of(entity))
-            .collect();
+        let missing: BTreeSet<_> = missing.map(|(of, _)| reading.table_of(of)).collect();
         let waits = |from: &Name, to: &Name| {
-            let of = self.reading.entities_of(from);
-            let mut relations = of.iter().flat_map(|entity| entity.relations);
-            from != to && relations.any(|by| self.reading.table_of((by.target)()) == *to)
+            let of = reading.entities_of(from).iter();
+            let mut relations = of.flat_map(|entity| entity.relations);
+            from != to && relations.any(|by| reading.table_of((by.target)()) == *to)
         };
-        let next = missing.iter().min_by_key(|table| {
-            let waiting = missing.iter().filter(|other| waits(table, other)).count();
-            let waited = missing.iter().filter(|other| waits(other, table)).count();
-            (waiting, Reverse(waited))
-        });
-        next.cloned()
-            .unwrap_or_else(|| self.reading.table_of(self.reading.entities[0]))
+        let waiting = missing.iter().filter(|other| waits(&table, other));
+        let waited = missing.iter().filter(|other| waits(other, &table));
+        Stage::Table(waiting.count(), Reverse(waited.count()), table)
     }
 
     pub(super) fn types(&self) -> BTreeMap<Name, Said> {
@@ -636,13 +617,13 @@ impl Drafting {
 }
 
 /// When a difference is settled: what it needs comes before it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Stage {
     /// No migration does: an entity is to be corrected.
     Never,
     /// It stays as it is.
     Kept,
-    Table,
+    Table(usize, Reverse<usize>, Name),
     Column,
     /// Once what it is computed from stands.
     Computed,

@@ -159,3 +159,15 @@ pub(crate) fn fill(text: &str, values: Values<'_>) -> String {
         .unzip();
     rust_i18n::replace_patterns(text, &names, &values)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `t!` refuses what this reads, naming the file
+    /// (`.claude/upstream/rust-i18n.md`): the day it fails, that refusal leaves.
+    #[test]
+    fn upstream_rust_i18n_still_fills_a_name_after_any_percent() {
+        assert_eq!(fill("50% of {id}", &[("id", &3)]), "50% of3");
+    }
+}

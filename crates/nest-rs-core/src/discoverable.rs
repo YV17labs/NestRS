@@ -113,6 +113,14 @@ pub trait Discoverable {
     fn __nestrs_register_overridden(builder: ContainerBuilder) -> ContainerBuilder {
         builder
     }
+
+    /// Each layer an app-wide pool's declaration lists, which answers for what it
+    /// injects itself; none for any other provider. Not API: may change in any
+    /// release.
+    #[doc(hidden)]
+    fn __nestrs_pooled() -> Vec<crate::__private::PooledProvider> {
+        Vec::new()
+    }
 }
 
 /// What the container holds under a provider's **own type**, stated by whatever
@@ -512,6 +520,7 @@ mod tests {
                         inject_optional_names: no_names,
                         injects_per_request: no_per_request,
                         inject_remedies: no_remedies,
+                        pooled: Vec::new,
                     }],
                 },
                 ModuleDescriptor {
@@ -530,6 +539,7 @@ mod tests {
                         inject_optional_names: no_names,
                         injects_per_request: no_per_request,
                         inject_remedies: no_remedies,
+                        pooled: Vec::new,
                     }],
                 },
             ];

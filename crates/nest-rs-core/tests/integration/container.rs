@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nest_rs_core::__private::{stand_in, yielding};
 use nest_rs_core::{
-    App, Collecting, Container, ContainerBuilder, ContainerError, DuplicateProviderError, Module,
+    App, AppBuilder, Collecting, Container, ContainerBuilder, ContainerError,
+    DuplicateProviderError, GlobalInterceptors, Interceptor, Layer, Module, Next, Outcome,
     OverriddenDependencyError, ProviderScope, Registering, UnbuiltCause, UnbuiltProviderError,
-    injectable, module,
+    UnitContext, async_trait, injectable, module,
 };
 
 fn duplicate(boot: anyhow::Result<App>) -> DuplicateProviderError {
@@ -962,6 +963,47 @@ async fn a_consumer_a_double_stands_in_for_builds_nothing_beside_a_seat() {
         .build()
         .await
         .expect("boots");
+    assert!(app.container().get::<Polite>().is_none());
+    assert!(app.container().get::<Usher>().is_none());
+}
+
+/// An app-wide layer over the provider listed under both ports.
+#[injectable]
+#[derive(Layer)]
+struct PoliteInterceptor {
+    #[inject]
+    _polite: Arc<Polite>,
+}
+
+#[async_trait]
+impl Interceptor for PoliteInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        next.run(cx).await
+    }
+}
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [
+        Usher as dyn Welcome,
+        Polite as dyn Greeting,
+        GlobalInterceptors<(PoliteInterceptor,)>,
+    ],
+)]
+struct SeatedAndPooledRoot;
+
+#[tokio::test]
+async fn a_layer_an_app_wide_pool_lists_is_a_consumer_beside_a_seat_until_it_is_doubled() {
+    let boot = |app: AppBuilder| app.module::<SeatedAndPooledRoot>().build();
+    let app = boot(App::builder()).await.expect("the layer is built");
+    assert!(app.container().get::<Polite>().is_some());
+
+    let doubled = App::builder().override_value(PoliteInterceptor {
+        _polite: Arc::new(Polite {
+            _usher: Arc::new(Usher),
+        }),
+    });
+    let app = boot(doubled).await.expect("nothing injects the provider");
     assert!(app.container().get::<Polite>().is_none());
     assert!(app.container().get::<Usher>().is_none());
 }

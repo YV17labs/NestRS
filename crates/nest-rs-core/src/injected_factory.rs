@@ -61,8 +61,8 @@ pub(crate) fn queue_injected(
     // A double stands in for the whole provider: what it injects need not exist.
     let doubled = builder.doubled(listed());
     let mut required: HashSet<TypeId> = listed()
-        .filter(|it| !doubled.contains(&(it.provider)()))
-        .flat_map(|it| (it.injects)())
+        .flat_map(|it| it.asks_for(&doubled))
+        .filter_map(|(key, _, optional)| (!optional).then_some(key))
         .collect();
     for entry in inventory::iter::<InjectedFactory>() {
         let key = entry.key();

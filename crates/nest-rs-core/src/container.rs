@@ -769,15 +769,20 @@ impl ContainerBuilder {
             .any(|key| self.overrides(*key) && !(beside && self.seats.contains(key)))
     }
 
-    /// The providers of `listed` a double stands in for, by their own type.
+    /// The providers of `listed` a double stands in for, and the layers its app-wide
+    /// pools list, by their own type.
     pub(crate) fn doubled<'a>(
         &self,
         listed: impl IntoIterator<Item = &'a ProviderDescriptor>,
     ) -> HashSet<TypeId> {
         listed
             .into_iter()
-            .filter(|it| self.stood_in_for(&[(it.provider)(), (it.provides)()]))
-            .map(|it| (it.provider)())
+            .flat_map(|it| {
+                let layers = (it.pooled)().into_iter().map(|layer| [layer.key(); 2]);
+                std::iter::once([(it.provider)(), (it.provides)()]).chain(layers)
+            })
+            .filter(|keys| self.stood_in_for(keys))
+            .map(|[provider, _]| provider)
             .collect()
     }
 
@@ -1637,10 +1642,8 @@ impl ContainerBuilder {
                 .into_iter()
                 .flat_map(|it| {
                     let per_request = (it.injects_per_request)().into_iter().map(|(key, _)| key);
-                    (it.injects)()
-                        .into_iter()
-                        .chain((it.injects_optional)())
-                        .chain(per_request)
+                    let asked = it.asks_for(&doubled).into_iter().map(|(key, ..)| key);
+                    asked.chain(per_request)
                 })
                 .collect();
             let beside: Vec<TypeId> = waiting

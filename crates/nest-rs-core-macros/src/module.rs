@@ -116,6 +116,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
                     injects_per_request:
                         <#p as ::nest_rs_core::Discoverable>::injected_per_request,
                     inject_remedies: <#p as ::nest_rs_core::Discoverable>::injected_remedies,
+                    pooled: <#p as ::nest_rs_core::Discoverable>::__nestrs_pooled,
                 }
             }
         }
@@ -142,6 +143,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
                         <#provider as ::nest_rs_core::Discoverable>::injected_per_request,
                     inject_remedies:
                         <#provider as ::nest_rs_core::Discoverable>::injected_remedies,
+                    pooled: <#provider as ::nest_rs_core::Discoverable>::__nestrs_pooled,
                 }
             }
         }

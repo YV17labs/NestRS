@@ -21,6 +21,7 @@ use crate::error::{
     ScopedLayerError, UnbuiltCause, UngatedDiscoveryError,
 };
 use crate::host_runtime::runtime_modules;
+use crate::layer_chain::__private::PooledProvider;
 use crate::remedy::remedy_for;
 
 pub(crate) use self::__private::{HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor};
@@ -35,6 +36,7 @@ pub(crate) mod __private {
 
     use super::ReachableProviders;
     use crate::InjectedRemedy;
+    use crate::layer_chain::__private::PooledProvider;
 
     /// The reachability set of exactly `types`, for a test that builds its
     /// container by hand and seeds the set it means.
@@ -80,6 +82,9 @@ pub(crate) mod __private {
         /// ([`Discoverable::injected_remedies`](crate::Discoverable::injected_remedies)):
         /// read only where the boot refuses one.
         pub inject_remedies: fn() -> Vec<InjectedRemedy>,
+        /// Each layer an app-wide pool's declaration lists; none for any other
+        /// provider.
+        pub pooled: fn() -> Vec<PooledProvider>,
     }
 
     /// The layers one provider-hosted dispatch site binds — a `#[process]`
@@ -120,6 +125,35 @@ pub(crate) mod __private {
         pub imports: &'static [fn() -> TypeId],
         /// Every provider this module declares in its `providers = [...]`.
         pub providers: &'static [ProviderDescriptor],
+    }
+}
+
+impl ProviderDescriptor {
+    /// What it injects, as it reports it.
+    fn injections(&self) -> Vec<Injection> {
+        injections(
+            &(self.injects)(),
+            &(self.inject_names)(),
+            &(self.injects_optional)(),
+            &(self.inject_optional_names)(),
+        )
+    }
+
+    /// What building it asks for, a double standing in for each provider of
+    /// `doubled`: a pool's declaration asks for what each layer still built injects.
+    pub(crate) fn asks_for(&self, doubled: &HashSet<TypeId>) -> Vec<Injection> {
+        if doubled.contains(&(self.provider)()) {
+            return Vec::new();
+        }
+        let layers = (self.pooled)();
+        if layers.is_empty() {
+            return self.injections();
+        }
+        layers
+            .iter()
+            .filter(|layer| !doubled.contains(&layer.key()))
+            .flat_map(PooledProvider::injections)
+            .collect()
     }
 }
 
@@ -195,20 +229,12 @@ impl LinkedDeclarations {
     }
 
     /// What `provider` injects in truth: a declaration reports what every layer
-    /// it lists injects, so a config one injects loads, and answers only for
-    /// those it registers.
+    /// it lists injects, and answers only for those it registers.
     pub(crate) fn injected_by(&self, provider: &ProviderDescriptor) -> Vec<Injection> {
         self.pools
             .get(&(provider.provider)())
             .cloned()
-            .unwrap_or_else(|| {
-                injections(
-                    &(provider.injects)(),
-                    &(provider.inject_names)(),
-                    &(provider.injects_optional)(),
-                    &(provider.inject_optional_names)(),
-                )
-            })
+            .unwrap_or_else(|| provider.injections())
     }
 }
 
@@ -1120,6 +1146,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         }
@@ -1170,6 +1197,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1182,6 +1210,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
             ],
@@ -1216,6 +1245,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1256,6 +1286,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1314,6 +1345,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1364,6 +1396,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1407,6 +1440,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1460,6 +1494,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1488,6 +1523,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1516,6 +1552,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1567,6 +1604,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1616,6 +1654,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1628,6 +1667,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1640,6 +1680,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
             ],
@@ -1682,6 +1723,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1694,6 +1736,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: also_its_own_type,
                 },
             ],
@@ -1723,6 +1766,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1741,6 +1785,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1759,6 +1804,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };

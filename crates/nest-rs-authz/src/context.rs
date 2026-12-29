@@ -3,7 +3,7 @@
 
 use std::any::TypeId;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use nest_rs_core::__private::ReadsWithheld;
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
@@ -181,11 +181,17 @@ fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     let running = nest_rs_core::ambient::<AmbientAbility>();
     match running.and_then(|running| running.ability().map(|held| (running, held))) {
         Some((running, held)) => running.narrowed_to(&held, ability),
-        None => Arc::new(AmbientAbility::of(
-            (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
-        )),
+        None if current_executor_scope() == Some(ExecutorScope::Job) => {
+            Arc::new(AmbientAbility::new(ability))
+        }
+        None => Arc::clone(&NOTHING_NARROWED),
     }
 }
+
+/// What every unit [`with_ability`] had nothing to narrow in holds: one value, since a
+/// loader reads apart the keys asked under two.
+static NOTHING_NARROWED: LazyLock<Arc<AmbientAbility>> =
+    LazyLock::new(|| Arc::new(AmbientAbility::of(None)));
 
 /// Run `fut` under `ability`, in place of whatever the unit carries: the
 /// testing harness's request unit, and a framework suite's. It stands in for a

@@ -503,6 +503,49 @@ async fn a_loader_asked_under_narrowed_rules_reads_each_key_under_the_rules_it_w
     assert_eq!(batches, [2, 2, 2], "a statement for the keys of each rules");
 }
 
+#[derive(SimpleObject)]
+#[graphql(complex)]
+struct Shelf {
+    id: i32,
+}
+
+#[resolver]
+struct ShelvesResolver;
+
+#[operations]
+impl ShelvesResolver {
+    #[query]
+    #[public]
+    async fn shelves(&self, n: i32) -> Vec<Shelf> {
+        (0..n).map(|id| Shelf { id }).collect()
+    }
+
+    #[field_resolver]
+    async fn gear(&self, parent: &Shelf, gears: &DataLoader<GearsByShelf>) -> Option<i32> {
+        let Ok(gear) = with_ability(only(parent.id), gears.load_one(parent.id)).await;
+        gear
+    }
+}
+
+/// No guard of its attaches an ability.
+#[module(imports = [GraphqlModule], providers = [Gears, ShelvesResolver])]
+struct ShelvesModule;
+
+/// Rules given where no ability is held narrow nothing, so no two fields given theirs are
+/// told apart.
+#[tokio::test]
+async fn a_list_narrowed_where_no_ability_guard_ran_loads_together() {
+    let app = TestApp::for_module::<ShelvesModule>()
+        .await
+        .expect("an app holding no ability boots");
+
+    let loaded = query(&app, "", "{ shelves(n: 100) { gear } }").await;
+    assert_eq!(loaded["data"]["shelves"][99]["gear"], 99, "{loaded}");
+    let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
+    assert_eq!(batches.iter().sum::<usize>(), 100);
+    assert!(batches.len() < 10, "{batches:?}");
+}
+
 /// An operation opens one set of loaders, whatever narrows its fields: rules built anew at
 /// each, or no two fields' alike, in a list as in a subscription's items.
 #[tokio::test]

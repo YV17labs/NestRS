@@ -248,7 +248,8 @@ impl Run {
     async fn attempt(&mut self, work: Work, reached: &mut Reached) -> Result<(), Halt> {
         self.session.ask::<()>(sqlx::raw_sql("BEGIN")).await?;
         let limit = millis(self.waits.table).to_string();
-        let limited = sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(limit);
+        let limited =
+            sqlx::query("SELECT pg_catalog.set_config('lock_timeout', $1, true)").bind(limit);
         self.session.ask::<()>(limited.persistent(false)).await?;
         let recorded = match work {
             Work::Up(migration) => Some(begun(migration, self.recorded, true)),

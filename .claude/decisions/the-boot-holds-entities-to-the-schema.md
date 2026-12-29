@@ -44,8 +44,8 @@ names any of it until apps are handed the ORM.
   timeout.
 - Nothing another role left on the app's `search_path` is called (CVE-2018-1058). The text keeps
   the path, sets it to `pg_catalog` for its transaction, and finds a name with no schema by what
-  it kept. A run of migrations writes `pg_catalog.` and exact types instead: an event trigger of
-  the app's runs under the path its statements see.
+  it kept. A run of migrations writes `pg_catalog.` before each name instead: an event trigger
+  of the app's runs under the path its statements see.
 - An app a test boots on a clone of its migrations is held the same way, so a suite finds a wrong
   entity (`a-test-clones-its-database.md`).
 - An entity belongs to the innermost module whose folder holds it. An app that links a module it

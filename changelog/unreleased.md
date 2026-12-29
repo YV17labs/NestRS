@@ -1711,7 +1711,8 @@ A developer runs it on their own machine, like every other provider
 - **A job opened inside `with_ability` runs under the rules it was given.** Where no unit ran
   around it, the rules were lost where the job began, and its reads took every row. A batch, a
   task or a commit hook captured there, or re-entered there, holds them too, one the job
-  captured before it was narrowed included.
+  captured before it was narrowed included. So does a job opened by what was captured under an
+  ability and runs in a request reading under none, which lost it.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed

@@ -106,7 +106,8 @@ through a type only `nest-rs-authz` builds, so the ability guard is the one plac
 request's scope whatever its spec declares, and a capture re-entered inside
 another unit (`RequestContinuation::scope` and `enter`, `TaskContext::carry`)
 holds each value as its `AmbientValue::reenter` returns there: a job's scope
-as the request's, the ability narrowed to the one that unit reads under
+as the request's, the ability narrowed to the one that unit reads under, or given
+where it reads under none
 (held by the port's and `nest-rs-authz`'s tests). The executor installers are
 the port's `__private`. A service test runs its body in a unit of the app's
 binding (`TestApp::unit` under an ability, `system_unit` as system work).

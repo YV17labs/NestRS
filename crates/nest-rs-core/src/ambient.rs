@@ -57,6 +57,14 @@ pub trait AmbientValue: Any + Send + Sync {
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         Some(self)
     }
+
+    /// What the running unit's value leaves in a capture holding none of its type, re-entered
+    /// there: nothing (the default), or a value that narrows what the capture does and grants
+    /// it nothing.
+    #[doc(hidden)]
+    fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+        None
+    }
 }
 
 /// Where a unit continues once the future that accepted it is no longer the
@@ -189,17 +197,18 @@ type Erased = Arc<dyn Any + Send + Sync>;
 /// How one erased value crosses a continuation: its type's own `carry`.
 type CarryFn = fn(Erased, Continuation) -> Option<Erased>;
 
-/// How one erased value is re-entered: its type's own `reenter`.
+/// How one erased value is re-entered: its type's own `reenter`, or its `__narrowing`.
 type ReenterFn = fn(Erased) -> Option<Erased>;
 
-/// One ambient value, with the `carry` and `reenter` of the type it was added
-/// as.
+/// One ambient value, with the `carry`, `reenter` and `__narrowing` of the type it was
+/// added as.
 #[derive(Clone)]
 pub(crate) struct Entry {
     id: TypeId,
     value: Erased,
     carry: CarryFn,
     reenter: ReenterFn,
+    narrowing: ReenterFn,
 }
 
 impl Entry {
@@ -209,6 +218,7 @@ impl Entry {
             value,
             carry: carry_erased::<T>,
             reenter: reenter_erased::<T>,
+            narrowing: narrowing_erased::<T>,
         }
     }
 
@@ -230,6 +240,7 @@ impl Entry {
             value,
             carry: self.carry,
             reenter: self.reenter,
+            narrowing: self.narrowing,
         }
     }
 }
@@ -247,6 +258,13 @@ fn reenter_erased<T: AmbientValue>(value: Erased) -> Option<Erased> {
     let typed = value.downcast::<T>().ok()?;
     let reentered: Erased = T::reenter(typed)?;
     Some(reentered)
+}
+
+/// `T::__narrowing` behind the erased value, as [`carry_erased`].
+fn narrowing_erased<T: AmbientValue>(value: Erased) -> Option<Erased> {
+    let typed = value.downcast::<T>().ok()?;
+    let narrowing: Erased = T::__narrowing(typed)?;
+    Some(narrowing)
 }
 
 /// How many values ride inside the context's own allocation.
@@ -324,10 +342,19 @@ impl Entries {
     }
 
     /// What a capture holding these values installs inside the running unit,
-    /// each value through its own `reenter`, called there; `None` when every
-    /// value is re-entered unchanged.
-    pub(crate) fn reentered(&self) -> Option<Self> {
-        self.mapped(|entry| (entry.reenter)(Arc::clone(&entry.value)))
+    /// each value through its own `reenter`, called there, and what the values
+    /// `running` there leave in one lacking their type; `None` when every value
+    /// is re-entered unchanged and nothing is left.
+    pub(crate) fn reentered(&self, running: &Self) -> Option<Self> {
+        let mut reentered = self.mapped(|entry| (entry.reenter)(Arc::clone(&entry.value)));
+        for entry in running.iter().filter(|entry| !self.holds_type(entry.id)) {
+            if let Some(left) = (entry.narrowing)(Arc::clone(&entry.value)) {
+                reentered
+                    .get_or_insert_with(|| self.clone())
+                    .push(entry.holding(left));
+            }
+        }
+        reentered
     }
 
     /// What crosses into an [`Answer`](Continuation::Answer) that `opened_in`, the
@@ -775,6 +802,38 @@ mod tests {
                 _ => Some(self),
             }
         }
+    }
+
+    /// A value that stands over a capture holding none, whose own grant stays its unit's.
+    #[derive(Debug, PartialEq)]
+    enum Rules {
+        Granted,
+        Standing,
+    }
+
+    impl AmbientValue for Rules {
+        fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+            Some(Arc::new(Self::Standing))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_lacking_a_running_value_gains_what_narrows_it_alone() {
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let read = || (ambient::<Rules>(), ambient::<Tenant>());
+        let holding_none = with_ambient(Arc::new(Clearance(1)), async { capture() }).await;
+        let seen = with_ambient(
+            Arc::new(Rules::Granted),
+            with_ambient(Arc::new(Tenant("acme")), async {
+                (holding_none.enter(read), capture().enter(read))
+            }),
+        )
+        .await;
+
+        let acme = Some(Arc::new(Tenant("acme")));
+        assert_eq!(seen.0, (Some(Arc::new(Rules::Standing)), None));
+        assert_eq!(seen.1, (Some(Arc::new(Rules::Granted)), acme), "its own");
+        assert_eq!(holding_none.enter(read), (None, None), "outside every unit");
     }
 
     #[tokio::test]

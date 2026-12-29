@@ -418,16 +418,14 @@ impl AnswerContext {
 /// The context `captured` installs where this runs: itself outside every unit
 /// — a capture continuing its own unit — and inside a unit carrying exactly
 /// its values; inside any other, each value through its type's `reenter`,
-/// called there, so a capture never takes a unit past what that unit already
-/// runs under.
+/// called there, beside what narrows a capture holding none, so a capture never
+/// takes a unit past what that unit already runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
-    let alike = current_request_ctx(|running| {
-        Arc::ptr_eq(running, captured) || running.ambient == captured.ambient
+    let reentered = current_request_ctx(|running| {
+        let alike = Arc::ptr_eq(running, captured) || running.ambient == captured.ambient;
+        (!alike).then(|| captured.ambient.reentered(&running.ambient))
     });
-    if alike.unwrap_or(true) {
-        return Arc::clone(captured);
-    }
-    match captured.ambient.reentered() {
+    match reentered.flatten().flatten() {
         None => Arc::clone(captured),
         Some(ambient) => Arc::new(RequestCtx {
             scope: captured.scope.clone(),

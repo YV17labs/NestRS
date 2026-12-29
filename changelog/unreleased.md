@@ -1706,7 +1706,8 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for an app declaring such an interceptor (upgrading, step 48).
 - **A job opened inside `with_ability` runs under the rules it was given.** Where no unit ran
   around it, the rules were lost where the job began, and its reads took every row. A batch, a
-  task or a commit hook captured there, or re-entered there, holds them too.
+  task or a commit hook captured there, or re-entered there, holds them too, one the job
+  captured before it was narrowed included.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed

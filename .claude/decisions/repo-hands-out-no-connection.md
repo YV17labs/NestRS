@@ -445,3 +445,8 @@ the rules read. Under one policy a read pays one enum check, and its SQL is unch
 loader asked inside a body's own `with_ability` may be read under another item's rules.
 What crosses stays within what the caller's guard granted. Closing it takes a loader type
 of the framework's own, which a line's patch cannot add.
+
+**What a batch lacks is read against the unit it runs in**, the operation's, not against the
+one its field was opened in, which `mask-provenance.md`'s capture says. `_entities` stands
+between the two: an entity adding nothing to it captured nothing, and since 7.0.14 its loader
+read past the policy the pool had narrowed `_entities` to.

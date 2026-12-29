@@ -185,9 +185,11 @@ rule set. This supersedes the sentence of 2026-11-05 on an intersection keeping 
 wildcard whole.
 
 `missing_scopes` reads each rule set that refuses: what it withholds from every action it
-refuses, an action's own grant before the wildcard's. One set cover over them all names
-the fewest scopes that open the operation, each once. Two policies each withholding a
-grant named nothing before, and the caller was never told a wider token would do.
+refuses. Each action's own grants, the wildcard's, and the two mixed where several rule sets
+refuse, are searched apart, each within the bound, since a long list of the first would spend
+it before the wildcard is met; the smallest is named, each scope once, an action's own on a
+tie. Two policies each withholding a grant named nothing before, and the caller was never
+told a wider token would do.
 
 It names none where one rule set refuses by a denial no `when` narrows, or withholds no
 grant for the action: no token opens that one.

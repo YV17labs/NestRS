@@ -421,10 +421,12 @@ dependency cycle.** What they guarantee:
 - **A dataloader batch** runs off-task under what its request carries into a
   batch — the request's values, never one field's, and the pool — captured
   where a field asks the loader; nothing is bound for it. A generated loader
-  answers wire rows, judged there for that request's caller. Where a field's own
-  guards attached an ability its request does not carry, the batch carries it too,
-  and the field reads the loaders of its judgement (`JudgedLoaders`), which the
-  fields under the very same ability share and no other's keys join.
+  answers wire rows, judged there for that request's caller. Where a field runs under an
+  ability the batch's unit does not carry (its own guards attached it, or `_entities`, the
+  unit an entity stands in, was narrowed), the batch carries it too
+  (`AnswerContext::asked_of_a_batch`), and the field reads the loaders of its judgement
+  (`JudgedLoaders`), which the fields under the very same ability share and no other's
+  keys join.
 - **A guard over another policy narrows the ability it finds** (`AbilityGuard<F>` at
   a unit whose request ran under another factory's), and so does `with_ability`: the unit
   keeps what both grant, since a patch opens nothing. **The rule sets stand side by side,

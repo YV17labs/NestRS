@@ -223,8 +223,9 @@ logs carries the request's `trace_id`.
 A batch is shared by every field of the request that loads through the
 loader, so it belongs to the **request**: it carries the request's values,
 never one field's, and its lines and spans sit in the request's span, not
-under the field that asked first. A field whose own guards attached an ability
-its request does not carry is the exception: its batches judge their rows under
+under the field that asked first. A field running under an ability its request
+does not carry, one its own guards attached or an `#[entity]`'s under a pool that
+narrowed it, is the exception: its batches judge their rows under
 that ability, and join the keys of the fields judged under the same one, no
 other's. Its executor is the **pool**, never the
 request transaction — a batch runs beside the request, and a write inside a

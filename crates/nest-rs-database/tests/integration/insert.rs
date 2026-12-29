@@ -105,9 +105,7 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
     else {
         panic!("eight more");
     };
-    for null in [kind, street, floor] {
-        assert!(matches!(null, Some(Value::Null(_))), "{null:?}");
-    }
+    assert_eq!([kind, street, floor], [&None; 3], "left out of the `New…`");
     assert!(matches!(token, Some(Value::Text(token)) if token == "k3y"));
     assert_eq!((folded, deleted), (&None, &None));
     assert!(matches!(created, Some(Value::Timestamp(_))));

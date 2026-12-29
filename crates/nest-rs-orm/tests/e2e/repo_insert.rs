@@ -8,7 +8,8 @@ use nest_rs_orm_macros::entity;
 
 use crate::BLOG;
 use crate::blog::{
-    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unit_under,
+    Author, Comment, Failed, For, NewComment, NewPost, Post, PostStatus, ability, forbidden, unit,
+    unit_under,
 };
 use crate::lab::Lab;
 
@@ -215,6 +216,28 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
         matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
         "{held:?}"
     );
+}
+
+/// A column its caller's grants withhold keeps what the database gives it.
+#[tokio::test]
+async fn a_column_left_out_of_an_insert_is_the_databases_to_give() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("ALTER TABLE comment ALTER reply_to SET DEFAULT 1100")
+        .await;
+    let answers = For::Caller(ability(|rules| {
+        let mut org = rules.tenant(1);
+        org.can(Create, Comment)
+            .when(Comment::reply_to.eq(1100))
+            .fields((Comment::post_id, Comment::body));
+    }));
+    let new = NewComment {
+        post_id: 110,
+        reply_to: None,
+        pinned_by: None,
+        body: "said".into(),
+    };
+    let kept = unit(lab.pool(), answers, async { Repo::insert(new).await });
+    assert_eq!(kept.await.expect("a row").reply_to, Some(1100));
 }
 
 #[entity]

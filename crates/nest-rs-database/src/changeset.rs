@@ -30,7 +30,7 @@ pub(crate) struct Change {
     pub(crate) keys: Vec<&'static str>,
     pub(crate) to: Expr,
     /// Whether its caller said it, and did not leave it out of a `New…`.
-    said: bool,
+    pub(crate) said: bool,
 }
 
 impl Change {
@@ -81,10 +81,14 @@ impl Changeset {
         });
     }
 
-    /// Every column `others` sets becomes what it says.
-    pub fn put_all(&mut self, others: Self) {
-        for Change { column, to, .. } in others.changes {
-            self.put(column, to);
+    /// Every column `given` sets becomes what it says, one its caller left out staying as it was.
+    pub fn put_given(&mut self, given: Self) {
+        for change in given.changes {
+            if change.said {
+                self.put(change.column, change.to);
+            } else if !self.changes.iter().any(|held| held.column == change.column) {
+                self.changes.push(change);
+            }
         }
     }
 

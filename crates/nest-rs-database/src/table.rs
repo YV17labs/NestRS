@@ -691,11 +691,12 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
             Some(change) if deleted && !change.is_null() => {
                 sql.bind(Value::Refused(SqlType::Text, DELETED));
             }
-            Some(change) => change.to.write(&mut sql),
+            // What a `New…` leaves out is the database's to give, but where a row is met by it.
+            Some(change) if change.said || key.contains(&column.name) => change.to.write(&mut sql),
             None if key.contains(&column.name) => {
                 sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
             }
-            None => sql.push("DEFAULT"),
+            _ => sql.push("DEFAULT"),
         }
         joint = ", ";
     }

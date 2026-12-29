@@ -62,7 +62,7 @@ of its builders and of `RowRules` says how each is written.
   anything is sent, and an unscoped insert says each of them itself.
 - Each column set needs a grant that reaches the row and permits it. One that none permits is
   refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
-  left unsaid.
+  left unsaid, whose default the database gives, but a null where a row is met by it.
 - A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
   marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it

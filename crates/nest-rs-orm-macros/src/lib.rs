@@ -38,8 +38,9 @@ mod relation;
 /// and `#[column(name = "updated_at")]`.
 ///
 /// Beside `Post` stands `NewPost`, what an insert takes: every column but the key `id`, the
-/// three dates and those marked `default`, `granted`, `tenant` or `generated`. The insert's `.set`
-/// reaches each one left out, but a generated one. `NewPost::from(post)` copies a row, and
+/// three dates and those marked `default`, `granted`, `tenant` or `generated`. A field left `None`
+/// is what the table's default says, or a null. The insert's `.set` reaches each one left out, but a
+/// generated one. `NewPost::from(post)` copies a row, and
 /// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
 /// An entity belongs to the innermost module whose folder holds it. An app that imports this

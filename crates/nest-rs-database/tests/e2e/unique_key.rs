@@ -99,12 +99,18 @@ fn nobody(slug: &str) -> NewPost {
     }
 }
 
-/// No row is met by a null, whatever kept the insert's own out.
+/// No row is met by a null, whatever its column holds by default and whatever kept the insert's own
+/// out.
 #[tokio::test]
 async fn a_key_holding_a_null_meets_nothing() {
     let (_database, pool) = posts().await;
     let mut lease = pool.lease().await.expect("a connection");
     let lease = &mut lease;
+    define(
+        lease,
+        "ALTER TABLE post ALTER email SET DEFAULT 'ada@example.com'",
+    )
+    .await;
     for slug in ["a", "b"] {
         let met = Repo::unscoped()
             .insert(nobody(slug))

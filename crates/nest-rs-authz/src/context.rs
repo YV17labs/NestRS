@@ -158,9 +158,9 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
-/// Rules the unit already holds, built anew or not, narrow it no further. Each call runs
-/// `fut` under an ability of its own, so a GraphQL list's fields an interceptor narrows load
-/// one by one, even by the same rules.
+/// The same rules given again, built anew or not, never widen what the unit reads, and stop
+/// adding at the second. Each call runs `fut` under an ability of its own, so a GraphQL list's
+/// fields an interceptor narrows load one by one, even by the same rules.
 ///
 /// A batch runs under one ability, its first key's. `load_one` or `load_many` called
 /// inside `fut` may join a batch another field opened: narrow the whole field with an

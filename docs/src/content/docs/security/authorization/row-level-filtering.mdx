@@ -135,7 +135,8 @@ unit captured, re-entered inside another, runs under what that unit allows
 too.
 
 Each policy's condition stands whole in the statement, joined to the others by
-`AND`. Rules the unit already holds change nothing, however often they are given.
+`AND`. The same rules given again never widen what the unit reads, and stop adding
+at the second.
 Each `with_ability` still runs its body under an ability of its own, which shares no
 [dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
 

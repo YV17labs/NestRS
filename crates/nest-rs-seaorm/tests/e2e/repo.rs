@@ -1178,6 +1178,32 @@ async fn one_row_leaving_its_grants_refuses_a_whole_bulk_patch() {
     assert_eq!(stored(&conn, &stays).await, stays);
 }
 
+/// Its key addresses a row and is written nowhere: one the caller's grants do not hold is a row
+/// out of reach, and its unit goes on.
+#[tokio::test]
+async fn an_update_of_a_row_its_grants_hold_by_key_finds_no_other() {
+    let conn = db().await;
+    let org = Uuid::now_v7();
+    let (mine, other) = (an_article(&conn, org).await, an_article(&conn, org).await);
+    let retitled = |row: &article::Model| {
+        Repo::<article::Entity>::update(article::ActiveModel {
+            id: Set(row.id),
+            title: Set("second".to_owned()),
+            ..Default::default()
+        })
+    };
+
+    let unit = with_ability(Arc::new(managing_one(org, mine.id)), async {
+        let refused = retitled(&other).await;
+        assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+        retitled(&mine).await
+    });
+
+    let kept = in_a_unit(&conn, unit).await.expect("the unit commits");
+    assert_eq!(stored(&conn, &mine).await, kept);
+    assert_eq!(stored(&conn, &other).await, other);
+}
+
 #[tokio::test]
 async fn a_refused_update_its_body_swallows_is_undone_with_its_whole_unit() {
     let conn = db().await;

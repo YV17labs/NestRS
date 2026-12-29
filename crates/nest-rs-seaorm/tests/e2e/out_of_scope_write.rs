@@ -292,12 +292,17 @@ async fn moved(write: &str, mine: page::Model, slug: &str) -> Result<(), RepoErr
     }
 }
 
+/// Nor whether the row an update names is there.
 #[tokio::test]
 async fn a_write_out_of_its_callers_scope_tells_no_key_held_there() {
     let own = EphemeralDatabase::create::<ProbeMigrator<Pages>>().await;
     let own = own.expect("a database of the test's own");
     let conn = DatabaseConnection::clone(&own.connection());
     let mine = seeded(&conn).await;
+    let absent = page::Model {
+        id: Uuid::now_v7(),
+        ..mine.clone()
+    };
     let equal = || caller(of_org_one);
     let listed = || {
         caller(|ab| {
@@ -314,12 +319,13 @@ async fn a_write_out_of_its_callers_scope_tells_no_key_held_there() {
         for (rules, policy) in [("eq", equal as fn() -> Arc<Ability>), ("in", listed)] {
             for beside in [false, true] {
                 let mut answers = Vec::new();
-                for slug in SLUGS {
-                    let moving = moved(write, mine.clone(), slug);
+                for (row, slug) in [(&mine, SLUGS[0]), (&mine, SLUGS[1]), (&absent, SLUGS[1])] {
+                    let moving = moved(write, row.clone(), slug);
                     let answer = under(&conn, policy(), beside, moving).await;
                     answers.push(format!("{answer:?}"));
                 }
-                if answers[0] != answers[1] || !answers[0].contains("Forbidden") {
+                let alike = answers.iter().all(|answer| *answer == answers[0]);
+                if !alike || !answers[0].contains("Forbidden") {
                     told.push(format!("{write} {rules} beside={beside}: {answers:?}"));
                 }
             }
@@ -353,7 +359,7 @@ mod desk {
     impl ActiveModelBehavior for ActiveModel {
         async fn before_save<C: ConnectionTrait>(mut self, _: &C, _: bool) -> Result<Self, DbErr> {
             if self.org == sea_orm::Set(Some("own".to_owned())) {
-                self.org = sea_orm::Set(Some("acme".to_owned()));
+                self.org = sea_orm::Set(Some("acme1".to_owned()));
             }
             Ok(self)
         }
@@ -364,7 +370,7 @@ struct Desks;
 
 impl ProbeTables for Desks {
     fn ddl() -> String {
-        "CREATE COLLATION caseless (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+        "CREATE COLLATION caseless (provider = icu, locale = 'und-u-kn-ks-level2', deterministic = false);
         CREATE TABLE desks (
             id UUID PRIMARY KEY,
             org TEXT COLLATE caseless NOT NULL,
@@ -372,7 +378,7 @@ impl ProbeTables for Desks {
         );
         CREATE FUNCTION desks_fill_org() RETURNS trigger AS $$
         BEGIN
-            NEW.org := coalesce(NEW.org, 'acme');
+            NEW.org := coalesce(NEW.org, 'acme1');
             RETURN NEW;
         END;
         $$ LANGUAGE plpgsql;
@@ -411,7 +417,7 @@ async fn a_write_its_database_holds_in_scope_lands() {
         caller(|ab| {
             ab.can(Action::Manage, desk::Entity).when(|p| {
                 p.all([
-                    p.eq(desk::Column::Org, "acme"),
+                    p.eq(desk::Column::Org, "acme1"),
                     p.is_in(desk::Column::Address, ["10.0.0.1", "10.0.0.2"]),
                 ])
             });
@@ -424,10 +430,11 @@ async fn a_write_its_database_holds_in_scope_lands() {
     };
 
     for (org, address) in [
-        (Some("acme"), "10.0.0.2"),
-        (Some("ACME"), "10.0.0.1"),
+        (Some("acme1"), "10.0.0.2"),
+        (Some("ACME1"), "10.0.0.1"),
+        (Some("acme01"), "10.0.0.1"),
         (Some("own"), "10.0.0.1"),
-        (Some("acme"), "10.0.0.1/32"),
+        (Some("acme1"), "10.0.0.1/32"),
         (None, "10.0.0.1"),
     ] {
         let id = Uuid::now_v7();

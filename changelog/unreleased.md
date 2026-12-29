@@ -1477,6 +1477,20 @@ A developer runs it on their own machine, like every other provider
   transaction it ran in unable to commit, unless `atomic` holds the update, and on the pool
   an update under a `.when` runs in a transaction of its own.
 
+- **A write naming another tenant tells no key held there.** Over a key
+  `UNIQUE (org_id, slug)`, a create, a `Repo::update` or a `Repo::update_many` setting
+  `org_id` to an org its caller's grants do not hold met the key before the grants were
+  checked: a `409` where that org held the slug, a `403` where it did not. Where its own
+  values leave an `eq` or an `is_in` of those grants, it is now refused before it is sent,
+  with that `403`. What the statement answers above still judges the rest, and the key
+  answers first there: a rule asking anything else, a relation among them, and
+  [the types only the database compares](https://nestrs.dev/main/seaorm/#when-the-database-refuses).
+  So refused, a `Repo::update` of an absent row answers `Forbidden`, where it answered
+  `NotFound`, and a `Repo::update_many` matching no row does too, never `0`; neither leaves
+  its transaction able to commit outside an `atomic`. **Breaking** for a service matching
+  that `NotFound`, and for a `BEFORE` trigger rewriting such a value into the caller's own:
+  move that line to the entity's `before_save` (upgrading, step 34).
+
 - **A rule on a relation holds what its relation says.** Where the filter handed to
   `related` is an `any`, the relation's own `on_condition` was one more way into it, so
   the rule reached rows neither names; it now narrows the filter whole. A `has_many` to

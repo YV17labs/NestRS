@@ -515,6 +515,7 @@ fn may_equal(set: &Value, held: &Value) -> bool {
     match (set, held) {
         (Value::Bool(set), Value::Bool(held)) => set == held,
         (Value::Uuid(set), Value::Uuid(held)) => set == held,
+        (Value::Bytes(set), Value::Bytes(held)) => set == held,
         _ => match (integer(set), integer(held), text(set), text(held)) {
             (Some(set), Some(held), ..) => set == held,
             (.., Some(set), Some(held)) => may_collate(set, held),
@@ -546,13 +547,29 @@ fn text(value: &Value) -> Option<&str> {
 }
 
 /// Whether a collation may hold two texts equal. A nondeterministic one ignores case, accents
-/// or punctuation, and a `char(n)` its trailing spaces: ASCII letters and digits tell two apart.
+/// or punctuation, and a `char(n)` its trailing spaces: ASCII letters and digits tell two apart,
+/// but for what [`told_apart_by`] folds.
 fn may_collate(set: &str, held: &str) -> bool {
-    let told = |text: &str| -> Vec<u8> {
-        let told = text.bytes().filter(u8::is_ascii_alphanumeric);
-        told.map(|byte| byte.to_ascii_lowercase()).collect()
-    };
-    !set.is_ascii() || !held.is_ascii() || told(set) == told(held)
+    let alike = |numeric| told_apart_by(set, numeric).eq(told_apart_by(held, numeric));
+    !set.is_ascii() || !held.is_ascii() || alike(false) || alike(true)
+}
+
+/// The letters and digits of an ASCII `text`, `y` as the `i` a Lithuanian collation reads and `w`
+/// as the `v` a traditional Swedish one does. A `numeric` one reads each run of digits as a
+/// number, so its leading zeros are dropped.
+fn told_apart_by(text: &str, numeric: bool) -> impl Iterator<Item = u8> {
+    let next = text.bytes().skip(1).chain(std::iter::once(b' '));
+    let mut leads = true;
+    text.bytes().zip(next).filter_map(move |(byte, next)| {
+        let leading = leads && byte == b'0' && next.is_ascii_digit();
+        leads = leading || !byte.is_ascii_digit();
+        let told = byte.is_ascii_alphanumeric() && !(numeric && leading);
+        told.then(|| match byte.to_ascii_lowercase() {
+            b'y' => b'i',
+            b'w' => b'v',
+            byte => byte,
+        })
+    })
 }
 
 /// Order two [`Value`]s of the same variant (`Value` is not `PartialOrd`);
@@ -1325,8 +1342,27 @@ mod tests {
         assert_excluded(1, None::<i32>, true);
         assert_excluded(None::<i32>, None::<i32>, false);
 
+        assert_excluded(vec![2_u8], vec![1_u8], true);
+        assert_excluded(vec![1_u8], vec![1_u8], false);
+
         for alike in ["ACME", "ac-me", "acme  ", "acmé"] {
             assert_excluded(alike, "acme", false);
+        }
+        // A numeric collation reads each run of digits as a number, a Lithuanian one `y` as `i`,
+        // a traditional Swedish one `w` as `v`.
+        for (set, held, another) in [
+            ("team01", "team1", false),
+            ("team1", "team001", false),
+            ("t0", "t00", false),
+            ("t0", "t", true),
+            ("1-01", "1-1", false),
+            ("1-01", "101", false),
+            ("org1", "org10", true),
+            ("org10", "org010", false),
+            ("Vyta", "vita", false),
+            ("wasa", "vasa", false),
+        ] {
+            assert_excluded(set, held, another);
         }
         // A column may round what it is given, and Rust reads no text as another type.
         assert_excluded(1.5, 1.25, false);

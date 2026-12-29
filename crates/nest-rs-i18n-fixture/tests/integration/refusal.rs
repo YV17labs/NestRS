@@ -250,8 +250,15 @@ async fn an_apps_own_untranslated_sentence_is_left_as_it_is_and_names_no_languag
 #[tokio::test]
 async fn an_operation_fails_in_its_readers_language() {
     let app = app().await;
-    for (field, said) in [("gone", "introuvable"), ("broken", "erreur interne")] {
-        let asked = app.http().post("/graphql").header(FRENCH.0, FRENCH.1);
+    for (language, field, said) in [
+        ("fr", "gone", "introuvable"),
+        ("fr", "broken", "erreur interne"),
+        // Worded by this crate's own files.
+        ("fr-CA", "gone", "pas trouvé"),
+        ("pl", "gone", "nie znaleziono"),
+        ("pl", "broken", "internal error"),
+    ] {
+        let asked = app.http().post("/graphql").header(FRENCH.0, language);
         let query = json!({ "query": format!("{{ {field} }}") });
         let resp = asked.body_json(&query).send().await;
         let body = resp.0.into_body().into_string().await.expect("a body");

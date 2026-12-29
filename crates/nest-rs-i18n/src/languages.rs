@@ -9,7 +9,7 @@ use nest_rs_core::{Composition, Container, anyhow};
 
 use crate::config::I18nConfig;
 use crate::error::I18nError;
-use crate::wording;
+use crate::wording::{self, Worded};
 
 /// What a module says of its crate's `locales/`, submitted by `#[module]`.
 pub struct Locales {
@@ -19,6 +19,8 @@ pub struct Locales {
     pub krate: &'static str,
     /// The languages of its files, sorted.
     pub languages: &'static [&'static str],
+    /// The framework's sentences its files word.
+    pub worded: Worded,
 }
 
 nest_rs_core::inventory::collect!(Locales);
@@ -34,12 +36,14 @@ pub(crate) fn wire(container: &Container) -> anyhow::Result<()> {
             .as_ref()
             .is_some_and(|c| c.reaches((entry.module)()))
     };
-    let speakers: Speakers = nest_rs_core::inventory::iter::<Locales>()
-        .filter(reached)
+    let crates = || nest_rs_core::inventory::iter::<Locales>().filter(reached);
+    let speakers: Speakers = crates()
         .map(|entry| (entry.krate, entry.languages))
         .collect();
+    let worded = crates().map(|entry| (entry.krate, entry.worded)).collect();
     let languages = spoken(&speakers)?;
     let default = default_of(&languages, config.default_locale.as_deref())?;
+    wording::word(&worded, &languages)?;
     speak(languages, default, wording::say);
     Ok(())
 }
@@ -68,7 +72,7 @@ fn spoken(speakers: &Speakers) -> Result<Vec<&'static str>, I18nError> {
     Ok(spoken)
 }
 
-const ENGLISH: &str = "en";
+pub(crate) const ENGLISH: &str = "en";
 
 fn default_of(languages: &[&'static str], named: Option<&str>) -> Result<&'static str, I18nError> {
     let find = |tag: &str| languages.iter().copied().find(|language| *language == tag);

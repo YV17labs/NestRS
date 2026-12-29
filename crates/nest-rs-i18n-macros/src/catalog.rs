@@ -15,6 +15,9 @@ use crate::forms::FORMS;
 /// The folder beside a crate's `Cargo.toml` that holds its sentences.
 const FOLDER: &str = "locales";
 
+/// The section of the framework's own sentences, each keyed by its English text.
+const FRAMEWORK: &str = "nest_rs.";
+
 /// The sentences one file says, by key: `orders.confirmed`.
 struct File {
     path: String,
@@ -106,6 +109,7 @@ impl Catalog {
         wrong.extend(misnamed(&files));
         wrong.extend(empty(&files));
         wrong.extend(said_twice(&files));
+        wrong.extend(misworded(&files));
         Self {
             files,
             wrong,
@@ -168,16 +172,14 @@ impl Catalog {
         Some((file, Sentence::Forms(forms_said.collect())))
     }
 
-    /// The sentences of `section`: each one's language, its key and what it says.
-    pub(crate) fn section(&self, section: &str) -> Vec<(&str, &str, &str)> {
-        let under = format!("{section}.");
-        let mut sentences = Vec::new();
-        for File { language, said, .. } in &self.files {
-            sentences.extend(said.iter().filter_map(|(key, text)| {
-                Some((language.as_str(), key.strip_prefix(&under)?, text.as_str()))
-            }));
-        }
-        sentences
+    /// The framework's own sentences the folder says: a language, an English text and
+    /// what it says there.
+    pub(crate) fn worded(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let files = self.files.iter();
+        files.flat_map(|file| {
+            let worded = worded(file);
+            worded.map(|(english, said)| (file.language.as_str(), english, said))
+        })
     }
 
     /// The file a sentence missing from `language` belongs in.
@@ -192,6 +194,12 @@ impl Catalog {
             None => format!("{FOLDER}/{language}.toml"),
         }
     }
+}
+
+/// The names a text writes as `%{name}`.
+pub(crate) fn names_in(text: &str) -> impl Iterator<Item = &str> {
+    let after = text.split("%{").skip(1);
+    after.filter_map(|after| Some(after.split_once('}')?.0))
 }
 
 /// `tag`, then each wider one: `zh-Hant-TW`, `zh-Hant`, `zh`.
@@ -252,6 +260,25 @@ fn empty(files: &[File]) -> impl Iterator<Item = String> {
     files.iter().flat_map(|file| {
         let empty = file.said.iter().filter(|(_, text)| text.is_empty());
         empty.map(|(key, _)| format!("`{}`: `{key}` is empty, or a list", file.name))
+    })
+}
+
+fn worded(file: &File) -> impl Iterator<Item = (&str, &str)> {
+    let said = file.said.iter();
+    said.filter_map(|(key, text)| Some((key.strip_prefix(FRAMEWORK)?, text.as_str())))
+}
+
+/// Each sentence of the framework's worded with other values than its English holds.
+fn misworded(files: &[File]) -> impl Iterator<Item = String> {
+    files.iter().flat_map(|file| {
+        let names = |text| names_in(text).collect::<BTreeSet<_>>();
+        let differ = worded(file).filter(move |(english, said)| names(english) != names(said));
+        differ.map(|(english, _)| {
+            format!(
+                "`{}`: `{english}` is worded with other `%{{…}}` than its English holds",
+                file.name
+            )
+        })
     })
 }
 

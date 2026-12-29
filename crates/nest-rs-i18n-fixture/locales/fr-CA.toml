@@ -1,2 +1,5 @@
 [orders]
 greeting = "Allô."
+
+[nest_rs]
+"not found" = "pas trouvé"

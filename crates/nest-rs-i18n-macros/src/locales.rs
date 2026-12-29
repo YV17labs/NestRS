@@ -30,6 +30,7 @@ pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
     }
     let languages = catalog.languages();
     let languages = languages.iter();
+    let worded = worded(&catalog);
     let watched = watched(&catalog);
     let runtime = host_runtime_entry(
         &module,
@@ -44,29 +45,34 @@ pub(crate) fn expand(input: TokenStream, root: &Path) -> TokenStream {
                 module: || ::core::any::TypeId::of::<#module>(),
                 krate: ::core::env!("CARGO_PKG_NAME"),
                 languages: &[#(#languages),*],
+                worded: #worded,
             }
         }
         #runtime
     }
 }
 
-/// The section of the framework's own sentences, each keyed by its English text.
-const FRAMEWORK: &str = "nest_rs";
-
 /// The framework's own sentences the crate at `root` says.
 pub(crate) fn shipped(root: &Path) -> TokenStream {
     let refuse = |why: &str| syn::Error::new(Span::call_site(), why).into_compile_error();
     match Catalog::of(root) {
-        Ok(Some(catalog)) => {
-            let watched = watched(&catalog);
-            let worded = catalog.section(FRAMEWORK).into_iter();
-            let worded =
-                worded.map(|(language, english, said)| quote!((#language, #english, #said)));
-            quote!({ #watched &[#(#worded),*] })
-        }
+        Ok(Some(catalog)) => match catalog.refusal() {
+            Some(why) => refuse(&why),
+            None => {
+                let watched = watched(&catalog);
+                let worded = worded(&catalog);
+                quote!({ #watched #worded })
+            }
+        },
         Ok(None) => refuse("no `locales/`"),
         Err(why) => refuse(&why),
     }
+}
+
+fn worded(catalog: &Catalog) -> TokenStream {
+    let worded = catalog.worded();
+    let worded = worded.map(|(language, english, said)| quote!((#language, #english, #said)));
+    quote!(&[#(#worded),*])
 }
 
 #[cfg(test)]
@@ -92,6 +98,26 @@ mod tests {
             said.contains("HostRuntime"),
             "it brings `I18nModule`: {said}"
         );
+    }
+
+    #[test]
+    fn a_module_words_the_framework_s_sentences_with_the_same_values() {
+        let worded = |said: &str| {
+            let text = format!("[nest_rs]\n\"must be a valid %{{type}}\" = \"{said}\"");
+            written_for(&[("pl.toml", &text)])
+        };
+        let said = worded("musi być typu %{type}");
+        assert!(
+            said.contains(
+                r#"worded : & [("pl" , "must be a valid %{type}" , "musi być typu %{type}")]"#
+            ),
+            "{said}"
+        );
+        for other in ["źle", "%{typ}", "%{type}, a nie %{value}"] {
+            let said = worded(other);
+            let why = "`locales/pl.toml`: `must be a valid %{type}` is worded with other `%{…}`";
+            assert!(said.contains(why), "{said}");
+        }
     }
 
     #[test]

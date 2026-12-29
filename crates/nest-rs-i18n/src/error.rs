@@ -39,6 +39,19 @@ pub enum I18nError {
         /// The languages it speaks.
         languages: Vec<&'static str>,
     },
+    /// Two crates word the framework's sentences in one language.
+    #[error(
+        "`{first}` and `{second}` both word the framework's sentences in `{language}`: keep one \
+         `[nest_rs]` for it"
+    )]
+    ContestedWording {
+        /// The language they both word.
+        language: &'static str,
+        /// A crate wording it.
+        first: &'static str,
+        /// Another.
+        second: &'static str,
+    },
 }
 
 fn listed(languages: &[&str]) -> String {

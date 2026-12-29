@@ -21,6 +21,9 @@ mod module;
 mod sentence;
 mod wording;
 
+/// This crate's span target — what the app's languages leave in English, at boot.
+pub const TARGET: &str = "nest_rs::i18n";
+
 pub use config::I18nConfig;
 pub use error::I18nError;
 pub use formatted::{
@@ -68,4 +71,5 @@ pub mod __private {
     pub use crate::languages::Locales;
     pub use crate::module::RUNTIME;
     pub use crate::sentence::{Sentence, WholeNumber, counted, filled, said};
+    pub use crate::wording::Worded;
 }

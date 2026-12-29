@@ -9,7 +9,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, LitStr, Token};
 
-use crate::catalog::{Catalog, Sentence, widening};
+use crate::catalog::{Catalog, Sentence, names_in, widening};
 use crate::forms;
 
 const LOCALE: &str = "locale";
@@ -257,12 +257,6 @@ pub(crate) fn watched(catalog: &Catalog) -> TokenStream {
 fn is_counted(said: &[Said<'_>]) -> bool {
     said.iter()
         .any(|(_, sentence)| matches!(sentence, Sentence::Forms(_)))
-}
-
-/// The names a text writes as `%{name}`.
-fn names_in(text: &str) -> impl Iterator<Item = &str> {
-    let after = text.split("%{").skip(1);
-    after.filter_map(|after| Some(after.split_once('}')?.0))
 }
 
 /// Whether `tokens` call a `t!` naming no `locale`.

@@ -9,3 +9,6 @@ one = "%{count} przedmiot"
 few = "%{count} przedmioty"
 many = "%{count} przedmiotów"
 other = "%{count} przedmiotu"
+
+[nest_rs]
+"not found" = "nie znaleziono"

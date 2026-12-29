@@ -33,6 +33,7 @@ icu_plurals.workspace = true
 rust-i18n.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 nest-rs-testing = { path = "../nest-rs-testing" }

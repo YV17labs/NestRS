@@ -58,6 +58,7 @@ pub struct HygienePost<'a> {
     pub score: f64,
 }
 
+#[cfg(feature = "i18n")]
 #[mail(
     subject = nest_rs::i18n::t!("hygiene.greeting"),
     text = nest_rs::i18n::t!("hygiene.welcomed", name),
@@ -69,7 +70,7 @@ pub struct HygieneWelcomeMail {
 }
 
 /// What each `to` answers, by type.
-pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
+pub fn addressed(address: &str) -> Result<[MailMessage; 6], MailError> {
     let published = HygienePublishedMail {
         author: "Ada",
         title: "Engines".into(),
@@ -95,10 +96,6 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
         chart: MailAttachment::new("chart.png", "PNG"),
         report: MailAttachment::new("report.pdf", "%PDF"),
     };
-    let welcome = HygieneWelcomeMail {
-        name: "Ada".into(),
-        locale: None,
-    };
     Ok([
         published.to(address)?,
         order.to(address)?,
@@ -106,6 +103,15 @@ pub fn addressed(address: &str) -> Result<[MailMessage; 7], MailError> {
         reset.to(address)?,
         answer.to(address)?,
         digest.to(address)?,
-        welcome.to(address)?,
     ])
+}
+
+/// What `to` answers for a mail said in two languages.
+#[cfg(feature = "i18n")]
+pub fn translated(address: &str) -> Result<MailMessage, MailError> {
+    let welcome = HygieneWelcomeMail {
+        name: "Ada".into(),
+        locale: None,
+    };
+    welcome.to(address)
 }

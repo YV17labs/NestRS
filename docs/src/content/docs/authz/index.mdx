@@ -623,8 +623,8 @@ conditional grant's `.when` lowers through `Predicate::to_condition()` and is
 itself reads every action's condition, `AND`-ed, so a row must pass all four; when
 only `Manage` rules exist every action reads them alike. Under several policies, a
 resolver's `AuthzGuard` naming another factory than the request's, each one's condition
-stands whole, `AND`-ed with the others, and a row shows a column each of them
-shows. `Repo::all()`,
+stands whole, `AND`-ed with the others, and a row never shows a column one of them
+withholds. `Repo::all()`,
 `Repo::page(first, after, extra)` and `Repo::find_by_id(id)` read through
 `scoped(Read)`, and `Repo::update(active)` and `Repo::delete(model)` join the
 filter into their by-id write, so a denied-but-existing row is never touched.

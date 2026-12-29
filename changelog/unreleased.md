@@ -1640,7 +1640,7 @@ A developer runs it on their own machine, like every other provider
   `#[field_resolver]` whose type leads back to itself, each level a client nested multiplied
   them again, and one small query within the default limits could abort the process. An
   ability now holds each set of rules whole, side by side, and rules it holds already add
-  nothing. A row is judged by each set alone, so two policies show every column each shows.
+  nothing.
   Exposed on 7.0.14 to 7.1.0: an app whose interceptor calls `with_ability` on such a field,
   giving two grants or more for one action on one entity, a grant on `Manage` counting for
   every action, to any caller the root field above it admits. Also fixed in 7.1.1.

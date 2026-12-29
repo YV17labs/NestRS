@@ -274,7 +274,7 @@ impl When {
 ///
 /// Narrowed by another policy or by [`with_ability`](crate::with_ability), it holds
 /// each rule set whole beside the first and allows what every one of them allows: a
-/// row meets the condition of each, and a column shows where each shows it.
+/// row meets the condition of each, and shows no column one of them withholds.
 pub struct Ability {
     /// Which ability this is, minted once: a wire row judged under it names it,
     /// and answers only where it is the one installed. A pointer would be reused

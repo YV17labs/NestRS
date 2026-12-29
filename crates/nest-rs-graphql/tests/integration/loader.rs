@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use nest_rs_core::{AmbientValue, Layer, UnitContext, ambient, async_trait, injectable, module};
-use nest_rs_graphql::async_graphql::dataloader::{DataLoader, Loader};
-use nest_rs_graphql::{GraphqlModule, GraphqlView, dataloader, operations, resolver};
+use nest_rs_graphql::async_graphql::dataloader::Loader;
+use nest_rs_graphql::{DataLoader, GraphqlModule, GraphqlView, dataloader, operations, resolver};
 use nest_rs_guards::{Denial, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpConfig, HttpModule, HttpView};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -321,8 +321,7 @@ mod panicking_batch {
     use std::collections::HashMap;
 
     use nest_rs_core::{injectable, module};
-    use nest_rs_graphql::async_graphql::dataloader::DataLoader;
-    use nest_rs_graphql::{GraphqlModule, dataloader, operations, resolver};
+    use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
     use nest_rs_testing::{LogCapture, TestApp};
 
     #[injectable]
@@ -393,8 +392,7 @@ mod field_parameter {
 
     use nest_rs_core::{injectable, module};
     use nest_rs_graphql::async_graphql::SimpleObject;
-    use nest_rs_graphql::async_graphql::dataloader::DataLoader;
-    use nest_rs_graphql::{GraphqlModule, dataloader, operations, resolver};
+    use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
     use nest_rs_testing::TestApp;
 
     #[derive(Clone, SimpleObject)]
@@ -586,10 +584,11 @@ mod root_parameter {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use nest_rs_core::{injectable, module};
-    use nest_rs_graphql::async_graphql::dataloader::DataLoader;
     use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
     use nest_rs_graphql::async_graphql::{self, SimpleObject};
-    use nest_rs_graphql::{GraphqlConfig, GraphqlModule, dataloader, operations, resolver};
+    use nest_rs_graphql::{
+        DataLoader, GraphqlConfig, GraphqlModule, dataloader, operations, resolver,
+    };
     use nest_rs_testing::TestApp;
 
     #[injectable]
@@ -787,10 +786,11 @@ mod root_parameter {
         use std::collections::HashMap;
 
         use nest_rs_core::{injectable, module};
-        use nest_rs_graphql::async_graphql::dataloader::DataLoader;
         use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
         use nest_rs_graphql::async_graphql::{self, SimpleObject};
-        use nest_rs_graphql::{GraphqlConfig, GraphqlModule, dataloader, operations, resolver};
+        use nest_rs_graphql::{
+            DataLoader, GraphqlConfig, GraphqlModule, dataloader, operations, resolver,
+        };
         use nest_rs_testing::TestApp;
 
         #[injectable]
@@ -994,9 +994,8 @@ mod hand_read {
     use std::collections::HashMap;
 
     use nest_rs_core::{injectable, module};
-    use nest_rs_graphql::async_graphql::dataloader::DataLoader;
     use nest_rs_graphql::async_graphql::{self, Context};
-    use nest_rs_graphql::{GraphqlModule, dataloader, operations, resolver};
+    use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
     use nest_rs_testing::{LogCapture, TestApp};
 
     #[injectable]

@@ -137,10 +137,7 @@ fn dataloader_for_method(
                 seed: |__container, __batches, __request| {
                     let __loader = <#loader_name>::from_container(__container);
                     __request.data(
-                        ::nest_rs_graphql::async_graphql::dataloader::DataLoader::new(
-                            __loader,
-                            ::nest_rs_graphql::__private::batch_spawner(__batches),
-                        ),
+                        ::nest_rs_graphql::__private::data_loader(__loader, __batches),
                     )
                 },
             }

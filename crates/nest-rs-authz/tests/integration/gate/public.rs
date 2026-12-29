@@ -11,9 +11,8 @@ use std::sync::Arc;
 use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, Read, current_ability};
 use nest_rs_core::{AmbientValue, Discovery, Layer, UnitContext, async_trait, injectable, module};
 use nest_rs_graphql::async_graphql::Result as GqlResult;
-use nest_rs_graphql::async_graphql::dataloader::DataLoader;
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
-use nest_rs_graphql::{GraphqlModule, GraphqlView, dataloader, operations, resolver};
+use nest_rs_graphql::{DataLoader, GraphqlModule, GraphqlView, dataloader, operations, resolver};
 use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::__private::route_denials;
 use nest_rs_http::{

@@ -15,11 +15,13 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::hash::Hash;
 use std::mem::DropGuard;
-use std::sync::{Arc, OnceLock};
 
-use async_graphql::dataloader::DataLoader;
-use async_graphql::{Context, Data, Request};
+use async_graphql::dataloader::Loader;
+use async_graphql::{Context, Request};
 use futures_util::future::Either;
 use nest_rs_core::__private::AnswerContext;
 use nest_rs_core::{
@@ -100,26 +102,15 @@ pub struct GraphqlRootLoaderRegistration {
 
 inventory::collect!(GraphqlRootLoaderRegistration);
 
-/// The `L` loader of the field `ctx` resolves: the request's, or, where the field runs under
-/// what its request does not hold, an ability its own guards attached, the one every field of
-/// the operation under the very same shares. Its absence fails the field, never panics: the
-/// schema build refuses a field whose loader's owner the app does not reach, so only a schema
-/// no `GraphqlModule` built gets here, and the type goes on the operator's line, never to the
-/// client.
+/// The `L` loader of the operation `ctx` resolves a field of. Its absence fails the field,
+/// never panics: the schema build refuses a field whose loader's owner the app does not reach,
+/// so only a schema no `GraphqlModule` built gets here, and the type goes on the operator's
+/// line, never to the client.
 pub fn seeded_loader<'c, L>(ctx: &Context<'c>) -> Result<&'c DataLoader<L>, FieldFailure>
 where
     L: Send + Sync + 'static,
 {
-    let judged_by = AnswerContext::capture();
-    let own = match judged_by.is_empty() {
-        true => None,
-        false => ctx.data_opt::<JudgedLoaders>(),
-    };
-    let loader = match own {
-        Some(own) => held_by(own.under(&judged_by, ctx)),
-        None => ctx.data_opt(),
-    };
-    loader.ok_or_else(|| {
+    ctx.data_opt().ok_or_else(|| {
         FieldFailure::unanswered(Failure::from(UnseededLoader {
             field: field_name(ctx).to_owned(),
             loader: std::any::type_name::<L>(),
@@ -127,47 +118,109 @@ where
     })
 }
 
-/// The loaders of one operation's fields that run under what its request does not hold: a set
-/// for each judgement, since a batch runs under one, so no field's keys join another's.
-pub(crate) struct JudgedLoaders {
-    seeds: Arc<LoaderSeeds>,
-    first: OnceLock<Box<JudgedSet>>,
+/// The loader `L` a `#[dataloader]` method generated, one an operation, which a field's
+/// `&DataLoader<L>` parameter reads: the keys its fields ask for load in one batch.
+///
+/// Each key is read under the ability in force where it was asked, so a batch runs its
+/// method once for the keys asked under each.
+pub struct DataLoader<L> {
+    batches: async_graphql::dataloader::DataLoader<Judged<L>>,
 }
 
-/// The loaders whose batches one judgement runs, and the next judgement's.
-struct JudgedSet {
-    judged_by: AnswerContext,
-    loaders: Data,
-    next: OnceLock<Box<JudgedSet>>,
-}
+impl<L> DataLoader<L> {
+    /// The value of `key`, `None` where the method answers none.
+    pub async fn load_one<K>(&self, key: K) -> Result<Option<L::Value>, L::Error>
+    where
+        K: Send + Sync + Hash + Eq + Clone + 'static,
+        L: Loader<K>,
+        L::Error: Sync,
+    {
+        let judged_by = AnswerContext::capture();
+        let Ok(found) = self.batches.load_one(JudgedKey { key, judged_by }).await;
+        found.transpose()
+    }
 
-/// One after the other: dropped as it nests, a long operation's sets would overflow the stack.
-impl Drop for JudgedSet {
-    fn drop(&mut self) {
-        let mut next = self.next.take();
-        while let Some(mut set) = next {
-            next = set.next.take();
-        }
+    /// The value of each of `keys` the method answers.
+    pub async fn load_many<K>(
+        &self,
+        keys: impl IntoIterator<Item = K>,
+    ) -> Result<HashMap<K, L::Value>, L::Error>
+    where
+        K: Send + Sync + Hash + Eq + Clone + 'static,
+        L: Loader<K>,
+        L::Error: Sync,
+    {
+        let judged_by = AnswerContext::capture();
+        let asked = keys.into_iter().map(|key| JudgedKey {
+            key,
+            judged_by: judged_by.clone(),
+        });
+        let Ok(found) = self.batches.load_many(asked).await;
+        found
+            .into_iter()
+            .map(|(asked, value)| Ok((asked.key, value?)))
+            .collect()
     }
 }
 
-impl JudgedLoaders {
-    /// The set `judged_by` runs under, seeded where it is first asked for.
-    fn under(&self, judged_by: &AnswerContext, ctx: &Context<'_>) -> &Data {
-        let mut slot = &self.first;
-        loop {
-            let set = slot.get_or_init(|| {
-                Box::new(JudgedSet {
-                    judged_by: judged_by.clone(),
-                    loaders: self.seeds.seed_beside(ctx),
-                    next: OnceLock::new(),
-                })
-            });
-            if set.judged_by.alike(judged_by) {
-                return &set.loaders;
-            }
-            slot = &set.next;
+/// A key, and what judges the field that asked for it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct JudgedKey<K> {
+    key: K,
+    judged_by: AnswerContext,
+}
+
+/// `L`, its keys read under what judged each.
+struct Judged<L>(L);
+
+impl<K, L> Loader<JudgedKey<K>> for Judged<L>
+where
+    K: Send + Sync + Hash + Eq + Clone + 'static,
+    L: Loader<K>,
+    L::Error: Sync,
+{
+    type Value = Result<L::Value, L::Error>;
+    type Error = Infallible;
+
+    async fn load(
+        &self,
+        asked: &[JudgedKey<K>],
+    ) -> Result<HashMap<JudgedKey<K>, Self::Value>, Infallible> {
+        let mut together: HashMap<&AnswerContext, Vec<K>> = HashMap::new();
+        for JudgedKey { key, judged_by } in asked {
+            together.entry(judged_by).or_default().push(key.clone());
         }
+        let mut answered = HashMap::with_capacity(asked.len());
+        for (judged_by, keys) in together {
+            let judged = |key| JudgedKey {
+                key,
+                judged_by: judged_by.clone(),
+            };
+            let loaded = judged_by.scope(self.0.load(&keys)).await;
+            match loaded {
+                Ok(values) => {
+                    answered.extend(
+                        values
+                            .into_iter()
+                            .map(|(key, value)| (judged(key), Ok(value))),
+                    );
+                }
+                Err(error) => {
+                    answered.extend(
+                        keys.into_iter()
+                            .map(|key| (judged(key), Err(error.clone()))),
+                    );
+                }
+            }
+        }
+        Ok(answered)
+    }
+}
+
+/// `loader` for one request, its batches carried by `batches`.
+pub fn data_loader<L>(loader: L, batches: &DetachedWork) -> DataLoader<L> {
+    DataLoader {
+        batches: async_graphql::dataloader::DataLoader::new(Judged(loader), batch_spawner(batches)),
     }
 }
 
@@ -178,13 +231,11 @@ impl JudgedLoaders {
 /// capture taken there sees the request: the batch runs under what the request
 /// carries into a [`Batch`](Continuation::Batch) — its trace, the caller's
 /// ability, the pool rather than its transaction — whichever field triggered
-/// it. Built where the request seeds its loaders, before any field runs, it
-/// holds the span of the unit whose identity the batch carries — the request's,
-/// outside the operation's own — so the export files a batch where its lines
-/// do. A field whose unit holds what its request does not, an ability its own guards
-/// attached, carries that too, merged over the request's ([`AnswerContext`]), and reads
-/// through loaders no other judgement's fields share ([`seeded_loader`]).
-pub fn batch_spawner(
+/// it. What a field adds to that comes with its keys ([`JudgedKey`]). Built where
+/// the request seeds its loaders, before any field runs, it holds the span of the
+/// unit whose identity the batch carries — the request's, outside the operation's
+/// own — so the export files a batch where its lines do.
+fn batch_spawner(
     batches: &DetachedWork,
 ) -> impl Fn(crate::BoxFuture<'static, ()>) + Send + Sync + 'static {
     let batches = batches.clone();
@@ -192,7 +243,6 @@ pub fn batch_spawner(
         .with_borrow(Option::clone)
         .unwrap_or_else(tracing::Span::current);
     move |batch| {
-        let batch = AnswerContext::capture().scope(batch);
         let batch = match RequestContinuation::capture(Continuation::Batch) {
             Some(carried) => Either::Left(carried.scope(batch)),
             None => Either::Right(batch),
@@ -237,16 +287,6 @@ pub(crate) struct LoaderSeeds {
 /// What the loader registry holds, as a refusal to read it ungated names it.
 const LOADERS: &str = "#[dataloader] method";
 
-impl JudgedLoaders {
-    /// None yet, of the owners `seeds` reaches.
-    pub(crate) fn new(seeds: Arc<LoaderSeeds>) -> Self {
-        Self {
-            seeds,
-            first: OnceLock::new(),
-        }
-    }
-}
-
 impl LoaderSeeds {
     /// The loaders the app reaches, or a refusal of a container no app sealed.
     pub(crate) fn new(
@@ -259,16 +299,6 @@ impl LoaderSeeds {
             seeds,
             batches,
         })
-    }
-
-    /// A loader of each owner the app reaches, beside the ones the operation `ctx` runs in
-    /// was seeded with, its batches in the span those run in.
-    fn seed_beside(&self, ctx: &Context<'_>) -> Data {
-        let mut request = Request::new("");
-        if let Some(span) = ctx.data_opt::<BatchSpan>() {
-            request = request.data(BatchSpan(span.0.clone()));
-        }
-        self.seed(request).data
     }
 
     /// `request`, holding a loader of each owner the app reaches.
@@ -375,22 +405,11 @@ fn warn_unreachable_loaders(reachable: &ReachableProviders) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use async_graphql::registry::Registry;
 
     use super::*;
-
-    #[test]
-    fn a_long_operation_s_loader_sets_are_dropped_without_overflowing_the_stack() {
-        let set = |next| JudgedSet {
-            judged_by: AnswerContext::default(),
-            loaders: Data::default(),
-            next,
-        };
-        let long = (0..200_000).fold(set(OnceLock::new()), |next, _| {
-            set(OnceLock::from(Box::new(next)))
-        });
-        drop(long);
-    }
 
     #[test]
     fn loaders_seeded_over_a_container_no_app_sealed_are_refused_naming_their_reader() {
@@ -450,15 +469,12 @@ mod tests {
 
         struct Unseeded;
 
-        impl async_graphql::dataloader::Loader<i32> for Unseeded {
+        impl Loader<i32> for Unseeded {
             type Value = i32;
-            type Error = std::convert::Infallible;
+            type Error = Infallible;
 
-            async fn load(
-                &self,
-                _: &[i32],
-            ) -> Result<std::collections::HashMap<i32, i32>, Self::Error> {
-                Ok(std::collections::HashMap::new())
+            async fn load(&self, _: &[i32]) -> Result<HashMap<i32, i32>, Self::Error> {
+                Ok(HashMap::new())
             }
         }
 
@@ -598,5 +614,59 @@ mod tests {
         let (seen_trace, seen_caller) = rx.await.expect("the batch runs");
         assert_eq!(seen_trace, Some(trace), "the batch keeps its unit's trace");
         assert_eq!(seen_caller.as_deref(), Some(&Caller("alice")));
+    }
+
+    /// Who a shelf is read for, which judges the answers of the unit it is attached to.
+    struct Reader(&'static str);
+
+    impl nest_rs_core::AmbientValue for Reader {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            (into != Continuation::Envelope).then_some(self)
+        }
+    }
+
+    /// Answers each key who read it, and refuses one reader.
+    struct ReadBy;
+
+    impl Loader<i32> for ReadBy {
+        type Value = &'static str;
+        type Error = &'static str;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, Self::Value>, Self::Error> {
+            match nest_rs_core::ambient::<Reader>().map(|reader| reader.0) {
+                Some("barred") => Err("refused"),
+                reader => Ok(keys
+                    .iter()
+                    .map(|&key| (key, reader.unwrap_or("nobody")))
+                    .collect()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn one_reader_s_refusal_fails_the_keys_it_asked_alone() {
+        let loader = data_loader(ReadBy, &DetachedWork::new());
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let under =
+            |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
+
+        let field = async {
+            let both =
+                nest_rs_core::with_ambient(Arc::new(Reader("ada")), loader.load_many([1, 2]));
+            tokio::join!(under("barred"), both, under("bob"), loader.load_one(2))
+        };
+        // Nested, as a field is in its request: what each attached is its own.
+        let (barred, ada, bob, unjudged) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_request_scope(None, correlation(), field),
+        )
+        .await;
+
+        assert_eq!(barred, Err("refused"));
+        let ada = ada.expect("ada's keys are read apart from the refused");
+        assert_eq!((ada.get(&1), ada.get(&2)), (Some(&"ada"), Some(&"ada")));
+        assert_eq!(bob, Ok(Some("bob")), "one key, read for each who asked it");
+        assert_eq!(unjudged, Ok(Some("nobody")));
     }
 }

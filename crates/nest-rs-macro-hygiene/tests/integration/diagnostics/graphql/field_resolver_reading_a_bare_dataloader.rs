@@ -3,7 +3,7 @@
 //! parent.
 
 use nest_rs::graphql::async_graphql::SimpleObject;
-use nest_rs::graphql::async_graphql::dataloader::DataLoader;
+use nest_rs::graphql::DataLoader;
 use nest_rs::graphql::{operations, resolver};
 
 #[derive(SimpleObject)]

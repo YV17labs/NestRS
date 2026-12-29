@@ -10,6 +10,7 @@
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::future::Future;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -303,11 +304,6 @@ impl Entries {
         self.mapped(|entry| (entry.reenter)(Arc::clone(&entry.value)))
     }
 
-    /// Whether `other` holds the very values these are, and no other.
-    pub(crate) fn alike(&self, other: &Self) -> bool {
-        self.len() == other.len() && other.iter().all(|entry| self.holds(entry))
-    }
-
     /// What crosses into an [`Answer`](Continuation::Answer) that `opened_in`, the
     /// values of the unit these were opened in, does not hold already: what the
     /// unit's own stages attached. `None` when nothing does.
@@ -348,6 +344,24 @@ impl Entries {
             Some(slot) => *slot = Some(entry),
             None => self.spill.push(entry),
         }
+    }
+}
+
+/// Equal where they hold the very values, and no other, in whatever order.
+impl PartialEq for Entries {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && other.iter().all(|entry| self.holds(entry))
+    }
+}
+
+impl Eq for Entries {}
+
+impl Hash for Entries {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.iter()
+            .map(|entry| Arc::as_ptr(&entry.value).addr())
+            .fold(0, usize::wrapping_add)
+            .hash(state);
     }
 }
 
@@ -493,6 +507,27 @@ mod tests {
         .await
         .expect("a unit is running where it was captured");
         carried.enter(ambient::<T>)
+    }
+
+    #[test]
+    fn entries_holding_the_very_values_are_one_key_whatever_attached_first() {
+        let (tenant, handle) = (Arc::new(Tenant("acme")), Arc::new(Handle::Pool));
+        let mut first = Pending::default();
+        first.attach(Arc::clone(&tenant));
+        first.attach(Arc::clone(&handle));
+        let mut reversed = Pending::default();
+        reversed.attach(handle);
+        reversed.attach(tenant);
+        let mut lookalike = Pending::default();
+        lookalike.attach(Arc::new(Tenant("acme")));
+        lookalike.attach(Arc::new(Handle::Pool));
+
+        let held = std::collections::HashSet::from([&first.0]);
+        assert!(held.contains(&reversed.0));
+        assert!(
+            !held.contains(&lookalike.0),
+            "two judgements that read alike are still two",
+        );
     }
 
     #[tokio::test]

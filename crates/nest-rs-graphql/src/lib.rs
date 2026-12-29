@@ -85,6 +85,7 @@ pub use context::{GraphqlContextSeed, SeedLifetime};
 pub use error::{
     CODE_EXTENSION, FIELD_ERRORS_EXTENSION, denial_to_graphql_error, pipe_error, problem_error,
 };
+pub use loader::DataLoader;
 pub use module::{GraphqlModule, GraphqlSetup};
 pub use opaque::Opaque;
 pub use view::{FieldRole, GraphqlView};
@@ -106,7 +107,7 @@ pub mod __private {
     pub use crate::filed_facts::first_in_operation;
     pub use crate::loader::{
         GraphqlLoaderRegistration, GraphqlRelationRegistration, GraphqlRootLoaderRegistration,
-        LoaderOwner, batch_spawner, seeded_loader,
+        LoaderOwner, data_loader, seeded_loader,
     };
     pub use crate::module::RUNTIME;
     pub use crate::operation::{

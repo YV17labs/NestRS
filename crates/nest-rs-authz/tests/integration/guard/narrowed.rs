@@ -6,17 +6,17 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nest_rs_authz::{
-    AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, current_ability, with_ability,
+    Ability, AbilityBuilder, AbilityFactory, Action, AuthzGuard, Read, current_ability,
+    with_ability,
 };
 use nest_rs_core::{
     AmbientValue, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
     interceptor, module,
 };
-use nest_rs_graphql::async_graphql::dataloader::DataLoader;
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
 use nest_rs_graphql::async_graphql::{OutputType as _, Result as GqlResult, SimpleObject};
 use nest_rs_graphql::{
-    GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
+    DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
 };
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::{EndpointGuards, HttpView};
@@ -126,6 +126,38 @@ impl Gears {
         BATCHES.lock().expect("not poisoned").push(keys.len());
         keys.iter().map(|&id| (id, id)).collect()
     }
+}
+
+/// Answers each key the rows it was read among, as SQL.
+#[injectable]
+#[derive(Default)]
+struct Ledger;
+
+#[dataloader]
+impl Ledger {
+    async fn read_under(&self, keys: &[i32]) -> HashMap<i32, String> {
+        BATCHES.lock().expect("not poisoned").push(keys.len());
+        let rows = rows_read();
+        keys.iter().map(|&id| (id, rows.clone())).collect()
+    }
+}
+
+/// The rows the running unit reads, as SQL.
+fn rows_read() -> String {
+    let ability = current_ability().expect("the request attached an ability");
+    format!(
+        "{:?}",
+        ability.condition_for::<widget::Entity>(Action::Read)
+    )
+}
+
+/// Rules reading the widget `id` alone.
+fn only(id: i32) -> Arc<Ability> {
+    let mut rules = AbilityBuilder::new();
+    rules
+        .can(Action::Read, widget::Entity)
+        .when(|p| p.eq(widget::Column::Id, id));
+    Arc::new(rules.build().expect("one grant builds"))
 }
 
 /// Holds what it opens to its own rules, built anew at each unit, ahead of any host's guards.
@@ -239,6 +271,24 @@ impl RacksResolver {
     }
 
     #[field_resolver]
+    #[use_interceptors(Window)]
+    async fn window_seeded(&self, parent: &Rack, _gears: &DataLoader<GearsByShelf>) -> i32 {
+        LOADERS.fetch_max(Arc::strong_count(&self.gears), Ordering::Relaxed);
+        parent.id
+    }
+
+    /// Reads by its own id under rules of its own, two racks sharing them.
+    #[field_resolver]
+    async fn read_apart(
+        &self,
+        parent: &Rack,
+        reads: &DataLoader<LedgerReadUnder>,
+    ) -> Option<String> {
+        let Ok(rows) = with_ability(only(100 + parent.id / 2), reads.load_one(parent.id)).await;
+        rows
+    }
+
+    #[field_resolver]
     #[use_guards(WholeGuard)]
     async fn whole(&self, parent: &Rack) -> Rack {
         parent.clone()
@@ -293,11 +343,7 @@ impl RacksResolver {
     #[field_resolver]
     async fn condition(&self, parent: &Rack) -> String {
         let _ = parent;
-        let ability = current_ability().expect("the request attached an ability");
-        format!(
-            "{:?}",
-            ability.condition_for::<widget::Entity>(Action::Read)
-        )
+        rows_read()
     }
 
     #[field_resolver]
@@ -322,6 +368,7 @@ impl RacksResolver {
         IdentifiesReader,
         EndpointGuards<GraphqlView, (IdentifiesReader, WholeGuard)>,
         Gears,
+        Ledger,
         Tenant,
         Window,
         RacksResolver,
@@ -433,31 +480,61 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
     assert!(batches.len() < 10, "{batches:?}");
 }
 
-/// An interceptor building its rules anew at each field narrows a list's rows, and a
-/// subscription's, to one ability.
+/// A loader's key is read under the ability in force where it was asked, whichever asked
+/// first: those asked under one share a statement, and no other's.
+#[tokio::test]
+async fn a_loader_asked_under_narrowed_rules_reads_each_key_under_the_rules_it_was_asked_under() {
+    let app = app().await;
+
+    let read = query(&app, "reader", "{ racks(n: 6) { readApart } }").await;
+    for rack in 0..6 {
+        let rows = read["data"]["racks"][rack]["readApart"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{read}"));
+        for id in 100..103 {
+            assert_eq!(
+                rows.contains(&format!("Int(Some({id}))")),
+                id == 100 + rack / 2,
+                "rack {rack} read {rows}",
+            );
+        }
+    }
+    let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
+    assert_eq!(batches, [2, 2, 2], "a statement for the keys of each rules");
+}
+
+/// An operation opens one set of loaders, whatever narrows its fields: rules built anew at
+/// each, or no two fields' alike, in a list as in a subscription's items.
 #[tokio::test]
 async fn a_list_an_interceptor_narrows_field_by_field_reads_through_one_set_of_loaders() {
     let app = app().await;
 
-    let all = query(&app, "reader", "{ racks(n: 20000) { tenantSeeded } }").await;
-    assert_eq!(all["data"]["racks"][19_999]["tenantSeeded"], 19_999);
-    let alive = LOADERS.load(Ordering::Relaxed);
-    assert!(alive < 10, "{alive} loaders alive");
+    for (field, racks) in [("tenantSeeded", 20_000), ("windowSeeded", 2_000)] {
+        let document = format!("{{ racks(n: {racks}) {{ {field} }} }}");
+        let all = query(&app, "reader", &document).await;
+        assert_eq!(all["data"]["racks"][racks - 1][field], racks - 1);
+        let alive = LOADERS.load(Ordering::Relaxed);
+        assert!(alive < 10, "{alive} loaders alive under {field}");
 
-    let mut rules = AbilityBuilder::new();
-    rules.can(Action::Read, widget::Entity);
-    let mut socket = app
-        .graphql_socket()
-        .ability(Arc::new(rules.build().expect("one grant builds")))
-        .open();
-    socket.connect().await;
-    socket.subscribe("1", "subscription { rackStream(n: 100) { tenantSeeded } }");
-    for id in 0..100 {
-        let item = socket.next_item("1").await.expect("an item a rack");
-        assert_eq!(item["data"]["rackStream"]["tenantSeeded"], id, "{item}");
+        let mut rules = AbilityBuilder::new();
+        rules.can(Action::Read, widget::Entity);
+        let mut socket = app
+            .graphql_socket()
+            .ability(Arc::new(rules.build().expect("one grant builds")))
+            .open();
+        socket.connect().await;
+        let document = format!("subscription {{ rackStream(n: 100) {{ {field} }} }}");
+        socket.subscribe("1", &document);
+        for id in 0..100 {
+            let item = socket.next_item("1").await.expect("an item a rack");
+            assert_eq!(item["data"]["rackStream"][field], id, "{item}");
+        }
+        let alive = LOADERS.load(Ordering::Relaxed);
+        assert!(
+            alive < 10,
+            "{alive} loaders alive under {field}, item by item"
+        );
     }
-    let alive = LOADERS.load(Ordering::Relaxed);
-    assert!(alive < 10, "{alive} loaders alive");
 }
 
 /// Its root is public, its nested field's host names a policy of its own: the visitor reads

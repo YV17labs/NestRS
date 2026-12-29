@@ -352,7 +352,7 @@ impl TaskContext {
 /// that the unit holds beyond what it was opened with, merged over whatever
 /// resolves it. Empty where the unit added none of it, so an answer its
 /// request's own values judge pays for no install.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct AnswerContext(Option<Arc<Entries>>);
 
 impl AnswerContext {
@@ -366,21 +366,6 @@ impl AnswerContext {
             .flatten()
             .map(Arc::new),
         )
-    }
-
-    /// Whether the unit held nothing its answer needs beyond what it was opened
-    /// with.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-
-    /// Whether `other` captured the very values this did.
-    pub fn alike(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (Some(held), Some(other)) => held.alike(other),
-            (None, None) => true,
-            _ => false,
-        }
     }
 
     /// Run `fut` with what was captured merged over the running unit's values.
@@ -406,7 +391,7 @@ impl AnswerContext {
 /// runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
     let alike = current_request_ctx(|running| {
-        Arc::ptr_eq(running, captured) || running.ambient.alike(&captured.ambient)
+        Arc::ptr_eq(running, captured) || running.ambient == captured.ambient
     });
     if alike.unwrap_or(true) {
         return Arc::clone(captured);
@@ -1079,7 +1064,7 @@ mod tests {
         let request = Arc::new(Judge("request"));
         let inherited = nested_in(Arc::clone(&request), async { AnswerContext::capture() }).await;
         assert!(
-            inherited.is_empty(),
+            inherited == AnswerContext::default(),
             "a unit holding only what it was opened with captures nothing to install",
         );
     }

@@ -110,7 +110,7 @@ pub fn seeded_loader<'c, L>(ctx: &Context<'c>) -> Result<&'c DataLoader<L>, Fiel
 where
     L: Send + Sync + 'static,
 {
-    let judged_by = AnswerContext::asked_of_a_batch();
+    let judged_by = judging();
     let own = match judged_by.is_empty() {
         true => None,
         false => ctx.data_opt::<JudgedLoaders>(),
@@ -125,6 +125,12 @@ where
             loader: std::any::type_name::<L>(),
         }))
     })
+}
+
+/// What a batch the running unit asks lacks of what judges that unit, its reads withheld
+/// where the unit's own are.
+fn judging() -> AnswerContext {
+    AnswerContext::asked_of_a_batch().withheld_alike()
 }
 
 /// The loaders of one operation's fields that run under what its request does not hold: a set
@@ -193,7 +199,7 @@ pub fn batch_spawner(
         .with_borrow(Option::clone)
         .unwrap_or_else(tracing::Span::current);
     move |batch| {
-        let batch = AnswerContext::asked_of_a_batch().scope(batch);
+        let batch = judging().scope(batch);
         let batch = match RequestContinuation::capture(Continuation::Batch) {
             Some(carried) => Either::Left(carried.scope(batch)),
             None => Either::Right(batch),

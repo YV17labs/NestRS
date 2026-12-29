@@ -11,8 +11,9 @@ use nest_rs_core::{Code, code};
 use crate::Denial;
 use crate::denial::Class;
 
-/// The one sentence an in-band edge answers a denial with, in the reader's language: a `4xx`'s own
-/// reason, and a `5xx`'s condition — never what the refusal said of the server.
+/// The one sentence an in-band edge answers a denial with, in the reader's
+/// language: a `4xx`'s own reason, and a `5xx`'s condition — never what the
+/// refusal said of the server.
 pub fn client_message(denial: &Denial) -> Cow<'_, str> {
     said(match denial.class() {
         Class::Internal => nest_rs_core::OPAQUE_CLIENT_MESSAGE,

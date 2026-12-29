@@ -116,8 +116,8 @@ impl Call {
         let languages = catalog.languages();
         for language in &languages {
             let Some((file, sentence)) = catalog.said(language, &key) else {
-                let wider = widening(language).skip(1);
-                if !wider.into_iter().any(|wider| languages.contains(wider)) {
+                let mut wider = widening(language).skip(1);
+                if !wider.any(|wider| languages.contains(wider)) {
                     let home = catalog.home(language, &key);
                     wrong.push(format!(
                         "`{key}` is not said in `{language}`: write it in `{home}`"

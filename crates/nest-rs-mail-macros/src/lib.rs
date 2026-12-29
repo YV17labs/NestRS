@@ -27,10 +27,10 @@ mod template;
 /// - `secrets(token)` — the fields holding a `Secret` the HTML, the text or the
 ///   unsubscribe link reveals.
 ///
-/// Each but `html` and `secrets`, and a `t!` where `subject` and `text` are one, is a format string over the struct's fields, written by
-/// name (`{name}`, `{total:.2}`, `{{` for a brace), each field implementing `Display`. A
-/// field neither they nor the template read is attached: a `MailAttachment`, or an
-/// `Option` or a `Vec` of them.
+/// Each but `html` and `secrets`, and `subject` and `text` written as a `t!`, is a format
+/// string over the struct's fields, written by name (`{name}`, `{total:.2}`, `{{` for a
+/// brace), each field implementing `Display`. A field neither they nor the template read is
+/// attached: a `MailAttachment`, or an `Option` or a `Vec` of them.
 ///
 /// A placeholder naming no field is a compile error, and so is a control character
 /// among the words a key writes itself, a NUL alone among `text`'s: no mail holds

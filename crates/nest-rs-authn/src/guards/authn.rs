@@ -36,11 +36,11 @@ mod reason {
 /// The authentication guard: runs a [`Strategy`] on the request, attaches the
 /// resulting principal — its granted scopes, the tenant it acts within and the
 /// language it is spoken to in beside it — for the rest of the request, and
-/// records `actor_id` on the span. Generic over the strategy `S`. Bind it via `#[use_guards]` / `GlobalGuards`; on a
-/// `#[public]` route it authenticates opportunistically but never rejects, and
-/// on an in-band endpoint (`/graphql`) it admits an anonymous request while
-/// still refusing a credential that does not verify, and refuses that caller on
-/// each gated unit the request carries.
+/// records `actor_id` on the span. Generic over the strategy `S`. Bind it via
+/// `#[use_guards]` / `GlobalGuards`; on a `#[public]` route it authenticates
+/// opportunistically but never rejects, and on an in-band endpoint (`/graphql`)
+/// it admits an anonymous request while still refusing a credential that does
+/// not verify, and refuses that caller on each gated unit the request carries.
 ///
 /// It waits for the strategy no longer than [`AUTHENTICATE_TIMEOUT`]: a
 /// strategy silent past it, or one that panics, is denied on every route,

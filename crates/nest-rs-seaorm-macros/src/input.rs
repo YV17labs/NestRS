@@ -1,6 +1,6 @@
 //! Emit `Create<Name>` / `Update<Name>` from `#[expose(input(...))]`
-//! fields. `validate(...)` bodies are re-emitted as `#[validate(...)]`, each rule given its sentence,
-//! so every edge decoding one, and a service validating one it built, enforce
+//! fields. `validate(...)` bodies are re-emitted as `#[validate(...)]`, each rule
+//! given its sentence, so every edge decoding one, and a service validating one it built, enforce
 //! the same rules. An id is carried as its wire row reads it, `WireId`,
 //! GraphQL's `ID`, a UUID of any version: it names another row, or a key another
 //! system drew (`.claude/decisions/a-column-reads-in-one-type.md`).

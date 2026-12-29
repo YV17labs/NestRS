@@ -459,11 +459,20 @@ async fn a_refused_app_is_closed_before_its_refusal_returns() {
     first.close().await;
 }
 
+/// How many transports the capture stood in for were closed.
+static TRANSPORTS_CLOSED: AtomicUsize = AtomicUsize::new(0);
+
 /// A vendor's transport, bound as its module binds it.
+#[derive(Clone)]
 struct Vendor;
 
 #[async_trait]
 impl MailTransport for Vendor {
+    async fn close(&self) -> Result<(), MailError> {
+        TRANSPORTS_CLOSED.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         unreachable!("the capture takes its place")
     }
@@ -570,6 +579,11 @@ struct KeyedMailTransport {
 
 #[async_trait]
 impl<I: Instance> MailTransport<I> for KeyedMailTransport {
+    async fn close(&self) -> Result<(), MailError> {
+        TRANSPORTS_CLOSED.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     async fn deliver(&self, _: &MailDelivery) -> Result<MailReceipt, MailError> {
         unreachable!("the capture takes its place")
     }
@@ -690,6 +704,51 @@ async fn a_listed_transport_injected_by_its_own_type_is_built_beside_the_capture
     };
     let (refused, key) = (format!("{refused:#}"), var_name("keyed_mail", "KEY"));
     assert!(refused.contains(&key), "{refused}");
+}
+
+struct OpenedVendorModule;
+
+impl Module for OpenedVendorModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder.provide_factory_dyn::<Vendor, dyn MailTransport, _, _>(
+            |_| async { Ok(Vendor) },
+            |vendor| Arc::new(vendor),
+        )
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [MailModule, OpenedVendorModule])]
+struct OpenedVendorSendingModule;
+
+#[tokio::test]
+async fn a_transport_built_all_the_same_is_closed_with_the_app_the_capture_records() {
+    for (built, app) in [
+        (
+            "listed, and injected by its own type",
+            capturing()
+                .provide(KeyedMailConfig { key: "k3y".into() })
+                .module::<BouncingModule>(),
+        ),
+        (
+            "seeded",
+            capturing()
+                .provide_dyn::<dyn MailTransport>(Arc::new(Vendor))
+                .module::<SendingModule>(),
+        ),
+        (
+            "opened by a module, beside its own type",
+            capturing().module::<OpenedVendorSendingModule>(),
+        ),
+    ] {
+        let app = app.build_headless().await.expect("boots");
+        assert_eq!(TRANSPORTS_CLOSED.load(Ordering::SeqCst), 0, "{built}");
+        app.close().await;
+        assert_eq!(TRANSPORTS_CLOSED.swap(0, Ordering::SeqCst), 1, "{built}");
+    }
 }
 
 #[tokio::test]

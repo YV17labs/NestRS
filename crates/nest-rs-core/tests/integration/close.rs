@@ -683,3 +683,59 @@ async fn a_register_that_read_what_nothing_shows_is_named_where_its_close_may_co
     assert_eq!(unsure.level, "warn");
     assert_eq!(unsure.field("close").as_deref(), Some("Report"));
 }
+
+struct Ledger(&'static str);
+struct Lines;
+
+struct LinesModule;
+
+impl Module for LinesModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        saying::<Lines>(builder.provide_factory(|_| async { Ok(Lines) }), "Lines")
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+/// Builds a ledger over the lines, whether or not a double holds its place.
+struct LedgerModule;
+
+impl Module for LedgerModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let read = builder.snapshot().get::<Lines>();
+        assert!(read.is_some(), "the lines are open before any `register`");
+        builder
+            .provide(Ledger("Ledger"))
+            .provide_close::<Ledger, _, _>(|ledger| async move {
+                BY_WHAT_WAS_READ
+                    .lock()
+                    .expect("log mutex is not poisoned")
+                    .push(ledger.0);
+                Ok(())
+            })
+    }
+}
+
+#[module(imports = [LinesModule, LedgerModule])]
+struct LedgersModule;
+
+#[tokio::test]
+async fn what_a_register_built_under_a_double_is_closed_and_the_double_is_the_tests() {
+    let app = App::builder()
+        .module::<LedgersModule>()
+        .override_value(Ledger("the test's"))
+        .build()
+        .await
+        .expect("boots");
+    let held = app.container().get::<Ledger>().expect("provided");
+    assert_eq!(held.0, "the test's");
+
+    app.close().await;
+
+    assert_eq!(
+        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
+        ["Ledger", "Lines"],
+    );
+}

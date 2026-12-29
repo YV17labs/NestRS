@@ -24,9 +24,13 @@ use crate::panic;
 
 type Closing = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 
-/// Resolve the resource from the final container and start closing it; `None`
-/// when nothing provides it.
-type Close = Box<dyn Fn(&Container) -> Option<Closing> + Send + Sync>;
+/// Start closing the resource the final container holds, unless the app was handed it,
+/// and each one built all the same under a double; none when nothing provides it.
+type Close = Box<dyn Fn(&Container, bool) -> Vec<Closing> + Send + Sync>;
+
+/// A `T` a module built while a test's double, or a seed, held its place: nothing
+/// resolves it, and it is closed all the same.
+pub(crate) struct Displaced<T>(pub(crate) Arc<T>);
 
 /// A close a module attached with
 /// [`ContainerBuilder::provide_close`](crate::ContainerBuilder::provide_close)
@@ -51,9 +55,15 @@ impl CloseContribution {
             name: crate::type_name::short_type_name::<T>(),
             resource: TypeId::of::<T>(),
             whoever_opened: false,
-            close: Box::new(move |container| {
-                let resource = container.get::<T>()?;
-                Some(Box::pin(close(resource)))
+            close: Box::new(move |container, handed_in| {
+                let held = (!handed_in).then(|| container.get::<T>()).flatten();
+                let displaced = Discovery::new(container).meta::<Displaced<T>>();
+                displaced
+                    .iter()
+                    .map(|it| Arc::clone(&it.meta.0))
+                    .chain(held)
+                    .map(|resource| Box::pin(close(resource)) as Closing)
+                    .collect()
             }),
         }
     }
@@ -192,51 +202,59 @@ pub(crate) async fn close_all(container: &Container, installed: &InstallRecord, 
     for contribution in contributions.iter().rev() {
         let contribution = &contribution.meta;
         let close = contribution.name();
-        if !contribution.whoever_opened && installed.handed_in.contains(&contribution.resource) {
+        let handed_in =
+            !contribution.whoever_opened && installed.handed_in.contains(&contribution.resource);
+        if handed_in {
             tracing::debug!(
                 target: crate::target::LIFECYCLE,
                 close,
                 "resource close skipped: the app was handed this value, so it is the app's to close",
             );
-            continue;
         }
-        let Some(closing) = (contribution.close)(container) else {
+        let closings = (contribution.close)(container, handed_in);
+        if closings.is_empty() && !handed_in {
             tracing::debug!(
                 target: crate::target::LIFECYCLE,
                 close,
                 "resource close skipped: nothing provides it",
             );
-            continue;
-        };
-        tracing::debug!(target: crate::target::LIFECYCLE, close, "closing resource");
-        crate::way_down::close(close);
-        let started = Instant::now();
-        // `timeout_at` polls the close before its timer, so past the deadline
-        // it still runs once.
-        match tokio::time::timeout_at(deadline, panic::contain(closing)).await {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(err))) => tracing::error!(
-                target: crate::target::LIFECYCLE,
-                close,
-                error = %crate::error_message(&*err),
-                "resource close failed",
-            ),
-            Ok(Err(payload)) => crate::contained_panic!(
-                target: crate::target::LIFECYCLE,
-                payload.as_ref(),
-                "resource close panicked, and the closes after it still run",
-                close,
-            ),
-            Err(_) => tracing::warn!(
-                target: crate::target::LIFECYCLE,
-                close,
-                waited_ms = millis(started.elapsed()),
-                budget_ms =
-                    millis(crate::SHUTDOWN_HOOKS_TIMEOUT),
-                "resource close abandoned: the shutdown hooks' budget was spent while it waited, \
-                 and the closes after it still start",
-            ),
         }
+        for closing in closings {
+            run(close, closing, deadline).await;
+        }
+    }
+}
+
+/// Run one close, contained and bounded, and file how it ended.
+async fn run(close: &str, closing: Closing, deadline: Instant) {
+    tracing::debug!(target: crate::target::LIFECYCLE, close, "closing resource");
+    crate::way_down::close(close);
+    let started = Instant::now();
+    // `timeout_at` polls the close before its timer, so past the deadline
+    // it still runs once.
+    match tokio::time::timeout_at(deadline, panic::contain(closing)).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(err))) => tracing::error!(
+            target: crate::target::LIFECYCLE,
+            close,
+            error = %crate::error_message(&*err),
+            "resource close failed",
+        ),
+        Ok(Err(payload)) => crate::contained_panic!(
+            target: crate::target::LIFECYCLE,
+            payload.as_ref(),
+            "resource close panicked, and the closes after it still run",
+            close,
+        ),
+        Err(_) => tracing::warn!(
+            target: crate::target::LIFECYCLE,
+            close,
+            waited_ms = millis(started.elapsed()),
+            budget_ms =
+                millis(crate::SHUTDOWN_HOOKS_TIMEOUT),
+            "resource close abandoned: the shutdown hooks' budget was spent while it waited, \
+             and the closes after it still start",
+        ),
     }
 }
 

@@ -368,19 +368,23 @@ impl AnswerContext {
         )
     }
 
-    /// Capture, inside the running unit, what a batch it asks lacks of the same: a
-    /// [`Batch`](Continuation::Batch) carries the outermost unit's values, so read against
-    /// the unit this one was opened in, what a unit between the two attached would go unsaid.
-    pub fn asked_of_a_batch() -> Self {
-        Self(
-            current_request_ctx(|ctx| {
-                let batch = ctx.unit_root();
-                ctx.ambient
-                    .answered((!Arc::ptr_eq(batch, ctx)).then_some(&batch.ambient))
-            })
-            .flatten()
-            .map(Arc::new),
-        )
+    /// Capture what judges the code running here and what `batch`, the unit the work it asks
+    /// runs as, does not hold already. That work reads under no value `batch` alone holds: where
+    /// one judges what this code answers and it holds none of that type, its reads are withheld.
+    pub fn asked_of(batch: Option<&RequestContinuation>) -> Self {
+        let batch = batch.map(|batch| &batch.0.ambient);
+        let asked = |own: &Entries| {
+            let held = own.answered(batch);
+            match batch {
+                Some(batch) if batch.judges_beyond(own) => {
+                    Some(held.unwrap_or_default().withholding_reads())
+                }
+                _ => held,
+            }
+        };
+        let held = current_request_ctx(|ctx| asked(&ctx.ambient))
+            .unwrap_or_else(|| asked(&Entries::default()));
+        Self(held.map(Arc::new))
     }
 
     /// The same, its reads withheld where the running unit's are: what the unit's own body
@@ -1097,12 +1101,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_batch_is_asked_for_what_a_unit_between_it_and_the_asking_one_attached() {
+        let request = Arc::new(Judge("request"));
+        let running = nested_in(Arc::clone(&request), async {
+            RequestContinuation::capture(Continuation::Batch)
+        })
+        .await;
         let innermost = || {
             with_request_scope(None, crate::Correlation::minted(None), async {
-                (AnswerContext::capture(), AnswerContext::asked_of_a_batch())
+                (
+                    AnswerContext::capture(),
+                    AnswerContext::asked_of(running.as_ref()),
+                )
             })
         };
-        let request = Arc::new(Judge("request"));
         let (answer, batch) = nested_in(
             Arc::clone(&request),
             crate::with_ambient(Arc::new(Judge("between")), innermost()),
@@ -1119,6 +1130,14 @@ mod tests {
 
         let (_, batch) = nested_in(request, innermost()).await;
         assert!(batch == nothing, "the batch carries the request's already");
+
+        let unjudged = AnswerContext::asked_of(running.as_ref());
+        let withheld = || crate::ambient::<ReadsWithheld>().is_some();
+        assert!(
+            unjudged.enter(withheld),
+            "asked by code no unit judges, it reads nothing the request may",
+        );
+        assert!(AnswerContext::asked_of(None) == nothing);
     }
 
     #[tokio::test]

@@ -124,6 +124,7 @@ where
 /// method once for the keys asked under each.
 pub struct DataLoader<L> {
     batches: async_graphql::dataloader::DataLoader<Judged<L>>,
+    run_in: Arc<RequestBatches>,
 }
 
 impl<L> DataLoader<L> {
@@ -134,7 +135,7 @@ impl<L> DataLoader<L> {
         L: Loader<K>,
         L::Error: Sync,
     {
-        let judged_by = judging();
+        let judged_by = self.judging();
         let Ok(found) = self.batches.load_one(JudgedKey { key, judged_by }).await;
         found.transpose()
     }
@@ -149,7 +150,7 @@ impl<L> DataLoader<L> {
         L: Loader<K>,
         L::Error: Sync,
     {
-        let judged_by = judging();
+        let judged_by = self.judging();
         let asked = keys.into_iter().map(|key| JudgedKey {
             key,
             judged_by: judged_by.clone(),
@@ -160,11 +161,11 @@ impl<L> DataLoader<L> {
             .map(|(asked, value)| Ok((asked.key, value?)))
             .collect()
     }
-}
 
-/// What judges a key the running unit asks for, withheld where its own reads are.
-fn judging() -> AnswerContext {
-    AnswerContext::asked_of_a_batch().withheld_alike()
+    /// What judges a key asked where this runs, withheld where that code's own reads are.
+    fn judging(&self) -> AnswerContext {
+        AnswerContext::asked_of(self.run_in.unit.as_ref()).withheld_alike()
+    }
 }
 
 /// A key, and what judges the field that asked for it.
@@ -249,6 +250,7 @@ impl RequestBatches {
 pub fn data_loader<L>(loader: L, batches: &Arc<RequestBatches>) -> DataLoader<L> {
     DataLoader {
         batches: async_graphql::dataloader::DataLoader::new(Judged(loader), batch_spawner(batches)),
+        run_in: Arc::clone(batches),
     }
 }
 
@@ -706,5 +708,101 @@ mod tests {
 
         assert_eq!(neighbour, Ok(Some("nobody")));
         assert_eq!(first, Ok(Some("ada")));
+    }
+
+    /// Work a narrowed field carries as a task, opening a unit of its own to ask, asks under the
+    /// field's reader: the batch runs as the request, whose own reader it never falls back to.
+    #[tokio::test]
+    async fn a_unit_opened_in_the_work_a_field_carries_asks_under_the_field_s_reader() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let read = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(ReadBy, &batches());
+                let field = async {
+                    nest_rs_core::TaskContext::current()
+                        .carry(nest_rs_core::with_request_scope(
+                            None,
+                            correlation(),
+                            loader.load_one(1),
+                        ))
+                        .await
+                };
+                nest_rs_core::with_request_scope(
+                    None,
+                    correlation(),
+                    nest_rs_core::with_ambient(Arc::new(Reader("ada")), field),
+                )
+                .await
+            }),
+        )
+        .await;
+
+        assert_eq!(read, Ok(Some("ada")));
+    }
+
+    /// Answers whether its reads are withheld.
+    struct Withheld;
+
+    impl Loader<i32> for Withheld {
+        type Value = bool;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, bool>, Infallible> {
+            let withheld =
+                nest_rs_core::ambient::<nest_rs_core::__private::ReadsWithheld>().is_some();
+            Ok(keys.iter().map(|&key| (key, withheld)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_asked_by_code_nothing_judges_reads_nothing_the_request_may() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let withheld = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(Withheld, &batches());
+                RequestContinuation::new(None, correlation())
+                    .scope(loader.load_one(1))
+                    .await
+            }),
+        )
+        .await;
+
+        assert_eq!(withheld, Ok(Some(true)));
+    }
+
+    /// Answers how many keys were read with each.
+    struct ReadTogether;
+
+    impl Loader<i32> for ReadTogether {
+        type Value = usize;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, usize>, Infallible> {
+            Ok(keys.iter().map(|&key| (key, keys.len())).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_asked_from_a_carried_task_shares_the_batch_of_one_asked_outside_it() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let (carried, outside) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Arc::new(Reader("request")), async {
+                let loader = data_loader(ReadTogether, &batches());
+                let field = async {
+                    let task = nest_rs_core::TaskContext::current();
+                    tokio::join!(task.carry(loader.load_one(1)), loader.load_one(2))
+                };
+                nest_rs_core::with_request_scope(None, correlation(), field).await
+            }),
+        )
+        .await;
+
+        assert_eq!((carried, outside), (Ok(Some(2)), Ok(Some(2))));
     }
 }

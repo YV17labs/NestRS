@@ -331,6 +331,15 @@ impl Entries {
         (!crossing.is_empty()).then_some(crossing)
     }
 
+    /// Whether one of these judges an answer and `other` holds none of its type. The type is
+    /// read first: `other` lacks none on the everyday path, which carries nothing.
+    pub(crate) fn judges_beyond(&self, other: &Self) -> bool {
+        self.iter().any(|entry| {
+            !other.holds_type(entry.id)
+                && (entry.carry)(Arc::clone(&entry.value), Continuation::Answer).is_some()
+        })
+    }
+
     /// Each value as `map` returns it, or dropped; `None` when every value is
     /// returned unchanged.
     fn mapped(&self, map: impl Fn(&Entry) -> Option<Erased>) -> Option<Self> {

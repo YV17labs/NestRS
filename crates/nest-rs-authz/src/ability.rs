@@ -337,6 +337,21 @@ impl Ability {
         }
     }
 
+    /// The concrete actions a site gated on `action` holds a caller to, `Read` alone standing
+    /// for [`Action::Manage`]'s only where no rule set names one of them.
+    fn actions_at_site(&self, action: Action, subject: TypeId) -> &'static [Action] {
+        self.read(
+            &|rules| rules.actions_at_site(action, subject),
+            &|mine, theirs| {
+                if mine.len() < theirs.len() {
+                    theirs
+                } else {
+                    mine
+                }
+            },
+        )
+    }
+
     /// Whether `visited` answers for every rule a site gated on `action` reads on `subject`, rule
     /// set after rule set; the first it does not answer for ends the visit.
     fn every_rule(
@@ -517,10 +532,19 @@ impl Ability {
         action: Action,
         columns: &[E::Column],
     ) -> Result<Condition, ColumnsRefused> {
+        let subject = TypeId::of::<E>();
         let columns: Vec<&'static str> = columns.iter().map(IdenStatic::as_str).collect();
-        self.condition_setting(&columns, |rules| {
-            rules.condition_for_columns::<E>(action, &columns)
-        })
+        let setting = |action| {
+            self.condition_setting(&columns, |rules| {
+                rules.condition_of_columns(action, subject, &columns, Rule::condition)
+            })
+        };
+        match self.actions_at_site(action, subject) {
+            [action] => setting(*action),
+            every => every.iter().try_fold(Condition::all(), |all, &action| {
+                Ok(all.add(setting(action)?))
+            }),
+        }
     }
 
     /// The conditions `of` reads for a write setting `columns`, conjoined, or every column a
@@ -561,7 +585,8 @@ impl Ability {
         let mut agreed: Vec<(E::Column, Value)> = Vec::new();
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
-        let read = self.every_rule(action, TypeId::of::<E>(), &mut |rule| {
+        let subject = TypeId::of::<E>();
+        let mut pin = |rule: &Rule| {
             let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
                 return true;
             };
@@ -576,7 +601,13 @@ impl Ability {
                 }
             }
             true
-        });
+        };
+        // An action one rule set grants nothing of admits no row, so its grants pin none.
+        let read = self
+            .actions_at_site(action, subject)
+            .iter()
+            .filter(|&&action| self.every(&|rules| rules.grants(action, subject)))
+            .all(|&action| self.every_rule(action, subject, &mut pin));
         // Unreachable (see `predicate_of`): a rule this read cannot see pins
         // nothing at all.
         if !read {
@@ -742,6 +773,11 @@ impl RuleSet {
         })
     }
 
+    /// Whether some grant opens the concrete `action`, a denial or not beside it.
+    fn grants(&self, action: Action, subject: TypeId) -> bool {
+        self.rules_for(action, subject).any(|rule| !rule.inverted)
+    }
+
     fn denied_outright(&self, action: Action, subject: TypeId) -> bool {
         self.actions_at_site(action, subject).iter().any(|&action| {
             self.rules_for(action, subject)
@@ -795,28 +831,7 @@ impl RuleSet {
         out
     }
 
-    fn condition_for_columns<E: EntityTrait>(
-        &self,
-        action: Action,
-        columns: &[&'static str],
-    ) -> Result<Condition, ColumnsRefused> {
-        let subject = TypeId::of::<E>();
-        match self.actions_at_site(action, subject) {
-            [action] => self.condition_of_columns(*action, subject, columns, Rule::condition),
-            every => {
-                every.iter().try_fold(Condition::all(), |all, &action| {
-                    Ok(all.add(self.condition_of_columns(
-                        action,
-                        subject,
-                        columns,
-                        Rule::condition,
-                    )?))
-                })
-            }
-        }
-    }
-
-    /// [`condition_for_columns`](Self::condition_for_columns) of one concrete action, `of`
+    /// [`Ability::condition_for_columns`] of one concrete action, `of`
     /// lowering each rule.
     fn condition_of_columns(
         &self,
@@ -2000,6 +2015,27 @@ mod tests {
             pins(&in_org.narrowed_to(&creating(post::Column::OrgId, 8.into()))),
             []
         );
+    }
+
+    #[test]
+    fn an_action_one_side_grants_nothing_of_pins_nothing() {
+        let writing = |action: Action| {
+            let mut b = crate::AbilityBuilder::new();
+            b.can(action, post::Entity)
+                .when(|p| p.eq(post::Column::OrgId, 7));
+            held(b)
+        };
+        let (creating, reading) = (writing(Action::Create), writing(Action::Read));
+        for both in [
+            creating.narrowed_to(&reading),
+            reading.narrowed_to(&creating),
+        ] {
+            assert_eq!(pins(&both), []);
+            assert_eq!(pins_for(&both, Action::Manage), []);
+        }
+        let both = creating.narrowed_to(&writing(Action::Manage));
+        assert_eq!(pins(&both), [org(7)]);
+        assert_eq!(pins_for(&both, Action::Manage), [org(7)]);
     }
 
     #[test]
@@ -3275,6 +3311,41 @@ mod tests {
             .condition_for_columns::<post::Entity>(Action::Update, &[ParentId, Title, OrgId, Id])
             .unwrap_err();
         assert_eq!(refused.columns, ["parent_id", "org_id", "id"]);
+    }
+
+    #[test]
+    fn a_site_gated_on_manage_names_the_columns_of_the_first_action_two_policies_refuse() {
+        use post::Column::{OrgId, Title};
+        let mine = building(|b| {
+            b.can(Action::Manage, post::Entity);
+        });
+        let theirs = building(|b| {
+            b.can(Action::Read, post::Entity).fields([Title]);
+            b.can(Action::Create, post::Entity).fields([OrgId]);
+            b.can(Action::Update, post::Entity);
+            b.can(Action::Delete, post::Entity);
+        });
+        let created = building(|b| {
+            b.can(Action::Read, post::Entity);
+            b.can(Action::Create, post::Entity).fields([OrgId]);
+            b.can(Action::Update, post::Entity);
+            b.can(Action::Delete, post::Entity);
+        });
+        let refused = |both: Arc<Ability>| {
+            both.condition_for_columns::<post::Entity>(Action::Manage, &[Title, OrgId])
+                .unwrap_err()
+                .columns
+        };
+        for both in [
+            mine.narrowed_to(&theirs),
+            theirs.narrowed_to(&created),
+            created.narrowed_to(&theirs),
+        ] {
+            assert_eq!(refused(both), ["org_id"], "a read's, which comes first");
+        }
+        for both in [mine.narrowed_to(&created), created.narrowed_to(&mine)] {
+            assert_eq!(refused(both), ["title"], "a create's, whose read is whole");
+        }
     }
 
     /// The columns come in the entity's order, whichever policy reads them.

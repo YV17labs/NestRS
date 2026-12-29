@@ -87,6 +87,37 @@ impl<T: ContainerType> ContainerType for FieldAnswer<T> {
 
 impl<T: ObjectType> ObjectType for FieldAnswer<T> {}
 
+/// An item of a list lent as long as the program, published as its own type is: async-graphql
+/// (`7.2.1`) forgets behind a reference that an item may be missing, and would promise a client
+/// no `null`.
+pub struct LentItem<T: 'static>(pub &'static T);
+
+impl<T: OutputType> OutputType for LentItem<T> {
+    fn type_name() -> Cow<'static, str> {
+        T::type_name()
+    }
+
+    fn qualified_type_name() -> String {
+        T::qualified_type_name()
+    }
+
+    fn introspection_type_name(&self) -> Cow<'static, str> {
+        self.0.introspection_type_name()
+    }
+
+    fn create_type_info(registry: &mut Registry) -> String {
+        T::create_type_info(registry)
+    }
+
+    async fn resolve(
+        &self,
+        ctx: &ContextSelectionSet<'_>,
+        field: &Positioned<Field>,
+    ) -> ServerResult<Value> {
+        self.0.resolve(ctx, field).await
+    }
+}
+
 pin_project_lite::pin_project! {
     /// What a `#[subscription]` streams: each poll under what its opening's unit judged
     /// its rows by, its reads withheld as that unit's were, and each item a
@@ -237,3 +268,14 @@ pub trait AliasedError {}
 
 #[diagnostic::do_not_recommend]
 impl<E: Into<async_graphql::Error> + Send + Sync + Clone> AliasedError for E {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn async_graphql_still_promises_behind_a_reference_an_item_that_may_be_missing() {
+        assert_eq!(<&Option<i32>>::qualified_type_name(), "Int!");
+        assert_eq!(LentItem::<Option<i32>>::qualified_type_name(), "Int");
+    }
+}

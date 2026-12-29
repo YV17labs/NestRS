@@ -677,8 +677,9 @@ for the fields of an operation under the very same ability, in place of one for 
 A subscription reads them too: they live as long as its operation.
 No field is left out: rustc proves no `Send` future of a wrapped `&'static [_]` whose items name
 a lifetime, `&'static str` or `Cow<'static, Post>` (E0477), so a field answers the list of what
-the slice lends, `Vec<&'static _>`, on a root as under one. Answered bare, its rows resolved
-under the parent's ability, past its own guard.
+the slice lends, on a root as under one, each item in a `LentItem` that publishes it as its own
+type: async-graphql promises a reference to an `Option` never missing. Answered bare, its rows
+resolved under the parent's ability, past its own guard.
 
 **Refused: the host's own policy in place of its request's.** It opens what the endpoint refuses.
 

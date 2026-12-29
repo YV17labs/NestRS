@@ -101,7 +101,7 @@ pub mod __private {
     pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
     pub use crate::field_answer::{
         AliasedAnswer, AliasedAnswerFallback, AliasedAnswers, AliasedError, AnsweredStream,
-        FieldAnswer, FieldAnswers,
+        FieldAnswer, FieldAnswers, LentItem,
     };
     pub use crate::field_spellings::schema_field_spelling;
     pub use crate::filed_facts::first_in_operation;

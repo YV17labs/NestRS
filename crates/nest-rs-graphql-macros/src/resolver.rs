@@ -1896,7 +1896,8 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
 }
 
 /// What a field answers in place of a `&'static [_]` whose items name a lifetime, which rustc
-/// proves no `Send` future of behind a wrapper (E0477): the list of its items, each still lent.
+/// proves no `Send` future of behind a wrapper (E0477): the list of its items, each still lent
+/// and published as its own type is (`LentItem`).
 struct Unlent {
     ty: Type,
     /// Makes it of the value the method answers, a closure.
@@ -1924,8 +1925,10 @@ fn unlent(ty: &Type) -> Option<Unlent> {
                 });
             }
             borrows(item.to_token_stream()).then(|| Unlent {
-                ty: parse_quote!(::std::vec::Vec<&'static #item>),
-                by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(__lent)),
+                ty: parse_quote!(::std::vec::Vec<::nest_rs_graphql::__private::LentItem<#item>>),
+                by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(
+                    __lent.iter().map(::nest_rs_graphql::__private::LentItem)
+                )),
             })
         }
         Type::Path(_) => {

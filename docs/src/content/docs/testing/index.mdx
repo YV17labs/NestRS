@@ -581,7 +581,7 @@ This is how a suite proves what a proxy listed in
 socket bound:
 
 ```rust title="crates/features/tests/integration/posts/graphql/resolver.rs"
-let mut socket = app.graphql_socket().ability(ability).open();
+let mut socket = app.graphql_socket().ability::<AuthzAbility>(ability).open();
 socket.connect().await;
 socket.subscribe("1", "subscription { postPublished { id title } }");
 
@@ -590,10 +590,11 @@ assert_eq!(item["data"]["postPublished"]["title"], "Launch");
 ```
 
 `ability(..)` takes the caller's `Arc<Ability>`, as the guard at a real upgrade
-attaches it. `attach(..)` takes any other value a guard would attach, and
-`data(..)` a value for the connection's context alone. The upgrade itself is not
-exercised: a test of it starts from
-[Serving the app on a real port](#serving-the-app-on-a-real-port).
+attaches it, and `AuthzAbility` names the factory whose policy it stands for. A guard
+naming another factory still decides, for the principal `attach(..)` gives.
+`attach(..)` takes any other value a guard would attach, and `data(..)` a value for
+the connection's context alone. The upgrade itself is not exercised: a test of it
+starts from [Serving the app on a real port](#serving-the-app-on-a-real-port).
 
 ### Running a service in a unit
 

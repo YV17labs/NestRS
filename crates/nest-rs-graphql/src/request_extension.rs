@@ -34,7 +34,7 @@ pub(crate) struct RequestExtensionFactory(Arc<RequestExtension>);
 impl RequestExtensionFactory {
     /// Each request seeded from `seeds`, what its document adds to its text held to
     /// what `config` bounds.
-    pub(crate) fn new(seeds: Arc<LoaderSeeds>, config: &GraphqlConfig) -> Self {
+    pub(crate) fn new(seeds: LoaderSeeds, config: &GraphqlConfig) -> Self {
         Self(Arc::new(RequestExtension {
             seeds,
             repeated_selections: config.repeated_selections(),
@@ -50,7 +50,7 @@ impl ExtensionFactory for RequestExtensionFactory {
 }
 
 struct RequestExtension {
-    seeds: Arc<LoaderSeeds>,
+    seeds: LoaderSeeds,
     repeated_selections: usize,
     list_argument_bytes: usize,
 }
@@ -220,7 +220,7 @@ mod tests {
             LoaderSeeds::new(app.container().clone(), DetachedWork::new()).expect("sealed");
         let schema = Schema::build(Query, Mutation, EmptySubscription)
             .extension(RequestExtensionFactory::new(
-                Arc::new(loaders),
+                loaders,
                 &GraphqlConfig::default(),
             ))
             .finish();

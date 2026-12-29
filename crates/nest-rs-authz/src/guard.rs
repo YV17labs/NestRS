@@ -2,6 +2,7 @@
 //! the [`Ability`] the enforcement layers read. Generic over
 //! the app's [`AbilityFactory`].
 
+use std::any::TypeId;
 use std::sync::Arc;
 
 use nest_rs_core::__private::MetaValue;
@@ -11,7 +12,9 @@ use nest_rs_core::{
 use nest_rs_guards::__private::anonymous_denial;
 use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardPhase, PrincipalClaim};
 
+use crate::context::{AmbientAbility, within_given};
 use crate::gate::reason;
+use crate::narrowing::{Caller, HeldPolicy};
 use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 
 /// Bind after the auth guard: `#[use_guards(AuthnGuard, AuthzGuard<AuthzAbility>)]`.
@@ -26,7 +29,13 @@ use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
 /// The ability is attached for the rest of the request: on every edge, the reads
 /// it scopes run where the unit's posture names an entity or a capability, and
 /// nowhere else, and each wire row the unit answers is judged under it where it
-/// is built.
+/// is built. Another policy's guard on the same request, from the pool, a
+/// controller, a route or one list, replaces none: a row, a column or an action is
+/// granted where every one of them grants it, in whatever order they run. Run again,
+/// it changes nothing, or holds the rules of both where another principal was
+/// attached since. A
+/// controller meant to open more than the pool binds its own guard under a pool
+/// listing authentication alone.
 ///
 /// An app aliases it once at its authz module's root, as it does `AuthnGuard`:
 /// `pub type AuthzGuard = nest_rs::authz::AuthzGuard<AuthzAbility>;`.
@@ -76,22 +85,50 @@ fn states_no_posture(_cx: &UnitContext<'_>) -> bool {
     false
 }
 
-/// `built` attached for the rest of the unit. A malformed rule fails construction
-/// (fail-closed): the unit is denied rather than handed an ability whose denial
-/// evaporates.
-fn attach(
-    cx: &mut UnitContext<'_>,
-    built: Result<Ability, MalformedRuleError>,
-) -> Result<(), Denial> {
-    match built {
-        Ok(ability) => {
-            cx.attach(crate::context::AmbientAbility::new(ability));
-            Ok(())
-        }
-        Err(err) => Err(Denial::internal("authorization rules are misconfigured")
-            .with_reason(reason::RULES_MISCONFIGURED)
-            .with_source(err)),
+/// A malformed rule fails construction (fail-closed): the unit is denied rather
+/// than handed an ability whose denial evaporates.
+fn misconfigured(malformed: MalformedRuleError) -> Denial {
+    Denial::internal("authorization rules are misconfigured")
+        .with_reason(reason::RULES_MISCONFIGURED)
+        .with_source(malformed)
+}
+
+/// Whom the policy `F` decides for at `cx`.
+fn caller_of<F: AbilityFactory>(cx: &UnitContext<'_>) -> Caller {
+    Caller {
+        actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
+        scopes: cx.ambient::<GrantedScopes>(),
     }
+}
+
+/// This policy's `rules`, held for the rest of the unit beside what it holds already: rules it
+/// holds change nothing, any other narrow it to what both allow.
+fn hold<F: AbilityFactory>(
+    cx: &mut UnitContext<'_>,
+    rules: impl FnOnce(&UnitContext<'_>) -> Result<Ability, MalformedRuleError>,
+) -> Result<(), Denial> {
+    let policy = TypeId::of::<F>();
+    let held = cx.ambient::<AmbientAbility>();
+    let own = held.as_ref().and_then(|held| held.ability());
+    let (Some(held), Some(ability)) = (&held, own) else {
+        let own = Arc::new(rules(cx).map_err(misconfigured)?);
+        let ability = within_given(held.as_deref(), own);
+        let own = HeldPolicy {
+            policy,
+            caller: Some(caller_of::<F>(cx)),
+        };
+        cx.attach(AmbientAbility::holding(ability, vec![own]));
+        return Ok(());
+    };
+    let narrowed = if held.holds(policy) {
+        // A replay, whose principal may be another by now.
+        Arc::clone(held).narrowed_to(&ability, Arc::new(rules(cx).map_err(misconfigured)?))
+    } else {
+        held.narrowed_by(&ability, policy, caller_of::<F>(cx), || rules(cx))
+            .map_err(misconfigured)?
+    };
+    cx.__attach_shared(narrowed);
+    Ok(())
 }
 
 /// Layer-System impl — bound after the authentication guard, on a host or in an
@@ -109,23 +146,32 @@ impl<F: AbilityFactory> Guard for AuthzGuard<F> {
             // work: its absence is a wiring defect.
             None => return Err(MissingAmbientError::of::<F::Actor>().into()),
         };
-        attach(cx, built)
+        hold::<F>(cx, |_| built)
     }
 
-    /// Read the ability the unit's request attached; a visitor's reaches no
-    /// federation root field, which states no posture its grant could answer to.
-    /// With none, a `#[public]` unit takes its actor's rules or the visitor's, as a
-    /// `#[public]` route does; any other is refused, for what its request ran.
+    /// Read the ability the unit's request attached, holding this guard's policy
+    /// too; a visitor's reaches no federation root field, which states no posture
+    /// its grant could answer to. With none, a `#[public]` unit takes its actor's
+    /// rules or the visitor's, as a `#[public]` route does; any other is refused,
+    /// for what its request ran.
     async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
-        if let Some(ability) = crate::context::carried(cx) {
+        let rules = |cx: &UnitContext<'_>| self.actor(cx).unwrap_or_else(|| self.visitor());
+        let held = cx.ambient::<AmbientAbility>();
+        if let Some((held, ability)) = held.and_then(|held| held.ability().map(|own| (held, own))) {
             if ability.is_visitor() && states_no_posture(cx) {
                 return Err(anonymous_denial());
             }
-            return Ok(());
+            if held.holds_for(TypeId::of::<F>(), &caller_of::<F>(cx)) {
+                return Ok(());
+            }
+            let visits = ability.is_visitor() || cx.reflector().posture() == Posture::Public;
+            if !visits && cx.ambient::<F::Actor>().is_none() {
+                return Err(anonymous_denial());
+            }
+            return hold::<F>(cx, rules);
         }
         if cx.reflector().posture() == Posture::Public {
-            let built = self.actor(cx).unwrap_or_else(|| self.visitor());
-            return attach(cx, built);
+            return hold::<F>(cx, rules);
         }
         let refused = Denial::unauthorized(match cx.edge() {
             _ if cx.ambient::<F::Actor>().is_some() => {
@@ -211,7 +257,7 @@ mod tests {
     use nest_rs_http::Request;
 
     use super::*;
-    use crate::__private::{AmbientAbility, install_ability};
+    use crate::__private::install_ability;
     use crate::{Ability, AbilityBuilder, Action};
 
     mod post {
@@ -511,5 +557,145 @@ mod tests {
                 .expect("seeded ability admits the message");
         })
         .await;
+    }
+
+    /// A nested field below a unit that signed its caller in on its own: the ability crossed
+    /// with the answer, the principal did not, and no other one is named.
+    #[tokio::test]
+    async fn a_unit_naming_no_principal_runs_under_the_rules_its_policy_already_gave() {
+        let signed_in = HeldPolicy {
+            policy: TypeId::of::<NoRules>(),
+            caller: Some(super::Caller {
+                actor: Some(Arc::new(Caller)),
+                scopes: None,
+            }),
+        };
+        let held = AmbientAbility::holding(rules_of(&Wide), vec![signed_in]);
+        with_ambient(Arc::new(held), checked(&PING))
+            .await
+            .expect("the rules are its caller's already");
+    }
+
+    struct Handle;
+
+    impl nest_rs_database::Executor for Handle {
+        fn holds(&self) -> nest_rs_database::Holds<'_> {
+            nest_rs_database::Holds::Pool(self)
+        }
+    }
+
+    impl nest_rs_database::HeldPool for Handle {
+        fn transaction(&self) -> Arc<dyn nest_rs_database::AtomicBlock> {
+            unreachable!("no test opens a block on this handle")
+        }
+
+        fn outbox(&self) -> Option<&dyn nest_rs_database::OutboxKept> {
+            None
+        }
+    }
+
+    /// Reads every post.
+    struct Wide;
+
+    impl AbilityFactory for Wide {
+        type Actor = Caller;
+        fn define(&self, _actor: &Caller, builder: &mut AbilityBuilder) {
+            builder.can(Action::Read, post::Entity);
+        }
+    }
+
+    /// Reads the published posts.
+    struct Published;
+
+    impl AbilityFactory for Published {
+        type Actor = Caller;
+        fn define(&self, _actor: &Caller, builder: &mut AbilityBuilder) {
+            builder
+                .can(Action::Read, post::Entity)
+                .when(|p| p.eq(post::Column::Published, true));
+        }
+    }
+
+    fn rules_of(factory: &impl AbilityFactory<Actor = Caller>) -> Arc<Ability> {
+        let mut builder = AbilityBuilder::new();
+        factory.define(&Caller, &mut builder);
+        Arc::new(builder.build().expect("a valid rule set"))
+    }
+
+    #[tokio::test]
+    async fn an_ability_holds_every_set_of_rules_given_around_its_guard() {
+        let wide = AuthzGuard {
+            factory: Arc::new(Wide),
+        };
+        let mut first = AbilityBuilder::new();
+        first
+            .can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Id, 1));
+        let first = Arc::new(first.build().expect("a valid rule set"));
+
+        let attached = crate::with_ability(
+            rules_of(&Published),
+            crate::with_ability(
+                first,
+                with_ambient(Arc::new(Caller), ability_on(&wide, &GATED_ROUTE)),
+            ),
+        )
+        .await
+        .expect("an authenticated actor builds an ability")
+        .expect("the guard attaches an ability");
+        let reads = [(1, true), (1, false), (2, true)].map(|(id, published)| {
+            attached.can::<post::Entity>(Action::Read, &post::Model { id, published })
+        });
+        assert_eq!(reads, [true, false, false]);
+    }
+
+    /// Its job named no policy, which reads as holding every one: its capture holds the
+    /// running unit's no less, whether it already keeps to their rules or is narrowed to them.
+    #[tokio::test]
+    async fn a_job_s_capture_re_entered_in_a_request_leaves_its_host_s_policy_on() {
+        use nest_rs_core::{Continuation, RequestContinuation};
+        use nest_rs_database::__private::{with_job_executor, with_request_executor};
+
+        let mut first = AbilityBuilder::new();
+        first
+            .can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Id, 1));
+        let first = Arc::new(first.build().expect("a valid rule set"));
+
+        for given in [rules_of(&Wide), first] {
+            let captured = with_job_executor(
+                Arc::new(Handle),
+                with_ambient(
+                    Arc::new(Caller),
+                    crate::with_ability(given, async {
+                        RequestContinuation::capture(Continuation::Commit)
+                    }),
+                ),
+            )
+            .await
+            .expect("a unit runs");
+
+            let requested = AmbientAbility::under(rules_of(&Wide), vec![TypeId::of::<Wide>()]);
+            let read = with_request_executor(
+                Arc::new(Handle),
+                with_ambient(
+                    Arc::new(requested),
+                    captured.scope(async {
+                        let mut view = Message;
+                        let mut cx = new_unit_context(&PING, &mut view, None, None);
+                        AuthzGuard {
+                            factory: Arc::new(Published),
+                        }
+                        .check(&mut cx)
+                        .await
+                        .expect("its caller is identified");
+                        let held = crate::context::carried(&cx).expect("an ability is held");
+                        format!("{:?}", held.condition_for::<post::Entity>(Action::Read))
+                    }),
+                ),
+            )
+            .await;
+            assert!(read.contains("published"), "{read}");
+        }
     }
 }

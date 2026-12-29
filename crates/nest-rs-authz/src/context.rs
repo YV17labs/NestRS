@@ -1,8 +1,9 @@
 //! The caller's [`Ability`] as a value of the ambient context: the ability
 //! guard attaches it for the unit, `nest-rs-seaorm`'s `Repo` reads it back.
 
+use std::any::TypeId;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use nest_rs_core::__private::ReadsWithheld;
 use nest_rs_core::{AmbientValue, Continuation, UnitContext};
@@ -10,21 +11,71 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
+use crate::narrowing::{HeldPolicy, Narrowings};
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
-/// wider one there. `None` where [`with_ability`] had nothing to narrow.
-pub struct AmbientAbility(Option<Arc<Ability>>);
+/// wider one there.
+pub struct AmbientAbility {
+    /// `None` where [`with_ability`] had nothing to narrow.
+    pub(crate) held: Option<Arc<Ability>>,
+    /// The rules [`with_ability`] was given there: what a guard running inside attaches holds
+    /// them, and a job opened inside runs under them.
+    pub(crate) given: Option<Arc<Ability>>,
+    /// The policies whose rules it holds; none where none said so, as in a test.
+    pub(crate) policies: Vec<HeldPolicy>,
+    /// What it is narrowed to under each further policy and each ability given, kept so that
+    /// every unit one of them narrows holds one ability, and its loads share a batch.
+    pub(crate) narrowings: Mutex<Narrowings>,
+}
 
 impl AmbientAbility {
-    /// `ability`, held as the ability guard attaches the caller's.
+    /// `ability`, held as a guard attaches the caller's, whatever policy an ability guard
+    /// reading it decides under.
     pub fn new(ability: impl Into<Arc<Ability>>) -> Self {
-        Self(Some(ability.into()))
+        Self::of(Some(ability.into()))
+    }
+
+    /// `held`, no policy named.
+    fn of(held: Option<Arc<Ability>>) -> Self {
+        Self {
+            held,
+            given: None,
+            policies: Vec::new(),
+            narrowings: Mutex::default(),
+        }
+    }
+
+    /// `ability`, holding the rules of `policies` for whoever asks.
+    pub fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+        let held = |policy| HeldPolicy {
+            policy,
+            caller: None,
+        };
+        Self::holding(ability, policies.into_iter().map(held).collect())
+    }
+
+    /// `ability`, holding the rules of `policies`.
+    pub(crate) fn holding(ability: Arc<Ability>, policies: Vec<HeldPolicy>) -> Self {
+        Self {
+            policies,
+            ..Self::new(ability)
+        }
     }
 
     /// The ability held, or `None` where nothing was narrowed.
     pub fn ability(&self) -> Option<Arc<Ability>> {
-        self.0.clone()
+        self.held.clone()
+    }
+
+    /// The ability in force: the one held, else in a job the rules given around it, since a
+    /// job under none reads every row.
+    fn in_force(&self) -> Option<&Arc<Ability>> {
+        self.held.as_ref().or_else(|| {
+            self.given
+                .as_ref()
+                .filter(|_| current_executor_scope() == Some(ExecutorScope::Job))
+        })
     }
 }
 
@@ -32,39 +83,80 @@ impl AmbientAbility {
 /// job's envelope: a job is system work.
 impl AmbientValue for AmbientAbility {
     /// Into the answer the unit returned too: the rows it built were judged under
-    /// it, so they answer where that answer resolves.
+    /// it, so they answer where that answer resolves. Rules given where none was held judge
+    /// nothing there, and a loader reads together the keys asked under any of them.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
-        (into != Continuation::Envelope).then_some(self)
+        match into {
+            Continuation::Envelope => None,
+            Continuation::Answer | Continuation::Batch if self.in_force().is_none() => {
+                Some(Arc::clone(&NOTHING_NARROWED))
+            }
+            _ => Some(self),
+        }
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
-    /// one that unit reads under, kept where that unit is a job or no unit at
-    /// all — the capture continuing its own — and dropped in a request reading
-    /// under none, whose reads stay closed.
+    /// one that unit reads under, the same where it keeps to those rules already, and holds
+    /// that unit's policies with its own, since naming none reads as holding every one;
+    /// kept where that unit is a job or no unit at all — the capture continuing
+    /// its own — and dropped in a request reading under none, whose reads stay
+    /// closed. Rules given where the capture held none, and those given around where it is
+    /// re-entered, hold what runs there all the same.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+        let running = nest_rs_core::ambient::<Self>();
+        let around = running
+            .as_deref()
+            .filter(|running| running.held.is_none() && running.given.is_some());
         let Some(captured) = self.ability() else {
+            if around.is_some() || current_executor_scope() == Some(ExecutorScope::Job) {
+                return self.given.clone().map(narrowed).or(running);
+            }
             return Some(self);
         };
         match current_ability() {
-            Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
-            Some(held) => Some(Arc::new(Self::new(held.intersection(&captured)))),
-            None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
+            Some(held) => {
+                let both = captured.narrowed_to(&held);
+                let mut policies = policies_held();
+                policies.retain(|held| self.policies.iter().all(|own| own.policy != held.policy));
+                if Arc::ptr_eq(&both, &captured) && policies.is_empty() {
+                    return Some(self);
+                }
+                policies.extend(self.policies.iter().cloned());
+                Some(Arc::new(Self::holding(both, policies)))
+            }
+            None if installed_scope(ExecutorScope::Job) != ExecutorScope::Job => None,
+            None if around.is_some() => Some(Arc::new(Self::holding(
+                within_given(around, captured),
+                self.policies.clone(),
+            ))),
+            None => Some(self),
         }
+    }
+
+    /// The rules it runs under, as rules given: a job's capture holding none reads under them,
+    /// and a request's, whose reads stay closed, answers for no caller of another's.
+    fn __narrowing(self: Arc<Self>) -> Option<Arc<Self>> {
+        if self.held.is_none() {
+            return self.given.is_some().then_some(self);
+        }
+        Some(Arc::new(Self {
+            given: self.held.clone(),
+            ..Self::of(None)
+        }))
     }
 }
 
-/// The ability installed for the running unit, withheld from its reads or not.
+/// The ability in force in the running unit, withheld from its reads or not.
 pub(crate) fn installed() -> Option<Arc<Ability>> {
-    nest_rs_core::ambient::<AmbientAbility>().and_then(|held| held.ability())
+    nest_rs_core::ambient::<AmbientAbility>().and_then(|running| running.in_force().cloned())
 }
 
 /// The [`Ability::id`] of the ability [`installed`] answers, read without a clone:
 /// a wire row checks it at every column it writes.
 pub(crate) fn installed_id() -> Option<u64> {
     nest_rs_core::ambient::<AmbientAbility>()?
-        .0
-        .as_deref()
-        .map(Ability::id)
+        .in_force()
+        .map(|ability| ability.id())
 }
 
 /// The ability the unit `cx` runs carries: attached earlier in its stage, else
@@ -112,8 +204,18 @@ impl AmbientValue for VisitorReadNamed {}
 /// already narrowed — `fut` runs under what both allow. A job holds none and
 /// reads unscoped, so there `fut` runs under `ability`: a job narrowing its
 /// system work to a principal's. Anywhere else — a request no ability guard
-/// authorized, outside every unit — nothing is installed, and a read that
-/// failed closed still does.
+/// authorized, outside every unit — a read that failed closed still does.
+///
+/// Around the guards of a unit, as in an `#[interceptor(stage = unit)]`, it holds
+/// what they attach to `ability` too, and a job opened inside it runs under `ability`.
+///
+/// Rules `fut` already runs under change nothing, and units given the same rules, built
+/// anew or not, run under one ability: the fields of a GraphQL list, each narrowed alike,
+/// load in one batch. Rules differing at each call, such as those reading the clock, load
+/// apart, so read it once a request.
+///
+/// An ability holds every rule set it was narrowed to. A task that spawns its own
+/// successor spawns it outside `fut`, or each one runs under one rule set more.
 ///
 /// No public function widens it: the ability is ambient through a type only
 /// this crate builds, so the kernel's own install refuses one.
@@ -126,21 +228,50 @@ impl AmbientValue for VisitorReadNamed {}
 /// # Ok::<(), nest_rs_authz::MalformedRuleError>(())
 /// ```
 pub fn with_ability<F: Future>(ability: Arc<Ability>, fut: F) -> impl Future<Output = F::Output> {
-    nest_rs_core::__private::with_ambient_from(
-        move || Arc::new(AmbientAbility(narrowed(ability))),
-        fut,
-    )
+    nest_rs_core::__private::with_ambient_from(move || narrowed(ability), fut)
+}
+
+/// The policies of the ability the running unit holds.
+fn policies_held() -> Vec<HeldPolicy> {
+    nest_rs_core::ambient::<AmbientAbility>()
+        .map(|held| held.policies.clone())
+        .unwrap_or_default()
 }
 
 /// What [`with_ability`] installs where it runs: the intersection with the
-/// ability held, `ability` in a job holding none, and nothing elsewhere.
-fn narrowed(ability: Arc<Ability>) -> Option<Arc<Ability>> {
-    match installed() {
-        Some(held) if Arc::ptr_eq(&held, &ability) => Some(held),
-        Some(held) => Some(Arc::new(held.intersection(&ability))),
-        None => (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
+/// ability held, `ability` in a job holding none, and elsewhere no ability,
+/// `ability` kept for a guard to hold.
+fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
+    let running = nest_rs_core::ambient::<AmbientAbility>();
+    if let Some(running) = &running
+        && let Some(held) = running.in_force()
+    {
+        return Arc::clone(running).narrowed_to(held, ability);
+    }
+    if current_executor_scope() == Some(ExecutorScope::Job) {
+        return Arc::new(AmbientAbility::new(ability));
+    }
+    Arc::new(AmbientAbility {
+        given: Some(within_given(running.as_deref(), ability)),
+        ..AmbientAbility::of(None)
+    })
+}
+
+/// `ability` narrowed to the rules given around where `running`, which holds none, runs.
+pub(crate) fn within_given(
+    running: Option<&AmbientAbility>,
+    ability: Arc<Ability>,
+) -> Arc<Ability> {
+    match running.and_then(|running| running.given.as_ref()) {
+        Some(given) => ability.narrowed_to(given),
+        None => ability,
     }
 }
+
+/// What judges an answer, and a loader's key, where [`with_ability`] had nothing to narrow: one
+/// value, since a loader reads apart the keys asked under two.
+static NOTHING_NARROWED: LazyLock<Arc<AmbientAbility>> =
+    LazyLock::new(|| Arc::new(AmbientAbility::of(None)));
 
 /// Run `fut` under `ability`, in place of whatever the unit carries: the
 /// testing harness's request unit, and a framework suite's. It stands in for a
@@ -249,6 +380,132 @@ mod tests {
         )
         .await;
         assert!(installed.is_some_and(|installed| Arc::ptr_eq(&installed, &narrowed)));
+    }
+
+    #[tokio::test]
+    async fn a_job_opened_inside_rules_given_outside_every_unit_reads_under_them() {
+        let given = ability();
+        let (running, judging, narrowed) = with_ability(
+            Arc::clone(&given),
+            with_job_executor(Arc::new(Handle), async {
+                (
+                    current_ability(),
+                    installed_id(),
+                    with_ability(reading(), async { reads_widgets() }).await,
+                )
+            }),
+        )
+        .await;
+        assert!(
+            running.is_some_and(|running| Arc::ptr_eq(&running, &given)),
+            "none in a job reads as system work, every row",
+        );
+        assert_eq!(judging, Some(given.id()), "and judges the rows it answers");
+        assert_eq!(narrowed, Some(false), "the rules given read no widget");
+    }
+
+    #[tokio::test]
+    async fn a_batch_a_job_given_rules_loads_reads_under_them() {
+        let batch = with_ability(
+            ability(),
+            with_job_executor(Arc::new(Handle), async {
+                RequestContinuation::capture(Continuation::Batch)
+            }),
+        )
+        .await
+        .expect("a unit runs");
+        let read = batch
+            .scope(with_job_executor(Arc::new(Handle), async {
+                reads_widgets()
+            }))
+            .await;
+        assert_eq!(read, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_capture_holding_none_re_entered_in_a_narrowed_job_widens_nothing() {
+        let given = with_request_executor(
+            Arc::new(Handle),
+            with_ability(reading(), async {
+                (
+                    RequestContinuation::capture(Continuation::Commit),
+                    RequestContinuation::capture(Continuation::Batch),
+                )
+            }),
+        )
+        .await;
+        for captured in [given.0, given.1] {
+            let captured = captured.expect("a unit runs");
+            let read = with_job_executor(
+                Arc::new(Handle),
+                with_ability(ability(), captured.scope(async { reads_widgets() })),
+            )
+            .await;
+            assert_eq!(read, Some(false), "the job reads no widget");
+        }
+    }
+
+    /// Whether what `captured` runs may read widgets, and whether an ability judges it.
+    async fn re_entered(captured: &RequestContinuation) -> (Option<bool>, bool) {
+        captured
+            .scope(async { (reads_widgets(), installed_id().is_some()) })
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_job_s_capture_taken_before_it_was_narrowed_reads_under_the_rules_it_is_re_entered_in()
+     {
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("a unit runs");
+        let (narrowed, whole, system) = with_job_executor(Arc::new(Handle), async {
+            let captured = capture();
+            (
+                with_ability(ability(), re_entered(&captured)).await,
+                with_ability(reading(), re_entered(&captured)).await,
+                re_entered(&captured).await,
+            )
+        })
+        .await;
+        assert_eq!(narrowed, (Some(false), true), "the rules read no widget");
+        assert_eq!(whole, (Some(true), true));
+        assert_eq!(system, (None, false), "no rules given: system work");
+
+        let captured = with_job_executor(Arc::new(Handle), async { capture() }).await;
+        let given = with_ability(ability(), re_entered(&captured)).await;
+        assert_eq!(given, (Some(false), true), "rules given outside every unit");
+    }
+
+    #[tokio::test]
+    async fn a_job_a_task_opens_in_rules_given_after_its_capture_reads_under_them() {
+        let read = with_job_executor(Arc::new(Handle), async {
+            let task = RequestContinuation::capture(Continuation::Task);
+            with_ability(ability(), a_tasks_job_reads_widgets(task)).await
+        })
+        .await;
+        assert_eq!(read, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_capture_holding_none_gains_no_ability_of_the_request_it_is_re_entered_in() {
+        let capture = async || RequestContinuation::capture(Continuation::Commit);
+        for captured in [
+            with_request_executor(Arc::new(Handle), capture()).await,
+            with_job_executor(Arc::new(Handle), capture()).await,
+        ] {
+            let captured = captured.expect("a unit runs");
+            let read = with_request_executor(
+                Arc::new(Handle),
+                install_ability(reading(), re_entered(&captured)),
+            )
+            .await;
+            assert_eq!(read, (None, false), "it reads and answers as no caller");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_inside_rules_given_outside_every_unit_reads_under_both() {
+        let captured = a_readers_commit().await;
+        let read = with_ability(ability(), captured.scope(async { reads_widgets() })).await;
+        assert_eq!(read, Some(false), "the rules given read no widget");
     }
 
     /// A visitor's ability, which reads no widget.
@@ -418,6 +675,39 @@ mod tests {
             Some(true),
             "outside every unit, the capture continues its own",
         );
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_where_it_keeps_to_the_rules_runs_under_the_ability_captured() {
+        let naming = {
+            let mut ab = AbilityBuilder::new();
+            ab.can(Action::Read, widget::Entity)
+                .fields([widget::Column::Id]);
+            Arc::new(ab.build().expect("a valid rule set"))
+        };
+        let held = reading();
+        let (captured, ability) = with_request_executor(
+            Arc::new(Handle),
+            install_ability(
+                Arc::clone(&held),
+                with_ability(naming, async {
+                    (
+                        RequestContinuation::capture(Continuation::Commit).expect("a unit runs"),
+                        current_ability().expect("narrowed"),
+                    )
+                }),
+            ),
+        )
+        .await;
+
+        for running in [held, reading()] {
+            let entered = with_request_executor(
+                Arc::new(Handle),
+                install_ability(running, captured.scope(async { current_ability() })),
+            )
+            .await;
+            assert!(entered.is_some_and(|entered| entered.id() == ability.id()));
+        }
     }
 
     #[tokio::test]

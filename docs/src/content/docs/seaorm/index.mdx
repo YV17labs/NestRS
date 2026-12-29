@@ -207,11 +207,12 @@ holds a second one: copy it.
 The `Model` itself crosses no wire. A `Serialize`, a `Deserialize`, a
 `JsonSchema` or, under `graphql`, a `SimpleObject` on it is refused, derived or
 written by hand. A route, a message, a field, a tool or a resource answering any
-`Model`, one no `#[expose]` decorates included, inside a `Vec`, an `Option` or a
-stream, fails to compile at its type: ``a row crosses no wire``.
+`Model`, one no `#[expose]` decorates included, inside a `Vec`, an `Option`, a
+stream or a type alias, fails to compile at its type: ``a row crosses no wire``.
 
 What stays yours is a body serializing a row by hand:
-`serde_json::to_value(&row)`, a push, a DTO holding the row in a field.
+`serde_json::to_value(&row)`, a push, a DTO holding the row in a field, or a generic
+wrapper of your own around it.
 
 The header takes one required value, one path `graphql` reads, and bare flags:
 
@@ -1231,7 +1232,7 @@ Three properties make it correct:
 - **`Repo::scoped`, so the ability filters.** A batch run for one caller never
   returns another tenant's rows.
 
-The error is `pub`, since the loader emitted is and names it, and `Send`,
+The error is `pub`, since the loader emitted is and names it, and `Send`, `Sync`,
 `Clone` and `'static`, since each key of the batch gets a copy. Under a
 [resilience policy](/resilience/) it is `ResilienceError<E>`.
 
@@ -1245,6 +1246,8 @@ A `#[field_resolver]` takes the loader as a parameter and calls `.load_one(key)`
 per parent:
 
 ```rust title="crates/features/src/authors/graphql/resolver.rs"
+use nest_rs::graphql::DataLoader;
+
 #[field_resolver]
 async fn namesakes(
     &self,
@@ -1282,14 +1285,17 @@ takes only a loader `#[dataloader]` generated: a hand-written `Loader` there is
 a compile error.
 
 A batch belongs to the **request**: it runs on the pool, under the request's
-ability and trace, shared by every field that asks. It never reads the mutation
+trace, shared by every field that asks. It never reads the mutation
 that set it off, whose transaction is not its own: a row just written is not
 there yet. One that panics is said once, at `error` on `nest_rs::graphql`, and
 the fields waiting on it fail.
 
-A root field's own guards are the exception: where they attached the ability,
-its answer reads through loaders of its own, which no other field's keys join. A
-[visitor's read](/authz/#opening-a-read-to-visitors) reads nothing through a
+Each key is read under the ability in force where it is asked: the request's, one a
+guard of the field attached, or
+[`with_ability`](/authz/#reading-through-repo)'s. The batch calls your method once for
+the keys asked under each, and starts no further call once the client is gone.
+
+A [visitor's read](/authz/#opening-a-read-to-visitors) reads nothing through a
 loader, `Repo` denying every row with a `warn` on `nest_rs::orm`, so read those
 rows in the field's body. The grants decide the rows' columns as in any reply
 ([response

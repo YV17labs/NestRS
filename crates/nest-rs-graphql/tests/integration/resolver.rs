@@ -1688,3 +1688,219 @@ mod field_host {
         }
     }
 }
+
+/// Lists lent as long as the program, whose items may be missing in each way a type spells it.
+mod lent {
+    use std::borrow::Cow;
+
+    use nest_rs_config::Surface;
+    use nest_rs_core::module;
+    use nest_rs_graphql::async_graphql::SimpleObject;
+    use nest_rs_graphql::{GraphqlConfig, GraphqlModule, operations, resolver};
+
+    pub(super) type Maybe<'a> = Option<&'a str>;
+
+    #[derive(SimpleObject)]
+    #[graphql(complex)]
+    pub(super) struct Shelf {
+        id: i32,
+    }
+
+    #[resolver]
+    struct LentResolver;
+
+    #[operations]
+    impl LentResolver {
+        #[query]
+        #[public]
+        async fn shelf(&self) -> Shelf {
+            Shelf { id: 1 }
+        }
+
+        #[field_resolver]
+        async fn labels(&self, _parent: &Shelf) -> &'static [Option<&'static str>] {
+            &[Some("a"), None]
+        }
+
+        #[query]
+        #[public]
+        async fn whole(&self) -> &'static [&'static str] {
+            &["a"]
+        }
+
+        #[query]
+        #[public]
+        async fn missing(&self) -> &'static [Option<&'static str>] {
+            &[Some("a"), None]
+        }
+
+        #[query]
+        #[public]
+        async fn named(&self) -> &'static [Maybe<'static>] {
+            &[Some("a"), None]
+        }
+
+        #[query]
+        #[public]
+        async fn borrowed(&self) -> &'static [Cow<'static, str>] {
+            &[Cow::Borrowed("a")]
+        }
+
+        #[query]
+        #[public]
+        async fn missing_lists(&self) -> &'static [Option<Vec<&'static str>>] {
+            &[None]
+        }
+
+        #[query]
+        #[public]
+        async fn missing_rows(&self) -> &'static [Option<&'static [&'static str]>] {
+            &[Some(&["a"]), None]
+        }
+
+        #[query]
+        #[public]
+        async fn grid(&self) -> &'static [&'static [Option<&'static str>]] {
+            &[&[Some("a"), None]]
+        }
+
+        #[query]
+        #[public]
+        async fn perhaps(&self) -> Option<&'static [Option<&'static str>]> {
+            Some(&[Some("a"), None])
+        }
+
+        #[query]
+        #[public]
+        async fn gathered(&self) -> Vec<&'static [Option<&'static str>]> {
+            vec![&[Some("a"), None]]
+        }
+    }
+
+    #[module(
+        imports = [GraphqlModule::for_root(GraphqlConfig {
+            introspection: Surface::Open,
+            ..GraphqlConfig::default()
+        })],
+        providers = [LentResolver],
+    )]
+    pub(super) struct LentModule;
+}
+
+/// The type as a schema spells it, off its introspection.
+fn spelled(ty: &serde_json::Value) -> String {
+    match ty["kind"].as_str() {
+        Some("NON_NULL") => format!("{}!", spelled(&ty["ofType"])),
+        Some("LIST") => format!("[{}]", spelled(&ty["ofType"])),
+        _ => ty["name"].as_str().expect("a named type").to_owned(),
+    }
+}
+
+/// An item that may be missing is published so, as async-graphql publishes the type declared:
+/// a client reads its `null` as the schema said it may.
+#[tokio::test]
+async fn a_lent_list_publishes_each_item_as_its_type_declares_it() {
+    use std::borrow::Cow;
+
+    use nest_rs_graphql::async_graphql::OutputType;
+
+    let app = TestApp::for_module::<lent::LentModule>()
+        .await
+        .expect("a list lent as long as the program boots");
+    let ask = async |document: &str| -> serde_json::Value {
+        let body = serde_json::json!({ "query": document });
+        let answer = app.http().post("/graphql").body_json(&body).send().await;
+        answer.assert_status_is_ok();
+        answer.json().await.value().deserialize()
+    };
+    let schema = ask(
+        "{ __schema { types { name fields { name type { ...T } } } } }
+         fragment T on __Type { kind name ofType { kind name ofType { kind name ofType {
+           kind name ofType { kind name ofType { kind name } } } } } }",
+    )
+    .await;
+    let published = |object: &str, field: &str| {
+        let types = schema["data"]["__schema"]["types"].as_array();
+        let types = types.expect("introspection answers").iter();
+        let object = types.clone().find(|ty| ty["name"] == object);
+        let fields = object.expect("the object is served")["fields"].as_array();
+        let mut fields = fields.expect("an object has fields").iter();
+        let field = fields.find(|served| served["name"] == field);
+        spelled(&field.expect("the field is served")["type"])
+    };
+    fn declared<T: OutputType>() -> String {
+        T::qualified_type_name()
+    }
+    type Missing = &'static [Option<&'static str>];
+
+    for (object, field, expected, declared) in [
+        ("Shelf", "labels", "[String]!", declared::<Missing>()),
+        (
+            "Query",
+            "whole",
+            "[String!]!",
+            declared::<&'static [&'static str]>(),
+        ),
+        ("Query", "missing", "[String]!", declared::<Missing>()),
+        (
+            "Query",
+            "named",
+            "[String]!",
+            declared::<&'static [lent::Maybe<'static>]>(),
+        ),
+        (
+            "Query",
+            "borrowed",
+            "[String!]!",
+            declared::<&'static [Cow<'static, str>]>(),
+        ),
+        (
+            "Query",
+            "missingLists",
+            "[[String!]]!",
+            declared::<&'static [Option<Vec<&'static str>>]>(),
+        ),
+        (
+            "Query",
+            "missingRows",
+            "[[String!]]!",
+            declared::<&'static [Option<&'static [&'static str]>]>(),
+        ),
+        (
+            "Query",
+            "grid",
+            "[[String]!]!",
+            declared::<&'static [Missing]>(),
+        ),
+        (
+            "Query",
+            "perhaps",
+            "[String]",
+            declared::<Option<Missing>>(),
+        ),
+        (
+            "Query",
+            "gathered",
+            "[[String]!]!",
+            declared::<Vec<Missing>>(),
+        ),
+    ] {
+        assert_eq!(published(object, field), expected, "{object}.{field}");
+        assert_eq!(declared, expected, "{object}.{field}, as declared");
+    }
+
+    let answered =
+        ask("{ shelf { labels } missing named missingRows grid perhaps gathered }").await;
+    assert_eq!(
+        answered,
+        serde_json::json!({ "data": {
+            "shelf": { "labels": ["a", null] },
+            "missing": ["a", null],
+            "named": ["a", null],
+            "missingRows": [["a"], null],
+            "grid": [["a", null]],
+            "perhaps": ["a", null],
+            "gathered": [["a", null]],
+        } }),
+    );
+}

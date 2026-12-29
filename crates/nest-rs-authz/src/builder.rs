@@ -13,7 +13,7 @@ use nest_rs_guards::Scope;
 use sea_orm::sea_query::Condition;
 use sea_orm::{EntityTrait, IdenStatic};
 
-use crate::ability::{Ability, FieldSet, Rule, When};
+use crate::ability::{Ability, FieldSet, Rule, RuleSet, When};
 use crate::action::Action;
 use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
@@ -27,7 +27,7 @@ use crate::{Grantable, Narrowable};
 /// commits on drop.
 #[derive(Default)]
 pub struct AbilityBuilder {
-    ability: Ability,
+    rules: RuleSet,
     /// Rules refused as malformed, so [`build`](Self::build) fails rather than a
     /// malformed denial going fail-open.
     malformed: Vec<MalformedRuleError>,
@@ -117,18 +117,16 @@ impl AbilityBuilder {
     pub fn build(mut self) -> Result<Ability, MalformedRuleError> {
         match self.malformed.drain(..).next() {
             Some(err) => Err(err),
-            None => Ok(self.ability),
+            None => Ok(Ability::of(self.rules)),
         }
     }
 
     /// [`build`](Self::build) for the **anonymous** caller: the rule set is
     /// identical, but the result answers `true` to
     /// [`Ability::is_visitor`](crate::Ability::is_visitor).
-    pub fn build_visitor(self) -> Result<Ability, MalformedRuleError> {
-        self.build().map(|mut ability| {
-            ability.mark_visitor();
-            ability
-        })
+    pub fn build_visitor(mut self) -> Result<Ability, MalformedRuleError> {
+        self.rules.mark_visitor();
+        self.build()
     }
 }
 
@@ -449,7 +447,7 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
                     "rule withheld",
                 );
                 self.builder
-                    .ability
+                    .rules
                     .withhold(self.action, TypeId::of::<G>(), missing);
                 return;
             }
@@ -473,7 +471,7 @@ impl<G: Grantable, K> Drop for RuleSpec<'_, G, K> {
                     .map(|start| When::From(start as Arc<dyn Any + Send + Sync>)),
             )
             .reduce(|one, other| When::Both(Arc::new(one), Arc::new(other)));
-        self.builder.ability.add_rule(
+        self.builder.rules.add_rule(
             self.action,
             TypeId::of::<G>(),
             Rule {

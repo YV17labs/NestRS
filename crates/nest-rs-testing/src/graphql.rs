@@ -104,14 +104,19 @@ impl GraphqlSocketBuilder {
         self
     }
 
-    /// Subscribe as a caller granted `ability`, as the ability guard at a
-    /// real upgrade attaches it: every operation's class gate reads it, and
-    /// each wire row an item carries is judged under it.
+    /// Subscribe as a caller `F` grants `ability`, as its ability guard at a real
+    /// upgrade attaches it: every operation's class gate reads it, and each wire row
+    /// an item carries is judged under it. It stands for `F`'s policy alone: a guard
+    /// naming another decides for the principal [`attach`](Self::attach) gives.
     #[cfg(feature = "authz")]
     #[must_use]
-    pub fn ability(self, ability: Arc<nest_rs_authz::Ability>) -> Self {
-        self.attach(Arc::new(nest_rs_authz::__private::AmbientAbility::new(
-            ability,
+    pub fn ability<F: nest_rs_authz::AbilityFactory>(
+        self,
+        ability: Arc<nest_rs_authz::Ability>,
+    ) -> Self {
+        let policies = vec![std::any::TypeId::of::<F>()];
+        self.attach(Arc::new(nest_rs_authz::__private::AmbientAbility::under(
+            ability, policies,
         )))
     }
 

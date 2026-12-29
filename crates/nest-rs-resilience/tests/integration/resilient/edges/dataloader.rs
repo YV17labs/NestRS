@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_core::{injectable, module};
-use nest_rs_graphql::async_graphql::dataloader::DataLoader;
-use nest_rs_graphql::{GraphqlModule, dataloader, operations, resolver};
+use nest_rs_graphql::{DataLoader, GraphqlModule, dataloader, operations, resolver};
 use nest_rs_resilience::{
     ResilienceConfig, ResilienceError, ResilienceModule, ResiliencePolicy, resilient,
 };

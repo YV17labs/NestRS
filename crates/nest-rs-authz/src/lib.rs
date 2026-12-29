@@ -31,6 +31,14 @@ mod grantable;
 #[cfg(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp"))]
 mod guard;
 mod judged;
+#[cfg_attr(
+    not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
+    expect(
+        dead_code,
+        reason = "only an ability guard names a policy, and it takes an edge"
+    )
+)]
+mod narrowing;
 mod predicate;
 
 /// This crate's span target.

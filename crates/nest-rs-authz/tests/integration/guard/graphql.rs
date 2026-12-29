@@ -4,17 +4,25 @@
 //! field resolver refuses the boot; a visitor's ability reaches no federation root
 //! field.
 
+use std::collections::HashMap;
+
 use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Delete, Read};
 use nest_rs_core::{AmbientValue, Layer, UnitContext, async_trait, injectable, module};
-use nest_rs_graphql::async_graphql::Result as GqlResult;
-use nest_rs_graphql::{GraphqlConfig, GraphqlModule, GraphqlView, operations, resolver};
+use nest_rs_graphql::async_graphql::{Result as GqlResult, SimpleObject};
+use nest_rs_graphql::{
+    DataLoader, GraphqlConfig, GraphqlModule, GraphqlView, dataloader, operations, resolver,
+};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_testing::TestApp;
+use serde_json::json;
 
-use super::{assert_refused_at_the_request, rules_read};
+use super::{
+    ActsAsTwoGuard, ReaderGuard, ReaderRules, SignedInGuard, assert_refused_at_the_request, gear,
+    gears, rules_read,
+};
 use crate::graphql::query;
-use crate::widget;
+use crate::widget::{self, Widget};
 
 #[derive(Clone)]
 struct Actor;
@@ -242,6 +250,123 @@ async fn a_gated_operation_identified_at_its_request_and_authorized_at_the_unit_
     );
 }
 
+/// Reads a widget, and withholds its name.
+#[injectable]
+#[derive(Default)]
+struct UnnamedRules;
+
+impl AbilityFactory for UnnamedRules {
+    type Actor = Actor;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, widget::Entity)
+            .fields([widget::Column::Id]);
+    }
+}
+
+type UnnamedGuard = nest_rs_authz::AuthzGuard<UnnamedRules>;
+
+/// Answers a widget by its id, as a relation's loader does.
+#[injectable]
+#[derive(Default)]
+struct Gears;
+
+#[dataloader]
+impl Gears {
+    async fn by_id(&self, keys: &[i32]) -> HashMap<i32, Widget> {
+        keys.iter().map(|&id| (id, gear())).collect()
+    }
+}
+
+#[derive(SimpleObject)]
+#[graphql(complex)]
+struct Drawer {
+    id: i32,
+}
+
+#[resolver]
+struct DrawersResolver;
+
+#[operations]
+impl DrawersResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn drawer(&self) -> Drawer {
+        Drawer { id: 1 }
+    }
+
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self, gears: &DataLoader<GearsById>) -> Option<Widget> {
+        let Ok(gear) = gears.load_one(1).await;
+        gear
+    }
+}
+
+#[resolver]
+#[use_guards(UnnamedGuard)]
+struct UnnamedResolver;
+
+#[operations]
+impl UnnamedResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn unnamed_gear(&self, gears: &DataLoader<GearsById>) -> Option<Widget> {
+        let Ok(gear) = gears.load_one(1).await;
+        gear
+    }
+
+    #[field_resolver]
+    async fn unnamed(&self, parent: &Drawer, gears: &DataLoader<GearsById>) -> Option<Widget> {
+        let Ok(gear) = gears.load_one(parent.id).await;
+        gear
+    }
+}
+
+#[module(
+    imports = [GraphqlModule],
+    providers = [
+        Rules,
+        AuthzGuard,
+        UnnamedRules,
+        UnnamedGuard,
+        IdentifiesAtTheRequest,
+        EndpointGuards<GraphqlView, (IdentifiesAtTheRequest, AuthzGuard)>,
+        Gears,
+        DrawersResolver,
+        UnnamedResolver,
+    ],
+)]
+struct UnnamedModule;
+
+/// Its endpoint's policy reads the name, and so does the resolver beside it: each field asks one
+/// loader for one key, and reads the row a batch judged for it.
+#[tokio::test]
+async fn a_column_a_resolver_s_policy_withholds_is_withheld_whatever_its_request_ran() {
+    let app = TestApp::for_module::<UnnamedModule>()
+        .await
+        .expect("a resolver binding its own policy boots");
+
+    let answered = query(
+        &app,
+        "reader",
+        "{ whole { name } a: unnamedGear { id name } b: unnamedGear { id name } \
+         drawer { unnamed { id name } } }",
+    )
+    .await;
+    let unnamed = json!({ "id": 1, "name": null });
+    assert_eq!(
+        answered,
+        json!({ "data": {
+            "whole": { "name": "gear" },
+            "a": unnamed,
+            "b": unnamed,
+            "drawer": { "unnamed": unnamed },
+        } }),
+    );
+}
+
 #[module(
     imports = [GraphqlModule::for_root(GraphqlConfig {
         federation: true,
@@ -264,5 +389,53 @@ async fn a_visitors_ability_reaches_no_federation_root_field() {
     assert_eq!(
         sdl["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
         "{sdl}",
+    );
+}
+
+#[resolver]
+struct ReplayedResolver;
+
+#[operations]
+impl ReplayedResolver {
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    async fn own_gears(&self) -> GqlResult<Vec<Widget>> {
+        Ok(gears())
+    }
+
+    #[query]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed_gears(&self) -> GqlResult<Vec<Widget>> {
+        Ok(gears())
+    }
+}
+
+#[module(
+    imports = [GraphqlModule],
+    providers = [
+        ReaderRules,
+        SignedInGuard,
+        ActsAsTwoGuard,
+        ReaderGuard,
+        EndpointGuards<GraphqlView, (SignedInGuard, ReaderGuard)>,
+        ReplayedResolver,
+    ],
+)]
+struct ReplayedModule;
+
+/// As at a route: the reader the operation names reads nothing the request's may.
+#[tokio::test]
+async fn a_guard_replayed_at_an_operation_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::for_module::<ReplayedModule>()
+        .await
+        .expect("an operation replaying its ability guard boots");
+
+    let answer = query(&app, "", "{ ownGears { id } replayedGears { id } }").await;
+    assert_eq!(
+        answer["data"],
+        json!({ "ownGears": [{ "id": 1 }], "replayedGears": [] }),
+        "{answer}",
     );
 }

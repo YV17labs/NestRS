@@ -160,3 +160,37 @@
   > through `&'a self` builds. Could the item's type be named where the method's
   > lifetimes are in scope, or with them erased to `'static` where only its type
   > information is read?
+
+## A reference publishes an `Option` it borrows as never missing
+
+- **Seen** — 7.2.1: `impl<T: OutputType + ?Sized> OutputType for &T`
+  (`src/base.rs`) and the one for `Cow<'_, T>` (`src/types/external/cow.rs`)
+  forward `type_name` and `create_type_info`, not `qualified_type_name`, whose
+  default appends `!`. `Option<T>` answers its item's name without one, so a list
+  of `&Option<T>` publishes `[T!]!` and answers `null`s.
+- **Effect** — a client generated from the schema refuses, or misreads, the
+  answer.
+- **Our side** — a field answering a lent `&'static [Option<&'static str>]`
+  holds each item in `LentItem` (`crates/nest-rs-graphql/src/field_answer.rs`),
+  which forwards it. An app writing `Vec<&Option<_>>` itself keeps
+  async-graphql's.
+- **Canary** — `nest-rs-graphql`'s unit test
+  `field_answer::tests::async_graphql_still_promises_behind_a_reference_an_item_that_may_be_missing`.
+- **Upstream** — not filed.
+- **When fixed** — `LentItem` goes and `unlent` (`nest-rs-graphql-macros`)
+  lists the references themselves. Half an hour.
+- **Ticket** —
+
+  > **`OutputType for &T` drops `qualified_type_name`, so `&Option<T>` is published non-null**
+  >
+  > ```rust
+  > use async_graphql::OutputType;
+  >
+  > assert_eq!(<Vec<Option<i32>>>::qualified_type_name(), "[Int]!");
+  > assert_eq!(<Vec<&Option<i32>>>::qualified_type_name(), "[Int!]!");
+  > ```
+  >
+  > In 7.2.1 the impls for `&T` and `Cow<'_, T>` forward `type_name` and
+  > `create_type_info` alone, and the default `qualified_type_name` appends `!`.
+  > The field then answers `null` in a list its schema says holds none. Could both
+  > forward `qualified_type_name` too?

@@ -125,6 +125,59 @@ async fn an_in_band_request_with_no_actor_gets_the_visitor_ability() {
     assert!(ability.is_visitor());
 }
 
+/// A member of one org.
+#[derive(Clone)]
+struct Member {
+    org: i32,
+}
+
+impl AmbientValue for Member {}
+
+/// Reads the parents of the member's org.
+struct OrgRules;
+
+impl AbilityFactory for OrgRules {
+    type Actor = Member;
+
+    fn define(&self, member: &Member, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, parent::Entity)
+            .when(|p| p.eq(parent::Column::OrgId, member.org));
+    }
+}
+
+/// A guard replayed once another principal was attached.
+#[tokio::test]
+async fn a_replay_under_another_actor_holds_the_rules_of_both() {
+    let guard = guard_over(OrgRules);
+    let mut req = Request::builder().finish();
+    let read = |req: &Request| {
+        let held = attached::<AmbientAbility>(req).and_then(|held| held.ability());
+        let ability = held.expect("the guard attaches an ability");
+        [1, 2].map(|org_id| {
+            let parent = parent::Model { id: 1, org_id };
+            ability.can::<parent::Entity>(Action::Read, &parent)
+        })
+    };
+
+    for expected in [[true, false], [true, false]] {
+        with_ambient(
+            Arc::new(Member { org: 1 }),
+            check(&*guard, &GATED, &mut req),
+        )
+        .await
+        .expect("a member's rules attach");
+        assert_eq!(read(&req), expected);
+    }
+    with_ambient(
+        Arc::new(Member { org: 2 }),
+        check(&*guard, &GATED, &mut req),
+    )
+    .await
+    .expect("another member's rules attach");
+    assert_eq!(read(&req), [false, false]);
+}
+
 #[tokio::test]
 async fn a_malformed_rule_is_reported_at_error_before_the_request_is_denied() {
     let logs = LogCapture::install();

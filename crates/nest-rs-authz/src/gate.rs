@@ -6,7 +6,7 @@
 use std::any::TypeId;
 
 use nest_rs_core::{Edge, Failure, Posture, ServedAddress, UnitContext};
-use nest_rs_guards::__private::UNAUTHENTICATED;
+use nest_rs_guards::__private::{NoCredential, UNAUTHENTICATED};
 use nest_rs_guards::Denial;
 
 use crate::grantable::Named;
@@ -244,13 +244,16 @@ pub fn class_gate<A: ActionMarker, G: Grantable>(cx: &mut UnitContext<'_>) -> Re
         return Err(Denial::internal(NO_AMBIENT_ABILITY).into());
     };
     let posture = cx.reflector().posture();
-    decide(&ability, A::ACTION, TypeId::of::<G>(), posture).map_err(|(why, denial)| {
-        warn_denied(Refusal {
-            reason: Some(why),
-            ..Refusal::of_unit(cx).declaring::<A, G>()
-        });
-        Failure::from(denial)
-    })?;
+    let anonymous = ability.is_visitor() || cx.ambient::<NoCredential>().is_some();
+    decide(&ability, A::ACTION, TypeId::of::<G>(), posture, anonymous).map_err(
+        |(why, denial)| {
+            warn_denied(Refusal {
+                reason: Some(why),
+                ..Refusal::of_unit(cx).declaring::<A, G>()
+            });
+            Failure::from(denial)
+        },
+    )?;
     if G::__ROWS && ability.is_visitor() {
         cx.attach(crate::context::VisitorReadNamed);
     }
@@ -258,14 +261,16 @@ pub fn class_gate<A: ActionMarker, G: Grantable>(cx: &mut UnitContext<'_>) -> Re
 }
 
 /// Whether `ability` grants `action` on `class` at a site of `posture`: the
-/// refusal's reason and its [`Denial`] otherwise.
+/// refusal's reason and its [`Denial`] otherwise. An `anonymous` caller is refused
+/// off a `#[public]` one, whatever the ability grants.
 pub(crate) fn decide(
     ability: &Ability,
     action: Action,
     class: TypeId,
     posture: Posture,
+    anonymous: bool,
 ) -> Result<(), (&'static str, Denial)> {
-    if ability.is_visitor() && posture != Posture::Public {
+    if anonymous && posture != Posture::Public {
         return Err((
             reason::ANONYMOUS_CALLER,
             Denial::unauthorized(UNAUTHENTICATED),
@@ -296,6 +301,7 @@ mod tests {
     use nest_rs_core::{Handler, UnitView};
     use nest_rs_guards::Scope;
     use nest_rs_testing::LogCapture;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -467,6 +473,25 @@ mod tests {
         );
         let line = logs.expect_one(crate::TARGET, "authorization denied");
         assert_eq!(line.field("reason").as_deref(), Some(reason::CLASS_DENIED));
+    }
+
+    /// One of two policies refusing every row is a denial, whichever the unit held first and
+    /// whatever the other grants: the line says so, and never that no grant was written.
+    #[test]
+    fn a_denial_of_one_policy_of_two_is_filed_as_a_denial() {
+        let mut barring = AbilityBuilder::new();
+        barring.can(Action::Manage, Post);
+        barring.cannot(Action::Read, Post);
+        let barring = Arc::new(barring.build().expect("the rules build"));
+        let reading = Arc::new(reader());
+
+        for both in [barring.narrowed_to(&reading), reading.narrowed_to(&barring)] {
+            let subject = TypeId::of::<post::Entity>();
+            let (reason, refused) = decide(&both, Action::Read, subject, Posture::Gated, false)
+                .expect_err("one policy bars every row");
+            assert_eq!(reason, reason::CLASS_DENIED);
+            assert_eq!(refused.http_status(), 403);
+        }
     }
 
     #[test]

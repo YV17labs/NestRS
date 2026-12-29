@@ -1364,6 +1364,13 @@ A developer runs it on their own machine, like every other provider
   ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
   **Breaking** for a GraphQL client asking the old name, and a pinned OpenAPI document moves by
   its summaries (upgrading, step 42).
+- **A test names the policy its socket's ability stands for.**
+  `app.graphql_socket().ability::<AuthzAbility>(ability)` holds that factory's rules alone, where
+  the ability stood for every policy: an `AuthzGuard` a resolver names under a second factory
+  withheld nothing, and a test read a column the app withholds.
+  ([Driving a GraphQL subscription](https://nestrs.dev/main/testing/#driving-a-graphql-subscription))
+  **Breaking**: a suite calling `ability` names the factory, and a test expecting what a second
+  policy withholds fails (upgrading, step 44).
 
 ### Security
 
@@ -1640,6 +1647,72 @@ A developer runs it on their own machine, like every other provider
   **Breaking** for a gateway binding `ThrottlerGuard`, a guard repeated beside one of its
   messages, one whose `check` reads the request, or one declaring the request alone over such
   a message (upgrading, step 40).
+- **A nested GraphQL query no longer exhausts the process's memory.** `with_ability` and a
+  second policy multiplied the grants an ability held by those they gave. Around a
+  `#[field_resolver]` whose type leads back to itself, each level a client nested multiplied
+  them again, and one small query within the default limits could abort the process. An
+  ability now holds each set of rules whole, side by side, and rules it holds already add
+  nothing. Two policies show the columns each shows alone, and no other.
+  Exposed on 7.0.14 to 7.1.0: an app whose interceptor calls `with_ability` on such a field,
+  giving two grants or more for one action on one entity, a grant on `Manage` counting for
+  every action, to any caller the root field above it admits. Also fixed in 7.1.1.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+- **A loader reads each key under the ability in force where it is asked.** A field took its
+  loader under the ability it was entered with, so a body calling `load_one` inside its own
+  `with_ability` answered rows its rules refuse. One asked by a bare `#[public]` operation
+  read under what the caller's guard had granted, and so did the stream of a bare `#[public]`
+  subscription, where the body's own reads are refused: they now read nothing. A key carries
+  what judges it, so a batch runs its method once for the keys asked under each ability, and
+  one operation holds one loader of a type, where a list narrowed field by field held one an
+  item. The type is `nest_rs::graphql::DataLoader`.
+  ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for a field importing async-graphql's `DataLoader`, a method whose error is not
+  `Sync`, and a loader asked under narrower rules (upgrading, step 45).
+- **A loader's batch never runs under more than an app's own value hands it.** An
+  `AmbientValue` whose `carry` answers a narrower value for `Continuation::Batch` than for
+  `Continuation::Answer` crossed whole with a field's keys. It crosses as it says of a batch now;
+  one handing a batch nothing leaves those keys' reads withheld, whether the field or its request
+  holds it, and so does one judging no answer where the request's judges one. A `carry` building
+  the value it answers a batch costs no batch.
+  ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for an `AmbientValue` crossing into an answer and not into a batch, or into an
+  answer for some of its values alone (upgrading, step 45).
+- **An `#[entity]`'s loader reads what its body may read.** It read under what the
+  `/graphql` request was granted, past what a policy in `GlobalGuards`, or an interceptor
+  around `_entities`, narrowed the entity to. Exposed on 7.0.14 to 7.1.0: a subgraph whose
+  `#[entity]` body asks a loader, where two `AbilityFactory` types meet on `/graphql`, or an
+  interceptor narrows `_entities` and not the entity again. Also fixed in 7.1.1.
+- **A row behind a type alias is refused where a method answers it.** `Json<Rows>`, with
+  `type Rows = Vec<secret::Model>`, compiled and answered every column of its table, on every
+  edge, where the `Model` derived what that edge asks. The build now says ``a row crosses no
+  wire``, as it did of the type spelled out.
+  ([Declaring an entity](https://nestrs.dev/main/seaorm/#declaring-an-entity))
+  **Breaking** for a method answering one (upgrading, step 46).
+- **A route answers what every policy over it grants.** At a request, an `AuthzGuard` took the
+  place of the one before it: under a pool's policy granting nothing, a controller's granting
+  all answered `200`. Each now narrows what the request holds, as at a GraphQL field, an MCP
+  tool or a WebSocket message.
+  ([The modules](https://nestrs.dev/main/authz/#the-modules))
+  **Breaking** for an app writing two `AbilityFactory` types that meet on one request (the
+  pool's and a controller's, a controller's and a route's, two in one list, the pool's and an
+  endpoint's over a hand-written MCP handler), or replaying its `AuthzGuard` after another
+  principal was attached (upgrading, step 48).
+- **A replayed `AuthzGuard` narrows a GraphQL operation, a message and an MCP operation too.**
+  Under `#[force_guards(AuthzGuard)]`, after a guard attached another principal, the unit went
+  on reading the first one's rows. It now reads what both are granted, as a route does.
+  ([The modules](https://nestrs.dev/main/authz/#the-modules))
+  **Breaking** for an app replaying it so (upgrading, step 48).
+- **`with_ability` around a route's guards narrows it.** In an `#[interceptor(stage = unit)]` it
+  runs before any guard attached an ability, so it withheld nothing on HTTP, where a message, an
+  MCP operation or a job was narrowed. The ability a guard attaches inside now holds those rules
+  too, on a route, a `/graphql` or `/mcp` request and a gateway's upgrade.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+  **Breaking** for an app declaring such an interceptor (upgrading, step 48).
+- **A job opened inside `with_ability` runs under the rules it was given.** Where no unit ran
+  around it, the rules were lost where the job began, and its reads took every row. A batch, a
+  task or a commit hook captured there, or re-entered there, holds them too, one the job
+  captured before it was narrowed included.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed
 
@@ -1818,6 +1891,21 @@ A developer runs it on their own machine, like every other provider
   challenges standing in the same way, where it replaced the header; its parameters now
   read `error`, `scope`, `resource_metadata`.
   ([Completing a challenge of your own](https://nestrs.dev/main/oauth-resource/#completing-a-challenge-of-your-own))
+- `#[graphql(derived(name = "…", into = "…"))]` on a `#[field_resolver]` serves the field it
+  names, converted from that one's answer under the same guards. The schema left it out, and
+  since 7.0.14 it did not compile. It is refused where it names no field or no type, or says
+  `owned`, which left the field out in silence, on a `#[query]`, a `#[mutation]` or a
+  `#[subscription]`, and where `into` spells a `Model`. A second `#[graphql(…)]` on a method or
+  an argument is read as the first is, where rustc refused it.
+  ([Deriving a second field](https://nestrs.dev/main/graphql/#deriving-a-second-field))
+  **Breaking** for one of the first (upgrading, step 47).
+- A query or a mutation answers a slice lent as long as the program, `&'static [&'static str]`,
+  in an `Option`, a `Vec` or another such slice too. It did not compile (`E0477`).
+- A refusal under several policies names the fewest scopes that open what each refusing one
+  lacks, where it named none and the client could not tell that a wider token would do.
+  ([Answering a token that is too narrow](https://nestrs.dev/main/authz/#answering-a-token-that-is-too-narrow))
+- A write refused at a site gated on `Manage` names each column one of its actions refuses,
+  where it named the first refusing action's alone.
 - A percent-encoded resource, or one with a slash before its query, is served at the URL
   its challenge advertises, where it answered `404`.
   ([Serving a resource with a path](https://nestrs.dev/main/oauth-resource/#serving-a-resource-with-a-path))

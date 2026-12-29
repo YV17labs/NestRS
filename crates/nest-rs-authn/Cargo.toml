@@ -83,6 +83,8 @@ figment = { workspace = true, features = ["test"] }
 # the GraphQL POST, the MCP POST, the WS upgrade — each booted as an app binds
 # it.
 nest-rs-graphql = { path = "../nest-rs-graphql" }
+# A gated unit's class gate, which refuses a caller a strategy found no credential of.
+nest-rs-authz = { path = "../nest-rs-authz", features = ["graphql"] }
 nest-rs-mcp = { path = "../nest-rs-mcp" }
 nest-rs-ws = { path = "../nest-rs-ws" }
 

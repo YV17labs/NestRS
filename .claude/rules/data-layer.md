@@ -95,9 +95,9 @@ calls.
 
 **No public function widens the unit it runs in.**
 `nest_rs::authz::with_ability` only narrows — the intersection with the
-ability the unit holds, the given one in a job, which holds none, nothing in
-a request no guard authorized — and the ability is ambient through a type only
-`nest-rs-authz` builds, so the ability guard is the one place it comes from
+ability the unit holds, or a guard attaches inside, the given one in a job, which
+holds none, nothing in a request no guard authorized — and the ability is ambient
+through a type only `nest-rs-authz` builds, so the ability guard is the one place it comes from
 (held by types). A unit `run_unit` opens inside a request runs under the
 request's scope whatever its spec declares, and a capture re-entered inside
 another unit (`RequestContinuation::scope` and `enter`, `TaskContext::carry`)
@@ -391,9 +391,9 @@ subscriber, and an item a refusal makes — a row, a list's, or one inside an
 arrives, its row answering no column. A `belongs_to` reads its
 link off the judged row, so a key the grant withholds reads `null`; a `has_many`
 groups its children by their key in the batch, its `#[expose]` its visible
-opening. An MCP tool's answer is written inside its site; a GraphQL root field's,
-which async-graphql resolves once the field's unit ended, resolves under what that
-unit judged its rows by (`nest_rs_graphql::__private::FieldAnswer`, through core's
+opening. An MCP tool's answer is written inside its site; a GraphQL field's, root or
+nested, which async-graphql resolves once the field returned, resolves under what it
+judged its rows by (`nest_rs_graphql::__private::FieldAnswer`, through core's
 `AnswerContext`, what crosses into a `Continuation::Answer`: the ability alone) — the
 field resolvers below it, the batches it reads and a subscription's items included —
 so an ability the field's own guards attached answers as one its request carried.
@@ -408,11 +408,15 @@ and a refusal a scalar meets serializing a row (async-graphql's `Json`, which wr
 
 **A dispatched method answers no `Model`**, `#[expose]`d or not, held by rustc: every
 type its return type spells is asked of `nest_rs_core::__private::RowProbe`, a
-route's `#[api(response = T)]` included. **What no type tells stays the body's
+route's `#[api(response = T)]` and a GraphQL `derived` field's `into` included, and
+opened as deep as it holds another, so an alias hides none. An edge says what its own
+wrappers hold by implementing `Holds<ItsView>`, and a new wrapper of an answer takes
+one. **What no type tells stays the body's
 visible line**: a column a body reads off a whole `Model` and answers as its own
-value — `initials(row.name)`, `row.email` in a DTO — and a row a body serializes by
-hand (`serde_json::to_value`, a push, a DTO field), read in review
-(`.claude/decisions/mask-provenance.md`, 2026-11-08).
+value — `initials(row.name)`, `row.email` in a DTO — a row a body serializes by
+hand (`serde_json::to_value`, a push), and one a DTO's field or an app's own generic
+wrapper holds, read in review
+(`.claude/decisions/mask-provenance.md`, 2026-11-08 and 2026-12-29).
 
 ## Extractors and the carried ability
 
@@ -441,15 +445,27 @@ dependency cycle.** What they guarantee:
   grant, `with_ability` being the line there, and `TestApp::unit` stands in for a unit
   naming its read.
 - **A dataloader batch** runs off-task under what its request carries into a
-  batch — the request's values, never one field's, and the pool — captured
-  where a field asks the loader; nothing is bound for it. A generated loader
-  answers wire rows, judged there for that request's caller. Where a root field's
-  own guards attached the ability its request did not carry, the batch carries it
-  too, and a query's or a mutation's answer and loader parameters read through
-  loaders of the field's own (`UnitLoaders`), so no other root field's keys join
-  a batch judged under it; a subscription's opening reads the request's, its
-  operation holding one root field — GraphQL §5.2.3.1, which async-graphql does
-  not hold, so a second is refused before either opens.
+  batch — the request's values, never one field's, and the pool — captured where
+  the request seeds its loaders (`RequestBatches`); nothing is bound for it. **Each
+  key carries what judges the code asking for it and the batch lacks**
+  (`AnswerContext::asked_of`), so a batch runs its method once for the keys asked
+  under each ability, in turn, a key whose asker's reads are withheld reads nothing,
+  and one group's error fails its own keys alone. No method starts once the
+  operation is gone. A generated loader answers wire rows, judged under its key's
+  ability. A field takes `nest_rs::graphql::DataLoader`, never async-graphql's.
+- **Every narrowing holds its rule sets side by side** (`Ability`): a guard over
+  another policy (`AuthzGuard<F>` beside another factory's, at one request or at a unit
+  it carries), one replayed under another principal at either, `with_ability`, a
+  capture re-entered. A row meets each one's condition, so a host opens nothing the
+  pool, its controller or its endpoint refuses, shows the columns each one alone shows,
+  and rules already held add none; the
+  sets are never multiplied out, capped nor dropped
+  (`.claude/decisions/repo-hands-out-no-connection.md`, 2026-12-29). The ability holds
+  the policies applied to it and whom each decided for, for whom it changes nothing again
+  (`AmbientAbility::holds_for`), and keeps what it was
+  narrowed to under each further one and each rules given (`narrowing.rs`), so the rows
+  under a policy share one ability and a batch; a visitor's is narrowed to visitor
+  rules.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

@@ -9,11 +9,14 @@ use nest_rs_authz::{AbilityBuilder, AbilityFactory, Action, Delete, Read};
 use nest_rs_core::{Layer, async_trait, injectable, module};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::EndpointGuards;
-use nest_rs_mcp::{McpAccess, McpError, McpModule, McpView, mcp, tools};
+use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::{LogCapture, TestApp, mcp::call_tool};
 
-use super::{assert_refused_at_the_request, rules_read};
-use crate::widget;
+use super::{
+    ActsAsTwoGuard, FirstGear, FirstGearHttp, OpenGuard, OpenRules, ReaderGuard, ReaderRules,
+    SignedInGuard, assert_refused_at_the_request, gear, gears, rules_read,
+};
+use crate::widget::{self, Widget};
 
 const PATH: &str = "/mcp/guard";
 
@@ -373,4 +376,330 @@ async fn an_operation_stating_no_posture_whose_ability_guard_sits_at_the_unit_al
         TestApp::for_module::<UndeclaredAtTheUnitModule>().await,
         "UndeclaredAtTheUnitTool::listed",
     );
+}
+
+/// Reads a widget, and withholds its name.
+#[injectable]
+#[derive(Default)]
+struct UnnamedRules;
+
+impl AbilityFactory for UnnamedRules {
+    type Actor = Actor;
+
+    fn define(&self, _actor: &Self::Actor, ability: &mut AbilityBuilder) {
+        ability
+            .can(Action::Read, widget::Entity)
+            .fields([widget::Column::Id]);
+    }
+}
+
+type UnnamedGuard = nest_rs_authz::AuthzGuard<UnnamedRules>;
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct Gears {
+    gears: Vec<Widget>,
+}
+
+#[mcp(path = "/mcp/guard")]
+#[derive(Clone, Default)]
+struct WholeTool;
+
+#[tools]
+impl WholeTool {
+    /// The widget, its name included.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn whole(&self) -> Result<Json<Widget>, McpError> {
+        Ok(Json(gear()))
+    }
+
+    /// The first widget, whole.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first_whole(&self) -> Result<Json<Gears>, McpError> {
+        Ok(Json(Gears { gears: gears() }))
+    }
+}
+
+#[mcp(path = "/mcp/guard")]
+#[use_guards(UnnamedGuard)]
+#[derive(Clone, Default)]
+struct UnnamedTool;
+
+#[tools]
+impl UnnamedTool {
+    /// The widget, its name withheld.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn unnamed(&self) -> Result<Json<Widget>, McpError> {
+        Ok(Json(gear()))
+    }
+
+    /// The first widget, its name withheld.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_interceptors(FirstGear)]
+    async fn first(&self) -> Result<Json<Gears>, McpError> {
+        Ok(Json(Gears { gears: gears() }))
+    }
+}
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+    FirstGear,
+    WholeTool,
+    UnnamedTool,
+])]
+struct UnnamedModule;
+
+/// Its endpoint's policy reads the name, and so does the path's other host.
+#[tokio::test]
+async fn a_column_a_host_s_policy_withholds_is_withheld_whatever_its_request_ran() {
+    let app = TestApp::for_module::<UnnamedModule>()
+        .await
+        .expect("a host binding its own policy boots");
+
+    let whole = call_tool(app.http(), PATH, "whole", None).await;
+    assert!(whole.contains(r#""name":"gear""#), "{whole}");
+    let unnamed = call_tool(app.http(), PATH, "unnamed", None).await;
+    assert!(unnamed.contains(r#""name":null"#), "{unnamed}");
+}
+
+/// An ability narrowed around an operation leaves its host's policy on, and never widens it.
+#[tokio::test]
+async fn an_ability_narrowed_around_an_operation_only_narrows_it() {
+    let app = TestApp::for_module::<UnnamedModule>()
+        .await
+        .expect("a host binding its own policy boots");
+
+    let whole = call_tool(app.http(), PATH, "first_whole", None).await;
+    assert!(
+        whole.contains(r#""gears":[{"id":1,"name":"gear"}]"#),
+        "{whole}"
+    );
+    let unnamed = call_tool(app.http(), PATH, "first", None).await;
+    assert!(
+        unnamed.contains(r#""gears":[{"id":1,"name":null}]"#),
+        "{unnamed}"
+    );
+}
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    GlobalGuards<(ActorGuard, AuthzGuard)>,
+    EndpointGuards<McpView, (UnnamedGuard,)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnnamedUnderThePool;
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    GlobalGuards<(ActorGuard, UnnamedGuard)>,
+    EndpointGuards<McpView, (AuthzGuard,)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnderTheUnnamedPool;
+
+#[module(providers = [
+    Rules,
+    UnnamedRules,
+    ActorGuard,
+    AuthzGuard,
+    UnnamedGuard,
+    EndpointGuards<McpView, (ActorGuard, UnnamedGuard, AuthzGuard)>,
+    FirstGear,
+    WholeTool,
+])]
+struct UnderBothAtTheEndpoint;
+
+/// The pool folds into the operation's chain after its request ran the endpoint's guards, and
+/// neither gives back what the other withheld, nor does the last of two the endpoint lists.
+#[tokio::test]
+async fn a_column_the_pool_s_policy_or_the_endpoint_s_withholds_is_withheld() {
+    for app in [
+        TestApp::for_module::<UnnamedUnderThePool>().await,
+        TestApp::for_module::<UnderTheUnnamedPool>().await,
+        TestApp::for_module::<UnderBothAtTheEndpoint>().await,
+    ] {
+        let app = app.expect("an endpoint naming its own policy boots under the pool");
+        let whole = call_tool(app.http(), PATH, "whole", None).await;
+        assert!(whole.contains(r#""name":null"#), "{whole}");
+    }
+}
+
+#[mcp(path = "/mcp/guard/replayed")]
+#[derive(Clone, Default)]
+struct ReplayedTool;
+
+#[tools]
+impl ReplayedTool {
+    /// The caller's own gears.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    async fn own(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+
+    /// The gears of the reader it names.
+    #[tool]
+    #[authorize(Read, widget::Entity)]
+    #[use_guards(ActsAsTwoGuard)]
+    #[force_guards(ReaderGuard)]
+    async fn replayed(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+}
+
+#[module(providers = [
+    ReaderRules,
+    SignedInGuard,
+    ActsAsTwoGuard,
+    ReaderGuard,
+    EndpointGuards<McpView, (SignedInGuard, ReaderGuard)>,
+    ReplayedTool,
+])]
+struct ReplayedModule;
+
+/// As at a route: the reader the tool names reads nothing the request's may.
+#[tokio::test]
+async fn a_guard_replayed_at_a_tool_under_another_principal_holds_the_rules_of_both() {
+    let app = TestApp::for_module::<ReplayedModule>()
+        .await
+        .expect("a tool replaying its ability guard boots");
+
+    let own = call_tool(app.http(), "/mcp/guard/replayed", "own", None).await;
+    assert!(own.contains("gear"), "{own}");
+    let replayed = call_tool(app.http(), "/mcp/guard/replayed", "replayed", None).await;
+    assert!(!replayed.contains("gear"), "{replayed}");
+}
+
+#[mcp(path = "/mcp/guard/given")]
+#[derive(Clone, Default)]
+struct GivenTool;
+
+#[tools]
+impl GivenTool {
+    /// Every gear the caller may read.
+    #[tool]
+    #[public(Read, widget::Entity)]
+    #[use_guards(OpenGuard)]
+    async fn listed(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+}
+
+#[module(
+    imports = [McpModule::for_root(McpAccess::Public)],
+    providers = [OpenRules, OpenGuard, FirstGearHttp, GivenTool],
+)]
+struct GivenModule;
+
+/// No ability guard runs at the request, so the rules given there wait for the tool's.
+#[tokio::test]
+async fn rules_given_around_an_mcp_request_hold_what_a_tool_s_guard_attaches() {
+    let app = TestApp::for_module::<GivenModule>()
+        .await
+        .expect("a public tool beside its ability guard boots");
+
+    let listed = call_tool(app.http(), "/mcp/guard/given", "listed", None).await;
+    let first = r#"[{\"id\":1,\"name\":\"gear\"}]"#;
+    assert!(listed.contains(first), "{listed}");
+}
+
+/// A handler over the protocol, whose tools pass through no operation of the framework's:
+/// what its request's guards attached is all that judges what it answers.
+mod by_hand {
+    use nest_rs_core::module;
+    use nest_rs_guards::GlobalGuards;
+    use nest_rs_http::EndpointGuards;
+    use nest_rs_mcp::model::{CallToolResult, ContentBlock};
+    use nest_rs_mcp::rmcp::{self, tool, tool_handler, tool_router};
+    use nest_rs_mcp::{McpError, McpView, ServerHandler, mcp};
+
+    use super::{ActorGuard, AuthzGuard, Rules, UnnamedGuard, UnnamedRules, gear};
+
+    #[mcp(path = "/mcp/guard/by-hand")]
+    #[derive(Clone)]
+    pub(super) struct ByHandTool;
+
+    #[tool_router]
+    impl ByHandTool {
+        #[tool(description = "The widget, its name included.")]
+        async fn whole(&self) -> Result<CallToolResult, McpError> {
+            let answered = serde_json::to_string(&gear())
+                .map_err(|refused| McpError::internal_error(refused.to_string(), None))?;
+            Ok(CallToolResult::success(vec![ContentBlock::text(answered)]))
+        }
+    }
+
+    #[tool_handler]
+    impl ServerHandler for ByHandTool {}
+
+    #[module(providers = [
+        Rules,
+        ActorGuard,
+        AuthzGuard,
+        EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderOne;
+
+    #[module(providers = [
+        Rules,
+        UnnamedRules,
+        ActorGuard,
+        AuthzGuard,
+        UnnamedGuard,
+        EndpointGuards<McpView, (ActorGuard, UnnamedGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderBoth;
+
+    #[module(providers = [
+        Rules,
+        UnnamedRules,
+        ActorGuard,
+        AuthzGuard,
+        UnnamedGuard,
+        GlobalGuards<(ActorGuard, UnnamedGuard)>,
+        EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderThePool;
+}
+
+/// The column one policy withholds is withheld whatever the other shows, though the last
+/// guard of the request shows it.
+#[tokio::test]
+async fn a_hand_written_handler_answers_what_both_policies_over_its_request_grant() {
+    let whole = async |app: nest_rs_core::anyhow::Result<TestApp>| {
+        let app = app.expect("a hand-written handler under its endpoint's guards boots");
+        call_tool(app.http(), "/mcp/guard/by-hand", "whole", None).await
+    };
+
+    let one = whole(TestApp::for_module::<by_hand::UnderOne>().await).await;
+    assert!(one.contains(r#"\"name\":\"gear\""#), "{one}");
+    for app in [
+        TestApp::for_module::<by_hand::UnderBoth>().await,
+        TestApp::for_module::<by_hand::UnderThePool>().await,
+    ] {
+        let both = whole(app).await;
+        assert!(both.contains(r#"\"name\":null"#), "{both}");
+    }
 }

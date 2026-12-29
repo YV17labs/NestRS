@@ -2,7 +2,12 @@
 
 use std::sync::Arc;
 
+use async_graphql::connection::{
+    Connection, ConnectionNameType, CursorType, EdgeNameType, NodesFieldSwitcherSealed,
+};
 use async_graphql::parser::types::OperationType;
+use async_graphql::{Json, ObjectType, OutputType};
+use nest_rs_core::__private::Holds;
 use nest_rs_core::{Edge, EdgeView, ServedAddress, UnitView};
 use nest_rs_http::CarriedView;
 
@@ -105,4 +110,33 @@ pub enum FieldRole {
     /// A `#[field_resolver]`, resolved under a root field's result once per
     /// parent: a field of a unit, never a unit of its own.
     Nested,
+}
+
+impl<T> Holds<GraphqlView> for Json<T> {
+    type Held = T;
+}
+
+impl<C, N, CF, EF, CN, EN, F> Holds<GraphqlView> for Connection<C, N, CF, EF, CN, EN, F>
+where
+    C: CursorType + Send + Sync,
+    N: OutputType,
+    CF: ObjectType,
+    EF: ObjectType,
+    CN: ConnectionNameType,
+    EN: EdgeNameType,
+    F: NodesFieldSwitcherSealed,
+{
+    type Held = N;
+}
+
+#[cfg(test)]
+mod tests {
+    use nest_rs_core::__private::RowProbe;
+
+    use super::*;
+
+    #[test]
+    fn a_json_scalar_is_opened() {
+        let _: RowProbe<str, GraphqlView> = RowProbe::<Json<Box<str>>, _>::new().held().held();
+    }
 }

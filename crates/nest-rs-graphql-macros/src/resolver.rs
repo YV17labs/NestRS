@@ -700,9 +700,7 @@ fn root_output(sig: &Signature, root: RootKind, gated: bool) -> syn::ReturnType 
     let value = returned(sig).value();
     let item: Type = match (root, &value) {
         (RootKind::Subscription, Type::ImplTrait(stream)) => stream_item(stream),
-        (RootKind::Subscription, _) if gated => syn::parse_quote_spanned! {value.span()=>
-            <#value as ::nest_rs_graphql::__private::AnsweredStream>::Item
-        },
+        (RootKind::Subscription, _) if gated => answered_item(&value),
         (RootKind::Subscription, _) => {
             return parse_quote!(
                 -> ::nest_rs_graphql::async_graphql::Result<
@@ -725,6 +723,13 @@ fn root_output(sig: &Signature, root: RootKind, gated: bool) -> syn::ReturnType 
             >,
         >
     )
+}
+
+/// The item of `value`, a stream a type names, read through `AnsweredStream`.
+fn answered_item(value: &Type) -> Type {
+    syn::parse_quote_spanned! {value.span()=>
+        <#value as ::nest_rs_graphql::__private::AnsweredStream>::Item
+    }
 }
 
 /// The item a `#[subscription]` returning the `impl` type `stream` yields, read
@@ -1200,11 +1205,22 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         let tail = tail_args(&sig);
         scoped_params.extend(scoped_types(&tail).map(|ty| (cfgs.clone(), ty)));
         let ambient = ambient_type_ids(tail.iter().map(|(_, ty, _)| ty));
+        let value = returned(&method.sig).value();
+        // An `impl Stream`'s own bound spells its item.
+        let item = (verb_attr.path().is_ident("subscription")
+            && !matches!(value, Type::ImplTrait(_)))
+        .then(|| answered_item(&value));
         let answers: Vec<&Type> = return_type(&method.sig.output)
             .into_iter()
             .chain(derived.iter().map(|field| &field.into))
+            .chain(&item)
             .collect();
-        sites.push(no_row_answered(&method_name, &cfgs, &answers));
+        sites.push(no_row_answered(
+            &method_name,
+            &cfgs,
+            &answers,
+            &quote!(::nest_rs_graphql::GraphqlView),
+        ));
         sites.push(no_tail_decoded(&method_name, &cfgs, &method.sig.inputs));
         if !verb_attr.path().is_ident("subscription") {
             answer_probes.extend(aliased_answer_probe(&method.sig, &cfgs));

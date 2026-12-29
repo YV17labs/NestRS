@@ -353,7 +353,7 @@ pub mod __private {
         ExtendedContext, RequestScopes, nested_continuation,
     };
     pub use crate::request_scope::AnswerContext;
-    pub use crate::row_probe::{CrossesAWire, RowProbe, RowProbeFallback};
+    pub use crate::row_probe::{CrossesAWire, Holds, RowProbe, RowProbeFallback};
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;

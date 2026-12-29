@@ -504,6 +504,100 @@ async fn the_dev_store_keeps_an_entity_header_a_presigned_put_did_not_sign() {
 }
 
 #[tokio::test]
+async fn an_object_is_served_under_the_cache_policy_its_upload_names_whichever_call_uploads() {
+    let s = storage().await;
+    let http = reqwest::Client::new();
+    let policy = "public, max-age=31536000, immutable";
+    let named = Put::new("image/webp").with_cache_control(policy);
+    let keys = ["bytes.webp", "stream.webp", "presigned.webp", "plain.webp"].map(unique);
+    let _deleting = deleting_each(&keys);
+    let [bytes, stream, presigned, plain] = &keys;
+    s.put_bytes(bytes, b"webp".to_vec(), &named)
+        .await
+        .expect("put_bytes");
+    s.put_stream(
+        stream,
+        &named,
+        futures_util::stream::iter([Ok(bytes::Bytes::from_static(b"webp"))]),
+    )
+    .await
+    .expect("put_stream");
+    let put = s
+        .presign_put(presigned, &named, Duration::from_secs(300))
+        .await
+        .expect("presign_put");
+    assert_eq!(answered(sent(&http, &put)).await, (StatusCode::OK, None));
+    s.put_bytes(plain, b"webp".to_vec(), &Put::new("image/webp"))
+        .await
+        .expect("put_bytes");
+
+    for (key, policy) in [
+        (bytes, Some(policy)),
+        (stream, Some(policy)),
+        (presigned, Some(policy)),
+        (plain, None),
+    ] {
+        let stored = s.head(key).await.expect("head").expect("object present");
+        assert_eq!(stored.cache_control.as_deref(), policy, "{key}");
+        let get = s
+            .presign_get(key, Duration::from_secs(300))
+            .await
+            .expect("presign_get");
+        let served = sent(&http, &get).send().await.expect("GET send");
+        assert_eq!(served.status(), StatusCode::OK, "{key}");
+        assert_eq!(
+            served.headers().get("cache-control").map(|v| v.as_bytes()),
+            policy.map(str::as_bytes),
+            "{key}"
+        );
+    }
+}
+
+/// What the dev container's RustFS does with each sending of a signed cache
+/// policy (`.claude/decisions/storage-port-by-url.md`): it keeps the policy
+/// signed, however spaced, and no other.
+#[tokio::test]
+async fn a_presigned_put_lands_under_the_cache_policy_it_signs_and_no_other() {
+    const SIGNED: &str = "public, max-age=31536000, immutable";
+    const RESPACED: &str = "public,  max-age=31536000,   immutable";
+    let s = storage().await;
+    let http = reqwest::Client::new();
+    let signed = Put::new("image/webp").with_cache_control(SIGNED);
+    let sendings: [(&[&str], Option<&str>); 6] = [
+        (&[SIGNED], Some(SIGNED)),
+        (&[RESPACED], Some(RESPACED)),
+        (&["no-store"], None),
+        (&[SIGNED, "no-store"], None),
+        (&["public", "max-age=31536000", "immutable"], None),
+        (&[], None),
+    ];
+    for (lines, kept) in sendings {
+        let key = unique("policy.webp");
+        let _deleting = deleting(&key);
+        let mut put = s
+            .presign_put(&key, &signed, Duration::from_secs(300))
+            .await
+            .expect("presign_put");
+        put.headers.retain(|(name, _)| name != "cache-control");
+        let upload = lines.iter().fold(sent(&http, &put), |upload, line| {
+            upload.header("cache-control", *line)
+        });
+        let (status, code) = answered(upload).await;
+        let answer = match kept {
+            Some(_) => (StatusCode::OK, None),
+            None => (StatusCode::FORBIDDEN, Some("SignatureDoesNotMatch")),
+        };
+        assert_eq!((status, code.as_deref()), answer, "{lines:?}");
+        let stored = s.head(&key).await.expect("head");
+        assert_eq!(
+            stored.and_then(|meta| meta.cache_control).as_deref(),
+            kept,
+            "{lines:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn put_stream_uploads_in_parts_and_keeps_the_content_type() {
     let s = storage().await;
     let http = reqwest::Client::new();

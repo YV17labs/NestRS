@@ -24,6 +24,13 @@ is the order to take its breaks in.
   environment it belongs to, the tenant that sent it) without encoding it into
   the key. ([Tagging an upload with user metadata](https://nestrs.dev/main/storage/#tagging-an-upload-with-user-metadata))
 
+- **`Put::with_cache_control`** stores an object under the `Cache-Control` its
+  store then serves it with, through all three calls, and
+  `ObjectMetadata::cache_control` reads it back: a rendition served from a
+  bucket is kept by the browser with no proxy adding the header. A presigned
+  `PUT` signs it, `public, max-age=31536000, immutable` included. (#186)
+  ([Naming a cache policy](https://nestrs.dev/main/storage/#naming-a-cache-policy))
+
 Thanks to HatemSaadallah, whose pull request (#31) brought user metadata stored
 beside an object and read back by `head`.
 
@@ -1750,12 +1757,13 @@ A developer runs it on their own machine, like every other provider
   `invalid_client` for instance, and no longer with the description the server wrote, which
   may repeat a credential.
 - `Storage::head`, `get_bytes` and `get_stream` read an object whatever its
-  `Cache-Control`, `Content-Disposition`, `Content-Encoding` or
-  `Content-Language` holds, which a presigned `PUT`'s uploader sets unsigned:
-  one outside visible ASCII failed all three.
-- `get_bytes` and `get_stream` read an object whatever its `Content-Type` and
-  user metadata hold, which neither returns; `head`, which returns them, still
-  fails on one outside visible ASCII, as `StorageError::Head`.
+  `Content-Disposition`, `Content-Encoding` or `Content-Language` holds, which
+  a presigned `PUT`'s uploader sets unsigned: one outside visible ASCII failed
+  all three.
+- `get_bytes` and `get_stream` read an object whatever its `Content-Type`,
+  `Cache-Control` and user metadata hold, which neither returns; `head`,
+  which returns them, still fails on one outside visible ASCII, as
+  `StorageError::Head`.
 - That failure's chain says which header the object holds unread — `S3: the
   object's user metadata holds a value outside visible ASCII, which this client
   cannot read` — where it ended on `S3`, and never the value.

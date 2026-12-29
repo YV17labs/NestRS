@@ -239,3 +239,25 @@ before the store whichever call took it.
   above).
 - **Only RustFS is run.** AWS S3 checks every signed header as SigV4 defines;
   another server is proved with the same table before the binding is relied on.
+
+## 2026-12-30 — a `Put` names a cache policy, signed spaces and commas included
+
+`Put::cache_control` is a field of the one value every upload takes, held to the
+content type's rule, and `head` reads it back. The limit above narrows: a
+presigned `PUT` naming a policy admits no other, and one naming none still
+cannot forbid it.
+
+- **`presign_put` takes a policy holding a space or a comma**, which it refuses
+  elsewhere. That refusal protects a value whose other sendings differ;
+  `Cache-Control` is a list (RFC 9111 §5.2, RFC 9110 §5.6.1), saying the same
+  however spaced or split over lines, so the signature binds its meaning.
+  RustFS 1.0.5 keeps a respaced policy as sent, and refuses another, a second
+  line or none (`403 SignatureDoesNotMatch`), as
+  `a_presigned_put_lands_under_the_cache_policy_it_signs_and_no_other` records.
+- **`head` fails on a policy outside visible ASCII**, as on a type: an unsigned
+  one is the uploader's to write where the store keeps it, and answering `None`
+  would say the object has none. RustFS refuses that upload (`400
+  InvalidArgument`), and a download reads the object whatever it holds.
+
+`Content-Disposition`, `Content-Language` and `Content-Encoding` are the
+family's others, each a field when an app needs it.

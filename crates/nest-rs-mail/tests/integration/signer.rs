@@ -10,11 +10,12 @@ use aws_lc_rs::signature::{
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use nest_rs_config::var_name;
 use nest_rs_core::{Instanced, Module, Secret, module};
 use nest_rs_mail::{MailConfig, MailDkim, MailMessage, MailModule, MailTransport, Mailer, mail};
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAuthority, printed};
 
-use crate::module::AcmeMailTransport;
+use crate::module::{AcmeMailTransport, UNREAD};
 use crate::smtp_peer::SmtpPeer;
 use crate::transports::smtp::{booted, certificate, dialling};
 use crate::{Newsletter, Recorder, WELCOME, sending};
@@ -316,6 +317,14 @@ async fn a_mailer_no_server_signs_for_sends_from_any_domain() {
         .expect("no signature to align with");
     assert_eq!(sent.accepted()[0].1, "news@letters.test");
     logs.expect_none(nest_rs_mail::TARGET, SIGNED);
+    let unread: Vec<_> = logs
+        .events()
+        .iter()
+        .filter(|line| line.message == UNREAD)
+        .map(|line| (line.field("instance"), line.field("variable")))
+        .collect();
+    let keys = ["DKIM_SELECTOR", "DKIM_KEY"];
+    assert_eq!(unread, keys.map(|key| (None, Some(var_name("mail", key)))));
 }
 
 #[tokio::test]
@@ -329,6 +338,7 @@ async fn a_fallback_that_signs_holds_the_sender_over_the_app_s_own_transport() {
     assert_eq!((sent.asked(), peer.connections()), (0, 0));
     let line = logs.expect_one(nest_rs_mail::TARGET, SIGNED);
     assert_eq!(line.field("instance"), None);
+    logs.expect_none(nest_rs_mail::TARGET, UNREAD);
 }
 
 #[tokio::test]

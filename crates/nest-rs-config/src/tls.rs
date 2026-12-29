@@ -91,6 +91,14 @@ impl ClientTls {
         self.authorities.is_none() && self.identity.is_none()
     }
 
+    /// Whether material is set for `setting`; a certificate and its key are set together.
+    pub const fn holds(&self, setting: TlsSetting) -> bool {
+        match setting {
+            TlsSetting::Authorities => self.authorities.is_some(),
+            TlsSetting::Certificate | TlsSetting::Key => self.identity.is_some(),
+        }
+    }
+
     /// Refuse material no handshake could use — no CERTIFICATE block, an
     /// authority rustls cannot anchor trust in, a key the process's provider
     /// cannot sign with, a certificate that is not the key's — naming `env`'s
@@ -775,6 +783,26 @@ mod tests {
                 && refused.contains("SPEC_ALL_TLS_CA_CERT"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn material_is_held_by_the_setting_that_names_it() {
+        const ALL: [TlsSetting; 3] = [
+            TlsSetting::Authorities,
+            TlsSetting::Certificate,
+            TlsSetting::Key,
+        ];
+        let presenting = presenting(CLIENT.cert.as_bytes(), CLIENT.key.as_bytes());
+        for (tls, held) in [
+            (ClientTls::default(), [false, false, false]),
+            (
+                ClientTls::new(Some(Material::inline(AUTHORITY.pem())), None),
+                [true, false, false],
+            ),
+            (presenting, [false, true, true]),
+        ] {
+            assert_eq!(ALL.map(|setting| tls.holds(setting)), held);
+        }
     }
 
     #[test]

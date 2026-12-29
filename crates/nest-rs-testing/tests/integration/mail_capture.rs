@@ -609,7 +609,9 @@ impl MailTransport for OwnDouble {
 async fn a_listed_transport_is_never_built_under_the_capture() {
     let listed = || {
         let config = || MailConfig {
-            url: "memory:///".into(),
+            url: "smtps://mail.test".into(),
+            username: "ada".into(),
+            password: "s3cr3t".into(),
             ..sending()
         };
         HeadlessApp::builder()
@@ -641,6 +643,7 @@ async fn a_listed_transport_is_never_built_under_the_capture() {
     let key = var_name("keyed_mail", "KEY");
     assert!(refused.contains(&key), "{refused}");
 
+    let logs = LogCapture::install();
     let double = Arc::new(OwnDouble::default());
     let app = listed()
         .mail_capture()
@@ -648,6 +651,7 @@ async fn a_listed_transport_is_never_built_under_the_capture() {
         .build_headless()
         .await
         .expect("the test's own double stays");
+    assert!(logs.events_at(tracing::Level::WARN).is_empty());
     let mailer = app.container().get::<Mailer>().expect("provided");
     mailer.send(published()).await.expect("taken");
     assert_eq!(double.taken.load(Ordering::SeqCst), 1);

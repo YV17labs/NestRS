@@ -202,18 +202,19 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Say that nothing reads the URL set beside a transport of the app's own.
+/// Name each setting nothing the mailer opens reads, beside a transport of the app's own:
+/// one environment may serve another binary that does, so none is refused.
 fn report_unread<I: Instance>(container: &Container, mailer: &Mailer<I>) -> anyhow::Result<()> {
     let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
     let config: &MailConfig = (*held).borrow();
-    if !config.url.trim().is_empty() {
-        let instance = mailer.own.instance();
+    let instance = mailer.own.instance();
+    for variable in config.unread(&instance.reader(), mailer.signs())? {
         tracing::warn!(
             target: TARGET,
             instance = instance.name(),
-            variable = instance.reader().var_name(MailConfig::URL.key()).as_str(),
+            variable = variable.as_str(),
             backend = %mailer.own.backend(),
-            "the mailer's URL is read by nothing: the app binds a transport of its own",
+            "nothing the mailer opens reads this setting: the app binds a transport of its own",
         );
     }
     Ok(())
@@ -392,11 +393,15 @@ impl<I> Mailer<I> {
         std::iter::once(&self.own).chain(self.fallbacks.get().into_iter().flatten())
     }
 
-    /// What signs its mails, where a server that signs may take them: a transport of the
-    /// app's own signs for itself.
+    /// Whether a server that signs may take its mails: a transport of the app's own signs
+    /// for itself.
+    fn signs(&self) -> bool {
+        self.servers().any(|server| !server.is_the_apps())
+    }
+
+    /// What signs its mails, where any server would.
     fn signer(&self) -> Option<&MailSigner> {
-        let signer = self.signer.as_deref()?;
-        self.servers().any(|it| !it.is_the_apps()).then_some(signer)
+        self.signer.as_deref().filter(|_| self.signs())
     }
 
     fn is_own(&self, carrier: &Arc<MailCarrier>) -> bool {

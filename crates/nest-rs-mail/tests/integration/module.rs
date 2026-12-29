@@ -12,8 +12,9 @@ use nest_rs_mail::{
     BACKEND_REMEDY, MailConfig, MailDelivery, MailDkim, MailError, MailMessage, MailModule,
     MailReceipt, MailTransport, Mailer,
 };
-use nest_rs_testing::{HeadlessApp, LogCapture, printed};
+use nest_rs_testing::{HeadlessApp, LogCapture, TestAuthority, printed};
 
+use crate::transports::smtp::signing_in;
 use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending, stopped};
 
 /// A vendor's transport, for any mailer, over whatever the vendor's own client is.
@@ -302,8 +303,8 @@ async fn a_transport_listed_for_a_named_mailer_is_that_one_s_alone() {
     assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
 }
 
-const URL_UNREAD: &str =
-    "the mailer's URL is read by nothing: the app binds a transport of its own";
+pub(crate) const UNREAD: &str =
+    "nothing the mailer opens reads this setting: the app binds a transport of its own";
 
 #[module(
     imports = [MailModule, MailModule::for_root((Newsletter, in_memory()))],
@@ -329,10 +330,19 @@ async fn a_transport_serving_two_mailers_is_closed_once_for_each() {
 }
 
 #[tokio::test]
-async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
+async fn each_setting_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
+    let of_a_server = || MailConfig {
+        url: "smtps://marked.test".into(),
+        hostname: Some("marked.acme.test".into()),
+        tls: TestAuthority::new().client_tls(),
+        connect_timeout: Duration::from_secs(3),
+        max_connections: 3,
+        send_timeout: Duration::from_secs(12),
+        ..signing_in(sending())
+    };
     let logs = LogCapture::install();
     HeadlessApp::builder()
-        .provide(in_memory())
+        .provide(of_a_server())
         .provide(Recorder::default())
         .module::<ListedForBoth>()
         .build_headless()
@@ -341,7 +351,7 @@ async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
     let said: Vec<_> = logs
         .events()
         .into_iter()
-        .filter(|line| line.message == URL_UNREAD)
+        .filter(|line| line.message == UNREAD)
         .map(|line| {
             assert_eq!(
                 (line.level.as_str(), &*line.target),
@@ -351,13 +361,24 @@ async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
             (line.field("instance"), line.field("variable"))
         })
         .collect();
-    assert_eq!(said.len(), 2, "once a mailer: {said:?}");
-    for (instance, namespace) in [(None, "mail"), (Some("newsletter"), "mail__newsletter")] {
-        let variable = var_name(namespace, "URL");
-        let line = (instance.map(str::to_owned), Some(variable));
+    let of_the_default = [
+        "URL",
+        "HOSTNAME",
+        "USERNAME",
+        "PASSWORD",
+        "TLS_CA_CERT",
+        "CONNECT_TIMEOUT_SECS",
+    ]
+    .map(|key| (None, Some(var_name("mail", key))));
+    let named = Some("newsletter".to_owned());
+    let of_the_named = (named, Some(var_name("mail__newsletter", "URL")));
+    assert_eq!(said.len(), of_the_default.len() + 1, "{said:?}");
+    for line in of_the_default.into_iter().chain([of_the_named]) {
         assert!(said.contains(&line), "{line:?} in {said:?}");
     }
-    assert!(!logs.quotes("memory:"), "a line quotes the URL");
+    for quoted in ["marked", "Password", "memory:", "BEGIN CERTIFICATE"] {
+        assert!(!logs.quotes(quoted), "a line quotes {quoted}");
+    }
 
     let blank = MailConfig {
         url: "  ".into(),
@@ -371,11 +392,18 @@ async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
         HeadlessApp::builder()
             .provide(in_memory())
             .module::<MailModule>(),
+        HeadlessApp::builder()
+            .provide(of_a_server())
+            .module::<MailModule>(),
+        HeadlessApp::builder()
+            .provide(of_a_server())
+            .override_dyn::<dyn MailTransport>(Arc::new(Recorder::default()))
+            .module::<MailModule>(),
     ] {
         let booted = app.provide(Recorder::default()).build_headless().await;
         booted.expect("boots");
     }
-    logs.expect_none(nest_rs_mail::TARGET, URL_UNREAD);
+    logs.expect_none(nest_rs_mail::TARGET, UNREAD);
 }
 
 /// Another vendor's.

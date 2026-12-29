@@ -5,7 +5,8 @@ use std::time::Duration;
 use lettre::transport::smtp::extension::ClientId;
 use nest_rs_config::{
     Bound, BoundedSetting, ClientTls, Config, ConfigError, ConfigField as _, ConfigService,
-    CountBounds, DurationBounds, Environment, Field, Floor, Setting, config, endpoint_shown,
+    CountBounds, DurationBounds, Environment, Field, Floor, Setting, TlsSetting, config,
+    endpoint_shown,
 };
 use nest_rs_core::Secret;
 use url::Host;
@@ -28,7 +29,8 @@ const WITHIN_A_SEND: Bound = Bound::new(5 * 60, "the whole send waits no longer"
 ///
 /// `Default` names neither, since both are the deployment's: a boot reading no
 /// sender is refused, and so is one naming no server, but where the app or a test
-/// binds a transport of its own.
+/// binds a transport of its own. Beside such a transport nothing the mailer opens reads
+/// what a mail server alone needs, and the boot names each such setting left set.
 #[config(namespace = "mail", from_env = "manual")]
 #[derive(Clone)]
 pub struct MailConfig {
@@ -38,8 +40,7 @@ pub struct MailConfig {
     /// whose server is off the loopback. The certificate and its host are always
     /// verified. In a declared development or test profile alone, `file:///` keeps each
     /// mail in `target/mail/`, or in the folder it names, for a browser to show, and
-    /// `memory:///` keeps none. Blank is unset. Where the app binds a transport of its own
-    /// nothing reads it, which the boot then says.
+    /// `memory:///` keeps none. Blank is unset.
     pub url: String,
     /// Who a mail is from when it names no sender of its own, `ada@acme.test` or
     /// `Acme <no-reply@acme.test>`.
@@ -345,6 +346,62 @@ impl MailConfig {
         Ok(Some(backend))
     }
 
+    /// Each setting a mail server alone reads, by its key, and whether this config holds
+    /// it, two bounds aside.
+    fn server_settings(&self) -> [(&'static str, bool); 16] {
+        let Self {
+            oauth, tls, dkim, ..
+        } = self;
+        let is_set = |text: &str| !text.trim().is_empty();
+        let material = |setting: TlsSetting| (setting.key(), tls.holds(setting));
+        [
+            (Self::HOSTNAME.key(), self.hostname.is_some()),
+            (Self::USERNAME.key(), held(&self.username)),
+            (Self::PASSWORD.key(), held(&self.password)),
+            (MailOAuth::TOKEN_URL, is_set(&oauth.token_url)),
+            (MailOAuth::CLIENT_ID, is_set(&oauth.client_id)),
+            (MailOAuth::CLIENT_SECRET, held(&oauth.client_secret)),
+            (MailOAuth::SCOPES, !oauth.scopes.is_empty()),
+            (MailOAuth::REFRESH_TOKEN, held(&oauth.refresh_token)),
+            material(TlsSetting::Authorities),
+            material(TlsSetting::Certificate),
+            material(TlsSetting::Key),
+            (MailDkim::SELECTOR, is_set(&dkim.selector)),
+            (MailDkim::KEY, held(&dkim.key)),
+            (MailDkim::DOMAIN, is_set(&dkim.domain)),
+            (MailDkim::SECOND_SELECTOR, is_set(&dkim.second_selector)),
+            (MailDkim::SECOND_KEY, held(&dkim.second_key)),
+        ]
+    }
+
+    /// The variable of each setting nothing reads where the mailer sends by a transport of
+    /// the app's own, set in code included; the DKIM keys still count where a server that
+    /// `signs` may take its mails.
+    pub(crate) fn unread(
+        &self,
+        env: &ConfigService,
+        signs: bool,
+    ) -> nest_rs_config::Result<Vec<String>> {
+        let url = (Self::URL.key(), !self.url.trim().is_empty());
+        let mut unread: Vec<_> = std::iter::once(url)
+            .chain(self.server_settings())
+            .filter(|(key, held)| *held && !(signs && key.starts_with("DKIM_")))
+            .map(|(key, _)| env.var_name(key))
+            .collect();
+        let default = Self::default();
+        let connect = (self.connect_timeout, default.connect_timeout);
+        let command = (self.command_timeout, default.command_timeout);
+        for (bound, (value, default)) in [
+            (Self::CONNECT_TIMEOUT, connect),
+            (Self::COMMAND_TIMEOUT, command),
+        ] {
+            if value != default || is_set_in(env, bound)? {
+                unread.push(bound.var(env.namespace()));
+            }
+        }
+        Ok(unread)
+    }
+
     /// Refuse a bound of the exchange the whole send's would always meet first.
     fn refuse_past_the_send(
         &self,
@@ -432,42 +489,34 @@ pub(crate) fn resolve_credential(
     }
 }
 
-/// What a mailer reads of its mail server, and of no other URL, two bounds aside.
-const SMTP_KEYS: [&str; 18] = [
-    MailConfig::HOSTNAME.key(),
-    MailConfig::FALLBACK.key(),
-    MailConfig::USERNAME.key(),
-    MailConfig::PASSWORD.key(),
-    MailOAuth::TOKEN_URL,
-    MailOAuth::CLIENT_ID,
-    MailOAuth::CLIENT_SECRET,
-    MailOAuth::SCOPES,
-    MailOAuth::REFRESH_TOKEN,
-    "TLS_CA_CERT",
-    "TLS_CERT",
-    "TLS_KEY",
-    MailDkim::SELECTOR,
-    MailDkim::KEY,
-    MailDkim::DOMAIN,
-    MailDkim::SECOND_SELECTOR,
-    MailDkim::SECOND_KEY,
-    MailConfig::MAX_CONNECTIONS.field().key(),
-];
+/// Each setting refused beside a URL that sends nothing, two bounds aside.
+fn smtp_keys() -> impl Iterator<Item = &'static str> {
+    let of_a_server = MailConfig::default().server_settings();
+    of_a_server.into_iter().map(|(key, _)| key).chain([
+        MailConfig::FALLBACK.key(),
+        MailConfig::MAX_CONNECTIONS.field().key(),
+    ])
+}
+
+/// Whether the environment sets `bound`, to its default included.
+fn is_set_in(env: &ConfigService, bound: BoundedSetting<Duration>) -> nest_rs_config::Result<bool> {
+    // Over no base, what is read is what the environment set.
+    let set = BoundedSetting::<Option<Duration>>::new(bound.bounds(), bound.field());
+    Ok(set.read(env, None)?.is_some())
+}
 
 /// Refuse a setting of a mail server the environment set beside a URL that names none,
 /// naming the first one set.
 fn refuse_smtp_settings(env: &ConfigService) -> nest_rs_config::Result<()> {
     const UNREAD: &str = "is set beside a URL that sends nothing and reads none of it: unset it, \
                           or name the mail server";
-    for key in SMTP_KEYS {
+    for key in smtp_keys() {
         if let Some(set) = env.setting(key)? {
             return Err(set.refuse(UNREAD));
         }
     }
     for bound in [MailConfig::CONNECT_TIMEOUT, MailConfig::COMMAND_TIMEOUT] {
-        // Over no base, what is read is what the environment set.
-        let set = BoundedSetting::<Option<Duration>>::new(bound.bounds(), bound.field());
-        if set.read(env, None)?.is_some() {
+        if is_set_in(env, bound)? {
             return Err(ConfigError::parse(bound.var(env.namespace()), UNREAD));
         }
     }
@@ -494,7 +543,7 @@ fn refuse_deployed(env: &ConfigService, named: &str) -> nest_rs_config::Result<(
 
 #[cfg(test)]
 mod tests {
-    use nest_rs_config::var_name;
+    use nest_rs_config::{Material, TlsIdentity, var_name};
 
     use super::*;
 
@@ -666,9 +715,9 @@ mod tests {
     fn an_smtp_setting_beside_memory_is_refused_in_every_profile() {
         for profile in ["development", "test"] {
             under(Some(profile), || {
-                let texts = SMTP_KEYS.map(|key| (key, "s3cr3t"));
+                let texts = smtp_keys().map(|key| (key, "s3cr3t"));
                 let bounds = [("CONNECT_TIMEOUT_SECS", "3"), ("COMMAND_TIMEOUT_SECS", "3")];
-                for (key, value) in texts.into_iter().chain(bounds) {
+                for (key, value) in texts.chain(bounds) {
                     let memory = [("FROM", "no-reply@acme.test"), ("URL", "memory:///")];
                     let refused = read(&[memory[0], memory[1], (key, value)]).expect_err(key);
                     assert!(refused.contains("is set beside a URL"), "{refused}");
@@ -677,6 +726,105 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn each_setting_of_a_mail_server_is_named_where_no_server_reads_it() {
+        const SERVER: [&str; 14] = [
+            "URL",
+            "HOSTNAME",
+            "USERNAME",
+            "PASSWORD",
+            "OAUTH_TOKEN_URL",
+            "OAUTH_CLIENT_ID",
+            "OAUTH_CLIENT_SECRET",
+            "OAUTH_SCOPES",
+            "OAUTH_REFRESH_TOKEN",
+            "TLS_CA_CERT",
+            "TLS_CERT",
+            "TLS_KEY",
+            "CONNECT_TIMEOUT_SECS",
+            "COMMAND_TIMEOUT_SECS",
+        ];
+        const DKIM: [&str; 5] = [
+            "DKIM_SELECTOR",
+            "DKIM_KEY",
+            "DKIM_DOMAIN",
+            "DKIM_SECOND_SELECTOR",
+            "DKIM_SECOND_KEY",
+        ];
+        let authority = nest_rs_testing::TestAuthority::new();
+        let presented = authority.client("mail");
+        let secret = || Secret::new("s3cr3t".to_owned());
+        let config = MailConfig {
+            url: "smtps://mail.test".into(),
+            from: "no-reply@acme.test".parse().ok(),
+            hostname: Some("app.acme.test".into()),
+            return_path: "bounces@acme.test".parse().ok(),
+            reply_to: "help@acme.test".parse().ok(),
+            headers: BTreeMap::from([("X-Tag".to_owned(), "a".to_owned())]),
+            redirect_to: MailRedirect::To("ops@acme.test".parse().expect("an address")),
+            fallback: Some("backup".into()),
+            username: secret(),
+            password: secret(),
+            oauth: MailOAuth {
+                token_url: "https://acme.test/token".into(),
+                client_id: "app".into(),
+                client_secret: secret(),
+                scopes: vec!["mail".into()],
+                refresh_token: secret(),
+            },
+            tls: authority.client_tls().overlaid(
+                None,
+                Some(TlsIdentity::new(
+                    Material::inline(presented.cert),
+                    Material::inline(presented.key),
+                )),
+            ),
+            dkim: MailDkim {
+                selector: "s2026".into(),
+                key: secret(),
+                domain: "acme.test".into(),
+                second_selector: "s2027".into(),
+                second_key: secret(),
+            },
+            max_connections: 3,
+            connect_timeout: Duration::from_secs(3),
+            command_timeout: Duration::from_secs(3),
+            send_timeout: Duration::from_secs(12),
+        };
+        let unread = |config: &MailConfig, signs| {
+            let mut said = config.unread(&env(), signs).expect("readable");
+            said.sort();
+            said
+        };
+        let named = |keys: &[&str]| {
+            let mut named: Vec<_> = keys.iter().map(|key| var_name("mail", key)).collect();
+            named.sort();
+            named
+        };
+        assert_eq!(unread(&config, true), named(&SERVER));
+        assert_eq!(
+            unread(&config, false),
+            named(&[&SERVER[..], &DKIM].concat())
+        );
+
+        let blank = MailConfig {
+            url: " ".into(),
+            username: Secret::new(" ".to_owned()),
+            dkim: MailDkim {
+                selector: " ".into(),
+                ..MailDkim::default()
+            },
+            ..MailConfig::default()
+        };
+        for unset in [MailConfig::default(), blank] {
+            assert_eq!(unread(&unset, false), [""; 0]);
+        }
+        // Set to what it is by default, a bound is set all the same.
+        let set = ConfigService::with_vars("mail", [("CONNECT_TIMEOUT_SECS", "5")]);
+        let said = MailConfig::default().unread(&set, false).expect("readable");
+        assert_eq!(said, named(&["CONNECT_TIMEOUT_SECS"]));
     }
 
     #[test]

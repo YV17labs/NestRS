@@ -675,9 +675,10 @@ A `#[field_resolver]` runs its host's guards too, so what a root field had is ev
 answer is a `FieldAnswer`, and its loaders are those of its judgement (`JudgedLoaders`), one set
 for the fields of an operation under the very same ability, in place of one for each root field.
 A subscription reads them too: they live as long as its operation.
-A `#[field_resolver]` answering a `&'static [_]` whose items name a lifetime, `&'static str` or
-`Cow<'static, str>`, is the one left bare, rustc proving no `Send` future of it behind a wrapper
-(E0477): what it selects resolves under its parent's ability.
+No field is left out: rustc proves no `Send` future of a wrapped `&'static [_]` whose items name
+a lifetime, `&'static str` or `Cow<'static, Post>` (E0477), so a field answers the list of what
+the slice lends, `Vec<&'static _>`, on a root as under one. Answered bare, its rows resolved
+under the parent's ability, past its own guard.
 
 **Refused: the host's own policy in place of its request's.** It opens what the endpoint refuses.
 

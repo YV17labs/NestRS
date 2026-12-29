@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -371,6 +372,14 @@ fn card_of(gear: Widget) -> String {
     serde_json::to_string(&gear).expect("a widget writes")
 }
 
+/// The racks a field lends, as long as the program.
+static LENT: [&Rack; 1] = [&Rack { id: 1 }];
+static BORROWED: [Cow<'static, Rack>; 1] = [Cow::Borrowed(&Rack { id: 1 })];
+
+fn count_of(lent: &'static [&'static Rack]) -> usize {
+    lent.len()
+}
+
 /// A rack's label, its fields lent to the rack.
 #[derive(SimpleObject)]
 struct Plate {
@@ -395,6 +404,20 @@ impl RacksResolver {
     #[authorize(Read, widget::Entity)]
     async fn racks(&self, n: i32) -> Vec<Rack> {
         (0..n).map(|id| Rack { id }).collect()
+    }
+
+    #[query]
+    #[public]
+    async fn open_sizes(&self) -> &'static [&'static str] {
+        &["small", "large"]
+    }
+
+    #[query]
+    #[public]
+    async fn open_grid(
+        &self,
+    ) -> Result<Option<&'static [&'static [Option<&'static str>]]>, Infallible> {
+        Ok(Some(&[&[Some("a"), None], &[]]))
     }
 
     #[query]
@@ -509,6 +532,35 @@ impl RacksResolver {
     async fn sizes(&self, parent: &Rack) -> &'static [&'static str] {
         let _ = parent;
         &["small", "large"]
+    }
+
+    /// Built under whatever ability its enclosing field left.
+    #[field_resolver]
+    async fn gear_here(&self, parent: &Rack) -> Widget {
+        let _ = parent;
+        gear()
+    }
+
+    #[field_resolver]
+    #[use_guards(NamelessGuard)]
+    #[graphql(derived(name = "lent_count", into = "usize", with = "count_of"))]
+    async fn nameless_lent(&self, parent: &Rack) -> &'static [&'static Rack] {
+        let _ = parent;
+        &LENT
+    }
+
+    #[field_resolver]
+    #[use_guards(NamelessGuard)]
+    async fn nameless_borrowed(&self, parent: &Rack) -> &'static [Cow<'static, Rack>] {
+        let _ = parent;
+        &BORROWED
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant_lent(&self, parent: &Rack) -> &'static [&'static Rack] {
+        let _ = parent;
+        &LENT
     }
 
     #[field_resolver]
@@ -828,6 +880,43 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
                 "finishes": ["matte"],
             },
         ] } }),
+    );
+}
+
+/// What a field lends as long as the program resolves under its own guard and interceptor, as
+/// what it builds does.
+#[tokio::test]
+async fn a_list_a_field_lends_answers_under_what_that_field_holds() {
+    let app = app().await;
+
+    let nameless = json!([{ "gearHere": { "id": 1, "name": null } }]);
+    let answered = query(
+        &app,
+        "reader",
+        "{ racks(n: 1) {
+            namelessLent { gearHere { id name } }
+            namelessBorrowed { gearHere { id name } }
+            lentCount
+            tenant { condition }
+            tenantLent { condition }
+        } }",
+    )
+    .await;
+    let rack = &answered["data"]["racks"][0];
+    assert_eq!(rack["namelessLent"], nameless, "{answered}");
+    assert_eq!(rack["namelessBorrowed"], nameless, "{answered}");
+    assert_eq!(rack["lentCount"], 1, "{answered}");
+    assert_eq!(rack["tenantLent"], json!([rack["tenant"]]), "{answered}");
+}
+
+#[tokio::test]
+async fn an_operation_answers_a_list_lent_as_long_as_the_program() {
+    assert_eq!(
+        query(&app().await, "", "{ openSizes openGrid }").await,
+        json!({ "data": {
+            "openSizes": ["small", "large"],
+            "openGrid": [["a", null], []],
+        } }),
     );
 }
 

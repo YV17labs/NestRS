@@ -1855,6 +1855,8 @@ A developer runs it on their own machine, like every other provider
   an argument is read as the first is, where rustc refused it.
   ([Deriving a second field](https://nestrs.dev/main/graphql/#deriving-a-second-field))
   **Breaking** for one of the first (upgrading, step 46).
+- An operation answers a slice lent as long as the program, `&'static [&'static str]`, in an
+  `Option`, a `Vec` or another such slice too. It did not compile (`E0477`).
 - A refusal under several policies names the fewest scopes that open what each refusing one
   lacks, where it named none and the client could not tell that a wider token would do.
   ([Answering a token that is too narrow](https://nestrs.dev/main/authz/#answering-a-token-that-is-too-narrow))

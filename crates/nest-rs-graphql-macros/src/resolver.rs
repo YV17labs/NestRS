@@ -709,6 +709,7 @@ fn root_output(sig: &Signature, root: RootKind, gated: bool) -> syn::ReturnType 
             );
         }
         (RootKind::Query | RootKind::Mutation, _) => {
+            let (value, _) = held_answer(&value, TokenStream2::new());
             return parse_quote!(
                 -> ::nest_rs_graphql::async_graphql::Result<
                     ::nest_rs_graphql::__private::FieldAnswer<#value>,
@@ -1564,13 +1565,16 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
             };
             // Captured inside the unit: what its guards attached judged the rows the
             // answer holds, and async-graphql resolves that answer once the unit ended.
-            let answer = match root_kind {
-                RootKind::Subscription => quote!(FieldAnswers),
-                RootKind::Query | RootKind::Mutation => quote!(FieldAnswer),
+            let (wrapper, answer) = match root_kind {
+                RootKind::Subscription => (quote!(FieldAnswers), quote!(__answer)),
+                RootKind::Query | RootKind::Mutation => (
+                    quote!(FieldAnswer),
+                    held_answer(&returned(&sig).value(), quote!(__answer)).1,
+                ),
             };
             let body = quote! {
                 ::core::result::Result::map(#body, |__answer| {
-                    ::nest_rs_graphql::__private::#answer::new(__answer)
+                    ::nest_rs_graphql::__private::#wrapper::new(#answer)
                 })
             };
             let pipe_prelude = piped.iter().map(|pa| {
@@ -1891,24 +1895,68 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
         .collect()
 }
 
-/// Whether `ty` holds a `&'static [_]` whose items name a lifetime, which rustc proves no
-/// `Send` future of behind a wrapper (E0477): a field answers it bare, so what it selects
-/// below resolves under what resolves the field, never under its own guards' ability.
-fn holds_static_references(ty: &Type) -> bool {
+/// What a field answers in place of a `&'static [_]` whose items name a lifetime, which rustc
+/// proves no `Send` future of behind a wrapper (E0477): the list of its items, each still lent.
+struct Unlent {
+    ty: Type,
+    /// Makes it of the value the method answers, a closure.
+    by: TokenStream2,
+}
+
+/// `ty` with each such slice it holds listed, or `None` where it holds none this reads: a slice
+/// itself, one in an `Option` or a `Vec`, or one in such a slice.
+fn unlent(ty: &Type) -> Option<Unlent> {
     match ty {
-        Type::Reference(lent) => {
-            lent.lifetime
+        Type::Reference(lent)
+            if lent
+                .lifetime
                 .as_ref()
-                .is_some_and(|of| of.ident == "static")
-                && matches!(&*lent.elem, Type::Slice(slice) if borrows(slice.elem.to_token_stream()))
+                .is_some_and(|of| of.ident == "static") =>
+        {
+            let Type::Slice(slice) = &*lent.elem else {
+                return None;
+            };
+            let item = &*slice.elem;
+            if let Some(Unlent { ty: inner, by }) = copied(item).then(|| unlent(item)).flatten() {
+                return Some(Unlent {
+                    ty: parse_quote!(::std::vec::Vec<#inner>),
+                    by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(__lent.iter().copied().map(#by))),
+                });
+            }
+            borrows(item.to_token_stream()).then(|| Unlent {
+                ty: parse_quote!(::std::vec::Vec<&'static #item>),
+                by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(__lent)),
+            })
         }
-        Type::Path(path) => path.path.segments.iter().any(|segment| {
-            matches!(&segment.arguments, PathArguments::AngleBracketed(generics)
-            if generics.args.iter().any(|arg| {
-                matches!(arg, GenericArgument::Type(ty) if holds_static_references(ty))
-            }))
-        }),
-        _ => false,
+        Type::Path(_) => {
+            if let Some(Unlent { ty: inner, by }) =
+                nth_generic_type(ty, "Option", 0).and_then(unlent)
+            {
+                return Some(Unlent {
+                    ty: parse_quote!(::core::option::Option<#inner>),
+                    by: quote!(|__held: #ty| __held.map(#by)),
+                });
+            }
+            let Unlent { ty: inner, by } = nth_generic_type(ty, "Vec", 0).and_then(unlent)?;
+            Some(Unlent {
+                ty: parse_quote!(::std::vec::Vec<#inner>),
+                by: quote!(|__held: #ty| ::std::vec::Vec::from_iter(__held.into_iter().map(#by))),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether a type is a reference, or an `Option` of one: what a lent slice hands out by copy.
+fn copied(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(_)) || nth_generic_type(ty, "Option", 0).is_some_and(copied)
+}
+
+/// The type a field answers `ty` as, and `answer`, a value of `ty`, made one.
+fn held_answer(ty: &Type, answer: TokenStream2) -> (Type, TokenStream2) {
+    match unlent(ty) {
+        Some(Unlent { ty, by }) => (ty, quote!((#by)(#answer))),
+        None => (ty.clone(), answer),
     }
 }
 
@@ -2101,11 +2149,6 @@ fn field_method(
     let generics = &sig.generics;
     let where_clause = &sig.generics.where_clause;
     let value = returned(sig).value();
-    let bare = holds_static_references(&value);
-    let output = match bare {
-        true => parse_quote!(-> ::nest_rs_graphql::async_graphql::Result<#value>),
-        false => root_output(sig, RootKind::Query, false),
-    };
     let site = site_ref(self_ty, method_name);
     let resolver = host.call("from_container", Some(quote!(__container)));
     let site_kind = ChainSite::Field.path();
@@ -2122,37 +2165,37 @@ fn field_method(
         ),
         RootKind::Query,
     );
-    let answer = match bare {
-        true => call,
-        false => quote! {
-            ::core::result::Result::map(#call, |__answer| {
-                ::nest_rs_graphql::__private::FieldAnswer::new(__answer)
-            })
-        },
-    };
-    let method = quote! {
-        #(#deleg_attrs)*
-        async fn #method_name #generics (
-            &self,
-            __ctx: &::nest_rs_graphql::async_graphql::Context<'_>
-            #(, #gql_args)*
-        ) #output #where_clause {
-            {
-                #[allow(unused_imports)]
-                use ::nest_rs_graphql::__private::ParentProbeFallback as _;
-                ::nest_rs_graphql::__private::ParentProbe(self).judged(__ctx, #site)?;
+    let served = |attrs: &[Attribute], name: &Ident, ty: &Type, answer: TokenStream2| {
+        let (held, answer) = held_answer(ty, answer);
+        quote! {
+            #(#attrs)*
+            async fn #name #generics (
+                &self,
+                __ctx: &::nest_rs_graphql::async_graphql::Context<'_>
+                #(, #gql_args)*
+            ) -> ::nest_rs_graphql::async_graphql::Result<
+                ::nest_rs_graphql::__private::FieldAnswer<#held>,
+            > #where_clause {
+                {
+                    #[allow(unused_imports)]
+                    use ::nest_rs_graphql::__private::ParentProbeFallback as _;
+                    ::nest_rs_graphql::__private::ParentProbe(self).judged(__ctx, #site)?;
+                }
+                ::nest_rs_graphql::__private::run_nested(#site, __ctx, #site_kind, move || async move {
+                    let __container = __ctx.data_unchecked::<::nest_rs_core::Container>();
+                    #(#tail_prelude)*
+                    #(#validate_prelude)*
+                    #(#dep_bindings)*
+                    let __resolver = #resolver;
+                    ::core::result::Result::map(#call, |__answer| {
+                        ::nest_rs_graphql::__private::FieldAnswer::new(#answer)
+                    })
+                })
+                .await
             }
-            ::nest_rs_graphql::__private::run_nested(#site, __ctx, #site_kind, move || async move {
-                let __container = __ctx.data_unchecked::<::nest_rs_core::Container>();
-                #(#tail_prelude)*
-                #(#validate_prelude)*
-                #(#dep_bindings)*
-                let __resolver = #resolver;
-                #answer
-            })
-            .await
         }
     };
+    let method = served(deleg_attrs, method_name, &value, quote!(__answer));
     let beside = derived.iter().map(|field| {
         let DerivedField {
             ident,
@@ -2161,30 +2204,11 @@ fn field_method(
             attrs,
             ..
         } = field;
-        let with = match with {
-            Some(with) => quote!(#with),
-            None => quote!(::core::convert::Into::<#into>::into),
+        let converted = match with {
+            Some(with) => quote!(#with(__answer)),
+            None => quote!(::core::convert::Into::<#into>::into(__answer)),
         };
-        let (output, converted) = match bare {
-            true => (quote!(#into), quote!(#with)),
-            false => (
-                quote!(::nest_rs_graphql::__private::FieldAnswer<#into>),
-                quote!(|__answer| __answer.map(#with)),
-            ),
-        };
-        quote! {
-            #(#attrs)*
-            async fn #ident #generics (
-                &self,
-                __ctx: &::nest_rs_graphql::async_graphql::Context<'_>
-                #(, #gql_args)*
-            ) -> ::nest_rs_graphql::async_graphql::Result<#output> #where_clause {
-                ::core::result::Result::map(
-                    self.#method_name(__ctx #(, #gql_idents)*).await,
-                    #converted,
-                )
-            }
-        }
+        served(attrs, ident, into, converted)
     });
     let method = quote!(#method #(#beside)*);
     Ok(FieldMethod {

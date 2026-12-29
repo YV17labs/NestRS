@@ -19,6 +19,8 @@ use crate::narrowing::Narrowings;
 pub struct AmbientAbility {
     /// `None` where [`with_ability`] had nothing to narrow.
     pub(crate) held: Option<Arc<Ability>>,
+    /// The rules [`with_ability`] was given there: what a guard running inside attaches holds them.
+    pub(crate) given: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
     /// What it is narrowed to under each further policy and each ability given, kept so that
@@ -37,6 +39,7 @@ impl AmbientAbility {
     fn of(held: Option<Arc<Ability>>) -> Self {
         Self {
             held,
+            given: None,
             policies: Vec::new(),
             narrowings: Mutex::default(),
         }
@@ -60,9 +63,16 @@ impl AmbientAbility {
 /// job's envelope: a job is system work.
 impl AmbientValue for AmbientAbility {
     /// Into the answer the unit returned too: the rows it built were judged under
-    /// it, so they answer where that answer resolves.
+    /// it, so they answer where that answer resolves. Rules given where none was held judge
+    /// nothing there, and a loader reads together the keys asked under any of them.
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
-        (into != Continuation::Envelope).then_some(self)
+        match into {
+            Continuation::Envelope => None,
+            Continuation::Answer | Continuation::Batch if self.held.is_none() => {
+                Some(Arc::clone(&NOTHING_NARROWED))
+            }
+            _ => Some(self),
+        }
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
@@ -150,8 +160,10 @@ impl AmbientValue for VisitorReadNamed {}
 /// already narrowed — `fut` runs under what both allow. A job holds none and
 /// reads unscoped, so there `fut` runs under `ability`: a job narrowing its
 /// system work to a principal's. Anywhere else — a request no ability guard
-/// authorized, outside every unit — nothing is installed, and a read that
-/// failed closed still does.
+/// authorized, outside every unit — a read that failed closed still does.
+///
+/// Around the guards of a unit, as in an `#[interceptor(stage = unit)]`, it holds
+/// what they attach to `ability` too.
 ///
 /// Rules `fut` already runs under change nothing, and units given the same rules, built
 /// anew or not, run under one ability: the fields of a GraphQL list, each narrowed alike,
@@ -183,20 +195,37 @@ fn policies_held() -> Vec<TypeId> {
 }
 
 /// What [`with_ability`] installs where it runs: the intersection with the
-/// ability held, `ability` in a job holding none, and nothing elsewhere.
+/// ability held, `ability` in a job holding none, and elsewhere no ability,
+/// `ability` kept for a guard to hold.
 fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     let running = nest_rs_core::ambient::<AmbientAbility>();
-    match running.and_then(|running| running.ability().map(|held| (running, held))) {
-        Some((running, held)) => running.narrowed_to(&held, ability),
-        None if current_executor_scope() == Some(ExecutorScope::Job) => {
-            Arc::new(AmbientAbility::new(ability))
-        }
-        None => Arc::clone(&NOTHING_NARROWED),
+    if let Some(running) = &running
+        && let Some(held) = running.ability()
+    {
+        return Arc::clone(running).narrowed_to(&held, ability);
+    }
+    if current_executor_scope() == Some(ExecutorScope::Job) {
+        return Arc::new(AmbientAbility::new(ability));
+    }
+    Arc::new(AmbientAbility {
+        given: Some(within_given(running.as_deref(), ability)),
+        ..AmbientAbility::of(None)
+    })
+}
+
+/// `ability` narrowed to the rules given around where `running`, which holds none, runs.
+pub(crate) fn within_given(
+    running: Option<&AmbientAbility>,
+    ability: Arc<Ability>,
+) -> Arc<Ability> {
+    match running.and_then(|running| running.given.as_ref()) {
+        Some(given) => ability.narrowed_to(given),
+        None => ability,
     }
 }
 
-/// What every unit [`with_ability`] had nothing to narrow in holds: one value, since a
-/// loader reads apart the keys asked under two.
+/// What judges an answer, and a loader's key, where [`with_ability`] had nothing to narrow: one
+/// value, since a loader reads apart the keys asked under two.
 static NOTHING_NARROWED: LazyLock<Arc<AmbientAbility>> =
     LazyLock::new(|| Arc::new(AmbientAbility::of(None)));
 

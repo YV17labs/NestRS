@@ -9,7 +9,7 @@ use nest_rs_authz::{
     with_ability,
 };
 use nest_rs_core::{
-    Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable, interceptor, module,
+    Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable, module,
 };
 use nest_rs_graphql::async_graphql::SimpleObject;
 use nest_rs_graphql::{DataLoader, GraphqlModule, GraphqlView, dataloader, operations, resolver};
@@ -63,7 +63,7 @@ impl AbilityFactory for WideRules {
 type WideGuard = AuthzGuard<WideRules>;
 
 /// Holds every item to the first three widgets, by rules built anew at each.
-#[interceptor(stage = unit)]
+#[injectable]
 #[derive(Default, Layer)]
 struct FirstThree;
 

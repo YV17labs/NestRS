@@ -688,6 +688,10 @@ controller's did, and the second of two in one `EndpointGuards` gave `/graphql` 
 what the first withheld. A guard at a request now narrows what the request holds, as at a unit
 it carries, whatever the order. Run again, it changes nothing for the same principal and holds
 both principals' rules for another. The owner agreed the break on 2026-12-28.
+Rules `with_ability` gives around the guards, from an interceptor at the unit stage, narrowed
+nothing there either, none being held yet: they are kept (`AmbientAbility::given`) for what a
+guard attaches inside. They judge nothing alone, so an answer and a loader's key carry one value
+in their place, or each item of a list would load apart where no ability guard ran.
 
 **Refused:**
 

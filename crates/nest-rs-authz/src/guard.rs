@@ -12,7 +12,7 @@ use nest_rs_core::{
 use nest_rs_guards::__private::anonymous_denial;
 use nest_rs_guards::{Denial, GrantedScopes, Guard, GuardPhase, PrincipalClaim};
 
-use crate::context::AmbientAbility;
+use crate::context::{AmbientAbility, within_given};
 use crate::gate::reason;
 use crate::narrowing::Caller;
 use crate::{Ability, AbilityBuilder, AbilityFactory, MalformedRuleError};
@@ -99,14 +99,16 @@ fn hold<F: AbilityFactory>(
 ) -> Result<(), Denial> {
     let policy = TypeId::of::<F>();
     let held = cx.ambient::<AmbientAbility>();
-    let Some((held, ability)) = held.and_then(|held| held.ability().map(|own| (held, own))) else {
-        let ability = Arc::new(rules(cx).map_err(misconfigured)?);
+    let own = held.as_ref().and_then(|held| held.ability());
+    let (Some(held), Some(ability)) = (&held, own) else {
+        let own = Arc::new(rules(cx).map_err(misconfigured)?);
+        let ability = within_given(held.as_deref(), own);
         cx.attach(AmbientAbility::under(ability, vec![policy]));
         return Ok(());
     };
     let narrowed = if held.holds(policy) {
         // A replay at the request, whose principal may be another by now.
-        held.narrowed_to(&ability, Arc::new(rules(cx).map_err(misconfigured)?))
+        Arc::clone(held).narrowed_to(&ability, Arc::new(rules(cx).map_err(misconfigured)?))
     } else {
         let caller = Caller {
             actor: cx.ambient::<F::Actor>().map(|actor| actor as _),
@@ -591,6 +593,33 @@ mod tests {
         let mut builder = AbilityBuilder::new();
         factory.define(&Caller, &mut builder);
         Arc::new(builder.build().expect("a valid rule set"))
+    }
+
+    #[tokio::test]
+    async fn an_ability_holds_every_set_of_rules_given_around_its_guard() {
+        let wide = AuthzGuard {
+            factory: Arc::new(Wide),
+        };
+        let mut first = AbilityBuilder::new();
+        first
+            .can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Id, 1));
+        let first = Arc::new(first.build().expect("a valid rule set"));
+
+        let attached = crate::with_ability(
+            rules_of(&Published),
+            crate::with_ability(
+                first,
+                with_ambient(Arc::new(Caller), ability_on(&wide, &GATED_ROUTE)),
+            ),
+        )
+        .await
+        .expect("an authenticated actor builds an ability")
+        .expect("the guard attaches an ability");
+        let reads = [(1, true), (1, false), (2, true)].map(|(id, published)| {
+            attached.can::<post::Entity>(Action::Read, &post::Model { id, published })
+        });
+        assert_eq!(reads, [true, false, false]);
     }
 
     /// Its job named no policy, which reads as holding every one: its capture holds the

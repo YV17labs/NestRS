@@ -1676,6 +1676,12 @@ A developer runs it on their own machine, like every other provider
   pool's and a controller's, a controller's and a route's, two in one list, the pool's and an
   endpoint's over a hand-written MCP handler), or replaying its `AuthzGuard` after another
   principal was attached (upgrading, step 47).
+- **`with_ability` around a route's guards narrows it.** In an `#[interceptor(stage = unit)]` it
+  runs before any guard attached an ability, so it withheld nothing on HTTP, where a message, an
+  MCP operation or a job was narrowed. The ability a guard attaches inside now holds those rules
+  too, on a route, a `/graphql` or `/mcp` request and a gateway's upgrade.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
+  **Breaking** for an app declaring such an interceptor (upgrading, step 47).
 
 ### Fixed
 

@@ -11,7 +11,7 @@ use nest_rs_authz::{
 };
 use nest_rs_core::{
     GlobalInterceptors, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
-    interceptor, module,
+    module,
 };
 use nest_rs_graphql::async_graphql::SimpleObject;
 use nest_rs_graphql::{
@@ -68,7 +68,7 @@ fn only(id: i32) -> Arc<Ability> {
 }
 
 /// Holds what it runs around to the first widget.
-#[interceptor(stage = unit)]
+#[injectable]
 #[derive(Default, Layer)]
 struct TenantOne;
 
@@ -83,15 +83,14 @@ impl Interceptor for TenantOne {
 static NEXT: AtomicI32 = AtomicI32::new(1);
 
 /// Holds each root to a widget of its own, and leaves what nests in it there.
-#[interceptor(stage = unit)]
+#[injectable]
 #[derive(Default, Layer)]
 struct TenantEach;
 
 #[async_trait]
 impl Interceptor for TenantEach {
     async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
-        // The request's own unit, whose guards have not run, holds no rules to narrow.
-        if current_ability().is_none() || readable().len() == 1 {
+        if readable().len() == 1 {
             return next.run(cx).await;
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);

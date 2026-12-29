@@ -18,7 +18,17 @@ mod narrowed;
 #[cfg(feature = "ws")]
 mod ws;
 
-/// Narrows the unit it opens to the first gear, ahead of any host's guards.
+/// Rules reading the first gear alone.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+fn first_gear() -> std::sync::Arc<nest_rs_authz::Ability> {
+    let mut rules = nest_rs_authz::AbilityBuilder::new();
+    rules
+        .can(nest_rs_authz::Action::Read, crate::widget::Entity)
+        .when(|p| p.eq(crate::widget::Column::Id, 1));
+    std::sync::Arc::new(rules.build().expect("one grant builds"))
+}
+
+/// Narrows every unit to the first gear, around its guards.
 #[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
 #[nest_rs_core::interceptor(stage = unit)]
 #[derive(Default, nest_rs_core::Layer)]
@@ -32,12 +42,7 @@ impl nest_rs_core::Interceptor for FirstGear {
         cx: &mut nest_rs_core::UnitContext<'_>,
         next: nest_rs_core::Next<'_>,
     ) -> nest_rs_core::Outcome {
-        let mut rules = nest_rs_authz::AbilityBuilder::new();
-        rules
-            .can(nest_rs_authz::Action::Read, crate::widget::Entity)
-            .when(|p| p.eq(crate::widget::Column::Id, 1));
-        let rules = std::sync::Arc::new(rules.build().expect("one grant builds"));
-        nest_rs_authz::with_ability(rules, next.run(cx)).await
+        nest_rs_authz::with_ability(first_gear(), next.run(cx)).await
     }
 }
 

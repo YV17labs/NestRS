@@ -12,7 +12,7 @@ use nest_rs_authz::{
 };
 use nest_rs_core::{
     AmbientValue, Interceptor, Layer, Next, Outcome, TaskContext, UnitContext, async_trait,
-    injectable, interceptor, module,
+    injectable, module,
 };
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
 use nest_rs_graphql::async_graphql::{OutputType as _, Result as GqlResult, SimpleObject};
@@ -26,7 +26,7 @@ use nest_rs_testing::graphql::GraphqlSocketBuilder;
 use nest_rs_testing::ws::{WsFrame, WsSocket};
 use serde_json::{Value, json};
 
-use super::{FirstGear, gear, gears};
+use super::{FirstGear, first_gear, gear, gears};
 use crate::graphql::query;
 use crate::widget::{self, Widget};
 
@@ -155,6 +155,18 @@ impl WholeController {
     async fn open(&self) -> Json<Widget> {
         Json(gear())
     }
+
+    #[get("/gears")]
+    #[authorize(Read, widget::Entity)]
+    async fn gears(&self) -> Json<Vec<Widget>> {
+        Json(gears())
+    }
+
+    #[get("/open/gears")]
+    #[public(Read, widget::Entity)]
+    async fn open_gears(&self) -> Json<Vec<Widget>> {
+        Json(gears())
+    }
 }
 
 #[controller(path = "/nameless")]
@@ -239,6 +251,29 @@ async fn a_route_answers_what_every_policy_over_it_grants() {
     }
 }
 
+#[module(
+    imports = [RoutesModule],
+    providers = [GlobalGuards<(IdentifiesReader,)>, FirstGear],
+)]
+struct FirstGearModule;
+
+/// Its module's interceptor runs around the guards, before one attached the caller's rules.
+#[tokio::test]
+async fn a_route_narrowed_around_its_guards_reads_what_they_grant_within_those_rules() {
+    let app = TestApp::for_module::<FirstGearModule>()
+        .await
+        .expect("an interceptor around every unit boots");
+    for request in [
+        app.http().get("/whole/gears").header("x-role", "reader"),
+        app.http().get("/whole/open/gears"),
+    ] {
+        let answered = request.send().await;
+        answered
+            .assert_json(json!([{ "id": 1, "name": "gear" }]))
+            .await;
+    }
+}
+
 /// The size of every batch the operations of one test ran.
 static BATCHES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
@@ -289,8 +324,8 @@ fn only(id: i32) -> Arc<Ability> {
     Arc::new(rules.build().expect("one grant builds"))
 }
 
-/// Holds what it opens to its own rules, built anew at each unit, ahead of any host's guards.
-#[interceptor(stage = unit)]
+/// Holds what it opens to its own rules, built anew at each unit.
+#[injectable]
 #[derive(Default, Layer)]
 struct Tenant;
 
@@ -312,7 +347,7 @@ impl Interceptor for Tenant {
 static NEXT: AtomicI32 = AtomicI32::new(1000);
 
 /// Holds what it opens to rules no other unit is given, as one reading the clock does.
-#[interceptor(stage = unit)]
+#[injectable]
 #[derive(Default, Layer)]
 struct Window;
 
@@ -780,6 +815,18 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
     );
 }
 
+/// Holds the field it stands on to the first gear.
+#[injectable]
+#[derive(Default, Layer)]
+struct FirstOfCrate;
+
+#[async_trait]
+impl Interceptor for FirstOfCrate {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        with_ability(first_gear(), next.run(cx)).await
+    }
+}
+
 #[derive(SimpleObject, Clone)]
 struct Crate {
     id: i32,
@@ -805,7 +852,7 @@ impl CratesResolver {
 
     #[query]
     #[authorize(Read, widget::Entity)]
-    #[use_interceptors(FirstGear)]
+    #[use_interceptors(FirstOfCrate)]
     async fn first_crated_gear(&self) -> Vec<Widget> {
         gears()
     }
@@ -835,7 +882,7 @@ impl CratesResolver {
         IdentifiesReader,
         GlobalGuards<(IdentifiesReader, WholeGuard)>,
         EndpointGuards<GraphqlView, (NamelessGuard,)>,
-        FirstGear,
+        FirstOfCrate,
         CratesResolver,
     ],
 )]
@@ -852,7 +899,7 @@ struct CratesModule;
         NamelessGuard,
         IdentifiesReader,
         EndpointGuards<GraphqlView, (IdentifiesReader, NamelessGuard, WholeGuard)>,
-        FirstGear,
+        FirstOfCrate,
         CratesResolver,
     ],
 )]

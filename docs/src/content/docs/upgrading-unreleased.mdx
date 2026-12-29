@@ -2347,6 +2347,27 @@ the first `AuthzGuard`.
 
 **What to search for:** `impl AbilityFactory for`; one hit means nothing to edit
 
+### Narrowing one edge around its guards
+
+An `#[interceptor(stage = unit)]` calling `with_ability` now narrows each HTTP request too, a
+`/graphql` one and a gateway's upgrade included, where it withheld nothing. One meant for the
+messages of your gateways alone says so:
+
+```diff lang="rust" title="crates/features/src/chat/ws/interceptor.rs"
+-#[interceptor(stage = unit)]
++#[interceptor(stage = unit, view = WsView)]
+ #[derive(Layer)]
+ pub struct RoomWsInterceptor;
+
+ #[async_trait]
+-impl Interceptor for RoomWsInterceptor {
++impl Interceptor<WsView> for RoomWsInterceptor {
+-    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
++    async fn intercept(&self, cx: &mut UnitContext<'_, WsView>, next: Next<'_>) -> Outcome {
+```
+
+**What to search for:** `stage = unit`, over a `with_ability(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |

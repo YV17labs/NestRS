@@ -22,17 +22,19 @@ mod smtp_peer;
 mod stored_files;
 #[path = "../harness/system_store.rs"]
 mod system_store;
+mod transport;
 mod transports;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nest_rs_core::__private::current_correlation;
-use nest_rs_core::{Instanced, TraceId, async_trait, injectable, instance, module};
+use nest_rs_core::{Instance, Instanced, TraceId, async_trait, injectable, instance, module};
 use nest_rs_encryption::{EncryptionConfig, EncryptionKey};
 use nest_rs_events::{EventsModule, listeners};
 use nest_rs_mail::{
-    MailConfig, MailDelivery, MailError, MailFailedEvent, MailSentEvent, MailTransport, mail,
+    MailConfig, MailDelivery, MailError, MailFailedEvent, MailReceipt, MailSentEvent,
+    MailTransport, mail,
 };
 use nest_rs_queue::__private::consume::{self, AttemptOutcome, Delivery};
 use nest_rs_queue::__private::nest_rs_database::UnitOfWork;
@@ -62,7 +64,10 @@ struct Recorder {
     asked: AtomicUsize,
     accepted: Mutex<Vec<(String, String)>>,
     answer: Option<Answer>,
-    closed: Mutex<bool>,
+    /// What it names each mail by.
+    backend_id: Option<&'static str>,
+    /// How many times it was closed.
+    closed: AtomicUsize,
 }
 
 impl Recorder {
@@ -82,15 +87,11 @@ impl Recorder {
     fn accepted(&self) -> Vec<(String, String)> {
         self.accepted.lock().expect("lock").clone()
     }
-}
 
-#[async_trait]
-impl MailTransport for Recorder {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    /// Take `delivery`, unless its answer refuses it.
+    fn take(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        if let Some(answer) = &self.answer {
-            answer()?;
-        }
+        self.answer()?;
         self.accepted.lock().expect("lock").push((
             delivery.message_id().to_string(),
             delivery.from().address().to_owned(),
@@ -98,12 +99,36 @@ impl MailTransport for Recorder {
         Ok(())
     }
 
-    async fn check(&self) -> Result<(), MailError> {
+    fn answer(&self) -> Result<(), MailError> {
         self.answer.as_ref().map_or(Ok(()), |answer| answer())
     }
 
+    fn close(&self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn closed(&self) -> usize {
+        self.closed.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl<I: Instance> MailTransport<I> for Recorder {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.take(delivery)?;
+        let receipt = MailReceipt::new(delivery);
+        Ok(match self.backend_id {
+            Some(id) => receipt.with_backend_id(id),
+            None => receipt,
+        })
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.answer()
+    }
+
     async fn close(&self) -> Result<(), MailError> {
-        *self.closed.lock().expect("lock") = true;
+        Self::close(self);
         Ok(())
     }
 }
@@ -162,14 +187,15 @@ fn sending() -> MailConfig {
 }
 
 /// What `Newsletter`'s mailer sends by, under a sender of its own.
-fn newsletter(app: TestAppBuilder, transport: Arc<dyn MailTransport>) -> TestAppBuilder {
+fn newsletter(
+    app: TestAppBuilder,
+    transport: Arc<dyn MailTransport<Newsletter>>,
+) -> TestAppBuilder {
     app.provide(Instanced::<Newsletter, MailConfig>::from(MailConfig {
         from: Some("news@letters.test".parse().expect("an address")),
         ..MailConfig::default()
     }))
-    .provide(Instanced::<Newsletter, Arc<dyn MailTransport>>::from(
-        transport,
-    ))
+    .provide_dyn(transport)
 }
 
 /// What a mailer's queue is encrypted with.

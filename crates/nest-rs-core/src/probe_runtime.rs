@@ -104,6 +104,7 @@ mod tests {
         inject_optional_names: no_names,
         injects_per_request: no_pairs,
         inject_remedies: no_remedies,
+        pooled: Vec::new,
     };
 
     /// Two modules list `Tasks`; the app's root is `ServedModule`.

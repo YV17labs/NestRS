@@ -104,6 +104,7 @@ before the body: a post the caller may not update answers `403`.
 | `reply_to` in `config/mail.php` | [`<PREFIX>_MAIL__REPLY_TO`](/mail/#adding-copies-and-a-reply-address) |
 | the `log` transport | [`<PREFIX>_MAIL__URL=file:///`](/mail/#reading-mails-in-development), each mail a page to open |
 | `Mail::fake()` | [`mail_capture()`](/mail/#testing) |
+| `Mail::extend()`, a transport of the app's | [`Foo as dyn MailTransport`](/mail/writing-a-transport/) in a module's `providers` |
 | `Mail::mailer('postmark')` | [`Mailer<Newsletter>`](/mail/several-mailers/), a marker naming it |
 | the `failover` transport | [`<PREFIX>_MAIL__FALLBACK`](/mail/several-mailers/#naming-a-fallback) |
 | `Mail::alwaysTo()` | [`<PREFIX>_MAIL__REDIRECT_TO`](/mail/#sending-a-staging-deployments-mails-to-one-address), which a staging deployment must answer |

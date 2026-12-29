@@ -75,6 +75,8 @@ NESTRS_MAIL__NEWSLETTER__FROM="Publish's letter <letter@letters.example>"
 
 It inherits nothing from the default mailer: a sender, a header, a key or a password set
 for one is never used by the other. `MailModule::for_root((Newsletter, cfg))` pins it in code.
+One whose provider has an API of its own takes [a transport of the
+app's](/mail/writing-a-transport/#sending-a-named-mailers-mails), listed `as dyn MailTransport<Newsletter>`.
 
 ### Pushing on its queue
 
@@ -116,6 +118,9 @@ fails the boot.
 The mail keeps the sender, the Message-ID, the signature and the redirect of the mailer it
 was given to. Only the server changes, so
 [its SPF record](/mail/deliverability/#declaring-the-servers-that-send-for-you) lists both.
+A fallback by SMTP signs what it takes, so a mailer over a transport of the app's own that
+names one still holds its senders to
+[the signed domain](/mail/deliverability/#signing-for-a-parent-domain).
 
 ### Knowing when the next one is asked
 
@@ -154,6 +159,8 @@ let _ = worker.mail().assert_sent::<IssueMail>(&reader.email);
 ```
 
 `MailError::permanent` in its place shows that no fallback is asked, and the send fails.
+A double of one mailer's transport alone is
+`override_dyn::<dyn MailTransport<Newsletter>>`.
 
 ## Limits
 

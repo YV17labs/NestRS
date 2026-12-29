@@ -49,7 +49,8 @@ async fn kept(mailer: &Mailer, number: usize) {
     };
     let ada = Mailbox::new(SCRIPT, "ada@acme.test").expect("an address");
     let mail = mail.to(ada).expect("a mail");
-    mailer.send(mail).await.expect("kept");
+    let receipt = mailer.send(mail).await.expect("kept");
+    assert_eq!(receipt.backend_id(), None);
 }
 
 /// The files of `folder` ending with `kind`, by their names.
@@ -88,6 +89,8 @@ async fn a_mail_is_kept_as_its_server_reads_it_and_on_a_page_that_runs_nothing()
     // Opened before its first mail, it shows it as it comes.
     assert!(list.is_file());
     kept(&mailer, 1).await;
+    let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+    assert_eq!(line.field("backend_id"), None);
 
     let [eml] = &files(&folder, ".eml")[..] else {
         panic!("one mail");

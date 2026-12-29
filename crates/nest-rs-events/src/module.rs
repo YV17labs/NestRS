@@ -48,7 +48,7 @@ nest_rs_core::inventory::submit! {
         method: "report_missing_bus",
         declaration_index: 0,
         origin: module_path!(),
-        host_type_id: std::any::TypeId::of::<EventsModule>,
+        host_type_id: None,
         present: |container| {
             container.get::<EventBus>().is_none() && inventory::iter::<ListenerMethod>().next().is_some()
         },

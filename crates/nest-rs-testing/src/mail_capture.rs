@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Result, ensure};
 use nest_rs_core::{Container, async_trait};
 use nest_rs_mail::__private::SeatedTransport;
-use nest_rs_mail::{Mail, MailDelivery, MailError, MailMessage, MailTransport, Mailbox};
+use nest_rs_mail::{
+    Mail, MailDelivery, MailError, MailMessage, MailReceipt, MailTransport, Mailbox,
+};
 
 use crate::TestAppBuilder;
 use crate::app::Kept;
@@ -20,6 +22,12 @@ impl TestAppBuilder {
     /// the unit that pushed it and never on a rollback. A test reads them through
     /// the app's `mail()`, and follows a link of one by its words
     /// ([`MailMessage::link`]). A mail pushed while the app builds is not recorded.
+    ///
+    /// A transport the app lists is not built, and neither its config nor what it
+    /// injects is asked for, unless a provider the app builds injects it by its own
+    /// type or another trait: it is then built as in production, and no mail goes to it.
+    /// Where the app sets a DKIM key, a sender outside the key's domain is refused here
+    /// even over a transport of the app's own, which signs nothing and would let it leave.
     ///
     /// The boot refuses an app that neither sends nor pushes, and one sharing
     /// its `Jobs` with an app captured already.
@@ -262,13 +270,13 @@ impl MailCapture {
 
 #[async_trait]
 impl MailTransport for MailCapture {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let mut kept = self.kept();
         if let Some(failure) = kept.failures.pop_front() {
             return Err(failure);
         }
         kept.sent.push(delivery.message().clone());
-        Ok(())
+        Ok(MailReceipt::new(delivery))
     }
 
     async fn check(&self) -> Result<(), MailError> {

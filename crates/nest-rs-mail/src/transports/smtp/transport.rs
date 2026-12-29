@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use nest_rs_config::Surface;
-use nest_rs_core::async_trait;
 use nest_rs_core::client_operation::{
     ClientValue, PendingClientOperation, SERVER_ADDRESS, SERVER_PORT, is_recorded_here,
 };
 use nest_rs_core::duration_histogram::{DurationHistogram, MetricAttribute};
+use nest_rs_core::{Instance, async_trait};
 use url::Host;
 
 use super::dialer::SmtpDialer;
@@ -14,7 +14,7 @@ use super::mail::SmtpMail;
 use super::pool::{SmtpPlaced, SmtpPool};
 use crate::backend::{Security, SmtpServer};
 use crate::instance::MailInstance;
-use crate::{MailConfig, MailDelivery, MailError, MailTokenSource, MailTransport};
+use crate::{MailConfig, MailDelivery, MailError, MailReceipt, MailTokenSource, MailTransport};
 
 // lettre 0.11 quotes at `debug` each AUTH challenge it decodes, and every command
 // and answer of a connection of its own, once anything in the binary turns its
@@ -96,14 +96,15 @@ impl SmtpTransport {
         &self,
         placed: &SmtpPlaced<'_>,
         delivery: &MailDelivery,
-    ) -> Result<(), MailError> {
+    ) -> Result<MailReceipt, MailError> {
         let pending = self.pending(delivery.message().name());
         let sent = self.pool.send(placed).await;
         if let Some(pending) = pending {
             let class = sent.as_ref().err().map(SmtpError::class);
             pending.ended(&[], class.as_deref());
         }
-        Ok(sent?)
+        sent?;
+        Ok(MailReceipt::new(delivery))
     }
 
     /// The operation a send of `mail` is recorded as, started now; nothing where
@@ -123,8 +124,8 @@ impl SmtpTransport {
 }
 
 #[async_trait]
-impl MailTransport for SmtpTransport {
-    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+impl<I: Instance> MailTransport<I> for SmtpTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
         let placed = self.placed(delivery).await?;
         self.deliver_placed(&placed, delivery).await
     }

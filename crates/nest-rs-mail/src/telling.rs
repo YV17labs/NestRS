@@ -1,6 +1,5 @@
 //! [`MailTelling`] — what tells the app's bus what became of its mails.
 
-use std::any::TypeId;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -12,7 +11,7 @@ use nest_rs_events::EventBus;
 use tokio_util::task::TaskTracker;
 
 use crate::mailer::tellings;
-use crate::{MailDelivery, MailError, MailFailedEvent, MailModule, MailSentEvent, TARGET};
+use crate::{MailDelivery, MailError, MailFailedEvent, MailReceipt, MailSentEvent, TARGET};
 
 /// How long a shutdown waits for the listeners of a mail's end: most of the hooks'
 /// budget, what is left being the closes'.
@@ -33,7 +32,7 @@ impl MailTelling {
 
     /// Tell what became of `delivery`, if anybody is told, and wait for nobody: a job
     /// sending a mail would else be cut by a slow listener, and send it again.
-    pub(crate) fn tell(&self, delivery: &MailDelivery, sent: &Result<(), MailError>) {
+    pub(crate) fn tell(&self, delivery: &MailDelivery, sent: &Result<MailReceipt, MailError>) {
         let Some(bus) = self.bus.get().cloned() else {
             return;
         };
@@ -42,11 +41,21 @@ impl MailTelling {
         }
         let mail = delivery.message().name().to_owned();
         let message_id = delivery.message_id().clone();
-        let failed = sent.as_ref().err().map(MailError::is_permanent);
+        let ended = match sent {
+            Ok(receipt) => Ok(receipt.backend_id().map(str::to_owned)),
+            Err(failed) => Err(failed.is_permanent()),
+        };
         let telling = with_ambient(Arc::new(Told), async move {
-            match failed {
-                None => bus.emit(MailSentEvent { mail, message_id }).await,
-                Some(permanent) => {
+            match ended {
+                Ok(backend_id) => {
+                    let event = MailSentEvent {
+                        mail,
+                        message_id,
+                        backend_id,
+                    };
+                    bus.emit(event).await;
+                }
+                Err(permanent) => {
                     let event = MailFailedEvent {
                         mail,
                         message_id,
@@ -88,7 +97,7 @@ nest_rs_core::inventory::submit! {
         method: "hear_listeners_out",
         declaration_index: 0,
         origin: module_path!(),
-        host_type_id: TypeId::of::<MailModule>,
+        host_type_id: None,
         present: |container| tellings(container).iter().any(|it| it.bus.get().is_some()),
         run: |container| Box::pin(hear_listeners_out(container)),
     }

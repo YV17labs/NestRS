@@ -15,13 +15,16 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::Container;
+use crate::close::Reads;
 use crate::container::ProviderScope;
 use crate::error::{
     AccessError, AccessGraphError, MissingDependencyError, ProviderCycleError, ScopeViolationError,
     ScopedLayerError, UnbuiltCause, UngatedDiscoveryError,
 };
 use crate::host_runtime::runtime_modules;
+use crate::layer_chain::__private::PooledProvider;
 use crate::remedy::remedy_for;
+use crate::type_name::short_static;
 
 pub(crate) use self::__private::{HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor};
 
@@ -33,13 +36,26 @@ pub(crate) const UNNAMED_DEPENDENCY: &str = "<unnamed dependency>";
 pub(crate) mod __private {
     use std::any::TypeId;
 
-    use super::ReachableProviders;
-    use crate::InjectedRemedy;
+    use super::{Composition, ReachableProviders, provider_name};
+    use crate::layer_chain::__private::PooledProvider;
+    use crate::{Container, InjectedRemedy};
 
     /// The reachability set of exactly `types`, for a test that builds its
     /// container by hand and seeds the set it means.
     pub fn reachable_providers(types: impl IntoIterator<Item = TypeId>) -> ReachableProviders {
         ReachableProviders(types.into_iter().collect())
+    }
+
+    /// The provider a module the app imports lists for `key`, by its own type, and that
+    /// module; `None` where a factory or a hand-written module registers the key.
+    pub fn listed_as(container: &Container, key: TypeId) -> Option<(&'static str, &'static str)> {
+        let composition = container.get::<Composition>()?;
+        inventory::iter::<ModuleDescriptor>()
+            .filter(|module| composition.imports((module.module)()))
+            .find_map(|module| {
+                let listed = module.providers.iter().find(|p| (p.provides)() == key)?;
+                Some((provider_name(listed), module.name))
+            })
     }
 
     /// One provider declared in a module's `providers = [...]`, recorded by the
@@ -80,6 +96,9 @@ pub(crate) mod __private {
         /// ([`Discoverable::injected_remedies`](crate::Discoverable::injected_remedies)):
         /// read only where the boot refuses one.
         pub inject_remedies: fn() -> Vec<InjectedRemedy>,
+        /// Each layer an app-wide pool's declaration lists; none for any other
+        /// provider.
+        pub pooled: fn() -> Vec<PooledProvider>,
     }
 
     /// The layers one provider-hosted dispatch site binds — a `#[process]`
@@ -120,6 +139,35 @@ pub(crate) mod __private {
         pub imports: &'static [fn() -> TypeId],
         /// Every provider this module declares in its `providers = [...]`.
         pub providers: &'static [ProviderDescriptor],
+    }
+}
+
+impl ProviderDescriptor {
+    /// What it injects, as it reports it.
+    fn injections(&self) -> Vec<Injection> {
+        injections(
+            &(self.injects)(),
+            &(self.inject_names)(),
+            &(self.injects_optional)(),
+            &(self.inject_optional_names)(),
+        )
+    }
+
+    /// What building it asks for, a double standing in for each provider of
+    /// `doubled`: a pool's declaration asks for what each layer still built injects.
+    pub(crate) fn asks_for(&self, doubled: &HashSet<TypeId>) -> Vec<Injection> {
+        if doubled.contains(&(self.provider)()) {
+            return Vec::new();
+        }
+        let layers = (self.pooled)();
+        if layers.is_empty() {
+            return self.injections();
+        }
+        layers
+            .iter()
+            .filter(|layer| !doubled.contains(&layer.key()))
+            .flat_map(PooledProvider::injections)
+            .collect()
     }
 }
 
@@ -195,20 +243,12 @@ impl LinkedDeclarations {
     }
 
     /// What `provider` injects in truth: a declaration reports what every layer
-    /// it lists injects, so a config one injects loads, and answers only for
-    /// those it registers.
+    /// it lists injects, and answers only for those it registers.
     pub(crate) fn injected_by(&self, provider: &ProviderDescriptor) -> Vec<Injection> {
         self.pools
             .get(&(provider.provider)())
             .cloned()
-            .unwrap_or_else(|| {
-                injections(
-                    &(provider.injects)(),
-                    &(provider.inject_names)(),
-                    &(provider.injects_optional)(),
-                    &(provider.inject_optional_names)(),
-                )
-            })
+            .unwrap_or_else(|| provider.injections())
     }
 }
 
@@ -302,6 +342,7 @@ pub struct Composition {
     modules: HashSet<TypeId>,
     overridden: HashSet<TypeId>,
     imported: HashSet<TypeId>,
+    read: HashSet<TypeId>,
 }
 
 impl Composition {
@@ -327,7 +368,19 @@ impl Composition {
             roots: ids,
             overridden,
             imported,
+            read: HashSet::new(),
         }
+    }
+
+    /// The same, of an app whose factories and listed providers say they read `keys`.
+    pub(crate) fn reading(mut self, keys: impl IntoIterator<Item = TypeId>) -> Self {
+        self.read.extend(keys);
+        self
+    }
+
+    /// Whether a factory or a listed provider of this app says it reads `key`.
+    pub fn reads(&self, key: TypeId) -> bool {
+        self.read.contains(&key)
     }
 
     /// Whether `origin` — a `module_path!()` — is in a crate the app's roots
@@ -606,12 +659,12 @@ pub(crate) fn scoped_cycle(
     scopes: &HashMap<TypeId, ProviderScope>,
     overridden: &HashSet<TypeId>,
 ) -> Option<ProviderCycleError> {
-    let graph = ProviderGraph::new(descriptors, roots, overridden, |p| {
+    let graph = ProviderGraph::new(descriptors, roots, overridden, &[], |p| {
         scopes.contains_key(&(p.provides)())
     });
     let cycle = graph.first_cycle(0..graph.nodes.len())?;
     let scope = scopes[&(graph.nodes[cycle[0]].1.provides)()];
-    Some(graph.cycle_error(&cycle, scope))
+    graph.cycle_error(&cycle, scope)
 }
 
 /// The first cycle among the singletons the roots reach that one of `waiting`
@@ -620,30 +673,36 @@ pub(crate) fn scoped_cycle(
 /// a cycle among them refused, by the register phase; across modules importing
 /// each other, one module registers before the other's providers exist, so
 /// the cycle shows only as a provider never built or built without an
-/// optional dependency, from which the walk starts.
+/// optional dependency, from which the walk starts. One through a factory of `reads`
+/// leaves neither: it is walked from the factory.
 pub(crate) fn singleton_cycle(
     descriptors: &[&ModuleDescriptor],
     roots: &[TypeId],
     scopes: &HashMap<TypeId, ProviderScope>,
     waiting: &[TypeId],
     injecting_nothing: &HashSet<TypeId>,
+    reads: &[Reads],
 ) -> Option<ProviderCycleError> {
-    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, |p| {
+    let ran: Vec<_> = reads.iter().filter(|it| it.factory.is_some()).collect();
+    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, &ran, |p| {
         !scopes.contains_key(&(p.provides)())
     });
     let starts = waiting
         .iter()
-        .filter_map(|key| graph.node_of.get(key).copied());
+        .filter_map(|key| graph.node_of.get(key).copied())
+        .chain(graph.nodes.len()..graph.edges.len());
     let cycle = graph.first_cycle(starts)?;
-    Some(graph.cycle_error(&cycle, ProviderScope::Singleton))
+    graph.cycle_error(&cycle, ProviderScope::Singleton)
 }
 
 /// The providers the roots reach that a filter keeps, one node per provider
 /// type with its module, in declaration order, and an edge from each to the
 /// node registering what it injects, optionally or not — none from a provider
-/// [`injecting_nothing`](crate::ContainerBuilder::injecting_nothing).
+/// [`injecting_nothing`](crate::ContainerBuilder::injecting_nothing). The factories that
+/// ran follow the last node, each with an edge to what it declared it reads.
 struct ProviderGraph<'a> {
     nodes: Vec<(&'a ModuleDescriptor, &'a ProviderDescriptor)>,
+    factories: Vec<&'static str>,
     node_of: HashMap<TypeId, usize>,
     edges: Vec<Vec<usize>>,
 }
@@ -653,6 +712,7 @@ impl<'a> ProviderGraph<'a> {
         descriptors: &[&'a ModuleDescriptor],
         roots: &[TypeId],
         injecting_nothing: &HashSet<TypeId>,
+        ran: &[&Reads],
         keep: impl Fn(&ProviderDescriptor) -> bool,
     ) -> Self {
         let by_id: HashMap<TypeId, &ModuleDescriptor> =
@@ -680,6 +740,11 @@ impl<'a> ProviderGraph<'a> {
                 }
             }
         }
+        for (i, factory) in ran.iter().enumerate() {
+            for key in &factory.provides {
+                node_of.entry(*key).or_insert(nodes.len() + i);
+            }
+        }
         let edges = nodes
             .iter()
             .map(|(_, p)| {
@@ -692,8 +757,13 @@ impl<'a> ProviderGraph<'a> {
                     .filter_map(|key| node_of.get(&key).copied())
                     .collect()
             })
+            .chain(ran.iter().map(|factory| {
+                let inputs = factory.inputs.iter();
+                inputs.filter_map(|key| node_of.get(key).copied()).collect()
+            }))
             .collect();
         Self {
+            factories: ran.iter().filter_map(|it| it.factory).collect(),
             nodes,
             node_of,
             edges,
@@ -702,20 +772,23 @@ impl<'a> ProviderGraph<'a> {
 
     /// The first cycle a walk from each of `starts`, in turn, closes.
     fn first_cycle(&self, mut starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
-        let mut done = vec![false; self.nodes.len()];
+        let mut done = vec![false; self.edges.len()];
         starts.find_map(|start| cycle_from(start, &self.edges, &mut done))
     }
 
-    /// `cycle` refused, named by its first provider's module.
-    fn cycle_error(&self, cycle: &[usize], scope: ProviderScope) -> ProviderCycleError {
-        ProviderCycleError {
-            module: self.nodes[cycle[0]].0.name,
+    /// `cycle` refused, named by its first listed provider's module; `None` among factories
+    /// alone, which [`FactoryCycleError`](crate::FactoryCycleError) refuses.
+    fn cycle_error(&self, cycle: &[usize], scope: ProviderScope) -> Option<ProviderCycleError> {
+        let listed = |i: &usize| self.nodes.get(*i);
+        let name = |i: &usize| match listed(i) {
+            Some((_, provider)) => provider_name(provider),
+            None => short_static(self.factories[*i - self.nodes.len()]),
+        };
+        Some(ProviderCycleError {
+            module: cycle.iter().find_map(listed)?.0.name,
             scope,
-            chain: cycle
-                .iter()
-                .map(|i| provider_name(self.nodes[*i].1))
-                .collect(),
-        }
+            chain: cycle.iter().map(name).collect(),
+        })
     }
 }
 
@@ -930,7 +1003,7 @@ pub(crate) fn dependency_order(
     roots: &[TypeId],
     injecting_nothing: &HashSet<TypeId>,
 ) -> Vec<TypeId> {
-    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, |_| true);
+    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, &[], |_| true);
     let by_id: HashMap<TypeId, &ModuleDescriptor> =
         descriptors.iter().map(|d| ((d.module)(), *d)).collect();
     let module_rank = positions(modules_imports_first(roots, &by_id));
@@ -1120,6 +1193,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         }
@@ -1170,6 +1244,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1182,6 +1257,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
             ],
@@ -1216,6 +1292,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1256,6 +1333,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1314,6 +1392,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1364,6 +1443,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1407,6 +1487,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1460,6 +1541,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1488,6 +1570,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1516,6 +1599,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1567,6 +1651,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1616,6 +1701,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1628,6 +1714,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1640,6 +1727,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
             ],
@@ -1682,6 +1770,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: provides_only_itself,
                 },
                 ProviderDescriptor {
@@ -1694,6 +1783,7 @@ mod tests {
                     inject_optional_names: no_names,
                     injects_per_request: no_per_request,
                     inject_remedies: no_remedies,
+                    pooled: Vec::new,
                     also_provides: also_its_own_type,
                 },
             ],
@@ -1723,6 +1813,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1741,6 +1832,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };
@@ -1759,6 +1851,7 @@ mod tests {
                 inject_optional_names: no_names,
                 injects_per_request: no_per_request,
                 inject_remedies: no_remedies,
+                pooled: Vec::new,
                 also_provides: provides_only_itself,
             }],
         };

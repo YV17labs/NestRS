@@ -102,6 +102,10 @@ macro_rules! __global_layer_pool {
                 $crate::__private::PoolReport::of(&L::__providers()).injected_remedies
             }
 
+            fn __nestrs_pooled() -> ::std::vec::Vec<$crate::__private::PooledProvider> {
+                L::__providers()
+            }
+
             fn register(builder: $crate::ContainerBuilder) -> $crate::ContainerBuilder {
                 $crate::__private::declare_global::<$layer, Self>(
                     builder,
@@ -225,7 +229,7 @@ pub(crate) mod __private {
             self.providers
                 .iter()
                 .filter(|provider| builder.pooled_providers().contains(&provider.key))
-                .flat_map(|provider| (provider.injections)())
+                .flat_map(PooledProvider::injections)
                 .collect()
         }
     }
@@ -274,12 +278,21 @@ pub(crate) mod __private {
                 register_overridden: P::__nestrs_register_overridden,
             }
         }
+
+        /// The layer's own type.
+        pub(crate) const fn key(&self) -> TypeId {
+            self.key
+        }
+
+        /// What the layer injects.
+        pub(crate) fn injections(&self) -> Vec<Injection> {
+            (self.injections)()
+        }
     }
 
     /// What a declaration reports, whichever of its layers the boot goes on to
     /// register: all it lists, on its module's behalf — a listing under the
-    /// layer's own type keeps the name — and what each injects, read before the
-    /// factories run, so a config it injects loads.
+    /// layer's own type keeps the name — and what each injects.
     pub struct PoolReport {
         /// What every layer injects.
         pub injected: Vec<TypeId>,
@@ -301,7 +314,7 @@ pub(crate) mod __private {
         pub fn of(providers: &[PooledProvider]) -> Self {
             let (optional, required): (Vec<_>, Vec<_>) = providers
                 .iter()
-                .flat_map(|provider| (provider.injections)())
+                .flat_map(PooledProvider::injections)
                 .partition(|(_, _, optional)| *optional);
             let (injected, injected_names) =
                 required.into_iter().map(|(id, name, _)| (id, name)).unzip();

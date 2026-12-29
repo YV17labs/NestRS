@@ -84,7 +84,7 @@ nextest prints each test's time: compare before and after.
   a backend.
 - **`HttpsPeer`** (`tls`) — the server an HTTP client under test calls: a
   loopback HTTPS peer presenting a `TestAuthority` certificate, answering a
-  script and keeping each request's head; a suite reaches for it before
+  script and keeping each request, its body included; a suite reaches for it before
   writing an accept loop of its own.
 - **`Upstream`** (`tls`) — the development service a TLS double stands in
   front of: `Upstream::tls(host, port)` for one speaking TLS from its first

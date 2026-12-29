@@ -130,7 +130,7 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
                     method: #method_lit,
                     declaration_index: #declaration_index,
                     origin: ::core::module_path!(),
-                    host_type_id: ::std::any::TypeId::of::<#self_ty>,
+                    host_type_id: ::std::option::Option::Some(::std::any::TypeId::of::<#self_ty>),
                     present: |__container| ::std::option::Option::is_some(
                         &::nest_rs_core::Container::get::<#self_ty>(__container),
                     ),

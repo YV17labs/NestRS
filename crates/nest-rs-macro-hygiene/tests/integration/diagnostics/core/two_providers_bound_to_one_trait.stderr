@@ -1,0 +1,5 @@
+error: #[module] `providers`: `Stone as dyn Bridge` is listed beside `Wooden as dyn Bridge`: one provider answers for a trait object — remove one
+  --> tests/integration/diagnostics/core/two_providers_bound_to_one_trait.rs:20:45
+   |
+20 | #[module(providers = [Wooden as dyn Bridge, Stone as dyn Bridge])]
+   |                                             ^^^^^^^^^^^^^^^^^^^

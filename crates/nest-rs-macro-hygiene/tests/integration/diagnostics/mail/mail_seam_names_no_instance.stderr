@@ -1,0 +1,43 @@
+error[E0277]: the trait bound `Newsletter: Instance` is not satisfied
+  --> tests/integration/diagnostics/mail/mail_seam_names_no_instance.rs:14:6
+   |
+14 | impl MailTransport<Newsletter> for Acme {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Instance` is not implemented for `Newsletter`
+  --> tests/integration/diagnostics/mail/mail_seam_names_no_instance.rs:9:1
+   |
+ 9 | struct Newsletter;
+   | ^^^^^^^^^^^^^^^^^
+help: the trait `Instance` is implemented for `Unnamed`
+  --> $WORKSPACE/crates/nest-rs-core/src/instance.rs
+   |
+   | impl Instance for Unnamed {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `MailTransport`
+  --> $WORKSPACE/crates/nest-rs-mail/src/transport.rs
+   |
+   | pub trait MailTransport<I: Instance = Unnamed>: Any + Send + Sync {
+   |                            ^^^^^^^^ required by this bound in `MailTransport`
+
+error[E0277]: the trait bound `Newsletter: Instance` is not satisfied
+  --> tests/integration/diagnostics/mail/mail_seam_names_no_instance.rs:25:6
+   |
+25 | impl MailTokenSource<Newsletter> for Acme {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Instance` is not implemented for `Newsletter`
+  --> tests/integration/diagnostics/mail/mail_seam_names_no_instance.rs:9:1
+   |
+ 9 | struct Newsletter;
+   | ^^^^^^^^^^^^^^^^^
+help: the trait `Instance` is implemented for `Unnamed`
+  --> $WORKSPACE/crates/nest-rs-core/src/instance.rs
+   |
+   | impl Instance for Unnamed {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `MailTokenSource`
+  --> $WORKSPACE/crates/nest-rs-mail/src/token_source.rs
+   |
+   | pub trait MailTokenSource<I: Instance = Unnamed>: Send + Sync + 'static {
+   |                              ^^^^^^^^ required by this bound in `MailTokenSource`

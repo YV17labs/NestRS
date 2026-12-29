@@ -2,12 +2,13 @@
 //! shutdown hook, last opened first, within the hooks' budget, and the
 //! container's drop after them is bounded too.
 
+use std::any::TypeId;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_core::{
-    App, ContainerBuilder, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT, StopCause, hooks,
-    injectable, module, target,
+    App, AppLifecycle, ContainerBuilder, Discoverable, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT,
+    StopCause, hooks, injectable, module, target,
 };
 use nest_rs_testing::LogCapture;
 
@@ -384,4 +385,299 @@ async fn a_resource_opened_over_another_closes_before_it_whatever_the_import_ord
         ["ReplicaConnection closed", "BaseConnection closed"],
         "the replica's close was attached first, yet its factory opened it last",
     );
+}
+
+static OVER_LISTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn over_listed_closed(entry: &'static str) {
+    OVER_LISTED
+        .lock()
+        .expect("log mutex is not poisoned")
+        .push(entry);
+}
+
+trait Wire: Send + Sync {}
+trait Line: Send + Sync {}
+
+struct Link;
+
+struct LinkModule;
+
+impl Module for LinkModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory(|_| async { Ok(Link) })
+            .provide_close::<Link, _, _>(|_| async {
+                over_listed_closed("Link closed");
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+/// Listed by the root, so built once every factory ran.
+#[injectable]
+struct LinkWire {
+    #[inject]
+    _link: Arc<Link>,
+}
+
+impl Wire for LinkWire {}
+
+#[derive(Clone)]
+struct Client;
+
+impl Line for Client {}
+
+/// Read off the trait object bound to the client.
+struct Digest;
+
+struct ClientModule;
+
+impl Module for ClientModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder
+            .provide_factory_dyn_after::<Client, dyn Line, (Arc<dyn Wire>,), _, _>(
+                |_| async { Ok(Client) },
+                |client| Arc::new(client),
+            )
+            .provide_close::<Client, _, _>(|_| async {
+                over_listed_closed("Client closed");
+                Ok(())
+            })
+            .provide_factory_after::<Digest, (Arc<dyn Line>,), _, _>(|_| async { Ok(Digest) })
+            .provide_close::<Digest, _, _>(|_| async {
+                over_listed_closed("Digest closed");
+                Ok(())
+            })
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [ClientModule, LinkModule], providers = [LinkWire as dyn Wire])]
+struct ClientFirstModule;
+
+#[module(imports = [LinkModule, ClientModule], providers = [LinkWire as dyn Wire])]
+struct LinkFirstModule;
+
+#[tokio::test]
+async fn what_a_factory_opened_over_a_listed_provider_closes_before_all_that_provider_injects() {
+    for app in [
+        App::builder().module::<ClientFirstModule>(),
+        App::builder().module::<LinkFirstModule>(),
+    ] {
+        app.build().await.expect("boots").close().await;
+        let closed = std::mem::take(&mut *OVER_LISTED.lock().expect("log mutex is not poisoned"));
+        assert_eq!(closed, ["Digest closed", "Client closed", "Link closed"]);
+    }
+}
+
+static BY_WHAT_WAS_READ: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// `builder` closing `T`, which says `entry`.
+fn saying<T: Send + Sync + 'static>(
+    builder: ContainerBuilder,
+    entry: &'static str,
+) -> ContainerBuilder {
+    builder.provide_close::<T, _, _>(move |_| async move {
+        BY_WHAT_WAS_READ
+            .lock()
+            .expect("log mutex is not poisoned")
+            .push(entry);
+        Ok(())
+    })
+}
+
+trait Inner: Send + Sync {}
+trait Outer: Send + Sync {}
+
+struct InnerClient;
+struct OuterClient;
+
+/// Two clients, each opened over a provider the app lists.
+struct ClientsModule;
+
+impl Module for ClientsModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        let builder = builder
+            .provide_factory_after::<OuterClient, (Arc<dyn Outer>,), _, _>(|_| async {
+                Ok(OuterClient)
+            })
+            .provide_factory_after::<InnerClient, (Arc<dyn Inner>,), _, _>(|_| async {
+                Ok(InnerClient)
+            });
+        saying::<InnerClient>(saying::<OuterClient>(builder, "OuterClient"), "InnerClient")
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        saying::<InnerWire>(saying::<OuterWire>(builder, "OuterWire"), "InnerWire")
+    }
+}
+
+#[injectable]
+struct OuterWire {
+    #[inject]
+    _over: Arc<InnerClient>,
+}
+
+impl Outer for OuterWire {}
+
+#[injectable]
+#[derive(Default)]
+struct InnerWire;
+
+impl Inner for InnerWire {}
+
+#[module(imports = [ClientsModule], providers = [OuterWire as dyn Outer])]
+struct OuterWireModule;
+
+#[module(providers = [InnerWire as dyn Inner])]
+struct InnerWireModule;
+
+struct Report;
+
+/// Builds its report over the outer client in a `register`, which declares nothing.
+struct ReportModule;
+
+impl Module for ReportModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let read = builder.snapshot().get::<OuterClient>();
+        assert!(read.is_some(), "the client is open before any `register`");
+        saying::<Report>(builder.provide(Report), "Report")
+    }
+}
+
+#[module(imports = [ClientsModule, ReportModule, OuterWireModule, InnerWireModule])]
+struct ReadByListedModule;
+
+#[tokio::test]
+async fn what_a_listed_provider_or_a_register_read_closes_after_it() {
+    App::builder()
+        .module::<ReadByListedModule>()
+        .build()
+        .await
+        .expect("boots")
+        .close()
+        .await;
+
+    assert_eq!(
+        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
+        [
+            "Report",
+            "OuterClient",
+            "OuterWire",
+            "InnerClient",
+            "InnerWire",
+        ],
+    );
+}
+
+/// Opens a client and a channel over it in its `register`, once it read the container.
+struct BrokerModule;
+
+struct BrokerClient;
+struct BrokerChannel;
+
+impl Module for BrokerModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let read = builder.snapshot().get::<AppLifecycle>();
+        assert!(read.is_some(), "the kernel's own");
+        let builder = saying::<BrokerClient>(builder.provide(BrokerClient), "BrokerClient");
+        saying::<BrokerChannel>(builder.provide(BrokerChannel), "BrokerChannel")
+    }
+}
+
+/// Built as its mount asks for it, so what it injects may register after it.
+struct OrdersController;
+
+impl Discoverable for OrdersController {
+    fn injected() -> Vec<TypeId> {
+        vec![TypeId::of::<BasketsService>()]
+    }
+
+    fn register(builder: ContainerBuilder) -> ContainerBuilder {
+        saying::<Self>(builder.provide(Self), "OrdersController")
+    }
+}
+
+#[injectable]
+struct BasketsService {
+    #[inject]
+    _channel: Arc<BrokerChannel>,
+}
+
+#[module(imports = [BasketsModule], providers = [OrdersController])]
+struct OrdersModule;
+
+#[module(imports = [OrdersModule, BrokerModule], providers = [BasketsService])]
+struct BasketsModule;
+
+#[tokio::test]
+async fn what_one_register_opened_closes_in_reverse_across_an_import_cycle() {
+    let logs = LogCapture::install();
+
+    App::builder()
+        .module::<BasketsModule>()
+        .build()
+        .await
+        .expect("the controller waits for nothing to register")
+        .close()
+        .await;
+
+    assert_eq!(
+        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
+        ["OrdersController", "BrokerChannel", "BrokerClient"],
+    );
+    assert!(logs.events_at(tracing::Level::WARN).is_empty());
+}
+
+/// Binds a line off the client it opens, or off the one already there, and closes the line.
+struct LineModule;
+
+impl Module for LineModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        builder.provide_factory_dyn::<Client, dyn Line, _, _>(
+            |_| async { Ok(Client) },
+            |client| Arc::new(client),
+        )
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        saying::<Arc<dyn Line>>(builder, "Line")
+    }
+}
+
+/// Keeps the line it finds, and opens one where there is none.
+struct FallbackLineModule;
+
+impl Module for FallbackLineModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let held = builder.snapshot().get_dyn::<dyn Line>();
+        let line = held.unwrap_or_else(|| Arc::new(Client));
+        saying::<Arc<dyn Line>>(builder.provide_dyn(line), "Line")
+    }
+}
+
+#[tokio::test]
+async fn what_the_app_or_a_test_handed_in_is_closed_by_neither_binding_nor_keeping_it() {
+    let line: Arc<dyn Line> = Arc::new(Client);
+    for app in [
+        App::builder()
+            .provide(Client)
+            .provide_dyn(line.clone())
+            .module::<LineModule>(),
+        App::builder()
+            .override_dyn(line)
+            .module::<FallbackLineModule>(),
+    ] {
+        app.build().await.expect("boots").close().await;
+    }
+    let closed = BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned");
+    assert!(closed.is_empty(), "{closed:?}");
 }

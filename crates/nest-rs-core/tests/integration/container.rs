@@ -6,9 +6,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use nest_rs_core::__private::{stand_in, yielding};
 use nest_rs_core::{
-    App, Collecting, Container, ContainerBuilder, ContainerError, DuplicateProviderError, Module,
-    ProviderScope, Registering, UnbuiltCause, UnbuiltProviderError, injectable, module,
+    App, AppBuilder, Collecting, Container, ContainerBuilder, ContainerError,
+    DuplicateProviderError, GlobalInterceptors, Interceptor, Layer, Module, Next, Outcome,
+    OverriddenDependencyError, ProviderScope, Registering, UnbuiltCause, UnbuiltProviderError,
+    UnitContext, async_trait, injectable, module,
 };
 
 fn duplicate(boot: anyhow::Result<App>) -> DuplicateProviderError {
@@ -670,4 +673,354 @@ fn a_container_built_by_hand_refuses_a_seed_its_check_refuses() {
 fn a_container_built_by_hand_keeps_a_seed_its_check_passes() {
     let built = seeded_limit(2).build().expect("the seed passes its check");
     assert_eq!(built.get::<SeedLimit>().map(|limit| limit.0), Some(2));
+}
+
+static DEFAULTS_BUILT: AtomicUsize = AtomicUsize::new(0);
+
+struct DefaultGreeting;
+
+impl Greeting for DefaultGreeting {
+    fn word(&self) -> &'static str {
+        "default"
+    }
+}
+
+/// Queue a port's default for `dyn Greeting`, an ordinary factory.
+fn queue_default(builder: ContainerBuilder) -> ContainerBuilder {
+    builder.provide_factory(|_| async {
+        DEFAULTS_BUILT.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(DefaultGreeting) as Arc<dyn Greeting>)
+    })
+}
+
+/// A port whose default yields to the provider an app lists.
+struct DefaultGreetingModule;
+
+impl Module for DefaultGreetingModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        yielding::<Arc<dyn Greeting>>(queue_default(builder))
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+/// A port whose default says nothing of a listed one.
+struct PlainGreetingModule;
+
+impl Module for PlainGreetingModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        queue_default(builder)
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[module(imports = [DefaultGreetingModule, HelloModule])]
+struct DefaultThenListedRoot;
+
+#[module(imports = [HelloModule, DefaultGreetingModule])]
+struct ListedThenDefaultRoot;
+
+#[module(imports = [DefaultGreetingModule], providers = [Hello as dyn Greeting])]
+struct ListingRoot;
+
+/// A root written by hand, whose imports no descriptor names.
+struct ListedByHandRoot;
+
+impl Module for ListedByHandRoot {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+            .import::<DefaultGreetingModule>()
+            .import::<HelloModule>()
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+            .import::<DefaultGreetingModule>()
+            .import::<HelloModule>()
+    }
+}
+
+async fn greeting_of<M: Module>() -> &'static str {
+    let app = App::builder()
+        .module::<M>()
+        .build()
+        .await
+        .unwrap_or_else(|refused| panic!("{} is refused: {refused:#}", std::any::type_name::<M>()));
+    app.container()
+        .get_dyn::<dyn Greeting>()
+        .expect("one provider answers for the trait object")
+        .word()
+}
+
+#[tokio::test]
+async fn a_listed_provider_supersedes_the_default_that_yields_to_it() {
+    assert_eq!(greeting_of::<DefaultThenListedRoot>().await, "hello");
+    assert_eq!(greeting_of::<ListedThenDefaultRoot>().await, "hello");
+    assert_eq!(greeting_of::<ListingRoot>().await, "hello");
+    assert_eq!(greeting_of::<ListedByHandRoot>().await, "hello");
+    assert_eq!(
+        DEFAULTS_BUILT.load(Ordering::SeqCst),
+        0,
+        "a default that yields never runs"
+    );
+}
+
+/// `HelloModule` is linked in this binary, and imported by no root here.
+#[tokio::test]
+async fn the_default_answers_where_no_imported_module_lists_one() {
+    assert_eq!(greeting_of::<DefaultGreetingModule>().await, "default");
+}
+
+#[module(imports = [PlainGreetingModule, HelloModule])]
+struct PlainThenListedRoot;
+
+#[tokio::test]
+async fn a_default_that_does_not_yield_stays_a_duplicate_naming_both() {
+    names_both(
+        App::builder().module::<PlainThenListedRoot>().build().await,
+        std::any::type_name::<Arc<dyn Greeting>>(),
+        "a factory queued by `PlainGreetingModule` at `imports[0]` of `PlainThenListedRoot`",
+        "`HelloModule` at `imports[1]` of `PlainThenListedRoot`",
+    );
+}
+
+#[module(imports = [DefaultGreetingModule, HelloModule, BonjourModule])]
+struct TwoListedRoot;
+
+#[tokio::test]
+async fn two_listed_beside_a_default_that_yields_name_the_two_modules() {
+    names_both(
+        App::builder().module::<TwoListedRoot>().build().await,
+        std::any::type_name::<Arc<dyn Greeting>>(),
+        "`HelloModule` at `imports[1]` of `TwoListedRoot`",
+        "`BonjourModule` at `imports[2]` of `TwoListedRoot`",
+    );
+}
+
+/// Seats a double of `dyn Greeting` from its own `collect`, as a port does.
+struct StandInModule;
+
+impl Module for StandInModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        stand_in::<dyn Greeting>(builder, Arc::new(DefaultGreeting))
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+static COUNTED_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+struct Counted;
+
+impl Default for Counted {
+    fn default() -> Self {
+        COUNTED_BUILDS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+#[injectable]
+#[derive(Default)]
+struct CountedGreeting {
+    _built: Counted,
+}
+
+impl Greeting for CountedGreeting {
+    fn word(&self) -> &'static str {
+        "counted"
+    }
+}
+
+#[module(imports = [StandInModule], providers = [CountedGreeting as dyn Greeting])]
+struct StoodInRoot;
+
+#[tokio::test]
+async fn a_stand_in_takes_the_place_of_a_listed_provider_and_never_of_the_test_s_double() {
+    assert_eq!(greeting_of::<StoodInRoot>().await, "default");
+
+    let app = App::builder()
+        .module::<StoodInRoot>()
+        .override_dyn::<dyn Greeting>(Arc::new(Bonjour))
+        .build()
+        .await
+        .expect("the test's own double is the one kept");
+    assert_eq!(
+        app.container().get_dyn::<dyn Greeting>().map(|g| g.word()),
+        Some("bonjour")
+    );
+    assert_eq!(
+        COUNTED_BUILDS.load(Ordering::SeqCst),
+        0,
+        "a provider stood in for is never built"
+    );
+}
+
+trait Welcome: Send + Sync {}
+trait Farewell: Send + Sync {}
+
+impl Welcome for DefaultGreeting {}
+
+/// Seats a double under each of two ports.
+struct TwoSeatsModule;
+
+impl Module for TwoSeatsModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        let builder = stand_in::<dyn Greeting>(builder, Arc::new(DefaultGreeting));
+        stand_in::<dyn Welcome>(builder, Arc::new(DefaultGreeting))
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[injectable]
+struct Usher;
+
+impl Welcome for Usher {}
+
+/// Listed under a seated port and another, over a provider of the other seated one.
+#[injectable]
+struct Polite {
+    #[inject]
+    _usher: Arc<Usher>,
+}
+
+impl Greeting for Polite {
+    fn word(&self) -> &'static str {
+        "polite"
+    }
+}
+
+impl Farewell for Polite {}
+
+#[injectable]
+struct Parting {
+    #[inject]
+    _farewell: Arc<dyn Farewell>,
+}
+
+#[injectable]
+struct Meeting {
+    #[inject]
+    polite: Option<Arc<Polite>>,
+}
+
+struct Adieu;
+
+impl Farewell for Adieu {}
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [Usher as dyn Welcome, Polite as dyn Greeting, Polite as dyn Farewell, Parting],
+)]
+struct SeatedAndPartingRoot;
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [Usher as dyn Welcome, Polite as dyn Greeting, Polite as dyn Farewell, Meeting],
+)]
+struct SeatedAndMeetingRoot;
+
+#[tokio::test]
+async fn a_provider_a_port_seats_a_double_under_is_built_for_whoever_injects_it_by_another_key() {
+    for app in [
+        App::builder().module::<SeatedAndPartingRoot>(),
+        App::builder().module::<SeatedAndMeetingRoot>(),
+    ] {
+        let app = app
+            .build()
+            .await
+            .unwrap_or_else(|refused| panic!("the consumer has its provider: {refused:#}"));
+        let container = app.container();
+        assert!(container.get::<Polite>().is_some());
+        assert!(container.get::<Usher>().is_some(), "what it injects too");
+        assert_eq!(
+            container.get_dyn::<dyn Greeting>().map(|it| it.word()),
+            Some("default"),
+            "the seat keeps its own key"
+        );
+        if let Some(meeting) = container.get::<Meeting>() {
+            assert!(meeting.polite.is_some());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_consumer_a_double_stands_in_for_builds_nothing_beside_a_seat() {
+    let app = App::builder()
+        .override_value(Parting {
+            _farewell: Arc::new(Adieu),
+        })
+        .module::<SeatedAndPartingRoot>()
+        .build()
+        .await
+        .expect("boots");
+    assert!(app.container().get::<Polite>().is_none());
+    assert!(app.container().get::<Usher>().is_none());
+}
+
+/// An app-wide layer over the provider listed under both ports.
+#[injectable]
+#[derive(Layer)]
+struct PoliteInterceptor {
+    #[inject]
+    _polite: Arc<Polite>,
+}
+
+#[async_trait]
+impl Interceptor for PoliteInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        next.run(cx).await
+    }
+}
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [
+        Usher as dyn Welcome,
+        Polite as dyn Greeting,
+        GlobalInterceptors<(PoliteInterceptor,)>,
+    ],
+)]
+struct SeatedAndPooledRoot;
+
+#[tokio::test]
+async fn a_layer_an_app_wide_pool_lists_is_a_consumer_beside_a_seat_until_it_is_doubled() {
+    let boot = |app: AppBuilder| app.module::<SeatedAndPooledRoot>().build();
+    let app = boot(App::builder()).await.expect("the layer is built");
+    assert!(app.container().get::<Polite>().is_some());
+
+    let doubled = App::builder().override_value(PoliteInterceptor {
+        _polite: Arc::new(Polite {
+            _usher: Arc::new(Usher),
+        }),
+    });
+    let app = boot(doubled).await.expect("nothing injects the provider");
+    assert!(app.container().get::<Polite>().is_none());
+    assert!(app.container().get::<Usher>().is_none());
+}
+
+#[tokio::test]
+async fn a_test_s_own_double_takes_the_whole_provider_beside_a_seat() {
+    let Err(refused) = App::builder()
+        .override_dyn::<dyn Farewell>(Arc::new(Adieu))
+        .module::<SeatedAndMeetingRoot>()
+        .build()
+        .await
+    else {
+        panic!("the test's double left `Polite` absent");
+    };
+    let refused = refused
+        .downcast::<OverriddenDependencyError>()
+        .unwrap_or_else(|refused| panic!("not the removed dependency: {refused:#}"));
+    assert_eq!((refused.consumer, refused.provider), ("Meeting", "Polite"));
+    assert_eq!(refused.through, std::any::type_name::<Arc<dyn Farewell>>());
 }

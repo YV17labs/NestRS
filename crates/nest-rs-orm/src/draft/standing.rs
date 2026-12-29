@@ -107,11 +107,15 @@ impl Standing {
         if let Some((schema, name)) = written.split_once('.') {
             return Name::new(schema, name);
         }
-        let mut found = self.path.iter().map(|schema| Name::new(schema, written));
-        let home = self.path.first().map_or("public", String::as_str);
-        found
-            .find(stands)
-            .unwrap_or_else(|| Name::new(home, written))
+        let home = self.home(written, stands).map_or("public", String::as_str);
+        Name::new(home, written)
+    }
+
+    /// The first schema of the path where `stands` says that `name` does, else the first.
+    pub(super) fn home(&self, name: &str, stands: impl Fn(&Name) -> bool) -> Option<&String> {
+        let mut path = self.path.iter();
+        let found = path.find(|schema| stands(&Name::new(schema, name)));
+        found.or(self.path.first())
     }
 
     /// Where an entity's table stands, or is to.

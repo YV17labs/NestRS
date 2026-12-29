@@ -162,11 +162,7 @@ impl Names<'_> {
 
     /// Whether the path alone finds `name`, or makes it where nothing has it yet.
     fn is_found(self, name: &Name, stands: impl Fn(&Name) -> bool) -> bool {
-        let path = &self.0.path;
-        let first = path
-            .iter()
-            .find(|schema| stands(&Name::new(schema, &name.name)));
-        first.or(path.first()) == Some(&name.schema)
+        self.0.home(&name.name, stands) == Some(&name.schema)
     }
 }
 

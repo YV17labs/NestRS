@@ -74,6 +74,9 @@ impl Answers {
 impl Drafting {
     /// Do each rename the developer answered, then hold each other answer to what stands.
     pub(super) async fn answer(&mut self) -> Result<(), Ended> {
+        if self.answers.given.is_empty() {
+            return Ok(());
+        }
         // A table takes what is on it along: what else is answered is found once it has its name.
         for nth in self.renames() {
             if let Ok(of @ (Object::Table(_) | Object::Type(_))) = self.found(nth) {
@@ -141,45 +144,42 @@ impl Drafting {
     /// What stays and no entity says, but what the draft could not have written.
     pub(super) fn kept(&self) -> Vec<Kept> {
         let mut kept = Vec::new();
-        let mut keep = |what, of: Object, note| {
+        let mut keep = |of: Object, note| {
             if !self.answers.drops(&of) {
                 let name = of.said(&self.reading);
-                kept.push(Kept { what, name, note });
+                kept.push(Kept { of, name, note });
             }
         };
         for table in &self.reading.standing.tables {
             let of = self.reading.entities_of(&table.name);
             let name = || table.name.clone();
             let Some(shape) = self.reading.shape(&table.name).filter(|_| !of.is_empty()) else {
-                keep("table", Object::Table(name()), None);
+                keep(Object::Table(name()), None);
                 continue;
             };
             let left = leftovers(of, shape);
+            let goes = |column: &String| left.contains(&Leftover::Column(column.clone()));
             for one in &left {
                 match one {
                     Leftover::Column(column) => {
                         let note =
                             (column == "deleted_at").then_some("the rows it marked are read again");
-                        keep("column", Object::Column(name(), column.clone()), note);
+                        keep(Object::Column(name(), column.clone()), note);
                     }
                     Leftover::Index(index) => {
                         let Some(held) = table.index(index).filter(|held| held.plain) else {
                             continue;
                         };
-                        let goes =
-                            |column: &String| left.contains(&Leftover::Column(column.clone()));
                         if !held.primary && !held.columns.iter().any(goes) {
                             let note = held.unique.then_some("it still refuses two equal rows");
-                            keep("index", Object::Index(name(), index.clone()), note);
+                            keep(Object::Index(name(), index.clone()), note);
                         }
                     }
                     Leftover::ForeignKey(key) => {
-                        let goes =
-                            |column: &String| left.contains(&Leftover::Column(column.clone()));
                         let held = table.foreign_key(key);
                         if held.is_some_and(|held| !held.columns.iter().any(goes)) {
                             let note = "it still refuses a row that points at nothing";
-                            keep("key", Object::ForeignKey(name(), key.clone()), Some(note));
+                            keep(Object::ForeignKey(name(), key.clone()), Some(note));
                         }
                     }
                 }
@@ -190,14 +190,14 @@ impl Drafting {
             let name = || held.name.clone();
             let Some(said) = types.get(&held.name) else {
                 if held.stored_in.is_empty() {
-                    keep("type", Object::Type(name()), None);
+                    keep(Object::Type(name()), None);
                 }
                 continue;
             };
             let unread = held.labels.iter();
             for label in unread.filter(|label| !said.labels.contains(&label.as_str())) {
                 let note = Some("a row that holds it is not read");
-                keep("label", Object::Label(name(), label.clone()), note);
+                keep(Object::Label(name(), label.clone()), note);
             }
         }
         kept
@@ -263,7 +263,7 @@ impl Drafting {
         let (piece, followed) = self.renaming(&of, &to);
         pieces.push(piece);
         for piece in pieces {
-            if let Played::Refused(words) = self.play(piece, &mut None).await? {
+            if let Played::Refused(words) = self.play(piece).await? {
                 return Err(self.refused(nth, format!("Postgres refuses it: {words}")));
             }
         }
@@ -529,9 +529,9 @@ impl Drafting {
             return Ok(());
         };
         let said = of.said(reading);
-        let mut words = Some(words.to_owned());
-        self.play(piece, &mut words).await?;
-        self.say(&format!("{said}: {}", words.unwrap_or_default()));
+        let mut words = words.to_owned();
+        self.play(piece).await?.told(&mut words);
+        self.say(&format!("{said}: {words}"));
         self.read().await
     }
 }

@@ -73,7 +73,6 @@ impl Piece {
         let refused = format!("to write: Postgres refuses this as it stands: {words}");
         self.up = left(&refused, &self.up);
         self.place = Place::Alone;
-        self.rehearsed = Some(Vec::new());
         if let Undone::By(down) = &mut self.undone {
             *down = left("to write: what undoes it", down);
         }

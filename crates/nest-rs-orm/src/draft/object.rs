@@ -15,6 +15,18 @@ pub(super) enum Object {
 }
 
 impl Object {
+    /// The word for what it is.
+    pub(super) fn kind(&self) -> &'static str {
+        match self {
+            Self::ForeignKey(..) => "key",
+            Self::Index(..) => "index",
+            Self::Column(..) => "column",
+            Self::Table(_) => "table",
+            Self::Label(..) => "label",
+            Self::Type(_) => "type",
+        }
+    }
+
     /// Each of them.
     fn all(reading: &Reading) -> Vec<Self> {
         let standing = &reading.standing;

@@ -70,12 +70,19 @@ impl SqlType {
         }
     }
 
-    /// The labels of the app's own type, its own or its items'.
+    /// The app's own type of labels, its own or its items': its name, and its labels.
+    pub const fn labelled(self) -> Option<(&'static str, &'static [&'static str])> {
+        match self {
+            Self::Enum(name, labels) | Self::Array(&Self::Enum(name, labels)) => {
+                Some((name, labels))
+            }
+            _ => None,
+        }
+    }
+
+    /// Those labels.
     pub(crate) fn labels(self) -> Vec<String> {
-        let labels = match self {
-            Self::Enum(_, labels) | Self::Array(&Self::Enum(_, labels)) => labels,
-            _ => &[],
-        };
+        let labels = self.labelled().map_or(&[][..], |(_, labels)| labels);
         labels.iter().map(ToString::to_string).collect()
     }
 }

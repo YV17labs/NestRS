@@ -6,6 +6,7 @@ use nest_rs_core::__private::LineSafe;
 
 use super::answer::Answer;
 use super::file::DraftFile;
+use super::object::Object;
 use super::question::{Question, suggested, typed};
 
 /// What a draft came to.
@@ -38,8 +39,7 @@ pub enum Outcome {
 /// One thing that stays, and no entity says.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Kept {
-    /// `table`, `column`.
-    pub(super) what: &'static str,
+    pub(super) of: Object,
     /// The word that drops it.
     pub name: String,
     /// What it still does, where one may not expect it.
@@ -82,7 +82,9 @@ impl fmt::Display for Outcome {
 
 /// What stays, the tables on one line, and what drops one of it.
 fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
-    let (tables, others): (Vec<_>, Vec<_>) = kept.iter().partition(|kept| kept.what == "table");
+    let (tables, others): (Vec<_>, Vec<_>) = kept
+        .iter()
+        .partition(|kept| matches!(kept.of, Object::Table(_)));
     let Some(first) = others.first().or(tables.first()) else {
         return Ok(());
     };
@@ -93,8 +95,8 @@ fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
         [one] => write!(f, "\n  table {}", LineSafe(one))?,
         _ => write!(f, "\n  tables {}", LineSafe(&names.join(", ")))?,
     }
-    for Kept { what, name, note } in &others {
-        write!(f, "\n  {what} {}", LineSafe(name))?;
+    for Kept { of, name, note } in &others {
+        write!(f, "\n  {} {}", of.kind(), LineSafe(name))?;
         note.iter().try_for_each(|note| write!(f, ": {note}"))?;
     }
     let drop = typed(&[Answer::Drop(first.name.clone())]);

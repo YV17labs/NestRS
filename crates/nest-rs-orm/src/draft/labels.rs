@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
+use nest_rs_database::__private::{EntityInfo, text_in_sql};
 
 use super::columns::{altered, literal};
 use super::names::{Name, Names, free};
@@ -23,9 +23,7 @@ pub(super) fn said(reading: &Reading, entities: &[&'static EntityInfo]) -> BTree
     let mut said: BTreeMap<Name, Said> = BTreeMap::new();
     for entity in entities {
         for (place, column) in entity.columns.iter().enumerate() {
-            let (SqlType::Enum(name, labels) | SqlType::Array(&SqlType::Enum(name, labels))) =
-                column.sql
-            else {
+            let Some((name, labels)) = column.sql.labelled() else {
                 continue;
             };
             let one = said.entry(reading.standing.type_of(name));

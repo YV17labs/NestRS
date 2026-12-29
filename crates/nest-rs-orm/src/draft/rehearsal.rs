@@ -42,6 +42,17 @@ pub(super) enum Played {
     Refused(String),
 }
 
+impl Played {
+    /// Say in `words`, which say what was done, what is left of it to write.
+    pub(super) fn told(&self, words: &mut String) {
+        match self {
+            Self::Whole => {}
+            Self::NotUndone => words.push_str("; to write: what undoes it"),
+            Self::Refused(_) => "to write: Postgres refuses it as drafted".clone_into(words),
+        }
+    }
+}
+
 impl Reading {
     /// Where the rows of `entity` stand, or are to.
     pub(super) fn table_of(&self, entity: &EntityInfo) -> Name {
@@ -73,11 +84,12 @@ impl Reading {
 
 impl Rehearsal {
     /// On `database`, which it changes, emptied of the rows its migrations put there: what fails on
-    /// a row is met by the developer's own `migrate up`, and a draft reads the schema alone.
+    /// a row is met by the developer's own `migrate up`, and a draft reads the schema alone. What it
+    /// holds first comes with it.
     pub(super) async fn on(
         database: &ScratchDatabase,
         entities: &[&'static EntityInfo],
-    ) -> Result<Self, Ended> {
+    ) -> Result<(Self, Reading), Ended> {
         let dialer = DirectDialer::new(database.config(), NAME);
         let dialer = dialer.map_err(|met| Ended::unwritten(error_message(&met)))?;
         let opened = dialer.open().await;
@@ -97,7 +109,7 @@ impl Rehearsal {
             let emptied = format!("TRUNCATE {} CASCADE", filled.join(", "));
             rehearsal.run(&emptied).await.map_err(|met| unread(&met))?;
         }
-        Ok(rehearsal)
+        Ok((rehearsal, reading))
     }
 
     pub(super) async fn read(&mut self) -> Result<Reading, Ended> {

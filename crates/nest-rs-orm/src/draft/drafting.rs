@@ -1,5 +1,6 @@
 //! [`Drafting`] — from what differs to the files that settle it.
 
+use std::any::TypeId;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,7 +50,7 @@ pub async fn drafted(
     let whole = async {
         let mut drafting = Drafting::on(database, entities, answers).await?;
         drafting.answer().await?;
-        drafting.alike()?;
+        alike(&drafting.staged())?;
         let questions = drafting.asks();
         if !questions.is_empty() {
             return Ok(Outcome::Asked {
@@ -77,9 +78,8 @@ pub async fn drafted(
     })
 }
 
-/// A difference, by its entity's own place in the binary and its sentence: two entities may bear
-/// one name.
-type Key = (usize, String);
+/// A difference, by its entity and its sentence: two entities may bear one name.
+type Key = (TypeId, String);
 
 pub(super) struct Drafting {
     rehearsal: Rehearsal,
@@ -109,10 +109,10 @@ impl Drafting {
         entities: &[&'static EntityInfo],
         answers: &[Answer],
     ) -> Result<Self, Ended> {
-        let mut rehearsal = Rehearsal::on(database, entities).await?;
+        let (rehearsal, reading) = Rehearsal::on(database, entities).await?;
         Ok(Self {
-            reading: rehearsal.read().await?,
             rehearsal,
+            reading,
             answers: Answers::new(answers),
             pieces: Vec::new(),
             said: Vec::new(),
@@ -156,11 +156,15 @@ impl Drafting {
         let Step {
             settles,
             pieces,
-            mut words,
+            words,
         } = step;
+        let says = words.is_some();
+        let mut words = words.unwrap_or_default();
         let mut ran = !pieces.is_empty();
         for piece in pieces {
-            ran = !matches!(self.play(piece, &mut words).await?, Played::Refused(_));
+            let played = self.play(piece).await?;
+            played.told(&mut words);
+            ran = !matches!(played, Played::Refused(_));
             if !ran {
                 break;
             }
@@ -181,30 +185,17 @@ impl Drafting {
                 .insert((self.reading.table_of(settles.entity), column));
         }
         let key = key(&settles);
-        if let Some(words) = words {
+        if says {
             self.say(&format!("{settles}; {words}"));
         }
         self.settled.insert(key, ran);
         Ok(())
     }
 
-    /// Play `piece` and keep it, `words` saying what is left of it to write.
-    pub(super) async fn play(
-        &mut self,
-        mut piece: Piece,
-        words: &mut Option<String>,
-    ) -> Result<Played, Ended> {
+    /// Play `piece`, and keep it.
+    pub(super) async fn play(&mut self, mut piece: Piece) -> Result<Played, Ended> {
         let played = self.rehearsal.play(&mut piece).await?;
         self.pieces.push(piece);
-        if let Some(words) = words {
-            match played {
-                Played::Whole => {}
-                Played::NotUndone => words.push_str("; to write: what undoes it"),
-                Played::Refused(_) => {
-                    "to write: Postgres refuses it as drafted".clone_into(words);
-                }
-            }
-        }
         Ok(played)
     }
 
@@ -214,15 +205,13 @@ impl Drafting {
         &mut self,
         table: &Name,
         index: &IndexShape,
-        words: &mut Option<String>,
+        words: &mut String,
     ) -> Result<(), Ended> {
         while let Some(old) = self.replaced(table, index) {
             let piece = indexes::drop(&self.reading, table, old);
-            let name = old.name.clone();
-            if let Some(words) = words {
-                words.push_str(&format!(", in place of {name}"));
-            }
-            let played = self.play(piece, words).await?;
+            words.push_str(&format!(", in place of {}", old.name));
+            let played = self.play(piece).await?;
+            played.told(words);
             self.read().await?;
             if let Played::Refused(_) = played {
                 break;
@@ -274,9 +263,6 @@ impl Drafting {
                 return Ok(());
             }
             if let Some(last) = self.pieces.last_mut() {
-                if let Some(rehearsed) = &mut last.rehearsed {
-                    rehearsed.extend(piece.up.iter().cloned());
-                }
                 last.up.append(&mut piece.up);
             }
             self.read().await?;
@@ -293,16 +279,10 @@ impl Drafting {
         differences(&self.reading.entities, &held.schemas, &held.tables)
     }
 
-    /// Refuse what the boot refuses of the entities themselves, whatever the database holds.
-    fn alike(&self) -> Result<(), Ended> {
+    /// Each of them, and when it is settled.
+    fn staged(&self) -> Vec<(Stage, Difference)> {
         let met = self.differences().into_iter();
-        let unlike = met.filter(|met| self.stage(met) == Stage::Never);
-        let unlike: Vec<_> = unlike.map(|met| met.to_string()).collect();
-        if unlike.is_empty() {
-            return Ok(());
-        }
-        let said = Ended::unwritten("no migration changes what an entity says: correct the entity");
-        Err(said.with("error", unlike.join("; ")))
+        met.map(|met| (self.stage(&met), met)).collect()
     }
 
     /// The next difference to settle, and how; `None` once each is.
@@ -311,10 +291,11 @@ impl Drafting {
         if let Some(step) = self.next_label(&types) {
             return Ok(Some(step));
         }
-        self.alike()?;
+        let staged = self.staged();
+        alike(&staged)?;
         let mut left = Vec::new();
-        for met in self.differences() {
-            match (self.stage(&met), self.settled.get(&key(&met))) {
+        for (stage, met) in staged {
+            match (stage, self.settled.get(&key(&met))) {
                 (Stage::Kept, _) | (_, Some(false)) => {}
                 (stage, None) => left.push((stage, met)),
                 (_, Some(true)) => return Err(self.in_turn(&met)),
@@ -485,7 +466,7 @@ impl Drafting {
             _ => return false,
         };
         let of = self.reading.entities_of(&self.reading.table_of(met.entity));
-        let mut others = of.iter().filter(|one| !std::ptr::eq(**one, met.entity));
+        let mut others = of.iter().filter(|one| one.id != met.entity.id);
         others.any(|one| {
             let mut columns = one.columns.iter();
             columns.any(|other| other.name.to_string() == name && asks(other))
@@ -551,7 +532,7 @@ impl Drafting {
         let key: Vec<_> = columns::named(entity, entity.key);
         let same = index.columns.iter().flatten().eq(&key) && index.unique && index.live.is_none();
         let of = self.reading.entities_of(&self.reading.table_of(entity));
-        same && std::ptr::eq(tables::keyed(of), entity)
+        same && tables::keyed(of).id == entity.id
     }
 
     fn is_unfilled(&self, table: &Name, column: &str) -> bool {
@@ -588,12 +569,8 @@ impl Drafting {
         types: &BTreeMap<Name, Said>,
     ) -> Vec<Piece> {
         let standing = &self.reading.standing;
-        let read = read.into_iter().filter_map(|sql| match sql {
-            SqlType::Enum(of, _) | SqlType::Array(&SqlType::Enum(of, _)) => {
-                Some(standing.type_of(of))
-            }
-            _ => None,
-        });
+        let read = read.into_iter().filter_map(SqlType::labelled);
+        let read = read.map(|(of, _)| standing.type_of(of));
         let read: BTreeSet<_> = read.filter(|of| standing.of_type(of).is_none()).collect();
         let named = table.into_iter().chain(&read);
         let schemas: BTreeSet<_> = named.map(|name| &name.schema).collect();
@@ -639,8 +616,19 @@ enum Stage {
     Waiting,
 }
 
+/// Refuse what the boot refuses of the entities themselves, whatever the database holds.
+fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
+    let unlike = met.iter().filter(|(stage, _)| *stage == Stage::Never);
+    let unlike: Vec<_> = unlike.map(|(_, met)| met.to_string()).collect();
+    if unlike.is_empty() {
+        return Ok(());
+    }
+    let said = Ended::unwritten("no migration changes what an entity says: correct the entity");
+    Err(said.with("error", unlike.join("; ")))
+}
+
 fn key(met: &Difference) -> Key {
-    (std::ptr::from_ref(met.entity).addr(), met.to_string())
+    (met.entity.id, met.to_string())
 }
 
 /// Which index is made first: a unique one, then one of more columns, for each may do the work of those

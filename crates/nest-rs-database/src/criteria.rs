@@ -26,8 +26,7 @@ impl Criteria {
         self.conditions.push(condition.node);
     }
 
-    /// The rows holding what `row` gives each of `key` too. A null equals nothing: where it gives
-    /// one, there is none.
+    /// The rows holding what `row` gives each of `key` too.
     pub fn holding(&mut self, row: &Changeset, key: &[ColumnName]) {
         let held = |(column, to)| Node::compare(Expr::Column(column), Op::Eq, to);
         self.conditions.extend(row.given(key).map(held));

@@ -79,7 +79,8 @@ impl<E: Entity, W> RepoInsert<E, W> {
     }
 
     /// It, or the live row already holding what it gives `key`, left as it stands: a unique
-    /// column, or a tuple of the columns one `unique(…)` names.
+    /// column, or a tuple of the columns one `unique(…)` names. A null there meets no row, and is
+    /// refused unsent.
     pub fn or_existing(self, key: impl UniqueKey<E>) -> RepoInsertOrExisting<E, W> {
         RepoInsertOrExisting::new(self, key)
     }

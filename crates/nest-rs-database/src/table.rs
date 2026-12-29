@@ -674,7 +674,10 @@ const NO_KEY: &str = "a row is met by the entity's key, a `unique` column or the
                       `unique(...)` list, and this names none of them";
 
 const NOT_GIVEN: &str = "a row is met by what the insert gives here, and it leaves it to the \
-                         database: give it with `.set`";
+                         database: give it with `.set`, or name a key `New…` gives";
+
+const NULL: &str = "a null meets no row, so each call would insert one more: give it, or insert \
+                    it alone";
 
 const DELETED: &str = "a row is met among the live ones, and this one is inserted deleted: \
                        insert it alone";
@@ -688,15 +691,17 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
     for (place, column) in entity.columns.iter().enumerate() {
         sql.push(joint);
         sql.writes(Some(place));
+        let met = key.contains(&column.name);
         let deleted = !key.is_empty() && entity.deleted_at == Some(place);
         match row.take(column.name).next() {
             Some(change) if deleted && !change.is_null() => {
                 sql.bind(Value::Refused(SqlType::Text, DELETED));
             }
-            Some(change) => change.to.write(&mut sql),
-            None if key.contains(&column.name) => {
-                sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+            Some(change) if met && change.is_null() => {
+                sql.bind(Value::Refused(SqlType::Text, NULL));
             }
+            Some(change) => change.to.write(&mut sql),
+            None if met => sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN)),
             None => sql.push("DEFAULT"),
         }
         joint = ", ";

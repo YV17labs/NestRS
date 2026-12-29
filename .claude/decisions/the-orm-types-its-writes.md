@@ -24,8 +24,9 @@ security. `#[entity]`'s rustdoc says what fills a column.
 - An update nothing is set on is the select of its row, and stamps nothing.
 - An update changes one row: where the table lets several hold its key, it changes none.
 - An insert that may meet a row names the index of the live rows, from what the entity says
-  is unique: a deleted row is no conflict. An insert holding a null in its key meets no row,
-  and where the index says `NULLS NOT DISTINCT`, a held one is a unique violation.
+  is unique: a deleted row is no conflict. A null in its key is refused unsent, by its column: it
+  meets no row, and each call would insert one more. An index saying `NULLS NOT DISTINCT` changes
+  nothing of it, since no entity says so.
 - The statements of such an insert run in one transaction, the plain insert included, sent
   where the row met is gone before it is read.
 - The row met keeps its key, its dates but `updated_at`, and what it was granted, so an

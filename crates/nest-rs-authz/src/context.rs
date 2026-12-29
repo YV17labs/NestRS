@@ -43,7 +43,7 @@ impl AmbientAbility {
     }
 
     /// `ability`, holding the rules of `policies`.
-    pub(crate) fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
+    pub fn under(ability: Arc<Ability>, policies: Vec<TypeId>) -> Self {
         Self {
             policies,
             ..Self::new(ability)

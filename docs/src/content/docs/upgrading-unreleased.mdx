@@ -2217,6 +2217,23 @@ those lines: commit the new document.
 
 **What to search for:** `"summary": "List `, in a committed `openapi.json`
 
+## 43. Name the policy a test's ability stands for
+
+An ability given to a test's GraphQL socket names the factory it comes from, the one your
+request's `AuthzGuard` names:
+
+```diff lang="rust" title="crates/features/tests/integration/posts/graphql/resolver.rs"
+-let mut socket = app.graphql_socket().ability(ability).open();
++let mut socket = app.graphql_socket().ability::<AuthzAbility>(ability).open();
+```
+
+It stood for every policy, so a second `AuthzGuard`, naming another factory on a resolver,
+withheld nothing in the test. That guard now decides as your app's does, and a test expecting
+a column it withholds fails. Give the caller it decides for with `attach(principal)`; without
+one, it answers `UNAUTHENTICATED`.
+
+**What to search for:** `.graphql_socket()` followed by `.ability(`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2274,6 +2291,8 @@ those lines: commit the new document.
 | An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
 | A client asking `countrys` reads `Unknown field` | [Step 42](#42-keep-the-name-your-clients-list-by) |
 | The pinned OpenAPI document says `List Users` where it said `List User` | [Step 42](#42-keep-the-name-your-clients-list-by) |
+| The build says type annotations are needed on a test socket's `ability` | [Step 43](#43-name-the-policy-a-tests-ability-stands-for) |
+| A subscription's test reads `null` or `UNAUTHENTICATED` where it read a column | [Step 43](#43-name-the-policy-a-tests-ability-stands-for) |
 
 ## Going further
 

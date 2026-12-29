@@ -680,7 +680,7 @@ async fn a_subscription_naming_its_read_judges_each_item_by_the_visitors_grant()
     let mut visitor = AbilityBuilder::new();
     Rules.define_visitor(&mut visitor);
     let visitor = Arc::new(visitor.build_visitor().expect("the visitor's rules build"));
-    let mut socket = app.graphql_socket().ability(visitor).open();
+    let mut socket = app.graphql_socket().ability::<Rules>(visitor).open();
     socket.connect().await;
     socket.subscribe("1", "subscription { feedStream { title body } }");
     for title in ["article 1", "article 2"] {
@@ -854,7 +854,7 @@ async fn a_field_below_a_root_whose_own_guard_attaches_its_ability_reads_its_par
 /// What `ability`, carried by the socket's request, leaves a stream's own body to read.
 async fn read_in_a_stream(field: &str, ability: Ability, carried: Option<Arc<Caller>>) -> Value {
     let app = app().await;
-    let socket = app.graphql_socket().ability(Arc::new(ability));
+    let socket = app.graphql_socket().ability::<Rules>(Arc::new(ability));
     let socket = match carried {
         Some(caller) => socket.attach(caller),
         None => socket,

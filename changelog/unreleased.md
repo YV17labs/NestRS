@@ -1352,6 +1352,13 @@ A developer runs it on their own machine, like every other provider
   ([Mounting the GraphQL twin](https://nestrs.dev/main/seaorm/#mounting-the-graphql-twin))
   **Breaking** for a GraphQL client asking the old name, and a pinned OpenAPI document moves by
   its summaries (upgrading, step 42).
+- **A test names the policy its socket's ability stands for.**
+  `app.graphql_socket().ability::<AuthzAbility>(ability)` holds that factory's rules alone, where
+  the ability stood for every policy: an `AuthzGuard` a resolver names under a second factory
+  withheld nothing, and a test read a column the app withholds.
+  ([Driving a GraphQL subscription](https://nestrs.dev/main/testing/#driving-a-graphql-subscription))
+  **Breaking**: a suite calling `ability` names the factory, and a test expecting what a second
+  policy withholds fails (upgrading, step 43).
 
 ### Security
 

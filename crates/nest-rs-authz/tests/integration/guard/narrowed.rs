@@ -21,6 +21,7 @@ use nest_rs_graphql::{
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::{EndpointGuards, HttpView};
 use nest_rs_testing::TestApp;
+use nest_rs_testing::graphql::GraphqlSocketBuilder;
 use nest_rs_testing::ws::{WsFrame, WsSocket};
 use serde_json::{Value, json};
 
@@ -587,11 +588,9 @@ async fn a_list_an_interceptor_narrows_field_by_field_reads_through_one_set_of_l
         let alive = LOADERS.load(Ordering::Relaxed);
         assert!(alive < 10, "{alive} loaders alive under {field}");
 
-        let mut rules = AbilityBuilder::new();
-        rules.can(Action::Read, widget::Entity);
         let mut socket = app
             .graphql_socket()
-            .ability(Arc::new(rules.build().expect("one grant builds")))
+            .ability::<WholeRules>(granted_whole())
             .open();
         socket.connect().await;
         let document = format!("subscription {{ rackStream(n: 100) {{ {field} }} }}");
@@ -784,4 +783,62 @@ async fn a_column_the_endpoint_s_policy_withholds_is_withheld_whatever_the_pool_
         let item = next_message(&mut socket).await;
         assert_eq!(item["payload"], json!({ "data": { "gearsCrated": gear } }));
     }
+}
+
+/// A caller granted every widget whole.
+fn granted_whole() -> Arc<Ability> {
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    Arc::new(rules.build().expect("one grant builds"))
+}
+
+/// The ability a test's socket is given stands for the policy its test names, and a
+/// host naming another narrows it, as under a real upgrade.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_leaves_a_host_s_further_policy_on() {
+    let mut socket = app()
+        .await
+        .graphql_socket()
+        .attach(Arc::new(Reader))
+        .ability::<WholeRules>(granted_whole())
+        .open();
+    socket.connect().await;
+    socket.subscribe(
+        "1",
+        "subscription { rackStream(n: 1) { namelessGear { id name } } }",
+    );
+    let item = socket.next_item("1").await.expect("a rack");
+    assert_eq!(
+        item["data"]["rackStream"],
+        json!({ "namelessGear": { "id": 1, "name": null } }),
+        "{item}",
+    );
+}
+
+/// It stands for the policy its test names alone: under the pool's, a field the pool guards
+/// answers; under the endpoint's, the pool's guard asks who the caller is, and none is given.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_stands_for_the_policy_it_names_alone() {
+    let app = TestApp::for_module::<CratesModule>()
+        .await
+        .expect("an endpoint naming its own policy boots under the pool");
+    let first_answer = async |socket: GraphqlSocketBuilder| {
+        let mut socket = socket.open();
+        socket.connect().await;
+        socket.subscribe("1", "subscription { gearsCrated { id } }");
+        socket.next_item("1").await.expect("an answer")
+    };
+
+    let pool = app.graphql_socket().ability::<WholeRules>(granted_whole());
+    let item = first_answer(pool).await;
+    assert_eq!(item["data"]["gearsCrated"]["id"], 1, "{item}");
+
+    let endpoint = app
+        .graphql_socket()
+        .ability::<NamelessRules>(granted_whole());
+    let refused = first_answer(endpoint).await;
+    assert_eq!(
+        refused["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+        "{refused}",
+    );
 }

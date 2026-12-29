@@ -133,6 +133,10 @@ and `23503` under `NO ACTION`). A soft delete passes in both. Only a key `DEFERR
 DEFERRED` would make the two agree, a migration of every table: `RESTRICT` is kept, the stricter
 of the two standing where rows are gone for good.
 
+A `DELETE` is refused too (`23503`) where a row that goes with another has two `set_null` keys
+emptied on the way: the server asks a row's other keys again at the second, the one it goes by
+included, whose row is gone. A plain `DELETE` of the same rows meets the same.
+
 ## The operators and functions are the server's
 
 PostgreSQL takes the operator nearest to its operands' types, wherever it stands on the app's

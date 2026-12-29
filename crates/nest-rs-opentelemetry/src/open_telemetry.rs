@@ -5,12 +5,12 @@ use tracing_subscriber::Registry;
 use tracing_subscriber::filter::FilterExt as _;
 use tracing_subscriber::layer::SubscriberExt;
 
+#[cfg(feature = "otlp")]
+use nest_rs_core::__private::SaidErrors;
 use nest_rs_core::__private::{ConsoleLayer, install_global_subscriber, log_filter};
 
 use crate::config::{OpenTelemetryConfig, say_retired_variables};
 use crate::error::OpenTelemetryError;
-#[cfg(feature = "otlp")]
-use crate::said_errors::SaidErrors;
 
 const ALREADY_INSTALLED: &str = "a global subscriber is already installed, and is kept";
 

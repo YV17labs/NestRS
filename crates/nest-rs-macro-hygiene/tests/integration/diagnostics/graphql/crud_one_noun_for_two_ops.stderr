@@ -1,0 +1,5 @@
+error: #[crud] `singular`: `list` and `get` would both be named `news` — write two distinct nouns, e.g. `singular = "news_item", plural = "news"`
+  --> tests/integration/diagnostics/graphql/crud_one_noun_for_two_ops.rs:10:42
+   |
+10 | #[crud(service = NewsService, singular = "news")]
+   |                                          ^^^^^^

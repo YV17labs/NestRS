@@ -521,3 +521,8 @@ duration, read it the same way and sent it to the metrics export.
 **The limit, stated:** an error an app turned into text before any layer reads it
 (`error = %e`, `?e`, `#[instrument(err)]`) is that text on every reader. No lint reads a
 `Display`: held by review (`rules/observability.md`).
+
+2026-12-28: `SaidErrors` and `SaidChain` stand in core
+(`crates/nest-rs-core/src/said_errors.rs`), since a layer beside the console is handed
+an event the same way (`a-layer-beside-the-console.md`). `__private` hands out
+`SaidErrors` alone.

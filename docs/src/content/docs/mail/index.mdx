@@ -636,6 +636,25 @@ A mail's page shows it at the width of a computer and of a telephone, with its t
 files. To look at one before anything sends it, [draw it from a
 test](/mail/templates/#looking-at-a-mail).
 
+### Reading mails in an inbox
+
+An app sends to [Mailpit](https://mailpit.axllent.org), or any local server keeping what it
+is sent, by its address in plaintext:
+
+```bash title=".env.development"
+NESTRS_MAIL__URL=smtp://localhost:1025?tls=none
+```
+
+```yaml title="compose.yml"
+services:
+  mailpit:
+    image: axllent/mailpit:v1.35
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+```
+
+`http://localhost:8025` shows each mail with its page, its text and its unsubscribe link. An app
+in a container of the same compose file names the service instead, `smtp://mailpit:1025?tls=none`.
+
 ### Opening the connection in plaintext
 
 A server with no TLS is reached by the same visible line, `?tls=none`. A

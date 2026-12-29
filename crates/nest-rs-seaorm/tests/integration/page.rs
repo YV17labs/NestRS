@@ -151,18 +151,6 @@ async fn boot() -> TestApp {
         .expect("the app boots: the server's absence is a runtime fact")
 }
 
-async fn graphql(app: &TestApp, query: &str) -> Value {
-    app.http()
-        .post("/graphql")
-        .body_json(&json!({ "query": query }))
-        .send()
-        .await
-        .json()
-        .await
-        .value()
-        .deserialize()
-}
-
 /// The refusal names the parameter where the edge read it, as a value its
 /// type refused is named there, and never the value.
 fn assert_refuses_the_cursor(said: &str, named: &str) {
@@ -212,7 +200,7 @@ async fn a_list_refuses_a_cursor_it_did_not_issue_with_a_400_problem() {
 async fn a_graphql_list_refuses_a_cursor_it_did_not_issue() {
     let app = boot().await;
 
-    let answer = graphql(
+    let answer = crate::graphql(
         &app,
         &format!(r#"{{ albums(first: 2, after: "{NOT_A_CURSOR}") {{ id }} }}"#),
     )
@@ -228,7 +216,7 @@ async fn a_graphql_list_refuses_a_cursor_it_did_not_issue() {
 async fn a_relation_refuses_a_cursor_it_did_not_issue() {
     let app = boot().await;
 
-    let answer = graphql(
+    let answer = crate::graphql(
         &app,
         &format!(
             r#"{{ shelvedAlbum {{ id tracks(first: 1, after: "{NOT_A_CURSOR}") {{ edges {{ cursor }} }} }} }}"#

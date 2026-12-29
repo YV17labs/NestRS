@@ -106,46 +106,59 @@ impl Bench {
         entities: &[&'static EntityInfo],
         answers: &[Answer],
     ) -> Result<Outcome, Ended> {
+        let scratch = self.scratch().await;
+        drafted(scratch.scratch(), entities, "drafted", answers).await
+    }
+
+    /// Another database, the migrations written so far applied to it.
+    async fn scratch(&self) -> Lab {
         let scratch = Lab::new().await;
         if self.files > 0 {
             self.folder.on(scratch.url()).run("up", 0);
         }
-        drafted(scratch.scratch(), entities, "drafted", answers).await
+        scratch
     }
 
-    /// Why a draft of `entities` with these `answers` writes nothing.
-    pub(crate) async fn refused(&self, entities: &[&'static EntityInfo], answers: &str) -> String {
-        let asked = self.asked(entities, answers).await;
-        let ended = asked.expect_err(answers).to_string();
-        let why = ended.strip_prefix("nothing was written\n      why        ");
-        why.unwrap_or(&ended).to_owned()
+    /// A draft of `entities` writes nothing with the answers of each of `cases`, for the reason
+    /// beside them. One database serves them all: each is refused before a statement is played.
+    pub(crate) async fn refuses(&self, entities: &[&'static EntityInfo], cases: &[(&str, &str)]) {
+        let scratch = self.scratch().await;
+        for (answers, why) in cases {
+            let asked = drafted(scratch.scratch(), entities, "drafted", &flags(answers)).await;
+            let ended = asked.expect_err(answers).to_string();
+            let said = ended.strip_prefix("nothing was written\n      why        ");
+            assert_eq!(said.unwrap_or(&ended), *why);
+        }
     }
 
-    /// What a draft of `entities` prints, whose files are written after the others.
+    /// A draft of `entities`, whose files are written after the others.
+    async fn drafts(&mut self, entities: &[&'static EntityInfo], answers: &str) -> Outcome {
+        let outcome = self.asked(entities, answers).await.expect("a draft");
+        self.before = self.lab.schema().await;
+        if let Outcome::Drafted { files, .. } = &outcome {
+            files.iter().for_each(|file| self.write(&file.sql));
+        }
+        outcome
+    }
+
+    /// Its files, none where it asks, and what it prints.
     pub(crate) async fn printed(
         &mut self,
         entities: &[&'static EntityInfo],
         answers: &str,
     ) -> (Vec<DraftFile>, String) {
-        let outcome = self.asked(entities, answers).await.expect("a draft");
+        let outcome = self.drafts(entities, answers).await;
         let printed = outcome.to_string();
-        let files = match outcome {
-            Outcome::Drafted { files, .. } => files,
-            Outcome::Asked { .. } => Vec::new(),
-        };
-        self.before = self.lab.schema().await;
-        files.iter().for_each(|file| self.write(&file.sql));
-        (files, printed)
+        match outcome {
+            Outcome::Drafted { files, .. } => (files, printed),
+            Outcome::Asked { .. } => (Vec::new(), printed),
+        }
     }
 
-    /// The files of a draft no question stops, written after the others, and what it said.
+    /// The files of one no question stops, and what it said.
     pub(crate) async fn drawn(&mut self, entities: &[&'static EntityInfo]) -> Drawn {
-        match self.asked(entities, "").await.expect("a draft") {
-            Outcome::Drafted { files, said, .. } => {
-                self.before = self.lab.schema().await;
-                files.iter().for_each(|file| self.write(&file.sql));
-                (files, said)
-            }
+        match self.drafts(entities, "").await {
+            Outcome::Drafted { files, said, .. } => (files, said),
             asked @ Outcome::Asked { .. } => panic!("files: {asked}"),
         }
     }

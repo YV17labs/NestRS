@@ -280,8 +280,11 @@ async fn a_column_another_entity_of_the_table_reads_is_no_question() {
     let (_, said) = bench.drawn(&entities).await;
     assert_eq!(said, [r#"Card: no table "card" in schema public; created"#]);
     bench.holds(1, &entities).await;
-    let why = bench.refused(&entities, "--drop card.number").await;
-    assert_eq!(why, "--drop card.number: Deck still says it");
+    let cases = [(
+        "--drop card.number",
+        "--drop card.number: Deck still says it",
+    )];
+    bench.refuses(&entities, &cases).await;
 }
 
 #[tokio::test]
@@ -378,9 +381,7 @@ async fn an_answer_that_holds_for_nothing_is_refused_in_its_words() {
             "post.title is answered twice",
         ),
     ];
-    for (answers, why) in cases {
-        assert_eq!(bench.refused(&entities, answers).await, why);
-    }
+    bench.refuses(&entities, &cases).await;
 
     let two = Bench::new(
         "CREATE TABLE a (id bigint PRIMARY KEY); CREATE TABLE b (id bigint PRIMARY KEY, \
@@ -395,19 +396,16 @@ async fn an_answer_that_holds_for_nothing_is_refused_in_its_words() {
         a_id: Option<i64>,
         heading: Option<String>,
     }
-    let cases = [
-        (
-            "--drop to_a",
-            "--drop to_a: it names several: public.b.to_a, public.c.to_a",
-        ),
-        (
-            "--rename c.title=heading --rename c.body=heading",
-            "--rename c.body=heading: c.title becomes it already",
-        ),
-    ];
-    for (answers, why) in cases {
-        assert_eq!(two.refused(&[Several::info()], answers).await, why);
-    }
+    let cases = [(
+        "--drop to_a",
+        "--drop to_a: it names several: public.b.to_a, public.c.to_a",
+    )];
+    two.refuses(&[Several::info()], &cases).await;
+    let cases = [(
+        "--rename c.title=heading --rename c.body=heading",
+        "--rename c.body=heading: c.title becomes it already",
+    )];
+    two.refuses(&[Several::info()], &cases).await;
 }
 
 #[tokio::test]
@@ -511,16 +509,19 @@ async fn what_holds_another_leaves_first_whatever_the_order_it_is_named_in() {
         assert!(printed.starts_with(said), "{answers}: {printed}");
         bench.up();
     }
-    let bench = Bench::new(POINTED).await;
-    for held in ["post.slug", "post_slug_key"] {
-        assert_eq!(
-            bench.refused(&entities, &format!("--drop {held}")).await,
-            format!(
-                "--drop {held}: country.post_slug points at it. Drop that first: --drop \
-                 country_post_slug_fkey"
-            )
-        );
-    }
+    let cases = [
+        (
+            "--drop post.slug",
+            "--drop post.slug: country.post_slug points at it. Drop that first: --drop \
+             country_post_slug_fkey",
+        ),
+        (
+            "--drop post_slug_key",
+            "--drop post_slug_key: country.post_slug points at it. Drop that first: --drop \
+             country_post_slug_fkey",
+        ),
+    ];
+    Bench::new(POINTED).await.refuses(&entities, &cases).await;
 }
 
 #[tokio::test]
@@ -573,10 +574,9 @@ async fn what_a_renamed_column_renames_is_dropped_by_the_name_the_draft_says() {
             "post.title: renamed to heading\npost_heading_idx: dropped"
         );
     }
-    let unknown = format!("--drop post_subject_idx {renamed}");
-    let why = bench.refused(&entities, &unknown).await;
-    assert_eq!(
-        why,
-        "--drop post_subject_idx: there is no table, column, index, key, type or label of that name"
-    );
+    let cases = [(
+        "--drop post_subject_idx --rename post.title=heading",
+        "--drop post_subject_idx: there is no table, column, index, key, type or label of that name",
+    )];
+    bench.refuses(&entities, &cases).await;
 }

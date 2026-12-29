@@ -12,7 +12,7 @@ use std::fmt;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use tokio::time::Instant;
 
@@ -174,6 +174,10 @@ pub struct ReadsWithheld;
 
 impl AmbientValue for ReadsWithheld {}
 
+/// The one marker what a unit hands on holds: values are told apart by their address, and a
+/// loader's keys asked under two would share no statement.
+static READS_WITHHELD: LazyLock<Arc<ReadsWithheld>> = LazyLock::new(|| Arc::new(ReadsWithheld));
+
 /// A value as the map holds it.
 type Erased = Arc<dyn Any + Send + Sync>;
 
@@ -283,6 +287,12 @@ impl Entries {
             Some(held) => *held = entry,
             None => self.push(entry),
         }
+    }
+
+    /// These, a read under them withheld.
+    pub(crate) fn withholding_reads(mut self) -> Self {
+        self.set(Entry::of(Arc::clone(&READS_WITHHELD)));
+        self
     }
 
     /// Whether `entry`'s very value is already the one held for its type.

@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use nest_rs_authz::{Ability, AbilityBuilder, AbilityFactory, Action, Read, current_ability};
 use nest_rs_core::{AmbientValue, Discovery, Layer, UnitContext, async_trait, injectable, module};
-use nest_rs_graphql::async_graphql::Result as GqlResult;
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
+use nest_rs_graphql::async_graphql::{Result as GqlResult, SimpleObject};
 use nest_rs_graphql::{DataLoader, GraphqlModule, GraphqlView, dataloader, operations, resolver};
 use nest_rs_guards::{Denial, Guard, GuardFor, GuardPhase, PrincipalClaim};
 use nest_rs_http::__private::route_denials;
@@ -238,6 +238,13 @@ impl Articles {
     }
 }
 
+/// What holds no row.
+#[derive(SimpleObject)]
+#[graphql(complex)]
+struct Shelf {
+    id: i32,
+}
+
 #[resolver]
 struct ArticlesResolver;
 
@@ -283,6 +290,23 @@ impl ArticlesResolver {
     async fn batched(&self, reads: &DataLoader<ReadsUnderAnAbility>) -> GqlResult<Option<bool>> {
         let Ok(read) = reads.load_one(1).await;
         Ok(read)
+    }
+
+    /// What a batch it asks reads, and its body, no posture naming either.
+    #[query]
+    #[public]
+    async fn bare_batched(
+        &self,
+        reads: &DataLoader<ReadsUnderAnAbility>,
+    ) -> GqlResult<Vec<Option<bool>>> {
+        let Ok(read) = reads.load_one(1).await;
+        Ok(vec![read, Some(reads_under_an_ability())])
+    }
+
+    #[query]
+    #[public]
+    async fn bare_shelf(&self) -> GqlResult<Shelf> {
+        Ok(Shelf { id: 1 })
     }
 
     /// The first article, read through a batch the field itself asks.
@@ -331,6 +355,23 @@ impl ArticlesResolver {
     #[use_guards(AuthzGuard)]
     async fn stream_reads(&self) -> impl Stream<Item = bool> {
         stream::once(async { reads_under_an_ability() })
+    }
+
+    #[subscription]
+    #[public]
+    async fn bare_stream_reads(&self) -> impl Stream<Item = bool> {
+        stream::once(async { reads_under_an_ability() })
+    }
+
+    /// What a batch a field asks reads, below whichever operation answers its shelf.
+    #[field_resolver]
+    async fn batched_below(
+        &self,
+        parent: &Shelf,
+        reads: &DataLoader<ReadsUnderAnAbility>,
+    ) -> GqlResult<Option<bool>> {
+        let Ok(read) = reads.load_one(parent.id).await;
+        Ok(read)
     }
 
     /// A field no posture reaches, below an operation naming its read.
@@ -531,6 +572,32 @@ async fn a_bare_public_operation_reads_under_no_ability_whoever_calls_it() {
         .await;
     let read = serde_json::to_value(caller).expect("a GraphQL response");
     assert_eq!(read["data"]["bare"], false, "{read}");
+}
+
+/// What a bare operation's body asks of a loader reads as that body does; a field below it
+/// reads as the caller, the batch theirs to share or not.
+#[tokio::test]
+async fn a_batch_a_bare_public_operation_asks_reads_under_no_ability() {
+    let answer = app()
+        .await
+        .http()
+        .post("/graphql")
+        .header("x-token", "valid")
+        .body_json(&json!({ "query": "{ bareBatched bareShelf { batchedBelow } batched }" }))
+        .send()
+        .await
+        .json()
+        .await;
+    let read = serde_json::to_value(answer).expect("a GraphQL response");
+    assert_eq!(
+        read["data"],
+        json!({
+            "bareBatched": [false, false],
+            "bareShelf": { "batchedBelow": true },
+            "batched": true,
+        }),
+        "{read}"
+    );
 }
 
 #[tokio::test]
@@ -785,7 +852,7 @@ async fn a_field_below_a_root_whose_own_guard_attaches_its_ability_reads_its_par
 }
 
 /// What `ability`, carried by the socket's request, leaves a stream's own body to read.
-async fn read_in_a_stream(ability: Ability, carried: Option<Arc<Caller>>) -> Value {
+async fn read_in_a_stream(field: &str, ability: Ability, carried: Option<Arc<Caller>>) -> Value {
     let app = app().await;
     let socket = app.graphql_socket().ability(Arc::new(ability));
     let socket = match carried {
@@ -794,9 +861,9 @@ async fn read_in_a_stream(ability: Ability, carried: Option<Arc<Caller>>) -> Val
     };
     let mut socket = socket.open();
     socket.connect().await;
-    socket.subscribe("1", "subscription { streamReads }");
+    socket.subscribe("1", &format!("subscription {{ {field} }}"));
     let item = socket.next_item("1").await.expect("an item");
-    item["data"]["streamReads"].clone()
+    item["data"][field].clone()
 }
 
 /// An item a stream yields is judged where it is built, and what its body reads is
@@ -807,14 +874,29 @@ async fn a_streams_own_reads_are_closed_to_a_visitor_and_open_to_a_caller() {
     let mut visitor = AbilityBuilder::new();
     visitor.can(Action::Read, article::Entity);
     let visitor = visitor.build_visitor().expect("a valid rule set");
-    assert_eq!(read_in_a_stream(visitor, None).await, json!(false));
+    assert_eq!(
+        read_in_a_stream("streamReads", visitor, None).await,
+        json!(false)
+    );
 
     let mut caller = AbilityBuilder::new();
     caller.can(Action::Read, article::Entity);
     let caller = caller.build().expect("a valid rule set");
     assert_eq!(
-        read_in_a_stream(caller, Some(Arc::new(Caller))).await,
+        read_in_a_stream("streamReads", caller, Some(Arc::new(Caller))).await,
         json!(true),
+    );
+}
+
+/// A stream a bare operation opens reads as its body does: nothing a grant guards.
+#[tokio::test]
+async fn a_stream_a_bare_public_operation_opens_reads_under_no_ability() {
+    let mut caller = AbilityBuilder::new();
+    caller.can(Action::Read, article::Entity);
+    let caller = caller.build().expect("a valid rule set");
+    assert_eq!(
+        read_in_a_stream("bareStreamReads", caller, Some(Arc::new(Caller))).await,
+        json!(false),
     );
 }
 

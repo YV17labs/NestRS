@@ -97,11 +97,13 @@ impl<T: ContainerType> ContainerType for FieldAnswer<T> {
 impl<T: ObjectType> ObjectType for FieldAnswer<T> {}
 
 pin_project_lite::pin_project! {
-    /// What a `#[subscription]` streams: each poll under what its opening's unit
-    /// judged its rows by, each item a [`FieldAnswer`] resolved under it too.
+    /// What a `#[subscription]` streams: each poll under what its opening's unit judged
+    /// its rows by, its reads withheld as that unit's were, and each item a
+    /// [`FieldAnswer`] resolved under what judged those rows.
     pub struct FieldAnswers<S> {
         #[pin]
         stream: S,
+        opening: AnswerContext,
         unit: AnswerContext,
     }
 }
@@ -109,9 +111,11 @@ pin_project_lite::pin_project! {
 impl<S> FieldAnswers<S> {
     /// `stream`, opened by a subscription, captured inside its opening's unit.
     pub fn new(stream: S) -> Self {
+        let unit = AnswerContext::capture();
         Self {
             stream,
-            unit: AnswerContext::capture(),
+            opening: unit.clone().withheld_alike(),
+            unit,
         }
     }
 }
@@ -142,7 +146,8 @@ impl<S: Stream> Stream for FieldAnswers<S> {
     fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
         let this = self.project();
         let unit = &*this.unit;
-        unit.enter(|| this.stream.poll_next(cx)).map(|item| {
+        let polled = this.opening.enter(|| this.stream.poll_next(cx));
+        polled.map(|item| {
             item.map(|value| FieldAnswer {
                 value,
                 unit: unit.clone(),

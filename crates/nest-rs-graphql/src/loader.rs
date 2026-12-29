@@ -134,7 +134,7 @@ impl<L> DataLoader<L> {
         L: Loader<K>,
         L::Error: Sync,
     {
-        let judged_by = AnswerContext::capture();
+        let judged_by = judging();
         let Ok(found) = self.batches.load_one(JudgedKey { key, judged_by }).await;
         found.transpose()
     }
@@ -149,7 +149,7 @@ impl<L> DataLoader<L> {
         L: Loader<K>,
         L::Error: Sync,
     {
-        let judged_by = AnswerContext::capture();
+        let judged_by = judging();
         let asked = keys.into_iter().map(|key| JudgedKey {
             key,
             judged_by: judged_by.clone(),
@@ -160,6 +160,11 @@ impl<L> DataLoader<L> {
             .map(|(asked, value)| Ok((asked.key, value?)))
             .collect()
     }
+}
+
+/// What judges a key the running unit asks for, withheld where its own reads are.
+fn judging() -> AnswerContext {
+    AnswerContext::capture().withheld_alike()
 }
 
 /// A key, and what judges the field that asked for it.

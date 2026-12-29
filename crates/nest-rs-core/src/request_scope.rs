@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use tokio::task::futures::TaskLocalFuture;
 
 use crate::Container;
-use crate::ambient::{Continuation, Entries};
+use crate::ambient::{Continuation, Entries, ReadsWithheld, ambient};
 use crate::cycle_guard::{BuildStack, Cycle, CycleGuard};
 
 type AnyArc = Arc<dyn Any + Send + Sync>;
@@ -366,6 +366,17 @@ impl AnswerContext {
             .flatten()
             .map(Arc::new),
         )
+    }
+
+    /// The same, its reads withheld where the running unit's are: what the unit's own body
+    /// hands on to read, a loader's key or a stream it opened, no posture named either. Never
+    /// for what resolves below its answer, which reads as the caller.
+    pub fn withheld_alike(self) -> Self {
+        if ambient::<ReadsWithheld>().is_none() {
+            return self;
+        }
+        let held = self.0.map_or_else(Entries::default, Arc::unwrap_or_clone);
+        Self(Some(Arc::new(held.withholding_reads())))
     }
 
     /// Run `fut` with what was captured merged over the running unit's values.
@@ -1067,5 +1078,26 @@ mod tests {
             inherited == AnswerContext::default(),
             "a unit holding only what it was opened with captures nothing to install",
         );
+    }
+
+    #[tokio::test]
+    async fn what_two_withheld_units_hand_on_is_withheld_alike_and_no_answer_is() {
+        let handed_on = || async {
+            let answer = AnswerContext::capture();
+            (answer.clone(), answer.withheld_alike())
+        };
+        let withheld = || crate::with_ambient(Arc::new(ReadsWithheld), handed_on());
+        let (first, second) = nested_in(Arc::new(Judge("request")), async {
+            (withheld().await, withheld().await)
+        })
+        .await;
+
+        let reads_withheld = || async { ambient::<ReadsWithheld>().is_some() };
+        assert!(first.1 == second.1, "their keys share a batch");
+        assert!(first.1.scope(reads_withheld()).await);
+        assert!(!first.0.scope(reads_withheld()).await, "what it answers");
+
+        let (answer, alike) = handed_on().await;
+        assert!(alike == answer, "a unit withholding nothing adds nothing");
     }
 }

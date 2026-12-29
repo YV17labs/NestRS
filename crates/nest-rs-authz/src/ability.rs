@@ -334,21 +334,25 @@ impl Ability {
         }
     }
 
-    /// The rules of every rule set a site gated on `action` reads on `subject`.
-    fn rules_at_site(&self, action: Action, subject: TypeId) -> Vec<&Rule> {
-        self.read(
-            &|rules| {
-                rules
-                    .actions_at_site(action, subject)
-                    .iter()
-                    .flat_map(|&action| rules.rules_for(action, subject))
-                    .collect()
-            },
-            &|mut mine: Vec<&Rule>, theirs| {
-                mine.extend(theirs);
-                mine
-            },
-        )
+    /// Whether `visited` answers for every rule a site gated on `action` reads on `subject`, rule
+    /// set after rule set; the first it does not answer for ends the visit.
+    fn every_rule(
+        &self,
+        action: Action,
+        subject: TypeId,
+        visited: &mut impl FnMut(&Rule) -> bool,
+    ) -> bool {
+        match &self.rules {
+            Rules::Written(rules) => rules
+                .actions_at_site(action, subject)
+                .iter()
+                .flat_map(|&action| rules.rules_for(action, subject))
+                .all(visited),
+            Rules::Both(mine, theirs) => {
+                mine.every_rule(action, subject, visited)
+                    && theirs.every_rule(action, subject, visited)
+            }
+        }
     }
 
     /// The scopes one grant of `action` on `subject` lacks: every one of them
@@ -532,17 +536,12 @@ impl Ability {
         let mut agreed: Vec<(E::Column, Value)> = Vec::new();
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
-        for rule in self.rules_at_site(action, TypeId::of::<E>()) {
-            if rule.inverted {
-                continue;
-            }
-            let Some(when) = &rule.when else {
-                continue;
+        let read = self.every_rule(action, TypeId::of::<E>(), &mut |rule| {
+            let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
+                return true;
             };
-            // Unreachable (see `predicate_of`): a rule this read cannot see
-            // pins nothing at all.
             if !when.pins::<E>(&mut pinned, &mut contested) {
-                return Vec::new();
+                return false;
             }
             for (column, value) in pinned.drain(..) {
                 match agreed.iter().find(|(held, _)| same_column(held, &column)) {
@@ -551,6 +550,12 @@ impl Ability {
                     None => agreed.push((column, value)),
                 }
             }
+            true
+        });
+        // Unreachable (see `predicate_of`): a rule this read cannot see pins
+        // nothing at all.
+        if !read {
+            return Vec::new();
         }
         agreed.retain(|(column, _)| !contested.iter().any(|c| same_column(c, column)));
         agreed
@@ -1055,12 +1060,13 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
 /// The columns of `E` some rule of `action` reads in a `when`, in the entity's order: what a
 /// write may change to take its row out of the caller's grants.
 pub fn columns_read<E: EntityTrait>(ability: &Ability, action: Action) -> Vec<E::Column> {
-    let rules = ability.rules_at_site(action, TypeId::of::<E>());
     let read = |column| {
-        rules
-            .iter()
-            .filter_map(|rule| rule.when.as_ref())
-            .any(|when| when.reads::<E>(column))
+        !ability.every_rule(action, TypeId::of::<E>(), &mut |rule| {
+            !rule
+                .when
+                .as_ref()
+                .is_some_and(|when| when.reads::<E>(column))
+        })
     };
     E::Column::iter().filter(|&column| read(column)).collect()
 }
@@ -1480,6 +1486,42 @@ mod tests {
             Some("predicate_type_mismatch"),
             "{:?}",
             event.fields,
+        );
+    }
+
+    #[test]
+    fn a_grant_no_create_can_read_pins_nothing_at_all() {
+        let _logs = nest_rs_testing::LogCapture::install();
+        let mut rules = RuleSet::default();
+        let subject = TypeId::of::<gadget::Entity>();
+        rules.add_rule(
+            Action::Create,
+            subject,
+            Rule {
+                when: Some(When::Predicate(Arc::new(Predicate::<gadget::Entity>::Eq(
+                    gadget::Column::Id,
+                    1.into(),
+                )))),
+                ..mismatched_rule()
+            },
+        );
+        rules.add_rule(
+            Action::Create,
+            subject,
+            Rule {
+                when: Some(When::Predicate(Arc::new(Predicate::<widget::Entity>::Eq(
+                    widget::Column::Id,
+                    2.into(),
+                )))),
+                ..mismatched_rule()
+            },
+        );
+        let ability = Ability::of(Rules::Written(rules));
+
+        assert!(
+            ability
+                .pinned_values::<gadget::Entity>(Action::Create)
+                .is_empty()
         );
     }
 

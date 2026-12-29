@@ -98,8 +98,9 @@ impl AmbientValue for AmbientAbility {
     /// one that unit reads under, and holds that unit's policies with its own, since
     /// naming none reads as holding every one; kept where that unit is a job or no
     /// unit at all — the capture continuing its own, within the rules
-    /// [`with_ability`] was given around it — and dropped in a request reading under
-    /// none, whose reads stay closed.
+    /// [`with_ability`] was given around it. In a request reading under none, whose
+    /// reads stay closed, it is left as rules given: a job opened there reads under
+    /// them and what that request holds.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let Some(captured) = self.ability() else {
             let running = nest_rs_core::ambient::<AmbientAbility>();
@@ -113,7 +114,10 @@ impl AmbientValue for AmbientAbility {
         };
         let held = current_ability();
         if held.is_none() && installed_scope(ExecutorScope::Job) != ExecutorScope::Job {
-            return None;
+            return Some(Self::giving(match installed().or_else(given) {
+                Some(around) => captured.narrowed_to(&around),
+                None => captured,
+            }));
         }
         let Some(held) = held.or_else(given) else {
             return Some(self);
@@ -690,33 +694,58 @@ mod tests {
     async fn no_capture_re_entered_inside_rules_given_reads_as_system_work() {
         let system = (None, Some(ExecutorScope::Job));
         for into in [
+            Continuation::Body,
+            Continuation::Batch,
             Continuation::Task,
             Continuation::Commit,
-            Continuation::Batch,
+            Continuation::Connection,
+            Continuation::Envelope,
         ] {
             let taken = async || RequestContinuation::capture(into).expect("a unit runs");
             let given = || with_ability(reading(), taken());
             let captures = [
                 with_job_executor(Arc::new(Handle), taken()).await,
-                with_job_executor(Arc::new(Handle), given()).await,
                 with_request_executor(Arc::new(Handle), taken()).await,
+                with_job_executor(Arc::new(Handle), given()).await,
                 with_request_executor(Arc::new(Handle), given()).await,
+                with_request_executor(Arc::new(Handle), install_ability(reading(), taken())).await,
             ];
             for (at, captured) in captures.iter().enumerate() {
-                let narrowed = with_ability(ability(), read_by(captured));
-                for read in [
-                    with_job_executor(Arc::new(Handle), narrowed).await,
-                    with_ability(ability(), read_by(captured)).await,
-                ] {
-                    assert!(!read.contains(&system), "{into:?} {at}: {read:?}");
-                    assert!(
-                        read.iter().all(|read| read.0 != Some(true)),
-                        "{into:?} {at}"
-                    );
+                let none = || with_ability(ability(), read_by(captured));
+                let held = || install_ability(ability(), read_by(captured));
+                let withheld =
+                    nest_rs_core::with_ambient(Arc::new(ReadsWithheld), read_by(captured));
+                let narrowed = [
+                    none().await,
+                    with_job_executor(Arc::new(Handle), none()).await,
+                    with_request_executor(Arc::new(Handle), none()).await,
+                    with_ability(
+                        ability(),
+                        with_job_executor(Arc::new(Handle), read_by(captured)),
+                    )
+                    .await,
+                    with_request_executor(Arc::new(Handle), held()).await,
+                    with_request_executor(Arc::new(Handle), install_ability(ability(), withheld))
+                        .await,
+                ];
+                for (place, read) in narrowed.iter().enumerate() {
+                    let of = format!("{into:?}, capture {at}, place {place}: {read:?}");
+                    assert!(!read.contains(&system), "{of}");
+                    assert!(read.iter().all(|read| read.0 != Some(true)), "{of}");
+                }
+                // The first two hold no rules, and an envelope carries none.
+                if at < 2 || into == Continuation::Envelope {
+                    continue;
+                }
+                let bare = [
+                    with_job_executor(Arc::new(Handle), read_by(captured)).await,
+                    with_request_executor(Arc::new(Handle), read_by(captured)).await,
+                ];
+                for (place, read) in bare.iter().enumerate() {
+                    let of = format!("{into:?}, capture {at}, bare place {place}: {read:?}");
+                    assert!(!read.contains(&system), "{of}");
                 }
             }
-            let bare = with_job_executor(Arc::new(Handle), read_by(&captures[0])).await;
-            assert_eq!(bare[1], system, "no rules given");
         }
     }
 

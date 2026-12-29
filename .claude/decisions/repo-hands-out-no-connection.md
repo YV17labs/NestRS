@@ -477,5 +477,9 @@ hook or a batch run from it inside `with_ability` read every row too. What the r
 is left in it as rules given (`AmbientValue::__narrowing`): a job reads under them, and a request's
 capture gains no ability of the unit it is re-entered in.
 
+The other way round, a capture holding an ability lost it inside a request reading under none, and
+a job opened there read every row. It is left as rules given, narrowed to the ability that request
+withholds, else to the rules given around it (`AmbientAbility::reenter`).
+
 **Refused on this line:** the rules given narrowing what a guard attaches inside. It changes what a
 route answers for an app whose rules are right.

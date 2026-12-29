@@ -1548,6 +1548,42 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_no_create_can_read_pins_nothing_at_all() {
+        let _logs = nest_rs_testing::LogCapture::install();
+        let mut rules = RuleSet::default();
+        let class = TypeId::of::<gadget::Entity>();
+        rules.add_rule(
+            Action::Create,
+            class,
+            Rule {
+                when: Some(When::Predicate(Arc::new(Predicate::<gadget::Entity>::Eq(
+                    gadget::Column::Id,
+                    1.into(),
+                )))),
+                ..mismatched_rule()
+            },
+        );
+        rules.add_rule(
+            Action::Create,
+            class,
+            Rule {
+                when: Some(When::Predicate(Arc::new(Predicate::<widget::Entity>::Eq(
+                    widget::Column::Id,
+                    2.into(),
+                )))),
+                ..mismatched_rule()
+            },
+        );
+        let ability = Ability::of(Rules::Written(rules));
+
+        assert!(
+            ability
+                .pinned_values::<gadget::Entity>(Action::Create)
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn a_predicate_of_the_keyed_entity_is_recovered_in_silence() {
         let logs = nest_rs_testing::LogCapture::install();
         let rule = Rule {

@@ -2,6 +2,7 @@
 //! cover, a request its endpoint runs two for, and what one GraphQL operation nests under hosts
 //! naming one its request did not run. Each runs under what every policy above it allows.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -512,6 +513,18 @@ impl RacksResolver {
         &["small", "large"]
     }
 
+    #[field_resolver]
+    async fn labels(&self, parent: &Rack) -> &'static [Option<&'static str>] {
+        let _ = parent;
+        &[Some("spare"), None]
+    }
+
+    #[field_resolver]
+    async fn finishes(&self, parent: &Rack) -> &'static [Cow<'static, str>] {
+        let _ = parent;
+        &[Cow::Borrowed("matte")]
+    }
+
     /// The rows it reads, as SQL.
     #[field_resolver]
     async fn condition(&self, parent: &Rack) -> String {
@@ -806,11 +819,16 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
         query(
             &app().await,
             "reader",
-            "{ racks(n: 1) { engraved { id name } sizes } }"
+            "{ racks(n: 1) { engraved { id name } sizes labels finishes } }"
         )
         .await,
         json!({ "data": { "racks": [
-            { "engraved": { "id": 1, "name": null }, "sizes": ["small", "large"] },
+            {
+                "engraved": { "id": 1, "name": null },
+                "sizes": ["small", "large"],
+                "labels": ["spare", null],
+                "finishes": ["matte"],
+            },
         ] } }),
     );
 }

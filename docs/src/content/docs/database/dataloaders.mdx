@@ -238,8 +238,8 @@ A batch runs under one ability, the one its first key was asked under. Never cal
 `load_one` or `load_many` inside a body's own
 [`with_ability`](/security/authorization/row-level-filtering/#the-ambient-ability): keys
 other items narrowed differently join that batch, and are read under its rules. Narrow the
-whole field with an interceptor, which gives each ability loaders of its own, or read
-through the service inside `with_ability`.
+whole field with an interceptor, which gives each item an ability and loaders of its own,
+or read through the service inside `with_ability`: either way, a query an item.
 </Aside>
 
 A batch that panics is contained on its task and said once, at `error` on

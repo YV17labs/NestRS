@@ -136,10 +136,8 @@ too.
 
 Each policy's condition stands whole in the statement, joined to the others by
 `AND`. Rules the unit already holds change nothing, however often they are given.
-Fields given the same rules share one ability, and one
+Each `with_ability` still runs its body under an ability of its own, which shares no
 [dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
-An interceptor whose rule compares with the time takes the instant once per request,
-never at each call: a new instant is a new rule, and a batch of its own.
 
 ## No ambient ability: unscoped for workers, denied for requests
 

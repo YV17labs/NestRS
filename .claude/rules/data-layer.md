@@ -431,12 +431,13 @@ dependency cycle.** What they guarantee:
   a unit whose request ran under another factory's), and so does `with_ability`: the unit
   keeps what both grant, since a patch opens nothing. **The rule sets stand side by side,
   never multiplied out** (`Ability::read` folds each question over them), so what a client
-  nests grows an ability by one set a level at most, and a set it already holds changes
-  nothing (`decisions/repo-hands-out-no-connection.md`, 2026-12-29). An ability keeps what
-  it was narrowed to under each policy and each ability given (`narrowing.rs`), so rows
-  narrowed alike share one ability and one set of loaders; a visitor's is narrowed to
-  visitor rules. A batch runs under its first key's ability, so a loader is asked under a
-  field's interceptor, never inside a body's own `with_ability`.
+  nests grows an ability by one set a level at most, and a set it holds twice is not added
+  again (`decisions/repo-hands-out-no-connection.md`, 2026-12-29). An ability keeps what
+  it was narrowed to under each policy (`narrowing.rs`), so rows narrowed alike share one
+  ability and one set of loaders; each `with_ability` mints its own, equal rules included,
+  so two items never share a batch their bodies then narrow apart. A visitor's is narrowed
+  to visitor rules. A batch runs under its first key's ability, so a loader is asked under
+  a field's interceptor, never inside a body's own `with_ability`.
 - **No edge has a data context of its own**: each runs its unit through the
   port, so commit and rollback cannot drift between edges.
 

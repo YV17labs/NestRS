@@ -1,0 +1,5 @@
+error: `derived` serves a second field off a `#[field_resolver]`'s answer, and a `#[query]` is an operation with a posture of its own: write `total` as a method of its own
+  --> tests/integration/diagnostics/graphql/derived_on_a_root_field.rs:13:30
+   |
+13 |     #[graphql(derived(name = "total", into = "i64"))]
+   |                              ^^^^^^^

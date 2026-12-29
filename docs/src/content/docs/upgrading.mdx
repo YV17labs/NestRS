@@ -1463,8 +1463,9 @@ lists what the boot, a log or the wire shows when one is missed.
 
 `cargo update` takes it, and a patch leaves what compiled and booted running but for
 what a security fix turns away: an insecure configuration, which the boot refuses
-([What a release may change](/semver/#what-a-release-may-change)), or a call that
-disclosed a row, which answers `Err`. Each is named here with what to write instead.
+([What a release may change](/semver/#what-a-release-may-change)), a call that
+disclosed a row, which answers `Err`, or a method answering one, which no longer
+compiles. Each is named here with what to write instead.
 
 **A gateway open to visitors on the registry of a guarded one.** Guarded means its
 upgrade runs a guard identifying its caller, the app's pool included: under a rate limit
@@ -1580,6 +1581,63 @@ matched every row, and a denial holding one inside `all` barred none. It now fai
 ability's build as it did at the rule's root, so the guard answers `500`, and an `error`
 line on `nest_rs::authz` names the entity and why
 ([Relational scoping](/security/authorization/predicates/#relational-scoping)).
+
+**A row answered behind a type alias.** A route, a message, a GraphQL field or a tool
+answering a `Model` through an alias compiled where the row derived what the edge asks, and
+answered every column of its table. The build now says ``a row crosses no wire``. Name the
+wire type in the alias, or a DTO naming its columns:
+
+```diff lang="rust" title="crates/features/src/posts/http/controller.rs"
+-type Rows = Vec<post::Model>;
++type Rows = Vec<Post>;
+```
+
+**A loader asked by a bare `#[public]` operation.** It read under what the caller's guard had
+granted, where the operation's own body reads nothing. It now reads nothing too, and so does
+the stream of a bare `#[public]` subscription. Look for a bare `#[public]` over a method taking
+a `&DataLoader`, or returning a stream that reads, and name what it reads:
+
+```diff lang="rust" title="crates/features/src/posts/graphql/resolver.rs"
+ #[query]
+-#[public]
++#[public(Read, post::Entity)]
+ async fn posts_named(&self, name: String, posts: &DataLoader<PostsServiceByName>) -> …
+```
+
+A caller with no token still reads nothing through a loader
+([Public reads](/security/authorization/public-reads/#limits)).
+
+**A loader asked inside a body's own `with_ability`.** Its keys could be read under the rules
+another item was narrowed to. Each is now read under the rules it was asked under, so such a
+field may answer fewer rows, or a column as `null`. There is nothing to edit.
+
+A value of your own that crosses into an answer goes with those keys too, now as its `carry` hands
+it to a batch, where that is narrower.
+
+**An `impl Loader<OtherKey>` of your own on a generated loader.** It answers as before and no
+longer batches: each `load_one` is a call of its own. Write a second method in the
+block for that key, and ask the loader it generates:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+ #[dataloader]
+ impl PostsService {
+     async fn by_id(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, Post>, ServiceError> { … }
++    async fn by_slug(&self, slugs: &[String]) -> Result<HashMap<String, Post>, ServiceError> { … }
+ }
+-
+-impl Loader<String> for PostsServiceById { … }
+```
+
+**A static list a field answers.** What a query selects below `&'static [&'static T]` resolves
+under the rules of the field answering it, where it did under its parent's, so it may answer fewer
+rows and columns. There is nothing to edit. Over a static list, `derived(…, owned)` published the
+field under its derived field's type, and no derived field: both are served as written now, so
+regenerate a committed SDL and the clients typed from it.
+
+**A job unit opened inside `with_ability`.** With no ability held around it, it ran as system
+work and read every row, as did work a job captured before the `with_ability` and ran inside
+it. Each now reads and writes under the rules given. Open a job that is system work outside the
+`with_ability`.
 
 **A `migrate` binary that empties a deployed database.** No upgrade rewrites yours: paste
 the two checks of [Run them](/database/migrations/#run-them).
@@ -2573,7 +2631,7 @@ the two checks of [Run them](/database/migrations/#run-them).
   executor** compiles and answers `None`: the handle a unit installs is private
   to `nest-rs-seaorm`. Run the statement through `Repo`, which filters it, or
   a named escape whose bar it clears.
-- **`with_ability` in a request no ability guard authorized** installs
+- **`with_ability` in a request no ability guard authorized** opens
   nothing, so the body's `Repo` reads match no row, and `nest_rs::orm` says
   `no ambient Ability outside a worker job — denying all rows` at `warn`.
   Inside a unit holding an ability it runs the body under what both allow, so

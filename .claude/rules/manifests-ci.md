@@ -214,10 +214,11 @@ readers, and the two move in one change.
   changelog. It also takes the rename of a name, or a listed value, its
   convention in development makes (above). **A patch fixes** behaviour and tier
   2, and never raises the MSRV.
-- **A security fix refusing an insecure configuration that used to boot is a
-  patch** (`decisions/semver-7x.md`, 2026-10-12): it ships under the
-  changelog's `### Security`, with an upgrading line naming the refused
-  configuration and the secure one. Insecure by a standard (an RFC, OWASP),
+- **A security fix refusing an insecure configuration that used to boot, or a method
+  answering a whole row that used to compile, is a patch** (`decisions/semver-7x.md`,
+  2026-10-12 and 2026-12-29): it ships under the
+  changelog's `### Security`, with an upgrading line naming what is refused
+  and the secure line. Insecure by a standard (an RFC, OWASP),
   never merely unusual; every other break waits for 8.0.
 - **Tier 2 is outside semver**, safe only under the `=` pins: no third party
   names it, even through `::nest_rs::<concern>::__private`.

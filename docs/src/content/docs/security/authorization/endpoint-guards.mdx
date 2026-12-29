@@ -43,6 +43,11 @@ was not scaffolded.
 A resolver, a tool or a gateway's message whose own `AbilityGuard` names another policy
 answers what both policies grant.
 
+**At one request, the last policy to run answers alone.** On HTTP, a controller or a route
+binding an `AbilityGuard` over another `AbilityFactory` replaces what the app's pool attached,
+so it may open what the pool's policy refuses. Two in one `EndpointGuards` list, or on one
+gateway's upgrade, do the same. Write in that factory every rule the route must keep.
+
 Each adapter imports the module its edge needs — `UsersHttpModule` and
 `UsersWsModule` import `AuthzModule`, `UsersGraphqlModule` imports
 `AuthzGraphqlModule` — so the app lists the adapters it serves and nothing

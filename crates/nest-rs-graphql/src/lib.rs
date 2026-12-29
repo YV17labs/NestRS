@@ -98,12 +98,12 @@ pub mod __private {
     pub use crate::carried::Carried;
     pub use crate::context::{ENDPOINT, connection_data};
     pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
-    pub use crate::field_answer::{FieldAnswer, FieldAnswers};
+    pub use crate::field_answer::{AnsweredStream, FieldAnswer, FieldAnswers, LentItem};
     pub use crate::field_spellings::schema_field_spelling;
     pub use crate::filed_facts::first_in_operation;
     pub use crate::loader::{
         GraphqlLoaderRegistration, GraphqlRelationRegistration, GraphqlRootLoaderRegistration,
-        LoaderOwner, batch_spawner, seeded_loader,
+        LoaderOwner, answered_together, data_loader, seeded_loader,
     };
     pub use crate::module::RUNTIME;
     pub use crate::operation::{

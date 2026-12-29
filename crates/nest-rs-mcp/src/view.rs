@@ -3,8 +3,10 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use nest_rs_core::__private::{Holds, RowProbe};
 use nest_rs_core::{ServedAddress, UnitView};
 use nest_rs_http::CarriedView;
+use rmcp::handler::server::wrapper::Json;
 
 use crate::operation::McpOperationKind;
 
@@ -186,6 +188,10 @@ impl McpView {
     pub fn host(&self) -> Option<&'static str> {
         self.host
     }
+}
+
+impl<T> Holds<McpView> for Json<T> {
+    type Held<Rest: Default> = RowProbe<T, McpView, Rest>;
 }
 
 #[cfg(test)]

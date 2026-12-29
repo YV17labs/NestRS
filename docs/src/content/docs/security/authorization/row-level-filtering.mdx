@@ -128,17 +128,19 @@ buys you and what it does not.
 body's reads to `ability`, a principal's or a visitor's the job acts for, and
 nothing is withheld from it there, since `None` in a job reads every row; inside
 a unit already holding an ability, the body runs under what both allow; in a
-request no ability guard authorized, it installs nothing and the reads
-still fail closed. No function hands a body a wider ability than the one it
+request no ability guard authorized, the reads still fail closed. A job unit
+opened inside the body, outside a request or on a task it spawns, reads under
+`ability` too. No function hands a body a wider ability than the one it
 runs under — the guard is the one place an ability comes from — and work a
 unit captured, re-entered inside another, runs under what that unit allows
 too.
 
 Each policy's condition stands whole in the statement, joined to the others by
-`AND`. The same rules given again never widen what the unit reads, and stop adding
-at the second.
-Each `with_ability` still runs its body under an ability of its own, which shares no
-[dataloader batch](/database/dataloaders/#batches-carry-the-request-with-them).
+`AND`, and a wire row answers only where each policy grants it. The same rules given
+again never widen what the unit reads, and stop adding at the second.
+Each `with_ability` still runs its body under an ability of its own, and a
+[dataloader](/database/dataloaders/#batches-carry-the-request-with-them) asked there reads
+under it, a query for each.
 
 ## No ambient ability: unscoped for workers, denied for requests
 

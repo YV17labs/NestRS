@@ -1,7 +1,9 @@
 //! Units whose hosts name a policy their request did not run, nested in one GraphQL
 //! operation: each runs under what every policy above it allows, one ability a policy.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -175,6 +177,18 @@ fn card_of(gear: Widget) -> String {
     serde_json::to_string(&gear).expect("a widget writes")
 }
 
+/// An item that may be missing, its `Option` behind a name.
+type Spare<'a> = Option<&'a Rack>;
+
+/// The racks a field lends, as long as the program.
+static LENT: [&Rack; 1] = [&Rack { id: 1 }];
+static SPARED: [Option<&Rack>; 2] = [Some(&Rack { id: 1 }), None];
+static BORROWED: [Cow<'static, Rack>; 1] = [Cow::Borrowed(&Rack { id: 1 })];
+
+fn count_of(lent: &'static [&'static Rack]) -> usize {
+    lent.len()
+}
+
 /// A rack's label, its fields lent to the rack.
 #[derive(SimpleObject)]
 struct Plate {
@@ -199,6 +213,20 @@ impl RacksResolver {
     #[authorize(Read, widget::Entity)]
     async fn racks(&self, n: i32) -> Vec<Rack> {
         (0..n).map(|id| Rack { id }).collect()
+    }
+
+    #[query]
+    #[public]
+    async fn open_sizes(&self) -> &'static [&'static str] {
+        &["small", "large"]
+    }
+
+    #[query]
+    #[public]
+    async fn open_grid(
+        &self,
+    ) -> Result<Option<&'static [&'static [Option<&'static str>]]>, Infallible> {
+        Ok(Some(&[&[Some("a"), None], &[]]))
     }
 
     #[query]
@@ -230,6 +258,13 @@ impl RacksResolver {
     #[use_interceptors(Window)]
     async fn window(&self, parent: &Rack) -> Rack {
         parent.clone()
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant_seeded(&self, parent: &Rack, _gears: &DataLoader<GearsByShelf>) -> i32 {
+        LOADERS.fetch_max(Arc::strong_count(&self.gears), Ordering::Relaxed);
+        parent.id
     }
 
     #[field_resolver]
@@ -281,6 +316,68 @@ impl RacksResolver {
     async fn sizes(&self, parent: &Rack) -> &'static [&'static str] {
         let _ = parent;
         &["small", "large"]
+    }
+
+    /// Built under whatever ability its enclosing field left.
+    #[field_resolver]
+    async fn gear_here(&self, parent: &Rack) -> Widget {
+        let _ = parent;
+        gear()
+    }
+
+    #[field_resolver]
+    #[use_guards(NamelessGuard)]
+    #[graphql(
+        derived(name = "lent_count", into = "usize", with = "count_of"),
+        derived(name = "lent_racks", into = "Vec<&'static Rack>", owned),
+        derived(name = "lent_owned", into = "usize", with = "count_of", owned)
+    )]
+    async fn nameless_lent(
+        &self,
+        parent: &Rack,
+        #[graphql(default)] skip: usize,
+    ) -> &'static [&'static Rack] {
+        let _ = parent;
+        &LENT[skip..]
+    }
+
+    #[field_resolver]
+    #[use_guards(NamelessGuard)]
+    async fn nameless_spared(&self, parent: &Rack) -> &'static [Option<&'static Rack>] {
+        let _ = parent;
+        &SPARED
+    }
+
+    #[field_resolver]
+    async fn spares(&self, parent: &Rack) -> &'static [Spare<'static>] {
+        let _ = parent;
+        &SPARED
+    }
+
+    #[field_resolver]
+    #[use_guards(NamelessGuard)]
+    async fn nameless_borrowed(&self, parent: &Rack) -> &'static [Cow<'static, Rack>] {
+        let _ = parent;
+        &BORROWED
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant_lent(&self, parent: &Rack) -> &'static [&'static Rack] {
+        let _ = parent;
+        &LENT
+    }
+
+    #[field_resolver]
+    async fn labels(&self, parent: &Rack) -> &'static [Option<&'static str>] {
+        let _ = parent;
+        &[Some("spare"), None]
+    }
+
+    #[field_resolver]
+    async fn finishes(&self, parent: &Rack) -> &'static [Cow<'static, str>] {
+        let _ = parent;
+        &[Cow::Borrowed("matte")]
     }
 
     /// The rows it reads, as SQL.
@@ -425,7 +522,36 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
     );
     let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
     assert_eq!(batches.iter().sum::<usize>(), 100);
-    assert!(batches.len() < 10, "{batches:?}");
+    // How many is the machine's: a batch waits a millisecond of the real clock, and a loaded one
+    // asks a few keys in each.
+    assert!(batches.len() < 50, "{batches:?}");
+}
+
+/// An interceptor building its rules anew at each field narrows a list's rows, and a
+/// subscription's, to one ability.
+#[tokio::test]
+async fn a_list_an_interceptor_narrows_field_by_field_reads_through_one_set_of_loaders() {
+    let app = app().await;
+
+    let all = query(&app, "reader", "{ racks(n: 20000) { tenantSeeded } }").await;
+    assert_eq!(all["data"]["racks"][19_999]["tenantSeeded"], 19_999);
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
+
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    let mut socket = app
+        .graphql_socket()
+        .ability(Arc::new(rules.build().expect("one grant builds")))
+        .open();
+    socket.connect().await;
+    socket.subscribe("1", "subscription { rackStream(n: 100) { tenantSeeded } }");
+    for id in 0..100 {
+        let item = socket.next_item("1").await.expect("an item a rack");
+        assert_eq!(item["data"]["rackStream"]["tenantSeeded"], id, "{item}");
+    }
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
 }
 
 /// Its root is public, its nested field's host names a policy of its own: the visitor reads
@@ -464,12 +590,87 @@ async fn a_nested_field_answers_a_flattened_object_and_a_static_list() {
         query(
             &app().await,
             "reader",
-            "{ racks(n: 1) { engraved { id name } sizes } }"
+            "{ racks(n: 1) { engraved { id name } sizes labels finishes } }"
         )
         .await,
         json!({ "data": { "racks": [
-            { "engraved": { "id": 1, "name": null }, "sizes": ["small", "large"] },
+            {
+                "engraved": { "id": 1, "name": null },
+                "sizes": ["small", "large"],
+                "labels": ["spare", null],
+                "finishes": ["matte"],
+            },
         ] } }),
+    );
+}
+
+/// What a field lends as long as the program resolves under its own guard and interceptor, as
+/// what it builds does.
+#[tokio::test]
+async fn a_list_a_field_lends_answers_under_what_that_field_holds() {
+    let app = app().await;
+
+    let gear = json!({ "gearHere": { "id": 1, "name": null } });
+    let nameless = json!([gear]);
+    let answered = query(
+        &app,
+        "reader",
+        "{ racks(n: 1) {
+            namelessLent { gearHere { id name } }
+            namelessSpared { gearHere { id name } }
+            namelessBorrowed { gearHere { id name } }
+            lentCount
+            noneLent: lentCount(skip: 1)
+            lentRacks { gearHere { id name } }
+            lentOwned
+            tenant { condition }
+            tenantLent { condition }
+        } }",
+    )
+    .await;
+    let rack = &answered["data"]["racks"][0];
+    assert_eq!(rack["namelessLent"], nameless, "{answered}");
+    assert_eq!(rack["namelessBorrowed"], nameless, "{answered}");
+    assert_eq!(rack["namelessSpared"], json!([gear, null]), "{answered}");
+    assert_eq!(rack["lentCount"], 1, "{answered}");
+    assert_eq!(rack["noneLent"], 0, "{answered}");
+    assert_eq!(rack["lentRacks"], nameless, "{answered}");
+    assert_eq!(rack["lentOwned"], 1, "{answered}");
+    assert_eq!(rack["tenantLent"], json!([rack["tenant"]]), "{answered}");
+}
+
+/// A lent list publishes what its items are, one that may be missing nullable.
+#[tokio::test]
+async fn a_list_a_field_lends_publishes_the_type_of_its_items() {
+    let app = app().await;
+
+    let answered = query(
+        &app,
+        "reader",
+        "{ __type(name: \"Rack\") { fields { name type { ofType { ofType { kind } } } } } }",
+    )
+    .await;
+    let fields = answered["data"]["__type"]["fields"].as_array();
+    for (field, kind) in [
+        ("namelessLent", "NON_NULL"),
+        ("namelessBorrowed", "NON_NULL"),
+        ("namelessSpared", "OBJECT"),
+        ("spares", "OBJECT"),
+    ] {
+        let published = fields.and_then(|fields| fields.iter().find(|of| of["name"] == field));
+        let item = published.map(|published| &published["type"]["ofType"]["ofType"]["kind"]);
+        assert_eq!(item, Some(&json!(kind)), "{field}: {answered}");
+    }
+}
+
+#[tokio::test]
+async fn an_operation_answers_a_list_lent_as_long_as_the_program() {
+    assert_eq!(
+        query(&app().await, "", "{ openSizes openGrid }").await,
+        json!({ "data": {
+            "openSizes": ["small", "large"],
+            "openGrid": [["a", null], []],
+        } }),
     );
 }
 

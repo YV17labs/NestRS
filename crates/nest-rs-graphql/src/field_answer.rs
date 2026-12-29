@@ -38,15 +38,6 @@ impl<T> FieldAnswer<T> {
             unit: AnswerContext::capture(),
         }
     }
-
-    /// What `with` makes of it, inside the unit that built it.
-    pub fn map<U>(self, with: impl FnOnce(T) -> U) -> FieldAnswer<U> {
-        let Self { value, unit } = self;
-        FieldAnswer {
-            value: unit.enter(|| with(value)),
-            unit,
-        }
-    }
 }
 
 impl<T: OutputType> OutputType for FieldAnswer<T> {
@@ -95,12 +86,44 @@ impl<T: ContainerType> ContainerType for FieldAnswer<T> {
 
 impl<T: ObjectType> ObjectType for FieldAnswer<T> {}
 
+/// An item of the `&'static [T]` a field answers, published and resolved as the slice does it:
+/// async-graphql's own `&T` publishes an `Option` as never null.
+pub struct LentItem<T: 'static>(pub &'static T);
+
+impl<T: OutputType> OutputType for LentItem<T> {
+    fn type_name() -> Cow<'static, str> {
+        T::type_name()
+    }
+
+    fn qualified_type_name() -> String {
+        T::qualified_type_name()
+    }
+
+    fn introspection_type_name(&self) -> Cow<'static, str> {
+        self.0.introspection_type_name()
+    }
+
+    fn create_type_info(registry: &mut Registry) -> String {
+        T::create_type_info(registry)
+    }
+
+    async fn resolve(
+        &self,
+        ctx: &ContextSelectionSet<'_>,
+        field: &Positioned<Field>,
+    ) -> ServerResult<Value> {
+        self.0.resolve(ctx, field).await
+    }
+}
+
 pin_project_lite::pin_project! {
-    /// What a `#[subscription]` streams: each poll under what its opening's unit
-    /// judged its rows by, each item a [`FieldAnswer`] resolved under it too.
+    /// What a `#[subscription]` streams: each poll under what its opening's unit judged
+    /// its rows by, its reads withheld as that unit's were, and each item a
+    /// [`FieldAnswer`] resolved under what judged those rows.
     pub struct FieldAnswers<S> {
         #[pin]
         stream: S,
+        opening: AnswerContext,
         unit: AnswerContext,
     }
 }
@@ -108,11 +131,25 @@ pin_project_lite::pin_project! {
 impl<S> FieldAnswers<S> {
     /// `stream`, opened by a subscription, captured inside its opening's unit.
     pub fn new(stream: S) -> Self {
+        let unit = AnswerContext::capture();
         Self {
             stream,
-            unit: AnswerContext::capture(),
+            opening: unit.clone().withheld_alike(),
+            unit,
         }
     }
+}
+
+/// The stream a `#[subscription]` answers by a type it names, read for what it yields. A type
+/// that is none is refused by `IsStreamReturn`, which says why.
+pub trait AnsweredStream {
+    /// What the stream yields.
+    type Item;
+}
+
+#[diagnostic::do_not_recommend]
+impl<S: Stream> AnsweredStream for S {
+    type Item = S::Item;
 }
 
 impl<S: Stream> Stream for FieldAnswers<S> {
@@ -121,7 +158,8 @@ impl<S: Stream> Stream for FieldAnswers<S> {
     fn poll_next(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
         let this = self.project();
         let unit = &*this.unit;
-        unit.enter(|| this.stream.poll_next(cx)).map(|item| {
+        let polled = this.opening.enter(|| this.stream.poll_next(cx));
+        polled.map(|item| {
             item.map(|value| FieldAnswer {
                 value,
                 unit: unit.clone(),

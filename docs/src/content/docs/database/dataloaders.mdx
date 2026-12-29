@@ -167,10 +167,11 @@ so a field naming a [visitor's read](/security/authorization/public-reads/) read
 through a loader: under `#[public(Read, posts::Entity)]` a visitor's batch runs with no
 ability, and `Repo` denies every row, with the `warn` on `nest_rs::orm`. Read those rows in
 the field's own body. A caller a token backs reads through the loader by `define`, on either
-line.
+line. The body of a bare `#[public]` operation reads nothing through a loader, whoever calls:
+it names no read.
 
-A loader's rows are wire rows, judged where the batch builds them for the caller whose
-request runs it: the batch decides the rows, and [the caller's grants their
+A loader's rows are wire rows, judged where the batch builds them, under the rules in force
+where their key was asked: the batch decides the rows, and [the caller's grants their
 columns](/security/authorization/response-masking/#every-shape-holds-only-what-the-row-holds),
 a withheld one reading `None`, as a root field's rows do. A scalar a body derives from a
 `Model` it read whole is [its own line](/security/authorization/response-masking/#what-stays-the-bodys-own-line).
@@ -214,8 +215,8 @@ new feature reaches it through the existing one.
 ## Batches carry the request with them
 
 async-graphql runs each batch on a task of its own, which starts with
-nothing ambient. The spawner captures what the request carries the moment a
-field asks the loader — its trace, the caller's ability, every value it
+nothing ambient. The framework captures what the request carries before any
+field runs — its trace, the caller's ability, every value it
 carries — and runs the batch under it. You bind nothing for this: a batch
 reads through `Repo` filtered by the caller's ability, and every line it
 logs carries the request's `trace_id`.
@@ -223,24 +224,22 @@ logs carries the request's `trace_id`.
 A batch is shared by every field of the request that loads through the
 loader, so it belongs to the **request**: it carries the request's values,
 never one field's, and its lines and spans sit in the request's span, not
-under the field that asked first. A field running under an ability its request
-does not carry, one its own guards attached or an `#[entity]`'s under a pool that
-narrowed it, is the exception: its batches judge their rows under
-that ability, and join the keys of the fields judged under the same one, no
-other's. Its executor is the **pool**, never the
+under the field that asked first. Its executor is the **pool**, never the
 request transaction — a batch runs beside the request, and a write inside a
 loader would race the commit. So a relation resolved in a mutation's own
 response reads the rows as they stood before the mutation's transaction: a
 row the mutation wrote is not there yet. Loaders are reads.
 
-<Aside type="caution">
-A batch runs under one ability, the one its first key was asked under. Never call
-`load_one` or `load_many` inside a body's own
-[`with_ability`](/security/authorization/row-level-filtering/#the-ambient-ability): keys
-other items narrowed differently join that batch, and are read under its rules. Narrow the
-whole field with an interceptor, which gives each item an ability and loaders of its own,
-or read through the service inside `with_ability`: either way, a query an item.
-</Aside>
+**Each key is read under the ability in force where it is asked**: the request's, one a guard
+or an interceptor left the field, or a body's own
+[`with_ability`](/security/authorization/row-level-filtering/#the-ambient-ability). The batch
+calls your method once for the keys asked under each. Each `with_ability` is an ability of its
+own, even given the same rules, so a list narrowed item by item costs a query an item. A call
+takes a thousand keys at most.
+
+What batches is the method `#[dataloader]` reads. An `impl Loader<OtherKey>` you write for a
+generated loader reads under the same ability, one call for each `load_one` or `load_many`: write
+a second method in the block to batch that key too.
 
 A batch that panics is contained on its task and said once, at `error` on
 `nest_rs::graphql`, with the panic's message; the fields waiting on it fail

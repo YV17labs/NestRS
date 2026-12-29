@@ -12,6 +12,14 @@ note: required by a bound in `nest_rs::graphql::__private::answers_a_stream`
    | pub fn answers_a_stream<K: IsStreamReturn>(_: K) {}
    |                            ^^^^^^^^^^^^^^ required by this bound in `answers_a_stream`
 
+error[E0277]: the trait bound `Result<Pin<Box<(dyn Stream<Item = i32> + std::marker::Send + 'static)>>, nest_rs::graphql::async_graphql::Error>: Stream` is not satisfied
+  --> tests/integration/diagnostics/graphql/aliased_result_around_a_named_stream.rs:19:30
+   |
+19 |     async fn ticks(&self) -> Fallible<BoxStream<'static, i32>> {
+   |                              ^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `nest_rs::graphql::__private::AnsweredStream` is not implemented for `Result<Pin<Box<(dyn Stream<Item = i32> + std::marker::Send + 'static)>>, nest_rs::graphql::async_graphql::Error>`
+
 error[E0277]: the trait bound `Result<Pin<Box<dyn Stream<Item = i32> + std::marker::Send>>, nest_rs::graphql::async_graphql::Error>: Stream` is not satisfied
   --> tests/integration/diagnostics/graphql/aliased_result_around_a_named_stream.rs:15:1
    |

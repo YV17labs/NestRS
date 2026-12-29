@@ -140,6 +140,13 @@ impl ItemsResolver {
         read.expect("every item answers")
     }
 
+    /// The same, where no interceptor narrows the field around it.
+    #[field_resolver]
+    async fn alone(&self, parent: &Item, widgets: &DataLoader<WidgetsByItem>) -> Vec<i32> {
+        let Ok(read) = with_ability(only(&[parent.id]), widgets.load_one(parent.id)).await;
+        read.expect("every item answers")
+    }
+
     #[field_resolver]
     #[use_interceptors(FirstThree)]
     async fn counted(&self, parent: &Item, widgets: &DataLoader<WidgetsByCounted>) -> Option<i32> {
@@ -186,12 +193,12 @@ async fn app() -> TestApp {
 #[tokio::test]
 async fn a_loader_a_body_narrows_for_its_item_reads_each_key_under_that_item_s_rules() {
     assert_eq!(
-        query(&app().await, "reader", "{ items(n: 4) { own } }").await,
+        query(&app().await, "reader", "{ items(n: 4) { own alone } }").await,
         json!({ "data": { "items": [
-            { "own": [1] },
-            { "own": [2] },
-            { "own": [3] },
-            { "own": [] },
+            { "own": [1], "alone": [1] },
+            { "own": [2], "alone": [2] },
+            { "own": [3], "alone": [3] },
+            { "own": [], "alone": [4] },
         ] } }),
     );
 }

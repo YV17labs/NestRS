@@ -12,7 +12,7 @@ use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefused;
-use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+use crate::predicate::{ErasedPredicate, Predicate, Truth, no_row, nothing_invented};
 
 /// The `(entity, action)` pairs whose pushed rows an undecidable rule already
 /// refused, so a stream refusing every item files one line, not one per item.
@@ -150,19 +150,17 @@ impl Rule {
 /// factory wrote, or two of its own conjoined.
 pub(crate) enum When {
     /// A `Predicate` of the rule's keyed subject.
-    Predicate(Arc<dyn Any + Send + Sync>),
+    Predicate(Arc<dyn ErasedPredicate>),
     /// Two narrowings a row meets only by meeting both.
     Both(Arc<When>, Arc<When>),
 }
 
 /// Read beside the [`Rule`]'s condition alone, which says every column and value: what is left is
-/// whose predicate each is.
+/// whose predicate each is, and what it pins.
 impl PartialEq for When {
     fn eq(&self, other: &When) -> bool {
         match (self, other) {
-            (When::Predicate(mine), When::Predicate(theirs)) => {
-                (**mine).type_id() == (**theirs).type_id()
-            }
+            (When::Predicate(mine), When::Predicate(theirs)) => mine.pins_as(&**theirs),
             (When::Both(mine, theirs), When::Both(other_mine, other_theirs)) => {
                 mine == other_mine && theirs == other_theirs
             }
@@ -244,16 +242,12 @@ pub struct Ability {
     /// and answers only where it is the one installed. A pointer would be reused
     /// once this one is dropped.
     id: u64,
-    rules: Rules,
-}
-
-/// What an [`Ability`] holds: the rules one factory wrote, or what two abilities both
-/// allow, each kept whole. Their rules multiplied out would grow by a factor at each
-/// narrowing.
-#[derive(Clone)]
-pub(crate) enum Rules {
-    Written(Arc<RuleSet>),
-    Both(Arc<Ability>, Arc<Ability>),
+    /// The rules of the first factory asked.
+    first: Arc<RuleSet>,
+    /// Every other rule set it was narrowed to, each kept whole beside the first: multiplied
+    /// out, their rules would grow by a factor at each narrowing, and nested, what reads or
+    /// drops them would take a stack frame each.
+    further: Vec<Arc<RuleSet>>,
 }
 
 /// The rules one factory wrote for one actor.
@@ -275,17 +269,27 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl Default for Ability {
     fn default() -> Self {
-        Self::of(Rules::Written(Arc::default()))
+        Self::of(RuleSet::default())
     }
 }
 
 impl Ability {
     /// An ability of its own holding `rules`.
-    pub(crate) fn of(rules: Rules) -> Self {
+    pub(crate) fn of(rules: RuleSet) -> Self {
+        Self::holding(Arc::new(rules), Vec::new())
+    }
+
+    fn holding(first: Arc<RuleSet>, further: Vec<Arc<RuleSet>>) -> Self {
         Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            rules,
+            first,
+            further,
         }
+    }
+
+    /// Every rule set it holds, a row and a caller having to pass each.
+    fn sets(&self) -> impl Iterator<Item = &Arc<RuleSet>> {
+        std::iter::once(&self.first).chain(&self.further)
     }
 
     /// Which ability this is: two hold one id only if they are one.
@@ -293,108 +297,45 @@ impl Ability {
         self.id
     }
 
-    /// Whether it holds every rule set of `given` twice, so that narrowing it to `given` changes
-    /// nothing. Once is not enough: beside itself, a set withholds what any grant the row may
-    /// meet withholds, where alone it asks only the undecided ones ([`Met::and`]).
-    fn keeps_to(&self, given: &Ability) -> bool {
-        match &given.rules {
-            Rules::Written(rules) => self.times(rules) > 1,
-            Rules::Both(mine, theirs) => self.keeps_to(mine) && self.keeps_to(theirs),
-        }
-    }
-
     /// How many of its rule sets are `given`.
     fn times(&self, given: &Arc<RuleSet>) -> usize {
-        match &self.rules {
-            Rules::Written(rules) => usize::from(Arc::ptr_eq(rules, given) || rules == given),
-            Rules::Both(mine, theirs) => mine.times(given) + theirs.times(given),
-        }
+        let is_given = |rules: &&Arc<RuleSet>| Arc::ptr_eq(rules, given) || *rules == given;
+        self.sets().filter(is_given).count()
     }
 
     /// What it and `given` both allow: its rule sets, then those of `given` it does not hold
-    /// twice, so that no nesting of the same rules grows it further.
+    /// twice, so that no nesting of the same rules grows it further. Once is not enough: beside
+    /// itself, a set withholds what any grant the row may meet withholds, where alone it asks
+    /// only the undecided ones ([`Met::and`]).
     ///
-    /// Always an ability of its own, but where `given` is this one: a batch runs under one
-    /// ability, so two units sharing theirs share their loads, whatever each narrows further.
+    /// Always an ability of its own, but where `given` is this one: a row judged under it
+    /// answers where it is installed alone.
     pub(crate) fn narrowed_to(self: &Arc<Self>, given: &Arc<Ability>) -> Arc<Ability> {
         if Arc::ptr_eq(self, given) {
             return Arc::clone(self);
         }
-        self.beside(given)
-    }
-
-    /// [`narrowed_to`](Self::narrowed_to) an ability read beside it, be it this one: what
-    /// another was narrowed to may hold it too.
-    fn beside(self: &Arc<Self>, given: &Arc<Ability>) -> Arc<Ability> {
-        if self.keeps_to(given) {
-            return Arc::new(Self::of(self.rules.clone()));
-        }
-        match &given.rules {
-            Rules::Both(mine, theirs) => self.beside(mine).beside(theirs),
-            Rules::Written(_) => {
-                Arc::new(Self::of(Rules::Both(Arc::clone(self), Arc::clone(given))))
+        let mut both = Self::holding(Arc::clone(&self.first), self.further.clone());
+        for rules in given.sets() {
+            if both.times(rules) < 2 {
+                both.further.push(Arc::clone(rules));
             }
         }
-    }
-
-    /// What `of` reads off each rule set, folded by `both`.
-    fn read<'a, T>(&'a self, of: &impl Fn(&'a RuleSet) -> T, both: &impl Fn(T, T) -> T) -> T {
-        match &self.rules {
-            Rules::Written(rules) => of(rules),
-            Rules::Both(mine, theirs) => both(mine.read(of, both), theirs.read(of, both)),
-        }
-    }
-
-    /// Whether every rule set answers `asked`.
-    fn every(&self, asked: &impl Fn(&RuleSet) -> bool) -> bool {
-        match &self.rules {
-            Rules::Written(rules) => asked(rules),
-            Rules::Both(mine, theirs) => mine.every(asked) && theirs.every(asked),
-        }
-    }
-
-    /// Whether one rule set at least answers `asked`.
-    fn any(&self, asked: &impl Fn(&RuleSet) -> bool) -> bool {
-        match &self.rules {
-            Rules::Written(rules) => asked(rules),
-            Rules::Both(mine, theirs) => mine.any(asked) || theirs.any(asked),
-        }
+        Arc::new(both)
     }
 
     /// The concrete actions a site gated on `action` holds a caller to, `Read` alone standing
     /// for [`Action::Manage`]'s only where no rule set names one of them.
     fn actions_at_site(&self, action: Action, subject: TypeId) -> &'static [Action] {
-        self.read(
-            &|rules| rules.actions_at_site(action, subject),
-            &|mine, theirs| {
-                if mine.len() < theirs.len() {
-                    theirs
-                } else {
-                    mine
-                }
-            },
-        )
+        self.sets()
+            .map(|rules| rules.actions_at_site(action, subject))
+            .max_by_key(|actions| actions.len())
+            .unwrap_or_default()
     }
 
-    /// Whether `visited` answers for every rule a site gated on `action` reads on `subject`, rule
-    /// set after rule set; the first it does not answer for ends the visit.
-    fn every_rule(
-        &self,
-        action: Action,
-        subject: TypeId,
-        visited: &mut impl FnMut(&Rule) -> bool,
-    ) -> bool {
-        match &self.rules {
-            Rules::Written(rules) => rules
-                .actions_at_site(action, subject)
-                .iter()
-                .flat_map(|&action| rules.rules_for(action, subject))
-                .all(visited),
-            Rules::Both(mine, theirs) => {
-                mine.every_rule(action, subject, visited)
-                    && theirs.every_rule(action, subject, visited)
-            }
-        }
+    /// Every rule of the concrete `action` on `subject`, rule set after rule set.
+    fn rules_for(&self, action: Action, subject: TypeId) -> impl Iterator<Item = &Rule> {
+        self.sets()
+            .flat_map(move |rules| rules.rules_for(action, subject))
     }
 
     /// The scopes one grant of `action` on `subject` lacks: every one of them
@@ -418,14 +359,13 @@ impl Ability {
     /// — a denial no `when` narrows among them, which no scope lifts, or an
     /// action no grant would open.
     pub fn missing_scopes(&self, action: Action, subject: TypeId) -> Vec<String> {
-        let lacking = self.read(&|rules| rules.lacking(action, subject), &|mine, theirs| {
-            let (mut mine, theirs) = (mine?, theirs?);
-            mine.extend(theirs);
-            Some(mine)
-        });
-        let Some(lacking) = lacking else {
-            return Vec::new();
-        };
+        let mut lacking = Vec::new();
+        for rules in self.sets() {
+            let Some(withheld) = rules.lacking(action, subject) else {
+                return Vec::new();
+            };
+            lacking.extend(withheld);
+        }
         if lacking.is_empty() {
             return self.withheld_beside_a_grant(action, subject);
         }
@@ -448,10 +388,8 @@ impl Ability {
         }
         keys_for(action, subject)
             .flat_map(|(action, subject)| {
-                self.read(
-                    &|rules| rules.withheld_under(action, subject),
-                    &|mine, theirs| [mine, theirs].concat(),
-                )
+                self.sets()
+                    .flat_map(move |rules| rules.withheld_under(action, subject))
             })
             .min_by_key(|scopes| scopes.len())
             .map(<[String]>::to_vec)
@@ -467,7 +405,7 @@ impl Ability {
     /// operation. Read it from a guard, a posture attribute's gate or what opens a
     /// unit's reads to its caller, only.
     pub fn is_visitor(&self) -> bool {
-        self.any(&|rules| rules.visitor)
+        self.sets().any(|rules| rules.visitor)
     }
 
     /// Layer ① — the coarse, class-level gate every edge's posture runs: is
@@ -481,13 +419,14 @@ impl Ability {
     /// [`Action::Manage`] asks it of every concrete action: a denial of one
     /// refuses it, four separate grants pass it.
     pub fn can_class(&self, action: Action, subject: TypeId) -> bool {
-        self.every(&|rules| rules.can_class(action, subject))
+        self.sets().all(|rules| rules.can_class(action, subject))
     }
 
     /// Whether a denial no `when` narrows bars `action` on `subject`: it
     /// matches every row, so no grant and no scope lifts it.
     pub(crate) fn denied_outright(&self, action: Action, subject: TypeId) -> bool {
-        self.any(&|rules| rules.denied_outright(action, subject))
+        self.sets()
+            .any(|rules| rules.denied_outright(action, subject))
     }
 
     /// Whether some grant opens `action` on `subject` and none of them narrows its
@@ -497,7 +436,8 @@ impl Ability {
     /// [`Action::Manage`] asks it of every concrete action: one narrowed, or one no
     /// grant opens, answers `false`.
     pub fn grants_every_column(&self, action: Action, subject: TypeId) -> bool {
-        self.every(&|rules| rules.grants_every_column(action, subject))
+        self.sets()
+            .all(|rules| rules.grants_every_column(action, subject))
     }
 
     /// Layer ② — the query pre-filter: `(OR of grant conditions) AND NOT (OR of
@@ -506,7 +446,7 @@ impl Ability {
     /// [`Action::Manage`] conjoins every concrete action's, a row having to pass
     /// each; where only `Manage` rules exist, that is this one condition.
     pub fn condition_for<E: EntityTrait>(&self, action: Action) -> Condition {
-        self.read(&|rules| rules.condition_for::<E>(action), &conjoined)
+        conjoined(self.sets().map(|rules| rules.condition_for::<E>(action)))
     }
 
     /// Layer ② for a write setting `columns`: the rows on which the grants of
@@ -578,18 +518,20 @@ impl Ability {
         columns: &[&'static str],
         of: impl Fn(&RuleSet) -> Result<Condition, ColumnsRefused>,
     ) -> Result<Condition, ColumnsRefused> {
-        self.read(&of, &|mine, theirs| match (mine, theirs) {
-            (Ok(mine), Ok(theirs)) => Ok(conjoined(mine, theirs)),
-            (Err(mine), Err(theirs)) => Err(ColumnsRefused {
-                columns: columns
-                    .iter()
-                    .copied()
-                    .filter(|column| {
-                        mine.columns.contains(column) || theirs.columns.contains(column)
-                    })
-                    .collect(),
-            }),
-            (Err(refused), Ok(_)) | (Ok(_), Err(refused)) => Err(refused),
+        let mut conditions = Vec::new();
+        let mut refused = Vec::new();
+        for rules in self.sets() {
+            match of(rules) {
+                Ok(condition) => conditions.push(condition),
+                Err(refusal) => refused.extend(refusal.columns),
+            }
+        }
+        if refused.is_empty() {
+            return Ok(conjoined(conditions));
+        }
+        let asked = columns.iter().copied();
+        Err(ColumnsRefused {
+            columns: asked.filter(|column| refused.contains(column)).collect(),
         })
     }
 
@@ -610,12 +552,17 @@ impl Ability {
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
         let subject = TypeId::of::<E>();
-        let mut pin = |rule: &Rule| {
+        // An action one rule set grants nothing of admits no row, so its grants pin none.
+        let granted = (self.actions_at_site(action, subject).iter())
+            .filter(|&&action| self.sets().all(|rules| rules.grants(action, subject)));
+        for rule in granted.flat_map(|&action| self.rules_for(action, subject)) {
             let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
-                return true;
+                continue;
             };
+            // Unreachable (see `predicate_of`): a rule this read cannot see pins
+            // nothing at all.
             if !when.pins::<E>(&mut pinned, &mut contested) {
-                return false;
+                return Vec::new();
             }
             for (column, value) in pinned.drain(..) {
                 match agreed.iter().find(|(held, _)| same_column(held, &column)) {
@@ -624,18 +571,6 @@ impl Ability {
                     None => agreed.push((column, value)),
                 }
             }
-            true
-        };
-        // An action one rule set grants nothing of admits no row, so its grants pin none.
-        let read = self
-            .actions_at_site(action, subject)
-            .iter()
-            .filter(|&&action| self.every(&|rules| rules.grants(action, subject)))
-            .all(|&action| self.every_rule(action, subject, &mut pin));
-        // Unreachable (see `predicate_of`): a rule this read cannot see pins
-        // nothing at all.
-        if !read {
-            return Vec::new();
         }
         agreed.retain(|(column, _)| !contested.iter().any(|c| same_column(c, column)));
         agreed
@@ -653,7 +588,7 @@ impl Ability {
     ///
     /// [`Action::Manage`] holds the model to every concrete action.
     pub fn can<E: EntityTrait>(&self, action: Action, model: &E::Model) -> bool {
-        self.every(&|rules| rules.can::<E>(action, model))
+        self.sets().all(|rules| rules.can::<E>(action, model))
     }
 
     /// The single rule scan behind [`can`](Self::can),
@@ -678,11 +613,12 @@ impl Ability {
             Action::Manage => Action::Read,
             concrete => concrete,
         };
-        let beside = matches!(self.rules, Rules::Both(..));
-        let met = self.read(
-            &|rules| rules.met_by::<E>(action, model, provenance, invented, beside),
-            &Met::and,
-        );
+        let beside = !self.further.is_empty();
+        let of = |rules: &RuleSet| rules.met_by::<E>(action, model, provenance, invented, beside);
+        let met = self
+            .further
+            .iter()
+            .fold(of(&self.first), |all, rules| all.and(of(rules)));
         if provenance == Provenance::Pushed && met.undecided() {
             warn_undecidable_on_push::<E>(action);
         }
@@ -701,9 +637,14 @@ impl Ability {
     }
 }
 
-/// The conditions of two rule sets, a row having to meet both.
-fn conjoined(mine: Condition, theirs: Condition) -> Condition {
-    Condition::all().add(mine).add(theirs)
+/// The conditions of several rule sets, a row having to meet each: one alone stays as it is.
+fn conjoined(conditions: impl IntoIterator<Item = Condition>) -> Condition {
+    let mut conditions = conditions.into_iter();
+    match (conditions.next(), conditions.next()) {
+        (Some(alone), None) => alone,
+        (mine, theirs) => (mine.into_iter().chain(theirs).chain(conditions))
+            .fold(Condition::all(), Condition::add),
+    }
 }
 
 /// [`Ability`]'s reads, each by the rules one factory wrote.
@@ -964,6 +905,10 @@ impl RuleSet {
                 (Truth::False, _) | (Truth::Unknown, false) => {}
             }
         }
+        // No grant admits the row, nor may: beside another set, it pairs with none either.
+        if met.decided.is_none() && met.undecided.is_none() {
+            met.shared = None;
+        }
         met
     }
 }
@@ -1077,8 +1022,8 @@ struct Met {
     decided: Option<FieldSet>,
     /// The intersection of the undecided grants' field sets, `None` while there is none.
     undecided: Option<FieldSet>,
-    /// The intersection of the field sets of every grant no column refuses, `None` while there
-    /// is none.
+    /// The intersection of the field sets of every grant no column refuses, `None` where none
+    /// of them admits the model, nor may.
     shared: Option<FieldSet>,
     denied: bool,
     undecided_denial: bool,
@@ -1162,10 +1107,14 @@ fn predicate_of<E: EntityTrait>(predicate: &(dyn Any + Send + Sync)) -> Option<&
 /// The columns of `E` some rule of `action` reads in a `when`, in the entity's order: what a
 /// write may change to take its row out of the caller's grants.
 pub fn columns_read<E: EntityTrait>(ability: &Ability, action: Action) -> Vec<E::Column> {
+    let subject = TypeId::of::<E>();
     let read = |column| {
-        !ability.every_rule(action, TypeId::of::<E>(), &mut |rule| {
-            !rule
-                .when
+        let actions = ability.actions_at_site(action, subject);
+        let mut rules = actions
+            .iter()
+            .flat_map(|&action| ability.rules_for(action, subject));
+        rules.any(|rule| {
+            rule.when
                 .as_ref()
                 .is_some_and(|when| when.reads::<E>(column))
         })
@@ -1318,13 +1267,6 @@ mod tests {
         }
     }
 
-    fn written(ability: &Ability) -> &Arc<RuleSet> {
-        match &ability.rules {
-            Rules::Written(rules) => rules,
-            Rules::Both(..) => panic!("one factory's rules"),
-        }
-    }
-
     #[test]
     fn two_abilities_are_one_where_every_rule_reads_alike() {
         let variants: [fn(&mut crate::AbilityBuilder); 8] = [
@@ -1369,40 +1311,11 @@ mod tests {
         for (at, mine) in abilities().enumerate() {
             for (other_at, theirs) in abilities().enumerate() {
                 assert_eq!(
-                    mine.times(written(&theirs)),
+                    mine.times(&theirs.first),
                     usize::from(at == other_at),
                     "{at} and {other_at}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn two_spellings_of_a_null_read_alike_and_the_equated_one_alone_pins_it() {
-        let writing = |rule: fn(&mut crate::AbilityBuilder)| {
-            let mut b = crate::AbilityBuilder::new();
-            rule(&mut b);
-            held(b)
-        };
-        let equated = writing(|b| {
-            b.can(Action::Create, post::Entity)
-                .when(|p| p.eq(post::Column::ParentId, None::<i32>));
-        });
-        let tested = writing(|b| {
-            b.can(Action::Create, post::Entity)
-                .when(|p| p.is_null(post::Column::ParentId));
-        });
-
-        assert_eq!(equated.times(written(&tested)), 1);
-        assert_eq!(
-            pins(&equated),
-            [("parent_id", sea_orm::Value::from(None::<i32>))]
-        );
-        assert!(pins(&tested).is_empty());
-        let both = equated.narrowed_to(&tested);
-        assert!(pins(&both).is_empty(), "the two disagree");
-        for ability in [&equated, &tested, &both] {
-            assert!(ability.can::<post::Entity>(Action::Create, &a_post()));
         }
     }
 
@@ -1658,7 +1571,7 @@ mod tests {
                 ..mismatched_rule()
             },
         );
-        let ability = Ability::of(Rules::Written(Arc::new(rules)));
+        let ability = Ability::of(rules);
 
         assert!(
             ability
@@ -1983,6 +1896,35 @@ mod tests {
         }
     }
 
+    /// The one grant of a side compares the row's `NULL`, which SQL admits by no other: the row
+    /// a write answers is judged so too, and what the other side leaves undecided admits nothing.
+    #[test]
+    fn a_row_one_side_grants_nothing_of_is_refused_whatever_the_other_leaves_undecided() {
+        let comparing_null = || {
+            building(|b| {
+                b.can(Action::Read, post::Entity)
+                    .when(|p| p.eq(post::Column::ParentId, 1));
+            })
+        };
+        let null = comparing_null();
+        let undecided = building(|b| drop(b.can(Action::Read, post::Entity).when(in_org(7))));
+        let whole = building(|b| drop(b.can(Action::Read, post::Entity)));
+
+        let shown = |ability: &Ability| {
+            only(ability.permitted_fields::<post::Entity>(Action::Read, &a_post()))
+        };
+        assert_eq!(shown(&null), Some(vec![]));
+        for both in [
+            null.narrowed_to(&undecided),
+            undecided.narrowed_to(&null),
+            null.narrowed_to(&whole).narrowed_to(&undecided),
+            null.narrowed_to(&comparing_null()).narrowed_to(&undecided),
+            undecided.narrowed_to(&null).narrowed_to(&undecided),
+        ] {
+            assert_eq!(shown(&both), Some(vec![]));
+        }
+    }
+
     /// The first grant compares the row's `NULL`, so the read admits it by the second alone.
     #[test]
     fn rules_given_twice_withhold_what_any_grant_the_row_may_meet_withholds() {
@@ -2158,6 +2100,47 @@ mod tests {
         }
     }
 
+    /// The grants of each pair are one condition in SQL, and the first of each alone pins the
+    /// column it equates.
+    #[test]
+    fn a_column_one_rule_set_tests_is_pinned_by_no_other_however_often_that_one_is_held() {
+        type Writing = fn(PredicateBuilder<post::Entity>) -> Predicate<post::Entity>;
+        let writing =
+            |rule: Writing| building(|b| drop(b.can(Action::Create, post::Entity).when(rule)));
+        let spelled: [(Writing, Writing); 2] = [
+            (
+                |p| p.eq(post::Column::ParentId, None::<i32>),
+                |p| p.is_null(post::Column::ParentId),
+            ),
+            (
+                |p| p.eq(post::Column::OrgId, 7),
+                |p| p.any([p.eq(post::Column::OrgId, 7)]),
+            ),
+        ];
+        for (equated, tested) in spelled {
+            let (equated, tested) = (|| writing(equated), || writing(tested));
+            assert_eq!(pins(&equated()).len(), 1);
+            assert_eq!(
+                sql(&equated(), Action::Create),
+                sql(&tested(), Action::Create)
+            );
+            let twice = equated().narrowed_to(&equated());
+            assert_eq!(pins(&twice).len(), 1);
+            for both in [
+                equated().narrowed_to(&tested()),
+                twice.narrowed_to(&tested()),
+                tested().narrowed_to(&tested()).narrowed_to(&equated()),
+            ] {
+                assert_eq!(
+                    pins(&both),
+                    [],
+                    "one grant leaves the column to the re-check"
+                );
+                assert!(both.can::<post::Entity>(Action::Create, &a_post()));
+            }
+        }
+    }
+
     /// Reads the three posts whose ids start at `from`, by a grant each.
     fn three_from(from: i32) -> Arc<Ability> {
         building(|b| {
@@ -2179,6 +2162,45 @@ mod tests {
         assert!(
             grown.iter().all(|&step| step == grown[0]),
             "each narrowing adds its own three grants alone: {lengths:?}",
+        );
+    }
+
+    /// Reads the post `id` alone.
+    fn one(id: i32) -> Arc<Ability> {
+        building(|b| {
+            b.can(Action::Read, post::Entity)
+                .when(move |p| p.eq(post::Column::Id, id));
+        })
+    }
+
+    #[test]
+    fn an_ability_narrowed_without_end_is_read_and_dropped_on_a_small_stack() {
+        let narrowed_without_end = || {
+            let ability = (0..1500).fold(one(1), |all, id| all.narrowed_to(&one(id)));
+
+            assert!(ability.can_class(Action::Read, posts()));
+            assert!(!ability.can::<post::Entity>(Action::Read, &a_post()));
+            drop(ability.condition_for::<post::Entity>(Action::Read));
+            drop(ability);
+        };
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(narrowed_without_end)
+            .expect("the thread starts")
+            .join()
+            .expect("the stack is enough");
+    }
+
+    #[test]
+    fn three_policies_conditions_stand_side_by_side() {
+        let reads = |ability: Arc<Ability>| ability.condition_for::<post::Entity>(Action::Read);
+
+        assert_eq!(
+            reads(one(1).narrowed_to(&one(2)).narrowed_to(&one(3))),
+            Condition::all()
+                .add(reads(one(1)))
+                .add(reads(one(2)))
+                .add(reads(one(3))),
         );
     }
 

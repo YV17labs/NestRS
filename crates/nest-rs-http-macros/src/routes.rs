@@ -299,7 +299,12 @@ fn expand(args: TokenStream, input: TokenStream) -> TokenStream {
             .into_iter()
             .chain(api.response.as_ref())
             .collect();
-        handler_consts.push(no_row_answered(&method_name, &cfgs, &answered));
+        handler_consts.push(no_row_answered(
+            &method_name,
+            &cfgs,
+            &answered,
+            &quote!(::nest_rs_http::HttpView),
+        ));
         let deprecation = match api
             .deprecated
             .as_ref()

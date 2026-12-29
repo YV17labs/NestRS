@@ -245,3 +245,46 @@ impl HygieneLayeredController {
         "again".into()
     }
 }
+
+/// Under the lints a crate forbids to be told of a name it hides: the probe of an answer
+/// opens it type by type, on the app's own line.
+#[forbid(
+    clippy::shadow_reuse,
+    clippy::shadow_same,
+    clippy::shadow_unrelated,
+    clippy::similar_names
+)]
+pub mod shadowing {
+    use nest_rs::http::{Json, controller, routes};
+
+    #[controller(path = "/hygiene/shadowing")]
+    pub struct HygieneShadowingController;
+
+    #[routes]
+    impl HygieneShadowingController {
+        #[get("/")]
+        #[public]
+        async fn all(&self) -> Json<Vec<String>> {
+            Json(Vec::new())
+        }
+    }
+}
+
+/// A route a macro writes around a type its caller spells: the two carry names apart.
+macro_rules! listing {
+    ($host:ident, $path:literal, $item:ty) => {
+        #[controller(path = $path)]
+        pub struct $host;
+
+        #[routes]
+        impl $host {
+            #[get("/")]
+            #[public]
+            async fn all(&self) -> Json<$item> {
+                Json(Default::default())
+            }
+        }
+    };
+}
+
+listing!(HygieneListingController, "/hygiene/listing", Vec<String>);

@@ -99,6 +99,20 @@ impl TraceShelf {
     }
 }
 
+/// A key of the app's own, read by the loader the block generates.
+impl Loader<String> for TraceShelfCallers {
+    type Value = String;
+    type Error = std::convert::Infallible;
+
+    async fn load(&self, keys: &[String]) -> Result<HashMap<String, String>, Self::Error> {
+        let seen = ambient::<Caller>().map_or("nobody", |caller| caller.0);
+        Ok(keys
+            .iter()
+            .map(|key| (key.clone(), seen.to_owned()))
+            .collect())
+    }
+}
+
 #[resolver]
 struct TraceShelfResolver;
 
@@ -115,6 +129,17 @@ impl TraceShelfResolver {
     #[public]
     async fn batch_caller(&self, id: i32, loader: &DataLoader<TraceShelfCallers>) -> String {
         let Ok(found) = loader.load_one(id).await;
+        found.unwrap_or_default()
+    }
+
+    #[query]
+    #[public]
+    async fn named_batch_caller(
+        &self,
+        name: String,
+        loader: &DataLoader<TraceShelfCallers>,
+    ) -> String {
+        let Ok(found) = loader.load_one(name).await;
         found.unwrap_or_default()
     }
 
@@ -197,9 +222,11 @@ async fn a_batch_reads_what_the_request_carries_with_no_batch_binding() {
     let resp = app
         .http()
         .post("/graphql")
-        .body_json(
-            &serde_json::json!({ "query": "{ a: batchCaller(id: 1) b: batchCaller(id: 2) }" }),
-        )
+        .body_json(&serde_json::json!({ "query": "{
+                a: batchCaller(id: 1)
+                b: batchCaller(id: 2)
+                named: namedBatchCaller(name: \"one\")
+            }" }))
         .send()
         .await;
     resp.assert_status_is_ok();
@@ -210,6 +237,11 @@ async fn a_batch_reads_what_the_request_carries_with_no_batch_binding() {
         body["data"]["b"].as_str(),
         Some("alice"),
         "one batch serves both fields: {body}",
+    );
+    assert_eq!(
+        body["data"]["named"].as_str(),
+        Some("alice"),
+        "a key the app reads by an impl of its own: {body}",
     );
 }
 

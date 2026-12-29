@@ -1,0 +1,219 @@
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:54:26
+   |
+54 |     fn counted(&self) -> Result<Json<Counted>, McpError> {
+   |                          ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:54:38
+   |
+54 |     fn counted(&self) -> Result<Json<Counted>, McpError> {
+   |                                      ^^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:60:25
+   |
+60 |     fn sorted(&self) -> Result<Json<Sorted>, McpError> {
+   |                         ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:60:37
+   |
+60 |     fn sorted(&self) -> Result<Json<Sorted>, McpError> {
+   |                                     ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:66:25
+   |
+66 |     fn hashed(&self) -> Result<Json<Hashed>, McpError> {
+   |                         ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:66:37
+   |
+66 |     fn hashed(&self) -> Result<Json<Hashed>, McpError> {
+   |                                     ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:72:25
+   |
+72 |     fn linked(&self) -> Result<Json<Linked>, McpError> {
+   |                         ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:72:37
+   |
+72 |     fn linked(&self) -> Result<Json<Linked>, McpError> {
+   |                                     ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:78:23
+   |
+78 |     fn heap(&self) -> Result<Json<Heap>, McpError> {
+   |                       ^^^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`
+
+error[E0277]: a row crosses no wire: `secret::Model` holds every column of its table, the ones no reply answers included
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:78:35
+   |
+78 |     fn heap(&self) -> Result<Json<Heap>, McpError> {
+   |                                   ^^^^ this answers a `Model`
+   |
+help: the trait `nest_rs::core::__private::CrossesAWire` is not implemented for `secret::Model`
+  --> tests/integration/diagnostics/seaorm/tool_answering_a_row_a_tuple_or_a_set_hides.rs:20:5
+   |
+20 |     pub struct Model {
+   |     ^^^^^^^^^^^^^^^^
+   = note: answer the type `#[expose]` builds from the row (`From<&Model>`), or a DTO naming the columns it answers: a derive on a `Model` opens no wire
+note: required by a bound in `nest_rs::core::__private::RowProbe::<T, Edge, Rest>::answered`
+  --> $WORKSPACE/crates/nest-rs-core/src/row_probe.rs
+   |
+   | impl<T: sea_orm::ModelTrait, Edge, Rest> RowProbe<T, Edge, Rest> {
+   |     /// A row: refused, by a bound no type meets.
+   |     pub fn answered(&self)
+   |     where
+   |         T: CrossesAWire,
+   |            ^^^^^^^^^^^^ required by this bound in `RowProbe::<T, Edge, Rest>::answered`

@@ -427,16 +427,19 @@ once a level the client nests. The flat rule set multiplied the grants held by t
 at each one: under `ulimit -v 4194304`, one short query within the default limits aborted
 7.1.0, and now peaks at 40 MiB.
 
-An ability is the rules one factory wrote, or two abilities that both have to allow, folded
-by one private function (`Ability::read`). A narrowing adds the rule sets given, so
-conditions, memory and the work a row costs grow by one operand each, whatever the rules
-read. Under one policy a read pays one enum check, and its SQL is unchanged.
+An ability is the rules one factory wrote, and a list of every further rule set it was
+narrowed to. A narrowing adds the rule sets given, so conditions, memory and the work a row
+costs grow by one operand each, whatever the rules read. Under one policy the list is empty
+and the SQL is unchanged. A list and not a pair of abilities, whose reads and drop took a
+stack frame a narrowing: 1,500 of them aborted a thread of 256 KiB.
 
 **The columns are read by pair, without the pairs.** A row meets a grant of one set with
 each of the other, and a pair is decided where both are: `Met::and` folds that from what
 each set shares, or a column one set shows by a relation would be shown past a set that
 decides the row by a narrower grant. Read beside itself, a set answers so too, and alone it
-does not: an equal set is held twice, and never a third time.
+does not: an equal set is held twice, and never a third time. A set granting nothing of the
+row refuses it whatever the others leave undecided, where the pair of a `NULL` compared and a
+relation read as undecided and a write's reply showed the row.
 
 **Refused:**
 
@@ -447,16 +450,36 @@ does not: an equal set is held twice, and never a third time.
 - **A bound on how many narrowings nest**: growth is linear, and `max_depth`,
   `max_complexity` and the list sizes hold the depth already.
 - **One ability for equal rules, on 7.x**: an interceptor giving every item the same rules
-  gave them one ability, so one set of loaders, and a body's own `with_ability` then read an
-  item's key under the first item's rules, where 7.1.0 read each apart. A list so narrowed
-  costs a query an item, as in 7.1.0. Sharing takes the loader type below.
+  gave them one ability, so one batch, and a body's own `with_ability` then read an item's key
+  under the first item's rules, where 7.1.0 read each apart. A key carries its own rules since
+  (`mask-provenance.md`, 2026-12-29), so sharing is safe now; it stays `main`'s, a patch having
+  no defect left to fix by it. A list so narrowed costs a query an item, as in 7.1.0.
 
-**Limit on 7.x:** a dataloader batch runs under what its first key was asked under, so a
-loader asked inside a body's own `with_ability` may be read under another item's rules.
-What crosses stays within what the caller's guard granted. Closing it takes a loader type
-of the framework's own, which a line's patch cannot add.
+**Limit:** a task that spawns its successor inside the `with_ability` it runs under adds one
+rule set a hop where the rules differ, so it spawns it outside.
 
 **What a batch lacks is read against the unit it runs in**, the operation's, not against the
 one its field was opened in, which `mask-provenance.md`'s capture says. `_entities` stands
 between the two: an entity adding nothing to it captured nothing, and since 7.0.14 its loader
 read past the policy the pool had narrowed `_entities` to.
+
+## 2026-12-29 — a job opened inside `with_ability` runs under the rules given
+
+Security. Where no ability was held, `with_ability` installed none and dropped the rules: right for
+a request, whose reads stay closed, and wrong for a job unit opened inside, where none reads as
+system work. Outside every unit, and on a task spawned off a request no ability guard authorized,
+that job read every row. The rules are kept beside the ability (`AmbientAbility::given`), narrowed
+by each `with_ability` around, and `current_ability` answers them in a job alone. No envelope
+carries them, and a job under no rules given is system work as before.
+
+A capture a job took before it was narrowed held no ability to re-enter by, so a task, a commit
+hook or a batch run from it inside `with_ability` read every row too. What the running unit holds
+is left in it as rules given (`AmbientValue::__narrowing`): a job reads under them, and a request's
+capture gains no ability of the unit it is re-entered in.
+
+The other way round, a capture holding an ability lost it inside a request reading under none, and
+a job opened there read every row. It is left as rules given, narrowed to the ability that request
+withholds, else to the rules given around it (`AmbientAbility::reenter`).
+
+**Refused on this line:** the rules given narrowing what a guard attaches inside. It changes what a
+route answers for an app whose rules are right.

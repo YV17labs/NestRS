@@ -675,8 +675,66 @@ A `#[field_resolver]` runs its host's guards too, so what a root field had is ev
 answer is a `FieldAnswer`, and its loaders are those of its judgement (`JudgedLoaders`), one set
 for the fields of an operation under the very same ability, in place of one for each root field.
 A subscription reads them too: they live as long as its operation.
-A `#[field_resolver]` answering `&'static [&'static T]` is the one left bare, rustc proving no
-`Send` future of it behind a wrapper (E0477): what it selects resolves under its parent's ability.
+No field is left out: rustc proves no `Send` future of a wrapped `&'static [_]` whose items name
+a lifetime, `&'static str` or `Cow<'static, Post>` (E0477), so a field answers the list of what
+the slice lends, `Vec<&'static _>`, on a root as under one. Answered bare, its rows resolved
+under the parent's ability, past its own guard.
 
 **Refused on this line: the host's own policy in place of its request's.** It opens what the
 endpoint refuses, which no patch does.
+
+## 2026-12-29 — a loader's key carries what judges the code asking for it
+
+Security. This supersedes the loaders of the 2026-12-25 entry, one set for each judgement
+(`JudgedLoaders`). A field took its set where it was entered, so a body calling `load_one`
+inside its own `with_ability` had its keys read under another item's rules; and a list whose
+interceptor narrows field by field held a set an item until the operation ended, each new one
+searching the others: 39 s for 20,000 items.
+
+A request seeds one loader of each type. A public signature names async-graphql's `DataLoader`
+on 7.x, whose batch forgets who asked: held to one key a batch, it calls its spawner at each
+ask, on the asker's own task, where what judges the ask is read (`AnswerContext::asked_of`).
+The first ask opens one task, as the request, which waits as async-graphql would, then runs the
+asks that joined it, those judged alike under what judges them: the generated `load` joins their
+keys there and one of them reads for all, a thousand at most a call. One group's error fails its
+own keys alone.
+
+- **What a batch lacks is read against the unit it runs as**, the request's that seeded it.
+- **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
+  nor does one asked under a value of an app's own that judges no answer where the request's of
+  that type does, and the stream such a subscription opened is polled under the same
+  withholding. What resolves below its answer reads as the caller.
+- **An ask is told by the values as its asker holds them, which cross once a group, where it
+  runs** (`AnswerContext::into_batch`): as each hands itself to an answer then to a batch, never
+  wider. One that hands a batch nothing judges it as it judges the answer, as on 7.1.1: `main`
+  withholds the group's reads there, which on this line would take rows an app was served.
+- **A second key an app writes, `impl Loader<OtherKey>` beside the block, is read as the asker,
+  one call an ask.** Only the generated `load` can join: async-graphql's loader gives every key
+  type one batch size and one spawner, and nothing else tells an ask from another.
+
+**Refused on this line:** the framework's own `DataLoader`, `main`'s, since a parameter's type
+moves; a loader refused inside a narrowing, since a service narrowing its reads would have to
+know which of them go through a loader; a task an ask, each joining a shared loader, twice the
+processor time a key; and crossing a value at each ask, which gives one that builds itself anew a
+call a key.
+
+## 2026-12-29 — a row behind an alias is refused by its type
+
+Security. The limit of 2026-11-08 naming "a type alias hiding the row inside a wrapper the
+probe cannot open" is closed: `type Rows = Vec<secret::Model>` compiled and answered every
+column of its table on each edge. `no_row_answered` still asks every type an answer spells,
+then each type that one holds, a tuple's every member and what each holds in turn, sixteen in
+all, through `nest_rs_core::__private::Holds<Edge>`: core says it of the standard containers,
+each edge of its own wrappers under its view, the one parameter coherence lets it add for
+another crate's type. A probe carries the ones still to ask, so a tuple needs no branch. A
+GraphQL stream a type names is asked of its item, `Pin<Box<_>>` being fundamental.
+A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, is asked through its arguments
+alone, since a lifetime read as `'static` would not compile there.
+
+**Refused:** a negative bound at the answer, as on 2026-11-08; and hiding the second report of a
+misuse spelled out, told at the row and at what holds it, since telling them apart would read
+the spelling.
+
+**Left, review's:** a DTO's field, an app's own generic wrapper, the item of an app's own
+stream trait (`impl RowStream`), a map's key, and what stands past the sixteenth type. A type of the app's says nothing of what it holds until a
+decorator is written on it.

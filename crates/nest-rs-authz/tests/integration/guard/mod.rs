@@ -1,7 +1,7 @@
 //! Mirror tests for `src/guard.rs`; each file covers one of the guard's four
 //! entries and is gated on the feature that compiles it, `narrowed.rs` a unit under several
 //! policies, `entity.rs` the loaders of an entity its enclosing unit narrowed, `item.rs` what
-//! each item of a list one interceptor narrows reads.
+//! each item of a list one interceptor narrows reads, `replayed.rs` a guard an operation replays.
 
 #[cfg(feature = "graphql")]
 mod entity;
@@ -15,6 +15,8 @@ mod item;
 mod mcp;
 #[cfg(feature = "graphql")]
 mod narrowed;
+#[cfg(all(feature = "graphql", feature = "mcp", feature = "ws"))]
+mod replayed;
 #[cfg(feature = "ws")]
 mod ws;
 

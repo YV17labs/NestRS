@@ -2,8 +2,11 @@
 
 use std::fmt::Display;
 
+use nest_rs_core::__private::{Holds, RowProbe};
+
 use crate::link::set_next_link;
 use crate::response::{IntoResponse, Response};
+use crate::view::HttpView;
 
 /// A page of a collection: `body`, and when another page follows, the `Link`
 /// to it (RFC 8288, `rel="next"`), as a keyset list answers.
@@ -68,6 +71,10 @@ impl<T> Paginated<T> {
 struct NextPage {
     first: u64,
     after: String,
+}
+
+impl<T> Holds<HttpView> for Paginated<T> {
+    type Held<Rest: Default> = RowProbe<T, HttpView, Rest>;
 }
 
 impl<T: IntoResponse> IntoResponse for Paginated<T> {

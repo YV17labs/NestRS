@@ -232,6 +232,13 @@ the handler — a token freshness re-check on a sensitive mutation, a quota
 counted per operation rather than per request. Everywhere else it is a second
 execution nobody asked for, so the default stays dedup.
 
+**Replaying an ability guard changes the rules of a route alone.** Where another
+guard on the method names another principal, a route reads as that principal; a
+GraphQL field, a WebSocket message and an MCP tool keep the ability of the
+principal their request came in with. There, name the other principal ahead of
+the ability guard, in the [endpoint guards](/security/authorization/endpoint-guards/)
+or on the gateway.
+
 **Per operation only.** `#[use_guards]` binds on the struct or the method;
 `#[force_guards]` is read only from the method, because re-running a guard is a
 decision about one operation rather than a posture a whole controller takes.

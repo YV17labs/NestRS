@@ -401,24 +401,7 @@ mod standalone {
             .expect("the connection answers through the proxy");
 
         proxy.go_dark();
-        // Commands may still succeed until the client sees the drop; the first one
-        // to fail is where it starts reopening the connection.
-        let mut saw_the_drop = false;
-        for _ in 0..50 {
-            if redis::cmd("PING")
-                .query_async::<()>(&mut conn)
-                .await
-                .is_err()
-            {
-                saw_the_drop = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(
-            saw_the_drop,
-            "the proxy going dark must drop the connection"
-        );
+        crate::until_the_drop_is_seen(&mut conn).await;
 
         let error = redis::cmd("PING")
             .query_async::<()>(&mut conn)

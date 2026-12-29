@@ -5,19 +5,18 @@
 //! statement, with no terminal call to forget. Its kind, [`Can`] or [`Cannot`],
 //! decides what it takes: a denial narrows rows alone, whatever the token.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nest_rs_guards::Scope;
+use sea_orm::IdenStatic;
 use sea_orm::sea_query::Condition;
-use sea_orm::{EntityTrait, IdenStatic};
 
-use crate::ability::{Ability, FieldSet, Rule, RuleSet, Rules, When};
+use crate::ability::{Ability, FieldSet, Rule, RuleSet, When};
 use crate::action::Action;
-use crate::contained::Uncontained;
 use crate::error::{Defect, MalformedRuleError};
-use crate::predicate::{Predicate, PredicateBuilder};
+use crate::predicate::{ErasedPredicate, Predicate, PredicateBuilder};
 use crate::{RowSubject, Subject};
 
 /// Accumulates rules into an [`Ability`]. Handed to
@@ -121,7 +120,7 @@ impl AbilityBuilder {
     pub fn build(mut self) -> Result<Ability, MalformedRuleError> {
         match self.malformed.drain(..).next() {
             Some(err) => Err(err),
-            None => Ok(Ability::of(Rules::Written(Arc::new(self.rules)))),
+            None => Ok(Ability::of(self.rules)),
         }
     }
 
@@ -168,43 +167,6 @@ pub struct RuleSpec<'a, S: Subject, K = Can> {
     columns: FieldSet,
     required_scopes: Vec<Scope>,
     kind: PhantomData<fn() -> (S, K)>,
-}
-
-/// A [`when`](RuleSpec::when) predicate with its entity erased, so a rule on
-/// any [`Subject`] carries one; lowered to SQL only when its rule materializes.
-trait ErasedPredicate: Any + Send + Sync {
-    /// Whether it holds the `Deny` a rejected relation leaves, at any depth.
-    fn malformed(&self) -> bool;
-
-    /// Whether it holds for every row by its shape, so it narrows nothing.
-    fn is_always(&self) -> bool;
-
-    /// Why a text it writes would not stay where the scope writes it, if one would not.
-    fn uncontained(&self) -> Option<Uncontained>;
-
-    fn condition(&self) -> Condition;
-}
-
-impl<E> ErasedPredicate for Predicate<E>
-where
-    E: EntityTrait,
-    E::Column: Send + Sync + 'static,
-{
-    fn malformed(&self) -> bool {
-        Predicate::malformed(self)
-    }
-
-    fn is_always(&self) -> bool {
-        self.holds_for_every_row()
-    }
-
-    fn uncontained(&self) -> Option<Uncontained> {
-        Predicate::uncontained(self)
-    }
-
-    fn condition(&self) -> Condition {
-        self.to_condition()
-    }
 }
 
 impl<'a, S: Subject, K> RuleSpec<'a, S, K> {
@@ -394,7 +356,7 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
             .fold(Condition::all(), |all, rows| all.add(rows.condition()));
         let when = std::mem::take(&mut self.rows)
             .into_iter()
-            .map(|rows| When::Predicate(rows as Arc<dyn Any + Send + Sync>))
+            .map(When::Predicate)
             .reduce(|one, other| When::Both(Arc::new(one), Arc::new(other)));
         self.builder.rules.add_rule(
             self.action,
@@ -411,7 +373,7 @@ impl<S: Subject, K> Drop for RuleSpec<'_, S, K> {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{DatabaseBackend, QueryFilter, QueryTrait};
+    use sea_orm::{DatabaseBackend, EntityTrait, QueryFilter, QueryTrait};
 
     use super::*;
 

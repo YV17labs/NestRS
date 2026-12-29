@@ -2,7 +2,7 @@
 //! and what each policy of its caller asks.
 
 use nest_rs_database::__private::{
-    BelongsTo, Changeset, Entity as _, EntityInfo, ErasedCondition, RowFilter, Statement,
+    BelongsTo, Changeset, Criteria, Entity as _, EntityInfo, ErasedCondition, RowFilter, Statement,
     Timestamp, UniqueKey as _, Value,
 };
 use nest_rs_orm_macros::{column_enum, entity, expression};
@@ -165,6 +165,87 @@ fn a_row_that_points_to_itself_is_asked_for_nothing() {
         let text = text(&insert(open(), row));
         assert_eq!(text.contains(r#"FROM "article" AS t2"#), asks, "{text}");
     }
+}
+
+fn found() -> Criteria {
+    let mut asked = Criteria::default();
+    asked.filter(Post::slug.eq("b"));
+    asked
+}
+
+fn given(author: i64) -> Changeset {
+    let mut given = Changeset::default();
+    given.set_if_some::<Post, Post, _, _>(Post::author_id, Some(author));
+    given
+}
+
+#[test]
+fn an_update_asks_for_the_row_its_key_points_to_before_the_one_it_changes() {
+    let of = |place: usize| {
+        format!(
+            r#"EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = ${place}::int8 AND t2."deleted_at" IS NULL AND (t2."org_id" = ${}::int8 AND t2."name" = ${}::text))"#,
+            place + 1,
+            place + 2,
+        )
+    };
+    let update = Statement::update(Post::info(), open(), found(), given(7));
+    let written = format!(
+        r#"UPDATE "article" AS t1 SET "author_id" = $1::int8 WHERE {} AND t1."slug" = $5::text"#,
+        of(2)
+    );
+    assert_eq!(text(&update), written);
+    let many = Statement::update_many(Post::info(), open(), found(), given(7));
+    assert_eq!(text(&many), written);
+
+    let mut first = found();
+    first.order_by(Post::id.asc());
+    let first = Statement::update_many(Post::info(), open(), first, given(7));
+    let text = text(&first);
+    let (met, changed) = text
+        .split_once(r#") UPDATE "#)
+        .expect("what it finds first");
+    let asked = format!(r#" WHERE {} AND t1."slug" = $4::text "#, of(1));
+    assert!(met.contains(&asked), "{met}");
+    assert!(!changed.contains("EXISTS"), "{changed}");
+}
+
+/// What the insert gives and what the row it met becomes are asked for in one place, each key and
+/// value once.
+#[test]
+fn an_upsert_asks_for_what_either_side_of_it_points_to() {
+    let key = Post::slug.columns();
+    let upsert = |row, changes| {
+        Statement::insert_or_update(Post::info(), open(), row, &key, open(), changes)
+    };
+    let keys = |mut upsert: Statement| {
+        let (_, asked) = upsert.text().split_once(" HAVING ").expect("its keys");
+        let (asked, _) = asked.split_once(" ON CONFLICT ").expect("its unique key");
+        let asks = asked.matches("EXISTS").count();
+        let keys = upsert.take_references();
+        assert_eq!(asks, keys.len());
+        let keys = keys.iter().map(|key| key.column().to_string());
+        keys.collect::<Vec<_>>()
+    };
+    let brought = |given: Option<i64>| {
+        let mut changes = Changeset::default();
+        changes.set_if_some(
+            Post::parent_id,
+            given.is_some().then(|| Post::author_id.given()),
+        );
+        changes.set_if_some::<Post, Post, _, _>(Post::slug, Some("b"));
+        changes
+    };
+    assert_eq!(keys(upsert(post(Some(7)), given(7))), ["author_id"]);
+    assert_eq!(
+        keys(upsert(post(Some(7)), given(8))),
+        ["author_id", "author_id"]
+    );
+    // What the insert brings is a key of the relation it is brought to.
+    assert_eq!(
+        keys(upsert(post(Some(7)), brought(Some(7)))),
+        ["author_id", "parent_id"]
+    );
+    assert_eq!(keys(upsert(post(Some(7)), brought(None))), ["author_id"]);
 }
 
 /// What it holds is known once the row is written, past the unique keys, which tell of others.

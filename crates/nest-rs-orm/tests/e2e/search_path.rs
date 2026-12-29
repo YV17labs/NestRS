@@ -303,6 +303,7 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         let (weight, place) = (Parcel::weight + 1, Parcel::details.path(["a", "b"]));
         let packed = Repo::<Parcel>::update(inserted.code).set(Parcel::weight, weight);
         let packed = packed.set(Parcel::tags, Parcel::tags.append("m"));
+        let packed = packed.set(Parcel::closed_by, "crate");
         assert_eq!(packed.set(place, 1).await?.tags, ["n", "m"]);
         Repo::insert(new("bag", "C"))
             .or_existing(Parcel::label)

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Read, Update};
+use nest_rs_authz::{Create, Read, Update};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::{TransactionPolicy, atomic};
 use nest_rs_orm::__private::{Repo, RepoError};
@@ -12,7 +12,9 @@ use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden, unit, unit_under};
+use crate::blog::{
+    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unit_under, unknown,
+};
 use crate::lab::Lab;
 
 /// One of org 1, who writes the posts of its authors no one banned.
@@ -168,7 +170,9 @@ async fn a_row_leaves_a_state_a_rule_says_from_of_and_no_other_enters_it() {
     // Asked of a relation, it is asked of the author the post had.
     let mover = ability(|rules| {
         let unbanned = Post::author.has(Author::banned.eq(false));
-        rules.tenant(1).can(Update, Post).from(unbanned);
+        let mut org = rules.tenant(1);
+        org.can(Read, Author);
+        org.can(Update, Post).from(unbanned);
     });
     let given = unit(lab.pool(), For::Caller(mover), async {
         Repo::<Post>::update(110).set(Post::author_id, 5).await?;
@@ -177,6 +181,95 @@ async fn a_row_leaves_a_state_a_rule_says_from_of_and_no_other_enters_it() {
         Ok(())
     });
     given.await.expect("a post is given to anyone");
+}
+
+/// The post `write` gives to `author`, beside the slug `slug` where one is said.
+async fn given(write: usize, author: i64, slug: Option<&str>) -> Result<(), RepoError> {
+    let slug = slug.map(str::to_owned);
+    match write {
+        0 => {
+            let one = Repo::<Post>::update(110).set(Post::author_id, author);
+            one.set_if_some(Post::slug, slug).await.map(drop)
+        }
+        1 | 2 => {
+            let rows = Repo::<Post>::update_many(Post::id.eq(110)).set(Post::author_id, author);
+            let rows = rows.set_if_some(Post::slug, slug);
+            let rows = match write {
+                1 => rows,
+                _ => rows.order_by(Post::id.asc()).limit(1),
+            };
+            rows.await.map(drop)
+        }
+        _ => {
+            let new = NewPost {
+                slug: "p110".into(),
+                title: "New".into(),
+            };
+            let new = Repo::insert(new).set(Post::author_id, 1);
+            let met = new.or_update(Post::slug).set(Post::author_id, author);
+            met.set_if_some(Post::slug, slug).await.map(drop)
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_update_gives_no_key_out_of_reach() {
+    let logs = LogCapture::install();
+    let mut lab = Lab::holding(BLOG).await;
+    let writer = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Author));
+            org.can((Create, Update), Post);
+        }))
+    };
+    for write in 0..4 {
+        // An author of org 2, a deleted one, and none.
+        for author in [3, 2, 999] {
+            // Its own, and one a post of org 2 holds.
+            for slug in [None, Some("p210")] {
+                let kept = unit(lab.pool(), writer(), async {
+                    let refused = unknown(given(write, author, slug).await);
+                    assert_eq!(refused, ["author_id"], "{write}, {author}, {slug:?}");
+                    Ok(())
+                });
+                assert!(matches!(kept.await, Err(Failed::Unit(_))));
+            }
+        }
+        let held = "SELECT author_id FROM post WHERE id = 110";
+        assert_eq!(lab.rows::<(i64,)>(held).await, [(1,)]);
+        // One their caller reads, and `p210` is then held.
+        let held = unit(lab.pool(), writer(), async {
+            let held = given(write, 5, Some("p210")).await;
+            assert!(
+                matches!(held, Err(RepoError::UniqueViolation(_))),
+                "{held:?}"
+            );
+            Ok(())
+        });
+        assert!(matches!(held.await, Err(Failed::Unit(_))));
+    }
+    // The operator is told of the one that stands.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    let by = |action: &str| {
+        let said = said
+            .iter()
+            .filter(|line| line.field("action").as_deref() == Some(action));
+        said.count()
+    };
+    assert_eq!((by("update"), by("create")), (6, 2));
+
+    let kept = unit(lab.pool(), writer(), async {
+        // A key at fault is said whatever row was asked for, and one that is not says nothing.
+        let none = || Repo::<Post>::update_many(Post::id.eq(999));
+        assert_eq!(none().set(Post::author_id, 1).await?, 0);
+        let gone = Repo::<Post>::update(999).set(Post::author_id, 1).await;
+        assert!(matches!(gone, Err(RepoError::NotFound)), "{gone:?}");
+        assert_eq!(unknown(none().set(Post::author_id, 3).await), ["author_id"]);
+        Ok(())
+    });
+    assert!(matches!(kept.await, Err(Failed::Unit(_))));
 }
 
 /// On the pool nothing is around a write but the transaction it opens for itself.

@@ -179,7 +179,8 @@ impl<E, T> Clone for Expression<E, T> {
 }
 
 impl<E, T: ColumnType> Column<E, T> {
-    /// What the insert gives it, in what an `.or_update` sets.
+    /// What the insert gives it, in what an `.or_update` sets: a null where it may be one and the
+    /// insert leaves it unsaid.
     pub fn given(self) -> Expression<E, <T::Nulls as Nulls>::Of<T>> {
         Expression::new(Expr::Given(self.name))
     }

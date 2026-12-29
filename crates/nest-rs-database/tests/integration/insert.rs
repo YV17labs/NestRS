@@ -146,6 +146,25 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
     assert_eq!(said[12], Some(Value::Timestamp(long_ago)));
 }
 
+/// Several columns, and one value: beside a street it gives, a floor it lacks is a null, never the
+/// table's default, nor what stands in the row it meets.
+#[test]
+fn a_group_is_said_whole() {
+    let insert = || {
+        let billing = Some(Address {
+            street: "Rue Bleue".into(),
+            floor: None,
+        });
+        Repo::unscoped().insert(NewPost { billing, ..new() })
+    };
+    let floor = &given(&insert().sent())[7];
+    assert!(matches!(floor, Some(Value::Null(_))), "{floor:?}");
+    let met = insert().or_update(Post::id).statement();
+    let met = met.expect("nobody's rules are read");
+    let set = r#""billing_floor" = excluded."billing_floor""#;
+    assert!(met.text().contains(set), "{}", met.text());
+}
+
 #[entity]
 struct Country {
     #[column(key)]

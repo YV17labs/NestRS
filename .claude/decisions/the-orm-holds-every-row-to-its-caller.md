@@ -62,7 +62,10 @@ of its builders and of `RowRules` says how each is written.
   anything is sent, and an unscoped insert says each of them itself.
 - Each column set needs a grant that reaches the row and permits it. One that none permits is
   refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
-  left unsaid, whose default the database gives, but a null where a row is met by it.
+  left unsaid, whose default the database gives, but a null where a row is met by it. A
+  null of a row `NewPost::from` copies is left unsaid too: `None` does not say where it came from.
+- What an insert leaves unsaid, an `.or_update` leaves as it stands in the row it meets, and asks no
+  grant for. Its `.given()` is a null, or the table's default where the column holds none.
 - A value that alone puts the row out of its caller's scope is refused unsent
   (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
   violation would tell of a key held there. One policy putting it out is enough.

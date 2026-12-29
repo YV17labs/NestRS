@@ -5,7 +5,7 @@ use std::fmt::{self, Write as _};
 use std::mem;
 
 use crate::column_name::ColumnName;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::row_filter::{Reaches, live_alone};
 use crate::statement::{Binding, Kind, Mark, Statement};
 use crate::value::{SqlType, Value};
@@ -75,6 +75,8 @@ pub(crate) struct Sql {
     voice: Voice,
     /// Whether an insert gives what `.given()` reads.
     gives: bool,
+    /// The columns that may be null its insert says nothing of.
+    unsaid: Vec<&'static ColumnInfo>,
 }
 
 const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
@@ -104,6 +106,7 @@ impl Sql {
             reaches: live_alone,
             voice: Voice::Asked,
             gives: false,
+            unsaid: Vec::new(),
         }
     }
 
@@ -158,12 +161,20 @@ impl Sql {
         self.gives = true;
     }
 
-    /// Write what the insert gives the column `name`, or refuse it where there is none.
+    /// Say that the insert leaves `column`, which may be null, to the database.
+    pub(crate) fn unsaid(&mut self, column: &'static ColumnInfo) {
+        self.unsaid.push(column);
+    }
+
+    /// Write what the insert gives the column `name`, or refuse it where there is none. One it
+    /// leaves unsaid is a null: `excluded` holds the table's default there.
     pub(crate) fn given(&mut self, name: ColumnName) {
-        if self.gives {
-            self.write(format_args!("excluded.\"{name}\""));
-        } else {
+        if !self.gives {
             self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+        } else if let Some(column) = self.unsaid.iter().find(|column| column.name == name) {
+            self.bind(Value::Null(column.sql));
+        } else {
+            self.write(format_args!("excluded.\"{name}\""));
         }
     }
 

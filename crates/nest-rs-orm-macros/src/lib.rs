@@ -41,7 +41,8 @@ mod relation;
 /// three dates and those marked `default`, `granted`, `tenant` or `generated`. A field left `None`
 /// is what the table's default says, or a null. The insert's `.set` reaches each one left out, but a
 /// generated one. `NewPost::from(post)` copies a row, and
-/// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
+/// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew, and
+/// so is a null of the row copied where the table has a default, unless `.set` says it again.
 ///
 /// An entity belongs to the innermost module whose folder holds it. An app that imports this
 /// module does not start on a table that is not what the entity says, and is told what differs,

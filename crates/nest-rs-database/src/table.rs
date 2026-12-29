@@ -696,7 +696,12 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
             None if key.contains(&column.name) => {
                 sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
             }
-            _ => sql.push("DEFAULT"),
+            _ => {
+                sql.push("DEFAULT");
+                if column.nullable {
+                    sql.unsaid(column);
+                }
+            }
         }
         joint = ", ";
     }

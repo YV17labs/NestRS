@@ -17,7 +17,8 @@ use crate::upsertion::Upsertion;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
 /// ones it met it by, or what `.set` says alone once it says something. The key, the dates, what
-/// is granted and what only fills a new row are left as they stand, but `updated_at`.
+/// is granted, a field left `None` and what only fills a new row are left as they stand, but
+/// `updated_at`.
 ///
 /// Its caller inserts what they may create, and updates what they may update: a row they may not
 /// is met as a plain insert meets it, by the unique key it breaks.
@@ -79,7 +80,7 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             return said.clone();
         }
         let (kept, mut given) = (kept(E::info()), Changeset::default());
-        for column in self.insert.given.columns() {
+        for column in self.insert.given.said() {
             if !self.key.contains(&column) && !kept.contains(&column) {
                 given.bring(column);
             }

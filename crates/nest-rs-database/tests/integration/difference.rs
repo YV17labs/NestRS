@@ -2,7 +2,8 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, TableShape, Timestamp, differences,
+    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, TableShape, Timestamp,
+    differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -431,6 +432,50 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
         said(met(&[Post::info(), Post::info()], &[table(), table()])),
         []
     );
+}
+
+/// A migration in two releases adds the key first, so it is said, and the app starts.
+#[test]
+fn a_foreign_key_no_relation_says_is_told_but_the_tenants() {
+    let key = |columns: &[&str]| ForeignKeyShape {
+        columns: columns
+            .iter()
+            .map(|&key| (key.into(), "id".into()))
+            .collect(),
+        tables: vec!["public.topic".into(), "topic".into()],
+        on_delete: "cascade".into(),
+    };
+    let said = |entity: &'static EntityInfo, columns: &[&str]| {
+        let mut table = TableShape::from(Post::info());
+        table.foreign_keys.push(key(columns));
+        let met = met(&[entity, Post::info()], &[Some(table.clone()), Some(table)]);
+        let said = met
+            .into_iter()
+            .filter(|(line, _)| line.starts_with(entity.name) && line.contains("no relation says"));
+        said.collect::<Vec<_>>()
+    };
+    let line = |place: &str, to: &str| {
+        let line = format!(
+            r#"{place}: no relation says the foreign key to "public"."topic" ({to}) on delete cascade: a key written there is held to no one's rules, declare it with a `BelongsTo`"#
+        );
+        vec![(line, false)]
+    };
+    assert_eq!(said(Card::info(), &["title"]), line("Card.title", "id"));
+    assert_eq!(
+        said(Card::info(), &["org_id", "title"]),
+        line("Card.title", "id, id")
+    );
+    // The tenant's, one beside a key a relation says, and one that no field reads.
+    for columns in [
+        &["org_id"][..],
+        &["author_id"],
+        &["org_id", "author_id"],
+        &["topic_id"],
+    ] {
+        for entity in [Card::info(), Draft::info()] {
+            assert_eq!(said(entity, columns), [], "{columns:?}");
+        }
+    }
 }
 
 #[test]

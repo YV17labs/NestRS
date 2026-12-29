@@ -7,6 +7,7 @@ use nest_rs_core::__private::LineSafe;
 use crate::entity::EntityInfo;
 use crate::relation::{OnDelete, RelationInfo};
 use crate::sql::quoted;
+use crate::table;
 use crate::table_shape::{ColumnShape, ForeignKeyShape, IndexShape, TableShape};
 
 /// One difference between an entity and its table.
@@ -64,6 +65,8 @@ pub enum Differing {
     LiveIndex(IndexShape),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
+    /// The table has this foreign key, and no relation says its column's.
+    UnknownForeignKey(ForeignKeyShape),
     /// Another entity of the table, this one, does the second where the row this column points to is
     /// deleted, and the relation says the first.
     UnlikeOnDelete(OnDelete, &'static str, OnDelete),
@@ -110,6 +113,11 @@ pub fn differences(
                 let other = others.next().map(|(_, by)| by.clone());
                 met.extend(other.map(|by| (None, Differing::UnknownTenant(by))));
                 met.extend(unlike(entity, &of_the_table(&held.name)));
+                let tenant = |column: &str| {
+                    let mut tenants = tenants.iter();
+                    tenants.any(|(of, by)| *of == held.name && by == column)
+                };
+                met.extend(unheld(entity, held, tenant));
                 met
             }
         };
@@ -144,6 +152,27 @@ fn unlike(
         met.extend(unlike.map(|unlike| (Some(own.key), unlike)));
     }
     met
+}
+
+/// Each foreign key of `held` by a column `entity` reads which no relation says of any of its columns,
+/// whichever entity of the table: but for one that is the `tenant`'s, a write gives it unasked.
+fn unheld(
+    entity: &'static EntityInfo,
+    held: &TableShape,
+    tenant: impl Fn(&str) -> bool,
+) -> Vec<(Option<usize>, Differing)> {
+    let name = |place: usize| entity.columns[place].name.to_string();
+    let keys: Vec<String> = table::keys(entity).iter().map(|key| name(key.0)).collect();
+    let unheld = held.foreign_keys.iter().filter_map(|key| {
+        let columns = key.columns.iter().map(|(column, _)| column);
+        let own: Vec<&String> = columns.filter(|column| !tenant(column)).collect();
+        if own.iter().any(|column| keys.contains(column)) {
+            return None;
+        }
+        let place = (0..entity.columns.len()).find(|place| own.contains(&&name(*place)))?;
+        Some((Some(place), Differing::UnknownForeignKey(key.clone())))
+    });
+    unheld.collect()
 }
 
 /// What `held` does not hold as `said`, each beside the place of the column it is about.
@@ -282,8 +311,8 @@ impl Difference {
     /// Whether the app does not start on it. It starts on what a deployment may mean: a right
     /// withheld, a migration in two releases, one rolled back under an app that worked. There
     /// a write may be refused, and a row whose label no variant reads, each at its statement;
-    /// a search may be slow, a deleted row read, a default unused, and a deletion may do what the
-    /// table says.
+    /// a search may be slow, a deleted row read, a default unused, a deletion may do what the
+    /// table says, and a key may point to a row its writer may not read.
     pub fn refuses(&self) -> bool {
         !matches!(
             self.what,
@@ -296,6 +325,7 @@ impl Difference {
                 | Differing::NoIndex(IndexShape { unique: false, .. })
                 | Differing::LiveIndex(_)
                 | Differing::OnDelete(..)
+                | Differing::UnknownForeignKey(_)
         )
     }
 }
@@ -373,6 +403,12 @@ impl fmt::Display for Difference {
                 write!(f, "the {index} leaves the deleted rows out")
             }
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
+            Differing::UnknownForeignKey(key) => write!(
+                f,
+                "no relation says the {}: a key written there is held to no one's rules, declare \
+                 it with a `BelongsTo`",
+                LineSafe(&key.to_string())
+            ),
             Differing::UnlikeOnDelete(own, other, theirs) => write!(
                 f,
                 "its relation says `on_delete = {}`, and {other}'s, by the same column of the \

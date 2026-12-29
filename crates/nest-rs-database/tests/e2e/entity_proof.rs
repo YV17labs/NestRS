@@ -243,6 +243,8 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
         CREATE UNIQUE INDEX ON billing.invoice (ref) WHERE deleted_at IS NULL;
         ALTER TABLE post DROP CONSTRAINT post_author_id_fkey,
             ADD FOREIGN KEY (author_id) REFERENCES \"user\" (id);
+        CREATE TABLE lang (code text PRIMARY KEY);
+        ALTER TABLE post ADD FOREIGN KEY (lang) REFERENCES lang;
     ";
     let database = holding(&format!("{TABLES}{changes}")).await;
     let logs = LogCapture::install();
@@ -256,6 +258,7 @@ async fn an_app_starts_on_what_it_runs_with_and_says_each_at_warn() {
         r#"Post: no field is "legacy", which is never null and which nothing fills: an insert is refused"#,
         "Post.author_id: no index on (author_id)",
         "Post.author_id: the foreign key is on delete restrict, and the relation says cascade",
+        r#"Post.lang: no relation says the foreign key to "public"."lang" (code) on delete restrict: a key written there is held to no one's rules, declare it with a `BelongsTo`"#,
     ];
     assert_eq!(differences(&logs), lines);
 }

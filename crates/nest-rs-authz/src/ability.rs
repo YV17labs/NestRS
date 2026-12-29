@@ -320,11 +320,17 @@ impl Ability {
         if Arc::ptr_eq(self, given) {
             return Arc::clone(self);
         }
+        self.beside(given)
+    }
+
+    /// [`narrowed_to`](Self::narrowed_to) an ability read beside it, be it this one: what
+    /// another was narrowed to may hold it too.
+    fn beside(self: &Arc<Self>, given: &Arc<Ability>) -> Arc<Ability> {
         if self.keeps_to(given) {
             return Arc::new(Self::of(self.rules.clone()));
         }
         match &given.rules {
-            Rules::Both(mine, theirs) => self.narrowed_to(mine).narrowed_to(theirs),
+            Rules::Both(mine, theirs) => self.beside(mine).beside(theirs),
             Rules::Written(_) => {
                 Arc::new(Self::of(Rules::Both(Arc::clone(self), Arc::clone(given))))
             }
@@ -1995,6 +2001,9 @@ mod tests {
         };
         let mut ability = replying();
         assert_eq!(shown(&ability), Some(vec!["id", "title"]));
+        // A capture re-entered under what its own unit was narrowed to since.
+        let narrowed = ability.narrowed_to(&building(|b| drop(b.can(Action::Read, post::Entity))));
+        assert_eq!(shown(&ability.narrowed_to(&narrowed)), Some(vec!["id"]));
         for _ in 0..3 {
             ability = ability.narrowed_to(&replying());
             assert_eq!(shown(&ability), Some(vec!["id"]));

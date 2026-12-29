@@ -89,7 +89,8 @@ pub(crate) struct InstallRecord {
 
 impl InstallRecord {
     /// `installed` in its own order, each type moved past what `reads` says it reads. One
-    /// nothing is said of keeps its place, unless what stands before it waits for it.
+    /// nothing is said of keeps its place, unless a type before it waits for it, or for one
+    /// installed after it.
     pub(crate) fn new(installed: &[TypeId], reads: &[Reads], handed_in: HashSet<TypeId>) -> Self {
         let says: HashMap<TypeId, &[TypeId]> = reads
             .iter()
@@ -102,11 +103,11 @@ impl InstallRecord {
                 let inputs = says.get(key).copied().unwrap_or_default();
                 !inputs.iter().any(|input| waiting.contains(input))
             };
-            let in_place = |&(at, key): &(usize, &TypeId)| at == 0 || says.contains_key(key);
-            let mut free = waiting.iter().enumerate().filter(|(_, key)| ready(key));
-            let first = free.clone().next();
-            // Providers injecting each other are never free: the first one ends it.
-            let next = free.find(in_place).or(first).map_or(0, |(at, _)| at);
+            let in_place = |key| says.contains_key(key) || Some(key) == waiting.first();
+            let next = waiting.iter().position(|key| in_place(key) && ready(key));
+            let next = next.or_else(|| waiting.iter().position(ready));
+            // Providers injecting each other are never ready: the first one ends it.
+            let next = next.unwrap_or(0);
             order.insert(waiting.remove(next), order.len());
         }
         Self { order, handed_in }

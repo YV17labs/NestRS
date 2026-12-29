@@ -1338,6 +1338,10 @@ impl ContainerBuilder {
     /// tuple: `provide_factory_after::<Client, (Pool,), _, _>`. The drain runs
     /// it once each input is present, wherever the factories fall in
     /// `imports = [..]`.
+    ///
+    /// What it builds counts as holding each input, a provider a module lists included:
+    /// it closes first, and an input that injects it back, at any depth, fails the boot
+    /// as a cycle.
     pub fn provide_factory_after<T, I, F, Fut>(self, factory: F) -> Self
     where
         T: Any + Send + Sync,

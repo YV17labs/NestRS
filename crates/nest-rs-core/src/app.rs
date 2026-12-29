@@ -1067,9 +1067,7 @@ async fn assemble(
 
     let sealed = seal(slot, &descriptors, &roots, &global)?;
     let installed = slot.install_record();
-    let container = sealed.provide(std::mem::take(slot)).freeze();
-    crate::close::report_unsure(&container, &installed);
-    Ok((container, installed))
+    Ok((sealed.provide(std::mem::take(slot)).freeze(), installed))
 }
 
 /// Close what a boot that never became an app opened, within the shutdown

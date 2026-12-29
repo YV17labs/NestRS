@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_core::{
-    App, ContainerBuilder, DynamicModule, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT, StopCause,
-    hooks, injectable, module, target,
+    App, AppLifecycle, ContainerBuilder, Discoverable, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT,
+    StopCause, hooks, injectable, module, target,
 };
 use nest_rs_testing::LogCapture;
 
@@ -543,33 +543,21 @@ struct InnerWireModule;
 struct Report;
 
 /// Builds its report over the outer client in a `register`, which declares nothing.
-struct ReportSetup;
+struct ReportModule;
 
-impl ReportSetup {
-    fn new() -> Self {
-        Self
-    }
-}
-
-impl DynamicModule for ReportSetup {
-    fn module() -> TypeId {
-        TypeId::of::<Self>()
-    }
-
-    fn register(self, builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+impl Module for ReportModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
         let read = builder.snapshot().get::<OuterClient>();
         assert!(read.is_some(), "the client is open before any `register`");
         saying::<Report>(builder.provide(Report), "Report")
     }
 }
 
-#[module(imports = [ClientsModule, ReportSetup::new(), OuterWireModule, InnerWireModule])]
+#[module(imports = [ClientsModule, ReportModule, OuterWireModule, InnerWireModule])]
 struct ReadByListedModule;
 
 #[tokio::test]
 async fn what_a_listed_provider_or_a_register_read_closes_after_it() {
-    let logs = LogCapture::install();
-
     App::builder()
         .module::<ReadByListedModule>()
         .build()
@@ -588,100 +576,65 @@ async fn what_a_listed_provider_or_a_register_read_closes_after_it() {
             "InnerWire",
         ],
     );
-    logs.expect_none(target::LIFECYCLE, ORDER_UNKNOWN);
 }
 
-const ORDER_UNKNOWN: &str = "nothing says what this resource was built from, so it may close \
-                             before what still reads it: list it in a module's `providers`, or \
-                             queue it with `provide_factory_after`";
+/// Opens a client and a channel over it in its `register`, once it read the container.
+struct BrokerModule;
 
-struct Channel;
+struct BrokerClient;
+struct BrokerChannel;
 
-/// Builds a channel over the inner client, which nothing says.
-struct ChannelModule;
-
-impl Module for ChannelModule {
+impl Module for BrokerModule {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        let read = builder.snapshot().get::<InnerClient>();
-        assert!(read.is_some(), "the client is open before any `register`");
-        saying::<Channel>(builder.provide(Channel), "Channel")
+        let read = builder.snapshot().get::<AppLifecycle>();
+        assert!(read.is_some(), "the kernel's own");
+        let builder = saying::<BrokerClient>(builder.provide(BrokerClient), "BrokerClient");
+        saying::<BrokerChannel>(builder.provide(BrokerChannel), "BrokerChannel")
     }
 }
 
-struct Counter;
+/// Built as its mount asks for it, so what it injects may register after it.
+struct OrdersController;
 
-/// Builds a counter out of nothing.
-struct CounterSetup;
-
-impl CounterSetup {
-    fn new() -> Self {
-        Self
-    }
-}
-
-impl DynamicModule for CounterSetup {
-    fn module() -> TypeId {
-        TypeId::of::<Self>()
+impl Discoverable for OrdersController {
+    fn injected() -> Vec<TypeId> {
+        vec![TypeId::of::<BasketsService>()]
     }
 
-    fn register(self, builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        saying::<Counter>(builder.provide(Counter), "Counter")
-    }
-}
-
-struct Gauge;
-
-/// Builds a gauge out of nothing, once the channel's module registered.
-struct GaugeModule;
-
-impl Module for GaugeModule {
-    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-        let builder = builder.import::<ChannelModule>();
-        saying::<Gauge>(builder.provide(Gauge), "Gauge")
+    fn register(builder: ContainerBuilder) -> ContainerBuilder {
+        saying::<Self>(builder.provide(Self), "OrdersController")
     }
 }
 
 #[injectable]
-struct ChannelWire {
+struct BasketsService {
     #[inject]
-    _channel: Arc<Channel>,
+    _channel: Arc<BrokerChannel>,
 }
 
-impl Outer for ChannelWire {}
+#[module(imports = [BasketsModule], providers = [OrdersController])]
+struct OrdersModule;
 
-#[module(
-    imports = [ClientsModule, ReportSetup::new(), CounterSetup::new(), GaugeModule],
-    providers = [ChannelWire as dyn Outer],
-)]
-struct ReadByHandModule;
+#[module(imports = [OrdersModule, BrokerModule], providers = [BasketsService])]
+struct BasketsModule;
 
 #[tokio::test]
-async fn a_register_that_read_what_nothing_shows_is_named_where_its_close_may_come_too_soon() {
+async fn what_one_register_opened_closes_in_reverse_across_an_import_cycle() {
     let logs = LogCapture::install();
 
     App::builder()
-        .module::<ReadByHandModule>()
+        .module::<BasketsModule>()
         .build()
         .await
-        .expect("boots")
+        .expect("the controller waits for nothing to register")
         .close()
         .await;
 
     assert_eq!(
         *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
-        [
-            "Report",
-            "OuterClient",
-            "Channel",
-            "Gauge",
-            "Counter",
-            "InnerClient"
-        ],
-        "the channel outlives the client whose wire injects it, and the report is the guess",
+        ["OrdersController", "BrokerChannel", "BrokerClient"],
     );
-    let unsure = logs.expect_one(target::LIFECYCLE, ORDER_UNKNOWN);
-    assert_eq!(unsure.level, "warn");
-    assert_eq!(unsure.field("close").as_deref(), Some("Report"));
+    assert!(logs.events_at(tracing::Level::WARN).is_empty());
 }
 
 struct Ledger(&'static str);

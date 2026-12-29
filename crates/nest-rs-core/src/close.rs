@@ -81,8 +81,7 @@ impl CloseContribution {
     }
 }
 
-/// What one factory or listed provider registers, its own type first, and what it says it
-/// reads.
+/// What one factory or listed provider registers, and what it says it reads.
 pub(crate) struct Reads {
     pub(crate) provides: Vec<TypeId>,
     pub(crate) inputs: Vec<TypeId>,
@@ -93,97 +92,32 @@ pub(crate) struct Reads {
 #[derive(Default)]
 pub(crate) struct InstallRecord {
     order: HashMap<TypeId, usize>,
-    /// What a `register` built out of reads nothing shows, and that something placed
-    /// before it may have read all the same.
-    unsure: HashSet<TypeId>,
     handed_in: HashSet<TypeId>,
 }
 
 impl InstallRecord {
-    /// `installed` in its own order, each type moved past what `reads` says it reads, and
-    /// one of `read_unseen` past all that was installed before it.
-    pub(crate) fn new(
-        installed: &[TypeId],
-        reads: &[Reads],
-        read_unseen: &HashSet<TypeId>,
-        handed_in: HashSet<TypeId>,
-    ) -> Self {
-        let says: HashMap<TypeId, &Reads> = reads
+    /// `installed` in its own order, each type moved past what `reads` says it reads. One
+    /// nothing is said of keeps its place, unless what stands before it waits for it.
+    pub(crate) fn new(installed: &[TypeId], reads: &[Reads], handed_in: HashSet<TypeId>) -> Self {
+        let says: HashMap<TypeId, &[TypeId]> = reads
             .iter()
-            .flat_map(|said| said.provides.iter().map(move |key| (*key, said)))
+            .flat_map(|said| said.provides.iter().map(|key| (*key, &*said.inputs)))
             .collect();
-        let inputs = |key: &TypeId| says.get(key).map_or(&[][..], |said| &said.inputs);
-        let provider_of = |key: &TypeId| says.get(key).map_or(*key, |said| said.provides[0]);
         let mut waiting = installed.to_vec();
         let mut order = HashMap::new();
-        let mut unsure = HashSet::new();
         while !waiting.is_empty() {
-            let place = |id: &TypeId| waiting.iter().position(|it| it == id);
-            let awaited = |key: &TypeId| inputs(key).iter().find_map(place);
-            let ready = waiting.iter().enumerate().position(|(at, key)| {
-                let waits = at > 0 && read_unseen.contains(key) && !says.contains_key(key);
-                !waits && awaited(key).is_none()
-            });
-            let next = ready.unwrap_or_else(|| {
-                // What the first one waits on, itself held back by reads nothing shows.
-                // Bounded, so providers injecting each other end it too.
-                let mut held = 0;
-                for _ in 0..waiting.len() {
-                    let Some(at) = awaited(&waiting[held]) else {
-                        break;
-                    };
-                    held = at;
-                }
-                if awaited(&waiting[held]).is_none() {
-                    let maybe_read = |key: &&TypeId| !reaches(**key, waiting[held], &inputs);
-                    unsure.extend(waiting[..held].iter().filter(maybe_read).copied());
-                }
-                held
-            });
-            let provider = provider_of(&waiting[next]);
-            waiting.retain(|it| {
-                let placed = provider_of(it) == provider;
-                if placed {
-                    order.insert(*it, order.len());
-                }
-                !placed
-            });
+            let ready = |key: &TypeId| {
+                let inputs = says.get(key).copied().unwrap_or_default();
+                !inputs.iter().any(|input| waiting.contains(input))
+            };
+            let in_place = |&(at, key): &(usize, &TypeId)| at == 0 || says.contains_key(key);
+            let mut free = waiting.iter().enumerate().filter(|(_, key)| ready(key));
+            let first = free.clone().next();
+            // Providers injecting each other are never free: the first one ends it.
+            let next = free.find(in_place).or(first).map_or(0, |(at, _)| at);
+            order.insert(waiting.remove(next), order.len());
         }
-        Self {
-            order,
-            unsure,
-            handed_in,
-        }
-    }
-}
-
-/// Whether `from` reads `to`, through what each says it reads.
-fn reaches<'a>(from: TypeId, to: TypeId, inputs: &impl Fn(&TypeId) -> &'a [TypeId]) -> bool {
-    let (mut seen, mut left) = (HashSet::new(), vec![from]);
-    while let Some(key) = left.pop() {
-        if key == to {
-            return true;
-        }
-        if seen.insert(key) {
-            left.extend(inputs(&key));
-        }
-    }
-    false
-}
-
-/// Say at boot which resource may close before what still reads it, for want of anything
-/// saying what built it.
-pub(crate) fn report_unsure(container: &Container, installed: &InstallRecord) {
-    for contribution in Discovery::new(container).meta::<CloseContribution>() {
-        if installed.unsure.contains(&contribution.meta.resource) {
-            tracing::warn!(
-                target: crate::target::LIFECYCLE,
-                close = contribution.meta.name(),
-                "nothing says what this resource was built from, so it may close before what \
-                 still reads it: list it in a module's `providers`, or queue it with \
-                 `provide_factory_after`",
-            );
-        }
+        Self { order, handed_in }
     }
 }
 
@@ -279,57 +213,24 @@ mod tests {
             .push(name);
     }
 
-    fn said<const P: usize, const I: usize>(provides: [TypeId; P], inputs: [TypeId; I]) -> Reads {
-        Reads {
-            provides: provides.to_vec(),
-            inputs: inputs.to_vec(),
-        }
-    }
-
     #[test]
-    fn what_reads_one_key_of_a_provider_stands_past_each_of_them() {
-        let [pool, bound, bound_again, cache] = [
-            TypeId::of::<Pool>(),
-            TypeId::of::<Arc<Pool>>(),
-            TypeId::of::<Box<Pool>>(),
-            TypeId::of::<Cache>(),
-        ];
-        let record = InstallRecord::new(
-            &[cache, pool, bound, bound_again],
-            &[
-                said([pool, bound], []),
-                said([pool, bound_again], []),
-                said([cache], [pool]),
-            ],
-            &HashSet::new(),
-            HashSet::new(),
-        );
-
-        assert_eq!(record.order[&cache], 3);
-    }
-
-    #[test]
-    fn two_that_read_each_other_are_both_placed_and_neither_is_unsure() {
-        let [pool, cache, seeded, unseen] = [
+    fn two_that_read_each_other_are_both_placed() {
+        let [pool, cache, seeded] = [
             TypeId::of::<Pool>(),
             TypeId::of::<Cache>(),
             TypeId::of::<Seeded>(),
-            TypeId::of::<u8>(),
         ];
+        let says = |provides, input| Reads {
+            provides: vec![provides],
+            inputs: vec![input],
+        };
         let record = InstallRecord::new(
-            &[seeded, unseen, pool, cache],
-            &[
-                said([seeded], [pool]),
-                said([pool], [cache]),
-                said([cache], [pool]),
-            ],
-            &HashSet::from([unseen]),
+            &[seeded, pool, cache],
+            &[says(pool, cache), says(cache, pool)],
             HashSet::new(),
         );
 
-        assert_eq!(record.order.len(), 4);
-        assert!(record.order[&pool] < record.order[&seeded]);
-        assert!(record.unsure.is_empty());
+        assert_eq!(record.order.len(), 3);
     }
 
     #[tokio::test(start_paused = true)]
@@ -362,7 +263,6 @@ mod tests {
                 TypeId::of::<Seeded>(),
             ],
             &[],
-            &HashSet::new(),
             HashSet::from([TypeId::of::<Seeded>()]),
         );
         let container = builder.build().expect("the container builds");

@@ -12,7 +12,7 @@ use nest_rs_mail::{
     BACKEND_REMEDY, MailConfig, MailDelivery, MailDkim, MailError, MailMessage, MailModule,
     MailReceipt, MailTransport, Mailer,
 };
-use nest_rs_testing::{HeadlessApp, LogCapture, TestAuthority, printed};
+use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, printed};
 
 use crate::transports::smtp::signing_in;
 use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending, stopped};
@@ -267,6 +267,100 @@ async fn a_listed_transport_closes_while_what_it_injects_is_open_wherever_that_i
         let broker = app.container().get::<Broker>().expect("provided");
         stopped(app).await;
         assert_eq!(*broker.0.lock().expect("lock"), ["flushed", "closed"]);
+    }
+}
+
+/// Where an app's AMQP client keeps what ended, in order.
+#[derive(Clone, Default)]
+struct AmqpConfig(Arc<Mutex<Vec<&'static str>>>);
+
+struct AmqpConnection(AmqpConfig);
+struct AmqpChannel(AmqpConfig);
+
+/// Opens a connection and a channel over it in its `register`, which declares nothing.
+struct AmqpModule;
+
+impl Module for AmqpModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let config = builder.snapshot().get::<AmqpConfig>().expect("seeded");
+        builder
+            .provide(AmqpConnection((*config).clone()))
+            .provide_close::<AmqpConnection, _, _>(|connection| async move {
+                connection.0.ended("connection");
+                Ok(())
+            })
+            .provide(AmqpChannel((*config).clone()))
+            .provide_close::<AmqpChannel, _, _>(|channel| async move {
+                channel.0.ended("channel");
+                Ok(())
+            })
+    }
+}
+
+impl AmqpConfig {
+    fn ended(&self, what: &'static str) {
+        self.0.lock().expect("lock").push(what);
+    }
+}
+
+#[injectable]
+struct AmqpMailTransport {
+    #[inject]
+    channel: Arc<AmqpChannel>,
+}
+
+#[async_trait]
+impl MailTransport for AmqpMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.channel.0.ended("mail");
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+
+    async fn close(&self) -> Result<(), MailError> {
+        self.channel.0.ended("transport");
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [MailModule, AmqpModule],
+    providers = [AmqpMailTransport as dyn MailTransport],
+)]
+struct AmqpAfterThePort;
+
+#[module(
+    imports = [AmqpModule, MailModule],
+    providers = [AmqpMailTransport as dyn MailTransport],
+)]
+struct AmqpBeforeThePort;
+
+/// What ends as an app over the AMQP transport stops, in order.
+async fn ended_over_amqp(app: TestAppBuilder) -> Vec<&'static str> {
+    let logs = LogCapture::install();
+    let config = AmqpConfig::default();
+    let app = app
+        .provide(sending())
+        .provide(config.clone())
+        .build_headless()
+        .await
+        .expect("boots");
+    stopped(app).await;
+    assert!(logs.events_at(tracing::Level::WARN).is_empty());
+    config.0.lock().expect("lock").clone()
+}
+
+#[tokio::test]
+async fn a_listed_transport_closes_before_what_a_register_opened_for_it() {
+    for app in [
+        HeadlessApp::builder().module::<AmqpAfterThePort>(),
+        HeadlessApp::builder().module::<AmqpBeforeThePort>(),
+    ] {
+        let ended = ended_over_amqp(app).await;
+        assert_eq!(ended, ["transport", "channel", "connection"]);
     }
 }
 

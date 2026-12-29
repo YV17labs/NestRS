@@ -8,7 +8,6 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -318,6 +317,7 @@ impl Default for Container {
 }
 
 fn next_container_id() -> ContainerId {
+    use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     ContainerId(NEXT.fetch_add(1, Ordering::Relaxed))
 }
@@ -531,10 +531,6 @@ pub struct ContainerBuilder {
     installed: Vec<TypeId>,
     /// What each factory that ran, and each provider a module lists, says it reads.
     reads: Vec<Reads>,
-    /// Whether the `register` running now took a snapshot, whose reads nothing shows.
-    snapshot_taken: AtomicBool,
-    /// The types a `register` installed after it took one.
-    read_unseen: HashSet<TypeId>,
 }
 
 /// A provider a `#[module]`'s register step built without some of its
@@ -840,9 +836,6 @@ impl ContainerBuilder {
                 self.installed.retain(|it| *it != key);
             }
             self.installed.push(key);
-            if *self.snapshot_taken.get_mut() {
-                self.read_unseen.insert(key);
-            }
         }
     }
 
@@ -917,7 +910,7 @@ impl ContainerBuilder {
             .map(|(id, _)| *id)
             .chain(self.overrides.iter().map(|o| o.key))
             .collect();
-        InstallRecord::new(&self.installed, &self.reads, &self.read_unseen, handed_in)
+        InstallRecord::new(&self.installed, &self.reads, handed_in)
     }
 
     /// Run `steps` — a factory's output and the trait objects bound off it —
@@ -1121,9 +1114,7 @@ impl ContainerBuilder {
     /// hook, the `T` installed last closing first, within what the hooks left of
     /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory opened closes before all it
     /// declared it reads ([`FactoryInputs`]), and a provider a module lists before all it
-    /// injects, whatever the import order: a client over a pool before the pool. What a
-    /// `register` built after a [`snapshot`](Self::snapshot) declares nothing: it closes
-    /// before all that was there, and is named at `warn` where that may be too soon.
+    /// injects, whatever the import order: a client over a pool before the pool.
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not
@@ -1277,16 +1268,8 @@ impl ContainerBuilder {
             }
         }
         if self.phase == Phase::Register && self.registered_modules.insert(id) {
-            self = self.reading_apart(|builder| M::register(builder, Registering::new()));
+            self = M::register(self, Registering::new());
         }
-        self
-    }
-
-    /// Run one module's `register`, its snapshots told from those of the module importing it.
-    fn reading_apart(mut self, register: impl FnOnce(Self) -> Self) -> Self {
-        let outer = std::mem::take(&mut self.snapshot_taken);
-        self = register(self);
-        self.snapshot_taken = outer;
         self
     }
 
@@ -2050,7 +2033,6 @@ impl ContainerBuilder {
     ///
     /// Deep-clones four maps per call, so boot is O(n²) in provider count.
     pub fn snapshot(&self) -> Container {
-        self.snapshot_taken.store(true, Ordering::Relaxed);
         Container {
             id: next_container_id(),
             providers: Arc::new(self.providers.clone()),
@@ -2204,7 +2186,7 @@ pub(crate) mod __private {
         index: usize,
     ) -> ContainerBuilder {
         match builder.dynamic_registrars.remove(&(module, index)) {
-            Some(registrar) => builder.reading_apart(registrar),
+            Some(registrar) => registrar(builder),
             None => {
                 let site = builder.declaring_site();
                 builder.refuse(crate::error::UncollectedImportError { site })

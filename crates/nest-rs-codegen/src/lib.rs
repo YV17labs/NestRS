@@ -100,6 +100,7 @@ mod ungrouped;
 mod unit_of_work;
 mod validate;
 mod versioning;
+mod worded_rules;
 
 pub use attrs::{repeated_attribute, take_flag_attr, take_path_list, take_single_attr};
 pub use casing::{pascal_case, snake_case};
@@ -200,6 +201,7 @@ pub mod __private {
     pub use crate::unit_of_work::unit_of_work_required;
     pub use crate::validate::validate_argument;
     pub use crate::versioning::{VersionAnswer, VersionedEdge};
+    pub use crate::worded_rules::{RULE_SENTENCES, worded_rules};
 
     /// Every decorator pair: the closed table both halves parse through.
     pub mod pair {

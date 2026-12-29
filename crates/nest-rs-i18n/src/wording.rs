@@ -91,10 +91,11 @@ fn warn(wordings: &Wordings, languages: &[&'static str]) {
     if in_english.is_empty() && unknown.is_empty() {
         return;
     }
+    let listed = |named: &[String]| (!named.is_empty()).then(|| named.join(", "));
     tracing::warn!(
         target: crate::TARGET,
-        in_english = in_english.join(", "),
-        unknown = unknown.join(", "),
+        in_english = listed(&in_english),
+        unknown = listed(&unknown),
         hint = "section `[nest_rs]` of a language's file holds the framework's sentences, each under its English text",
         "the framework's sentences are not all said in the app's languages",
     );

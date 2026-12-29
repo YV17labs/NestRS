@@ -52,7 +52,8 @@ impl From<ValidationErrors> for PipeError {
 ///
 /// Always an object, `{}` when nothing failed, its failing fields in the order
 /// of their names. A field's own failures are a list of `{ "code", "message" }`,
-/// the `message` present only where its rule declares one; a nested value's are
+/// the `message` present only where its rule carries one, as every rule of an
+/// `#[input]` does; a nested value's are
 /// that value's object; a list's are an object keyed by each failing item's
 /// decimal position, and a list validated as the value itself answers by
 /// position alone; any other value a walk reaches answers by its position in
@@ -145,13 +146,15 @@ fn positions(items: &BTreeMap<usize, Box<ValidationErrors>>) -> Map<String, Valu
         .collect()
 }
 
-/// A failed rule: its code, and its message when it declares one. Its
+/// A failed rule: its code, and its message when it declares one, `required` saying the
+/// framework's, since a wire type's schema refuses one beside that rule. Its
 /// parameters are never read; a code or message a custom rule builds from the
 /// value is that rule's to keep free of it.
 fn failure(error: &ValidationError) -> Value {
     let mut said = Map::new();
     said.insert("code".to_owned(), Value::String(error.code.to_string()));
-    if let Some(message) = &error.message {
+    let missing = || (error.code == "required").then_some(sentence::REQUIRED);
+    if let Some(message) = error.message.as_deref().or_else(missing) {
         said.insert("message".to_owned(), Value::String(message.to_string()));
     }
     Value::Object(said)
@@ -375,7 +378,7 @@ mod tests {
             validation_details(&errors),
             serde_json::json!({
                 "_tmp_validator": { "0": { "name": [{ "code": "length" }] } },
-                "name": [{ "code": "required" }],
+                "name": [{ "code": "required", "message": "is required" }],
             })
         );
     }
@@ -386,7 +389,7 @@ mod tests {
         field.add(UNNAMED_LIST, ValidationError::new("required"));
         assert_eq!(
             validation_details(&field),
-            serde_json::json!({ "_tmp_validator": [{ "code": "required" }] })
+            serde_json::json!({ "_tmp_validator": [{ "code": "required", "message": "is required" }] })
         );
         let Err(nested) = ValidationErrors::merge(Ok(()), UNNAMED_LIST, guarded("").validate())
         else {

@@ -2,6 +2,7 @@
 confirmed = "Your order %{id} is confirmed."
 greeting = "Hello."
 closed = "The shop is closed."
+note = "Your note is longer than %{max} characters."
 total = "%{total} € due by %{day}."
 
 [orders.items]

@@ -127,8 +127,8 @@ impl ProblemDetails {
         if let Some(detail) = problem.__said_detail() {
             document = document.with_detail(detail);
         }
-        if let Some(errors) = problem.errors() {
-            document = document.with_extension(FIELD_ERRORS, errors.clone());
+        if let Some(errors) = problem.__said_errors() {
+            document = document.with_extension(FIELD_ERRORS, errors);
         }
         document
     }

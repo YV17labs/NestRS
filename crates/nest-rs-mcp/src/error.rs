@@ -217,7 +217,7 @@ pub(crate) struct ClassData<'a> {
     pub(crate) reason: Option<&'static str>,
     pub(crate) required_scopes: &'a [Scope],
     pub(crate) retry_after_secs: Option<u32>,
-    pub(crate) errors: Option<&'a serde_json::Value>,
+    pub(crate) errors: Option<serde_json::Value>,
 }
 
 impl ClassData<'_> {
@@ -258,7 +258,7 @@ impl ClassData<'_> {
             members.insert("retryAfterSeconds".to_owned(), seconds.into());
         }
         if let Some(errors) = self.errors {
-            members.insert("errors".to_owned(), errors.clone());
+            members.insert("errors".to_owned(), errors);
         }
         members
     }
@@ -331,7 +331,7 @@ fn rendered(problem: &Problem) -> McpError {
     let data = ClassData {
         problem_type: problem.type_uri().zip(problem.title()),
         retry_after_secs: problem.retry_after(),
-        errors: problem.errors(),
+        errors: problem.__said_errors(),
         ..ClassData::of(problem.code())
     }
     .into_data();

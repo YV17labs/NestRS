@@ -58,7 +58,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
-use crate::sentence::{Sentence, said};
+use crate::sentence::{Sentence, said, said_errors};
 use crate::uri::is_uri_text;
 
 /// A stable, machine-readable outcome class a client branches on:
@@ -391,6 +391,13 @@ impl Problem {
             Some(sentence) => Cow::Owned(sentence.said()),
             None => said(detail),
         })
+    }
+
+    /// The [`errors`](Self::errors) as an edge writes them, each rule's message in the
+    /// reader's language.
+    #[doc(hidden)]
+    pub fn __said_errors(&self) -> Option<serde_json::Value> {
+        self.errors().cloned().map(said_errors)
     }
 
     /// The wait before a retry, in seconds, when one was given.

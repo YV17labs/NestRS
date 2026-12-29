@@ -2,7 +2,11 @@
 //! in English, which is the key a wording of another language is held under.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::LazyLock;
+
+use serde_json::Value;
 
 use crate::locale;
 use crate::opaque::{OPAQUE_CLIENT_MESSAGE, UNAVAILABLE_CLIENT_MESSAGE};
@@ -21,6 +25,51 @@ pub fn said<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     match locale::words().and_then(|words| words(&text)) {
         Some(said) => said,
         None => text,
+    }
+}
+
+/// A validation rule's message that is no sentence as written: one holding the rule's
+/// bounds, or one standing for an app's `t!`. Submitted by the decorator emitting the rule.
+pub struct Message {
+    /// What the rule carries, and a log line reads.
+    pub written: &'static str,
+    /// It in the reader's language.
+    pub said: fn() -> String,
+}
+
+crate::inventory::collect!(Message);
+
+/// A problem's field map as an edge writes it: each rule's message in the reader's
+/// language.
+pub(crate) fn said_errors(mut errors: Value) -> Value {
+    say_messages(&mut errors);
+    errors
+}
+
+fn say_messages(errors: &mut Value) {
+    match errors {
+        Value::Array(failures) => failures.iter_mut().for_each(say_messages),
+        Value::Object(members) => {
+            for (name, member) in members {
+                match member {
+                    // A field of that name holds its own failures, never a text.
+                    Value::String(written) if name == "message" => *written = said_message(written),
+                    member => say_messages(member),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn said_message(written: &str) -> String {
+    static MESSAGES: LazyLock<HashMap<&str, &Message>> = LazyLock::new(|| {
+        let messages = crate::inventory::iter::<Message>();
+        messages.map(|message| (message.written, message)).collect()
+    });
+    match MESSAGES.get(written) {
+        Some(message) => (message.said)(),
+        None => said(written).into_owned(),
     }
 }
 
@@ -59,6 +108,8 @@ sentences! {
     RATE_LIMITED = "Too Many Requests";
     /// An input a rule refuses.
     VALIDATION_FAILED = "validation failed";
+    /// A value `validator`'s `required` misses.
+    REQUIRED = "is required";
     /// A text no `type` reads.
     NOT_PARSED = "must be a valid %{type}";
     /// An item of a list no `type` reads.
@@ -102,9 +153,37 @@ const CLASSES: &[&str] = &[
     "upgrade required",
 ];
 
+/// What a validation rule declaring no message is said to be, as `nest-rs-codegen`'s
+/// `RULE_SENTENCES` writes them.
+const RULES: &[&str] = &[
+    "must be a valid email address",
+    "must be a valid URL",
+    "must be a valid IP address",
+    "must be a valid IPv4 address",
+    "must be a valid IPv6 address",
+    "must be a valid credit card number",
+    "must hold no control character",
+    "does not match the other field",
+    "has an invalid format",
+    "must contain `%{pattern}`",
+    "must not contain `%{pattern}`",
+    "length is out of bounds",
+    "length must be between %{min} and %{max}",
+    "length must be at least %{min}",
+    "length must be at most %{max}",
+    "length must be %{equal}",
+    "is out of range",
+    "must be between %{min} and %{max}",
+    "must be at least %{min}",
+    "must be at most %{max}",
+    "must be greater than %{exclusive_min} and less than %{exclusive_max}",
+    "must be greater than %{exclusive_min}",
+    "must be less than %{exclusive_max}",
+];
+
 /// Every sentence of the framework's a wording may hold.
 pub fn sentences() -> impl Iterator<Item = &'static str> {
-    SENTENCES.iter().chain(CLASSES).copied()
+    SENTENCES.iter().chain(CLASSES).chain(RULES).copied()
 }
 
 /// A sentence of the framework's holding values, itself in English: a log line and a
@@ -222,6 +301,35 @@ mod tests {
         assert_eq!(refused.detail(), Some("must be a valid bool"));
         let reworded = refused.with_detail("true or false");
         assert_eq!(said(&reworded), "true or false");
+    }
+
+    crate::inventory::submit! {
+        Message { written: "at most 10", said: || String::from("01 TSOM TA") }
+    }
+
+    #[test]
+    fn a_field_map_is_said_at_every_depth_and_kept_in_english() {
+        speak(vec!["en"], "en", upside_down);
+        let errors = serde_json::json!({
+            "message": [{ "code": "length", "message": "at most 10" }],
+            "items": { "1": { "name": [{ "code": "forbidden", "message": "forbidden" }] } },
+            "slug": [{ "code": "taken", "message": "already taken" }, { "code": "length" }],
+        });
+        let problem = Problem::new(400, code::INVALID_ARGUMENT).with_errors(errors.clone());
+        assert_eq!(
+            problem.__said_errors(),
+            Some(serde_json::json!({
+                "message": [{ "code": "length", "message": "01 TSOM TA" }],
+                "items": { "1": { "name": [{ "code": "forbidden", "message": "NEDDIBROF" }] } },
+                "slug": [{ "code": "taken", "message": "already taken" }, { "code": "length" }],
+            }))
+        );
+        assert_eq!(problem.errors(), Some(&errors));
+    }
+
+    #[test]
+    fn every_rules_sentence_is_in_the_list() {
+        assert_eq!(RULES, nest_rs_codegen::__private::RULE_SENTENCES);
     }
 
     #[test]

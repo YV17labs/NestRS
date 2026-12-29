@@ -3184,6 +3184,7 @@ dependencies = [
  "inventory",
  "libc",
  "log",
+ "nest-rs-codegen",
  "nest-rs-core-macros",
  "nest-rs-testing",
  "nestrs-hooks-probe",

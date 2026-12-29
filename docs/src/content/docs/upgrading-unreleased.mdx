@@ -10,7 +10,7 @@ breaks so far, in the order to take them, and starts from a project building on 
 published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
-compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34 and 42, part of step 3, one entry
+compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42 and 43, part of step 3, one entry
 each of steps 14, 17, 38 and 41, two each of steps 19, 26 and 29, and three each of steps
 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
@@ -2217,6 +2217,34 @@ those lines: commit the new document.
 
 **What to search for:** `"summary": "List `, in a committed `openapi.json`
 
+## 43. Break a cycle through what a factory reads
+
+A module written by hand is refused where a factory of its own declares that it reads a
+provider which injects, itself or through another, what that factory builds. The app booted
+before; an app with no `provide_factory_after` of its own has nothing to do.
+
+### Dropping an input the factory never had
+
+The boot names the chain, the factory's output first:
+
+```text
+module `SearchModule`: singleton provider cycle `SearchClient` → `SearchService` → `SearchClient` — break it by moving what both need into a third provider both inject, by passing the value as a method argument, or by publishing an event one side listens to
+```
+
+A provider a module lists is built after every factory ran, so the factory never read that one.
+Take it out of the inputs:
+
+```diff lang="rust" title="crates/features/src/search/module.rs"
+-builder.provide_factory_after::<SearchClient, (SearchService,), _, _>(connect)
++builder.provide_factory::<SearchClient, _, _>(connect)
+```
+
+Where the factory does need something of `SearchService`, move it into a value a factory of its
+own provides: `SearchClient`'s declares it, and `SearchService` injects it.
+
+**What to search for:** `provide_factory_after`, `provide_declared_factory_after`,
+`provide_factory_dyn_after`
+
 ## What fails if you get it wrong
 
 | What you see | Step |
@@ -2274,6 +2302,7 @@ those lines: commit the new document.
 | An id of another UUID version answers `404` where it answered `400` | [Step 41](#41-read-a-row-by-any-uuid) |
 | A client asking `countrys` reads `Unknown field` | [Step 42](#42-keep-the-name-your-clients-list-by) |
 | The pinned OpenAPI document says `List Users` where it said `List User` | [Step 42](#42-keep-the-name-your-clients-list-by) |
+| The boot says `singleton provider cycle`, naming what a factory builds | [Step 43](#43-break-a-cycle-through-what-a-factory-reads) |
 
 ## Going further
 

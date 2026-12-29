@@ -1648,7 +1648,10 @@ A developer runs it on their own machine, like every other provider
   closed.
   ([Closing what it opened](https://nestrs.dev/main/extending/#closing-what-it-opened))
 - A cycle of singletons through what a factory declared it reads fails the boot, which names
-  the chain. It booted, and neither side was ever dropped.
+  the chain. It booted: the factory ran without the input it declared or, where a port handed
+  it over later, neither side was ever dropped. **Breaking** for a module written by hand whose
+  `provide_factory_after` names a provider that injects, at any depth, what the factory builds:
+  drop that input, or move what both need into a factory of its own (upgrading, step 43).
 - A provider a test's double stands in for no longer has its configs loaded, where a missing
   variable of one failed the test.
 - A `Denial` a handler returns answers its class, its sentence and its wait over HTTP and

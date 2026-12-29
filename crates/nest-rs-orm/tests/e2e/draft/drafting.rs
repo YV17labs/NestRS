@@ -8,10 +8,12 @@
 )]
 
 use nest_rs_database::__private::{BelongsTo, Entity, EntityInfo, LocalDateTime, Timestamp};
+use nest_rs_orm::__private::{Answer, DraftFile, Outcome};
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
 
 use super::Bench;
+use super::drawn::{Drawn, Draws, apart, gap};
 
 /// A table that stands, and what an entity says of it.
 struct Change {
@@ -858,4 +860,142 @@ async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
         "nothing was written\n      why        two entities of \"sheet\" say two things: \
          Sheet.views: the column is integer, and the field reads bigint"
     );
+}
+
+/// What a round drew, read where it fails.
+#[expect(clippy::print_stderr, reason = "the output of a test that fails")]
+fn tell(text: &str) {
+    eprintln!("{text}");
+}
+
+/// What the environment says under `name`, `otherwise` where it says nothing.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "how long a test runs is no setting of an app"
+)]
+fn said_by(name: &str, otherwise: u64) -> u64 {
+    std::env::var(name).map_or(otherwise, |said| said.parse().expect(name))
+}
+
+/// `NEST_RS_ORM_DRAFT_ROUNDS` and `NEST_RS_ORM_DRAFT_SEED` run it longer, and otherwise.
+#[tokio::test]
+async fn two_schemas_drawn_at_random_are_drafted_and_undone_as_a_new_database_is_made() {
+    let seed = said_by("NEST_RS_ORM_DRAFT_SEED", 1);
+    for seed in seed..seed + said_by("NEST_RS_ORM_DRAFT_ROUNDS", 6) {
+        round(seed).await;
+    }
+}
+
+/// The files of `outcome`, written after the others of `bench` with what they leave to write done
+/// as rows that are none allow; and whether each can be undone.
+fn written(bench: &mut Bench, files: &[DraftFile]) -> bool {
+    let whole = |line: &str| {
+        let line = line
+            .replace("-- UPDATE", "UPDATE")
+            .replace("= … ", "= NULL ");
+        (!line.starts_with("-- to write: ")).then_some(line)
+    };
+    for file in files {
+        tell(&format!("=== {}\n{}", file.name, file.sql));
+        let lines: Vec<_> = file.sql.lines().filter_map(whole).collect();
+        bench.write(&(lines.join("\n") + "\n"));
+    }
+    let undone = |file: &DraftFile| {
+        !["-- cannot be undone: ", "what undoes it"]
+            .iter()
+            .any(|never| file.sql.contains(never))
+    };
+    files.iter().all(undone)
+}
+
+/// Whether `named` is a column a key is drawn with: the draft leaves a key that changes to write.
+fn is_of_a_key(named: &str) -> bool {
+    let column = named.rsplit('.').next().unwrap_or_default();
+    let number = column.strip_prefix('k').unwrap_or_default();
+    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The files of a draft each question of which is answered as `draws` says, but to keep: what no
+/// entity says any more leaves.
+async fn settled(
+    bench: &Bench,
+    entities: &[&'static EntityInfo],
+    draws: &mut Draws,
+) -> Vec<DraftFile> {
+    let mut answers: Vec<Answer> = Vec::new();
+    loop {
+        let flags: Vec<_> = answers.iter().map(ToString::to_string).collect();
+        let flags = flags.join(" ");
+        assert!(answers.len() < 60, "{flags}");
+        let outcome = match bench.answered(entities, &answers).await {
+            Ok(outcome) => outcome,
+            Err(ended) => {
+                let ended = ended.to_string();
+                let first = ended.split_once("Drop that first: --drop ");
+                let (_, first) = first.unwrap_or_else(|| panic!("{flags}: {ended}"));
+                answers.push(Answer::Drop(first.into()));
+                continue;
+            }
+        };
+        match outcome {
+            Outcome::Asked { questions, .. } => {
+                let ways = questions[0].ways();
+                let ways: Vec<_> = ways
+                    .filter(|way| !matches!(way, [Answer::Keep(_)]))
+                    .filter(|way| !matches!(way, [Answer::Drop(gone)] if is_of_a_key(gone)))
+                    .collect();
+                answers.extend_from_slice(ways[draws.under(ways.len())]);
+            }
+            Outcome::Drafted { files, kept, said } if kept.is_empty() => {
+                tell(&format!("answers: {flags}\n{}", said.join("\n")));
+                return files;
+            }
+            Outcome::Drafted { kept, .. } => {
+                answers.extend(kept.into_iter().map(|kept| Answer::Drop(kept.name)));
+            }
+        }
+    }
+}
+
+async fn round(seed: u64) {
+    let mut draws = Draws(seed);
+    let mut drawn = Drawn::at_first(&mut draws);
+    tell(&format!("==== seed {seed}\n{drawn:?}"));
+    let mut bench = Bench::new("").await;
+    let empty = bench.lab.dump().await;
+    let first = settled(&bench, &drawn.infos(), &mut draws).await;
+    assert!(written(&mut bench, &first), "a new table is dropped");
+    bench.up();
+    let before = bench.lab.dump().await;
+    bench.down(first.len());
+    let left = gap(&bench.lab.dump().await, &empty);
+    assert_eq!(left, "", "seed {seed}, undone to nothing");
+    bench.up();
+
+    let count = 1 + draws.under(8);
+    let edits = drawn.edited(&mut draws, count);
+    tell(&format!("==== seed {seed}, then {edits:#?}\n{drawn:?}"));
+    let entities = drawn.infos();
+    let files = settled(&bench, &entities, &mut draws).await;
+    let undone = written(&mut bench, &files);
+    bench.up();
+    let after = bench.lab.dump().await;
+    let again = settled(&bench, &entities, &mut draws).await;
+    assert_eq!(again, [], "drafted again");
+
+    let mut new = Bench::new("").await;
+    let whole = settled(&new, &entities, &mut draws).await;
+    written(&mut new, &whole);
+    new.up();
+    let made = new.lab.dump().await;
+    assert_eq!(apart(&after, &made), "", "seed {seed}: {edits:#?}");
+
+    if undone && !files.is_empty() {
+        bench.down(files.len());
+        let gap_before = gap(&bench.lab.dump().await, &before);
+        assert_eq!(gap_before, "", "seed {seed}, undone: {edits:#?}");
+        bench.up();
+        let gap_after = gap(&bench.lab.dump().await, &after);
+        assert_eq!(gap_after, "", "seed {seed}, applied again: {edits:#?}");
+    }
 }

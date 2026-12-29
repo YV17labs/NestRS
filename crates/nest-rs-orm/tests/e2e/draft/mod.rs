@@ -3,6 +3,7 @@
 
 mod answer;
 mod drafting;
+mod drawn;
 mod question;
 mod tables;
 
@@ -97,11 +98,19 @@ impl Bench {
         entities: &[&'static EntityInfo],
         answers: &str,
     ) -> Result<Outcome, Ended> {
+        self.answered(entities, &flags(answers)).await
+    }
+
+    async fn answered(
+        &self,
+        entities: &[&'static EntityInfo],
+        answers: &[Answer],
+    ) -> Result<Outcome, Ended> {
         let scratch = Lab::new().await;
         if self.files > 0 {
             self.folder.on(scratch.url()).run("up", 0);
         }
-        drafted(scratch.scratch(), entities, "drafted", &flags(answers)).await
+        drafted(scratch.scratch(), entities, "drafted", answers).await
     }
 
     /// Why a draft of `entities` with these `answers` writes nothing.

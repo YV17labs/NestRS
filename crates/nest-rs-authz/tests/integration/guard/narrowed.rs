@@ -10,8 +10,8 @@ use nest_rs_authz::{
     with_ability,
 };
 use nest_rs_core::{
-    AmbientValue, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
-    interceptor, module,
+    AmbientValue, Interceptor, Layer, Next, Outcome, TaskContext, UnitContext, async_trait,
+    injectable, interceptor, module,
 };
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream};
 use nest_rs_graphql::async_graphql::{OutputType as _, Result as GqlResult, SimpleObject};
@@ -288,6 +288,15 @@ impl RacksResolver {
         rows
     }
 
+    /// Asks from work it hands to a task, which holds the field's values as its own unit's.
+    #[field_resolver]
+    async fn task_loaded(&self, parent: &Rack, gears: &DataLoader<GearsByShelf>) -> Option<i32> {
+        let Ok(gear) = TaskContext::current()
+            .carry(gears.load_one(parent.id))
+            .await;
+        gear
+    }
+
     #[field_resolver]
     #[use_guards(WholeGuard)]
     async fn whole(&self, parent: &Rack) -> Rack {
@@ -478,6 +487,25 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
     let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
     assert_eq!(batches.iter().sum::<usize>(), 100);
     assert!(batches.len() < 10, "{batches:?}");
+}
+
+/// Work each field hands to a task holds the very ability its field does, so what it asks
+/// shares a statement, whether its field's ability is its request's or a host's.
+#[tokio::test]
+async fn a_list_whose_fields_each_ask_from_a_task_loads_together() {
+    let app = app().await;
+    for field in ["taskLoaded", "tenant { taskLoaded }"] {
+        let loaded = query(
+            &app,
+            "reader",
+            &format!("{{ racks(n: 100) {{ {field} }} }}"),
+        )
+        .await;
+        assert!(loaded["errors"].is_null(), "{loaded}");
+        let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
+        assert_eq!(batches.iter().sum::<usize>(), 100);
+        assert!(batches.len() < 10, "{field}: {batches:?}");
+    }
 }
 
 /// A loader's key is read under the ability in force where it was asked, whichever asked

@@ -36,6 +36,8 @@ type Close = Box<dyn Fn(&Container) -> Option<Closing> + Send + Sync>;
 pub struct CloseContribution {
     name: String,
     resource: TypeId,
+    /// Whether it ends what the app was handed too.
+    whoever_opened: bool,
     close: Close,
 }
 
@@ -49,11 +51,18 @@ impl CloseContribution {
         Self {
             name: crate::type_name::short_type_name::<T>(),
             resource: TypeId::of::<T>(),
+            whoever_opened: false,
             close: Box::new(move |container| {
                 let resource = container.get::<T>()?;
                 Some(Box::pin(close(resource)))
             }),
         }
+    }
+
+    /// The same close, ending a value the app was handed too.
+    pub(crate) fn whoever_opened(mut self) -> Self {
+        self.whoever_opened = true;
+        self
     }
 
     /// The resource this close ends, as the lines naming it say it
@@ -91,7 +100,7 @@ impl InstallRecord {
 /// at `error`, a panic is contained, a close still waiting at the deadline is
 /// abandoned at `warn`, and every later close still starts, polled once. A
 /// resource the app was handed (a seed or a test's override) is the app's to
-/// close, never the kernel's.
+/// close, never the kernel's, but where its port closes whichever is bound.
 pub(crate) async fn close_all(container: &Container, installed: &InstallRecord, deadline: Instant) {
     let mut contributions = Discovery::new(container).meta::<CloseContribution>();
     // Not attach order: a module attaches its close as it collects, before
@@ -101,7 +110,7 @@ pub(crate) async fn close_all(container: &Container, installed: &InstallRecord, 
     for contribution in contributions.iter().rev() {
         let contribution = &contribution.meta;
         let close = contribution.name();
-        if installed.handed_in.contains(&contribution.resource) {
+        if !contribution.whoever_opened && installed.handed_in.contains(&contribution.resource) {
             tracing::debug!(
                 target: crate::target::LIFECYCLE,
                 close,

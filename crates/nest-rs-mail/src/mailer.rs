@@ -406,10 +406,6 @@ impl<I> Mailer<I> {
     pub(crate) const fn send_timeout(&self) -> Duration {
         self.send_timeout
     }
-
-    pub(crate) async fn close(&self) -> Result<(), MailError> {
-        self.own.close().await
-    }
 }
 
 /// Take the server to ask next off `left`: the first that does not rest, read now, since

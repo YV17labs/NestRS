@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
-use nest_rs_core::__private::{instance_phrase, stand_in, typed_import, yielding};
+use nest_rs_core::__private::{close_bound, instance_phrase, stand_in, typed_import, yielding};
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance, Module,
     Registering, Unnamed,
@@ -87,6 +87,10 @@ impl<I: Instance> Module for MailModule<I> {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         let instance = MailInstance::of::<I>();
         let builder = seated::<I>(ConfigModule::provide_feature::<I, MailConfig>(builder));
+        // The transport's own close, not its mailer's: a boot may fail between the two.
+        let builder = close_bound::<dyn MailTransport<I>, _, _>(builder, |bound| async move {
+            Ok(bound.close().await?)
+        });
         // An *ordinary* factory, so a declared one supersedes it wherever the two fall in
         // `imports`; it yields, so one the app lists does too.
         yielding::<Arc<dyn MailTransport<I>>>(
@@ -155,7 +159,6 @@ impl<I: Instance> Module for MailModule<I> {
             MailConfig::SEND_TIMEOUT.var_or_field(instance.namespace()),
             |mailer| Some(mailer.send_timeout()),
         ))
-        .provide_close::<Mailer<I>, _, _>(|mailer| async move { Ok(mailer.close().await?) })
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {

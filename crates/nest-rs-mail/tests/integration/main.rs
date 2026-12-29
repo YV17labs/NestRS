@@ -66,7 +66,8 @@ struct Recorder {
     answer: Option<Answer>,
     /// What it names each mail by.
     backend_id: Option<&'static str>,
-    closed: Mutex<bool>,
+    /// How many times it was closed.
+    closed: AtomicUsize,
 }
 
 impl Recorder {
@@ -103,11 +104,11 @@ impl Recorder {
     }
 
     fn close(&self) {
-        *self.closed.lock().expect("lock") = true;
+        self.closed.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn is_closed(&self) -> bool {
-        *self.closed.lock().expect("lock")
+    fn closed(&self) -> usize {
+        self.closed.load(Ordering::SeqCst)
     }
 }
 

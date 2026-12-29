@@ -176,13 +176,6 @@ impl MailCarrier {
         );
     }
 
-    pub(crate) async fn close(&self) -> Result<(), MailError> {
-        match self.transport.get() {
-            Some(transport) => transport.close().await,
-            None => Ok(()),
-        }
-    }
-
     /// What the server `answered`: it rests where it could not be used, and rests no more
     /// where it took a word on the mail.
     fn noted<T>(&self, answered: Result<T, MailError>) -> Result<T, MailError> {

@@ -2089,6 +2089,18 @@ pub(crate) mod __private {
         builder
     }
 
+    /// [`provide_close`](ContainerBuilder::provide_close) for a port closing whichever
+    /// `Arc<D>` is bound to it, one a seed or a test's double gave included.
+    pub fn close_bound<D, F, Fut>(builder: ContainerBuilder, close: F) -> ContainerBuilder
+    where
+        D: ?Sized + Send + Sync + 'static,
+        F: Fn(Arc<Arc<D>>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        let close = crate::close::CloseContribution::new::<Arc<D>, _, _>(close);
+        builder.provide_meta(close.whoever_opened())
+    }
+
     /// Put `double` in the place of whatever would register `Arc<D>`, which claims it:
     /// how a port seats a test's double from its own `collect`. It takes that one key: a
     /// provider listed under it is not built, unless one this app builds injects it by

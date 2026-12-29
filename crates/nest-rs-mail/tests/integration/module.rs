@@ -9,8 +9,8 @@ use nest_rs_core::{
 };
 use nest_rs_http::Request;
 use nest_rs_mail::{
-    BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt,
-    MailTransport, Mailer,
+    BACKEND_REMEDY, MailConfig, MailDelivery, MailDkim, MailError, MailMessage, MailModule,
+    MailReceipt, MailTransport, Mailer,
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, printed};
 
@@ -172,9 +172,9 @@ async fn a_listed_transport_sends_wherever_it_stands_and_asks_for_no_url() {
             assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
             let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
             assert_eq!(line.field("backend").as_deref(), Some("AcmeMailTransport"));
-            assert!(!sent.is_closed());
+            assert_eq!(sent.closed(), 0);
             stopped(app).await;
-            assert!(sent.is_closed(), "closed with the app");
+            assert_eq!(sent.closed(), 1, "closed with the app");
         }
     }
 
@@ -313,6 +313,20 @@ const URL_UNREAD: &str =
     ],
 )]
 struct ListedForBoth;
+
+#[tokio::test]
+async fn a_transport_serving_two_mailers_is_closed_once_for_each() {
+    let sent = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide(sending())
+        .provide_arc(sent.clone())
+        .module::<ListedForBoth>()
+        .build_headless()
+        .await
+        .expect("boots");
+    stopped(app).await;
+    assert_eq!(sent.closed(), 2);
+}
 
 #[tokio::test]
 async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
@@ -496,7 +510,73 @@ async fn a_boot_refused_once_the_transport_opened_closes_it() {
         .build_headless()
         .await;
     assert!(booted.is_err(), "a factory failed");
-    assert!(transport.is_closed());
+    assert_eq!(transport.closed(), 1);
+}
+
+#[module(imports = [MailModule, AcmeMailModule])]
+struct DeclaredAfterThePort;
+
+#[module(imports = [AcmeMailModule, MailModule::for_root(MailConfig::default())])]
+struct DeclaredBeforeAnUnreadConfig;
+
+/// Refuses the boot once every module it follows built its providers.
+struct RefusingModule;
+
+impl Module for RefusingModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.refuse(std::io::Error::other("nothing answers"))
+    }
+}
+
+#[module(imports = [MailModule, ListedModule, RefusingModule])]
+struct ListedBeforeARefusal;
+
+#[tokio::test]
+async fn a_boot_refused_before_a_mailer_has_its_transport_closes_it() {
+    // A key with no selector: the mailer's own factory refuses it.
+    let unsigned = || MailConfig {
+        dkim: MailDkim {
+            key: "no key".into(),
+            ..MailDkim::default()
+        },
+        ..sending()
+    };
+    let app = || {
+        let opened = Arc::new(Recorder::default());
+        let app = HeadlessApp::builder().provide_arc(opened.clone());
+        (app, opened)
+    };
+    let declared = {
+        let (app, opened) = app();
+        let app = app.provide(unsigned()).module::<DeclaredAfterThePort>();
+        (app, opened, "DKIM_SELECTOR")
+    };
+    let unread = {
+        let (app, opened) = app();
+        let app = app.module::<DeclaredBeforeAnUnreadConfig>();
+        (app, opened, "FROM")
+    };
+    let seeded = {
+        let opened = Arc::new(Recorder::default());
+        (over(opened.clone(), unsigned()), opened, "DKIM_SELECTOR")
+    };
+    let listed = {
+        let (app, opened) = app();
+        let app = app.provide(sending()).module::<ListedBeforeARefusal>();
+        (app, opened, "nothing answers")
+    };
+    for (app, opened, why) in [declared, unread, seeded, listed] {
+        let Err(refused) = app.build_headless().await else {
+            panic!("{why}");
+        };
+        let refused = format!("{refused:#}");
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(opened.closed(), 1, "{refused}");
+    }
 }
 
 #[tokio::test]
@@ -744,7 +824,7 @@ async fn closing_the_app_closes_every_mailer_s_transport_and_that_alone() {
         .expect("boots");
     stopped(app).await;
     for transport in transports {
-        assert!(transport.is_closed());
+        assert_eq!(transport.closed(), 1);
     }
     let said = logs.events_at(tracing::Level::INFO);
     let ran = |it: &str| {

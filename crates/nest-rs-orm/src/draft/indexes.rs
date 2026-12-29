@@ -11,11 +11,7 @@ use super::standing::StandingIndex;
 /// What the draft names `index`, one of `table`'s.
 fn named(reading: &Reading, table: &Name, index: &IndexShape) -> Name {
     let columns: Vec<_> = index.columns.iter().flatten().cloned().collect();
-    let suffix = match (index.unique, &index.live) {
-        (true, Some(_)) => Suffix::UniqueLive,
-        (true, None) => Suffix::Unique,
-        _ => Suffix::Index,
-    };
+    let suffix = Suffix::of(index.unique, index.live.is_some());
     let taken = |name: &str| reading.standing.taken.contains(&table.beside(name));
     table.beside(&free(&derived(&table.name, &columns, suffix), taken))
 }

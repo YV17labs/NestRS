@@ -3,7 +3,7 @@
 use nest_rs_database::__private::{EntityInfo, ForeignKeyShape, RelationInfo};
 
 use super::columns::{name, named, reads_unwritten, validate};
-use super::names::{Name, Suffix, derived, free, is_given};
+use super::names::{Name, Suffix, derived, free};
 use super::piece::Piece;
 use super::rehearsal::Reading;
 use super::standing::StandingKey;
@@ -29,13 +29,8 @@ pub(super) fn inline(
     by: &RelationInfo,
 ) -> String {
     let columns = named(from, &[by.key]);
-    let named = match is_given(&table.name, &columns, Suffix::ForeignKey) {
-        true => String::new(),
-        false => {
-            let named = derived(&table.name, &columns, Suffix::ForeignKey);
-            format!(" CONSTRAINT {}", reading.names().one(&named))
-        }
-    };
+    let names = reading.names();
+    let named = names.constraint(table, &columns, Suffix::ForeignKey);
     format!("{named} {}", references(reading, by))
 }
 

@@ -52,6 +52,15 @@ pub(super) enum Suffix {
 }
 
 impl Suffix {
+    /// What ends the name of an index, unique or not, over the rows no one deleted or over all.
+    pub(super) fn of(unique: bool, live: bool) -> Self {
+        match (unique, live) {
+            (true, true) => Self::UniqueLive,
+            (true, false) => Self::Unique,
+            _ => Self::Index,
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             Self::PrimaryKey => "pkey",
@@ -78,11 +87,6 @@ pub(super) fn derived(table: &str, columns: &[String], suffix: Suffix) -> String
     let of = digest(&SHA256, whole.as_bytes());
     let told = hex(&of.as_ref()[..4], &mut [0; 8]).to_owned();
     format!("{}_{told}", cut(&whole, KEPT - 9))
-}
-
-/// Whether the server would name what `table` has on `columns` by itself, and so.
-pub(super) fn is_given(table: &str, columns: &[String], suffix: Suffix) -> bool {
-    derived(table, columns, suffix).ends_with(suffix.word())
 }
 
 /// The first `bytes` of `name`, or fewer: no letter is halved.
@@ -153,6 +157,15 @@ impl Names<'_> {
         }
     }
 
+    /// What names the key a line makes, where the server would cut the name it gives by itself.
+    pub(super) fn constraint(self, table: &Name, columns: &[String], suffix: Suffix) -> String {
+        let named = derived(&table.name, columns, suffix);
+        match named.ends_with(suffix.word()) {
+            true => String::new(),
+            false => format!(" CONSTRAINT {}", self.one(&named)),
+        }
+    }
+
     fn found(self, name: &Name, stands: impl Fn(&Name) -> bool) -> String {
         match self.is_found(name, stands) {
             true => self.one(&name.name),
@@ -203,19 +216,25 @@ mod tests {
             ("post", &["org_id"], Suffix::NotNull, "post_org_id_not_null"),
             ("post", &[], Suffix::PrimaryKey, "post_pkey"),
         ];
+        let standing = standing();
         for (table, on, suffix, name) in cases {
-            assert_eq!(derived(table, &columns(on), suffix), name);
-            assert!(is_given(table, &columns(on), suffix), "{name}");
+            let on = columns(on);
+            assert_eq!(derived(table, &on, suffix), name);
+            let table = Name::new("app", table);
+            assert_eq!(Names(&standing).constraint(&table, &on, suffix), "");
         }
     }
 
     #[test]
     fn a_name_past_what_the_server_keeps_is_cut_and_told_apart() {
-        let long = "é".repeat(30);
+        let (long, standing) = ("é".repeat(30), standing());
         let [one, other] = ["org_id", "org_ids"].map(|on| {
             let on = columns(&[on]);
-            assert!(!is_given(&long, &on, Suffix::ForeignKey));
-            derived(&long, &on, Suffix::ForeignKey)
+            let named = derived(&long, &on, Suffix::ForeignKey);
+            let table = Name::new("app", &long);
+            let said = Names(&standing).constraint(&table, &on, Suffix::ForeignKey);
+            assert_eq!(said, format!(" CONSTRAINT \"{named}\""));
+            named
         });
         assert_ne!(one, other);
         assert!(one.len() <= KEPT && other.len() <= KEPT, "{one} {other}");

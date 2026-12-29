@@ -4,7 +4,7 @@ use nest_rs_database::__private::{EntityInfo, RelationInfo};
 
 use super::columns::{Definition, definition, name, named, reads};
 use super::foreign_keys::{inline, may_point};
-use super::names::{Name, Names, Suffix, derived, free, is_given};
+use super::names::{Name, Names, Suffix, derived, free};
 use super::object::Object;
 use super::piece::{Piece, Undone, commented, note};
 use super::rehearsal::Reading;
@@ -35,7 +35,7 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
             let mut defined = definition(reading, entity, place, required && !alone);
             let mut end = String::new();
             if alone {
-                end.push_str(&constraint(reading, table));
+                end.push_str(&names.constraint(table, &[], Suffix::PrimaryKey));
                 end.push_str(" PRIMARY KEY");
             }
             let mut relations = entities
@@ -55,7 +55,7 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
         }
     }
     let closing = (key.len() > 1).then(|| {
-        let named = constraint(reading, table);
+        let named = names.constraint(table, &[], Suffix::PrimaryKey);
         format!("{named} PRIMARY KEY ({})", names.list(&key))
     });
     let table_name = names.relation(table);
@@ -92,17 +92,6 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
 fn itself(reading: &Reading, table: &Name, by: &RelationInfo, key: &[String]) -> bool {
     let target = (by.target)();
     reading.table_of(target) == *table && key == [name(target, target.key[0])]
-}
-
-/// The name of the key of `table`, where Postgres would cut it.
-fn constraint(reading: &Reading, table: &Name) -> String {
-    match is_given(&table.name, &[], Suffix::PrimaryKey) {
-        true => String::new(),
-        false => {
-            let named = derived(&table.name, &[], Suffix::PrimaryKey);
-            format!(" CONSTRAINT {}", reading.names().one(&named))
-        }
-    }
 }
 
 /// The key of `entity` made that of `table`, which has none, or another: that one is the developer's
@@ -215,11 +204,9 @@ pub(super) fn follow(
     };
     let now = |columns: &[String]| columns.iter().map(|one| column(one)).collect::<Vec<_>>();
     for index in &table.indexes {
-        let (suffix, columns) = match (index.primary, index.unique, index.live) {
-            (true, ..) => (Suffix::PrimaryKey, &[][..]),
-            (_, true, true) => (Suffix::UniqueLive, &index.columns[..]),
-            (_, true, false) => (Suffix::Unique, &index.columns[..]),
-            _ => (Suffix::Index, &index.columns[..]),
+        let (suffix, columns) = match index.primary {
+            true => (Suffix::PrimaryKey, &[][..]),
+            false => (Suffix::of(index.unique, index.live), &index.columns[..]),
         };
         let wanted = derived(&new.name, &now(columns), suffix);
         if index.name != derived(&old.name, columns, suffix) || index.name == wanted {

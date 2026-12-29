@@ -58,8 +58,11 @@ pub async fn drafted(
                 questions,
             });
         }
+        // A column keeps the type of what its key points at for as long as the key stands.
+        let is_key = |of: &Object| matches!(of, Object::ForeignKey(..));
+        drafting.drop_answered(is_key).await?;
         drafting.settle().await?;
-        drafting.drop_answered().await?;
+        drafting.drop_answered(|_| true).await?;
         Ok(Outcome::Drafted {
             files: files(&drafting.pieces, name),
             kept: drafting.kept(),
@@ -137,8 +140,8 @@ impl Drafting {
             let of = || table.name.clone();
             let leaves = |index: &StandingIndex| {
                 let mut columns = index.columns.iter();
-                answers.drops(&Object::Index(of(), index.name.clone()))
-                    || columns.any(|column| answers.drops(&Object::Column(of(), column.clone())))
+                answers.leaves(&Object::Index(of(), index.name.clone()))
+                    || columns.any(|column| answers.leaves(&Object::Column(of(), column.clone())))
             };
             let left = table.indexes.iter().filter(|index| leaves(index));
             let left: Vec<_> = left.map(|index| Some(index.name.clone())).collect();

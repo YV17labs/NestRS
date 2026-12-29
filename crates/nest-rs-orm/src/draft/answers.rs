@@ -12,6 +12,7 @@ use super::outcome::Kept;
 use super::piece::Piece;
 use super::question::{Asking, Question};
 use super::rehearsal::Played;
+use super::standing::StandingKey;
 use super::{columns, foreign_keys, indexes, labels, tables};
 use crate::ended::Ended;
 
@@ -44,6 +45,14 @@ impl Answers {
 
     pub(super) fn drops(&self, one: &Object) -> bool {
         self.are(one, |answer| matches!(answer, Answer::Drop(_)))
+    }
+
+    /// Whether `one` is still to be dropped: another may bear its name once it is.
+    pub(super) fn leaves(&self, one: &Object) -> bool {
+        let mut left = self.of.iter().zip(&self.given).zip(&self.done);
+        left.any(|((of, answer), done)| {
+            !done && of.as_ref() == Some(one) && matches!(answer, Answer::Drop(_))
+        })
     }
 
     fn are(&self, one: &Object, what: impl Fn(&Answer) -> bool) -> bool {
@@ -104,22 +113,18 @@ impl Drafting {
         left.map(|(_, question)| question).collect()
     }
 
-    /// Drop each thing the developer named, what goes with another before it.
-    pub(super) async fn drop_answered(&mut self) -> Result<(), Ended> {
+    /// Drop each thing the developer named that `goes`, what goes with another before it.
+    pub(super) async fn drop_answered(
+        &mut self,
+        goes: impl Fn(&Object) -> bool,
+    ) -> Result<(), Ended> {
         loop {
             let left = (0..self.answers.given.len()).filter(|nth| !self.answers.done[*nth]);
             let left = left.filter(|nth| matches!(self.answers.given[*nth], Answer::Drop(_)));
             let left = left.filter_map(|nth| Some((self.answers.of[nth].clone()?, nth)));
-            let left: Vec<_> = left.collect();
-            // A table is pointed at until the one that points at it left.
-            let next = left.iter().min_by_key(|(of, _)| {
-                let pointed = self.pointing(of).is_some_and(|(table, _)| {
-                    left.iter()
-                        .any(|(of, _)| *of == Object::Table(table.clone()))
-                });
-                (pointed, of)
-            });
-            let Some((of, nth)) = next.cloned() else {
+            let left = left.filter(|(of, _)| goes(of));
+            let next = left.min_by(|(one, _), (other, _)| one.cmp(other));
+            let Some((of, nth)) = next else {
                 return Ok(());
             };
             self.drop(nth, &of).await?;
@@ -374,10 +379,7 @@ impl Drafting {
 
     /// Drop `held`, whose name the rename `nth` takes, where the developer said it leaves.
     async fn free(&mut self, nth: usize, held: &Object) -> Result<(), Ended> {
-        let given = self.answers.given.iter().enumerate();
-        let mut drops = given.filter(|(_, answer)| matches!(answer, Answer::Drop(_)));
-        let dropped = drops.find(|(nth, _)| self.found(*nth).as_ref() == Ok(held));
-        let Some((dropped, _)) = dropped else {
+        let Some(dropped) = self.leaving(held) else {
             let held = held.said(&self.reading);
             let why = format!(
                 "{held} is there already. If a draft of today added it, remove that file and its \
@@ -422,34 +424,68 @@ impl Drafting {
         })
     }
 
-    /// The first foreign key of another table to `of`, a table.
-    fn pointing(&self, of: &Object) -> Option<(Name, String)> {
-        let Object::Table(of) = of else {
+    /// What keeps `of`: each thing whose leaving frees it, and what is said where none leaves.
+    fn held(&self, of: &Object) -> Option<(Vec<Object>, String)> {
+        let standing = &self.reading.standing;
+        let said = |of: &Object| of.said(&self.reading);
+        if let Object::Type(name) = of {
+            let stored = standing.of_type(name)?.stored_in.first()?;
+            let column = Object::Column(stored.table.clone(), stored.column.clone());
+            let first = said(&column);
+            let why = format!("{first} is stored in it. Drop that first: --drop {first}");
+            return Some((vec![column, Object::Table(stored.table.clone())], why));
+        }
+        let (Object::Table(to) | Object::Column(to, _) | Object::Index(to, _)) = of else {
             return None;
         };
-        let others = self.reading.standing.tables.iter();
-        let mut others = others.filter(|table| table.name != *of);
-        others.find_map(|table| {
-            let mut keys = table.foreign_keys.iter();
-            let key = keys.find(|key| key.to == *of)?;
-            Some((table.name.clone(), key.name.clone()))
+        standing.tables.iter().find_map(|from| {
+            let own = from.name == *to;
+            let holds = |key: &&StandingKey| match of {
+                _ if key.to != *to => false,
+                Object::Column(_, name) => {
+                    key.targets.contains(name) && !(own && key.columns.contains(name))
+                }
+                Object::Index(_, name) => key.index == *name,
+                _ => !own,
+            };
+            let key = from.foreign_keys.iter().find(holds)?;
+            let columns = key.columns.iter();
+            let mut first = vec![Object::ForeignKey(from.name.clone(), key.name.clone())];
+            first.extend(columns.map(|column| Object::Column(from.name.clone(), column.clone())));
+            let (key, column) = (said(&first[0]), first.get(1).map(said).unwrap_or_default());
+            first.push(Object::Table(from.name.clone()));
+            let why = format!("{column} points at it. Drop that first: --drop {key}");
+            Some((first, why))
         })
     }
 
+    /// The answer that `of` is to leave, where it still stands.
+    fn leaving(&self, of: &Object) -> Option<usize> {
+        let mut given = self.answers.given.iter().enumerate();
+        given.position(|(nth, answer)| {
+            let named = || {
+                self.answers.of[nth]
+                    .clone()
+                    .or_else(|| self.found(nth).ok())
+            };
+            matches!(answer, Answer::Drop(_))
+                && !self.answers.done[nth]
+                && named().as_ref() == Some(of)
+        })
+    }
+
+    /// Drop `of`, once what holds it left where the developer said it does.
     async fn drop(&mut self, nth: usize, of: &Object) -> Result<(), Ended> {
         self.answers.done[nth] = true;
-        let (reading, standing) = (&self.reading, &self.reading.standing);
-        if let Some((from, key)) = self.pointing(of) {
-            let table = standing.table(&from);
-            let held = table.and_then(|table| table.foreign_key(&key));
-            let column = held.and_then(|key| key.columns.first()).cloned();
-            let column = Object::Column(from, column.unwrap_or_default());
-            let why = format!(
-                "{} points at it. Drop that first: --drop {key}",
-                column.said(reading)
-            );
-            return Err(self.refused(nth, why));
+        while let Some((first, why)) = self.held(of) {
+            let mut first = first.iter();
+            let next = first.find_map(|one| Some((self.leaving(one)?, one)));
+            let Some((first, one)) = next else {
+                return Err(self.refused(nth, why));
+            };
+            Box::pin(self.drop(first, one)).await?;
         }
+        let (reading, standing) = (&self.reading, &self.reading.standing);
         let drawn = match of {
             Object::Table(name) => standing
                 .table(name)
@@ -477,12 +513,6 @@ impl Drafting {
             }
             Object::Type(name) => {
                 let held = standing.of_type(name);
-                if let Some(stored) = held.and_then(|held| held.stored_in.first()) {
-                    let column = Object::Column(stored.table.clone(), stored.column.clone());
-                    let column = column.said(reading);
-                    let why = format!("{column} is stored in it. Drop that first: --drop {column}");
-                    return Err(self.refused(nth, why));
-                }
                 held.map(|held| (labels::drop_type(reading, held), "dropped"))
             }
         };

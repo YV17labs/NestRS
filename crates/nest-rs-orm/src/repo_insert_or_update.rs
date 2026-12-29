@@ -12,7 +12,7 @@ use crate::error::RepoError;
 use crate::insertion::Insertion;
 use crate::repo_insert::RepoInsert;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged};
+use crate::repo_write::{RepoWrite, unknown};
 use crate::upsertion::Upsertion;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
@@ -120,7 +120,8 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             });
         }
         let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let upsert = self.statement()?;
+        let mut upsert = self.statement()?;
+        let asked = upsert.take_references();
         let read = |row: &mut RowReader<'_>| -> Result<_, EngineError> {
             Ok((E::read(row)?, row.read::<bool>()?, row.is_kept()?))
         };
@@ -133,9 +134,9 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             // The row it met is not its caller's to update: the plain insert says which key it
             // broke.
             None => {
+                unknown(lease, self.insert.scope, entity, asked).await?;
                 let plain = self.insert.statement()?;
-                let new = lease.inserted(plain, entity, judged::<E>).await?;
-                self.insert.kept(new).map(Upsertion::New)
+                self.insert.sent(lease, plain).await.map(Upsertion::New)
             }
         };
         write.run(work).await

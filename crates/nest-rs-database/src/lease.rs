@@ -154,23 +154,6 @@ impl Lease {
         Ok(tally.unwrap_or_default())
     }
 
-    /// What `read` makes of the one row of `entity` that `statement` inserts.
-    pub async fn inserted<T>(
-        &mut self,
-        statement: Statement,
-        entity: &'static EntityInfo,
-        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
-    ) -> Result<T, EngineError> {
-        let one = |mut rows: Vec<T>| {
-            rows.pop().ok_or_else(|| {
-                let name = entity.name;
-                let said = format!("a trigger of its table kept the row of `{name}` out");
-                EngineError::met(ErrorClass::Refused, said)
-            })
-        };
-        self.checked(statement, read, one).await
-    }
-
     /// What `check` makes of the rows `statement` answers, each as `read` reads it.
     async fn checked<T, A>(
         &mut self,

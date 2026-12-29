@@ -3,12 +3,13 @@
 
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use nest_rs_database::__private::{
     ColumnName, EntityInfo, ErasedCondition, Reaches, RowFilter, Value,
 };
 
-use crate::ability::{Ability, all_setting};
+use crate::ability::{Ability, RuleSet, all_setting};
 use crate::action::Action;
 
 /// One grant or denial on the rows of the entity its set keeps it under.
@@ -143,12 +144,25 @@ pub fn row_condition(
     action: Action,
     entity: &'static EntityInfo,
 ) -> Option<ErasedCondition> {
-    let each = ability.sets().flat_map(|set| {
-        let actions = set.actions_at_site(action, entity.id).iter();
-        actions.map(|&action| {
-            let standing = set.rows.held(action, entity.id, &[], RowRule::standing);
-            standing.ok().flatten()
-        })
+    let each = ability.sets().map(|set| standing(set, action, entity));
+    each.collect::<Option<_>>().map(ErasedCondition::all)
+}
+
+/// What a row of `entity` meets for each rule set of `ability` to let its caller read it, in their
+/// order: nothing meets that of one with no grant opening it.
+pub fn read_by_each(ability: &Ability, entity: &'static EntityInfo) -> Vec<ErasedCondition> {
+    let read = |set: &Arc<RuleSet>| standing(set, Action::Read, entity);
+    let each = ability.sets().map(read);
+    each.map(|read| read.unwrap_or_else(ErasedCondition::never))
+        .collect()
+}
+
+/// What `set` asks of a row of `entity` as it stands, for `action` to reach it.
+fn standing(set: &RuleSet, action: Action, entity: &'static EntityInfo) -> Option<ErasedCondition> {
+    let actions = set.actions_at_site(action, entity.id).iter();
+    let each = actions.map(|&action| {
+        let standing = set.rows.held(action, entity.id, &[], RowRule::standing);
+        standing.ok().flatten()
     });
     each.collect::<Option<_>>().map(ErasedCondition::all)
 }
@@ -177,7 +191,6 @@ pub fn written_rows(
     let each: Option<Vec<_>> = all_setting(columns, readings)?.into_iter().collect();
     let Some(each) = each else { return Ok(None) };
     let (found, left) = each.into_iter().unzip();
-    let left = ErasedCondition::all(left);
     Ok(Some(
         RowFilter::scoped(ErasedCondition::all(found), reaches).leaving(left),
     ))

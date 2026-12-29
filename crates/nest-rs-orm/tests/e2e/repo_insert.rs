@@ -1,14 +1,19 @@
 //! Covers `src/repo_insert.rs`, `src/repo_insert_or_existing.rs` and
 //! `src/repo_insert_or_update.rs`: what an insert keeps for its caller, and which row it meets.
 
-use nest_rs_authz::{Ability, Action, Create, Read, Update};
+use nest_rs_authz::{Ability, Action, Create, Manage, Read, Update};
+use nest_rs_database::__private::BelongsTo;
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
-use nest_rs_orm_macros::{column_group, entity, expression};
+use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
+use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
+use crate::accounts::{self, ACCOUNTS, ExternalAccount};
 use crate::blog::{
-    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unit_under,
+    Author, Failed, For, NewPost, NewVote, Post, PostStatus, Vote, ability, forbidden, unit,
+    unit_under, unknown,
 };
 use crate::lab::Lab;
 
@@ -49,7 +54,6 @@ async fn a_row_is_kept_where_its_caller_may_create_it() {
     assert_eq!(news(&mut lab).await, 1);
     for (insert, refused) in [
         (post("a", 5), &["author_id"][..]),
-        (post("b", 2), &["author_id"]),
         (post("c", 1).set(Post::org_id, 2), &["org_id", "author_id"]),
     ] {
         let kept = unit(lab.pool(), ada(), async {
@@ -79,6 +83,244 @@ async fn a_row_is_kept_where_its_caller_may_create_it() {
     });
     let everyones = everyones.await.expect("a row");
     assert_eq!((everyones.id, everyones.org_id), (1, 2));
+}
+
+#[tokio::test]
+async fn a_key_out_of_reach_is_answered_as_one_that_is_not_there() {
+    let logs = LogCapture::install();
+    let mut lab = Lab::holding(BLOG).await;
+    // An author of org 2, a deleted one, and none.
+    for author in [3, 2, 999] {
+        // One no post holds, and one a post of org 2 does.
+        for slug in ["free", "p210"] {
+            let kept = unit(lab.pool(), ada(), async {
+                post("lost", 1).await?;
+                let refused = post(slug, author).await.map(drop);
+                let said = refused
+                    .as_ref()
+                    .expect_err("it is out of reach")
+                    .to_string();
+                assert_eq!(said, "author_id points to no row the caller may read");
+                assert_eq!(unknown(refused), ["author_id"]);
+                Ok(())
+            });
+            assert!(matches!(kept.await, Err(Failed::Unit(_))));
+        }
+    }
+    assert_eq!(news(&mut lab).await, 0);
+    // The operator is told of the one that stands.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    assert_eq!(said.len(), 2);
+    for (field, holds) in [
+        ("entity", "post"),
+        ("action", "create"),
+        ("columns", "author_id"),
+    ] {
+        assert_eq!(said[0].field(field).as_deref(), Some(holds));
+    }
+}
+
+/// The row met is answered or updated as its caller may, and is not the one its keys are asked of.
+#[tokio::test]
+async fn a_row_met_that_its_caller_reads_is_answered_whatever_the_keys_said() {
+    let mut lab = Lab::holding(BLOG).await;
+    let met = unit(lab.pool(), ada(), async {
+        post("p110", 3).or_existing(Post::slug).await
+    });
+    let Ok(Insertion::Existing(met)) = met.await else {
+        panic!("it was there");
+    };
+    assert_eq!(met.author_id, Some(1));
+    for slug in ["free", "p210"] {
+        let refused = unit(lab.pool(), ada(), async {
+            let met = post(slug, 3).or_existing(Post::slug).await;
+            assert_eq!(unknown(met), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    for slug in ["free", "p110", "p210"] {
+        let refused = unit(lab.pool(), ada(), async {
+            let met = post(slug, 3).or_update(Post::slug).set(Post::title, "New");
+            assert_eq!(unknown(met.await), ["author_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    assert_eq!(news(&mut lab).await, 0);
+}
+
+#[tokio::test]
+async fn an_aggregate_of_the_row_inserts_none_where_its_key_is_out_of_reach() {
+    let mut lab = Lab::holding(BLOG).await;
+    for (author, kept) in [(3, false), (1, true)] {
+        let written = unit(lab.pool(), ada(), async {
+            let count = expression!("'New' || (count(*) - count(*))::text" as String);
+            let written = post("count", author).set(Post::title, count).await;
+            if kept {
+                assert_eq!(written?.title, "New0");
+            } else {
+                assert_eq!(unknown(written), ["author_id"]);
+            }
+            Ok(())
+        });
+        assert_eq!(written.await.is_ok(), kept);
+        let counted = "SELECT count(*) FROM post WHERE slug = 'count'";
+        let counted: Vec<(i64,)> = lab.rows(counted).await;
+        assert_eq!(counted, [(i64::from(kept),)]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_a_trigger_keeps_out_is_no_success() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
+         CREATE TRIGGER nothing BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION nothing()",
+    )
+    .await;
+    // One that asks for its author, and one that asks for nothing.
+    for (author, since) in [
+        (
+            Some(1),
+            ", or a row it points to came into reach only since",
+        ),
+        (None, ""),
+    ] {
+        let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
+        let kept = unit(lab.pool(), of(), async {
+            let out = post("out", 1).set(Post::author_id, author).await.map(drop);
+            let said = "a trigger of its table kept the row of `Post` out";
+            assert_eq!(
+                out.expect_err("no row stands").to_string(),
+                format!("{said}{since}, so nothing it wrote is kept")
+            );
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))));
+    }
+}
+
+#[column_enum(type = "mood")]
+enum Mood {
+    Calm,
+}
+
+#[entity]
+struct Journal {
+    id: i64,
+    author_id: i64,
+    author: BelongsTo<Author>,
+    mood: Mood,
+}
+
+/// What a source writes takes the type of its column beside a key as it does without one.
+#[tokio::test]
+async fn a_text_of_the_source_goes_into_a_column_of_another_type_beside_a_key() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(
+        "CREATE TYPE mood AS ENUM ('calm'); CREATE TABLE journal (id bigint GENERATED BY DEFAULT \
+         AS IDENTITY PRIMARY KEY, author_id bigint NOT NULL REFERENCES author, mood mood NOT NULL)",
+    )
+    .await;
+    let writer = For::Caller(ability(|rules| {
+        rules.can(Create, Journal);
+        rules.can(Read, Author);
+    }));
+    let kept = unit(lab.pool(), writer, async {
+        let new = NewJournal {
+            author_id: 1,
+            mood: Mood::Calm,
+        };
+        let new = Repo::<Journal>::insert(new);
+        new.set(Journal::mood, expression!("'calm'" as Mood)).await
+    });
+    let kept = kept.await.expect("a journal");
+    assert_eq!((kept.id, kept.author_id, kept.mood), (1, 1, Mood::Calm));
+}
+
+/// The comments of the blog, whose relations another entity says.
+#[entity(table = "comment")]
+struct Note {
+    id: i64,
+    #[column(tenant)]
+    org_id: i64,
+    post_id: i64,
+    body: String,
+}
+
+#[tokio::test]
+async fn a_key_is_asked_for_whichever_entity_of_its_table_says_what_it_points_to() {
+    let lab = Lab::holding(BLOG).await;
+    let member = || {
+        For::Caller(ability(|rules| {
+            rules.can(Create, Vote);
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Author));
+            org.can((Create, Read), Note);
+        }))
+    };
+    let note = |post_id| {
+        Repo::<Note>::insert(NewNote {
+            post_id,
+            body: "said".into(),
+        })
+    };
+    let vote = |post_id, author_id| Repo::<Vote>::insert(NewVote { post_id, author_id });
+    let kept = unit(lab.pool(), member(), async {
+        let vote = vote(110, 1).await?;
+        assert_eq!((vote.post_id, vote.author_id), (110, 1));
+        note(110).await
+    });
+    let kept = kept.await.expect("a post of theirs");
+    assert_eq!((kept.org_id, kept.post_id, &*kept.body), (1, 110, "said"));
+    assert!(kept.id > 0);
+    for post in [210, 111, 999] {
+        let refused = unit(lab.pool(), member(), async {
+            assert_eq!(unknown(note(post).await), ["post_id"]);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+    for (post, author, columns) in [
+        (210, 1, &["post_id"][..]),
+        (110, 2, &["author_id"]),
+        (999, 3, &["post_id", "author_id"]),
+    ] {
+        let refused = unit(lab.pool(), member(), async {
+            assert_eq!(unknown(vote(post, author).await), columns);
+            Ok(())
+        });
+        assert!(matches!(refused.await, Err(Failed::Unit(_))));
+    }
+}
+
+/// Account 1, of org 1, is the 2 of another system, and account 2, of org 2, its 1.
+#[tokio::test]
+async fn a_row_is_looked_for_by_the_key_its_relation_points_to() {
+    let mut lab = Lab::new().await;
+    lab.execute(ACCOUNTS).await;
+    let holder = || {
+        For::Caller(ability(|rules| {
+            rules.can(Create, accounts::Badge);
+            rules.tenant(1).can(Read, ExternalAccount);
+        }))
+    };
+    let badge = |external_id| {
+        let badge = accounts::NewBadge { external_id };
+        // No table default numbers it.
+        Repo::<accounts::Badge>::insert(badge)
+    };
+    lab.execute("ALTER TABLE badge ALTER id ADD GENERATED BY DEFAULT AS IDENTITY")
+        .await;
+    let kept = unit(lab.pool(), holder(), async { badge(2).await });
+    assert_eq!(kept.await.expect("an account of theirs").external_id, 2);
+    let refused = unit(lab.pool(), holder(), async {
+        assert_eq!(unknown(badge(1).await), ["external_id"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
 }
 
 /// The slug of a post of org 2, of one whose author is banned, of one by a deleted author.
@@ -188,6 +430,7 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
     let apart = || {
         For::Caller(ability(|rules| {
             let mut org = rules.tenant(1);
+            org.can(Read, Author);
             org.can(Create, Post).when(Post::author_id.eq(1));
             org.can(Update, Post).when(Post::author_id.eq(3));
         }))
@@ -207,7 +450,7 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
     };
     assert_eq!(forbidden::<()>(Err(refused)), ["author_id"]);
     let reads = For::Caller(ability(|rules| {
-        rules.tenant(1).can((Read, Create), Post);
+        rules.tenant(1).can((Read, Create), (Author, Post));
     }));
     let held = unit(lab.pool(), reads, async { upsert("p110", 1).await });
     let held = held.await.map(drop);

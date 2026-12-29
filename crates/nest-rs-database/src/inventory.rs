@@ -74,6 +74,24 @@ fn relations(kept: impl Fn(Pointer) -> bool) -> Vec<Pointer> {
     relations
 }
 
+/// The columns of `entity` through which one of its rows may point to another, by their places, each
+/// with the relation it is the key of: its own, else the one another entity of its table says.
+pub(crate) fn keys(entity: &'static EntityInfo) -> Vec<(usize, Pointer)> {
+    let linked = nest_rs_core::inventory::iter::<LinkedEntity>().map(|LinkedEntity(info)| info());
+    let mut others: Vec<_> = linked.filter(|other| other.table == entity.table).collect();
+    others.sort_unstable_by_key(|other| (other.name, other.origin));
+    others.insert(0, entity);
+    let of = |(place, column): (usize, &ColumnInfo)| {
+        let said = |from: &&'static EntityInfo| {
+            let mut relations = from.relations.iter();
+            let by = relations.find(|by| from.columns[by.key].name == column.name)?;
+            Some((*from, by))
+        };
+        Some((place, others.iter().find_map(said)?))
+    };
+    entity.columns.iter().enumerate().filter_map(of).collect()
+}
+
 /// A column of a table, and the relations through which a row may point to one of it by that column.
 pub type Pointed = (&'static ColumnInfo, Vec<Pointer>);
 

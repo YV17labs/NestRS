@@ -1,6 +1,8 @@
 //! Covers `src/repo_insert.rs`: the row an insert writes for its caller, and what is refused of it
 //! before anything is sent.
 
+use std::collections::HashMap;
+
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::Create;
 use nest_rs_database::__private::target::ORM;
@@ -41,12 +43,22 @@ async fn sent(of: For, insert: Insert) -> Result<Statement, Failed> {
 }
 
 /// What `statement` gives the org, the author and the status of its row, in the words of the
-/// database.
+/// database: where it asks for the row a key points to, it names the columns it gives alone.
 fn filled(statement: &Statement) -> Vec<String> {
-    let (_, past) = statement.text().split_once(" VALUES (").expect("a row");
-    let (given, _) = past.split_once(") RETURNING ").expect("its answer");
-    let given: Vec<&str> = given.split(", ").collect();
-    let told = |place: usize| match given[place].strip_prefix('$') {
+    let (into, past) = statement
+        .text()
+        .split_once(" VALUES (")
+        .or_else(|| statement.text().split_once(" SELECT "))
+        .expect("a row");
+    let (given, _) = past
+        .split_once(" HAVING ")
+        .or_else(|| past.split_once(") RETURNING "))
+        .expect("its answer");
+    let (_, named) = into.split_once('(').expect("its columns");
+    let named = named.trim_end_matches(')').split(", ");
+    let given: HashMap<&str, &str> = named.zip(given.split(", ")).collect();
+    let given = |column: &str| given.get(column).copied().unwrap_or("DEFAULT");
+    let told = |column: &str| match given(column).strip_prefix('$') {
         Some(bound) => {
             let (at, _) = bound.split_once("::").expect("its type");
             let at: usize = at.parse().expect("a place");
@@ -57,9 +69,11 @@ fn filled(statement: &Statement) -> Vec<String> {
                 other => format!("{other:?}"),
             }
         }
-        None => given[place].to_owned(),
+        None => given(column).to_owned(),
     };
-    [1, 2, 5].map(told).to_vec()
+    [r#""org_id""#, r#""author_id""#, r#""status""#]
+        .map(told)
+        .to_vec()
 }
 
 #[tokio::test]

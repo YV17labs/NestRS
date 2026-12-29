@@ -145,6 +145,8 @@ mod outbox;
 #[cfg(feature = "postgres")]
 mod pool;
 #[cfg(feature = "postgres")]
+mod reference;
+#[cfg(feature = "postgres")]
 mod relation;
 #[cfg(feature = "postgres")]
 mod row_filter;
@@ -253,11 +255,12 @@ pub mod __private {
         module::{DatabaseModule, DatabaseSetup},
         order::{Nullable, Nulls, NullsSaid, Order, OrderBy, Said, Unsaid},
         pool::DatabasePool,
+        reference::Reference,
         relation::{
             BelongsTo, Emptied, FoundBy, OnDelete, Pointing, Relation, RelationInfo, cascade,
             set_null, target,
         },
-        row_filter::{Reaches, RowFilter},
+        row_filter::{Reaches, ReachesByEach, RowFilter},
         row_reader::RowReader,
         settable::{Granted, InGroup, Inserting, Kept, Settable, Whose},
         soft_deletable::{Erased, SoftDeletable},

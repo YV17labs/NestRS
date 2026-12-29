@@ -1,23 +1,34 @@
 //! [`RowFilter`] — which rows of a table a statement reaches, and what it may leave of them.
 
+use std::slice;
+
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
+use crate::value::Value;
 
 /// Which rows of a table a statement reaches, and what those a write leaves meet: what every
 /// function writing the name of one asks for, so that none is read, joined or written without it.
 #[derive(Clone)]
 pub struct RowFilter {
     pub(crate) own: ErasedCondition,
-    /// What a row a write leaves meets: `own`, where nothing else is said.
-    left: Option<ErasedCondition>,
+    /// What a row a write leaves meets, one for each policy of its caller: `own`, where nothing
+    /// else is said.
+    left: Option<Vec<ErasedCondition>>,
+    /// What each of those policies lets them read, in their order.
+    each: Option<ReachesByEach>,
+    /// Whether it asks nothing of who writes.
+    everyones: bool,
     pub(crate) deleted: Deleted,
     pub(crate) reaches: Reaches,
 }
 
 /// What its caller may read of a table a relation reaches, beside being live.
 pub type Reaches = fn(&'static EntityInfo) -> ErasedCondition;
+
+/// The same, by each of their policies.
+pub type ReachesByEach = fn(&'static EntityInfo) -> Vec<ErasedCondition>;
 
 /// Which rows a soft delete stamped are reached.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,22 +57,42 @@ impl RowFilter {
         Self {
             own,
             left: None,
+            each: None,
+            everyones: false,
             deleted: Deleted::Hidden,
             reaches,
         }
     }
 
-    /// The same rows, those a write leaves meeting `left`, and not what they are reached by.
-    pub fn leaving(self, left: ErasedCondition) -> Self {
+    /// The same rows, those a write leaves meeting each of `left`, one a policy, and not what they
+    /// are reached by.
+    pub fn leaving(self, left: Vec<ErasedCondition>) -> Self {
         Self {
             left: Some(left),
             ..self
         }
     }
 
+    /// The same rows, `each` saying what the policies of [`leaving`](Self::leaving) let their
+    /// caller read, one by one.
+    pub fn by_each(self, each: ReachesByEach) -> Self {
+        Self {
+            each: Some(each),
+            ..self
+        }
+    }
+
     /// Every live row, whoever asks, those a relation reaches included.
     pub fn unscoped() -> Self {
-        Self::scoped(ErasedCondition::always(), live_alone)
+        Self {
+            everyones: true,
+            ..Self::scoped(ErasedCondition::always(), live_alone)
+        }
+    }
+
+    /// Whether it asks nothing of who writes.
+    pub(crate) fn is_everyones(&self) -> bool {
+        self.everyones
     }
 
     /// The same rows, and the ones a soft delete stamped.
@@ -87,21 +118,44 @@ impl RowFilter {
 
     /// The columns of a row a write leaves that say whether it is kept.
     pub fn judged_by(&self) -> Vec<ColumnName> {
-        self.leaves().columns()
+        ErasedCondition::all(self.leaves().to_vec()).columns()
     }
 
     /// Whether the values `set` sets say alone that a write leaving them is not kept.
     pub fn excludes(&self, set: &Changeset) -> bool {
-        self.leaves().excludes(set)
+        self.leaves().iter().any(|left| left.excludes(set))
     }
 
-    fn leaves(&self) -> &ErasedCondition {
-        self.left.as_ref().unwrap_or(&self.own)
+    /// What the row of `target` that a row left points to meets, `column` being given its key,
+    /// `value`: to be read by each policy, but one that itself holds the row to that very value.
+    /// `None` where every one does.
+    pub(crate) fn asks_of(
+        &self,
+        target: &'static EntityInfo,
+        column: ColumnName,
+        value: &Value,
+    ) -> Option<ErasedCondition> {
+        let left = self.leaves();
+        let mut readings = match self.each {
+            Some(each) => each(target),
+            None => vec![(self.reaches)(target)],
+        };
+        // Told apart by their places alone, so none is excused where one is missing.
+        if readings.len() == left.len() {
+            let mut left = left.iter();
+            readings.retain(|_| !left.next().is_some_and(|left| left.holds(column, value)));
+        }
+        (!readings.is_empty()).then(|| ErasedCondition::all(readings))
+    }
+
+    fn leaves(&self) -> &[ErasedCondition] {
+        self.left.as_deref().unwrap_or(slice::from_ref(&self.own))
     }
 
     /// What a row a write leaves meets, apart from what it is reached by.
     pub(crate) fn split(mut self) -> (Self, ErasedCondition) {
-        let left = self.left.take().unwrap_or_else(|| self.own.clone());
+        let left = self.left.take().map(ErasedCondition::all);
+        let left = left.unwrap_or_else(|| self.own.clone());
         (self, left)
     }
 }

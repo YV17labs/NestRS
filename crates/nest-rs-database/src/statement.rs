@@ -6,6 +6,7 @@ use std::fmt;
 use crate::engine_error::{At, EngineError, ErrorClass};
 use crate::entity::EntityInfo;
 use crate::inventory;
+use crate::reference::Reference;
 use crate::sql::quoted;
 use crate::table;
 use crate::value::{SqlType, Value};
@@ -55,6 +56,8 @@ pub(crate) struct Binding {
     pub(crate) beside: Vec<SqlType>,
     /// Whether it holds SQL written out, which may call what writes.
     pub(crate) calls: bool,
+    /// The keys it gives a row, where it asks for what they point to.
+    pub(crate) references: Vec<Reference>,
 }
 
 impl Binding {
@@ -261,6 +264,13 @@ impl Statement {
     pub(crate) fn tallies(&self) -> bool {
         let tally = |bound: &Binding| bound.read.is_none() && !bound.beside.is_empty();
         self.bound.as_ref().is_some_and(tally)
+    }
+
+    /// The keys it gives a row, taken from it: where one points to no row it asked for, it wrote
+    /// nothing.
+    pub fn take_references(&mut self) -> Vec<Reference> {
+        let bound = self.bound.as_mut();
+        bound.map_or_else(Vec::new, |bound| std::mem::take(&mut bound.references))
     }
 
     /// The values bound, in the order of the text.

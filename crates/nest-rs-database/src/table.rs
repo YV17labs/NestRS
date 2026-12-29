@@ -10,7 +10,9 @@ use crate::condition::Node;
 use crate::criteria::Criteria;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::erased_condition::ErasedCondition;
-use crate::inventory::{Over, Pointed};
+use crate::expression::Expr;
+use crate::inventory::{self, Over, Pointed, Pointer};
+use crate::reference::Reference;
 use crate::relation::{Related, RelationInfo};
 use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Sql, operator, quoted};
@@ -19,14 +21,13 @@ use crate::timestamp::Timestamp;
 use crate::value::{Named, SqlType, Value};
 
 /// An entity's table, which no statement names but the ones reading and writing its rows.
-#[derive(Debug)]
 pub struct Table {
     name: &'static str,
     texts: OnceLock<Texts>,
+    keys: OnceLock<Vec<(usize, Pointer)>>,
 }
 
 /// The texts every statement of a table is made of, written once.
-#[derive(Debug)]
 struct Texts {
     /// Its name, quoted, after its schema's.
     table: String,
@@ -35,6 +36,8 @@ struct Texts {
     /// The table, as a statement of its own reads it.
     from: String,
     insert: String,
+    /// An insert, up to the columns it names.
+    into: String,
     /// Whether an upsert inserted the row it answers.
     inserted: String,
     update: String,
@@ -51,6 +54,7 @@ impl Table {
         Self {
             name,
             texts: OnceLock::new(),
+            keys: OnceLock::new(),
         }
     }
 }
@@ -59,6 +63,13 @@ impl Table {
 impl PartialEq for Table {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+    }
+}
+
+/// Its name alone: two entities may point to each other.
+impl fmt::Debug for Table {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Table({})", self.name)
     }
 }
 
@@ -90,6 +101,7 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
                 "INSERT INTO {table} AS {ROW} ({}) VALUES (",
                 names.join(", ")
             ),
+            into: format!("INSERT INTO {table} AS {ROW} ("),
             inserted: format!("old.\"{}\" IS NULL", entity.columns[entity.key[0]].name),
             update: format!("UPDATE {table} AS {ROW} SET "),
             delete: format!("DELETE FROM {table} AS {ROW}"),
@@ -98,6 +110,12 @@ fn texts(entity: &'static EntityInfo) -> &'static Texts {
             table,
         }
     })
+}
+
+/// The columns of `entity` through which one of its rows may point to another, by their places.
+pub(crate) fn keys(entity: &'static EntityInfo) -> &'static [(usize, Pointer)] {
+    let keys = &entity.table.keys;
+    keys.get_or_init(|| inventory::keys(entity))
 }
 
 impl Statement {
@@ -305,28 +323,78 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         true => filter.with_deleted(),
         false => filter,
     };
+    let found_by = entity.columns[entity.key[0]].name;
+    let to = |sql: &mut Sql| sql.off(points, |sql| sql.column(key));
+    stands(entity, &filter, (found_by, to), vec![condition], sql);
+}
+
+/// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside
+/// it, and meets `conditions`.
+fn stands(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    (column, holds): (ColumnName, impl FnOnce(&mut Sql)),
+    conditions: Vec<Node>,
+    sql: &mut Sql,
+) {
     sql.push("EXISTS (SELECT 1 FROM ");
     let row = sql.table(&texts(entity).table);
     sql.push(" WHERE ");
     sql.off(row, |sql| {
-        sql.column(entity.columns[entity.key[0]].name);
+        sql.column(column);
         sql.push(operator!("="));
-        sql.off(points, |sql| sql.column(key));
-        held(entity, &filter, vec![condition], " AND ", sql);
+        holds(sql);
+        held(entity, filter, conditions, " AND ", sql);
     });
     sql.push(")");
+}
+
+/// Write whether a row that `filter` reaches is the one `reference` points to.
+fn pointed(reference: &Reference, filter: &RowFilter, sql: &mut Sql) {
+    let value = |sql: &mut Sql| {
+        sql.writes(Some(reference.place));
+        sql.bind(reference.value.clone());
+        sql.writes(None);
+    };
+    let found = (reference.by.1.found_by().name, value);
+    stands(reference.target(), filter, found, Vec::new(), sql);
+}
+
+/// Keep a write to where each of `references` points to a row it may, `joint` standing before the
+/// first.
+fn asking(references: &[Reference], mut joint: &'static str, sql: &mut Sql) {
+    for reference in references {
+        sql.push(joint);
+        pointed(reference, &reference.reaches(), sql);
+        joint = " AND ";
+    }
+}
+
+impl Statement {
+    /// The one answering, of each of `references`, keys given to a row of `entity`, whether it
+    /// points to a row it may, then whether it points to a live one.
+    pub fn referenced(entity: &'static EntityInfo, references: &[Reference]) -> Self {
+        let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        let mut joint = "";
+        for reference in references {
+            for filter in [reference.reaches(), RowFilter::unscoped()] {
+                sql.push(joint);
+                sql.answers(SqlType::Bool);
+                pointed(reference, &filter, &mut sql);
+                joint = ", ";
+            }
+        }
+        sql.ended(Kind::Read, "SELECT")
+    }
 }
 
 impl Statement {
     /// The one inserting `row`, which `filter` says how its caller may leave: it answers the row,
     /// and whether it is kept.
     pub fn insert(entity: &'static EntityInfo, filter: RowFilter, row: Changeset) -> Self {
-        answering(
-            entity,
-            filter.split().1,
-            "INSERT",
-            inserting(entity, row, &[]),
-        )
+        let references = Reference::all(entity, &filter, &row, None);
+        let sql = inserting(entity, row, &[], references);
+        answering(entity, filter.split().1, "INSERT", sql)
     }
 
     /// The same, and nothing where a live row holds what it gives `key`.
@@ -336,7 +404,8 @@ impl Statement {
         row: Changeset,
         key: &[ColumnName],
     ) -> Self {
-        let mut sql = inserting(entity, row, key);
+        let references = Reference::all(entity, &filter, &row, None);
+        let mut sql = inserting(entity, row, key, references);
         sql.push(" DO NOTHING");
         answering(entity, filter.split().1, "INSERT", sql)
     }
@@ -355,7 +424,8 @@ impl Statement {
         let texts = texts(entity);
         let (said, mut unsaid) = (row.said(entity), Vec::from_iter(entity.columns));
         unsaid.retain(|column| column.nullable && !said.contains(&column.field));
-        let mut sql = inserting(entity, row, key);
+        let references = Reference::all(entity, &filter, &row, None);
+        let mut sql = inserting(entity, row, key, references);
         sql.gives(unsaid);
         sql.push(" DO UPDATE SET ");
         sets(entity, changes, &mut sql);
@@ -683,30 +753,68 @@ const DELETED: &str = "a row is met among the live ones, and this one is inserte
                        insert it alone";
 
 /// The insert of `row`, a column it does not set being the database's to give, up to what it
-/// does where a live row holds what it gives `key`, if any is named.
-fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]) -> Sql {
+/// does where a live row holds what it gives `key`, if any is named. It inserts nothing where one of
+/// `references` points to no row it may.
+fn inserting(
+    entity: &'static EntityInfo,
+    mut row: Changeset,
+    key: &[ColumnName],
+    references: Vec<Reference>,
+) -> Sql {
     let texts = texts(entity);
-    let mut sql = Sql::starting(entity, entity.table.name, &texts.insert);
-    let mut joint = "";
-    for (place, column) in entity.columns.iter().enumerate() {
-        sql.push(joint);
-        sql.writes(Some(place));
+    let given = entity.columns.iter().enumerate().map(|(place, column)| {
         let met = key.contains(&column.name);
         let deleted = !key.is_empty() && entity.deleted_at == Some(place);
+        let refused = |why| Some(Expr::Value(Value::Refused(SqlType::Text, why)));
         match row.take(column.name).next() {
-            Some(change) if deleted && !change.is_null() => {
-                sql.bind(Value::Refused(SqlType::Text, DELETED));
-            }
-            Some(change) if met && change.is_null() => {
-                sql.bind(Value::Refused(SqlType::Text, NULL));
-            }
-            Some(change) => change.to.write(&mut sql),
-            None if met => sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN)),
-            None => sql.push("DEFAULT"),
+            Some(change) if deleted && !change.is_null() => refused(DELETED),
+            Some(change) if met && change.is_null() => refused(NULL),
+            Some(change) => Some(change.to),
+            None if met => refused(NOT_GIVEN),
+            None => None,
         }
-        joint = ", ";
+    });
+    let given: Vec<Option<Expr>> = given.collect();
+    let mut joint = "";
+    let mut sql;
+    if references.is_empty() {
+        sql = Sql::starting(entity, entity.table.name, &texts.insert);
+        for (place, given) in given.into_iter().enumerate() {
+            sql.push(joint);
+            sql.writes(Some(place));
+            match given {
+                Some(given) => given.write(&mut sql),
+                None => sql.push("DEFAULT"),
+            }
+            joint = ", ";
+        }
+        sql.push(")");
+    } else {
+        // A row of `VALUES` takes no condition, and a `SELECT` no `DEFAULT`.
+        sql = Sql::starting(entity, entity.table.name, &texts.into);
+        for (column, _) in entity
+            .columns
+            .iter()
+            .zip(&given)
+            .filter(|(_, given)| given.is_some())
+        {
+            sql.push(joint);
+            sql.name(column.name);
+            joint = ", ";
+        }
+        joint = ") SELECT ";
+        for (place, given) in given.into_iter().enumerate() {
+            let Some(given) = given else { continue };
+            sql.push(joint);
+            sql.writes(Some(place));
+            given.write(&mut sql);
+            joint = ", ";
+        }
+        sql.writes(None);
+        // An aggregate a caller's SQL calls answers a row whatever a `WHERE` says.
+        asking(&references, " HAVING ", &mut sql);
+        sql.points(references);
     }
-    sql.push(")");
     if !key.is_empty() {
         joint = " ON CONFLICT (";
         for column in key {

@@ -12,7 +12,7 @@ use nest_rs_orm::__private::{Repo, RepoError};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
 
-use crate::blog::{For, ability, unit};
+use crate::blog::{Failed, For, ability, unit, unknown};
 use crate::lab::Lab;
 
 #[column_enum(type = "stage")]
@@ -316,6 +316,13 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         Ok::<_, RepoError>(())
     });
     written.await.expect("a parcel of theirs");
+    let refused = unit(pool.clone(), seven(), async {
+        let mut inside = new("sack", "D");
+        inside.inside = Some("lid".into());
+        assert_eq!(unknown(Repo::insert(inside).await), ["inside"]);
+        Ok(())
+    });
+    assert!(matches!(refused.await, Err(Failed::Unit(_))));
     // What is inside the crate goes with it and comes back, but the box, whose lid was deleted.
     let left_live = |back: bool| {
         unit(pool.clone(), seven(), async move {

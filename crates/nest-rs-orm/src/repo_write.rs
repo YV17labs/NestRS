@@ -2,8 +2,8 @@
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Criteria, EngineError, Entity, EntityInfo, Lease, RowFilter, RowReader, Statement, UnitTurn,
-    Value,
+    Criteria, EngineError, Entity, EntityInfo, Lease, Reference, RowFilter, RowReader, Statement,
+    UnitTurn, Value,
 };
 
 use crate::error::RepoError;
@@ -64,6 +64,31 @@ pub(crate) async fn unfound(
         Err(met) => return met.into(),
     }
     RepoError::NotFound
+}
+
+/// Why a write of `entity` that wrote no row did not, where one of `asked`, the keys it gives, points
+/// to no row it may. A read of their own tells, which a write that wrote never pays for.
+pub(crate) async fn unknown(
+    lease: &mut Lease,
+    scope: RepoScope,
+    entity: &'static EntityInfo,
+    asked: Vec<Reference>,
+) -> Result<(), RepoError> {
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let read = Statement::referenced(entity, &asked);
+    let stand = |row: &mut RowReader<'_>| {
+        let each = asked.iter().map(|_| Ok((row.read()?, row.read()?)));
+        each.collect::<Result<Vec<(bool, bool)>, EngineError>>()
+    };
+    let stand = lease.answered(read, stand).await?.pop().unwrap_or_default();
+    let missing = asked.into_iter().zip(stand);
+    let missing = missing.filter_map(|(key, (reached, live))| (!reached).then_some((key, live)));
+    match missing.collect::<Vec<_>>() {
+        missing if missing.is_empty() => Ok(()),
+        missing => Err(scope.unknown(entity, &missing)),
+    }
 }
 
 /// `key` as a line names a row by it: a `Uuid` and a number do, and anything else is the row's own

@@ -1,0 +1,110 @@
+//! [`Reference`] — a key a write gives a row, and what the row it points to must meet.
+
+use std::fmt;
+
+use crate::changeset::Changeset;
+use crate::column_name::ColumnName;
+use crate::entity::EntityInfo;
+use crate::erased_condition::ErasedCondition;
+use crate::expression::Expr;
+use crate::inventory::Pointer;
+use crate::row_filter::{RowFilter, live_alone};
+use crate::table;
+use crate::value::Value;
+
+/// A key a write gives a row, and what the one it points to must meet.
+#[derive(Clone)]
+pub struct Reference {
+    entity: &'static EntityInfo,
+    /// The key's, among the columns of `entity`.
+    pub(crate) place: usize,
+    pub(crate) value: Value,
+    /// The relation it is the key of, and the entity that one is of.
+    pub(crate) by: Pointer,
+    readable: ErasedCondition,
+}
+
+const COMPUTED: &str = "a key is checked as the value given, and this one is computed: give its \
+                        value, or write it with `unscoped()`";
+
+impl Reference {
+    /// Those of what `changes` gives a row of `entity`, `insert` being what the insert it stands
+    /// beside gives a new one: every write of a row asks for them here.
+    pub(crate) fn all(
+        entity: &'static EntityInfo,
+        filter: &RowFilter,
+        changes: &Changeset,
+        insert: Option<&Changeset>,
+    ) -> Vec<Self> {
+        let of = |&(place, by): &(usize, Pointer)| {
+            let column = &entity.columns[place];
+            let given = match changes.whole(column.name)? {
+                // One that may be null and nobody said is given as a null.
+                Expr::Given(other) => {
+                    let mut columns = entity.columns.iter();
+                    let null = columns.any(|column| column.nullable && column.name == *other);
+                    let said = |insert: &&Changeset| !null || insert.says(*other);
+                    insert.filter(said)?.whole(*other)?
+                }
+                given => given,
+            };
+            let value = match given {
+                Expr::Value(Value::Null(_) | Value::Refused(..)) => return None,
+                Expr::Value(value) => value.clone(),
+                _ if filter.is_everyones() => return None,
+                _ => Value::Refused(column.sql, COMPUTED),
+            };
+            let (target, found_by) = ((by.1.target)(), by.1.found_by().name);
+            let itself = |found: &Expr| matches!(found, Expr::Value(found) if *found == value);
+            if target.table == entity.table && changes.whole(found_by).is_some_and(itself) {
+                return None;
+            }
+            let given = changes.says(column.name) || column.granted;
+            if filter.is_everyones() || !given {
+                return None;
+            }
+            Some(Self {
+                entity,
+                place,
+                readable: filter.asks_of(target, column.name, &value)?,
+                value,
+                by,
+            })
+        };
+        table::keys(entity).iter().filter_map(of).collect()
+    }
+
+    /// Its column.
+    pub fn column(&self) -> ColumnName {
+        self.entity.columns[self.place].name
+    }
+
+    /// The entity it points to.
+    pub fn target(&self) -> &'static EntityInfo {
+        (self.by.1.target)()
+    }
+
+    /// Whether its writer may point to no row at all.
+    pub fn reaches_none(&self) -> bool {
+        self.readable.is_never()
+    }
+
+    /// The rows it may point to.
+    pub(crate) fn reaches(&self) -> RowFilter {
+        RowFilter::scoped(self.readable.clone(), live_alone)
+    }
+}
+
+/// The same row asked for, for the same column.
+impl PartialEq for Reference {
+    fn eq(&self, other: &Self) -> bool {
+        self.place == other.place && self.value == other.value && self.readable == other.readable
+    }
+}
+
+/// Its column alone: a key may be a value nobody is to read.
+impl fmt::Debug for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Reference({})", self.column())
+    }
+}

@@ -14,7 +14,7 @@ use crate::insertion::Insertion;
 use crate::repo_insert_or_existing::RepoInsertOrExisting;
 use crate::repo_insert_or_update::RepoInsertOrUpdate;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged};
+use crate::repo_write::{RepoWrite, judged, unknown};
 
 /// One row of `E` to insert: what its caller gives, and beside it its key, its dates, its defaults
 /// and, in the columns marked `granted` or `tenant` alone, the one value their grants hold each to.
@@ -150,13 +150,33 @@ impl<E: Entity, W> RepoInsert<E, W> {
         }
     }
 
+    /// The row `insert` writes, or why it wrote none.
+    pub(crate) async fn sent(
+        &self,
+        lease: &mut Lease,
+        mut insert: Statement,
+    ) -> Result<E, RepoError> {
+        let (entity, asked) = (E::info(), insert.take_references());
+        if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
+            return self.kept(new);
+        }
+        let since = match asked.is_empty() {
+            true => "",
+            false => ", or a row it points to came into reach only since",
+        };
+        unknown(lease, self.scope, entity, asked).await?;
+        let name = entity.name;
+        Err(RepoError::other(format!(
+            "a trigger of its table kept the row of `{name}` out{since}, so nothing it wrote is kept"
+        )))
+    }
+
     async fn run(self) -> Result<E, RepoError> {
         let write = RepoWrite::begin().await?;
         let insert = self.statement()?;
-        let work = async |lease: &mut Lease| {
-            self.kept(lease.inserted(insert, E::info(), judged::<E>).await?)
-        };
-        write.run(work).await
+        write
+            .run(async |lease: &mut Lease| self.sent(lease, insert).await)
+            .await
     }
 
     /// Insert it, unless a live row holds what it gives `key`: that one is then answered as it
@@ -173,8 +193,9 @@ impl<E: Entity, W> RepoInsert<E, W> {
         held.holding(&row, key);
         let work = async |lease: &mut Lease| {
             for _ in 0..2 {
-                let insert =
+                let mut insert =
                     Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
+                let asked = insert.take_references();
                 if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
                     return self.kept(new).map(Insertion::New);
                 }
@@ -182,6 +203,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 if let Some(met) = lease.one(met, entity, E::read).await? {
                     return Ok(Insertion::Existing(met));
                 }
+                unknown(lease, self.scope, entity, asked).await?;
                 let hidden = Statement::hidden(entity, reached.clone(), held.clone());
                 let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
                 if hidden.contains(&true) {
@@ -189,8 +211,7 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 }
             }
             let plain = Statement::insert(entity, allowed, row);
-            let new = lease.inserted(plain, entity, judged::<E>).await?;
-            self.kept(new).map(Insertion::New)
+            self.sent(lease, plain).await.map(Insertion::New)
         };
         write.run(work).await
     }

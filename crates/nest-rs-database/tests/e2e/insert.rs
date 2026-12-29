@@ -6,9 +6,12 @@ use nest_rs_orm::__private::{Repo, RepoInsert};
 use crate::harness::{OnLease as _, Post, define, new, posts};
 
 /// What `insert` answers on a lease its test holds, past the unit of work `Repo` runs it in.
-async fn inserted(insert: RepoInsert<Post, ()>, lease: &mut Lease) -> Result<Post, EngineError> {
+async fn inserted(
+    insert: RepoInsert<Post, ()>,
+    lease: &mut Lease,
+) -> Result<Option<Post>, EngineError> {
     let insert = insert.statement().expect("nobody's rules are read");
-    lease.inserted(insert, Post::info(), Post::read).await
+    lease.one(insert, Post::info(), Post::read).await
 }
 
 async fn unread(insert: RepoInsert<Post, ()>, lease: &mut Lease) -> String {
@@ -39,15 +42,4 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     let undone = undone.expect_err("one of its rows is missing");
     assert_eq!(undone.class(), ErrorClass::TransactionAborted);
     assert_eq!(rows().all_on(lease).await.expect("it reads"), []);
-
-    define(
-        lease,
-        "CREATE FUNCTION nothing() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
-         CREATE TRIGGER nothing BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION nothing()",
-    )
-    .await;
-    assert_eq!(
-        unread(insert(), lease).await,
-        "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
-    );
 }

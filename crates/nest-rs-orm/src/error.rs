@@ -30,6 +30,15 @@ pub enum RepoError {
         /// nor where no grant opens the entity.
         columns: Vec<String>,
     },
+    /// A key the write gives points to no row its caller may read: one that is not there, that is
+    /// deleted, or that a policy of theirs withholds, which of them they are never told. Nothing of
+    /// it is kept, and its unit commits nothing after it.
+    #[error("{} to no row the caller may read", pointing(.columns))]
+    #[non_exhaustive]
+    UnknownReference {
+        /// The keys that do, as their table names them.
+        columns: Vec<String>,
+    },
     /// A unique key refused the write.
     #[error("{0}")]
     UniqueViolation(Diagnostics),
@@ -65,6 +74,15 @@ fn not_theirs(columns: &[String]) -> String {
         [] => "the caller may not write the row".to_owned(),
         columns => format!("the caller may not write {}", columns.join(", ")),
     }
+}
+
+fn pointing(columns: &[String]) -> String {
+    let point = if columns.len() == 1 {
+        "points"
+    } else {
+        "point"
+    };
+    format!("{} {point}", columns.join(", "))
 }
 
 impl RepoError {

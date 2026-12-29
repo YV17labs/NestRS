@@ -10,6 +10,7 @@
 //! database compares — is left undecided, and the row's judgement says what
 //! that means for it.
 
+use std::any::Any;
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
@@ -374,6 +375,63 @@ impl<E: EntityTrait> Predicate<E> {
             Predicate::Or(parts) => Truth::any(parts.iter().map(|p| p.decide(model, invented))),
             Predicate::Not(inner) => inner.decide(model, invented).not(),
         }
+    }
+}
+
+/// A [`when`](crate::RuleSpec::when) predicate with its entity erased, so a rule on
+/// any [`Subject`](crate::Subject) carries one; lowered to SQL only when its rule materializes.
+pub(crate) trait ErasedPredicate: Any + Send + Sync {
+    /// Whether it holds the `Deny` a rejected relation leaves, at any depth.
+    fn malformed(&self) -> bool;
+
+    /// Whether it holds for every row by its shape, so it narrows nothing.
+    fn is_always(&self) -> bool;
+
+    /// Why a text it writes would not stay where the scope writes it, if one would not.
+    fn uncontained(&self) -> Option<Uncontained>;
+
+    fn condition(&self) -> Condition;
+
+    /// Whether `other`, of the same condition, is on the same entity and pins the same columns:
+    /// `is_null` renders as `eq` of a `NULL` does, and pins none.
+    fn pins_as(&self, other: &dyn ErasedPredicate) -> bool;
+}
+
+impl<E> ErasedPredicate for Predicate<E>
+where
+    E: EntityTrait,
+    E::Column: Send + Sync + 'static,
+{
+    fn malformed(&self) -> bool {
+        Predicate::malformed(self)
+    }
+
+    fn is_always(&self) -> bool {
+        self.holds_for_every_row()
+    }
+
+    fn uncontained(&self) -> Option<Uncontained> {
+        Predicate::uncontained(self)
+    }
+
+    fn condition(&self) -> Condition {
+        self.to_condition()
+    }
+
+    fn pins_as(&self, other: &dyn ErasedPredicate) -> bool {
+        let read = |predicate: &Self| {
+            let (mut pinned, mut constrained) = (Vec::new(), Vec::new());
+            predicate.pins(&mut pinned, &mut constrained);
+            let pinned = pinned
+                .into_iter()
+                .map(|(column, value)| (column.as_str(), value));
+            let constrained = constrained.iter().map(IdenStatic::as_str);
+            (pinned.collect::<Vec<_>>(), constrained.collect::<Vec<_>>())
+        };
+        let other: &dyn Any = other;
+        other
+            .downcast_ref::<Self>()
+            .is_some_and(|other| read(self) == read(other))
     }
 }
 

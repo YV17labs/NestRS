@@ -12,7 +12,7 @@ use sea_orm::{EntityTrait, IdenStatic, Iterable, Value};
 
 use crate::action::Action;
 use crate::error::ColumnsRefused;
-use crate::predicate::{Predicate, Truth, no_row, nothing_invented};
+use crate::predicate::{ErasedPredicate, Predicate, Truth, no_row, nothing_invented};
 
 /// The `(entity, action)` pairs whose pushed rows an undecidable rule already
 /// refused, so a stream refusing every item files one line, not one per item.
@@ -150,19 +150,17 @@ impl Rule {
 /// factory wrote, or two of its own conjoined.
 pub(crate) enum When {
     /// A `Predicate` of the rule's keyed subject.
-    Predicate(Arc<dyn Any + Send + Sync>),
+    Predicate(Arc<dyn ErasedPredicate>),
     /// Two narrowings a row meets only by meeting both.
     Both(Arc<When>, Arc<When>),
 }
 
 /// Read beside the [`Rule`]'s condition alone, which says every column and value: what is left is
-/// whose predicate each is.
+/// whose predicate each is, and what it pins.
 impl PartialEq for When {
     fn eq(&self, other: &When) -> bool {
         match (self, other) {
-            (When::Predicate(mine), When::Predicate(theirs)) => {
-                (**mine).type_id() == (**theirs).type_id()
-            }
+            (When::Predicate(mine), When::Predicate(theirs)) => mine.pins_as(&**theirs),
             (When::Both(mine, theirs), When::Both(other_mine, other_theirs)) => {
                 mine == other_mine && theirs == other_theirs
             }
@@ -1382,35 +1380,6 @@ mod tests {
     }
 
     #[test]
-    fn two_spellings_of_a_null_read_alike_and_the_equated_one_alone_pins_it() {
-        let writing = |rule: fn(&mut crate::AbilityBuilder)| {
-            let mut b = crate::AbilityBuilder::new();
-            rule(&mut b);
-            held(b)
-        };
-        let equated = writing(|b| {
-            b.can(Action::Create, post::Entity)
-                .when(|p| p.eq(post::Column::ParentId, None::<i32>));
-        });
-        let tested = writing(|b| {
-            b.can(Action::Create, post::Entity)
-                .when(|p| p.is_null(post::Column::ParentId));
-        });
-
-        assert_eq!(equated.times(written(&tested)), 1);
-        assert_eq!(
-            pins(&equated),
-            [("parent_id", sea_orm::Value::from(None::<i32>))]
-        );
-        assert!(pins(&tested).is_empty());
-        let both = equated.narrowed_to(&tested);
-        assert!(pins(&both).is_empty(), "the two disagree");
-        for ability in [&equated, &tested, &both] {
-            assert!(ability.can::<post::Entity>(Action::Create, &a_post()));
-        }
-    }
-
-    #[test]
     fn a_relational_grant_widens_no_field_set_a_decided_grant_narrows() {
         let mut b = crate::AbilityBuilder::new();
         b.can(Action::Read, post::Entity)
@@ -2187,6 +2156,47 @@ mod tests {
                     named(&refused).is_empty(),
                     "no scope opens what one refuses",
                 );
+            }
+        }
+    }
+
+    /// The grants of each pair are one condition in SQL, and the first of each alone pins the
+    /// column it equates.
+    #[test]
+    fn a_column_one_rule_set_tests_is_pinned_by_no_other_however_often_that_one_is_held() {
+        type Writing = fn(PredicateBuilder<post::Entity>) -> Predicate<post::Entity>;
+        let writing =
+            |rule: Writing| building(|b| drop(b.can(Action::Create, post::Entity).when(rule)));
+        let spelled: [(Writing, Writing); 2] = [
+            (
+                |p| p.eq(post::Column::ParentId, None::<i32>),
+                |p| p.is_null(post::Column::ParentId),
+            ),
+            (
+                |p| p.eq(post::Column::OrgId, 7),
+                |p| p.any([p.eq(post::Column::OrgId, 7)]),
+            ),
+        ];
+        for (equated, tested) in spelled {
+            let (equated, tested) = (|| writing(equated), || writing(tested));
+            assert_eq!(pins(&equated()).len(), 1);
+            assert_eq!(
+                sql(&equated(), Action::Create),
+                sql(&tested(), Action::Create)
+            );
+            let twice = equated().narrowed_to(&equated());
+            assert_eq!(pins(&twice).len(), 1);
+            for both in [
+                equated().narrowed_to(&tested()),
+                twice.narrowed_to(&tested()),
+                tested().narrowed_to(&tested()).narrowed_to(&equated()),
+            ] {
+                assert_eq!(
+                    pins(&both),
+                    [],
+                    "one grant leaves the column to the re-check"
+                );
+                assert!(both.can::<post::Entity>(Action::Create, &a_post()));
             }
         }
     }

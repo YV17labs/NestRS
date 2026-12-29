@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use nest_rs_core::__private::Holds;
+use nest_rs_core::__private::{Holds, RowProbe};
 
 use crate::link::set_next_link;
 use crate::response::{IntoResponse, Response};
@@ -76,7 +76,7 @@ struct NextPage {
 }
 
 impl<T> Holds<HttpView> for Paginated<T> {
-    type Held = T;
+    type Held<Rest: Default> = RowProbe<T, HttpView, Rest>;
 }
 
 impl<T: IntoResponse> IntoResponse for Paginated<T> {

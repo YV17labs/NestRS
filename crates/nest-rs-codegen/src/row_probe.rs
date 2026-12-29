@@ -15,8 +15,8 @@ use syn::{GenericArgument, Ident, PathArguments, Type, TypeParamBound};
 
 use crate::inject::lifetimes_static;
 
-/// How many types deep each one an answer spells is opened.
-const OPENED: usize = 8;
+/// How many of the types held by each one an answer spells are asked, a tuple's members each.
+const OPENED: usize = 16;
 
 /// An associated function, compiled and never called, asking of every type
 /// `answers` spells on `edge`, its view, whether it is a row or holds one; placed in an
@@ -65,7 +65,7 @@ fn asked_of(ty: &TokenStream, edge: &TokenStream, at: Span, opened_at: Span) -> 
         row.answered();
     };
     let opened = quote_spanned! {opened_at=>
-        let row = row.held();
+        let row = row.next();
         row.answered();
     };
     let opened = std::iter::repeat_n(opened, OPENED);

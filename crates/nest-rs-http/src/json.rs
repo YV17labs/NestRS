@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use http::{HeaderValue, StatusCode};
-use nest_rs_core::__private::Holds;
+use nest_rs_core::__private::{Holds, RowProbe};
 use nest_rs_core::DecodeError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -139,7 +139,7 @@ impl<'a, T: DeserializeOwned> FromRequest<'a> for Json<T> {
 }
 
 impl<T> Holds<HttpView> for Json<T> {
-    type Held = T;
+    type Held<Rest: Default> = RowProbe<T, HttpView, Rest>;
 }
 
 impl<T: Serialize + Send> IntoResponse for Json<T> {

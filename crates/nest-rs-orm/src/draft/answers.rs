@@ -16,53 +16,59 @@ use super::standing::StandingKey;
 use super::{columns, foreign_keys, indexes, labels, tables};
 use crate::ended::Ended;
 
-#[derive(Default)]
 pub(super) struct Answers {
-    given: Vec<Answer>,
-    /// What each is of, once it is found.
-    of: Vec<Option<Object>>,
-    /// Those done already.
-    done: Vec<bool>,
+    given: Vec<Given>,
     /// What each thing renamed was, and is.
     renamed: Vec<(Object, Object)>,
-    /// What a rename made, and the word for what it made it of.
-    became: Vec<(Object, String)>,
+}
+
+struct Given {
+    answer: Answer,
+    /// What it is of, once it is found.
+    of: Option<Object>,
+    done: bool,
+}
+
+impl Given {
+    fn is_to_leave(&self) -> bool {
+        !self.done && matches!(self.answer, Answer::Drop(_))
+    }
 }
 
 impl Answers {
     pub(super) fn new(given: &[Answer]) -> Self {
+        let given = given.iter().cloned().map(|answer| Given {
+            answer,
+            of: None,
+            done: false,
+        });
         Self {
-            given: given.to_vec(),
-            of: vec![None; given.len()],
-            done: vec![false; given.len()],
-            ..Self::default()
+            given: given.collect(),
+            renamed: Vec::new(),
         }
     }
 
     pub(super) fn keeps(&self, one: &Object) -> bool {
-        self.are(one, |answer| matches!(answer, Answer::Keep(_)))
+        self.are(one, |given| matches!(given.answer, Answer::Keep(_)))
     }
 
     pub(super) fn drops(&self, one: &Object) -> bool {
-        self.are(one, |answer| matches!(answer, Answer::Drop(_)))
+        self.are(one, |given| matches!(given.answer, Answer::Drop(_)))
     }
 
     /// Whether `one` is still to be dropped: another may bear its name once it is.
     pub(super) fn leaves(&self, one: &Object) -> bool {
-        let mut left = self.of.iter().zip(&self.given).zip(&self.done);
-        left.any(|((of, answer), done)| {
-            !done && of.as_ref() == Some(one) && matches!(answer, Answer::Drop(_))
-        })
+        self.are(one, Given::is_to_leave)
     }
 
-    fn are(&self, one: &Object, what: impl Fn(&Answer) -> bool) -> bool {
-        let mut answers = self.of.iter().zip(&self.given);
-        answers.any(|(of, answer)| of.as_ref() == Some(one) && what(answer))
+    fn are(&self, one: &Object, what: impl Fn(&Given) -> bool) -> bool {
+        let mut given = self.given.iter();
+        given.any(|given| given.of.as_ref() == Some(one) && what(given))
     }
 
     /// That `was` is `is` from now on.
     fn moved(&mut self, was: &Object, is: &Object) {
-        let found = self.of.iter_mut().flatten();
+        let found = self.given.iter_mut().filter_map(|given| given.of.as_mut());
         let before = self.renamed.iter_mut().map(|(_, now)| now);
         for one in found.chain(before).filter(|one| *one == was) {
             one.clone_from(is);
@@ -84,27 +90,25 @@ impl Drafting {
                 self.rename(nth, of).await?;
             }
         }
-        for nth in 0..self.answers.given.len() {
-            if !self.answers.done[nth] {
-                match (self.found(nth), &self.answers.given[nth]) {
-                    (Ok(of), _) => self.answered(nth, of)?,
-                    (Err(why), Answer::Rename(..)) => return Err(self.refused(nth, why)),
-                    // An index or a key may be called so once its column has its name.
-                    (Err(_), _) => {}
-                }
+        for nth in self.left() {
+            match (self.found(nth), &self.answers.given[nth].answer) {
+                (Ok(of), _) => self.answered(nth, of)?,
+                (Err(why), Answer::Rename(..)) => return Err(self.refused(nth, why)),
+                // An index or a key may be called so once its column has its name.
+                (Err(_), _) => {}
             }
         }
         for nth in self.renames() {
-            if let (false, Some(of)) = (self.answers.done[nth], self.answers.of[nth].clone()) {
+            if let Some(of) = self.answers.given[nth].of.clone() {
                 self.rename(nth, of).await?;
             }
         }
-        for nth in 0..self.answers.given.len() {
-            if !self.answers.done[nth] && self.answers.of[nth].is_none() {
+        for nth in self.left() {
+            if self.answers.given[nth].of.is_none() {
                 let of = self.found(nth).map_err(|why| self.refused(nth, why))?;
                 self.answered(nth, of)?;
             }
-            if let (false, Some(of)) = (self.answers.done[nth], &self.answers.of[nth]) {
+            if let Some(of) = &self.answers.given[nth].of {
                 self.is_free(nth, of)?;
             }
         }
@@ -129,15 +133,13 @@ impl Drafting {
         goes: impl Fn(&Object) -> bool,
     ) -> Result<(), Ended> {
         loop {
-            let left = (0..self.answers.given.len()).filter(|nth| !self.answers.done[*nth]);
-            let left = left.filter(|nth| matches!(self.answers.given[*nth], Answer::Drop(_)));
-            let left = left.filter_map(|nth| Some((self.answers.of[nth].clone()?, nth)));
-            let left = left.filter(|(of, _)| goes(of));
-            let next = left.min_by(|(one, _), (other, _)| one.cmp(other));
-            let Some((of, nth)) = next else {
+            let given = self.answers.given.iter().enumerate();
+            let left = given.filter(|(_, given)| given.is_to_leave());
+            let left = left.filter_map(|(nth, given)| Some((given.of.as_ref()?, nth)));
+            let Some((of, nth)) = left.filter(|(of, _)| goes(of)).min() else {
                 return Ok(());
             };
-            self.drop(nth, &of).await?;
+            self.drop(nth, &of.clone()).await?;
         }
     }
 
@@ -203,34 +205,41 @@ impl Drafting {
         kept
     }
 
-    fn renames(&self) -> Vec<usize> {
+    /// The answers not done yet.
+    fn left(&self) -> Vec<usize> {
         let given = self.answers.given.iter().enumerate();
-        let renames = given.filter(|(_, answer)| matches!(answer, Answer::Rename(..)));
-        renames.map(|(nth, _)| nth).collect()
+        let left = given.filter(|(_, given)| !given.done);
+        left.map(|(nth, _)| nth).collect()
+    }
+
+    fn renames(&self) -> Vec<usize> {
+        let mut left = self.left();
+        left.retain(|nth| matches!(self.answers.given[*nth].answer, Answer::Rename(..)));
+        left
     }
 
     /// What the answer `nth` is of, or why it is of nothing.
     fn found(&self, nth: usize) -> Result<Object, String> {
         let (Answer::Rename(word, _) | Answer::Keep(word) | Answer::Drop(word)) =
-            &self.answers.given[nth];
+            &self.answers.given[nth].answer;
         Object::named(&self.reading, &self.answers.renamed, word)
     }
 
     fn answered(&mut self, nth: usize, of: Object) -> Result<(), Ended> {
-        if self.answers.of.contains(&Some(of.clone())) {
+        if self.answers.are(&of, |_| true) {
             let of = of.said(&self.reading);
             return Err(Ended::unwritten(format!("{of} is answered twice")));
         }
-        self.answers.of[nth] = Some(of);
+        self.answers.given[nth].of = Some(of);
         Ok(())
     }
 
     fn refused(&self, nth: usize, why: impl std::fmt::Display) -> Ended {
-        Ended::unwritten(format!("{}: {why}", self.answers.given[nth]))
+        Ended::unwritten(format!("{}: {why}", self.answers.given[nth].answer))
     }
 
     async fn rename(&mut self, nth: usize, of: Object) -> Result<(), Ended> {
-        let Answer::Rename(old, new) = self.answers.given[nth].clone() else {
+        let Answer::Rename(old, new) = self.answers.given[nth].answer.clone() else {
             return Ok(());
         };
         let beside = |name: &Name| match new.split_once('.') {
@@ -246,8 +255,12 @@ impl Drafting {
                 return Err(self.refused(nth, "it is named after its columns"));
             }
         };
-        if let Some((_, from)) = self.answers.became.iter().find(|(made, _)| *made == to) {
-            return Err(self.refused(nth, format!("{from} becomes it already")));
+        for given in &self.answers.given {
+            if let Answer::Rename(from, _) = &given.answer
+                && (given.done && given.of.as_ref() == Some(&to))
+            {
+                return Err(self.refused(nth, format!("{from} becomes it already")));
+            }
         }
         let may = self.may_become(&of, &to);
         may.map_err(|why| self.refused(nth, why))?;
@@ -268,11 +281,10 @@ impl Drafting {
             }
         }
         self.say(&format!("{old}: renamed to {new}"));
-        self.answers.became.push((to.clone(), old));
         for (was, is) in followed.iter().chain([&(of, to)]) {
             self.answers.moved(was, is);
         }
-        self.answers.done[nth] = true;
+        self.answers.given[nth].done = true;
         self.read().await
     }
 
@@ -399,7 +411,8 @@ impl Drafting {
 
     /// Hold the answer `nth`, on `of`, to what the entities say.
     fn is_free(&self, nth: usize, of: &Object) -> Result<(), Ended> {
-        if let (Object::Index(table, name), Answer::Drop(_)) = (of, &self.answers.given[nth]) {
+        if let (Object::Index(table, name), Answer::Drop(_)) = (of, &self.answers.given[nth].answer)
+        {
             let standing = self.reading.standing.table(table);
             let index = standing.and_then(|table| table.index(name));
             if index.is_some_and(|index| index.primary) {
@@ -414,7 +427,7 @@ impl Drafting {
         let Some(entity) = self.says(of) else {
             return Ok(());
         };
-        if let Answer::Keep(_) = self.answers.given[nth]
+        if let Answer::Keep(_) = self.answers.given[nth].answer
             && self.is_loosened(of)
         {
             return Ok(());
@@ -470,21 +483,15 @@ impl Drafting {
     /// The answer that `of` is to leave, where it still stands.
     fn leaving(&self, of: &Object) -> Option<usize> {
         let mut given = self.answers.given.iter().enumerate();
-        given.position(|(nth, answer)| {
-            let named = || {
-                self.answers.of[nth]
-                    .clone()
-                    .or_else(|| self.found(nth).ok())
-            };
-            matches!(answer, Answer::Drop(_))
-                && !self.answers.done[nth]
-                && named().as_ref() == Some(of)
+        given.position(|(nth, given)| {
+            let found = || given.of.clone().or_else(|| self.found(nth).ok());
+            given.is_to_leave() && found().as_ref() == Some(of)
         })
     }
 
     /// Drop `of`, once what holds it left where the developer said it does.
     async fn drop(&mut self, nth: usize, of: &Object) -> Result<(), Ended> {
-        self.answers.done[nth] = true;
+        self.answers.given[nth].done = true;
         while let Some((first, why)) = self.held(of) {
             let mut first = first.iter();
             let next = first.find_map(|one| Some((self.leaving(one)?, one)));

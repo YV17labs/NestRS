@@ -1,0 +1,3 @@
+[posts]
+already_published = "Post %{id} is already published."
+published = "Your post is published"

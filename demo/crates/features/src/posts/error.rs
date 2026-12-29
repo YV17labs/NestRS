@@ -1,4 +1,5 @@
 use nest_rs::core::{Problem, ToProblem, code};
+use nest_rs::i18n::t;
 use nest_rs::queue::QueueError;
 use nest_rs::seaorm::ServiceError;
 use uuid::Uuid;
@@ -21,8 +22,8 @@ pub enum PostError {
 impl ToProblem for PostError {
     fn to_problem(&self) -> Option<Problem> {
         match self {
-            PostError::AlreadyPublished { .. } => {
-                Some(ALREADY_PUBLISHED.with_detail(self.to_string()))
+            PostError::AlreadyPublished { id } => {
+                Some(ALREADY_PUBLISHED.with_detail(t!("posts.already_published", id)))
             }
             PostError::Service(svc) => svc.to_problem(),
             PostError::Queue(_) => None,
@@ -51,7 +52,10 @@ mod tests {
             Some("https://publish.example/problems/post-already-published")
         );
         assert_eq!(problem.title(), Some("Post already published"));
-        assert_eq!(problem.detail(), Some(err.to_string().as_str()));
+        assert_eq!(
+            problem.detail(),
+            Some("Post 00000000-0000-0000-0000-000000000000 is already published.")
+        );
     }
 
     #[test]

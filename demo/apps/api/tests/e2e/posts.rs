@@ -246,17 +246,25 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
         app.http()
             .post(format!("/posts/{id}/publish"))
             .header(header::AUTHORIZATION, &author_a)
+            .header(header::ACCEPT_LANGUAGE, "fr-FR, en;q=0.5")
             .send()
     };
     publish(&refused).await.assert_status(StatusCode::CONFLICT);
     publish(&launched).await.assert_status_is_ok();
-    publish(&launched).await.assert_status(StatusCode::CONFLICT);
+    let republished = publish(&launched).await;
+    republished.assert_status(StatusCode::CONFLICT);
+    republished.assert_header(header::CONTENT_LANGUAGE, "fr");
+    let republished = republished.json().await;
+    assert_eq!(
+        republished.value().object().get("detail").string(),
+        format!("L’article {launched} est déjà publié."),
+    );
 
     let pushed = app.mail().assert_pushed::<PostPublishedMail>(&email);
     assert_eq!(
         pushed.text(),
-        "Your post is published\n\nHello Author,\n\nLaunch is now online. A copy of it comes with \
-         this mail.",
+        "Votre article est publié\n\nBonjour Author,\n\nLaunch est en ligne. Une copie accompagne \
+         ce message.",
         "the refused publish's mail rolled back with its transaction, and the republish was \
          refused before pushing",
     );

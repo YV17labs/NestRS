@@ -3,6 +3,7 @@ use std::sync::Arc;
 use nest_rs::authz::Action;
 use nest_rs::core::{error_message, injectable};
 use nest_rs::events::EventBus;
+use nest_rs::i18n::current_locale;
 use nest_rs::mail::{MailAttachment, MailQueue};
 use nest_rs::queue::Jobs;
 use nest_rs::seaorm::{
@@ -75,6 +76,7 @@ impl PostsService {
         {
             Access::Found(author) => {
                 let mail = PostPublishedMail {
+                    locale: current_locale(),
                     author: &author.name,
                     title: &published.title,
                     copy: MailAttachment::new("post.md", published.body.as_str()),

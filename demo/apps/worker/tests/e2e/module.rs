@@ -5,6 +5,7 @@ use features::notifications::{Column, Entity, NotificationsQueue, NotifyCommand}
 use features::posts::PostPublishedMail;
 use features::testing::{RedisDatabase, connection};
 use nest_rs::core::module;
+use nest_rs::i18n::current_locale;
 use nest_rs::mail::{MailAttachment, MailQueue};
 use nest_rs::queue::{Jobs, PushReceipt, QueueWorker};
 use nest_rs::redis::RedisQueueModule;
@@ -70,6 +71,7 @@ async fn the_worker_app_runs_the_jobs_on_its_own_database_and_none_from_the_suit
     notify(&worker, ours).await;
     let author = format!("ada.{}@acme.test", Uuid::now_v7().simple());
     let mail = PostPublishedMail {
+        locale: current_locale(),
         author: "Ada",
         title: "Launch",
         copy: MailAttachment::new("post.md", "Big news"),

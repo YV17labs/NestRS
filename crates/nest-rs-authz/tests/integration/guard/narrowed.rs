@@ -28,7 +28,7 @@ use nest_rs_testing::graphql::GraphqlSocketBuilder;
 use nest_rs_testing::ws::{WsFrame, WsSocket};
 use serde_json::{Value, json};
 
-use super::{FirstGear, first_gear, gear, gears};
+use super::{FirstGear, FirstGearHttp, OpenGuard, OpenRules, first_gear, gear, gears};
 use crate::graphql::query;
 use crate::widget::{self, Widget};
 
@@ -1108,6 +1108,70 @@ async fn a_column_the_endpoint_s_policy_withholds_is_withheld_whatever_the_pool_
         let item = next_message(&mut socket).await;
         assert_eq!(item["payload"], json!({ "data": { "gearsCrated": gear } }));
     }
+}
+
+#[resolver]
+#[use_guards(OpenGuard)]
+struct GivenResolver;
+
+#[operations]
+impl GivenResolver {
+    #[query]
+    #[public(Read, widget::Entity)]
+    async fn given_gears(&self) -> Vec<Widget> {
+        gears()
+    }
+
+    #[subscription]
+    #[public(Read, widget::Entity)]
+    async fn gears_given(&self) -> impl Stream<Item = Widget> {
+        stream::iter(gears())
+    }
+}
+
+#[module(
+    imports = [GraphqlModule],
+    providers = [OpenRules, OpenGuard, FirstGearHttp, GivenResolver],
+)]
+struct GivenModule;
+
+/// No ability guard runs at the request, so the rules given there wait for the operation's.
+#[tokio::test]
+async fn rules_given_around_a_graphql_request_hold_what_an_operation_s_guard_attaches() {
+    let app = TestApp::builder()
+        .module::<GivenModule>()
+        .build_ws()
+        .await
+        .expect("a public operation under its ability guard boots");
+    let first = json!({ "id": 1, "name": "gear" });
+
+    let mut socket = app
+        .socket("/graphql")
+        .header("sec-websocket-protocol", "graphql-transport-ws")
+        .connect()
+        .await;
+    socket.send_text(r#"{"type":"connection_init"}"#).await;
+    assert_eq!(next_message(&mut socket).await["type"], "connection_ack");
+    let ask = |id: &str, query: &str| {
+        json!({ "id": id, "type": "subscribe", "payload": { "query": query } }).to_string()
+    };
+
+    socket
+        .send_text(ask("1", "{ givenGears { id name } }"))
+        .await;
+    let asked = next_message(&mut socket).await;
+    assert_eq!(
+        asked["payload"],
+        json!({ "data": { "givenGears": [first] } })
+    );
+    assert_eq!(next_message(&mut socket).await["type"], "complete");
+
+    socket
+        .send_text(ask("2", "subscription { gearsGiven { id name } }"))
+        .await;
+    let item = next_message(&mut socket).await;
+    assert_eq!(item["payload"], json!({ "data": { "gearsGiven": first } }));
+    assert_eq!(next_message(&mut socket).await["type"], "complete");
 }
 
 /// A caller granted every widget whole.

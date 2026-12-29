@@ -46,6 +46,45 @@ impl nest_rs_core::Interceptor for FirstGear {
     }
 }
 
+/// Narrows every HTTP request to the first gear, around its guards: a gateway's upgrade, a
+/// `/graphql` request and an `/mcp` one, whose units are handed the rules.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::interceptor(stage = unit, view = nest_rs_http::HttpView)]
+#[derive(Default, nest_rs_core::Layer)]
+struct FirstGearHttp;
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::async_trait]
+impl nest_rs_core::Interceptor<nest_rs_http::HttpView> for FirstGearHttp {
+    async fn intercept(
+        &self,
+        cx: &mut nest_rs_core::UnitContext<'_, nest_rs_http::HttpView>,
+        next: nest_rs_core::Next<'_>,
+    ) -> nest_rs_core::Outcome {
+        nest_rs_authz::with_ability(first_gear(), next.run(cx)).await
+    }
+}
+
+/// Every gear, to a visitor.
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+#[nest_rs_core::injectable]
+#[derive(Default)]
+struct OpenRules;
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+impl nest_rs_authz::AbilityFactory for OpenRules {
+    type Actor = Reader;
+
+    fn define(&self, _reader: &Reader, _ability: &mut nest_rs_authz::AbilityBuilder) {}
+
+    fn define_visitor(&self, ability: &mut nest_rs_authz::AbilityBuilder) {
+        ability.can(nest_rs_authz::Action::Read, crate::widget::Entity);
+    }
+}
+
+#[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]
+type OpenGuard = nest_rs_authz::AuthzGuard<OpenRules>;
+
 /// The rules the running unit reads under, in words a test asserts on: whose
 /// they are, and whether they hold the one grant only a visitor's fixture writes.
 #[cfg(any(feature = "graphql", feature = "mcp", feature = "ws"))]

@@ -13,8 +13,8 @@ use nest_rs_mcp::{Json, McpAccess, McpError, McpModule, McpView, mcp, tools};
 use nest_rs_testing::{LogCapture, TestApp, mcp::call_tool};
 
 use super::{
-    ActsAsTwoGuard, FirstGear, ReaderGuard, ReaderRules, SignedInGuard,
-    assert_refused_at_the_request, gear, gears, rules_read,
+    ActsAsTwoGuard, FirstGear, FirstGearHttp, OpenGuard, OpenRules, ReaderGuard, ReaderRules,
+    SignedInGuard, assert_refused_at_the_request, gear, gears, rules_read,
 };
 use crate::widget::{self, Widget};
 
@@ -587,4 +587,37 @@ async fn a_guard_replayed_at_a_tool_under_another_principal_holds_the_rules_of_b
     assert!(own.contains("gear"), "{own}");
     let replayed = call_tool(app.http(), "/mcp/guard/replayed", "replayed", None).await;
     assert!(!replayed.contains("gear"), "{replayed}");
+}
+
+#[mcp(path = "/mcp/guard/given")]
+#[derive(Clone, Default)]
+struct GivenTool;
+
+#[tools]
+impl GivenTool {
+    /// Every gear the caller may read.
+    #[tool]
+    #[public(Read, widget::Entity)]
+    #[use_guards(OpenGuard)]
+    async fn listed(&self) -> Result<Json<Vec<Widget>>, McpError> {
+        Ok(Json(gears()))
+    }
+}
+
+#[module(
+    imports = [McpModule::for_root(McpAccess::Public)],
+    providers = [OpenRules, OpenGuard, FirstGearHttp, GivenTool],
+)]
+struct GivenModule;
+
+/// No ability guard runs at the request, so the rules given there wait for the tool's.
+#[tokio::test]
+async fn rules_given_around_an_mcp_request_hold_what_a_tool_s_guard_attaches() {
+    let app = TestApp::for_module::<GivenModule>()
+        .await
+        .expect("a public tool beside its ability guard boots");
+
+    let listed = call_tool(app.http(), "/mcp/guard/given", "listed", None).await;
+    let first = r#"[{\"id\":1,\"name\":\"gear\"}]"#;
+    assert!(listed.contains(first), "{listed}");
 }

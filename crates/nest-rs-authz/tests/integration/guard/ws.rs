@@ -11,8 +11,8 @@ use nest_rs_ws::{WsError, WsModule, gateway, messages};
 use serde_json::json;
 
 use super::{
-    ActsAsTwoGuard, FirstGear, ReaderGuard, ReaderRules, SignedInGuard,
-    assert_refused_at_the_request, gear, gears, rules_read,
+    ActsAsTwoGuard, FirstGear, FirstGearHttp, OpenGuard, OpenRules, ReaderGuard, ReaderRules,
+    SignedInGuard, assert_refused_at_the_request, gear, gears, rules_read,
 };
 use crate::widget::{self, Widget};
 use crate::ws::message_as;
@@ -334,6 +334,41 @@ async fn a_guard_replayed_at_a_message_under_another_principal_holds_the_rules_o
     assert_eq!(own["data"], json!([{ "id": 1, "name": "gear" }]), "{own}");
     let replayed = message_as(&app, "/ws/guard/replayed", None, "replayed").await;
     assert_eq!(replayed["data"], json!([]), "{replayed}");
+
+    app.shutdown().await.expect("the transport stops cleanly");
+}
+
+#[gateway(path = "/ws/guard/given")]
+struct GivenGateway;
+
+#[messages]
+impl GivenGateway {
+    #[subscribe_message("listed")]
+    #[public(Read, widget::Entity)]
+    #[use_guards(OpenGuard)]
+    async fn listed(&self) -> Vec<Widget> {
+        gears()
+    }
+}
+
+#[module(imports = [WsModule], providers = [OpenRules, OpenGuard, FirstGearHttp, GivenGateway])]
+struct GivenModule;
+
+/// No ability guard runs at the upgrade, so the rules given there wait for the message's.
+#[tokio::test]
+async fn rules_given_around_an_upgrade_hold_what_a_message_s_guard_attaches() {
+    let app = TestApp::builder()
+        .module::<GivenModule>()
+        .build_ws()
+        .await
+        .expect("a public message beside its ability guard boots");
+
+    let listed = message_as(&app, "/ws/guard/given", None, "listed").await;
+    assert_eq!(
+        listed["data"],
+        json!([{ "id": 1, "name": "gear" }]),
+        "{listed}"
+    );
 
     app.shutdown().await.expect("the transport stops cleanly");
 }

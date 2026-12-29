@@ -15,7 +15,7 @@ use syn::{GenericArgument, Ident, PathArguments, Type, TypeParamBound};
 
 use crate::inject::lifetimes_static;
 
-/// How many types are asked of behind each one an answer spells.
+/// How many of the types held by each one an answer spells are asked, a tuple's members each.
 const OPENED: usize = 16;
 
 /// An associated function, compiled and never called, asking of every type

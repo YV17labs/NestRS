@@ -3,7 +3,7 @@
 use std::fmt::Display;
 
 use http::StatusCode;
-use nest_rs_core::__private::Holds;
+use nest_rs_core::__private::{Holds, RowProbe};
 
 use crate::location::set_created_location;
 use crate::response::{IntoResponse, Response};
@@ -70,8 +70,7 @@ impl<T> Created<T> {
 struct CreatedAt(String);
 
 impl<T> Holds<HttpView> for Created<T> {
-    type Held = T;
-    type Beside<Left> = Left;
+    type Held<Rest: Default> = RowProbe<T, HttpView, Rest>;
 }
 
 impl<T: IntoResponse> IntoResponse for Created<T> {

@@ -710,18 +710,21 @@ to know which of them go through a loader.
 
 ## 2026-12-29 — a row behind an alias is refused by its type
 
-Security. The limit of 2026-11-08, an alias hiding the row inside a wrapper, is closed:
-`type Rows = Vec<secret::Model>` compiled and answered every column of its table on each edge.
-`no_row_answered` still asks every type an answer spells, then asks each type it holds, one
-after the other and sixteen at most, through `nest_rs_core::__private::Holds<Edge>`: core says
-it of the standard containers and of each member of a tuple, each edge of its own wrappers under
-its view, the one parameter coherence lets it add for another crate's type. A GraphQL stream a
-type names is asked of its item. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, is
-asked through its arguments alone, since a lifetime read as `'static` would not compile there.
+Security. The limit of 2026-11-08 naming "a type alias hiding the row inside a wrapper the
+probe cannot open" is closed: `type Rows = Vec<secret::Model>` compiled and answered every
+column of its table on each edge. `no_row_answered` still asks every type an answer spells,
+then each type that one holds, a tuple's every member and what each holds in turn, sixteen in
+all, through `nest_rs_core::__private::Holds<Edge>`: core says it of the standard containers,
+each edge of its own wrappers under its view, the one parameter coherence lets it add for
+another crate's type. A probe carries the ones still to ask, so a tuple needs no branch. A
+GraphQL stream a type names is asked of its item, `Pin<Box<_>>` being fundamental.
+A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, is asked through its arguments
+alone, since a lifetime read as `'static` would not compile there.
 
 **Refused:** a negative bound at the answer, as on 2026-11-08; and hiding the second report of a
 misuse spelled out, told at the row and at what holds it, since telling them apart would read
 the spelling.
 
-**Left, review's:** a DTO's field, an app's own generic wrapper, the item of an app's own stream
-trait (`impl RowStream`), and what stands past sixteen types.
+**Left, review's:** a DTO's field, an app's own generic wrapper, the item of an app's own
+stream trait (`impl RowStream`), a map's key, and what stands past the sixteenth type. A type of the app's says nothing of what it holds until a
+decorator is written on it.

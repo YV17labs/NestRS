@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nest_rs_core::__private::Holds;
+use nest_rs_core::__private::{Holds, RowProbe};
 use nest_rs_core::{ServedAddress, UnitView};
 use nest_rs_http::CarriedView;
 use rmcp::handler::server::wrapper::Json;
@@ -191,8 +191,7 @@ impl McpView {
 }
 
 impl<T> Holds<McpView> for Json<T> {
-    type Held = T;
-    type Beside<Left> = Left;
+    type Held<Rest: Default> = RowProbe<T, McpView, Rest>;
 }
 
 #[cfg(test)]

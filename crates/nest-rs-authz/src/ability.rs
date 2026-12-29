@@ -374,7 +374,8 @@ impl Ability {
     /// choices is bounded; past its bound it keeps the smallest set it met.
     ///
     /// Read it only after [`can_class`](Self::can_class) said no: a withheld rule
-    /// and a granted one can coexist. Empty means the refusal was not about scope
+    /// and a granted one can coexist, and the withheld one's scopes are answered all
+    /// the same. After a refusal, empty means the refusal was not about scope
     /// — a denial no `when` narrows among them, which no scope lifts, or an
     /// action no grant would open.
     pub fn missing_scopes(&self, action: Action, subject: TypeId) -> Vec<String> {
@@ -386,6 +387,9 @@ impl Ability {
         let Some(lacking) = lacking else {
             return Vec::new();
         };
+        if lacking.is_empty() {
+            return self.withheld_beside_a_grant(action, subject);
+        }
         let mut covers = vec![
             cover(&lacking, |set| set.own.clone()),
             cover(&lacking, Lacking::by_the_wildcard),
@@ -395,6 +399,24 @@ impl Ability {
             covers.push(cover(&lacking, Lacking::by_either));
         }
         covers.into_iter().min_by_key(Vec::len).unwrap_or_default()
+    }
+
+    /// The fewest scopes a grant withheld from an `action` every rule set opens asks for, none
+    /// at a site gated on [`Action::Manage`].
+    fn withheld_beside_a_grant(&self, action: Action, subject: TypeId) -> Vec<String> {
+        if action == Action::Manage {
+            return Vec::new();
+        }
+        keys_for(action, subject)
+            .flat_map(|(action, subject)| {
+                self.read(
+                    &|rules| rules.withheld_under(action, subject),
+                    &|mine, theirs| [mine, theirs].concat(),
+                )
+            })
+            .min_by_key(|scopes| scopes.len())
+            .map(<[String]>::to_vec)
+            .unwrap_or_default()
     }
 
     /// Whether these rules came from
@@ -672,6 +694,12 @@ impl RuleSet {
         }
     }
 
+    /// The scopes each grant withheld under exactly `action` lacks, the wildcard's not added.
+    fn withheld_under(&self, action: Action, subject: TypeId) -> Vec<&[String]> {
+        let grants = self.withheld.get(&(action, subject));
+        grants.into_iter().flatten().map(Vec::as_slice).collect()
+    }
+
     /// What these rules withheld that would open a site gated on `action`, nothing where they
     /// open it. `None` where no scope lifts the refusal: a denial bars an action whatever the
     /// row, or nothing withheld opens it.
@@ -679,20 +707,16 @@ impl RuleSet {
         if self.denied_outright(action, subject) {
             return None;
         }
-        let withheld = |action| -> Vec<&[String]> {
-            let grants = self.withheld.get(&(action, subject));
-            grants.into_iter().flatten().map(Vec::as_slice).collect()
-        };
         let own: Vec<Vec<&[String]>> = action
             .concrete()
             .iter()
             .filter(|&&action| !self.can_class(action, subject))
-            .map(|&action| withheld(action))
+            .map(|&action| self.withheld_under(action, subject))
             .collect();
         if own.is_empty() {
             return Some(Vec::new());
         }
-        let wildcard = withheld(Action::Manage);
+        let wildcard = self.withheld_under(Action::Manage, subject);
         if !own.iter().any(Vec::is_empty) {
             return Some(vec![Lacking { own, wildcard }]);
         }
@@ -2869,6 +2893,39 @@ mod tests {
         let both = held(scoped).narrowed_to(&held(reading));
 
         assert_eq!(both.missing_scopes(Action::Read, posts()), ["posts:read"]);
+    }
+
+    /// A caller may ask beside a grant, where the read says what a wider token would add.
+    #[test]
+    fn a_withheld_grant_is_named_beside_one_that_opens_its_action() {
+        let writing = |extra: &'static str| {
+            let mut b = crate::AbilityBuilder::new().with_granted_scopes(Some(Arc::new([])));
+            b.can(Action::Read, post::Entity);
+            b.can(Action::Manage, post::Entity)
+                .requires_scope(Scope::new("posts:admin"));
+            b.can(Action::Read, post::Entity)
+                .requires_scope(Scope::new(extra));
+            held(b)
+        };
+        let ability = writing("posts:read_all");
+        assert_eq!(
+            ability.missing_scopes(Action::Read, posts()),
+            ["posts:read_all"]
+        );
+        let both = ability.narrowed_to(&writing("posts:audit"));
+        assert_eq!(
+            both.missing_scopes(Action::Read, posts()),
+            ["posts:read_all"]
+        );
+
+        let mut whole = crate::AbilityBuilder::new().with_granted_scopes(Some(Arc::new([])));
+        whole.can(Action::Manage, post::Entity);
+        whole
+            .can(Action::Manage, post::Entity)
+            .requires_scope(Scope::new("posts:admin"));
+        let whole = held(whole);
+        assert_eq!(whole.missing_scopes(Action::Read, posts()), ["posts:admin"]);
+        assert!(whole.missing_scopes(Action::Manage, posts()).is_empty());
     }
 
     #[test]

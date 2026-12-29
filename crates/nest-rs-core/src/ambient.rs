@@ -825,6 +825,34 @@ mod tests {
         assert!(seen.await);
     }
 
+    /// A value that reads what another unit carries where it crosses.
+    struct Consulting(RequestContinuation);
+
+    impl AmbientValue for Consulting {
+        fn carry(self: Arc<Self>, _: Continuation) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Tenant>).is_some().then_some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_enters_another_context_where_it_is_carried() {
+        use crate::request_scope::AnswerContext;
+
+        let capture = || RequestContinuation::capture(Continuation::Commit).expect("installed");
+        let acme = with_ambient(Arc::new(Tenant("acme")), async { capture() }).await;
+        let consulting = || ambient::<Consulting>().is_some();
+
+        let crossed = with_ambient(Arc::new(Consulting(acme)), async {
+            [
+                std::panic::catch_unwind(|| capture().enter(consulting)).ok(),
+                std::panic::catch_unwind(|| AnswerContext::capture().enter(consulting)).ok(),
+                std::panic::catch_unwind(|| AnswerContext::asked_of(None).enter(consulting)).ok(),
+            ]
+        });
+
+        assert_eq!(crossed.await, [Some(true); 3]);
+    }
+
     /// A value that stands over a capture holding none, whose own grant stays its unit's.
     #[derive(Debug, PartialEq)]
     enum Rules {

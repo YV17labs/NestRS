@@ -88,7 +88,9 @@ tokio::task_local! {
     static REQUEST_CTX: Arc<RequestCtx>;
 }
 
-/// Read one field off the ambient context, or `None` off the request task.
+/// Read one field off the ambient context, or `None` off the request task. `read` runs while
+/// the task-local is borrowed, which then refuses to be entered: a type's `carry` or `reenter`,
+/// an app's code, is called on a clone of the context instead.
 pub(crate) fn current_request_ctx<T>(read: impl FnOnce(&Arc<RequestCtx>) -> T) -> Option<T> {
     REQUEST_CTX.try_with(read).ok()
 }
@@ -274,7 +276,7 @@ impl RequestContinuation {
     /// Capture what the running unit carries into `into`, to re-install around
     /// the work that continues it there; `None` where no unit is running.
     pub fn capture(into: Continuation) -> Option<Self> {
-        current_request_ctx(|ctx| Self(ctx.captured(into)))
+        current_request_ctx(Arc::clone).map(|ctx| Self(ctx.captured(into)))
     }
 
     /// Run `fut` under this context, re-entered where `fut` first runs: inside
@@ -359,12 +361,12 @@ impl AnswerContext {
     /// Capture, inside the running unit, what its answer resolves under.
     pub fn capture() -> Self {
         Self(
-            current_request_ctx(|ctx| {
-                ctx.ambient
-                    .answered(ctx.parent.as_deref().map(|opened_in| &opened_in.ambient))
-            })
-            .flatten()
-            .map(Arc::new),
+            current_request_ctx(Arc::clone)
+                .and_then(|ctx| {
+                    ctx.ambient
+                        .answered(ctx.parent.as_deref().map(|opened_in| &opened_in.ambient))
+                })
+                .map(Arc::new),
         )
     }
 
@@ -384,8 +386,8 @@ impl AnswerContext {
                 _ => held,
             }
         };
-        let held = current_request_ctx(|ctx| asked(&ctx.ambient))
-            .unwrap_or_else(|| asked(&Entries::default()));
+        let held = current_request_ctx(Arc::clone)
+            .map_or_else(|| asked(&Entries::default()), |ctx| asked(&ctx.ambient));
         Self(held.map(Arc::new))
     }
 
@@ -440,8 +442,6 @@ impl AnswerContext {
 /// called there, beside what narrows a capture holding none, so a capture never
 /// takes a unit past what that unit already runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
-    // Held, not borrowed: a type's `reenter` may enter a context, which the task-local refuses
-    // while it is read.
     let reentered = current_request_ctx(Arc::clone).and_then(|running| {
         let alike = Arc::ptr_eq(&running, captured) || running.ambient == captured.ambient;
         (!alike).then(|| captured.ambient.reentered(&running.ambient))

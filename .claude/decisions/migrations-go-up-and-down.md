@@ -86,3 +86,17 @@ for a `SIGKILL`.
 
 A run opens the session the pool opens, which refuses an older server as it connects, by the version
 the handshake gives. A server that gives none is let in.
+
+## 2026-12-29 — a drafted file computes its way down
+
+Computing a way down from the way up stays refused: a draft is the exception, since it reads what stood
+before each statement, and plays the way down before it writes it
+(`a-migration-is-drafted-from-the-entities.md`). It says "cannot be undone" of what drops values.
+
+A unique index whose `CONCURRENTLY` build a server refuses is dropped at once. It stayed until the next
+`up`, invalid, and refused the app's inserts meanwhile. A run stopped by a signal still leaves it to the
+next one.
+
+One limit more: an interrupted `DROP INDEX CONCURRENTLY` leaves an invalid index, and the `CREATE INDEX`
+of its way down then meets that name. Write `DROP INDEX` where an index
+leaves, as a draft does.

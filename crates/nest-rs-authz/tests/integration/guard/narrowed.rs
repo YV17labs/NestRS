@@ -2,7 +2,7 @@
 //! operation: each runs under what every policy above it allows, one ability a policy.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nest_rs_authz::{
@@ -147,6 +147,29 @@ impl Interceptor for Tenant {
     }
 }
 
+/// The next widget [`Window`] reads: always four digits.
+static NEXT: AtomicI32 = AtomicI32::new(1000);
+
+/// Holds what it opens to rules no other unit is given, as one reading the clock does.
+#[interceptor(stage = unit)]
+#[derive(Default, Layer)]
+struct Window;
+
+#[async_trait]
+impl Interceptor for Window {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        let mut rules = AbilityBuilder::new();
+        for _ in 0..3 {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            rules
+                .can(Action::Read, widget::Entity)
+                .when(|p| p.eq(widget::Column::Id, id));
+        }
+        let rules = Arc::new(rules.build().expect("three grants build"));
+        with_ability(rules, next.run(cx)).await
+    }
+}
+
 fn card_of(gear: Widget) -> String {
     serde_json::to_string(&gear).expect("a widget writes")
 }
@@ -199,6 +222,12 @@ impl RacksResolver {
     #[field_resolver]
     #[use_interceptors(Tenant)]
     async fn tenant(&self, parent: &Rack) -> Rack {
+        parent.clone()
+    }
+
+    #[field_resolver]
+    #[use_interceptors(Window)]
+    async fn window(&self, parent: &Rack) -> Rack {
         parent.clone()
     }
 
@@ -294,6 +323,7 @@ impl RacksResolver {
         EndpointGuards<GraphqlView, (IdentifiesReader, WholeGuard)>,
         Gears,
         Tenant,
+        Window,
         RacksResolver,
     ],
 )]
@@ -324,7 +354,7 @@ async fn condition_under(app: &TestApp, narrowed: [&str; 2], levels: usize) -> V
     at["condition"].clone()
 }
 
-/// Run `nested` where its levels fit: unoptimized, one takes about 160 KiB, and a test's thread
+/// Run `nested` where its levels fit: unoptimized, one takes about 100 KiB, and a test's thread
 /// has 2 MiB.
 fn on_a_deep_stack(nested: impl AsyncFnOnce() + Send + 'static) {
     let deep = std::thread::Builder::new()
@@ -362,6 +392,22 @@ fn twelve_levels_an_interceptor_narrows_alike_hold_the_grants_of_one() {
             let both = condition_under(&app, narrowed, 2).await;
             assert_eq!(condition_under(&app, narrowed, 12).await, both);
         }
+    });
+}
+
+/// Five levels at most: were the grants multiplied, each would hold four times the last.
+#[test]
+fn a_level_an_interceptor_narrows_by_rules_of_its_own_adds_those_rules_alone() {
+    on_a_deep_stack(async || {
+        let app = app().await;
+
+        let mut lengths = [0; 3];
+        for (length, levels) in lengths.iter_mut().zip(3..) {
+            let condition = condition_under(&app, ["window", "window"], levels).await;
+            *length = condition.as_str().expect("a condition").len();
+        }
+        let [three, four, five] = lengths;
+        assert_eq!(five - four, four - three, "{lengths:?}");
     });
 }
 

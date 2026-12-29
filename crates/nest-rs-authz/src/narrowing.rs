@@ -64,7 +64,7 @@ impl AmbientAbility {
     /// defines that once for one caller, and another's takes its place.
     pub(crate) fn narrowed_by(
         &self,
-        held: &Ability,
+        held: &Arc<Ability>,
         policy: TypeId,
         caller: Caller,
         rules: impl FnOnce() -> Result<Ability, MalformedRuleError>,
@@ -77,9 +77,9 @@ impl AmbientAbility {
         {
             return Ok(Arc::clone(&kept.ability));
         }
-        let mut ability = self.with_part(held, Arc::new(rules()?));
-        ability.policies.push(policy);
-        let ability = Arc::new(ability);
+        let mut policies = self.policies.clone();
+        policies.push(policy);
+        let ability = Arc::new(Self::under(held.narrowed_to(&Arc::new(rules()?)), policies));
         if let Some(stale) = kept {
             narrowings.swap_remove(stale);
         }
@@ -93,8 +93,12 @@ impl AmbientAbility {
 
     /// `held`, its own ability, narrowed to what `given` allows too: itself where it holds those
     /// rules already, and one ability however many units are given them, built anew or not.
-    pub(crate) fn narrowed_to(self: Arc<Self>, held: &Ability, given: Arc<Ability>) -> Arc<Self> {
-        if self.parts.iter().any(|part| part.rules_as(&given)) {
+    pub(crate) fn narrowed_to(
+        self: Arc<Self>,
+        held: &Arc<Ability>,
+        given: Arc<Ability>,
+    ) -> Arc<Self> {
+        if held.keeps_to(&given) {
             return self;
         }
         let mut narrowings = self.narrowings();
@@ -102,7 +106,7 @@ impl AmbientAbility {
         if let Some(kept) = narrowings.iter().find(|kept| kept.given.rules_as(&given)) {
             return Arc::clone(&kept.ability);
         }
-        let ability = Arc::new(self.with_part(held, Arc::clone(&given)));
+        let ability = Arc::new(Self::under(held.narrowed_to(&given), self.policies.clone()));
         if narrowings.len() == GIVEN_KEPT {
             narrowings.pop_front();
         }
@@ -111,15 +115,6 @@ impl AmbientAbility {
             ability: Arc::clone(&ability),
         });
         ability
-    }
-
-    /// What `held`, its own ability, and `part` both allow, under the policies it holds.
-    fn with_part(&self, held: &Ability, part: Arc<Ability>) -> Self {
-        let both = Arc::new(held.intersection(&part));
-        Self {
-            parts: self.parts.iter().cloned().chain([part]).collect(),
-            ..Self::under(both, self.policies.clone())
-        }
     }
 
     fn narrowings(&self) -> MutexGuard<'_, Narrowings> {
@@ -133,6 +128,13 @@ impl AmbientAbility {
 mod tests {
     use super::*;
     use crate::Action;
+    use crate::ability::{RuleSet, Rules};
+
+    /// `held` given what lacks `scope`, as a unit it runs is.
+    fn given(held: &Arc<AmbientAbility>, scope: &'static str) -> Arc<AmbientAbility> {
+        let own = held.ability().expect("an ability is held");
+        Arc::clone(held).narrowed_to(&own, lacking(scope))
+    }
 
     struct Policy;
 
@@ -145,15 +147,13 @@ mod tests {
 
     #[test]
     fn a_policy_s_narrowing_is_kept_for_its_caller_and_built_again_for_another() {
-        let held = AmbientAbility::under(Arc::default(), vec![TypeId::of::<()>()]);
+        let own = Arc::default();
+        let held = AmbientAbility::under(Arc::clone(&own), vec![TypeId::of::<()>()]);
         let (ada, bob) = (Arc::new(1), Arc::new(1));
         let narrowed = |actor| {
-            held.narrowed_by(
-                &Ability::default(),
-                TypeId::of::<Policy>(),
-                caller(actor),
-                || Ok(Ability::default()),
-            )
+            held.narrowed_by(&own, TypeId::of::<Policy>(), caller(actor), || {
+                Ok(Ability::default())
+            })
             .expect("no rule to refuse")
         };
 
@@ -164,17 +164,14 @@ mod tests {
 
     /// An ability allowing nothing, whoever builds it, but naming the scope it lacks.
     fn lacking(scope: &'static str) -> Arc<Ability> {
-        let mut ability = Ability::default();
-        ability.withhold(Action::Read, TypeId::of::<()>(), vec![scope.to_owned()]);
-        Arc::new(ability)
+        let mut rules = RuleSet::default();
+        rules.withhold(Action::Read, TypeId::of::<()>(), vec![scope.to_owned()]);
+        Arc::new(Ability::of(Rules::Written(rules)))
     }
 
     #[test]
     fn an_ability_given_again_narrows_to_the_one_kept_and_one_already_held_to_itself() {
         let held = Arc::new(AmbientAbility::new(lacking("held")));
-        let given = |held: &Arc<AmbientAbility>, scope| {
-            Arc::clone(held).narrowed_to(&Ability::default(), lacking(scope))
-        };
 
         let first = given(&held, "first");
         assert!(Arc::ptr_eq(&first, &given(&held, "first")));
@@ -187,16 +184,13 @@ mod tests {
     #[test]
     fn a_unit_given_an_ability_an_item_keeps_the_last_ones_alone() {
         let held = Arc::new(AmbientAbility::new(lacking("held")));
-        let given = |scope: &'static str| {
-            Arc::clone(&held).narrowed_to(&Ability::default(), lacking(scope))
-        };
 
-        let first = given("first");
+        let first = given(&held, "first");
         for item in 0..GIVEN_KEPT {
-            given(Box::leak(format!("item:{item}").into_boxed_str()));
+            given(&held, Box::leak(format!("item:{item}").into_boxed_str()));
         }
 
         assert_eq!(held.narrowings().by_given.len(), GIVEN_KEPT);
-        assert!(!Arc::ptr_eq(&first, &given("first")));
+        assert!(!Arc::ptr_eq(&first, &given(&held, "first")));
     }
 }

@@ -21,8 +21,6 @@ pub struct AmbientAbility {
     pub(crate) held: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
-    /// The abilities it is what all of them allow: narrowed by one of them again, it is itself.
-    pub(crate) parts: Vec<Arc<Ability>>,
     /// What it is narrowed to under each further policy and each ability given, kept so that
     /// every unit one of them narrows holds one ability, and one set of loaders.
     pub(crate) narrowings: Mutex<Narrowings>,
@@ -38,7 +36,6 @@ impl AmbientAbility {
     /// `held`, no policy named.
     fn of(held: Option<Arc<Ability>>) -> Self {
         Self {
-            parts: held.iter().cloned().collect(),
             held,
             policies: Vec::new(),
             narrowings: Mutex::default(),
@@ -69,22 +66,23 @@ impl AmbientValue for AmbientAbility {
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
-    /// one that unit reads under, kept where that unit is a job or no unit at
-    /// all — the capture continuing its own — and dropped in a request reading
-    /// under none, whose reads stay closed.
+    /// one that unit reads under, itself where it keeps to those rules already;
+    /// kept where that unit is a job or no unit at all — the capture continuing
+    /// its own — and dropped in a request reading under none, whose reads stay
+    /// closed.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let Some(captured) = self.ability() else {
             return Some(self);
         };
         match current_ability() {
-            Some(held) if Arc::ptr_eq(&held, &captured) => Some(self),
             Some(held) => {
+                let both = captured.narrowed_to(&held);
+                if Arc::ptr_eq(&both, &captured) {
+                    return Some(self);
+                }
                 let mut policies = self.policies.clone();
                 policies.extend(policies_held());
-                Some(Arc::new(Self::under(
-                    Arc::new(held.intersection(&captured)),
-                    policies,
-                )))
+                Some(Arc::new(Self::under(both, policies)))
             }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
@@ -455,6 +453,39 @@ mod tests {
             Some(true),
             "outside every unit, the capture continues its own",
         );
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_where_it_keeps_to_the_rules_runs_under_the_ability_captured() {
+        let naming = {
+            let mut ab = AbilityBuilder::new();
+            ab.can(Action::Read, widget::Entity)
+                .fields([widget::Column::Id]);
+            Arc::new(ab.build().expect("a valid rule set"))
+        };
+        let held = reading();
+        let (captured, ability) = with_request_executor(
+            Arc::new(Handle),
+            install_ability(
+                Arc::clone(&held),
+                with_ability(naming, async {
+                    (
+                        RequestContinuation::capture(Continuation::Commit).expect("a unit runs"),
+                        current_ability().expect("narrowed"),
+                    )
+                }),
+            ),
+        )
+        .await;
+
+        for running in [held, reading()] {
+            let entered = with_request_executor(
+                Arc::new(Handle),
+                install_ability(running, captured.scope(async { current_ability() })),
+            )
+            .await;
+            assert!(entered.is_some_and(|entered| entered.id() == ability.id()));
+        }
     }
 
     #[tokio::test]

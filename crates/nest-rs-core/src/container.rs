@@ -922,7 +922,7 @@ impl ContainerBuilder {
         }
         self.providers
             .insert(TypeId::of::<Arc<T>>(), Arc::new(value));
-        self
+        self.attach_meta::<Arc<T>, _>(crate::wiring::BoundTrait(std::any::type_name::<T>()))
     }
 
     /// Attach metadata of type `M` to the provider type `P`, discovered via

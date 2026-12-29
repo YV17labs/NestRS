@@ -370,6 +370,7 @@ pub mod __private {
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
+    pub use crate::wiring::{BoundTrait, LinkedReport};
 
     pub use schemars;
     pub use serde;

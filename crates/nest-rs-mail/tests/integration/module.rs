@@ -679,6 +679,46 @@ async fn a_transport_that_reads_its_mailer_s_settings_leaves_none_to_say() {
     assert_eq!(line.field("instance").as_deref(), Some("newsletter"));
 }
 
+#[module(
+    imports = [MailModule::for_root(in_memory())],
+    providers = [AcmeMailTransport as dyn MailTransport<Newsletter>],
+)]
+struct ListedForOneUnopened;
+
+#[module(providers = [AcmeMailTransport as dyn MailTransport])]
+struct ListedWithNoPort;
+
+#[tokio::test]
+async fn a_transport_listed_for_a_mailer_nobody_opens_is_said_once_naming_it() {
+    let unopened = "no module opens the mailer this transport is bound for";
+    for (app, mailer, import) in [
+        (
+            HeadlessApp::builder().module::<ListedForOneUnopened>(),
+            "Mailer<Newsletter>",
+            "nest_rs::mail::MailModule<Newsletter>",
+        ),
+        (
+            HeadlessApp::builder().module::<ListedWithNoPort>(),
+            "Mailer",
+            "nest_rs::mail::MailModule",
+        ),
+    ] {
+        let logs = LogCapture::install();
+        let booted = app.provide(Recorder::default()).build_headless().await;
+        booted.expect("boots");
+        let line = logs.expect_one(nest_rs_mail::TARGET, unopened);
+        assert_eq!(line.level, "warn");
+        assert_eq!(line.field("mailer").as_deref(), Some(mailer));
+        assert_eq!(line.field("import").as_deref(), Some(import));
+    }
+
+    let logs = LogCapture::install();
+    let app = HeadlessApp::builder().provide(Recorder::default());
+    let booted = app.module::<ListedForNewsletter>().build_headless().await;
+    booted.expect("boots");
+    logs.expect_none(nest_rs_mail::TARGET, unopened);
+}
+
 /// Another vendor's.
 #[injectable]
 struct OtherMailTransport {

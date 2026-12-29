@@ -1,3 +1,4 @@
+use std::any::{TypeId, type_name};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -6,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use nest_rs_config::{ConfigError, ConfigModule};
-use nest_rs_core::__private::typed_import;
+use nest_rs_core::__private::{BoundTrait, LinkedReport, shorten, typed_import};
 use nest_rs_core::{Container, Discovery, Instance, MissingDependencyError, Unnamed, async_trait};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -71,6 +72,7 @@ pub struct Mailer<I = Unnamed> {
 
 /// What each mailer's module leaves in the container of an app opening it.
 pub(crate) struct OpenedMailer {
+    transport: TypeId,
     carrier: fn(&Container) -> Option<Arc<MailCarrier>>,
     #[cfg(feature = "events")]
     telling: fn(&Container) -> Option<Arc<MailTelling>>,
@@ -79,6 +81,7 @@ pub(crate) struct OpenedMailer {
 impl OpenedMailer {
     pub(crate) fn of<I: Instance>() -> Self {
         Self {
+            transport: TypeId::of::<Arc<dyn MailTransport<I>>>(),
             carrier: |container| {
                 let mailer = container.get::<Mailer<I>>()?;
                 Some(Arc::clone(&mailer.own))
@@ -219,6 +222,30 @@ pub(crate) fn report_unread<I: Instance>(container: &Container) -> anyhow::Resul
         );
     }
     Ok(())
+}
+
+nest_rs_core::inventory::submit! { LinkedReport(report_unopened) }
+
+/// Name each transport bound for a mailer no module opens, which takes no mail.
+fn report_unopened(container: &Container) {
+    let found = Discovery::new(container);
+    let opened = found.meta::<OpenedMailer>();
+    let port = type_name::<dyn MailTransport>();
+    let mut bound = found.meta::<BoundTrait>();
+    bound.retain(|it| {
+        !opened
+            .iter()
+            .any(|mailer| Some(mailer.meta.transport) == it.host_type_id)
+    });
+    for marker in bound.iter().filter_map(|it| it.meta.0.strip_prefix(port)) {
+        let marker = shorten(marker);
+        tracing::warn!(
+            target: TARGET,
+            mailer = format!("Mailer{marker}"),
+            import = format!("nest_rs::mail::MailModule{marker}"),
+            "no module opens the mailer this transport is bound for",
+        );
+    }
 }
 
 impl<I: nest_rs_core::Instance> nest_rs_core::ProviderResidency for Mailer<I> {

@@ -591,15 +591,16 @@ impl Ability {
             Action::Manage => Action::Read,
             concrete => concrete,
         };
-        let of = |rules: &RuleSet| rules.evaluate::<E>(action, model, provenance, invented);
-        let verdict = self
+        let beside = !self.further.is_empty();
+        let of = |rules: &RuleSet| rules.met_by::<E>(action, model, provenance, invented, beside);
+        let met = self
             .further
             .iter()
             .fold(of(&self.first), |all, rules| all.and(of(rules)));
-        if verdict.undecided && provenance == Provenance::Pushed {
+        if provenance == Provenance::Pushed && met.undecided() {
             warn_undecidable_on_push::<E>(action);
         }
-        verdict
+        met.verdict(provenance)
     }
 
     /// Layer ③ — the union of permitted fields across the grants that match this
@@ -864,28 +865,23 @@ impl RuleSet {
         self.actions_at_site(action, TypeId::of::<E>())
             .iter()
             .all(|&action| {
-                self.evaluate::<E>(action, model, Provenance::Held, &nothing_invented)
+                self.met_by::<E>(action, model, Provenance::Held, &nothing_invented, false)
+                    .verdict(Provenance::Held)
                     .allowed
             })
     }
 
-    /// [`Ability::evaluate`] of one concrete action.
-    fn evaluate<E: EntityTrait>(
+    /// The rules of one concrete action `model` meets; `beside` another rule set, with the
+    /// fields every grant it may meet permits.
+    fn met_by<E: EntityTrait>(
         &self,
         action: Action,
         model: &E::Model,
         provenance: Provenance,
         invented: &dyn Fn(E::Column) -> bool,
-    ) -> Verdict {
-        let mut granted = false;
-        let mut denied = false;
-        // The union of the decided grants' field sets: denials decide
-        // visibility, never which columns a visible row exposes.
-        let mut fields = FieldSet::Only(HashSet::new());
-        // The intersection of the undecided grants' field sets, `None` while
-        // there is none.
-        let mut undecided_grants: Option<FieldSet> = None;
-        let mut undecided_denial = false;
+        beside: bool,
+    ) -> Met {
+        let mut met = Met::default();
         for rule in self.rules_for(action, TypeId::of::<E>()) {
             let truth = match &rule.when {
                 None => Truth::True,
@@ -894,26 +890,29 @@ impl RuleSet {
                     None => {
                         // Unreachable type mismatch (see `predicate_of`) — fail
                         // closed: a broken denial denies, a broken grant never widens.
-                        denied |= rule.inverted;
+                        met.denied |= rule.inverted;
                         continue;
                     }
                 },
             };
+            if beside && !rule.inverted && truth != Truth::False {
+                met.shared.get_or_insert(FieldSet::All).narrow(&rule.fields);
+            }
             match (truth, rule.inverted) {
                 // `NOT UNKNOWN` is `UNKNOWN`, so SQL's filter drops a row its
                 // denial cannot compare as surely as one it matches.
-                (Truth::True | Truth::Unknown, true) => denied = true,
+                (Truth::True | Truth::Unknown, true) => met.denied = true,
                 // Only `Loaded` reads the undecided grants' fields, and `can`
                 // (`Held`) reads no field at all: neither builds a set it drops.
                 (Truth::True, false) => {
-                    granted = true;
+                    let fields = met.decided.get_or_insert(FieldSet::Only(HashSet::new()));
                     if provenance != Provenance::Held {
                         fields.widen(&rule.fields);
                     }
                 }
-                (Truth::Undecidable, true) => undecided_denial = true,
+                (Truth::Undecidable, true) => met.undecided_denial = true,
                 (Truth::Undecidable, false) => {
-                    let shared = undecided_grants.get_or_insert(FieldSet::All);
+                    let shared = met.undecided.get_or_insert(FieldSet::All);
                     if provenance == Provenance::Loaded {
                         shared.narrow(&rule.fields);
                     }
@@ -921,30 +920,11 @@ impl RuleSet {
                 (Truth::False, _) | (Truth::Unknown, false) => {}
             }
         }
-        match provenance {
-            // The row passed `(OR grants) AND NOT (OR denials)` in SQL, so when
-            // no decided grant matched, an undecided one did, and no denial did.
-            // Its fields are the narrowest set every undecided grant permits.
-            Provenance::Loaded => {
-                let (allowed, fields) = match undecided_grants {
-                    Some(shared) if !granted => (!denied, shared),
-                    _ => (granted && !denied, fields),
-                };
-                Verdict {
-                    allowed,
-                    fields,
-                    undecided: false,
-                }
-            }
-            Provenance::Held | Provenance::Pushed => Verdict {
-                allowed: granted && !denied && !undecided_denial,
-                fields,
-                // A decided grant met an undecided denial, or no grant was decided
-                // and an undecided one would have matched.
-                undecided: !denied
-                    && ((granted && undecided_denial) || (!granted && undecided_grants.is_some())),
-            },
+        // No grant admits the row, nor may: beside another set, it pairs with none either.
+        if met.decided.is_none() && met.undecided.is_none() {
+            met.shared = None;
         }
+        met
     }
 }
 
@@ -1047,20 +1027,80 @@ fn same_column<C: IdenStatic>(a: &C, b: &C) -> bool {
 pub(crate) struct Verdict {
     pub(crate) allowed: bool,
     pub(crate) fields: FieldSet,
-    /// Refused by a rule the row cannot decide, and by nothing else.
-    undecided: bool,
 }
 
-impl Verdict {
-    /// What two rule sets conclude together.
+/// The rules of one action a model meets, or may.
+#[derive(Default)]
+struct Met {
+    /// The union of the decided grants' field sets, `None` while there is none: denials
+    /// decide visibility, never which columns a visible row exposes.
+    decided: Option<FieldSet>,
+    /// The intersection of the undecided grants' field sets, `None` while there is none.
+    undecided: Option<FieldSet>,
+    /// The intersection of the field sets of every grant no column refuses, `None` where none
+    /// of them admits the model, nor may.
+    shared: Option<FieldSet>,
+    denied: bool,
+    undecided_denial: bool,
+}
+
+/// The fields two sets both permit, where there are two.
+fn shared_by(mine: &Option<FieldSet>, theirs: &Option<FieldSet>) -> Option<FieldSet> {
+    let (mine, theirs) = (mine.as_ref()?, theirs.as_ref()?);
+    Some(FieldSet::All.narrowed(mine).narrowed(theirs))
+}
+
+impl Met {
+    /// What the model meets of two rule sets, each grant of one read with each of the other:
+    /// such a pair is decided where both are, so a column the row alone cannot settle stays
+    /// withheld, whichever set shows it.
     fn and(self, other: Self) -> Self {
-        let allowed = self.allowed && other.allowed;
+        let undecided = match (self.undecided, other.undecided) {
+            (Some(_), Some(_)) => shared_by(&self.shared, &other.shared),
+            (Some(mine), None) => other.shared.as_ref().map(|theirs| mine.narrowed(theirs)),
+            (None, theirs) => shared_by(&self.shared, &theirs),
+        };
         Self {
-            allowed,
-            undecided: !allowed
-                && (self.allowed || self.undecided)
-                && (other.allowed || other.undecided),
-            fields: self.fields.narrowed(&other.fields),
+            decided: self
+                .decided
+                .zip(other.decided)
+                .map(|(mine, theirs)| mine.narrowed(&theirs)),
+            undecided,
+            shared: shared_by(&self.shared, &other.shared),
+            denied: self.denied || other.denied,
+            undecided_denial: self.undecided_denial || other.undecided_denial,
+        }
+    }
+
+    /// Whether a rule the row cannot decide refuses it, and nothing else: a decided grant met
+    /// an undecided denial, or no grant was decided and an undecided one would have matched.
+    fn undecided(&self) -> bool {
+        !self.denied
+            && match self.decided {
+                Some(_) => self.undecided_denial,
+                None => self.undecided.is_some(),
+            }
+    }
+
+    fn verdict(self, provenance: Provenance) -> Verdict {
+        let nothing = || FieldSet::Only(HashSet::new());
+        let granted = self.decided.is_some();
+        let (allowed, fields) = match provenance {
+            // The row passed `(OR grants) AND NOT (OR denials)` in SQL, so when
+            // no decided grant matched, an undecided one did, and no denial did.
+            // Its fields are the narrowest set every undecided grant permits.
+            Provenance::Loaded => {
+                let met = self.decided.or(self.undecided);
+                (met.is_some(), met.unwrap_or_else(nothing))
+            }
+            Provenance::Held | Provenance::Pushed => (
+                granted && !self.undecided_denial,
+                self.decided.unwrap_or_else(nothing),
+            ),
+        };
+        Verdict {
+            allowed: allowed && !self.denied,
+            fields,
         }
     }
 }
@@ -1872,6 +1912,103 @@ mod tests {
             only(both.permitted_fields::<post::Entity>(Action::Read, &a_post())),
             Some(vec!["title"]),
         );
+    }
+
+    /// A side shows the row's title by a grant the row decides, the other by one it cannot:
+    /// together, no pair of grants is decided, and what any of them withholds goes.
+    #[test]
+    fn a_column_a_grant_beside_an_undecided_one_withholds_is_withheld() {
+        let mut mine = crate::AbilityBuilder::new();
+        mine.can(Action::Read, post::Entity)
+            .when(|p| p.eq(post::Column::Id, 1));
+        mine.can(Action::Read, post::Entity)
+            .fields([post::Column::Id])
+            .when(in_org(7));
+        let mut theirs = crate::AbilityBuilder::new();
+        theirs
+            .can(Action::Read, post::Entity)
+            .fields([post::Column::Id, post::Column::Title])
+            .when(in_org(7));
+        let mut decided = crate::AbilityBuilder::new();
+        decided
+            .can(Action::Read, post::Entity)
+            .fields([post::Column::Id, post::Column::OrgId]);
+        let mut two = crate::AbilityBuilder::new();
+        two.can(Action::Read, post::Entity)
+            .fields([post::Column::Id, post::Column::Title]);
+        two.can(Action::Read, post::Entity)
+            .fields([post::Column::Id]);
+        let mut open = crate::AbilityBuilder::new();
+        open.can(Action::Read, post::Entity)
+            .fields([post::Column::Id]);
+        open.can(Action::Read, post::Entity).when(in_org(7));
+        let (mine, theirs) = (held(mine), held(theirs));
+        let (decided, two, open) = (held(decided), held(two), held(open));
+
+        let shown = |ability: &Ability| {
+            only(ability.permitted_fields::<post::Entity>(Action::Read, &a_post()))
+        };
+        assert_eq!(shown(&mine), None, "a decided grant shows every column");
+        assert_eq!(shown(&theirs), Some(vec!["id", "title"]));
+        assert_eq!(shown(&two), Some(vec!["id", "title"]));
+        for (one, other) in [&mine, &decided, &two, &open].map(|one| (one, &theirs)) {
+            for both in [one.narrowed_to(other), other.narrowed_to(one)] {
+                assert_eq!(shown(&both), Some(vec!["id"]));
+            }
+        }
+    }
+
+    /// The one grant of a side compares the row's `NULL`, which SQL admits by no other: the row
+    /// a write answers is judged so too, and what the other side leaves undecided admits nothing.
+    #[test]
+    fn a_row_one_side_grants_nothing_of_is_refused_whatever_the_other_leaves_undecided() {
+        let reading = |rule: fn(&mut crate::AbilityBuilder)| {
+            let mut b = crate::AbilityBuilder::new();
+            rule(&mut b);
+            held(b)
+        };
+        let null = reading(|b| {
+            b.can(Action::Read, post::Entity)
+                .when(|p| p.eq(post::Column::ParentId, 1));
+        });
+        let undecided = reading(|b| drop(b.can(Action::Read, post::Entity).when(in_org(7))));
+        let whole = reading(|b| drop(b.can(Action::Read, post::Entity)));
+
+        let shown = |ability: &Ability| {
+            only(ability.permitted_fields::<post::Entity>(Action::Read, &a_post()))
+        };
+        assert_eq!(shown(&null), Some(vec![]));
+        for both in [
+            null.narrowed_to(&undecided),
+            undecided.narrowed_to(&null),
+            null.narrowed_to(&whole).narrowed_to(&undecided),
+        ] {
+            assert_eq!(shown(&both), Some(vec![]));
+        }
+    }
+
+    /// The first grant compares the row's `NULL`, so the read admits it by the second alone,
+    /// whose columns it shows however often the rules are given.
+    #[test]
+    fn rules_given_twice_show_what_they_show_alone() {
+        let replying = || {
+            let mut b = crate::AbilityBuilder::new();
+            b.can(Action::Read, post::Entity)
+                .fields([post::Column::Id])
+                .when(|p| p.eq(post::Column::ParentId, 1));
+            b.can(Action::Read, post::Entity)
+                .fields([post::Column::Id, post::Column::Title])
+                .when(in_org(7));
+            held(b)
+        };
+        let shown = |ability: &Ability| {
+            only(ability.permitted_fields::<post::Entity>(Action::Read, &a_post()))
+        };
+        let alone = replying();
+        assert_eq!(shown(&alone), Some(vec!["id", "title"]));
+        let given_again = alone.narrowed_to(&replying());
+        assert_eq!(shown(&given_again), shown(&alone));
+        assert_eq!(sql(&given_again, Action::Read), sql(&alone, Action::Read));
     }
 
     #[test]

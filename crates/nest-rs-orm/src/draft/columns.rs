@@ -5,8 +5,10 @@ use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 use super::cast::Cast;
 use super::foreign_keys::{inline, may_point};
 use super::names::{Name, Names, Suffix, derived, free};
+use super::object::Object;
 use super::piece::{Piece, Place, Undone, commented, note};
 use super::rehearsal::Reading;
+use super::tables::{follow, stops};
 
 /// What fills a column where a row is written without it.
 enum Filling {
@@ -349,8 +351,45 @@ pub(super) fn give(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
     }
 }
 
+/// `old`, a column of `table`, called `new` from now on, and so is what was named after it.
+pub(super) fn rename(
+    reading: &Reading,
+    table: &Name,
+    old: &str,
+    new: &str,
+) -> (Piece, Vec<(Object, Object)>) {
+    let names = reading.names();
+    let of = names.relation(table);
+    let renamed = |from: &str, to: &str| {
+        let (from, to) = (names.one(from), names.one(to));
+        format!("ALTER TABLE {of} RENAME COLUMN {from} TO {to};")
+    };
+    let now = |column: &str| if column == old { new } else { column }.to_owned();
+    let mut followed = follow(reading, table, table, now);
+    let mut up = vec![stops(old), renamed(old, new)];
+    up.append(&mut followed.up);
+    followed.down.push(renamed(new, old));
+    let name = format!("rename_{}_{old}", table.name);
+    (Piece::shared(name, up, followed.down), followed.renamed)
+}
+
+/// `column` of `table`, gone with its values.
+pub(super) fn drop(reading: &Reading, table: &Name, column: &str) -> Piece {
+    let names = reading.names();
+    let mut up = leaves(reading, table, column);
+    up.push(stops(column));
+    up.push(format!(
+        "ALTER TABLE {} DROP COLUMN {};",
+        names.relation(table),
+        names.one(column)
+    ));
+    let gone = format!("the values of {}.{column} are gone", names.said(table));
+    let name = format!("drop_{}_{column}", table.name);
+    Piece::alone(name, up, Undone::Never(gone))
+}
+
 /// The line naming what Postgres drops with `column`, where it does.
-pub(super) fn leaves(reading: &Reading, table: &Name, column: &str) -> Vec<String> {
+fn leaves(reading: &Reading, table: &Name, column: &str) -> Vec<String> {
     let table = reading.standing.table(table);
     let held = table.and_then(|table| table.column(column));
     let leaves = held.map_or(&[][..], |held| &held.leaves_with);

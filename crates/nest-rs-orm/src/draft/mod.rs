@@ -1,6 +1,8 @@
 //! A migration drafted from what the entities say and no migration makes: played on a scratch
 //! database statement by statement, and read again after each.
 
+mod answer;
+mod answers;
 mod cast;
 mod columns;
 mod drafting;
@@ -9,12 +11,16 @@ mod foreign_keys;
 mod indexes;
 mod labels;
 mod names;
+mod object;
 mod outcome;
 mod piece;
+mod question;
 mod rehearsal;
 mod standing;
 mod tables;
 
+pub use answer::Answer;
 pub use drafting::drafted;
 pub use file::DraftFile;
-pub use outcome::Outcome;
+pub use outcome::{Kept, Outcome};
+pub use question::Question;

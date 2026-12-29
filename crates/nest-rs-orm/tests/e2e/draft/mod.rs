@@ -1,11 +1,13 @@
 //! Covers `src/draft/`: what is drafted is applied, undone and applied again by the very runner an
 //! app's `migrate` binary is.
 
+mod answer;
 mod drafting;
+mod question;
 mod tables;
 
 use nest_rs_database::__private::EntityInfo;
-use nest_rs_orm::__private::{DraftFile, Ended, Outcome, drafted};
+use nest_rs_orm::__private::{Answer, DraftFile, Ended, Outcome, drafted};
 
 use crate::child::{Folder, Migrate};
 use crate::lab::Lab;
@@ -88,24 +90,54 @@ impl Bench {
         self.migrate().run(&format!("down {count}"), 0);
     }
 
-    /// What `entities` lack once the migrations written so far are applied to another database.
-    pub(crate) async fn asked(&self, entities: &[&'static EntityInfo]) -> Result<Outcome, Ended> {
+    /// What `entities` lack once the migrations written so far are applied to another database,
+    /// `answers` being the flags given.
+    pub(crate) async fn asked(
+        &self,
+        entities: &[&'static EntityInfo],
+        answers: &str,
+    ) -> Result<Outcome, Ended> {
         let scratch = Lab::new().await;
         if self.files > 0 {
             self.folder.on(scratch.url()).run("up", 0);
         }
-        drafted(scratch.scratch(), entities, "drafted").await
+        drafted(scratch.scratch(), entities, "drafted", &flags(answers)).await
     }
 
-    /// As [`asked`](Self::asked), its files written after the others.
+    /// Why a draft of `entities` with these `answers` writes nothing.
+    pub(crate) async fn refused(&self, entities: &[&'static EntityInfo], answers: &str) -> String {
+        let asked = self.asked(entities, answers).await;
+        let ended = asked.expect_err(answers).to_string();
+        let why = ended.strip_prefix("nothing was written\n      why        ");
+        why.unwrap_or(&ended).to_owned()
+    }
+
+    /// What a draft of `entities` prints, whose files are written after the others.
+    pub(crate) async fn printed(
+        &mut self,
+        entities: &[&'static EntityInfo],
+        answers: &str,
+    ) -> (Vec<DraftFile>, String) {
+        let outcome = self.asked(entities, answers).await.expect("a draft");
+        let printed = outcome.to_string();
+        let files = match outcome {
+            Outcome::Drafted { files, .. } => files,
+            Outcome::Asked { .. } => Vec::new(),
+        };
+        self.before = self.lab.schema().await;
+        files.iter().for_each(|file| self.write(&file.sql));
+        (files, printed)
+    }
+
+    /// The files of a draft no question stops, written after the others, and what it said.
     pub(crate) async fn drawn(&mut self, entities: &[&'static EntityInfo]) -> Drawn {
-        match self.asked(entities).await.expect("a draft") {
-            Outcome::Drafted { files, said } => {
+        match self.asked(entities, "").await.expect("a draft") {
+            Outcome::Drafted { files, said, .. } => {
                 self.before = self.lab.schema().await;
                 files.iter().for_each(|file| self.write(&file.sql));
                 (files, said)
             }
-            other => panic!("files: {other:?}"),
+            asked @ Outcome::Asked { .. } => panic!("files: {asked}"),
         }
     }
 
@@ -122,4 +154,19 @@ impl Bench {
         let (again, said) = self.drawn(entities).await;
         assert_eq!(again, [], "{said:#?}");
     }
+}
+
+/// Each of `flags`, as the command reads them.
+fn flags(flags: &str) -> Vec<Answer> {
+    let words: Vec<_> = flags.split_whitespace().collect();
+    let answers = words.chunks(2).map(|answer| match answer {
+        ["--rename", word] => {
+            let (old, new) = word.rsplit_once('=').expect("a rename");
+            Answer::Rename(old.into(), new.into())
+        }
+        ["--keep", word] => Answer::Keep((*word).into()),
+        ["--drop", word] => Answer::Drop((*word).into()),
+        _ => panic!("no answer: {answer:?}"),
+    });
+    answers.collect()
 }

@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use nest_rs_database::__private::{EntityInfo, SqlType, text_in_sql};
 
 use super::columns::{altered, literal};
-use super::names::{Name, free};
+use super::names::{Name, Names, free};
 use super::piece::{Piece, Undone, note};
 use super::rehearsal::Reading;
-use super::standing::Stored;
+use super::standing::{StandingType, Stored};
+use super::tables::{moved, stops};
 
 /// A type of labels the entities say: its labels in the order of the variants, and the first field
 /// that reads it.
@@ -87,6 +88,52 @@ pub(super) fn add(reading: &Reading, name: &Name, label: &str, said: &[&str]) ->
         stored.default.as_deref().map(literal).map(str::to_owned)
     }));
     Piece::alone(format!("label_{}", name.name), vec![up], Undone::By(down))
+}
+
+/// `label`, which no variant reads, taken off the type `name`.
+pub(super) fn drop(reading: &Reading, name: &Name, label: &str) -> Piece {
+    let held = reading.standing.of_type(name);
+    let held = held.map_or(&[][..], |held| &held.labels);
+    let held: Vec<_> = held.iter().map(String::as_str).collect();
+    let left: Vec<_> = held.iter().copied().filter(|one| *one != label).collect();
+    let stood = |stored: &Stored| stored.default.as_deref().map(literal).map(str::to_owned);
+    let written = text_in_sql(label);
+    let mut up = vec![stops(&written), holds(label)];
+    // One it was the default of is left without any.
+    up.extend(remade(reading, name, &left, |stored| {
+        stood(stored).filter(|default| *default != written)
+    }));
+    let down = remade(reading, name, &held, stood);
+    Piece::alone(format!("drop_{}_{label}", name.name), up, Undone::By(down))
+}
+
+/// `old`, a label of the type `name`, called `new` from now on: a row that holds it holds the new
+/// one.
+pub(super) fn rename(reading: &Reading, name: &Name, old: &str, new: &str) -> Piece {
+    let of = reading.names().of_type(name);
+    let (old_label, new_label) = (text_in_sql(old), text_in_sql(new));
+    let renamed = |from: &str, to: &str| format!("ALTER TYPE {of} RENAME VALUE {from} TO {to};");
+    Piece::shared(
+        format!("rename_{}_{old}", name.name),
+        vec![stops(&old_label), renamed(&old_label, &new_label)],
+        vec![renamed(&new_label, &old_label)],
+    )
+}
+
+/// The type `old` called `new` from now on.
+pub(super) fn rename_type(reading: &Reading, old: &Name, new: &Name) -> Piece {
+    let names = reading.names();
+    let (mut up, down) = moved(names, "TYPE", old, new, Names::of_type);
+    up.insert(0, stops(&names.said(old)));
+    Piece::shared(format!("rename_{}", old.name), up, down)
+}
+
+/// The type `held`, which nothing is stored in, gone.
+pub(super) fn drop_type(reading: &Reading, held: &StandingType) -> Piece {
+    let labels: Vec<_> = held.labels.iter().map(String::as_str).collect();
+    let gone = format!("DROP TYPE {};", reading.names().of_type(&held.name));
+    let made = creation(reading, &held.name, &labels);
+    Piece::shared(format!("drop_{}", held.name.name), vec![gone], vec![made])
 }
 
 fn holds(label: &str) -> String {

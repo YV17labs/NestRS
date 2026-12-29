@@ -389,6 +389,7 @@ async fn an_enum_becomes_another_or_a_text() {
     enum Grade {
         Low,
         High,
+        Top,
     }
     #[entity(table = "sheet")]
     struct Sheet {
@@ -809,7 +810,7 @@ async fn an_entity_of_a_view_is_left_and_two_that_disagree_draft_nothing() {
         id: Uuid,
         views: i32,
     }
-    let ended = bench.asked(&[Page::info(), Sheet::info()]).await;
+    let ended = bench.asked(&[Page::info(), Sheet::info()], "").await;
     assert_eq!(
         ended.expect_err("two entities of one table").to_string(),
         "nothing was written\n      why        two entities of \"sheet\" say two things: \

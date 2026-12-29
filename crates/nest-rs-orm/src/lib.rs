@@ -37,7 +37,7 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
-    pub use crate::draft::{DraftFile, Outcome, drafted};
+    pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, drafted};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::insertion::Insertion;

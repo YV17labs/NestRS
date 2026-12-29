@@ -28,13 +28,13 @@ pub(super) struct Reading {
 }
 
 /// How a piece went.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Played {
     Whole,
     /// It stands, and Postgres refuses what undoes it, which is left to the developer.
     NotUndone,
-    /// Postgres refused it, and it is left to the developer.
-    Refused,
+    /// Postgres refused it, in these words, and it is left to the developer.
+    Refused(String),
 }
 
 impl Reading {
@@ -104,8 +104,9 @@ impl Rehearsal {
     pub(super) async fn play(&mut self, piece: &mut Piece) -> Result<Played, Ended> {
         let up = piece.plays();
         if let Err(met) = self.run(&up).await {
-            piece.refused(&words(&met)?);
-            return Ok(Played::Refused);
+            let words = words(&met)?;
+            piece.refused(&words);
+            return Ok(Played::Refused(words));
         }
         let Some(down) = piece.undoes() else {
             return Ok(Played::Whole);

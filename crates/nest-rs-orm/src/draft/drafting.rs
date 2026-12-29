@@ -10,12 +10,15 @@ use nest_rs_database::__private::{
 };
 use tokio::time::timeout;
 
+use super::answer::Answer;
+use super::answers::Answers;
 use super::columns;
 use super::file::files;
 use super::foreign_keys::{self, may_point};
 use super::indexes;
 use super::labels::{self, Said};
 use super::names::Name;
+use super::object::Object;
 use super::outcome::Outcome;
 use super::piece::Piece;
 use super::rehearsal::{Played, Reading, Rehearsal};
@@ -26,26 +29,40 @@ use crate::migrations::Waits;
 use crate::scratch_database::ScratchDatabase;
 
 /// The files that make what `entities` say and `database` does not hold, `database` being the
-/// scratch one they are played on, and `name` the first one's. It writes and prints nothing.
+/// scratch one they are played on, and `name` the first one's; or the questions `answers` leaves. It
+/// writes and prints nothing.
 ///
 /// ```
 /// # use nest_rs_database::__private::linked_entities;
 /// # use nest_rs_orm::__private::{Ended, ScratchDatabase, drafted};
 /// # async fn drawn(on: &ScratchDatabase) -> Result<(), Ended> {
-/// let outcome = drafted(on, &linked_entities(), "add_slug").await?;
+/// let outcome = drafted(on, &linked_entities(), "add_slug", &[]).await?;
 /// # Ok(()) }
 /// ```
 pub async fn drafted(
     database: &ScratchDatabase,
     entities: &[&'static EntityInfo],
     name: &str,
+    answers: &[Answer],
 ) -> Result<Outcome, Ended> {
     let wait = Waits::default().lock;
     let whole = async {
-        let mut drafting = Drafting::on(database, entities).await?;
+        let mut drafting = Drafting::on(database, entities, answers).await?;
+        drafting.answer().await?;
+        drafting.alike()?;
+        let questions = drafting.asks();
+        if !questions.is_empty() {
+            return Ok(Outcome::Asked {
+                name: name.to_owned(),
+                answers: answers.to_vec(),
+                questions,
+            });
+        }
         drafting.settle().await?;
+        drafting.drop_answered().await?;
         Ok(Outcome::Drafted {
             files: files(&drafting.pieces, name),
+            kept: drafting.kept(),
             said: drafting.said,
         })
     };
@@ -61,10 +78,11 @@ pub async fn drafted(
 /// one name.
 type Key = (usize, String);
 
-struct Drafting {
+pub(super) struct Drafting {
     rehearsal: Rehearsal,
-    reading: Reading,
-    entities: Vec<&'static EntityInfo>,
+    pub(super) reading: Reading,
+    pub(super) entities: Vec<&'static EntityInfo>,
+    pub(super) answers: Answers,
     pieces: Vec<Piece>,
     said: Vec<String>,
     /// Each difference met: whether what settles it ran, or it was left.
@@ -87,12 +105,14 @@ impl Drafting {
     async fn on(
         database: &ScratchDatabase,
         entities: &[&'static EntityInfo],
+        answers: &[Answer],
     ) -> Result<Self, Ended> {
         let mut rehearsal = Rehearsal::on(database, entities).await?;
         Ok(Self {
             reading: rehearsal.read().await?,
             rehearsal,
             entities: entities.to_vec(),
+            answers: Answers::new(answers),
             pieces: Vec::new(),
             said: Vec::new(),
             settled: BTreeMap::new(),
@@ -109,6 +129,28 @@ impl Drafting {
         Ok(())
     }
 
+    /// Read what stands, but the indexes that are to leave: what does their work is built before.
+    pub(super) async fn read(&mut self) -> Result<(), Ended> {
+        self.reading = self.rehearsal.read().await?;
+        let answers = &self.answers;
+        for table in &self.reading.standing.tables {
+            let of = || table.name.clone();
+            let leaves = |index: &StandingIndex| {
+                let mut columns = index.columns.iter();
+                answers.drops(&Object::Index(of(), index.name.clone()))
+                    || columns.any(|column| answers.drops(&Object::Column(of(), column.clone())))
+            };
+            let left = table.indexes.iter().filter(|index| leaves(index));
+            let left: Vec<_> = left.map(|index| Some(index.name.clone())).collect();
+            let whole = table.name.to_string();
+            let shapes = self.reading.catalog.tables.iter_mut().flatten();
+            for shape in shapes.filter(|shape| shape.name == whole) {
+                shape.indexes.retain(|index| !left.contains(&index.name));
+            }
+        }
+        Ok(())
+    }
+
     async fn take(&mut self, step: Step) -> Result<(), Ended> {
         let Step {
             settles,
@@ -117,13 +159,12 @@ impl Drafting {
         } = step;
         let mut ran = !pieces.is_empty();
         for piece in pieces {
-            let (went, _) = self.play(piece, &mut words).await?;
-            ran &= went;
+            ran = !matches!(self.play(piece, &mut words).await?, Played::Refused(_));
             if !ran {
                 break;
             }
         }
-        self.reading = self.rehearsal.read().await?;
+        self.read().await?;
         let table = self.table_of(settles.entity);
         match &settles.what {
             Differing::NoTable(_) if ran => self.complete(table).await?,
@@ -146,24 +187,24 @@ impl Drafting {
         Ok(())
     }
 
-    /// Play `piece` and keep it, `words` saying what is left of it to write: whether it ran.
-    async fn play(
+    /// Play `piece` and keep it, `words` saying what is left of it to write.
+    pub(super) async fn play(
         &mut self,
         mut piece: Piece,
         words: &mut Option<String>,
-    ) -> Result<(bool, Played), Ended> {
+    ) -> Result<Played, Ended> {
         let played = self.rehearsal.play(&mut piece).await?;
         self.pieces.push(piece);
         if let Some(words) = words {
             match played {
                 Played::Whole => {}
                 Played::NotUndone => words.push_str("; to write: what undoes it"),
-                Played::Refused => {
+                Played::Refused(_) => {
                     "to write: Postgres refuses it as drafted".clone_into(words);
                 }
             }
         }
-        Ok((played != Played::Refused, played))
+        Ok(played)
     }
 
     /// Drop each index of `table` that `index`, which was just built, does the work of: one on the
@@ -180,9 +221,9 @@ impl Drafting {
             if let Some(words) = words {
                 words.push_str(&format!(", in place of {name}"));
             }
-            let (ran, _) = self.play(piece, words).await?;
-            self.reading = self.rehearsal.read().await?;
-            if !ran {
+            let played = self.play(piece, words).await?;
+            self.read().await?;
+            if let Played::Refused(_) = played {
                 break;
             }
         }
@@ -227,7 +268,7 @@ impl Drafting {
             let gone = format!("DROP INDEX {};", self.reading.names().relation(&named));
             let mut piece = Piece::shared(named.name, vec![made], vec![gone]);
             let played = self.rehearsal.play(&mut piece).await?;
-            if played == Played::Refused {
+            if let Played::Refused(_) = played {
                 self.pieces.push(piece);
                 return Ok(());
             }
@@ -237,29 +278,41 @@ impl Drafting {
                 }
                 last.up.append(&mut piece.up);
             }
-            self.reading = self.rehearsal.read().await?;
+            self.read().await?;
         }
     }
 
-    fn say(&mut self, line: &str) {
+    pub(super) fn say(&mut self, line: &str) {
         self.said.push(LineSafe(line).to_string());
     }
 
-    fn table_of(&self, entity: &EntityInfo) -> Name {
+    pub(super) fn table_of(&self, entity: &EntityInfo) -> Name {
         self.reading.standing.table_of(&entity.table.to_string())
     }
 
     /// Each entity whose rows stand in `table`.
-    fn entities_of(&self, table: &Name) -> Vec<&'static EntityInfo> {
+    pub(super) fn entities_of(&self, table: &Name) -> Vec<&'static EntityInfo> {
         let mut of = self.entities.clone();
         of.retain(|entity| self.table_of(entity) == *table);
         of
     }
 
     /// What the boot finds, of what stands now.
-    fn differences(&self) -> Vec<Difference> {
+    pub(super) fn differences(&self) -> Vec<Difference> {
         let held = &self.reading.catalog;
         differences(&self.entities, &held.schemas, &held.tables)
+    }
+
+    /// Refuse what the boot refuses of the entities themselves, whatever the database holds.
+    fn alike(&self) -> Result<(), Ended> {
+        let met = self.differences().into_iter();
+        let unlike = met.filter(|met| self.stage(met) == Stage::Never);
+        let unlike: Vec<_> = unlike.map(|met| met.to_string()).collect();
+        if unlike.is_empty() {
+            return Ok(());
+        }
+        let said = Ended::unwritten("no migration changes what an entity says: correct the entity");
+        Err(said.with("error", unlike.join("; ")))
     }
 
     /// The next difference to settle, and how; `None` once each is.
@@ -268,18 +321,14 @@ impl Drafting {
         if let Some(step) = self.next_label(&types) {
             return Ok(Some(step));
         }
-        let (mut left, mut unlike) = (Vec::new(), Vec::new());
+        self.alike()?;
+        let mut left = Vec::new();
         for met in self.differences() {
             match (self.stage(&met), self.settled.get(&key(&met))) {
-                (Stage::Never, _) => unlike.push(met.to_string()),
                 (Stage::Kept, _) | (_, Some(false)) => {}
                 (stage, None) => left.push((stage, met)),
                 (_, Some(true)) => return Err(self.in_turn(&met)),
             }
-        }
-        if !unlike.is_empty() {
-            let said = Ended::unwritten("no migration changes what an entity says: correct it");
-            return Err(said.with("error", unlike.join("; ")));
         }
         left.sort_by_key(|(stage, _)| *stage);
         let next = left.into_iter().next();
@@ -366,6 +415,10 @@ impl Drafting {
                 );
                 one(columns::loosen(reading, &table, &column, true), &words)
             }
+            Differing::UnknownRequired(name) => one(
+                columns::loosen(reading, &table, name, false),
+                "may be null from now on",
+            ),
             Differing::Unfilled => match columns::unfilled(entity, place) {
                 None => one(
                     columns::count(reading, &table, entity, place),
@@ -415,7 +468,6 @@ impl Drafting {
             | Differing::Unwritable(_)
             | Differing::NoLabel(_)
             | Differing::UnknownLabel(_)
-            | Differing::UnknownRequired(_)
             | Differing::UnknownDeletedAt(..)
             | Differing::UnknownTenant(_)
             | Differing::UnlikeOnDelete(..) => return Err(refused(&met)),
@@ -446,6 +498,7 @@ impl Drafting {
     /// When `met` is settled among the others.
     fn stage(&self, met: &Difference) -> Stage {
         let entity = met.entity;
+        let column = |name| Object::Column(self.table_of(entity), name);
         match &met.what {
             Differing::UnlikeOnDelete(..)
             | Differing::UnknownTenant(_)
@@ -457,13 +510,23 @@ impl Drafting {
             | Differing::UnknownLabel(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
             _ if self.is_read(met) => Stage::Kept,
-            Differing::Nullable(false) => Stage::Null,
+            Differing::Nullable(false) => {
+                let place = met.column.unwrap_or_default();
+                match self.answers.keeps(&column(columns::name(entity, place))) {
+                    true => Stage::Kept,
+                    false => Stage::Null,
+                }
+            }
+            Differing::UnknownRequired(name) if self.answers.drops(&column(name.clone())) => {
+                Stage::Kept
+            }
+            Differing::UnknownRequired(_) => Stage::Null,
             Differing::NoTable(_) => Stage::Table,
             Differing::NoColumn if entity.columns[met.column.unwrap_or_default()].generated => {
                 Stage::Computed
             }
             Differing::NoColumn => Stage::Column,
-            Differing::Type(_) | Differing::View | Differing::UnknownRequired(_) => Stage::Type,
+            Differing::Type(_) | Differing::View => Stage::Type,
             Differing::Nullable(true) => {
                 let column = columns::name(entity, met.column.unwrap_or_default());
                 match self.is_unfilled(&self.table_of(entity), &column) {
@@ -526,7 +589,7 @@ impl Drafting {
             .unwrap_or_else(|| self.table_of(self.entities[0]))
     }
 
-    fn types(&self) -> BTreeMap<Name, Said> {
+    pub(super) fn types(&self) -> BTreeMap<Name, Said> {
         labels::said(&self.reading, &self.entities)
     }
 

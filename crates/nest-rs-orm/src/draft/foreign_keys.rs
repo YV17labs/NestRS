@@ -6,6 +6,7 @@ use super::columns::{name, named, reads_unwritten, validate};
 use super::names::{Name, Suffix, derived, free, is_given};
 use super::piece::Piece;
 use super::rehearsal::Reading;
+use super::standing::StandingKey;
 
 /// `REFERENCES org (id) ON DELETE RESTRICT`.
 fn references(reading: &Reading, by: &RelationInfo) -> String {
@@ -132,6 +133,20 @@ pub(super) fn change(
         vec![reads_unwritten(&of), replaced(&standing.definition)],
     );
     Some([first, checked(reading, table, one)])
+}
+
+/// `key`, a foreign key of `table`, gone.
+pub(super) fn drop(reading: &Reading, table: &Name, key: &StandingKey) -> Piece {
+    let names = reading.names();
+    let (of, name) = (names.relation(table), names.one(&key.name));
+    Piece::shared(
+        format!("drop_{}", key.name),
+        vec![format!("ALTER TABLE {of} DROP CONSTRAINT {name};")],
+        vec![
+            reads_unwritten(&of),
+            format!("ALTER TABLE {of} ADD CONSTRAINT {name} {};", key.definition),
+        ],
+    )
 }
 
 /// `definition`, Postgres's own words for a foreign key, where a delete does `way`.

@@ -1,10 +1,19 @@
-//! [`Outcome`] — what a draft came to.
+//! [`Outcome`] — what a draft came to, as its command prints it.
 
+use std::fmt;
+
+use nest_rs_core::__private::LineSafe;
+
+use super::answer::Answer;
 use super::file::DraftFile;
+use super::question::{Question, suggested, typed};
 
 /// What a draft came to.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "tier 2, matched whole by its command"
+)]
 pub enum Outcome {
     /// It holds each file to write, none where the entities and the migrations agree.
     Drafted {
@@ -12,5 +21,85 @@ pub enum Outcome {
         files: Vec<DraftFile>,
         /// A line for each difference, and what was made of it.
         said: Vec<String>,
+        /// What stays, and no entity says.
+        kept: Vec<Kept>,
     },
+    /// Nothing is written while a question stands.
+    Asked {
+        /// The name the draft was given.
+        name: String,
+        /// The answers it was given already.
+        answers: Vec<Answer>,
+        /// Each question left.
+        questions: Vec<Question>,
+    },
+}
+
+/// One thing that stays, and no entity says.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Kept {
+    /// `table`, `column`.
+    pub(super) what: &'static str,
+    /// The word that drops it.
+    pub name: String,
+    /// What it still does, where one may not expect it.
+    pub(super) note: Option<&'static str>,
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Asked {
+                name,
+                answers,
+                questions,
+            } => {
+                for question in questions {
+                    writeln!(f, "{question}")?;
+                }
+                let mut whole = answers.clone();
+                whole.extend(suggested(questions));
+                write!(
+                    f,
+                    "\nnothing was written: run it again with an answer to each, as\n  \
+                     nestrs g migration {name} {}",
+                    typed(&whole)
+                )
+            }
+            Self::Drafted { files, said, kept } => {
+                match (&files[..], &said[..]) {
+                    ([], []) => f.write_str(
+                        "The entities and the migrations agree: nothing to draft. A migration \
+                         written by hand: nestrs g migration <name> --empty",
+                    )?,
+                    _ => f.write_str(&said.join("\n"))?,
+                }
+                stays(f, kept)
+            }
+        }
+    }
+}
+
+/// What stays, the tables on one line, and what drops one of it.
+fn stays(f: &mut fmt::Formatter<'_>, kept: &[Kept]) -> fmt::Result {
+    let (tables, others): (Vec<_>, Vec<_>) = kept.iter().partition(|kept| kept.what == "table");
+    let Some(first) = others.first().or(tables.first()) else {
+        return Ok(());
+    };
+    f.write_str("\n\nKept, which no entity says:")?;
+    let names: Vec<_> = tables.iter().map(|table| table.name.as_str()).collect();
+    match names[..] {
+        [] => {}
+        [one] => write!(f, "\n  table {}", LineSafe(one))?,
+        _ => write!(f, "\n  tables {}", LineSafe(&names.join(", ")))?,
+    }
+    for Kept { what, name, note } in &others {
+        write!(f, "\n  {what} {}", LineSafe(name))?;
+        note.iter().try_for_each(|note| write!(f, ": {note}"))?;
+    }
+    let drop = typed(&[Answer::Drop(first.name.clone())]);
+    write!(
+        f,
+        "\nto drop one, once no release still running reads it: nestrs g migration <name> {drop}"
+    )
 }

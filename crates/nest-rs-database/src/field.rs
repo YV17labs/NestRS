@@ -255,6 +255,15 @@ pub const fn columns<const N: usize>(fields: &[FieldInfo]) -> [ColumnInfo; N] {
     columns
 }
 
+/// Whether the column of these `members` is its table's to give, as the field marked `default` says.
+pub const fn left_to_its_table(members: &[MemberInfo]) -> bool {
+    assert!(
+        members[0].name.is_none(),
+        "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address {{ ... }})]`, or take `default` off"
+    );
+    true
+}
+
 /// The column of the member `member` of the field whose column is `group`, which
 /// `#[column_group]` alone writes.
 pub const fn member<E, T>(group: &'static str, member: &'static str) -> Column<E, T> {

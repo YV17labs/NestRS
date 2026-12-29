@@ -22,6 +22,7 @@ struct User {
 #[column_group]
 struct Address {
     city: String,
+    floor: Option<i32>,
 }
 
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
@@ -179,7 +180,7 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
         (
             |post| column(post, "deleted_at").nullable = false,
             &[(
-                "Post.deleted_at: the column is never null, and the field is an Option",
+                "Post.deleted_at: the column is never null, and the field is an Option: a `None` is refused",
                 false,
             )],
         ),
@@ -204,10 +205,16 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
                     .iter_mut()
                     .for_each(|column| column.defaulted = true)
             },
-            &[(
-                "Post.lang: the column has a default, and a `None` writes a null over it: mark the field `#[column(default)]` to leave it to the table",
-                false,
-            )],
+            &[
+                (
+                    "Post.lang: the column has a default, and a `None` writes a null over it: mark the field `#[column(default)]` to leave it to the table",
+                    false,
+                ),
+                (
+                    "Post.sent_from.floor: the column has a default, and a `None` writes a null over it: drop it, or say it on the group, `#[column(default = ...)]`",
+                    false,
+                ),
+            ],
         ),
         (
             |post| column(post, "status").labels = vec!["draft".into(), "archived".into()],

@@ -24,6 +24,10 @@ pub const MIGRATION_LOCK: i64 = 0x6e65_7374_7273;
 /// `pg_get_expr` waits for a table another session holds. The reading gives way at once, for
 /// its transaction alone: waiting there would hold a snapshot, and say nothing.
 ///
+/// A default of no value is none: a bounded type keeps one as an expression, printed
+/// `NULL::character varying` where a text is quoted. That printing names no table, so it waits for
+/// none, which a generated column's would need.
+///
 /// Every role reads all of it: `information_schema` hides what the role has no right on, and
 /// `to_regclass` refuses to answer.
 const CATALOG: &str = r#"
@@ -64,13 +68,14 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
                 ELSE ARRAY[word] END,
             'labels', ARRAY(
                 SELECT enumlabel FROM pg_enum WHERE enumtypid = e.oid ORDER BY enumsortorder),
-            'nullable', NOT (a.attnotnull OR d.typnotnull) OR EXISTS (
+            'nullable', NOT required OR EXISTS (
                 SELECT FROM pg_constraint
                 WHERE conrelid = c.oid AND contype = 'n' AND NOT convalidated
                     AND conkey[1] = a.attnum),
             'generated', a.attgenerated <> '' OR a.attidentity = 'a',
-            'filled', a.atthasdef OR a.attidentity <> '' OR d.typdefault IS NOT NULL OR c.triggered,
-            'defaulted', a.atthasdef OR d.typdefault IS NOT NULL,
+            'filled', given NOT LIKE 'NULL::%' OR a.attidentity <> '' OR a.attgenerated <> ''
+                OR c.triggered,
+            'defaulted', given NOT LIKE 'NULL::%' AND NOT required,
             'readable', has_schema_privilege(c.relnamespace, 'USAGE')
                 AND has_schema_privilege(s.oid, 'USAGE')
                 AND has_column_privilege(c.oid, a.attnum, 'SELECT'))
@@ -84,6 +89,9 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         CROSS JOIN LATERAL (SELECT CASE t.typcategory WHEN 'A' THEN '[]' ELSE '' END) y (list)
         CROSS JOIN LATERAL (SELECT CASE WHEN e.typcategory = 'D' OR e.typname = 'varchar'
             THEN e.typname ELSE format_type(e.oid, NULL) END || list) w (word)
+        LEFT JOIN pg_attrdef f ON f.adrelid = c.oid AND f.adnum = a.attnum AND a.attgenerated = ''
+        CROSS JOIN LATERAL (SELECT a.attnotnull OR d.typnotnull,
+            coalesce(pg_get_expr(f.adbin, 0), d.typdefault, 'NULL::')) v (required, given)
         WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY a.attnum),
     'indexes', ARRAY(

@@ -339,19 +339,22 @@ impl fmt::Display for Difference {
             Differing::Nullable(true) => {
                 f.write_str("the column may be null, and the field is no Option")
             }
-            Differing::Nullable(false) => {
-                f.write_str("the column is never null, and the field is an Option")
-            }
+            Differing::Nullable(false) => f.write_str(
+                "the column is never null, and the field is an Option: a `None` is refused",
+            ),
             Differing::Generated => {
                 f.write_str("the column is generated, and the field does not say so")
             }
             Differing::Unfilled => {
                 f.write_str("the column has no default, and an insert leaves it to the database")
             }
-            Differing::Defaulted => f.write_str(
-                "the column has a default, and a `None` writes a null over it: mark the field \
-                 `#[column(default)]` to leave it to the table",
-            ),
+            Differing::Defaulted => {
+                f.write_str("the column has a default, and a `None` writes a null over it: ")?;
+                f.write_str(match column.and_then(|column| column.name.member) {
+                    Some(_) => "drop it, or say it on the group, `#[column(default = ...)]`",
+                    None => "mark the field `#[column(default)]` to leave it to the table",
+                })
+            }
             Differing::NoLabel(label) => write!(f, "{sql} has no label {label:?}"),
             Differing::UnknownLabel(label) => {
                 write!(f, "{sql} has a label no variant reads, {label:?}")

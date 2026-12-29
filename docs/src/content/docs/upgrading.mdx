@@ -1572,6 +1572,11 @@ write it as the grants of the states that may be edited, and one for the archive
 a column your updates set; the line to watch for is `access denied — the row as written is
 outside the caller's scope`.
 
+**A write naming another tenant.** A create or an update setting `org_id` to an org the caller's
+grants do not hold met the table's unique keys first, so its `409` told which slugs that org
+holds. It is now refused before it is sent. Look for a `BEFORE` trigger that rewrites such a value
+into the caller's own: move that line to the entity's `before_save`, which runs first.
+
 **A rule saying `.when` or `.fields` twice.** The last one replaced the others in silence.
 Both now hold, so a grant covers fewer rows or columns than it did, and a denial bars
 fewer rows, those both name. For rows either names, write two rules, or one `p.any([…])`.

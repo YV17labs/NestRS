@@ -14,7 +14,7 @@ use std::any::Any;
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 
-use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, Query};
+use sea_orm::sea_query::{Alias, Condition, DynIden, Expr, ExprTrait, IntoIden, OptionEnum, Query};
 use sea_orm::{
     ColumnTrait, EntityTrait, IdenStatic, Identity, ModelTrait, RelationDef, RelationTrait,
     RelationType, Value,
@@ -337,6 +337,24 @@ impl<E: EntityTrait> Predicate<E> {
         }
     }
 
+    /// Whether the values `set` gives say alone that it is not `TRUE` of a row holding them: a
+    /// column it holds to a value, or to a list of them, is set to another. What it asks
+    /// otherwise is the database's to say.
+    pub(crate) fn excludes(&self, set: &dyn Fn(E::Column) -> Option<Value>) -> bool {
+        let another = |column: E::Column, held: &[Value]| {
+            set(column).is_some_and(|set| {
+                !held.iter().any(|held| may_equal(&set, held)) && !is_cast(column, set)
+            })
+        };
+        match self {
+            Predicate::Eq(col, value) => another(*col, std::slice::from_ref(value)),
+            Predicate::In(col, values) => another(*col, values),
+            Predicate::And(parts) => parts.iter().any(|part| part.excludes(set)),
+            Predicate::Or(parts) => parts.iter().all(|part| part.excludes(set)),
+            _ => false,
+        }
+    }
+
     /// What this predicate is on `model`, as SQL would compute it from the row's
     /// columns. `invented` names the columns whose value the row was given
     /// rather than read, so a rule on one is undecided.
@@ -522,6 +540,61 @@ fn one_of(actual: &Value, values: &[Value]) -> Truth {
             .iter()
             .map(|value| compare(actual, value, |a, b| Some(a == b))),
     )
+}
+
+/// Whether `column` casts what it is written, so its type compares what Rust does not see.
+fn is_cast<C: ColumnTrait>(column: C, value: Value) -> bool {
+    let value = Expr::val(value);
+    column.save_as(value.clone()) != column.save_enum_as(value)
+}
+
+/// Whether the database may hold a column set to `set` equal to `held`: `false` only where it
+/// cannot, whatever the integer's width and the text's collation.
+fn may_equal(set: &Value, held: &Value) -> bool {
+    if !set.is_some() || !held.is_some() {
+        return set.is_some() == held.is_some();
+    }
+    match (set, held) {
+        (Value::Bool(set), Value::Bool(held)) => set == held,
+        (Value::Uuid(set), Value::Uuid(held)) => set == held,
+        _ => match (integer(set), integer(held), text(set), text(held)) {
+            (Some(set), Some(held), ..) => set == held,
+            (.., Some(set), Some(held)) => may_collate(set, held),
+            _ => true,
+        },
+    }
+}
+
+fn integer(value: &Value) -> Option<i128> {
+    match value {
+        Value::TinyInt(value) => value.map(i128::from),
+        Value::SmallInt(value) => value.map(i128::from),
+        Value::Int(value) => value.map(i128::from),
+        Value::BigInt(value) => value.map(i128::from),
+        Value::TinyUnsigned(value) => value.map(i128::from),
+        Value::SmallUnsigned(value) => value.map(i128::from),
+        Value::Unsigned(value) => value.map(i128::from),
+        Value::BigUnsigned(value) => value.map(i128::from),
+        _ => None,
+    }
+}
+
+fn text(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(value) => value.as_deref(),
+        Value::Enum(OptionEnum::Some(label)) => Some(&label.value),
+        _ => None,
+    }
+}
+
+/// Whether a collation may hold two texts equal. A nondeterministic one ignores case, accents
+/// or punctuation, and a `char(n)` its trailing spaces: ASCII letters and digits tell two apart.
+fn may_collate(set: &str, held: &str) -> bool {
+    let told = |text: &str| -> Vec<u8> {
+        let told = text.bytes().filter(u8::is_ascii_alphanumeric);
+        told.map(|byte| byte.to_ascii_lowercase()).collect()
+    };
+    !set.is_ascii() || !held.is_ascii() || told(set) == told(held)
 }
 
 /// Order two [`Value`]s of the same variant (`Value` is not `PartialOrd`);
@@ -1254,6 +1327,121 @@ mod tests {
                 .decide(&tagged(1, 7, "a", Some("b")), &nothing_invented),
             Truth::Unknown,
         );
+    }
+
+    /// What an equality and a list say of `set`, held to `held`, and whether either excludes it.
+    #[track_caller]
+    fn assert_excluded(set: impl Into<Value>, held: impl Into<Value>, excluded: bool) {
+        let (set, held) = (set.into(), held.into());
+        let given = |_| Some(set.clone());
+        let column = widget::Column::Tag;
+        let equal = Predicate::<widget::Entity>::Eq(column, held.clone());
+        assert_eq!(equal.excludes(&given), excluded, "{set:?} = {held:?}");
+        let listed = Predicate::<widget::Entity>::In(column, vec![held.clone()]);
+        assert_eq!(listed.excludes(&given), excluded, "{set:?} in {held:?}");
+    }
+
+    /// Sent, a value the database holds equal is a write it keeps: excluded, it would be refused.
+    #[test]
+    fn a_value_is_another_only_where_no_column_holds_the_two_equal() {
+        let label = |value: &'static str| {
+            let label = sea_orm::sea_query::Enum {
+                type_name: "status".into(),
+                value: value.into(),
+            };
+            Value::Enum(OptionEnum::Some(Box::new(label)))
+        };
+        let (mine, theirs) = (uuid(1), uuid(2));
+        assert_excluded(2, 1, true);
+        assert_excluded(2_i64, 1, true);
+        assert_excluded(2_u32, 1_i16, true);
+        assert_excluded(1_i64, 1, false);
+        assert_excluded(theirs.clone(), mine.clone(), true);
+        assert_excluded(mine.clone(), mine, false);
+        assert_excluded(true, false, true);
+        assert_excluded("globex", "acme", true);
+        assert_excluded("globex", label("acme"), true);
+        assert_excluded(label("sent"), label("draft"), true);
+        assert_excluded(label("draft"), label("draft"), false);
+        assert_excluded(None::<i32>, 1, true);
+        assert_excluded(1, None::<i32>, true);
+        assert_excluded(None::<i32>, None::<i32>, false);
+
+        for alike in ["ACME", "ac-me", "acme  ", "acmé"] {
+            assert_excluded(alike, "acme", false);
+        }
+        // A column may round what it is given, and Rust reads no text as another type.
+        assert_excluded(1.5, 1.25, false);
+        assert_excluded("1", 2, false);
+        assert_excluded(theirs, "acme", false);
+    }
+
+    fn uuid(number: u128) -> Value {
+        sea_orm::prelude::Uuid::from_u128(number).into()
+    }
+
+    /// Of an `and` one part excludes, of an `or` every one, and what is neither an equality nor a
+    /// list is the database's to say, as a column left unset is.
+    #[test]
+    fn a_rule_is_excluded_by_the_columns_it_holds_to_values() {
+        use widget::Column::{Id, Name, OrgId, Tag};
+        let excludes = |rule: Predicate<widget::Entity>| {
+            rule.excludes(&|column| match column {
+                OrgId => Some(2.into()),
+                Name => Some("ada".into()),
+                Id | Tag => None,
+            })
+        };
+        let mine = || b().eq(OrgId, 1);
+        let named = |name: &'static str| b().eq(Name, name);
+
+        assert!(excludes(mine()));
+        assert!(excludes(b().is_in(OrgId, [1, 3])));
+        assert!(!excludes(b().is_in(OrgId, [1, 2])));
+        assert!(excludes(b().is_in(OrgId, Vec::<i32>::new())));
+        assert!(excludes(b().all([mine(), b().eq(Id, 7)])));
+        assert!(!excludes(b().all([named("ada"), b().eq(Id, 7)])));
+        assert!(excludes(b().any([mine(), named("bob")])));
+        assert!(!excludes(b().any([mine(), named("ada")])));
+        assert!(!excludes(b().any([mine(), b().eq(Id, 7)])));
+        for said_otherwise in [
+            b().not(b().eq(OrgId, 2)),
+            b().lt(OrgId, 2),
+            b().ne(OrgId, 2),
+            b().eq(Tag, "x"),
+            Predicate::Always,
+        ] {
+            assert!(!excludes(said_otherwise));
+        }
+    }
+
+    /// `save_as` hands the column's type a text it may read in several ways.
+    #[test]
+    fn a_column_casting_what_it_is_written_excludes_nothing() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the column under test: `save_as` expands to a cast"
+        )]
+        mod host {
+            use sea_orm::entity::prelude::*;
+
+            #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+            #[sea_orm(table_name = "hosts")]
+            pub(super) struct Model {
+                #[sea_orm(primary_key)]
+                pub id: i32,
+                #[sea_orm(select_as = "text", save_as = "inet")]
+                pub address: String,
+            }
+
+            #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+            pub(super) enum Relation {}
+
+            impl ActiveModelBehavior for ActiveModel {}
+        }
+
+        let held = PredicateBuilder::<host::Entity>::new().eq(host::Column::Address, "10.0.0.1");
+        assert!(!held.excludes(&|_| Some("10.0.0.1/32".into())));
     }
 
     #[test]

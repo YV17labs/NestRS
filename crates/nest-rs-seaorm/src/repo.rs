@@ -1,7 +1,9 @@
 use std::any::TypeId;
 use std::marker::PhantomData;
 
-use nest_rs_authz::__private::{columns_read, condition_as_written, visitors_read_unnamed};
+use nest_rs_authz::__private::{
+    columns_read, condition_as_written, is_outside, visitors_read_unnamed,
+};
 use nest_rs_authz::{Action, Predicate, current_ability};
 use nest_rs_database::{ExecutorScope, atomic, current_executor_scope};
 use sea_orm::sea_query::{
@@ -102,7 +104,7 @@ where
 /// The columns a write chooses. Never the key, which addresses the row on an update
 /// and which a `Uuid` input seeds on a create: a grant's `when` holds it. A null on a
 /// create is no choice either, an input lowering a member it did not carry to one.
-fn chosen_columns<A: ActiveModelTrait>(
+pub(crate) fn chosen_columns<A: ActiveModelTrait>(
     action: Action,
     active: &A,
 ) -> Vec<<A::Entity as EntityTrait>::Column> {
@@ -115,6 +117,28 @@ fn chosen_columns<A: ActiveModelTrait>(
                 }
         })
         .collect()
+}
+
+/// Whether what `active` writes puts its row out of its caller's grants on its own, `chosen` being
+/// the columns its caller set. Sent, it would meet the table's unique keys before its scope, and
+/// tell of a key held out of its caller's reach. A null on a create is no value of its caller's,
+/// as [`chosen_columns`] says.
+pub(crate) fn sends_out_of_scope<A: ActiveModelTrait>(
+    action: Action,
+    chosen: &[<A::Entity as EntityTrait>::Column],
+    active: &A,
+) -> bool {
+    let creates = action == Action::Create;
+    current_ability().is_some_and(|ability| {
+        is_outside::<A::Entity>(&ability, action, chosen, &|column| {
+            let sent = match active.get(column) {
+                ActiveValue::Set(value) => value,
+                ActiveValue::Unchanged(value) if creates => value,
+                ActiveValue::Unchanged(_) | ActiveValue::NotSet => return None,
+            };
+            (!creates || sent.is_some()).then_some(sent)
+        })
+    })
 }
 
 /// Whether no row of `E` can pass `action`'s scope, known without a statement:
@@ -336,7 +360,7 @@ impl<E: EntityTrait> Repo<E> {
             entity = E::default().table_name(),
             "insert unscoped",
         );
-        Ok(insert_contained::<E>(active, &conn).await?)
+        insert_contained::<E>(active, &conn, |_| Ok(())).await
     }
 
     /// [`insert_unscoped`](Self::insert_unscoped), unless a live row already
@@ -460,7 +484,8 @@ impl<E: EntityTrait> Repo<E> {
     /// The caller's `Update` rules having a `when` hold the row as the statement stored it
     /// too, its hook's, its triggers' and its generated columns included: one they do not
     /// admit is [`RepoError::Forbidden`]. A state an update leaves takes a second grant,
-    /// naming the state it arrives at.
+    /// naming the state it arrives at. One whose values alone leave an equality or a list those
+    /// rules ask is refused before it is sent, or a unique key would tell of a row held there.
     ///
     /// That refusal leaves the transaction it ran in unable to commit, and so does an update
     /// dropped before it answers. Its unit goes on past an [`atomic`] block that answers for
@@ -506,6 +531,7 @@ impl<E: EntityTrait> Repo<E> {
         };
         let active = A::before_save(active, &conn, false).await?;
         contained_values(&active)?;
+        let outside = sends_out_of_scope(action, held_to_fields(action, &chosen), &active);
         let key = active.get_primary_key_value();
         let update = Update::one(active).validate()?;
         // Setting nothing, sea-orm sends no `UPDATE` and reads the row back by its key
@@ -518,6 +544,15 @@ impl<E: EntityTrait> Repo<E> {
                 .await?
                 .ok_or(DbErr::RecordNotUpdated)?
         } else if let Some(held) = held_as_written::<E>(action, &chosen, update.as_query()) {
+            if outside {
+                // As the refusal of a row it stored leaves it.
+                conn.poison();
+                return Err(outside_as_written::<E>(
+                    held.action,
+                    &held.columns,
+                    held.chosen,
+                ));
+            }
             update_within::<E>(&conn, update.filter(scope).into_query(), held).await?
         } else {
             update.filter(scope).exec(&conn).await?
@@ -621,13 +656,7 @@ fn held_as_written<E: EntityTrait>(
     if read.is_empty() {
         return None;
     }
-    // A soft delete's grants hold its row, never its columns.
-    let permitted = if action == Action::Delete {
-        &[]
-    } else {
-        chosen
-    };
-    let condition = condition_as_written::<E>(&ability, action, permitted);
+    let condition = condition_as_written::<E>(&ability, action, held_to_fields(action, chosen));
     let is_set = |column: &E::Column| {
         let column = column.into_iden();
         update.get_values().iter().any(|(set, _)| *set == column)
@@ -643,6 +672,16 @@ fn held_as_written<E: EntityTrait>(
         columns: read.iter().map(IdenStatic::as_str).collect(),
         chosen,
     })
+}
+
+/// The columns of `chosen` a grant's `.fields` must permit: a soft delete's grants hold its row,
+/// never its columns.
+fn held_to_fields<C>(action: Action, chosen: &[C]) -> &[C] {
+    if action == Action::Delete {
+        &[]
+    } else {
+        chosen
+    }
 }
 
 /// Sends `update` and answers the row it stored, which its own `RETURNING` says whether
@@ -665,24 +704,36 @@ async fn update_within<E: EntityTrait>(
         if row.try_get_by_index::<Option<bool>>(E::Column::iter().count())? == Some(true) {
             return Ok(E::Model::from_query_result(&row, "")?);
         }
-        tracing::warn!(
-            target: crate::target::ORM,
-            entity = E::default().table_name(),
-            action = held.action.as_str(),
-            columns = held.columns.join(","),
-            hint = %format_args!(
-                "a `.when` of the `{}` rules holds of the row as written too: to reach the state \
-                 written, add a grant naming it, or rewrite the `cannot` barring it, which no \
-                 grant lifts",
-                held.action.as_str(),
-            ),
-            "access denied — the row as written is outside the caller's scope",
-        );
-        Err(RepoError::Forbidden {
-            columns: held.chosen,
-        })
+        Err(outside_as_written::<E>(
+            held.action,
+            &held.columns,
+            held.chosen,
+        ))
     })
     .await
+}
+
+/// The refusal of a row the rules of `action` do not admit as written, said once at `warn` by the
+/// columns they read, never by a value; its caller is told those of `chosen` alone.
+fn outside_as_written<E: EntityTrait>(
+    action: Action,
+    read: &[&'static str],
+    chosen: Vec<String>,
+) -> RepoError {
+    let action = action.as_str();
+    tracing::warn!(
+        target: crate::target::ORM,
+        entity = E::default().table_name(),
+        action,
+        columns = read.join(","),
+        hint = %format_args!(
+            "a `.when` of the `{action}` rules holds of the row as written too: to reach the \
+             state written, add a grant naming it, or rewrite the `cannot` barring it, which no \
+             grant lifts",
+        ),
+        "access denied — the row as written is outside the caller's scope",
+    );
+    RepoError::Forbidden { columns: chosen }
 }
 
 /// What `judged` answers. Nothing refused, nor left unjudged by a drop, is ever committed: on
@@ -724,11 +775,13 @@ impl Drop for Unjudged<'_> {
 }
 
 /// `active`'s insert, its hooks run around it as sea-orm's `insert` runs them, refused
-/// before any statement when a value its hook leaves would not stay bound.
+/// before any statement when a value its hook leaves would not stay bound, or when `judged`
+/// refuses the row about to be sent.
 pub(crate) async fn insert_contained<E>(
     active: E::ActiveModel,
     conn: &SeaOrmExecutor,
-) -> Result<E::Model, DbErr>
+    judged: impl FnOnce(&E::ActiveModel) -> Result<(), RepoError> + Send,
+) -> Result<E::Model, RepoError>
 where
     E: EntityTrait,
     E::ActiveModel: ActiveModelBehavior + Send,
@@ -736,8 +789,9 @@ where
 {
     let active = E::ActiveModel::before_save(active, conn, true).await?;
     contained_values(&active)?;
+    judged(&active)?;
     let model = E::insert(active).exec_with_returning(conn).await?;
-    E::ActiveModel::after_save(model, conn, true).await
+    Ok(E::ActiveModel::after_save(model, conn, true).await?)
 }
 
 /// `select`, without the tombstones of a soft-deletable `E`.

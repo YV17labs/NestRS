@@ -32,9 +32,8 @@ pub struct Message {
 
 crate::inventory::collect!(Message);
 
-/// A problem's field map as an edge writes it: each rule's message in the reader's
-/// language.
-pub(crate) fn said_errors(mut errors: Value) -> Value {
+/// A field map as an edge writes it: each rule's message in the reader's language.
+pub fn said_errors(mut errors: Value) -> Value {
     say_messages(&mut errors);
     errors
 }
@@ -175,11 +174,25 @@ impl Sentence {
         }
     }
 
-    /// It in the reader's language, a value that is a sentence too.
+    /// It in the reader's language, and why it is refused too, a sentence of its own.
     pub fn said(&self) -> String {
-        fill(&said(self.template), |name| {
-            self.value(name).map(|value| said(&**value))
+        self.saying(|name, value| match name {
+            "why" => said(value).into_owned(),
+            _ => value.to_owned(),
         })
+    }
+
+    /// The same, each value written by `write`: the numbers a rule is bound by.
+    pub fn said_writing(&self, write: fn(&str) -> String) -> String {
+        self.saying(|_, value| write(value))
+    }
+
+    /// Whole in English where the reader's language does not say it.
+    fn saying(&self, value: impl Fn(&str, &str) -> String) -> String {
+        match locale::worded(self.template) {
+            Some(said) => fill(said, |name| Some(value(name, self.value(name)?).into())),
+            None => self.to_string(),
+        }
     }
 
     fn value(&self, name: &str) -> Option<&Cow<'static, str>> {
@@ -252,6 +265,15 @@ mod tests {
 
         let holding_a_name = Sentence::new(NOT_PARSED, [("type", "%{type} %{".into())]);
         assert_eq!(holding_a_name.said(), "%{type} %{ DILAV A");
+
+        let named_as_a_sentence = Sentence::new(NOT_PARSED, [("type", FORBIDDEN.into())]);
+        assert_eq!(named_as_a_sentence.said(), "forbidden DILAV A");
+        let unworded = Sentence::new(AFTER_ARGUMENT, [("why", NOT_A_CURSOR.into())]);
+        assert_eq!(
+            unworded.said(),
+            unworded.to_string(),
+            "whole, never by halves"
+        );
     }
 
     #[test]
@@ -287,14 +309,14 @@ mod tests {
         });
         let problem = Problem::new(400, code::INVALID_ARGUMENT).with_errors(errors.clone());
         assert_eq!(
-            problem.__said_errors(),
+            problem.errors(),
             Some(serde_json::json!({
                 "message": [{ "code": "length", "message": "01 TSOM TA" }],
                 "items": { "1": { "name": [{ "code": "forbidden", "message": "NEDDIBROF" }] } },
                 "slug": [{ "code": "taken", "message": "already taken" }, { "code": "length" }],
             }))
         );
-        assert_eq!(problem.errors(), Some(&errors));
+        assert_eq!(problem.__errors(), Some(&errors));
     }
 
     #[test]

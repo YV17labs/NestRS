@@ -331,7 +331,7 @@ fn rendered(problem: &Problem) -> McpError {
     let data = ClassData {
         problem_type: problem.type_uri().zip(problem.title()),
         retry_after_secs: problem.retry_after(),
-        errors: problem.__said_errors(),
+        errors: problem.errors(),
         ..ClassData::of(problem.code())
     }
     .into_data();

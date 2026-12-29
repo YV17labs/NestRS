@@ -240,8 +240,8 @@ impl ServiceError {
     }
 
     /// The field-level errors a [`Validation`](Self::Validation) failure carries,
-    /// as the JSON every transport ships under `errors`, without the rules'
-    /// parameters, which hold the rejected input.
+    /// as the JSON every transport ships under `errors`, each message in the reader's
+    /// language, without the rules' parameters, which hold the rejected input.
     pub fn field_errors(&self) -> Option<serde_json::Value> {
         match self {
             Self::Validation(errors) => Some(nest_rs_pipes::validation_details(errors)),
@@ -716,7 +716,8 @@ impl nest_rs_core::ToProblem for ServiceError {
         use nest_rs_core::{Problem, code};
 
         let problem = match self {
-            Self::Validation(_) => Problem::new(400, code::INVALID_ARGUMENT),
+            Self::Validation(errors) => Problem::new(400, code::INVALID_ARGUMENT)
+                .with_errors(nest_rs_pipes::__private::written_details(errors)),
             Self::Invalid(_) => Problem::new(422, code::INVALID_ARGUMENT),
             Self::Conflict(_) => Problem::new(409, code::CONFLICT),
             Self::Forbidden(_) => Problem::new(403, code::FORBIDDEN),
@@ -724,12 +725,12 @@ impl nest_rs_core::ToProblem for ServiceError {
             Self::Db(RepoError::QueryCanceled(_)) => unavailable(),
             Self::Db(_) | Self::Internal { .. } => return None,
         };
-        let problem = problem.with_detail(self.to_string());
-        Some(with_field_errors(problem, self.field_errors()))
+        Some(problem.with_detail(self.to_string()))
     }
 }
 
 /// `problem`, with `fields` as its `errors` when there are any.
+#[cfg(any(feature = "http", feature = "graphql"))]
 fn with_field_errors(
     problem: nest_rs_core::Problem,
     fields: Option<serde_json::Value>,
@@ -2550,7 +2551,7 @@ pub(crate) mod tests {
         errors.add("email", validator::ValidationError::new("email"));
         let failure = ServiceError::Validation(errors);
         let problem = failure.to_problem().expect("a client error");
-        assert_eq!(problem.errors(), failure.field_errors().as_ref());
+        assert_eq!(problem.errors(), failure.field_errors());
         assert!(
             problem
                 .errors()
@@ -2560,7 +2561,7 @@ pub(crate) mod tests {
         assert_eq!(
             ServiceError::invalid("empty")
                 .to_problem()
-                .and_then(|problem| problem.errors().cloned()),
+                .and_then(|problem| problem.errors()),
             None,
             "only a validation failure carries a field map",
         );

@@ -135,6 +135,7 @@ uuid = { version = "1.30", features = ["v4", "v7", "serde", "fast-rng"] }  # pub
 url = "2.5"
 # Unicode's own library: plural forms, digits and dates in every language, private to
 # nest-rs-i18n.
+icu_locale = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "2.4", default-features = false, features = ["alloc"] }
 icu_plurals = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_decimal = { version = "2.4", default-features = false, features = ["compiled_data"] }

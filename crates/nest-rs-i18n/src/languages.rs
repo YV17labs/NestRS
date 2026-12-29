@@ -28,6 +28,15 @@ nest_rs_core::inventory::collect!(Locales);
 /// Each reached crate with its languages, by name.
 type Speakers = BTreeMap<&'static str, &'static [&'static str]>;
 
+/// Whether the binary links sentences in more than one language, which no app of it speaks
+/// otherwise.
+#[cfg(feature = "http")]
+pub(crate) fn links_several() -> bool {
+    let mut linked = nest_rs_core::inventory::iter::<Locales>().flat_map(|entry| entry.languages);
+    let first = linked.next();
+    linked.any(|language| Some(language) != first)
+}
+
 pub(crate) fn wire(container: &Container) -> anyhow::Result<()> {
     let config = ConfigModule::resolved::<I18nConfig>(container)?;
     let composition = container.get::<Composition>();

@@ -1,7 +1,7 @@
 //! A mail is written whole in the language of its reader, whoever sends it.
 
 use nest_rs::core::__private::in_locale;
-use nest_rs::i18n::{Locale, date, t};
+use nest_rs::i18n::{Locale, date, number, t};
 use nest_rs::mail::{MailMessage, mail};
 use nest_rs::prelude::*;
 use nest_rs::testing::TestApp;
@@ -25,6 +25,13 @@ struct CodeMail {
     code: nest_rs::core::Secret<String>,
 }
 
+/// Written in one language, so read by no field.
+#[mail(subject = "Your invoice", text = "Due by {day}, {total} EUR")]
+struct InvoiceMail {
+    day: nest_rs::i18n::FormattedDate,
+    total: nest_rs::i18n::FormattedNumber,
+}
+
 #[module]
 struct MailsModule;
 
@@ -40,6 +47,17 @@ fn welcome(reader: Option<&str>) -> MailMessage {
         since: date(chrono::NaiveDate::from_ymd_opt(2026, 12, 28).expect("a day")),
     };
     mail.to(TO).expect("a mail")
+}
+
+#[tokio::test]
+async fn a_mail_naming_no_reader_is_written_in_the_apps_default_whatever_its_senders() {
+    let _app = TestApp::for_module::<MailsModule>().await.expect("boots");
+    let mail = InvoiceMail {
+        day: date(chrono::NaiveDate::from_ymd_opt(2026, 12, 28).expect("a day")),
+        total: number(1234.5).decimals(2),
+    };
+    let written = in_locale(locale("fr"), || mail.to(TO)).expect("a mail");
+    assert_eq!(written.text(), "Due by December 28, 2026, 1,234.50 EUR");
 }
 
 #[tokio::test]

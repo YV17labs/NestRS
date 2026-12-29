@@ -335,8 +335,17 @@ welcome = "Bienvenue, %{name}"
 ```
 
 `t!` takes the mail's fields. The reader's language is the mail's own, whatever the request
-that sends it speaks: store it on the account, or read `current_locale()` where the client is
-the reader.
+that sends it speaks, so it is stored on the account and read from there:
+
+```rust title="crates/features/src/posts/service.rs (from the demo, abridged)"
+                let mail = PostPublishedMail {
+                    locale: author.locale.as_deref().and_then(Locale::matching),
+                    // …
+                };
+```
+
+A mail with no language of its own speaks the app's default. Where the client is the reader,
+at a sign-up, `current_locale()` is the language to store.
 
 ### Writing a page in each
 
@@ -358,7 +367,7 @@ round. The footer, the layout and an image are read in the same language where a
 
 A `text` you write is a sentence too: `text = t!("mails.welcome_text", name)`. A date or a
 number held in a field by [`date` and `number`](/i18n/#writing-numbers-and-dates) is written the
-way of the mail's language.
+way of the mail's language, the app's default in a mail said in one.
 
 ### Knowing which one is read
 

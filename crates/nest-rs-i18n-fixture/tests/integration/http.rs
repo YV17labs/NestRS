@@ -130,14 +130,19 @@ async fn a_handler_naming_the_language_of_its_answer_is_kept() {
 }
 
 #[tokio::test]
-async fn a_language_the_app_chose_wins_over_the_clients_wherever_its_layer_stands() {
+async fn a_language_the_app_chose_wins_over_the_clients_and_no_cache_serves_it_again() {
     let late = TestApp::for_module::<PolishModule>().await.expect("boots");
     let early = TestApp::for_module::<EarlyPolishModule>()
         .await
         .expect("boots");
     for app in [late, early] {
-        let resp = asked(&app, "/greeting", Some("fr")).await;
-        resp.assert_header("content-language", "pl");
-        resp.assert_text("Cześć.").await;
+        for accept in ["fr", "pl"] {
+            let resp = asked(&app, "/greeting", Some(accept)).await;
+            resp.assert_header("content-language", "pl");
+            resp.assert_header_all("vary", ["*"]);
+            resp.assert_text("Cześć.").await;
+        }
+        let resp = asked(&app, "/greeting/labelled", Some("fr")).await;
+        resp.assert_header_all("vary", ["*"]);
     }
 }

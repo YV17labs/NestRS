@@ -4,16 +4,15 @@
 use std::io;
 
 use nest_rs::authn::{AuthError, AuthnGuard, Strategy};
-use nest_rs::core::{Problem, UnitContext, code};
+use nest_rs::core::{Ambient, Problem, UnitContext, UnitView, code};
 use nest_rs::guards::{Denial, Guard, GuardFor};
-use nest_rs::http::{HttpView, Json, Path, Request};
-use nest_rs::mcp::{McpAccess, McpError, McpModule, McpView, mcp, tools};
-use nest_rs::pipes::{ParseArray, Piped};
+use nest_rs::http::{FromRequest, Json, Path, Request, RequestBody};
+use nest_rs::mcp::{McpAccess, McpError, McpModule, mcp, tools};
+use nest_rs::pipes::{ArgumentKind, GlobalPipe, GlobalPipes, ParseArray, PipeError, Piped};
 use nest_rs::prelude::*;
 use nest_rs::testing::mcp::{open_session, post_message_with, result};
 use nest_rs::testing::ws::WsApp;
-use nest_rs::testing::{LogCapture, TestApp};
-use nest_rs::ws::WsView;
+use nest_rs::testing::{LogCapture, TestApp, locale};
 use serde_json::{Value, json};
 
 const FRENCH: (&str, &str) = ("accept-language", "fr");
@@ -31,9 +30,7 @@ impl Guard for ShutGuard {
     }
 }
 
-impl GuardFor<HttpView> for ShutGuard {}
-impl GuardFor<WsView> for ShutGuard {}
-impl GuardFor<McpView> for ShutGuard {}
+impl<V: UnitView> GuardFor<V> for ShutGuard {}
 
 /// Refuses everyone in the app's words.
 #[injectable]
@@ -48,7 +45,22 @@ impl Guard for ClosedGuard {
     }
 }
 
-impl GuardFor<HttpView> for ClosedGuard {}
+impl<V: UnitView> GuardFor<V> for ClosedGuard {}
+
+/// Attaches the language saved on an account, as the guard reading a principal does.
+#[injectable]
+#[derive(nest_rs::core::Layer)]
+struct AccountGuard;
+
+#[async_trait]
+impl Guard for AccountGuard {
+    async fn check(&self, cx: &mut UnitContext<'_>) -> Result<(), Denial> {
+        cx.attach(locale("fr"));
+        Ok(())
+    }
+}
+
+impl<V: UnitView> GuardFor<V> for AccountGuard {}
 
 /// Reads any credential as one that does not verify.
 #[injectable]
@@ -70,6 +82,19 @@ impl Strategy for ForgedStrategy {
     }
 }
 
+/// Reads the principal where no signature says it does.
+struct Whose(&'static str);
+
+impl<'a> FromRequest<'a> for Whose {
+    async fn from_request(
+        request: &'a Request,
+        body: &mut RequestBody,
+    ) -> nest_rs::http::Result<Self> {
+        let nobody = Ambient::<Nobody>::from_request(request, body).await?;
+        Ok(Self(nobody.id))
+    }
+}
+
 #[controller(path = "/")]
 struct RefusalController;
 
@@ -85,9 +110,27 @@ impl RefusalController {
     #[use_guards(ClosedGuard)]
     async fn closed(&self) {}
 
+    #[get("/account/shut")]
+    #[public]
+    #[use_guards(AccountGuard, ShutGuard)]
+    async fn account_shut(&self) {}
+
+    #[get("/account/closed")]
+    #[public]
+    #[use_guards(AccountGuard, ClosedGuard)]
+    async fn account_closed(&self) {}
+
     #[get("/forged")]
     #[use_guards(AuthnGuard<ForgedStrategy>)]
     async fn forged(&self) {}
+
+    /// Admits the credential that does not verify, then reads whose it is.
+    #[get("/deferred")]
+    #[public]
+    #[use_guards(AuthnGuard<ForgedStrategy>)]
+    async fn deferred(&self, whose: Whose) -> &'static str {
+        whose.0
+    }
 
     /// A strategy's refusal a handler returns: its challenge alone says why.
     #[get("/returned")]
@@ -126,6 +169,27 @@ impl RefusalResolver {
     async fn broken(&self) -> Result<bool, Problem> {
         Err(Problem::new(500, code::INTERNAL).with_detail("disk full"))
     }
+
+    #[query]
+    #[public]
+    #[use_guards(ShutGuard)]
+    async fn shut(&self) -> bool {
+        true
+    }
+
+    #[query]
+    #[public]
+    #[use_guards(AccountGuard, ShutGuard)]
+    async fn account_shut(&self) -> bool {
+        true
+    }
+
+    #[query]
+    #[public]
+    #[use_guards(AccountGuard, ClosedGuard)]
+    async fn account_closed(&self) -> bool {
+        true
+    }
 }
 
 #[gateway(path = "/ws")]
@@ -137,6 +201,24 @@ impl RefusalGateway {
     #[public]
     #[use_guards(ShutGuard)]
     async fn shut(&self) {}
+
+    #[subscribe_message("account.shut")]
+    #[public]
+    #[use_guards(AccountGuard, ShutGuard)]
+    async fn account_shut(&self) {}
+
+    #[subscribe_message("account.closed")]
+    #[public]
+    #[use_guards(AccountGuard, ClosedGuard)]
+    async fn account_closed(&self) {}
+
+    /// A problem holding its fields, as a handler answers one.
+    #[subscribe_message("note")]
+    #[public]
+    async fn note(&self) -> Result<(), Problem> {
+        let fields = json!({ "note": [{ "code": "required", "message": "is required" }] });
+        Err(Problem::new(400, code::INVALID_ARGUMENT).with_errors(fields))
+    }
 
     #[subscribe_message("ids")]
     #[public]
@@ -158,10 +240,46 @@ impl RefusalTool {
     async fn shut(&self) -> Result<String, McpError> {
         Ok(String::new())
     }
+
+    /// Refused an account.
+    #[tool]
+    #[public]
+    #[use_guards(AccountGuard, ShutGuard)]
+    async fn account_shut(&self) -> Result<String, McpError> {
+        Ok(String::new())
+    }
+
+    /// Refused an account, in the app's words.
+    #[tool]
+    #[public]
+    #[use_guards(AccountGuard, ClosedGuard)]
+    async fn account_closed(&self) -> Result<String, McpError> {
+        Ok(String::new())
+    }
+}
+
+/// Refuses the variables of an operation, a field map beside its sentence.
+#[injectable]
+#[derive(Default, nest_rs::core::Layer)]
+struct VariablesPipe;
+
+impl GlobalPipe for VariablesPipe {
+    fn transform(
+        &self,
+        _: &UnitContext<'_>,
+        argument: ArgumentKind,
+        value: &mut Value,
+    ) -> Result<(), PipeError> {
+        if argument != ArgumentKind::Variables || value.get("id").is_none() {
+            return Ok(());
+        }
+        let fields = json!({ "id": [{ "code": "required", "message": "is required" }] });
+        Err(PipeError::with_details("validation failed", fields))
+    }
 }
 
 #[module(imports = [McpModule::for_root(McpAccess::Public)], providers = [
-    ShutGuard, ClosedGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
+    VariablesPipe, GlobalPipes<(VariablesPipe,)>, ShutGuard, ClosedGuard, AccountGuard, ForgedStrategy, AuthnGuard<ForgedStrategy>,
     RefusalController, RefusalResolver, RefusalGateway, RefusalTool,
 ])]
 struct RefusalModule;
@@ -207,6 +325,11 @@ async fn a_route_refuses_in_its_readers_language_and_challenges_in_english() {
             r#"Bearer error="invalid_token""#,
         ),
         (
+            "/deferred",
+            "jeton invalide",
+            r#"Bearer error="invalid_token""#,
+        ),
+        (
             "/ids/1,no",
             "l’élément 2 doit être une valeur u64 valide",
             "",
@@ -232,6 +355,8 @@ async fn a_challenge_describes_its_error_in_english() {
 async fn a_reader_of_no_language_of_the_frameworks_reads_english() {
     let app = app().await;
     let resp = app.http().get("/shut").header(FRENCH.0, "pl").send().await;
+    resp.assert_header("content-language", "en");
+    resp.assert_header("vary", "accept-language");
     let body = resp.0.into_body().into_string().await.expect("a body");
     assert_eq!(detail_of(&body), "forbidden");
 }
@@ -252,6 +377,7 @@ async fn an_operation_fails_in_its_readers_language() {
     for (language, field, said) in [
         ("fr", "gone", "introuvable"),
         ("fr", "broken", "erreur interne"),
+        ("fr", "shut", "accès refusé"),
         // Worded by this crate's own files.
         ("fr-CA", "gone", "pas trouvé"),
         ("pl", "gone", "nie znaleziono"),
@@ -264,6 +390,20 @@ async fn an_operation_fails_in_its_readers_language() {
         let body: Value = serde_json::from_str(&body).expect("JSON");
         assert_eq!(body["errors"][0]["message"], said, "{body}");
     }
+}
+
+#[tokio::test]
+async fn a_refused_variable_says_its_sentence_and_its_fields_in_its_readers_language() {
+    let app = app().await;
+    let asked = app.http().post("/graphql").header(FRENCH.0, FRENCH.1);
+    let query = json!({ "query": "query($id: Int) { __typename @skip(if: false) }", "variables": { "id": 1 } });
+    let resp = asked.body_json(&query).send().await;
+    let body = resp.0.into_body().into_string().await.expect("a body");
+    let body: Value = serde_json::from_str(&body).expect("JSON");
+    let error = &body["errors"][0];
+    assert_eq!(error["message"], "données invalides", "{body}");
+    let field = &error["extensions"]["errors"]["id"][0];
+    assert_eq!(field["message"], "est obligatoire", "{body}");
 }
 
 #[tokio::test]
@@ -280,6 +420,64 @@ async fn a_message_is_refused_in_its_readers_language() {
     ] {
         socket.send(event, data).await;
         assert_eq!(socket.next_envelope().await["data"]["error"], said);
+    }
+    socket.send("note", json!(null)).await;
+    let refused = socket.next_envelope().await;
+    assert_eq!(refused["data"]["error"], "argument invalide");
+    assert_eq!(
+        refused["data"]["errors"]["note"][0]["message"],
+        "est obligatoire"
+    );
+    app.close().await;
+}
+
+const POLISH: (&str, &str) = (FRENCH.0, "pl");
+
+/// The framework's words and the app's: a guard ahead of the refusing one read the account.
+#[tokio::test]
+async fn a_denial_speaks_the_accounts_language_on_every_edge() {
+    let said = [
+        ("shut", "accès refusé"),
+        ("closed", "La boutique est fermée."),
+    ];
+    let app = app().await;
+    let session = open_session(app.http(), "/mcp", None).await;
+    for (guard, said) in said {
+        let route = app.http().get(format!("/account/{guard}"));
+        let resp = route.header(POLISH.0, POLISH.1).send().await;
+        resp.assert_header("content-language", "fr");
+        resp.assert_header_all("vary", ["*"]);
+        let body = resp.0.into_body().into_string().await.expect("a body");
+        assert_eq!(detail_of(&body), said, "a route");
+
+        let named = guard
+            .replace("shut", "accountShut")
+            .replace("closed", "accountClosed");
+        let operation = app.http().post("/graphql").header(POLISH.0, POLISH.1);
+        let query = json!({ "query": format!("{{ {named} }}") });
+        let resp = operation.body_json(&query).send().await;
+        resp.assert_header("content-language", "fr");
+        resp.assert_header_all("vary", ["*"]);
+        let body = resp.0.into_body().into_string().await.expect("a body");
+        let body: Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(body["errors"][0]["message"], said, "an operation");
+
+        let call = json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": format!("account_{guard}"), "arguments": {} },
+        });
+        let resp =
+            post_message_with(app.http(), "/mcp", Some(&session), None, &[POLISH], &call).await;
+        let body = resp.0.into_body().into_string().await.expect("a body");
+        assert_eq!(result(&body)["error"]["message"], said, "a tool");
+    }
+
+    let app = sockets().await;
+    let mut socket = app.socket("/ws").header(POLISH.0, POLISH.1).connect().await;
+    for (guard, said) in said {
+        socket.send(&format!("account.{guard}"), json!(null)).await;
+        let answered = socket.next_envelope().await;
+        assert_eq!(answered["data"]["error"], said, "a message");
     }
     app.close().await;
 }

@@ -211,7 +211,7 @@ pub(crate) fn rendered(problem: &Problem) -> Error {
     let code = problem.code().as_str();
     let problem_type = problem.type_uri().zip(problem.title());
     let retry_after = problem.retry_after();
-    let errors = problem.__said_errors().and_then(field_map);
+    let errors = problem.errors().and_then(field_map);
     let error = Error::new(problem.client_message()).extend_with(move |_, e| {
         e.set(CODE_EXTENSION, code);
         if let Some((type_uri, title)) = problem_type {

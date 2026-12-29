@@ -2243,6 +2243,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5595ab78370d48abd24a062f3db115d5108dd0b65634352036cae532aebb0df8"
 
 [[package]]
+name = "icu_locale"
+version = "2.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0493e48731671e9a251b8d5555e337c451088dfb08e179543e45bd28d6983d4d"
+dependencies = [
+ "icu_collections",
+ "icu_locale_core",
+ "icu_locale_data",
+ "icu_locale_fallback",
+ "icu_provider",
+ "tinystr",
+ "zerovec",
+]
+
+[[package]]
 name = "icu_locale_core"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2255,6 +2270,12 @@ dependencies = [
  "writeable",
  "zerovec",
 ]
+
+[[package]]
+name = "icu_locale_data"
+version = "2.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52956d2a1d20a9ce7777efbadbc199782dae77bac8638597fee58a4e50382f1d"
 
 [[package]]
 name = "icu_locale_fallback"
@@ -3443,6 +3464,7 @@ dependencies = [
  "icu_plurals",
  "nest-rs-config",
  "nest-rs-core",
+ "nest-rs-guards",
  "nest-rs-http",
  "nest-rs-i18n-macros",
  "nest-rs-testing",
@@ -3466,7 +3488,7 @@ dependencies = [
 name = "nest-rs-i18n-macros"
 version = "7.0.0"
 dependencies = [
- "icu_locale_core",
+ "icu_locale",
  "icu_plurals",
  "nest-rs-codegen",
  "proc-macro2",

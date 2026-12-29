@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use icu_locale_core::Locale;
+use icu_locale::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 
 /// Every key a counted sentence may hold: Unicode's two explicit numbers, then
@@ -17,6 +17,11 @@ struct Taken {
     /// The first whole numbers under a million taking it: more than the explicit forms
     /// could stand for. None where only a larger number, or a fraction, does.
     numbers: Vec<u64>,
+}
+
+/// Whether `form` is said for one number alone, and may leave a value out.
+pub(crate) fn is_literal(form: &str) -> bool {
+    matches!(form, "0" | "1")
 }
 
 /// How many numbers of a form are kept, one past the two explicit ones.
@@ -46,7 +51,7 @@ pub(crate) fn refusals(language: &str, key: &str, forms: &[&str]) -> Vec<String>
             let known = FORMS.map(|form| format!("`{form}`")).join(", ");
             return Some(format!("`{key}.{form}` is no plural form: one of {known}"));
         }
-        let is_said = matches!(*form, "0" | "1") || taken.iter().any(|taken| taken.form == *form);
+        let is_said = is_literal(form) || taken.iter().any(|taken| taken.form == *form);
         let instead = match *form {
             "zero" => ": write `0`",
             "one" => ": write `1`",

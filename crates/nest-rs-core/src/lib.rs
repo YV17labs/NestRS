@@ -324,8 +324,8 @@ pub mod __private {
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
     pub use crate::line_safe::LineSafe;
     pub use crate::locale::{
-        Locale, LocaleRead, Wordings, current_locale, default_locale, in_locale, said_in, speak,
-        spoken_locale, unmatched_locale, widening,
+        AskedLocale, Locale, LocaleRead, Wordings, answering_in, current_locale, default_locale,
+        in_locale, said_in, speak, speaks_several, spoken_locale, unmatched_locale, widening,
     };
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{
@@ -364,7 +364,9 @@ pub mod __private {
     #[cfg(feature = "logging")]
     pub use crate::said_errors::SaidErrors;
     pub use crate::secret::reveal_secrets;
-    pub use crate::sentence::{Message, Sentence, constants as sentence, fill, said, sentences};
+    pub use crate::sentence::{
+        Message, Sentence, constants as sentence, fill, said, said_errors, sentences,
+    };
     pub use crate::site::{
         GlobalLayers, Shape, Site, SiteDeclaration, SiteLayers, UnitChains, compose_site,
         declare_site,

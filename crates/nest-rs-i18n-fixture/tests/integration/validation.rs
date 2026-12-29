@@ -4,7 +4,10 @@
 use nest_rs::graphql::async_graphql::InputObject;
 use nest_rs::http::Json;
 use nest_rs::mcp::{McpAccess, McpError, McpModule, Parameters, mcp, tools};
+use nest_rs::pipes::validator::Validate;
+use nest_rs::pipes::{PipeError, validation_details};
 use nest_rs::prelude::*;
+use nest_rs::seaorm::ServiceError;
 use nest_rs::testing::mcp::{open_session, post_message_with};
 use nest_rs::testing::{LogCapture, TestApp};
 use serde_json::{Value, json};
@@ -55,6 +58,32 @@ impl ParcelsController {
     #[post("/")]
     #[public]
     async fn send(&self, _parcel: Json<ParcelDto>) {}
+
+    /// What a handler answering by hand reads of a refusal, each way it may.
+    #[post("/by-hand")]
+    #[public]
+    async fn by_hand(&self, Json(note): Json<Value>) -> Json<Vec<Value>> {
+        let note = NoteDto {
+            note: note.to_string(),
+        };
+        let errors = note.validate().expect_err("too long");
+        let refused = PipeError::from(errors.clone());
+        let failed = ServiceError::Validation(errors.clone());
+        let read = [
+            Some(validation_details(&errors)),
+            refused.problem().errors(),
+            refused.details(),
+            refused.into_details(),
+            failed.field_errors(),
+        ];
+        Json(read.into_iter().flatten().collect())
+    }
+}
+
+#[input]
+struct NoteDto {
+    #[validate(length(max = 5, message = t!("orders.note", max = 5)))]
+    note: String,
 }
 
 #[input]
@@ -161,12 +190,26 @@ async fn every_rule_says_its_sentence_in_the_readers_language() {
             "slot": ["la longueur doit être de 3", "doit contenir `-`"],
             "name": ["est obligatoire"],
             "weight": ["est hors limites"],
-            "height": ["doit être au moins -1.5"],
+            "height": ["doit être au moins -1,5"],
             "again": ["ne correspond pas à l’autre champ"],
             "note": ["Votre note dépasse 5 caractères."],
             "size": ["one letter"],
         })
     );
+}
+
+#[tokio::test]
+async fn a_refusal_read_by_hand_says_its_sentence_too() {
+    let app = TestApp::for_module::<ParcelsModule>().await.expect("boots");
+    let asked = app.http().post("/parcels/by-hand");
+    let asked = asked.header(FRENCH.0, FRENCH.1);
+    let resp = asked.body_json(&json!("sk_live_51")).send().await;
+    resp.assert_header("content-language", "fr");
+    let said = json!({ "note": [
+        { "code": "length", "message": "Votre note dépasse 5 caractères." },
+    ] });
+    resp.assert_json(json!([said, said, said, said, said]))
+        .await;
 }
 
 const FRENCH: (&str, &str) = ("accept-language", "fr");

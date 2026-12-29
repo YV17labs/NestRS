@@ -7,8 +7,9 @@ now says a sentence of `locales/<locale>.toml` in the language its reader reads,
 **What holds:**
 
 - **The call is the check.** `t!` reads every file of its crate's `locales/`: a language lacking
-  the sentence, a value one of them forgets and a plural form a language takes (Unicode CLDR)
-  do not compile. No policy for a missing sentence is left to choose at run time.
+  the sentence, a value one of them forgets, in one plural form as in all, and a form a language
+  takes (Unicode CLDR) do not compile. The literal `0` and `1` alone leave a value out, being said
+  for one number. No policy for a missing sentence is left to choose at run time.
 - **A language is only ever one of the app's own.** `Locale` has no constructor taking a text:
   a header, a claim and a job's baggage are matched against the files, and anything else is
   never held, echoed or logged. Security, and the reason `Locale` lives in core, hidden, beside
@@ -16,8 +17,19 @@ now says a sentence of `locales/<locale>.toml` in the language its reader reads,
 - **Which language**: the one a layer attached, else the principal's `#[principal(locale)]`, else
   `Accept-Language` (RFC 9110 §12.5.4), else the default. A mail speaks the one its field
   `locale` names, since its reader is rarely the client.
-- **An answer says it depends on the language only once it read it**: `Content-Language` and
-  `Vary` on every answer would split a cache for nothing.
+- **An answer says it depends on the language only once a sentence was found in it**:
+  `Content-Language` and `Vary` on every answer would split a cache for nothing, and an app of one
+  language writes neither, nor pays for it: a binary linking sentences in one registers no
+  interceptor, which cost a plain route a tenth of its time. Where the account or a layer chose, no header of the request tells one
+  reader's answer from another's, so it says `Vary: *`, and no shared cache serves it again.
+- **A denial speaks the account's language**, on every edge, where a guard ahead of the refusing
+  one attached it: that guard's value ends with the refused stage, so the denial keeps its
+  language, and a later guard runs speaking it.
+- **What an app reads of a refusal is what its client reads**: `Problem::errors`,
+  `PipeError::details` and `validation_details` answer the sentence said, since the text standing
+  for a `t!` reached a client through a handler rendering them by hand. A stored job's record
+  alone reads the English.
+- **A mail with no reader speaks the default**, its dates included: whoever sends it is no reader.
 - **The framework's own sentences stay English on the value carrying them**, and are said as
   the edge writes them. A log line, a dead letter and a client each get theirs. What a program
   reads is never translated (`every-refusal-carries-its-class.md`).
@@ -49,6 +61,14 @@ wrong is in `upstream/rust-i18n.md`.
 **Numbers and dates are ICU4X's**, built at each call: 0.12 µs a number, 0.49 µs a date, less
 than a lock around a shared formatter would cost to reason about. They hold their value and are
 written where the sentence is, so a mail writes them in its reader's language.
+
+**A file's name is checked against the CLDR**: `en-UK` is refused naming `en-GB`, and `faq` as no
+language. `api`, `app`, `log`, `new` and `old` are languages of a few thousand speakers, so the
+data cannot tell a mistaken one.
+
+**A crate with `locales/` and no `#[module]` declares no language**, so the boot cannot say what it
+leaves out: what a registry entry brings serves only through a module the app imports, and it has
+none (`forward-principal.md`). Its sentences are still checked as it compiles.
 
 **Refused:**
 

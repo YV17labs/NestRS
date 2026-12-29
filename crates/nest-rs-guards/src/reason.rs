@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use nest_rs_core::__private::said;
+use nest_rs_core::__private::{answering_in, said};
 use nest_rs_core::{Code, code};
 
 use crate::Denial;
@@ -15,11 +15,15 @@ use crate::denial::Class;
 /// language: a `4xx`'s own reason, and a `5xx`'s condition — never what the
 /// refusal said of the server.
 pub fn client_message(denial: &Denial) -> Cow<'_, str> {
-    said(match denial.class() {
+    let sentence = match denial.class() {
         Class::Internal => nest_rs_core::OPAQUE_CLIENT_MESSAGE,
         Class::Unavailable { .. } => nest_rs_core::UNAVAILABLE_CLIENT_MESSAGE,
         _ => denial.message(),
-    })
+    };
+    match denial.locale() {
+        Some(locale) => answering_in(locale, || said(sentence)),
+        None => said(sentence),
+    }
 }
 
 /// The [`Code`] a denial is known by on every edge: the `code` member of

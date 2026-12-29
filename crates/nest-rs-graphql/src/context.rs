@@ -396,7 +396,7 @@ pub(crate) fn variable_pipe_error(err: &PipeError) -> serde_json::Value {
         crate::CODE_EXTENSION.to_owned(),
         code::INVALID_ARGUMENT.as_str().into(),
     );
-    if let Some(details) = err.problem().__said_errors() {
+    if let Some(details) = err.problem().errors() {
         extensions.insert(crate::FIELD_ERRORS_EXTENSION.to_owned(), details);
     }
     serde_json::json!({ "message": err.problem().client_message(), "extensions": extensions })

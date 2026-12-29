@@ -533,7 +533,9 @@ pub(crate) fn prepare_new_user(
         ),
         None => None,
     };
-    Ok(active_for_new_user(input, org_id, password_hash))
+    let mut active = active_for_new_user(input, org_id, password_hash);
+    // …
+    Ok(active)
 }
 ```
 

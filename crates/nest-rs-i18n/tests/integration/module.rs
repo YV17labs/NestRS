@@ -15,7 +15,7 @@ macro_rules! speaks {
     };
     ($module:ident, $krate:literal, $languages:expr, $worded:expr) => {
         #[module(imports = [I18nModule])]
-        struct $module;
+        pub(crate) struct $module;
 
         inventory::submit! {
             Locales {

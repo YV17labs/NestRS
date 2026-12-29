@@ -53,9 +53,10 @@ pub use nest_rs_core::__private::{Locale, current_locale};
 ///   `String`.
 /// - A sentence said by its number holds a text by plural form and takes `count`, a whole
 ///   number: `0` or `1` where written, then the form CLDR gives the number in the
-///   language, then `other`.
-/// - `count` is written in the language's digits; any other number is through [`number`],
-///   and a day or a time through [`date`], [`time`] and [`date_time`].
+///   language, then `other`. Each form says every value, but `0` and `1`.
+/// - The number a sentence is said by is written in the language's digits. Any other prints
+///   as it is, `count` in a sentence said one way included, unless given through
+///   [`number`], a day or a time through [`date`], [`time`] and [`date_time`].
 /// - `locale = reader` says it in that [`Locale`], or in the running unit's for a `None`.
 ///
 /// Every language holds every sentence called, with the same values; a variant,

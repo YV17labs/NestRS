@@ -99,6 +99,12 @@ fn worded_rule(rule: &Meta, items: &mut TokenStream) -> syn::Result<TokenStream>
             if !bounds.is_empty() {
                 let names = bounds.iter().map(|bound| bound.name);
                 let values = bounds.iter().map(|bound| &bound.written);
+                let said = match bounds.iter().any(|bound| bound.name == PATTERN) {
+                    true => quote!(said()),
+                    false => quote!(said_writing(
+                        |bound| ::nest_rs_i18n::number(bound).to_string()
+                    )),
+                };
                 items.extend(with_i18n(message_entry(
                     &written,
                     &quote! {
@@ -106,7 +112,7 @@ fn worded_rule(rule: &Meta, items: &mut TokenStream) -> syn::Result<TokenStream>
                             #sentence,
                             [#((#names, ::std::borrow::Cow::Borrowed(#values))),*],
                         )
-                        .said()
+                        .#said
                     },
                 )));
             }
@@ -167,6 +173,9 @@ fn message_entry(written: &LitStr, said: &TokenStream) -> TokenStream {
         }
     }
 }
+
+/// The one bound that is a text, every other a number.
+const PATTERN: &str = "pattern";
 
 /// A rule's bound a sentence says, its value a literal of the source: one read from a
 /// constant or another field is never quoted, since that field may be the input's.
@@ -243,7 +252,7 @@ fn sentence(rule: &str, keys: &Metas) -> Option<(&'static str, Vec<Bound>)> {
             } else {
                 DOES_NOT_CONTAIN
             };
-            return Some(bounds.say(&["pattern"], &[(sentence, &["pattern"])], REGEX));
+            return Some(bounds.say(&[PATTERN], &[(sentence, &[PATTERN])], REGEX));
         }
         "length" => {
             return Some(bounds.say(

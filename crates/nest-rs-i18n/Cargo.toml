@@ -33,7 +33,9 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-nest-rs-testing = { path = "../nest-rs-testing" }
+# Reached by path from what `#[controller]` expands to.
+nest-rs-guards.workspace = true
+nest-rs-testing = { path = "../nest-rs-testing", features = ["http"] }
 tokio.workspace = true
 
 [lints]

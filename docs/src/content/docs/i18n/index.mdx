@@ -106,7 +106,8 @@ invited = "%{author} invites you to join %{org}."
 let said = t!("orgs.invited", author = user.name, org = org.name);
 ```
 
-It is said as it prints. A variable already so named is given alone, `t!("orgs.invited", author, org)`.
+It is said as it prints, and may be read where it is given, `author = author.await?`. A
+variable already so named is given alone, `t!("orgs.invited", author, org)`.
 
 ### Counting
 
@@ -131,8 +132,9 @@ other = "Czeka %{count} szkicu."
 t!("posts.drafts", count = drafts.len())
 ```
 
-`0` and `1` are said for that very number. The others are the forms the Unicode CLDR
-gives each language: Polish without its `few` does not compile.
+`0` and `1` are said for that very number, and alone may leave a value out. The others are the
+forms the Unicode CLDR gives each language: Polish without its `few` does not compile, nor does
+a `few` that forgets what `many` says.
 
 ### Writing a regional variant
 
@@ -164,7 +166,7 @@ content-language: fr
 ```
 
 Both headers are written once an answer read the language. One that says no sentence
-carries neither.
+carries neither, nor does any answer of an app speaking one language.
 
 The operations of a GraphQL document and the tools of an MCP call speak their request's
 language, and a WebSocket message the one its socket was opened in.
@@ -183,8 +185,15 @@ pub struct Claims {
 }
 ```
 
-It wins over what the client asks for. One the app does not speak is left aside, and the
-client's is read.
+It wins over what the client asks for, in a refusal of a later guard too. One the app does not
+speak is left aside, and the client's is read. No shared cache may serve such an answer to
+somebody else, so it says `Vary: *`:
+
+```http
+HTTP/1.1 200 OK
+vary: *
+content-language: fr
+```
 
 ### Reading it elsewhere
 
@@ -250,8 +259,11 @@ A job carries it in its W3C `baggage`, beside its payload:
 
 A denial is a sentence like another:
 
-```rust title="crates/features/src/posts/guard.rs"
-Err(Denial::forbidden(t!("posts.author_only")).with_reason("not_a_user"))
+```rust title="crates/features/src/posts/guard.rs (from the demo, abridged)"
+        match claims.sub.user_id() {
+            Some(_) => Ok(()),
+            None => Err(Denial::forbidden(t!("posts.author_only")).with_reason("not_a_user")),
+        }
 ```
 
 What an operator reads stays the same whoever asks: the reason and the cause are in
@@ -273,7 +285,8 @@ pub struct NoteDto {
 }
 ```
 
-A value given here is written in the source, never read from what was sent.
+A value given here is written in the source, never read from what was sent. A handler reading
+`PipeError::details` or `Problem::errors` reads the sentence as its client does.
 
 ### Wording the framework's sentences
 
@@ -378,12 +391,19 @@ rule](/configuration/#the-dual-path-rule)).
   clean build.
 - **Titles and codes stay in English**, as `title`, `code` and a denial's reason do: a
   program reads them. So do log lines, a body that does not decode, and a refused handshake.
-- **A denial speaks the client's language**, not the one saved on the account, since a
-  refused request keeps nothing its guards attached.
 - **A stream's head has left when its items are said.** Read `current_locale()` before
   answering it where a cache may keep it.
 - **A sentence your own pipe or rule refuses with is on its log line**, in the reader's
   language.
+- **A type implementing `Validate` by hand says what it writes**: the framework's sentences come
+  with the attributes of an `#[input]`.
+- **A mistake in a file is named with its file and its key, not its line.**
+- **A crate with a `locales/` and no `#[module]` declares no language.** Its `t!` is checked, and
+  the boot cannot say what the crate leaves out.
+- **A file named by a word that is a language's code is read as that language**, as `api.toml` or
+  `new.toml` would be.
+- **Only a language's name is weighed, not its script**: `zh-HK` may read `zh-CN`. A Latin name
+  inside an Arabic sentence carries no direction marks.
 - **Numbers and dates are what is written**: no currency or percent style, no "three days
   ago", and the Gregorian calendar.
 
@@ -404,8 +424,10 @@ error: `posts.already_published` is not said in `fr`: write it in `locales/fr.to
 | `"L’article est publié."`, and `id` in the call | `` `locales/fr.toml`: `posts.already_published` never says `%{id}`, which this call gives `` |
 | `"L’article {id}"` | `` holds `{id}`: a value is written `%{id}` `` |
 | `one` and `many` in `pl.toml` | `` lacks `few`, the form 2 takes in `pl` `` |
+| `few` in `pl.toml` forgetting `%{who}` | `` `posts.drafts.few` never says `%{who}`, which this call gives: `0` and `1` alone may leave it out `` |
 | `t!(key)` | `t! takes the key of a sentence, written here`: choose with a `match`, one `t!` an arm |
 | `locales/fr_CA.toml` | `` `fr_CA` is no language tag: write `fr-CA` `` |
+| `locales/en-UK.toml` | `` `en-UK` is no language tag: write `en-GB` `` |
 | `locales/fr.yml` | `` write it in TOML; YAML reads `No` as `false` and cuts a text at ` #` `` |
 | a crate with no `fr.toml`, beside one that has it | the boot: `` `audio` says nothing in `fr`, which `features` speaks `` |
 | `de.toml` and `fr.toml`, and no default | the boot: `` the app speaks `de`, `fr`, and none is its default `` |

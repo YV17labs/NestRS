@@ -15,5 +15,5 @@ code = "Your code"
 typed = "Type %{code}."
 
 [mails.welcome]
-one = "Welcome %{name}, your order"
+1 = "Welcome %{name}, your order"
 other = "Welcome %{name}, your %{count} orders"

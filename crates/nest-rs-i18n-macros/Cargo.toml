@@ -21,7 +21,7 @@ nest-rs-codegen.workspace = true
 # Its reader, which says every sentence of a file and in which language.
 rust-i18n = { workspace = true, features = ["load-path"] }
 # The standard spelling of a language tag, and the plural forms it takes.
-icu_locale_core.workspace = true
+icu_locale.workspace = true
 icu_plurals.workspace = true
 
 [dev-dependencies]

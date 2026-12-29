@@ -226,7 +226,7 @@ impl WsError {
                 })
             }),
             retry_after_secs: problem.retry_after(),
-            errors: problem.__said_errors().map(Box::new),
+            errors: problem.errors().map(Box::new),
             server_failure: problem.is_server_error().then(Box::default),
             ..Self::classed(problem.client_message(), problem.code())
         }
@@ -383,7 +383,7 @@ impl WsReply {
             error = error.message(),
             "subscribe_message rejected by a pipe",
         );
-        WsReply::Error(WsError::piped(message, error.problem().__said_errors()))
+        WsReply::Error(WsError::piped(message, error.problem().errors()))
     }
 
     /// The error frame a payload that does not deserialize puts on the wire,

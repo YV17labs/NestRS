@@ -1,10 +1,12 @@
 //! What a request carries on speaks its language: an operation, a message of the socket
 //! it opened, the stream it answers with, a listener of what it emitted.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::stream;
 use nest_rs::events::{EventBus, EventsModule, listeners};
+use nest_rs::graphql::{DataLoader, dataloader};
 use nest_rs::http::{SseEvent, SseStream};
 use nest_rs::mcp::{McpAccess, McpError, McpModule, mcp, tools};
 use nest_rs::prelude::*;
@@ -23,6 +25,34 @@ impl GreetingResolver {
     #[public]
     async fn greeting(&self) -> String {
         t!("orders.greeting").to_owned()
+    }
+}
+
+/// Says a sentence for many fields at once, on a task of its own.
+#[injectable]
+#[derive(Default)]
+struct Greetings;
+
+#[dataloader]
+impl Greetings {
+    async fn by_name(&self, names: &[String]) -> HashMap<String, String> {
+        let said = names
+            .iter()
+            .map(|name| (name.clone(), t!("orders.greeting").to_owned()));
+        said.collect()
+    }
+}
+
+#[resolver]
+struct LoadedResolver;
+
+#[operations]
+impl LoadedResolver {
+    #[query]
+    #[public]
+    async fn loaded(&self, name: String, loader: &DataLoader<GreetingsByName>) -> String {
+        let Ok(found) = loader.load_one(name).await;
+        found.unwrap_or_default()
     }
 }
 
@@ -94,7 +124,7 @@ impl GreetingController {
 }
 
 #[module(imports = [EventsModule, McpModule::for_root(McpAccess::Public)], providers = [
-    GreetingController, GreetingResolver, GreetingGateway, GreetingTool, GreetedListener,
+    GreetingController, GreetingResolver, Greetings, LoadedResolver, GreetingGateway, GreetingTool, GreetedListener,
 ])]
 struct GreetingModule;
 
@@ -114,6 +144,19 @@ async fn an_operation_speaks_its_requests_language() {
         .await;
     resp.assert_header("content-language", "fr");
     resp.assert_json(json!({ "data": { "greeting": "Bonjour." } }))
+        .await;
+}
+
+/// The answer waits on the batch, so it says what the batch read.
+#[tokio::test]
+async fn an_answer_whose_batch_alone_said_a_sentence_names_its_language() {
+    let app = app().await;
+    let asked = app.http().post("/graphql").header(FRENCH.0, FRENCH.1);
+    let query = json!({ "query": r#"{ loaded(name: "ada") }"# });
+    let resp = asked.body_json(&query).send().await;
+    resp.assert_header("content-language", "fr");
+    resp.assert_header("vary", "accept-language");
+    resp.assert_json(json!({ "data": { "loaded": "Bonjour." } }))
         .await;
 }
 

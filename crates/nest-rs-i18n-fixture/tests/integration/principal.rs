@@ -1,9 +1,11 @@
 //! A person whose account names a language is answered in it, whatever their client asks.
 
 use nest_rs::authn::{AuthError, AuthnGuard, PrincipalIdentity, Strategy};
-use nest_rs::http::Request;
+use nest_rs::graphql::GraphqlView;
+use nest_rs::http::{EndpointGuards, Request};
 use nest_rs::prelude::*;
 use nest_rs::testing::TestApp;
+use serde_json::json;
 
 /// Who is calling, and the language saved on their account.
 #[derive(Clone, PrincipalIdentity)]
@@ -43,7 +45,34 @@ impl GreetingController {
     }
 }
 
-#[module(providers = [AccountStrategy, AuthnGuard<AccountStrategy>, GreetingController])]
+#[resolver]
+struct GreetingResolver;
+
+#[operations]
+impl GreetingResolver {
+    #[query]
+    #[public]
+    async fn greeting(&self) -> String {
+        t!("orders.greeting").to_owned()
+    }
+}
+
+#[gateway(path = "/ws")]
+#[use_guards(AuthnGuard<AccountStrategy>)]
+struct GreetingGateway;
+
+#[messages]
+impl GreetingGateway {
+    #[subscribe_message("greet")]
+    async fn greet(&self) -> &'static str {
+        t!("orders.greeting")
+    }
+}
+
+#[module(providers = [
+    AccountStrategy, AuthnGuard<AccountStrategy>, EndpointGuards<GraphqlView, (AuthnGuard<AccountStrategy>,)>,
+    GreetingController, GreetingResolver, GreetingGateway,
+])]
 struct GreetingModule;
 
 #[tokio::test]
@@ -51,11 +80,12 @@ async fn a_saved_language_wins_over_the_clients_where_the_app_speaks_it() {
     let app = TestApp::for_module::<GreetingModule>()
         .await
         .expect("boots");
-    for (saved, asked, tag, greeting) in [
-        (Some("fr"), "pl", "fr", "Bonjour."),
-        (Some("fr_CA"), "pl", "fr-CA", "Allô."),
-        (Some("de"), "pl", "pl", "Cześć."),
-        (None, "pl", "pl", "Cześć."),
+    for (saved, asked, tag, varies, greeting) in [
+        (Some("fr"), "pl", "fr", "*", "Bonjour."),
+        (Some("fr"), "fr", "fr", "*", "Bonjour."),
+        (Some("fr_CA"), "pl", "fr-CA", "*", "Allô."),
+        (Some("de"), "pl", "pl", "accept-language", "Cześć."),
+        (None, "pl", "pl", "accept-language", "Cześć."),
     ] {
         let mut request = app.http().get("/greeting").header("accept-language", asked);
         if let Some(saved) = saved {
@@ -63,6 +93,32 @@ async fn a_saved_language_wins_over_the_clients_where_the_app_speaks_it() {
         }
         let resp = request.send().await;
         resp.assert_header("content-language", tag);
+        resp.assert_header_all("vary", [varies]);
         resp.assert_text(greeting).await;
     }
+}
+
+#[tokio::test]
+async fn a_saved_language_wins_over_the_clients_in_an_operation_and_in_a_message() {
+    let app = TestApp::for_module::<GreetingModule>()
+        .await
+        .expect("boots");
+    let asked = app.http().post("/graphql").header("accept-language", "pl");
+    let asked = asked.header("x-account-language", "fr");
+    let resp = asked
+        .body_json(&json!({ "query": "{ greeting }" }))
+        .send()
+        .await;
+    resp.assert_header("content-language", "fr");
+    resp.assert_header_all("vary", ["*"]);
+    resp.assert_json(json!({ "data": { "greeting": "Bonjour." } }))
+        .await;
+
+    let app = TestApp::builder().module::<GreetingModule>();
+    let app = app.build_ws().await.expect("boots");
+    let socket = app.socket("/ws").header("accept-language", "pl");
+    let mut socket = socket.header("x-account-language", "fr").connect().await;
+    socket.send("greet", json!(null)).await;
+    assert_eq!(socket.next_envelope().await["data"], "Bonjour.");
+    app.close().await;
 }

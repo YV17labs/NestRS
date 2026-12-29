@@ -491,7 +491,7 @@ fn pipe_binding(job_ty: &Type) -> (Type, TokenStream2) {
         |__e| {
             // The message *and* the per-field detail.
             let __msg = __e.message().to_string();
-            ::nest_rs_queue::JobError::abort(__msg).with_details(__e.into_details())
+            ::nest_rs_queue::JobError::abort(__msg).with_details(__e.problem().__errors().cloned())
         }
     };
     let validated = validate_argument(&quote!(::nest_rs_queue), &quote!(&__deser));

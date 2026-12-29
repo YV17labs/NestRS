@@ -30,8 +30,9 @@ impl Module for I18nModule {
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        // An interceptor costs a request more than reading one language could.
         #[cfg(feature = "http")]
-        let builder = {
+        let builder = if languages::links_several() {
             use nest_rs_core::__private::register_interceptor;
             use nest_rs_http::HttpView;
 
@@ -40,6 +41,8 @@ impl Module for I18nModule {
             register_interceptor::<HttpView, I18nHttpInterceptor>(
                 builder.provide(I18nHttpInterceptor),
             )
+        } else {
+            builder
         };
         builder.provide_wiring("nest_rs::i18n::languages", languages::wire)
     }

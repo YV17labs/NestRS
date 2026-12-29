@@ -20,7 +20,7 @@ pub struct FormattedNumber {
 /// where the result is printed: a sentence's own, given to [`t!`](crate::t).
 ///
 /// Any type printing a number is taken, a decimal of any crate included. What prints none,
-/// `NaN` say, is written as it prints.
+/// `NaN` say, or prints an exponent, is written as it prints.
 ///
 /// ```
 /// use nest_rs_i18n::number;
@@ -48,7 +48,10 @@ impl FormattedNumber {
 /// In the language spoken where it prints, never where it was made.
 impl fmt::Display for FormattedNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Ok(mut number) = Decimal::try_from_str(&self.printed) else {
+        // An exponent writes in seven characters a number of thousands of digits.
+        let has_exponent = self.printed.contains(['e', 'E']);
+        let parsed = (!has_exponent).then(|| Decimal::try_from_str(&self.printed).ok());
+        let Some(mut number) = parsed.flatten() else {
             return f.write_str(&self.printed);
         };
         if let Some(decimals) = self.decimals {
@@ -115,7 +118,7 @@ mod tests {
 
     #[test]
     fn what_prints_no_number_is_written_as_it_prints() {
-        for value in ["n/a", "", "1 234", "1.2.3"] {
+        for value in ["n/a", "", "1 234", "1.2.3", "1e3", "-2.5E10", "1e32767"] {
             assert_eq!(written("fr", &number(value).decimals(2)), value);
         }
         assert_eq!(written("fr", &number(f64::NAN)), "NaN");

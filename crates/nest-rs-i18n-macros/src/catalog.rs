@@ -4,11 +4,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use icu_locale_core::LanguageIdentifier;
+use icu_locale::{LanguageIdentifier, LocaleCanonicalizer, LocaleExpander, TransformResult};
 
 use crate::forms::FORMS;
 
@@ -47,7 +46,6 @@ pub(crate) struct Catalog {
     files: Vec<File>,
     /// What refuses the folder itself, whichever sentence is called.
     wrong: Vec<String>,
-    said_wrong: AtomicBool,
 }
 
 /// A file as it was when read: a macro server outlives the edit of one.
@@ -108,13 +106,10 @@ impl Catalog {
         }
         wrong.extend(misnamed(&files));
         wrong.extend(empty(&files));
+        wrong.extend(unclosed(&files));
         wrong.extend(said_twice(&files));
         wrong.extend(misworded(&files));
-        Self {
-            files,
-            wrong,
-            said_wrong: AtomicBool::new(false),
-        }
+        Self { files, wrong }
     }
 
     /// Whether a file of sentences is written; one of YAML alone is another library's.
@@ -127,11 +122,9 @@ impl Catalog {
         !self.wrong.is_empty()
     }
 
-    /// What refuses the folder, to the first macro asking alone: each call of a crate
-    /// would say it again.
+    /// What refuses the folder.
     pub(crate) fn refusal(&self) -> Option<String> {
-        let first = self.is_refused() && !self.said_wrong.swap(true, Ordering::Relaxed);
-        first.then(|| self.wrong.join("\n"))
+        self.is_refused().then(|| self.wrong.join("\n"))
     }
 
     /// Every file, for the build to watch.
@@ -246,13 +239,32 @@ fn language_of(path: &str) -> &str {
 fn misnamed(files: &[File]) -> impl Iterator<Item = String> {
     files.iter().filter_map(|file| {
         let File { name, language, .. } = file;
-        match LanguageIdentifier::try_from_str(&language.replace('_', "-")) {
-            Ok(tag) if tag.to_string() == *language => None,
-            Ok(tag) => Some(format!("`{name}`: `{language}` is no language tag: write `{tag}`")),
-            Err(_) => Some(format!(
+        match spelled(language) {
+            Some(tag) if tag == *language => None,
+            Some(tag) => Some(format!("`{name}`: `{language}` is no language tag: write `{tag}`")),
+            None => Some(format!(
                 "`{name}`: `{language}` is no language tag; a file's name ends with one, as `fr.toml`"
             )),
         }
+    })
+}
+
+/// `tag` as the Unicode CLDR spells it, `en-GB` for `en-UK`; `None` where it knows no such
+/// language. A folder's word of two or three letters may be one: `api` is, and `new`.
+fn spelled(tag: &str) -> Option<String> {
+    let tag = LanguageIdentifier::try_from_str(&tag.replace('_', "-")).ok()?;
+    let mut tag = tag.into();
+    LocaleCanonicalizer::new_extended().canonicalize(&mut tag);
+    let mut language = LanguageIdentifier::from(tag.id.language);
+    let known = LocaleExpander::new_extended().maximize(&mut language);
+    (known == TransformResult::Modified).then(|| tag.to_string())
+}
+
+fn unclosed(files: &[File]) -> impl Iterator<Item = String> {
+    files.iter().flat_map(|file| {
+        let is_open = |text: &str| text.split("%{").skip(1).any(|after| !after.contains('}'));
+        let open = file.said.iter().filter(move |(_, text)| is_open(text));
+        open.map(|(key, _)| format!("`{}`: `{key}` holds a `%{{` nothing closes", file.name))
     })
 }
 

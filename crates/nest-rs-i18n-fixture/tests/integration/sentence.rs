@@ -103,6 +103,42 @@ fn a_number_and_a_date_are_written_in_the_language_of_their_sentence() {
     );
 }
 
+/// Every handler's future is `Send`.
+fn sent<T: Send>(future: T) -> T {
+    future
+}
+
+#[tokio::test]
+async fn a_value_may_be_awaited_and_may_fail_where_it_is_given() {
+    async fn read(value: Result<u32, String>) -> Result<u32, String> {
+        value
+    }
+    let ordered = |id: Result<u32, String>, count: Result<u32, String>| {
+        sent(async move {
+            let total = 3;
+            let confirmed = t!("orders.confirmed", id = read(id).await?);
+            let total = t!("orders.total", total, day = read(count.clone()).await?);
+            let items = t!(
+                "orders.items",
+                count = read(count).await?,
+                locale = locale("fr")
+            );
+            Ok::<_, String>([confirmed, total, items])
+        })
+    };
+    let said = ordered(Ok(42), Ok(2)).await.expect("each is read");
+    assert_eq!(
+        said,
+        [
+            "Your order 42 is confirmed.",
+            "3 € due by 2.",
+            "2 articles dans votre panier.",
+        ]
+    );
+    let refused = ordered(Ok(42), Err("no cart".into())).await;
+    assert_eq!(refused.unwrap_err(), "no cart");
+}
+
 #[test]
 fn a_count_is_written_in_the_digits_of_its_language() {
     let [.., items] = said(Some(locale("fr")), "42", 12_000);

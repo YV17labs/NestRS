@@ -9,8 +9,10 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use nest_rs_core::MissingAmbientError;
+use nest_rs_core::__private::Locale;
+use nest_rs_core::{MissingAmbientError, UnitContext};
 
+use crate::stage::attached_locale;
 use crate::{BearerErrorCode, Scope};
 
 /// What a [`Guard`](crate::Guard) returns on rejection: a class, the sentence
@@ -33,6 +35,9 @@ pub struct Denial {
     message: Cow<'static, str>,
     reason: Option<&'static str>,
     source: Option<Arc<dyn Error + Send + Sync>>,
+    /// The language a guard ahead of the refusing one attached, which ends with the stage.
+    /// Boxed, since a guard returns its denial by value.
+    locale: Option<Box<Locale>>,
 }
 
 /// A denial's class, and what that class carries.
@@ -62,6 +67,7 @@ impl Denial {
             message: message.into(),
             reason: None,
             source: None,
+            locale: None,
         }
     }
 
@@ -219,6 +225,16 @@ impl Denial {
     /// account for the operator alone.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// This denial, answered in the language `cx`'s guards attached before it.
+    pub(crate) fn spoken_by(mut self, cx: &UnitContext<'_>) -> Self {
+        self.locale = attached_locale(cx).map(Box::new);
+        self
+    }
+
+    pub(crate) fn locale(&self) -> Option<Locale> {
+        self.locale.as_deref().copied()
     }
 
     /// The denial's class, for this crate's renderings.

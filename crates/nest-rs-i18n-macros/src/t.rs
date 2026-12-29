@@ -7,7 +7,7 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
-use syn::{Expr, LitStr};
+use syn::{Expr, Ident, LitStr};
 
 use crate::catalog::{Catalog, Sentence, names_in, widening};
 use crate::forms;
@@ -42,14 +42,6 @@ impl Call {
         };
         if let Some(why) = catalog.refusal() {
             return Err(why);
-        }
-        if catalog.is_refused() {
-            // Said once, by the first macro to read the folder.
-            return Ok(if self.0.values.is_empty() {
-                quote!("")
-            } else {
-                quote!(::std::string::String::new())
-            });
         }
         let (said, mut wrong) = self.checked(&catalog);
         wrong.extend(self.unspoken_within());
@@ -126,11 +118,27 @@ impl Call {
                 wrong.push(format!(
                     "`{file}`: `{key}` holds `{bare}`: a value is written `{marker}`"
                 ));
-            } else if !texts.iter().any(|text| says(text, &given))
-                && !(given == COUNT && matches!(sentence, Sentence::Forms(_)))
-            {
+                continue;
+            }
+            let forms = match sentence {
+                Sentence::Text(text) if !says(text, &given) => {
+                    wrong.push(format!(
+                        "`{file}`: `{key}` never says `{marker}`, which this call gives"
+                    ));
+                    continue;
+                }
+                Sentence::Text(_) => continue,
+                Sentence::Forms(forms) => forms,
+            };
+            let mut taken = forms.iter().filter(|(form, _)| !forms::is_literal(form));
+            // A sentence may be said by a number it never writes.
+            if given == COUNT && !taken.clone().any(|(_, text)| says(text, &given)) {
+                continue;
+            }
+            if let Some((form, _)) = taken.find(|(_, text)| !says(text, &given)) {
                 wrong.push(format!(
-                    "`{file}`: `{key}` never says `{marker}`, which this call gives"
+                    "`{file}`: `{key}.{form}` never says `{marker}`, which this call gives: `0` \
+                     and `1` alone may leave it out"
                 ));
             }
         }
@@ -152,22 +160,34 @@ impl Call {
     }
 
     fn written(&self, catalog: &Catalog, said: &[Said<'_>]) -> TokenStream {
-        let watched = watched(catalog);
+        // Each value is read before any is held as a `dyn`, which no `.await` of a later one
+        // could then cross in a handler.
+        let (mut given, mut held) = (Vec::new(), Vec::new());
+        let (mut count, mut values) = (None, Vec::new());
+        for (at, (name, value)) in self.0.values.iter().enumerate() {
+            let name = name.unraw().to_string();
+            let span = value.span();
+            let hygienic = Span::mixed_site().located_at(span);
+            let read = Ident::new(&format!("value_{at}"), hygienic);
+            if is_counted(said) && name == COUNT {
+                count = Some(quote_spanned! {span=>
+                    ::nest_rs_i18n::__private::WholeNumber::whole(#read)
+                });
+            } else {
+                values.push(quote_spanned!(span=> (#name, #read as &dyn ::core::fmt::Display)));
+            }
+            given.push(quote_spanned!(span=> &(#value)));
+            held.push(read);
+        }
         let locale = match &self.0.locale {
-            Some(locale) => quote!(#locale),
+            Some(locale) => {
+                let read = Ident::new("locale", Span::mixed_site());
+                given.push(quote!(#locale));
+                held.push(read.clone());
+                quote!(#read)
+            }
             None => quote!(::core::option::Option::None),
         };
-        let counted = is_counted(said);
-        let values = self
-            .0
-            .values
-            .iter()
-            .filter(|(name, _)| !(counted && name == COUNT));
-        let values = values.map(|(name, value)| {
-            let name = name.unraw().to_string();
-            quote_spanned!(value.span()=> (#name, &(#value) as &dyn ::core::fmt::Display))
-        });
-        let count = self.value(COUNT).filter(|_| counted);
         let body = if let Some(count) = count {
             let said = said.iter().map(|(language, sentence)| {
                 let forms = match sentence {
@@ -177,9 +197,6 @@ impl Call {
                 let forms = forms.iter().map(|(form, text)| quote!((#form, #text)));
                 quote!((#language, &[#(#forms),*]))
             });
-            let count = quote_spanned! {count.span()=>
-                ::nest_rs_i18n::__private::WholeNumber::whole(&(#count))
-            };
             quote!(::nest_rs_i18n::__private::counted(&[#(#said),*], #locale, #count, &[#(#values),*]))
         } else {
             let texts = said.iter().flat_map(|(language, sentence)| {
@@ -188,13 +205,17 @@ impl Call {
                     .into_iter()
                     .map(move |text| quote!((#language, #text)))
             });
-            if self.0.values.is_empty() {
+            if values.is_empty() {
                 quote!(::nest_rs_i18n::__private::said(&[#(#texts),*], #locale))
             } else {
                 quote!(::nest_rs_i18n::__private::filled(&[#(#texts),*], #locale, &[#(#values),*]))
             }
         };
-        quote!({ #watched #body })
+        let watched = watched(catalog);
+        if held.is_empty() {
+            return quote!({ #watched #body });
+        }
+        quote!({ #watched match (#(#given,)*) { (#(#held,)*) => #body } })
     }
 }
 
@@ -411,6 +432,37 @@ mod tests {
     }
 
     #[test]
+    fn each_plural_form_says_every_value_but_a_text_for_one_number_alone() {
+        let items = |forms: &str| format!("[orders.items]\n{forms}");
+        let call = r#""orders.items", count, who"#;
+        for (file, forms, left_out) in [
+            (
+                "pl.toml",
+                "one = \"%{count} %{who}\"\nfew = \"%{count}\"\nmany = \"%{count} %{who}\"\n\
+                 other = \"%{count} %{who}\"",
+                "`locales/pl.toml`: `orders.items.few` never says `%{who}`",
+            ),
+            (
+                "en.toml",
+                "one = \"an item, %{who}\"\nother = \"%{count} items, %{who}\"",
+                "`locales/en.toml`: `orders.items.one` never says `%{count}`",
+            ),
+        ] {
+            assert_eq!(
+                refused(&[(file, &items(forms))], call),
+                format!("{left_out}, which this call gives: `0` and `1` alone may leave it out")
+            );
+        }
+        for forms in [
+            "0 = \"none\"\n1 = \"an item, %{who}\"\nother = \"%{count} items, %{who}\"",
+            // Two forms, and no number said.
+            "one = \"your order, %{who}\"\nother = \"your orders, %{who}\"",
+        ] {
+            said_of(&[("en.toml", &items(forms))], call).unwrap_or_else(|why| panic!("{why}"));
+        }
+    }
+
+    #[test]
     fn a_folder_holding_a_mistake_is_refused_whichever_sentence_is_called() {
         for (files, why) in [
             (
@@ -443,6 +495,22 @@ mod tests {
                 [("french.old.toml", FRENCH), ("words of mine.toml", ENGLISH)],
                 "`locales/words of mine.toml`: `words of mine` is no language tag; a file's name \
                  ends with one, as `fr.toml`",
+            ),
+            (
+                [("en-UK.toml", ENGLISH), ("fr.toml", FRENCH)],
+                "`locales/en-UK.toml`: `en-UK` is no language tag: write `en-GB`",
+            ),
+            (
+                [("faq.toml", ENGLISH), ("fr.toml", FRENCH)],
+                "`locales/faq.toml`: `faq` is no language tag; a file's name ends with one, as \
+                 `fr.toml`",
+            ),
+            (
+                [
+                    ("fr.toml", "[orders]\nclosed = \"Fermé jusqu’à %{hour\""),
+                    ("en.toml", ENGLISH),
+                ],
+                "`locales/fr.toml`: `orders.closed` holds a `%{` nothing closes",
             ),
             (
                 [
@@ -482,17 +550,29 @@ mod tests {
     }
 
     #[test]
-    fn what_refuses_the_folder_is_said_once() {
+    fn what_refuses_the_folder_is_said_at_each_call() {
         let root = TempDir::new().unwrap();
         std::fs::create_dir(root.path().join("locales")).unwrap();
         std::fs::write(root.path().join("locales/fr_CA.toml"), FRENCH).unwrap();
         let call = Call(syn::parse_str(r#""orders.confirmed", id"#).unwrap());
-        call.expanded(root.path()).unwrap_err();
-        let stand_in = call.expanded(root.path()).expect("the first call said why");
-        assert_eq!(
-            stand_in.to_string(),
-            quote!(::std::string::String::new()).to_string()
-        );
+        for _ in 0..2 {
+            let why = call.expanded(root.path()).unwrap_err();
+            assert!(why.contains("write `fr-CA`"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_language_is_named_by_any_tag_the_unicode_consortium_knows() {
+        for name in [
+            "fr", "fr-CA", "pt-BR", "zh-Hant", "sr-Latn", "fil", "gsw", "es-419",
+        ] {
+            let file = format!("{name}.toml");
+            said_of(
+                &[(&file, "[orders]\ngreeting = \"a\"")],
+                r#""orders.greeting""#,
+            )
+            .unwrap_or_else(|why| panic!("{why}"));
+        }
     }
 
     #[test]

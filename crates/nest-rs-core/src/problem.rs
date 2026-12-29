@@ -329,7 +329,7 @@ impl Problem {
     ///
     /// let fields = serde_json::json!({ "email": [{ "code": "email" }] });
     /// let problem = Problem::new(422, code::INVALID_ARGUMENT).with_errors(fields.clone());
-    /// assert_eq!(problem.errors(), Some(&fields));
+    /// assert_eq!(problem.errors(), Some(fields));
     /// ```
     pub fn with_errors(mut self, errors: serde_json::Value) -> Self {
         self.errors = Some(Box::new(errors));
@@ -364,9 +364,16 @@ impl Problem {
         }
     }
 
-    /// The field map [`with_errors`](Self::with_errors) set on a `4xx`, and
-    /// `None` on a `5xx`, whatever was set.
-    pub fn errors(&self) -> Option<&serde_json::Value> {
+    /// The field map [`with_errors`](Self::with_errors) set on a `4xx`, each rule's
+    /// message in the reader's language, and `None` on a `5xx`, whatever was set.
+    pub fn errors(&self) -> Option<serde_json::Value> {
+        self.__errors().cloned().map(said_errors)
+    }
+
+    /// The [`errors`](Self::errors) as an operator reads them, in English: a stored
+    /// record's.
+    #[doc(hidden)]
+    pub fn __errors(&self) -> Option<&serde_json::Value> {
         if self.is_server_error() {
             return None;
         }
@@ -391,13 +398,6 @@ impl Problem {
             Some(sentence) => Cow::Owned(sentence.said()),
             None => said(detail),
         })
-    }
-
-    /// The [`errors`](Self::errors) as an edge writes them, each rule's message in the
-    /// reader's language.
-    #[doc(hidden)]
-    pub fn __said_errors(&self) -> Option<serde_json::Value> {
-        self.errors().cloned().map(said_errors)
     }
 
     /// The wait before a retry, in seconds, when one was given.
@@ -715,7 +715,7 @@ mod tests {
             Some("https://example.com/problems/handle-taken")
         );
         assert_eq!(problem.title(), Some("Handle taken"));
-        assert_eq!(problem.errors(), Some(&fields));
+        assert_eq!(problem.errors(), Some(fields));
         assert_eq!(
             problem.to_string(),
             "409 CONFLICT",

@@ -810,7 +810,7 @@ one, or a plural form a language needs does not compile. `number`, `date`, `time
 
 A request speaks what `Accept-Language` prefers among the app's languages, and its answer says
 which one it is in `Content-Language`, beside a `Vary` for the caches. `#[principal(locale)]` on
-a claim wins over it, a job speaks the language its push was speaking, and
+a claim wins over it, a denial included, under `Vary: *`; a job speaks the language its push was speaking, and
 `<PREFIX>_I18N__DEFAULT_LOCALE` names the one for everybody else.
 ([Choosing the language](https://nestrs.dev/main/i18n/#choosing-the-language))
 
@@ -1392,6 +1392,13 @@ A developer runs it on their own machine, like every other provider
   ([Driving a GraphQL subscription](https://nestrs.dev/main/testing/#driving-a-graphql-subscription))
   **Breaking**: a suite calling `ability` names the factory, and a test expecting what a second
   policy withholds fails (upgrading, step 44).
+- **A refusal's fields and its line speak to two readers.** `Problem::errors`,
+  `PipeError::details` and `into_details` answer the sentences their client reads, owned where
+  the first two lent them, and a guard's `4xx` files its `reason` and its cause, never the
+  message its client is told, which may be in any language.
+  ([Answering errors](https://nestrs.dev/main/i18n/#answering-errors))
+  **Breaking** for a caller keeping the reference, and for an alert reading a denial's message
+  off its `error` field (upgrading, step 49).
 
 ### Security
 

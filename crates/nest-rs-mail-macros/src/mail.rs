@@ -475,13 +475,17 @@ impl MailArgs {
                 attachments: #files,
             })
         );
-        let Some(reader) = reader else {
-            return Ok(parts);
+        // With no reader named, a date or a number a field holds would follow whoever sends.
+        let reader = match reader {
+            Some(reader) => {
+                let at = Span::call_site().located_at(reader.span());
+                quote_spanned!(at=> &mail.#reader)
+            }
+            None => quote!(&::core::option::Option::None),
         };
-        let at = Span::call_site().located_at(reader.span());
-        Ok(quote_spanned!(at=>
+        Ok(quote!(
             #pages
-            ::nest_rs_mail::__private::read_in(&mail.#reader, || { #parts })
+            ::nest_rs_mail::__private::read_in(#reader, || { #parts })
         ))
     }
 

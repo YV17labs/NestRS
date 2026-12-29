@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -101,16 +102,44 @@ impl AmbientValue for Locale {
     }
 }
 
-/// The language the unit read, which its answer then depends on: held by the edge that
-/// says so on the answer.
+/// The language a request asks for, spoken where the unit was given no [`Locale`] by
+/// anything else: a header alone decides it, which an answer's `Vary` names.
+#[derive(Clone, Copy)]
+pub struct AskedLocale(pub Locale);
+
+/// As a [`Locale`].
+impl AmbientValue for AskedLocale {
+    fn carry(self: Arc<Self>, _into: Continuation) -> Option<Arc<Self>> {
+        Some(self)
+    }
+}
+
+/// What the unit read of its reader's language, which its answer then depends on: held by
+/// the edge that says so on the answer.
 #[derive(Clone, Default)]
-pub struct LocaleRead(Arc<Mutex<Option<Locale>>>);
+pub struct LocaleRead(Arc<Mutex<Option<Read>>>);
+
+/// A language read, and who decided it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Read {
+    /// The last one read: the one the answer is written in, where a layer changed it on
+    /// the way.
+    pub locale: Locale,
+    /// Whether any was the account's or a layer's, which no header of the request tells a
+    /// cache.
+    pub is_chosen: bool,
+}
 
 impl LocaleRead {
-    /// The last language [`current_locale`] answered under this mark: the one the answer
-    /// is written in, where a layer changed it on the way.
-    pub fn last(&self) -> Option<Locale> {
+    /// What was read under this mark.
+    pub fn read(&self) -> Option<Read> {
         *self.0.lock()
+    }
+
+    fn mark(&self, read: Read) {
+        let mut held = self.0.lock();
+        let is_chosen = read.is_chosen || held.is_some_and(|before| before.is_chosen);
+        *held = Some(Read { is_chosen, ..read });
     }
 }
 
@@ -175,9 +204,14 @@ impl Spoken {
     }
 }
 
+/// Whether the app speaks more than one language: read by every request, which has nothing
+/// to say of a language otherwise.
+static SPEAKS_SEVERAL: AtomicBool = AtomicBool::new(false);
+
 /// The app speaks `languages`, and `default`, one of them, to whom asks for none;
 /// `wordings` says the framework's own sentences in them.
 pub fn speak(languages: Vec<&'static str>, default: &'static str, wordings: Wordings) {
+    SPEAKS_SEVERAL.store(languages.len() > 1, Ordering::Relaxed);
     *SPOKEN.write() = Spoken {
         languages: languages.into(),
         default: Locale(default),
@@ -185,17 +219,32 @@ pub fn speak(languages: Vec<&'static str>, default: &'static str, wordings: Word
     };
 }
 
+/// Whether the app speaks more than one language.
+pub fn speaks_several() -> bool {
+    SPEAKS_SEVERAL.load(Ordering::Relaxed)
+}
+
 /// `english` in the reader's language, where a language holds it: one no language does is
-/// the app's own, whose answer depends on no reader.
+/// the app's own, whose answer depends on no reader. Where theirs alone leaves it out, the
+/// answer still depends on it, and is in English.
 pub(crate) fn worded(english: &str) -> Option<&'static str> {
+    // Never held across the reader's language, which reads the same lock: a boot waiting
+    // to write would close it to the second read.
     if !SPOKEN.read().wordings.contains_key(english) {
         return None;
     }
-    // Reads the same lock, which a boot waiting to write would close to a second reader.
-    let reader = current_locale();
-    let spoken = SPOKEN.read();
-    let said = spoken.wordings.get(english)?;
-    widening(reader.0).find_map(|tag| said.get(tag).copied())
+    let reader = reader();
+    let said = {
+        let spoken = SPOKEN.read();
+        let said = spoken.wordings.get(english)?;
+        widening(reader.locale.0).find_map(|tag| said.get(tag).copied())
+    };
+    let locale = match said {
+        Some(_) => reader.locale,
+        None => marked().map_or(ENGLISH, |read| read.locale),
+    };
+    mark(Read { locale, ..reader });
+    said
 }
 
 /// The language `tag`, whether or not a booted app speaks it: a test's own.
@@ -208,19 +257,36 @@ pub fn unmatched_locale(tag: &str) -> Locale {
 /// An HTTP answer built after it was read says so, in `Content-Language` and
 /// `Vary`.
 pub fn current_locale() -> Locale {
-    request_scope::current_request_ctx(|ctx| {
-        let locale = ctx.ambient.read(|locale: &Locale| *locale);
-        let locale = locale.unwrap_or_else(default_locale);
-        ctx.ambient
-            .read(|read: &LocaleRead| *read.0.lock() = Some(locale));
-        locale
-    })
-    .unwrap_or_else(default_locale)
+    let reader = reader();
+    mark(reader);
+    reader.locale
+}
+
+/// The language the running unit speaks, unmarked.
+fn reader() -> Read {
+    let given = request_scope::current_request_ctx(|ctx| {
+        let chosen = ctx.ambient.read(|locale: &Locale| (*locale, true));
+        chosen.or_else(|| ctx.ambient.read(|asked: &AskedLocale| (asked.0, false)))
+    });
+    let (locale, is_chosen) = given.flatten().unwrap_or_else(|| (default_locale(), false));
+    Read { locale, is_chosen }
+}
+
+fn marked() -> Option<Read> {
+    request_scope::current_request_ctx(|ctx| ctx.ambient.read(LocaleRead::read))??
+}
+
+fn mark(read: Read) {
+    request_scope::current_request_ctx(|ctx| ctx.ambient.read(|held: &LocaleRead| held.mark(read)));
 }
 
 /// The language the running unit was given, unread, or `None` where it was given none.
 pub fn spoken_locale() -> Option<Locale> {
-    request_scope::current_request_ctx(|ctx| ctx.ambient.read(|locale: &Locale| *locale)).flatten()
+    request_scope::current_request_ctx(|ctx| {
+        let chosen = ctx.ambient.read(|locale: &Locale| *locale);
+        chosen.or_else(|| ctx.ambient.read(|asked: &AskedLocale| asked.0))
+    })
+    .flatten()
 }
 
 /// The language the app speaks to whom asks for none.
@@ -243,6 +309,13 @@ pub fn said_in<'a>(locale: Locale, languages: impl Iterator<Item = &'a str> + Cl
     find(locale)
         .or_else(|| find(default_locale()))
         .unwrap_or_default()
+}
+
+/// Run `f`, a part of the running unit's answer, speaking `locale`.
+pub fn answering_in<T>(locale: Locale, f: impl FnOnce() -> T) -> T {
+    let mut added = Entries::default();
+    added.set(Entry::of(Arc::new(locale)));
+    request_scope::enter(added, f)
 }
 
 /// Run `f` speaking `locale`: what reads the language there leaves no mark on the
@@ -346,16 +419,83 @@ mod tests {
 
     #[tokio::test]
     async fn reading_the_language_marks_the_unit_and_asking_which_was_given_does_not() {
-        let read = LocaleRead::default();
-        with_ambient(Arc::new(read.clone()), async {
+        let mark = LocaleRead::default();
+        let last = || mark.read().map(|read| (read.locale.0, read.is_chosen));
+        with_ambient(Arc::new(mark.clone()), async {
             assert_eq!(spoken_locale(), None);
-            assert_eq!(read.last(), None);
+            assert_eq!(last(), None);
             current_locale();
-            assert_eq!(read.last(), Some(Locale("en")), "the default answered");
-            with_ambient(Arc::new(Locale("fr")), async { current_locale() }).await;
+            assert_eq!(last(), Some(("en", false)), "the default answered");
+            with_ambient(Arc::new(AskedLocale(Locale("fr"))), async {
+                current_locale();
+                assert_eq!(last(), Some(("fr", false)), "its client's");
+                with_ambient(Arc::new(Locale("fr")), async { current_locale() }).await;
+                assert_eq!(
+                    last(),
+                    Some(("fr", true)),
+                    "an account's, the same one or not"
+                );
+                current_locale();
+            })
+            .await;
         })
         .await;
-        assert_eq!(read.last(), Some(Locale("fr")), "a layer named another");
+        assert_eq!(last(), Some(("fr", true)), "once chosen, always");
+    }
+
+    #[tokio::test]
+    async fn a_sentence_marks_the_language_it_is_said_in() {
+        let wordings = [("gone", [("fr", "parti")].into())].into();
+        speak(vec!["en", "fr", "pl"], "en", wordings);
+        for (reader, english, said, marked) in [
+            ("fr", "gone", Some("parti"), Some("fr")),
+            ("pl", "gone", None, Some("en")),
+            ("pl", "an app's own", None, None),
+        ] {
+            let mark = LocaleRead::default();
+            with_ambient(Arc::new(mark.clone()), async {
+                with_ambient(Arc::new(AskedLocale(Locale(reader))), async {
+                    assert_eq!(worded(english), said);
+                })
+                .await;
+            })
+            .await;
+            assert_eq!(
+                mark.read().map(|read| read.locale.0),
+                marked,
+                "{reader}: {english}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_mark_crosses_into_what_the_answer_waits_on_alone() {
+        for into in [
+            Continuation::Body,
+            Continuation::Batch,
+            Continuation::Task,
+            Continuation::Commit,
+            Continuation::Connection,
+            Continuation::Envelope,
+            Continuation::Answer,
+        ] {
+            let mark = LocaleRead::default();
+            let carried = with_request_scope(None, Correlation::minted(None), async {
+                with_ambient(Arc::new(mark.clone()), async {
+                    RequestContinuation::capture(into)
+                })
+                .await
+            });
+            let carried = carried
+                .await
+                .expect("a unit is running where it was captured");
+            carried.enter(current_locale);
+            assert_eq!(
+                mark.read().is_some(),
+                into == Continuation::Batch,
+                "{into:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -364,7 +504,7 @@ mod tests {
         with_ambient(Arc::new(read.clone()), async {
             with_ambient(Arc::new(Locale("fr")), async {
                 assert_eq!(in_locale(Locale("de"), current_locale), Locale("de"));
-                assert_eq!(read.last(), None);
+                assert_eq!(read.read(), None);
                 assert_eq!(current_locale(), Locale("fr"));
             })
             .await;

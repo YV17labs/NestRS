@@ -462,7 +462,7 @@ impl<'a> FromRequest<'a> for UploadedAudio {
             }
         }
         Err(HttpError::from(
-            ProblemDetails::bad_request().with_detail("multipart body has no `file` part"),
+            ProblemDetails::bad_request().with_detail(t!("audio.no_file")),
         ))
     }
 }

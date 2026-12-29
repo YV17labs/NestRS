@@ -366,21 +366,24 @@ impl Ability {
         }
     }
 
-    /// The rules of every rule set a site gated on `action` reads on `class`.
-    fn rules_at_site(&self, action: Action, class: TypeId) -> Vec<&Rule> {
-        self.read(
-            &|rules| {
-                rules
-                    .actions_at_site(action, class)
-                    .iter()
-                    .flat_map(|&action| rules.rules_for(action, class))
-                    .collect()
-            },
-            &|mut mine: Vec<&Rule>, theirs| {
-                mine.extend(theirs);
-                mine
-            },
-        )
+    /// Whether `visited` answers for every rule a site gated on `action` reads on `class`, rule
+    /// set after rule set; the first it does not answer for ends the visit.
+    fn every_rule(
+        &self,
+        action: Action,
+        class: TypeId,
+        visited: &mut impl FnMut(&Rule) -> bool,
+    ) -> bool {
+        match &self.rules {
+            Rules::Written(rules) => rules
+                .actions_at_site(action, class)
+                .iter()
+                .flat_map(|&action| rules.rules_for(action, class))
+                .all(visited),
+            Rules::Both(mine, theirs) => {
+                mine.every_rule(action, class, visited) && theirs.every_rule(action, class, visited)
+            }
+        }
     }
 
     /// The scopes one grant of `action` on `class` lacks: every one of them
@@ -554,17 +557,12 @@ impl Ability {
         let mut agreed: Vec<(E::Column, Value)> = Vec::new();
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
-        for rule in self.rules_at_site(action, TypeId::of::<E>()) {
-            if rule.inverted {
-                continue;
-            }
-            let Some(when) = &rule.when else {
-                continue;
+        let read = self.every_rule(action, TypeId::of::<E>(), &mut |rule| {
+            let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
+                return true;
             };
-            // Unreachable (see `predicate_of`): a rule this read cannot see
-            // pins nothing at all.
             if !when.pins::<E>(&mut pinned, &mut contested) {
-                return Vec::new();
+                return false;
             }
             for (column, value) in pinned.drain(..) {
                 match agreed.iter().find(|(held, _)| same_column(held, &column)) {
@@ -573,6 +571,12 @@ impl Ability {
                     None => agreed.push((column, value)),
                 }
             }
+            true
+        });
+        // Unreachable (see `predicate_of`): a rule this read cannot see pins
+        // nothing at all.
+        if !read {
+            return Vec::new();
         }
         agreed.retain(|(column, _)| !contested.iter().any(|c| same_column(c, column)));
         agreed
@@ -1112,9 +1116,10 @@ pub struct WrittenRow {
 /// written.
 pub fn written_row<E: EntityTrait>(ability: &Ability, chosen: &[E::Column]) -> Option<WrittenRow> {
     let class = TypeId::of::<E>();
-    let rules = ability.rules_at_site(Action::Update, class);
+    let unread =
+        |column| ability.every_rule(Action::Update, class, &mut |rule| !rule.reads::<E>(column));
     let read: Vec<E::Column> = E::Column::iter()
-        .filter(|&column| rules.iter().any(|rule| rule.reads::<E>(column)))
+        .filter(|&column| !unread(column))
         .collect();
     if read.is_empty() {
         return None;

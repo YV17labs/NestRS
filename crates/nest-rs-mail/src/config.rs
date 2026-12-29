@@ -85,7 +85,9 @@ pub struct MailConfig {
     /// `<PREFIX>_MAIL__TLS_CA_CERT`, `TLS_CERT` and `TLS_KEY`.
     pub tls: ClientTls,
     /// The keys the mails sent by SMTP are signed with, read from
-    /// `<PREFIX>_MAIL__DKIM_*`; none signs nothing.
+    /// `<PREFIX>_MAIL__DKIM_*`; none signs nothing. A mail whose sender stands outside
+    /// their domain is refused where a server that signs may take it: the mailer's own, or
+    /// one its [`fallback`](Self::fallback) leads to.
     pub dkim: MailDkim,
     /// The most connections open to the server at once, reused from mail to mail.
     /// The queue sends one mail fewer at once, keeping a connection for a mail

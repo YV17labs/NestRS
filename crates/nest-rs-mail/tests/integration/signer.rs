@@ -10,13 +10,14 @@ use aws_lc_rs::signature::{
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use nest_rs_core::{Instanced, Secret};
-use nest_rs_mail::{MailConfig, MailDkim, MailModule, Mailer, mail};
+use nest_rs_core::{Instanced, Module, Secret, module};
+use nest_rs_mail::{MailConfig, MailDkim, MailMessage, MailModule, MailTransport, Mailer, mail};
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAuthority, printed};
 
+use crate::module::AcmeMailTransport;
 use crate::smtp_peer::SmtpPeer;
 use crate::transports::smtp::{booted, certificate, dialling};
-use crate::{Newsletter, Recorder, WELCOME, over, sending};
+use crate::{Newsletter, Recorder, WELCOME, sending};
 
 const SIGNED: &str = "mails sent by SMTP are signed";
 
@@ -214,41 +215,120 @@ async fn a_mail_carries_a_signature_a_key_that_any_reader_verifies() {
     assert!(!logs.quotes("PRIVATE KEY"));
 }
 
-#[tokio::test]
-async fn a_sender_outside_the_signing_domain_is_refused_before_any_server() {
-    let transport = Arc::new(Recorder::default());
+/// `config`, its mails signed for `acme.test`, the domain of its sender.
+fn signing(config: MailConfig) -> MailConfig {
     let (key, _) = ed25519("s2026");
-    let config = MailConfig {
+    MailConfig {
         dkim: MailDkim {
             selector: "s2026".into(),
             key,
             ..MailDkim::default()
         },
-        ..sending()
-    };
-    let app = over(transport.clone(), config)
+        ..config
+    }
+}
+
+fn from(sender: &str) -> MailMessage {
+    let mail = WELCOME.to("ada@home.test").expect("a mail");
+    mail.with_from(sender).expect("an address")
+}
+
+async fn refused(mailer: &Mailer, outside: &str) {
+    let refused = mailer.send(from(outside)).await.expect_err(outside);
+    assert!(refused.is_permanent(), "{refused:?}");
+    let said = printed(&refused);
+    assert!(
+        said.contains("the mail's sender stands outside the domain its mails are signed for"),
+        "{said}"
+    );
+    assert!(!said.contains("news"), "{said}");
+}
+
+#[tokio::test]
+async fn a_sender_outside_the_signing_domain_is_refused_before_any_server() {
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (_smtp, by_smtp) = booted(signing(dialling(&peer, &authority))).await;
+    // A test's double answers for the server the app names.
+    let double = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide(signing(sending()))
+        .override_dyn::<dyn MailTransport>(double.clone())
+        .module::<MailModule>()
         .build_headless()
         .await
         .expect("boots");
+    let doubled = app.container().get::<Mailer>().expect("provided");
+    for mailer in [&by_smtp, &doubled] {
+        for outside in ["news@letters.test", "news@notacme.test"] {
+            refused(mailer, outside).await;
+        }
+    }
+    assert_eq!((peer.connections(), double.asked()), (0, 0));
+    for mailer in [&by_smtp, &doubled] {
+        for inside in ["news@acme.test", "news@letters.acme.test"] {
+            mailer.send(from(inside)).await.expect(inside);
+        }
+    }
+}
+
+#[module(
+    imports = [MailModule, MailModule<Newsletter>],
+    providers = [
+        AcmeMailTransport as dyn MailTransport,
+        AcmeMailTransport as dyn MailTransport<Newsletter>,
+    ],
+)]
+struct ListedAlone;
+
+#[module(
+    imports = [MailModule, MailModule<Newsletter>],
+    providers = [AcmeMailTransport as dyn MailTransport],
+)]
+struct ListedOverSmtp;
+
+/// A mailer holding a DKIM key and sending by a transport of the app's own, `newsletter`'s
+/// server after it.
+async fn over_the_apps<M: Module>(newsletter: MailConfig) -> (HeadlessApp, Arc<Recorder>) {
+    let sent = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide(MailConfig {
+            fallback: Some("newsletter".into()),
+            ..signing(sending())
+        })
+        .provide(Instanced::<Newsletter, MailConfig>::from(newsletter))
+        .provide_arc(sent.clone())
+        .module::<M>()
+        .build_headless()
+        .await
+        .expect("boots");
+    (app, sent)
+}
+
+#[tokio::test]
+async fn a_mailer_no_server_signs_for_sends_from_any_domain() {
+    let logs = LogCapture::install();
+    let (app, sent) = over_the_apps::<ListedAlone>(sending()).await;
     let mailer = app.container().get::<Mailer>().expect("provided");
-    let from = |sender: &str| {
-        let mail = WELCOME.to("ada@home.test").expect("a mail");
-        mail.with_from(sender).expect("an address")
-    };
-    for outside in ["news@letters.test", "news@notacme.test"] {
-        let refused = mailer.send(from(outside)).await.expect_err(outside);
-        assert!(refused.is_permanent(), "{refused:?}");
-        let said = printed(&refused);
-        assert!(
-            said.contains("the mail's sender stands outside the domain its mails are signed for"),
-            "{said}"
-        );
-        assert!(!said.contains("news"), "{said}");
-    }
-    assert_eq!(transport.asked(), 0);
-    for inside in ["news@acme.test", "news@letters.acme.test"] {
-        mailer.send(from(inside)).await.expect(inside);
-    }
+    mailer
+        .send(from("news@letters.test"))
+        .await
+        .expect("no signature to align with");
+    assert_eq!(sent.accepted()[0].1, "news@letters.test");
+    logs.expect_none(nest_rs_mail::TARGET, SIGNED);
+}
+
+#[tokio::test]
+async fn a_fallback_that_signs_holds_the_sender_over_the_app_s_own_transport() {
+    let logs = LogCapture::install();
+    let authority = TestAuthority::new();
+    let peer = SmtpPeer::implicit_tls(&certificate(&authority)).await;
+    let (app, sent) = over_the_apps::<ListedOverSmtp>(dialling(&peer, &authority)).await;
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    refused(&mailer, "news@letters.test").await;
+    assert_eq!((sent.asked(), peer.connections()), (0, 0));
+    let line = logs.expect_one(nest_rs_mail::TARGET, SIGNED);
+    assert_eq!(line.field("instance"), None);
 }
 
 #[tokio::test]

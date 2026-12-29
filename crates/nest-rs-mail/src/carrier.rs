@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use crate::instance::MailInstance;
 use crate::transport::OwnTransport;
-use crate::transports::SmtpTransport;
+use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
 use crate::{MailDelivery, MailError, MailReceipt, MailTransport, TARGET};
 
 /// How long a server that could not be used is asked last.
@@ -21,10 +21,18 @@ const REST: Backoff = Backoff::new(Duration::from_secs(5), Duration::from_mins(1
 pub(crate) struct MailCarrier {
     instance: MailInstance,
     /// What a mail leaves by, set once: a listed one is built after its mailer.
-    transport: OnceLock<Arc<dyn MailTransport>>,
+    transport: OnceLock<BoundTransport>,
+    /// Whether a test's double stands in for the transport, its capture included.
+    doubled: bool,
     /// The mailer it hands over to, by its label.
     fallback: Option<String>,
     rest: Mutex<Rest>,
+}
+
+struct BoundTransport {
+    transport: Arc<dyn MailTransport>,
+    /// Whether it is one of those a URL names.
+    named_by_a_url: bool,
 }
 
 struct Rest {
@@ -33,10 +41,11 @@ struct Rest {
 }
 
 impl MailCarrier {
-    pub(crate) fn new(instance: MailInstance, fallback: Option<String>) -> Self {
+    pub(crate) fn new(instance: MailInstance, fallback: Option<String>, doubled: bool) -> Self {
         Self {
             instance,
             transport: OnceLock::new(),
+            doubled,
             fallback,
             rest: Mutex::new(Rest {
                 waits: Retries::new(REST, process_seed()),
@@ -49,16 +58,27 @@ impl MailCarrier {
     /// lists it.
     pub(crate) fn leaves_by<I: Instance>(&self, transport: Arc<dyn MailTransport<I>>) {
         self.transport.get_or_init(|| {
-            match (Arc::clone(&transport) as Arc<dyn Any + Send + Sync>).downcast::<SmtpTransport>()
-            {
-                Ok(smtp) => smtp,
-                Err(_) => Arc::new(OwnTransport(transport)),
+            let bound = Arc::clone(&transport) as Arc<dyn Any + Send + Sync>;
+            BoundTransport {
+                named_by_a_url: bound.is::<SmtpTransport>()
+                    || bound.is::<FileTransport>()
+                    || bound.is::<MemoryTransport>(),
+                transport: match bound.downcast::<SmtpTransport>() {
+                    Ok(smtp) => smtp,
+                    Err(_) => Arc::new(OwnTransport(transport)),
+                },
             }
         });
     }
 
+    /// Whether its mails leave by a transport of the app's own: one not bound yet is one a
+    /// module lists, and a test's double stands for the server the app names.
+    pub(crate) fn is_the_apps(&self) -> bool {
+        !self.doubled && self.transport.get().is_none_or(|it| !it.named_by_a_url)
+    }
+
     fn bound(&self) -> Result<&dyn MailTransport, MailError> {
-        self.transport.get().map(AsRef::as_ref).ok_or_else(|| {
+        self.transport.get().map(|it| &*it.transport).ok_or_else(|| {
             MailError::unavailable(
                 "the app is still booting, and the transport it lists is built with its providers",
             )
@@ -75,14 +95,14 @@ impl MailCarrier {
 
     /// The transport where it is the framework's own by SMTP.
     pub(crate) fn smtp(&self) -> Option<&SmtpTransport> {
-        let transport: &dyn Any = &**self.transport.get()?;
+        let transport: &dyn Any = &*self.transport.get()?.transport;
         transport.downcast_ref()
     }
 
     /// The transport as a line names it.
     pub(crate) fn backend(&self) -> String {
         let bound = self.transport.get();
-        shorten(bound.map_or("unbound", |transport| transport.name()))
+        shorten(bound.map_or("unbound", |it| it.transport.name()))
     }
 
     /// Hand `delivery` to the server until `cut`, the end of the `wait` the whole send

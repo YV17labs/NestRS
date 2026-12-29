@@ -8,7 +8,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
-use nest_rs_core::__private::{close_bound, instance_phrase, stand_in, typed_import, yielding};
+use nest_rs_core::__private::{
+    close_bound, instance_phrase, overrides_any, stand_in, typed_import, yielding,
+};
 use nest_rs_core::{
     Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance, Module,
     Registering, Unnamed,
@@ -87,6 +89,8 @@ impl<I: Instance> Module for MailModule<I> {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         let instance = MailInstance::of::<I>();
         let builder = seated::<I>(ConfigModule::provide_feature::<I, MailConfig>(builder));
+        // A test's double, or its capture, is in place before any module collects.
+        let doubled = overrides_any(&builder, &[TypeId::of::<Arc<dyn MailTransport<I>>>()]);
         // The transport's own close, not its mailer's: a boot may fail between the two.
         let builder = close_bound::<dyn MailTransport<I>, _, _>(builder, |bound| async move {
             Ok(bound.close().await?)
@@ -126,7 +130,7 @@ impl<I: Instance> Module for MailModule<I> {
             ),
         )
         .provide_factory_after::<Mailer<I>, (Arc<dyn MailTransport<I>>, I::Of<MailConfig>), _, _>(
-            |container| async move {
+            move |container| async move {
                 let held = ConfigModule::resolved_for::<I, MailConfig>(&container)?;
                 let config: &MailConfig = (*held).borrow();
                 let instance = MailInstance::of::<I>();
@@ -135,11 +139,8 @@ impl<I: Instance> Module for MailModule<I> {
                 let env = instance.reader();
                 let from = config.sender(&env)?.clone();
                 let signer = MailSigner::of(&config.dkim, &from, &env)?.map(Arc::new);
-                if let Some(signer) = &signer {
-                    signer.announce(&instance);
-                }
                 let redirect = config.redirect_to.resolved(&instance)?;
-                let carrier = MailCarrier::new(instance, config.fallback.clone());
+                let carrier = MailCarrier::new(instance, config.fallback.clone(), doubled);
                 // One the app lists is built with its providers: the wiring binds it.
                 if let Some(transport) = container.get_dyn::<dyn MailTransport<I>>() {
                     carrier.leaves_by(transport);

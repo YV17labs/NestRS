@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -7,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use nest_rs_config::{ConfigError, ConfigModule};
-use nest_rs_core::__private::{shorten, typed_import};
+use nest_rs_core::__private::typed_import;
 use nest_rs_core::{Container, Discovery, Instance, MissingDependencyError, Unnamed, async_trait};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -17,8 +16,6 @@ use crate::signer::MailSigner;
 use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
-use crate::transport::SeatedTransport;
-use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
 use crate::{
     MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailToken, MailTokenSource,
     MailTransport, Mailbox, MessageId, TARGET,
@@ -172,46 +169,17 @@ fn without_transport<I: Instance>() -> MissingDependencyError {
     ))
 }
 
-/// The transport `I`'s mailer sends by; where it is the app's own and a URL is set all the
-/// same, the boot says that nothing reads it.
-fn transport_of<I: Instance>(
-    container: &Container,
-    mailer: &Mailer<I>,
-) -> anyhow::Result<Arc<dyn MailTransport<I>>> {
-    let transport = container
-        .get_dyn::<dyn MailTransport<I>>()
-        .ok_or_else(without_transport::<I>)?;
-    if !named_by_a_url(&transport) && container.get::<SeatedTransport>().is_none() {
-        let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
-        let config: &MailConfig = (*held).borrow();
-        if !config.url.trim().is_empty() {
-            let instance = mailer.own.instance();
-            tracing::warn!(
-                target: TARGET,
-                instance = instance.name(),
-                variable = instance.reader().var_name(MailConfig::URL.key()).as_str(),
-                backend = %shorten(transport.name()),
-                "the mailer's URL is read by nothing: the app binds a transport of its own",
-            );
-        }
-    }
-    Ok(transport)
-}
-
-/// Whether `transport` is one of those a URL names.
-fn named_by_a_url<I: Instance>(transport: &Arc<dyn MailTransport<I>>) -> bool {
-    let bound: &dyn Any = &**transport;
-    bound.is::<SmtpTransport>() || bound.is::<FileTransport>() || bound.is::<MemoryTransport>()
-}
-
 /// Give `I`'s mailer what exists only once every provider does: the transport the app
 /// lists, the token source it signs in by, the storage its files are read from, the bus its
-/// events go on, and the servers its `FALLBACK` leads to.
+/// events go on, and the servers its `FALLBACK` leads to. Then say what its mails are signed
+/// with, and what it leaves unread.
 pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let Some(mailer) = container.get::<Mailer<I>>() else {
         return Ok(());
     };
-    mailer.own.leaves_by(transport_of(container, &mailer)?);
+    let transport = container.get_dyn::<dyn MailTransport<I>>();
+    let transport = transport.ok_or_else(without_transport::<I>)?;
+    mailer.own.leaves_by(transport);
     if let Some(smtp) = mailer.own.smtp() {
         let source = container.get_dyn::<dyn MailTokenSource<I>>();
         smtp.signs_in_by(source.map(|source| Arc::new(OwnSource(source)) as _))?;
@@ -225,6 +193,29 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     }
     let fallbacks = fallbacks_of(&mailer.own, &opened(container))?;
     mailer.fallbacks.get_or_init(|| fallbacks);
+    if let Some(signer) = mailer.signer() {
+        signer.announce(mailer.own.instance());
+    }
+    if mailer.own.is_the_apps() {
+        report_unread(container, &mailer)?;
+    }
+    Ok(())
+}
+
+/// Say that nothing reads the URL set beside a transport of the app's own.
+fn report_unread<I: Instance>(container: &Container, mailer: &Mailer<I>) -> anyhow::Result<()> {
+    let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
+    let config: &MailConfig = (*held).borrow();
+    if !config.url.trim().is_empty() {
+        let instance = mailer.own.instance();
+        tracing::warn!(
+            target: TARGET,
+            instance = instance.name(),
+            variable = instance.reader().var_name(MailConfig::URL.key()).as_str(),
+            backend = %mailer.own.backend(),
+            "the mailer's URL is read by nothing: the app binds a transport of its own",
+        );
+    }
     Ok(())
 }
 
@@ -334,8 +325,7 @@ impl<I> Mailer<I> {
             return Err(MailError::NewerFormat);
         }
         if self
-            .signer
-            .as_ref()
+            .signer()
             .is_some_and(|signer| !signer.covers(delivery.from()))
         {
             return Err(MailError::invalid(
@@ -371,9 +361,7 @@ impl<I> Mailer<I> {
         cut: Instant,
         wait: Duration,
     ) -> Result<(&Arc<MailCarrier>, MailReceipt), MailError> {
-        let mut left: Vec<&Arc<MailCarrier>> = std::iter::once(&self.own)
-            .chain(self.fallbacks.get().into_iter().flatten())
-            .collect();
+        let mut left: Vec<_> = self.servers().collect();
         let mut carrier = next_of(&mut left).unwrap_or(&self.own);
         let mut own = None;
         loop {
@@ -397,6 +385,18 @@ impl<I> Mailer<I> {
             };
             carrier = next;
         }
+    }
+
+    /// Its own server, then each one its `FALLBACK` leads to, in order.
+    fn servers(&self) -> impl Iterator<Item = &Arc<MailCarrier>> {
+        std::iter::once(&self.own).chain(self.fallbacks.get().into_iter().flatten())
+    }
+
+    /// What signs its mails, where a server that signs may take them: a transport of the
+    /// app's own signs for itself.
+    fn signer(&self) -> Option<&MailSigner> {
+        let signer = self.signer.as_deref()?;
+        self.servers().any(|it| !it.is_the_apps()).then_some(signer)
     }
 
     fn is_own(&self, carrier: &Arc<MailCarrier>) -> bool {

@@ -124,7 +124,8 @@ impl Drop for TestDatabase {
     }
 }
 
-/// `text`, a statement's, without the schema each operator and function of the server's is called by.
+/// `text`, a statement's, without the schema each operator, function and type of the server's is
+/// named by.
 pub fn unqualified(text: &str) -> String {
     let mut pieces = text.split("OPERATOR(pg_catalog.");
     let mut bare = pieces.next().unwrap_or_default().to_owned();

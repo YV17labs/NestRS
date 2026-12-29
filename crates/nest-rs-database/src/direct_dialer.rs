@@ -35,7 +35,7 @@ const SETTINGS: [(&str, &str); 9] = [
 
 /// When the server began, alike whatever a session's time zone: what tells it from another at
 /// the same address.
-const SERVER: &str = "extract(epoch FROM pg_catalog.pg_postmaster_start_time())::text";
+const SERVER: &str = "extract(epoch FROM pg_catalog.pg_postmaster_start_time())::pg_catalog.text";
 
 const SAME: &str = operator!("=");
 
@@ -101,7 +101,7 @@ impl DirectDialer {
             .connect(self.options(address).options(SETTINGS))
             .await?;
         let asked = AssertSqlSafe(format!(
-            "SELECT setting::bigint, pg_catalog.pg_backend_pid(), {SERVER} \
+            "SELECT setting::pg_catalog.int8, pg_catalog.pg_backend_pid(), {SERVER} \
              FROM pg_catalog.pg_settings WHERE name{SAME}'client_connection_check_interval'"
         ));
         let read = connection

@@ -64,7 +64,7 @@ fn a_group_is_its_columns() {
         ),
         (
             Customer::billing.eq(address(Some(3))),
-            r#"(t1."bill_street" = $1::text AND t1."bill_street" IS NOT NULL AND t1."bill_city" = $2::text AND t1."bill_city" IS NOT NULL AND t1."bill_floor" = $3::integer AND t1."bill_floor" IS NOT NULL)"#,
+            r#"(t1."bill_street" = $1::text AND t1."bill_street" IS NOT NULL AND t1."bill_city" = $2::text AND t1."bill_city" IS NOT NULL AND t1."bill_floor" = $3::int4 AND t1."bill_floor" IS NOT NULL)"#,
             [whole(), vec![Value::Int(3)]].concat(),
         ),
         (

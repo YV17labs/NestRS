@@ -159,7 +159,7 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
             &[
                 "pg_catalog.jsonb_path_query_first(",
                 ", ",
-                "::jsonpath, '{}', true)::integer",
+                "::pg_catalog.jsonpath, '{}', true)::pg_catalog.int4",
             ],
             vec![self.document.into(), Expr::Value(path)],
         ))
@@ -189,7 +189,12 @@ impl<E, D: Into<Expr>> JsonPath<E, D> {
         let vars = json::document(value, |value| format!(r#"{{"v":{value}}}"#));
         let document: Expr = self.document.into();
         let past = Condition::new(Node::Sure(
-            &["pg_catalog.jsonb_path_exists(", ", ", "::jsonpath, ", ")"],
+            &[
+                "pg_catalog.jsonb_path_exists(",
+                ", ",
+                "::pg_catalog.jsonpath, ",
+                ")",
+            ],
             vec![
                 document.clone(),
                 Expr::Value(Value::Text(path)),

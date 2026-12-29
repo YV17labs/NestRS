@@ -303,13 +303,13 @@ mod tests {
         Arc::new(builder.build().expect("rules as they are meant"))
     }
 
-    /// `text` as SQL is said: a column and an operator by their names alone.
+    /// `text` as SQL is said: a column, an operator and a type by their names alone.
     fn said(text: &str) -> String {
         let mut said = text.replace("t1.", "").replace('"', "");
         for operator in ["=", "<", ">"] {
             said = said.replace(&format!("OPERATOR(pg_catalog.{operator})"), operator);
         }
-        said
+        said.replace("pg_catalog.", "")
     }
 
     /// What a row of `E` meets for `action` to reach it, as SQL says it: none where no grant
@@ -326,7 +326,7 @@ mod tests {
                 Value::Bool(held) => held.to_string(),
                 other => panic!("no rule here compares {other:?}"),
             };
-            for sql in ["bigint", "boolean"] {
+            for sql in ["int8", "bool"] {
                 asked = asked.replace(&format!("${}::{sql}", place + 1), &value);
             }
         }
@@ -646,14 +646,14 @@ mod tests {
             (
                 &mine,
                 &theirs,
-                "(sold = $2::boolean AND id < $3::bigint) \
-                 -> ((old.sold = $4::boolean AND id < $5::bigint)) IS TRUE",
+                "(sold = $2::bool AND id < $3::int8) \
+                 -> ((old.sold = $4::bool AND id < $5::int8)) IS TRUE",
             ),
             (
                 &theirs,
                 &mine,
-                "(id < $2::bigint AND sold = $3::boolean) \
-                 -> ((id < $4::bigint AND old.sold = $5::boolean)) IS TRUE",
+                "(id < $2::int8 AND sold = $3::bool) \
+                 -> ((id < $4::int8 AND old.sold = $5::bool)) IS TRUE",
             ),
         ] {
             let both = one.narrowed_to(other);

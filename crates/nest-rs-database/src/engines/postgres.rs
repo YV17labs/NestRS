@@ -208,7 +208,7 @@ impl Session for PostgresSession {
             let row = self
                 .connection
                 .fetch_one(sqlx::raw_sql(concat!(
-                    "SELECT setting::bigint FROM pg_catalog.pg_settings WHERE name",
+                    "SELECT setting::pg_catalog.int8 FROM pg_catalog.pg_settings WHERE name",
                     operator!("="),
                     "'statement_timeout'"
                 )))

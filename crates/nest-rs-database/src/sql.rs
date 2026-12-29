@@ -8,7 +8,7 @@ use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::row_filter::{Reaches, live_alone};
 use crate::statement::{Binding, Kind, Mark, Statement};
-use crate::value::{SqlType, Value};
+use crate::value::{Named, SqlType, Value};
 
 /// What a statement calls the row it reads or writes: never its table's own name, which
 /// another column may bear.
@@ -16,7 +16,8 @@ pub(crate) const ROW: &str = "t1";
 
 /// An operator between its two operands, the server's own. One with no schema is looked for on the
 /// app's search path, where another role may have left one nearer to a `varchar`, to an enum, to an
-/// array or to a domain (CVE-2018-1058): so is a function, which says `pg_catalog.` everywhere.
+/// array or to a domain (CVE-2018-1058): so are a function and a type, which say `pg_catalog.`
+/// everywhere.
 macro_rules! operator {
     ($operator:literal) => {
         concat!(" OPERATOR(pg_catalog.", $operator, ") ")
@@ -241,7 +242,7 @@ impl Sql {
         let refused = value.unwritable().map(|why| Value::Refused(sql, why));
         self.bound.values.push(refused.unwrap_or(value));
         let place = self.bound.values.len();
-        self.write(format_args!("${place}{}::{sql}", sql.cast()));
+        self.write(format_args!("${place}{}::{}", sql.cast(), Named(sql)));
     }
 
     fn write(&mut self, text: fmt::Arguments<'_>) {

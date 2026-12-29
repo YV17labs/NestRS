@@ -76,7 +76,7 @@ pub(crate) fn kept(value: &impl Serialize) -> Value {
 /// let dark = User::preferences.path("theme").eq("dark");
 /// let few = User::preferences.path("retries").lt(3);
 /// let users = Repo::<User>::unscoped().filter(dark & few).statement().unwrap();
-/// assert!(users.text().contains(r#"t1."preferences" OPERATOR(pg_catalog.@>) ($1::jsonb)"#));
+/// assert!(users.text().contains(r#"t1."preferences" OPERATOR(pg_catalog.@>) ($1::pg_catalog.jsonb)"#));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

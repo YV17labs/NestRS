@@ -31,12 +31,12 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     let erased = sent(seven(), Repo::delete_many(posts.clone())).await;
     assert_eq!(
         erased,
-        format!(r#"DELETE FROM "post" AS t1 WHERE {own}1::bigint AND t1."id" > $2::bigint"#)
+        format!(r#"DELETE FROM "post" AS t1 WHERE {own}1::int8 AND t1."id" > $2::int8"#)
     );
     // Rows point to a post: it is locked first, so that none is written meanwhile, then answered.
     let met = |asked: &str, order: &str| {
         format!(
-            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {asked}{own}1::bigint AND t1."id" > $2::bigint{order} FOR UPDATE)"#
+            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {asked}{own}1::int8 AND t1."id" > $2::int8{order} FOR UPDATE)"#
         )
     };
     let stamped = sent(seven(), Repo::soft_delete_many(posts.clone())).await;
@@ -50,7 +50,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     );
     let first = Repo::delete_many(posts.clone()).order_by(Post::id.asc());
     let first = sent(seven(), first.limit(5)).await;
-    let ordered = met("", r#" ORDER BY t1."id" ASC LIMIT $3::bigint"#);
+    let ordered = met("", r#" ORDER BY t1."id" ASC LIMIT $3::int8"#);
     assert_eq!(
         first,
         format!(
@@ -60,7 +60,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     let back = sent(seven(), Repo::restore_many(posts)).await;
     assert!(
         back.contains(&format!(
-            r#"WHERE t1."deleted_at" IS NOT NULL AND {own}3::bigint"#
+            r#"WHERE t1."deleted_at" IS NOT NULL AND {own}3::int8"#
         )),
         "{back}"
     );
@@ -69,7 +69,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
     assert_eq!(
         sent(For::Job, votes).await,
         format!(
-            r#"UPDATE "vote" AS t1 SET "deleted_at" = $1::timestamptz WHERE {LIVE} AND t1."post_id" = $2::bigint"#
+            r#"UPDATE "vote" AS t1 SET "deleted_at" = $1::timestamptz WHERE {LIVE} AND t1."post_id" = $2::int8"#
         )
     );
 }

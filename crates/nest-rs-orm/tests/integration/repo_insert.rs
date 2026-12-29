@@ -80,7 +80,7 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     assert_eq!(
         judged.expect("what it leaves").1,
         concat!(
-            r#"((t1."org_id" = $7::bigint AND t1."author_id" = $8::bigint "#,
+            r#"((t1."org_id" = $7::int8 AND t1."author_id" = $8::int8 "#,
             r#"AND t1."status" = $9::text)) IS TRUE"#
         )
     );

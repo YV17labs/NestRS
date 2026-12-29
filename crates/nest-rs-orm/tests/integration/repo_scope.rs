@@ -38,8 +38,8 @@ async fn a_statement_is_held_to_what_its_action_grants_and_to_the_live_rows() {
                 .when(Post::status.eq(PostStatus::Draft));
         }))
     };
-    let org = r#"t1."org_id" = $1::bigint"#;
-    let own = format!(r#"({org} AND t1."author_id" = $2::bigint)"#);
+    let org = r#"t1."org_id" = $1::int8"#;
+    let own = format!(r#"({org} AND t1."author_id" = $2::int8)"#);
     let draft = format!(r#"({org} AND t1."status" = $2::text)"#);
     for (select, expected) in [
         (Repo::scoped(Read), format!("{LIVE} AND {org}")),
@@ -76,7 +76,7 @@ async fn a_row_a_relation_reaches_is_one_its_caller_reads_and_a_rules_own_is_who
     assert_eq!(
         text(asked(caller(), Repo::scoped(Read).filter(by_ada())).await),
         format!(
-            r#"{LIVE} AND (t1."org_id" = $1::bigint AND NOT ({own} AND t2."banned" = $2::boolean))) AND {asked_for} AND t3."org_id" = $3::bigint AND t3."name" = $4::text)"#
+            r#"{LIVE} AND (t1."org_id" = $1::int8 AND NOT ({own} AND t2."banned" = $2::bool))) AND {asked_for} AND t3."org_id" = $3::int8 AND t3."name" = $4::text)"#
         )
     );
     assert_eq!(
@@ -98,10 +98,10 @@ async fn what_a_row_can_fail_is_asked_of_those_its_caller_reads_alone() {
     let sum = || (Post::id + 1).gt(2);
     let shield = |org: u8, asked: &str, bound: &str| {
         format!(
-            r#"CASE WHEN {LIVE} AND t1."org_id" = ${org}::bigint THEN {asked} > {bound}::bigint END"#
+            r#"CASE WHEN {LIVE} AND t1."org_id" = ${org}::int8 THEN {asked} > {bound}::int8 END"#
         )
     };
-    let shielded = shield(2, r#"(t1."id" + ($3::bigint))"#, "$4");
+    let shielded = shield(2, r#"(t1."id" + ($3::int8))"#, "$4");
     for (select, expected) in [
         (posts().filter(sum()), shielded.clone()),
         (posts().filter(!sum()), {
@@ -113,34 +113,34 @@ async fn what_a_row_can_fail_is_asked_of_those_its_caller_reads_alone() {
             posts().filter(sum() & Post::slug.eq("a")),
             format!(
                 r#"t1."slug" = $2::text AND {}"#,
-                shield(3, r#"(t1."id" + ($4::bigint))"#, "$5")
+                shield(3, r#"(t1."id" + ($4::int8))"#, "$5")
             ),
         ),
         (
             posts()
                 .filter(Post::slug.like("a%"))
                 .filter(Post::author_id.is_in([1, 2])),
-            r#"t1."slug" ~~ $2::text AND t1."author_id" = ANY($3::bigint[])"#.to_owned(),
+            r#"t1."slug" ~~ $2::text AND t1."author_id" = ANY($3::int8[])"#.to_owned(),
         ),
         (
             posts().filter(Post::author.has((Author::id + 1).gt(2))),
             format!(
-                r#"CASE WHEN {LIVE} AND t1."org_id" = $2::bigint THEN EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = t1."author_id" AND t2."deleted_at" IS NULL AND t2."org_id" = $3::bigint AND {}) END"#,
-                shield(4, r#"(t2."id" + ($5::bigint))"#, "$6").replace("t1.", "t2.")
+                r#"CASE WHEN {LIVE} AND t1."org_id" = $2::int8 THEN EXISTS (SELECT 1 FROM "author" AS t2 WHERE t2."id" = t1."author_id" AND t2."deleted_at" IS NULL AND t2."org_id" = $3::int8 AND {}) END"#,
+                shield(4, r#"(t2."id" + ($5::int8))"#, "$6").replace("t1.", "t2.")
             ),
         ),
     ] {
-        let expected = format!(r#"{LIVE} AND t1."org_id" = $1::bigint AND {expected}"#);
+        let expected = format!(r#"{LIVE} AND t1."org_id" = $1::int8 AND {expected}"#);
         assert_eq!(text(asked(caller(), select).await), expected);
     }
     let ordered = posts().order_by((Post::id + 1).desc());
     let ordered = text(asked(caller(), ordered).await);
     let (_, order) = ordered.split_once(" ORDER BY ").expect("an order");
-    let by = r#"CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::bigint THEN (t1."id" + ($3::bigint)) END DESC, t1."id" DESC"#;
+    let by = r#"CASE WHEN t1."deleted_at" IS NULL AND t1."org_id" = $2::int8 THEN (t1."id" + ($3::int8)) END DESC, t1."id" DESC"#;
     assert_eq!(order, by);
     // One who reads every row learns nothing of them by an error.
     let every = text(asked(For::Job, Repo::unscoped().filter(sum())).await);
-    let bare = format!(r#"{LIVE} AND (t1."id" + ($1::bigint)) > $2::bigint"#);
+    let bare = format!(r#"{LIVE} AND (t1."id" + ($1::int8)) > $2::int8"#);
     assert_eq!(every, bare);
 }
 
@@ -156,14 +156,14 @@ async fn a_generated_column_can_fail_and_a_generated_key_cannot() {
     });
     let [by, key] = asked.await.expect("statements");
     let shield = |org: u8, asked: &str| {
-        format!(r#"CASE WHEN t1."org_id" = ${org}::bigint THEN t1."each"{asked} END"#)
+        format!(r#"CASE WHEN t1."org_id" = ${org}::int8 THEN t1."each"{asked} END"#)
     };
-    let (filter, order) = (shield(2, " > $3::bigint"), shield(4, ""));
+    let (filter, order) = (shield(2, " > $3::int8"), shield(4, ""));
     let end = format!(r#" AND {filter} ORDER BY {order} ASC, t1."id" ASC"#);
     let by = unqualified(by.text());
     assert!(by.ends_with(&end), "{by}");
     let key = unqualified(key.text());
-    let end = r#" AND t1."id" = $2::bigint ORDER BY t1."id" ASC"#;
+    let end = r#" AND t1."id" = $2::int8 ORDER BY t1."id" ASC"#;
     assert!(key.ends_with(end), "{key}");
 }
 

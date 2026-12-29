@@ -46,7 +46,7 @@ fn an_order_says_where_its_nulls_go_and_is_closed_by_the_key() {
         ),
         (
             written(posts().order_by(Post::title.desc()).limit(3)),
-            r#" ORDER BY t1."title" DESC, t1."id" DESC LIMIT $1::bigint"#,
+            r#" ORDER BY t1."title" DESC, t1."id" DESC LIMIT $1::int8"#,
             vec![Value::BigInt(3)],
         ),
         (

@@ -22,7 +22,7 @@ fn a_path_is_bound_and_never_written() {
     let text = |text: &str| Value::Text(text.into());
     let holds = r#"(t1."preferences" @> ($1::jsonb))"#;
     let past = r#"(jsonb_path_exists(t1."preferences", ($1::text)::jsonpath, ($2::jsonb)))"#;
-    let len = r#"(jsonb_path_query_first(t1."preferences", ($1::text)::jsonpath, '{}', true)::integer) > $2::integer"#;
+    let len = r#"(jsonb_path_query_first(t1."preferences", ($1::text)::jsonpath, '{}', true)::int4) > $2::int4"#;
     let word: &&str = &["dark"][0];
     let path = |keys| User::preferences.path(keys);
     let conditions: [(Condition<User>, &str, Vec<Value>); 13] = [

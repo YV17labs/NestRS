@@ -943,6 +943,20 @@ impl DarkeningProxy {
     }
 }
 
+/// Send commands until one meets the dropped connection, which is where the
+/// client starts reopening it: from there, every command waits on the new one.
+/// One sent as the connection goes may be lost inside the client instead, end at
+/// the budget and reopen nothing (`.claude/upstream/redis.md`).
+async fn until_the_drop_is_seen(conn: &mut RedisConnection) {
+    for _ in 0..50 {
+        match redis::cmd("PING").query_async::<()>(conn).await {
+            Err(error) if error.is_connection_dropped() => return,
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+    panic!("the proxy going dark must drop the connection");
+}
+
 /// A proxy in front of the dev container's Valkey that can sever the app from
 /// it and then let it back: severed, it drops every connection it carries and
 /// closes each new one on accept — Redis gone, as a restart or a failover leaves

@@ -106,3 +106,35 @@
   > `ERR` (an index out of range). A caller deciding whether to retry cannot
   > tell them from a transient `BUSY` without matching the detail. Could the
   > error keep the server's code, as other server errors do?
+
+## A command sent as the connection drops may wait for ever
+
+- **Seen** — 1.8.5: a command is a message on the multiplexed connection's
+  channel, its answer a `oneshot` inside it (`src/aio/multiplexed_connection.rs`,
+  `send_recv`). When the driver ends, tokio's `mpsc::Rx` drains the channel once
+  as it drops (`tokio` 1.55.0, `src/sync/mpsc/chan.rs`): a message whose sender
+  held its permit already lands after the drain and stays, with its `oneshot`,
+  until every handle of the connection is gone. Seven commands in some 19,000
+  were lost so, sixteen callers sending without a pause while a proxy cut them
+  off, and two drops in 9,000 lost the one caller's.
+- **Effect** — with no response timeout, that command never answers. Behind a
+  `ConnectionManager` nothing is reopened either, since no error was read: the
+  next command meets the closed channel, "broken pipe", and reopens it.
+- **Our side** — every command ends within the connect budget
+  (`RedisConnection`), which is what cuts this one. A test waiting for the client
+  to see a drop waits for an error saying so, never for the first failure
+  (`until_the_drop_is_seen`, `crates/nest-rs-redis/tests/e2e/main.rs`).
+- **Canary** — none: the race takes a few thousand drops to meet.
+- **Upstream** — not filed.
+- **When fixed** — nothing goes: the budget bounds more than this.
+- **Ticket** —
+
+  > **Multiplexed connection: a command sent as the driver ends is never answered**
+  >
+  > `send_recv` awaits a `oneshot` whose sender travels in the message. When
+  > the driver task ends, dropping the `mpsc::Receiver` drains the channel once,
+  > but a send that already holds its permit can still push its message after
+  > the drain. It is then dropped only with the last `Sender`, so
+  > `receiver.await` waits as long as any clone of the connection lives, and
+  > `ConnectionManager` is not told to reconnect. Could the request also end when
+  > the channel closes, for instance by selecting on `sender.closed()`?

@@ -641,6 +641,40 @@ async fn a_listed_transport_is_never_built_under_the_capture() {
     app.mail().assert_nothing_sent();
 }
 
+/// Reads the bounces of the vendor its transport sends by.
+#[injectable]
+struct BouncesService {
+    #[inject]
+    _transport: Arc<KeyedMailTransport>,
+}
+
+#[module(
+    imports = [MailModule],
+    providers = [KeyedMailTransport as dyn MailTransport, BouncesService],
+)]
+struct BouncingModule;
+
+#[tokio::test]
+async fn a_listed_transport_injected_by_its_own_type_is_built_beside_the_capture() {
+    let app = capturing()
+        .provide(KeyedMailConfig { key: "k3y".into() })
+        .module::<BouncingModule>()
+        .build_headless()
+        .await
+        .expect("the service has its transport");
+    assert!(app.container().get::<KeyedMailTransport>().is_some());
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("captured");
+    let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+
+    let unset = capturing().module::<BouncingModule>();
+    let Err(refused) = unset.build_headless().await else {
+        panic!("the transport is built, and its key is unset");
+    };
+    let (refused, key) = (format!("{refused:#}"), var_name("keyed_mail", "KEY"));
+    assert!(refused.contains(&key), "{refused}");
+}
+
 #[tokio::test]
 async fn every_app_the_harness_boots_reads_its_capture() {
     let http = TestApp::builder()

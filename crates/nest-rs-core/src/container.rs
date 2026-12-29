@@ -14,7 +14,8 @@ use anyhow::Result;
 
 use crate::RequestScope;
 use crate::access::{
-    ModuleDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle, unbuilt_cause,
+    ModuleDescriptor, ProviderDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle,
+    unbuilt_cause,
 };
 use crate::close::InstallRecord;
 use crate::cycle_guard::{BuildStack, Cycle, CycleGuard};
@@ -513,6 +514,11 @@ pub struct ContainerBuilder {
     /// The providers a `#[module]` never built because a test overrode one of
     /// their keys, each with the keys the override left absent.
     overridden_providers: Vec<OverriddenProvider>,
+    /// The overridden keys a port seated a double under ([`__private::stand_in`]).
+    seats: HashSet<TypeId>,
+    /// The providers a double stands in for that one this app builds injects by a key no
+    /// double holds, by their own type: a port's seat leaves them built.
+    injected_beside: HashSet<TypeId>,
     /// The layers an app-wide pool registered, in order, then those it could
     /// not: no module lists any of them, and nothing else registers one.
     pooled_providers: Vec<TypeId>,
@@ -752,6 +758,27 @@ impl ContainerBuilder {
     /// Whether a test overrode `key`.
     pub(crate) fn overrides(&self, key: TypeId) -> bool {
         self.overrides.iter().any(|o| o.key == key)
+    }
+
+    /// Whether a double stands in for the provider registering `keys`, its own type among
+    /// them. One the test gave takes the provider whole; one a port seated takes its own key
+    /// alone, where this app injects the provider by another.
+    pub(crate) fn stood_in_for(&self, keys: &[TypeId]) -> bool {
+        let beside = keys.iter().any(|key| self.injected_beside.contains(key));
+        keys.iter()
+            .any(|key| self.overrides(*key) && !(beside && self.seats.contains(key)))
+    }
+
+    /// The providers of `listed` a double stands in for, by their own type.
+    pub(crate) fn doubled<'a>(
+        &self,
+        listed: impl IntoIterator<Item = &'a ProviderDescriptor>,
+    ) -> HashSet<TypeId> {
+        listed
+            .into_iter()
+            .filter(|it| self.stood_in_for(&[(it.provider)(), (it.provides)()]))
+            .map(|it| (it.provider)())
+            .collect()
     }
 
     /// The first override nothing claimed, in the order the test gave them.
@@ -1571,15 +1598,66 @@ impl ContainerBuilder {
     /// Drop each default that yields to a provider a module of this app lists
     /// under its key, `linked` being every module the binary links.
     pub(crate) fn yield_to_listed(mut self, linked: &[&ModuleDescriptor]) -> Self {
-        let listed: HashSet<TypeId> = linked
-            .iter()
-            .filter(|module| self.collected_modules.contains(&(module.module)()))
-            .flat_map(|module| module.providers)
+        let listed: HashSet<TypeId> = self
+            .collected_providers(linked)
             .map(|provider| (provider.provides)())
             .collect();
         self.factories
             .retain(|queued| !(queued.yields && listed.contains(&queued.id())));
         self
+    }
+
+    /// Every provider a module of this app lists, `linked` being every module the binary
+    /// links.
+    fn collected_providers(
+        &self,
+        linked: &[&ModuleDescriptor],
+    ) -> impl Iterator<Item = &'static ProviderDescriptor> {
+        linked
+            .iter()
+            .filter(move |module| self.collected_modules.contains(&(module.module)()))
+            .flat_map(|module| module.providers)
+    }
+
+    /// Find what a port's seat leaves built: each listed provider that one this app builds
+    /// injects by a key no double holds, read once every module has collected.
+    pub(crate) fn build_beside_seats(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        if self.seats.is_empty() {
+            return self;
+        }
+        let listed: Vec<_> = self.collected_providers(linked).collect();
+        // Again for as long as one more is built, since what it injects then counts.
+        loop {
+            let doubled = self.doubled(listed.iter().copied());
+            let (waiting, built): (Vec<_>, Vec<_>) = listed
+                .iter()
+                .copied()
+                .partition(|it| doubled.contains(&(it.provider)()));
+            let injected: HashSet<TypeId> = built
+                .into_iter()
+                .flat_map(|it| {
+                    let per_request = (it.injects_per_request)().into_iter().map(|(key, _)| key);
+                    (it.injects)()
+                        .into_iter()
+                        .chain((it.injects_optional)())
+                        .chain(per_request)
+                })
+                .collect();
+            let beside: Vec<TypeId> = waiting
+                .into_iter()
+                .filter(|it| {
+                    [(it.provider)(), (it.provides)()]
+                        .iter()
+                        .any(|key| injected.contains(key) && !self.overrides(*key))
+                })
+                .map(|it| (it.provider)())
+                .filter(|provider| !self.injected_beside.contains(provider))
+                .collect();
+            if beside.is_empty() {
+                return self;
+            }
+            self.injected_beside.extend(beside);
+        }
     }
 
     /// The refusal of the first factory still queued that would provide a type
@@ -2008,17 +2086,21 @@ pub(crate) mod __private {
         builder
     }
 
-    /// Put `double` in the place of whatever would register `Arc<D>`, which
-    /// claims it and is never built: how a port seats a test's double from its
-    /// own `collect`. One the test itself gave stays.
+    /// Put `double` in the place of whatever would register `Arc<D>`, which claims it:
+    /// how a port seats a test's double from its own `collect`. It takes that one key: a
+    /// provider listed under it is not built, unless one this app builds injects it by
+    /// another. One the test itself gave stays.
     pub fn stand_in<D: ?Sized + Send + Sync + 'static>(
         builder: ContainerBuilder,
         double: Arc<D>,
     ) -> ContainerBuilder {
-        if builder.overrides(TypeId::of::<Arc<D>>()) {
+        let key = TypeId::of::<Arc<D>>();
+        if builder.overrides(key) {
             return builder;
         }
-        builder.install_override::<Arc<D>>(Arc::new(double))
+        let mut builder = builder.install_override::<Arc<D>>(Arc::new(double));
+        builder.seats.insert(key);
+        builder
     }
 
     /// The chains `container`'s sites composed, which it holds for its life —
@@ -2102,11 +2184,10 @@ pub(crate) mod __private {
         builder.leave_import()
     }
 
-    /// Whether a test overrode any of `keys` — the keys one provider
-    /// registers. `#[module]` emits it before building a provider, which it
-    /// then never builds.
+    /// Whether a double stands in for the provider registering `keys`. `#[module]`
+    /// emits it before building a provider, which it then never builds.
     pub fn overrides_any(builder: &ContainerBuilder, keys: &[TypeId]) -> bool {
-        keys.iter().any(|key| builder.overrides(*key))
+        builder.stood_in_for(keys)
     }
 
     /// Stand a test's override in for the provider `provider`, named `name`
@@ -2122,16 +2203,17 @@ pub(crate) mod __private {
         scope: crate::ProviderScope,
         keys: &[(TypeId, &'static str)],
     ) -> ContainerBuilder {
-        let mut through = None;
+        let mut claimed = Vec::new();
         let mut absent = Vec::new();
         for (key, type_name) in keys {
             builder.note(*key, type_name, scope);
             match builder.claim(*key) {
-                Some(name) => through = through.or(Some(name)),
+                Some(name) => claimed.push((builder.seats.contains(key), name)),
                 None => absent.push(*key),
             }
         }
-        if let Some(through) = through {
+        // The key the test itself overrode, before one a port seated.
+        if let Some((_, through)) = claimed.into_iter().min_by_key(|(seated, _)| *seated) {
             builder
                 .overridden_providers
                 .push(super::OverriddenProvider {

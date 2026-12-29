@@ -59,10 +59,7 @@ pub(crate) fn queue_injected(
 ) -> ContainerBuilder {
     let listed = || reached.iter().flat_map(|module| module.providers);
     // A double stands in for the whole provider: what it injects need not exist.
-    let doubled: HashSet<TypeId> = listed()
-        .filter(|it| builder.overrides((it.provides)()) || builder.overrides((it.provider)()))
-        .map(|it| (it.provider)())
-        .collect();
+    let doubled = builder.doubled(listed());
     let mut required: HashSet<TypeId> = listed()
         .filter(|it| !doubled.contains(&(it.provider)()))
         .flat_map(|it| (it.injects)())

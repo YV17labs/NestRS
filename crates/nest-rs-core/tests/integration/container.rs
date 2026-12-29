@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nest_rs_core::__private::{stand_in, yielding};
 use nest_rs_core::{
     App, Collecting, Container, ContainerBuilder, ContainerError, DuplicateProviderError, Module,
-    ProviderScope, Registering, UnbuiltCause, UnbuiltProviderError, injectable, module,
+    OverriddenDependencyError, ProviderScope, Registering, UnbuiltCause, UnbuiltProviderError,
+    injectable, module,
 };
 
 fn duplicate(boot: anyhow::Result<App>) -> DuplicateProviderError {
@@ -858,4 +859,126 @@ async fn a_stand_in_takes_the_place_of_a_listed_provider_and_never_of_the_test_s
         0,
         "a provider stood in for is never built"
     );
+}
+
+trait Welcome: Send + Sync {}
+trait Farewell: Send + Sync {}
+
+impl Welcome for DefaultGreeting {}
+
+/// Seats a double under each of two ports.
+struct TwoSeatsModule;
+
+impl Module for TwoSeatsModule {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        let builder = stand_in::<dyn Greeting>(builder, Arc::new(DefaultGreeting));
+        stand_in::<dyn Welcome>(builder, Arc::new(DefaultGreeting))
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+}
+
+#[injectable]
+struct Usher;
+
+impl Welcome for Usher {}
+
+/// Listed under a seated port and another, over a provider of the other seated one.
+#[injectable]
+struct Polite {
+    #[inject]
+    _usher: Arc<Usher>,
+}
+
+impl Greeting for Polite {
+    fn word(&self) -> &'static str {
+        "polite"
+    }
+}
+
+impl Farewell for Polite {}
+
+#[injectable]
+struct Parting {
+    #[inject]
+    _farewell: Arc<dyn Farewell>,
+}
+
+#[injectable]
+struct Meeting {
+    #[inject]
+    polite: Option<Arc<Polite>>,
+}
+
+struct Adieu;
+
+impl Farewell for Adieu {}
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [Usher as dyn Welcome, Polite as dyn Greeting, Polite as dyn Farewell, Parting],
+)]
+struct SeatedAndPartingRoot;
+
+#[module(
+    imports = [TwoSeatsModule],
+    providers = [Usher as dyn Welcome, Polite as dyn Greeting, Polite as dyn Farewell, Meeting],
+)]
+struct SeatedAndMeetingRoot;
+
+#[tokio::test]
+async fn a_provider_a_port_seats_a_double_under_is_built_for_whoever_injects_it_by_another_key() {
+    for app in [
+        App::builder().module::<SeatedAndPartingRoot>(),
+        App::builder().module::<SeatedAndMeetingRoot>(),
+    ] {
+        let app = app
+            .build()
+            .await
+            .unwrap_or_else(|refused| panic!("the consumer has its provider: {refused:#}"));
+        let container = app.container();
+        assert!(container.get::<Polite>().is_some());
+        assert!(container.get::<Usher>().is_some(), "what it injects too");
+        assert_eq!(
+            container.get_dyn::<dyn Greeting>().map(|it| it.word()),
+            Some("default"),
+            "the seat keeps its own key"
+        );
+        if let Some(meeting) = container.get::<Meeting>() {
+            assert!(meeting.polite.is_some());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_consumer_a_double_stands_in_for_builds_nothing_beside_a_seat() {
+    let app = App::builder()
+        .override_value(Parting {
+            _farewell: Arc::new(Adieu),
+        })
+        .module::<SeatedAndPartingRoot>()
+        .build()
+        .await
+        .expect("boots");
+    assert!(app.container().get::<Polite>().is_none());
+    assert!(app.container().get::<Usher>().is_none());
+}
+
+#[tokio::test]
+async fn a_test_s_own_double_takes_the_whole_provider_beside_a_seat() {
+    let Err(refused) = App::builder()
+        .override_dyn::<dyn Farewell>(Arc::new(Adieu))
+        .module::<SeatedAndMeetingRoot>()
+        .build()
+        .await
+    else {
+        panic!("the test's double left `Polite` absent");
+    };
+    let refused = refused
+        .downcast::<OverriddenDependencyError>()
+        .unwrap_or_else(|refused| panic!("not the removed dependency: {refused:#}"));
+    assert_eq!((refused.consumer, refused.provider), ("Meeting", "Polite"));
+    assert_eq!(refused.through, std::any::type_name::<Arc<dyn Farewell>>());
 }

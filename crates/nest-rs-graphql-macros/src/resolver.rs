@@ -718,10 +718,10 @@ fn root_output(sig: &Signature, root: RootKind) -> syn::ReturnType {
     }
 }
 
-/// The item of `value`, a stream a type names.
+/// The item of `value`, a stream a type names, read through `AnsweredStream`.
 fn answered_item(value: &Type) -> Type {
     syn::parse_quote_spanned! {value.span()=>
-        <#value as ::nest_rs_graphql::async_graphql::futures_util::Stream>::Item
+        <#value as ::nest_rs_graphql::__private::AnsweredStream>::Item
     }
 }
 

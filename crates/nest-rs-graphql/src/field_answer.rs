@@ -119,6 +119,18 @@ impl<S> FieldAnswers<S> {
     }
 }
 
+/// The stream a `#[subscription]` answers by a type it names, read for what it yields. A type
+/// that is none is refused by `IsStreamReturn`, which says why.
+pub trait AnsweredStream {
+    /// What the stream yields.
+    type Item;
+}
+
+#[diagnostic::do_not_recommend]
+impl<S: Stream> AnsweredStream for S {
+    type Item = S::Item;
+}
+
 impl<S: Stream> Stream for FieldAnswers<S> {
     type Item = FieldAnswer<S::Item>;
 

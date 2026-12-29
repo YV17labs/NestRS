@@ -98,7 +98,7 @@ pub mod __private {
     pub use crate::carried::Carried;
     pub use crate::context::{ENDPOINT, connection_data};
     pub use crate::error::{ErrorReport, ErrorReportChain, ErrorReportDeliberate, FieldFailure};
-    pub use crate::field_answer::{FieldAnswer, FieldAnswers};
+    pub use crate::field_answer::{AnsweredStream, FieldAnswer, FieldAnswers};
     pub use crate::field_spellings::schema_field_spelling;
     pub use crate::filed_facts::first_in_operation;
     pub use crate::loader::{

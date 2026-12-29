@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nest_rs_authz::{
-    AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, current_ability, with_ability,
+    Ability, AbilityBuilder, AbilityFactory, AbilityGuard, Action, Read, current_ability,
+    with_ability,
 };
 use nest_rs_core::{
     AmbientValue, Interceptor, Layer, Next, Outcome, UnitContext, async_trait, injectable,
@@ -636,4 +637,51 @@ async fn a_column_the_endpoint_s_policy_withholds_is_withheld_whatever_the_pool_
         let item = next_message(&mut socket).await;
         assert_eq!(item["payload"], json!({ "data": { "gearsCrated": gear } }));
     }
+}
+
+/// A caller granted every widget whole.
+fn granted_whole() -> Arc<Ability> {
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    Arc::new(rules.build().expect("one grant builds"))
+}
+
+/// The ability a test's socket is given stands for the policy its endpoint's request ran, and a
+/// host naming another narrows it, as under a real upgrade.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_leaves_a_host_s_further_policy_on() {
+    let mut socket = app()
+        .await
+        .graphql_socket()
+        .attach(Arc::new(Reader))
+        .ability(granted_whole())
+        .open();
+    socket.connect().await;
+    socket.subscribe(
+        "1",
+        "subscription { rackStream(n: 1) { namelessGear { id name } } }",
+    );
+    let item = socket.next_item("1").await.expect("a rack");
+    assert_eq!(
+        item["data"]["rackStream"],
+        json!({ "namelessGear": { "id": 1, "name": null } }),
+        "{item}",
+    );
+}
+
+/// Where the pool and the endpoint name a policy each, it stands for the one the request attached
+/// last: the other asks who the caller is, and a socket naming none is refused.
+#[tokio::test]
+async fn an_ability_a_test_s_socket_is_given_stands_for_the_policy_its_request_attached_last() {
+    let app = TestApp::for_module::<CratesModule>()
+        .await
+        .expect("an endpoint naming its own policy boots under the pool");
+    let mut socket = app.graphql_socket().ability(granted_whole()).open();
+    socket.connect().await;
+    socket.subscribe("1", "subscription { gearsCrated { id } }");
+    let item = socket.next_item("1").await.expect("the refusal");
+    assert_eq!(
+        item["errors"][0]["extensions"]["code"], "UNAUTHENTICATED",
+        "{item}",
+    );
 }

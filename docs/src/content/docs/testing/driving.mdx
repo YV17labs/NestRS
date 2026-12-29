@@ -127,7 +127,7 @@ assert_eq!(item["data"]["postPublished"]["title"], "Launch");
 
 `ability(..)` takes the caller's `Arc<Ability>`, as the ability guard at a
 real upgrade attaches it, and `attach(..)` any other value a guard would attach,
-a principal. The socket carries them the way a real one does: ambient for every
+a principal, for which a guard naming another policy decides. The socket carries them the way a real one does: ambient for every
 operation, where `#[authorize]`'s class gate reads the ability, and forwarded
 into the connection's context by the app's seeds, where each wire row an
 operation builds is judged by it. `data(..)` adds a value to that context alone. What this

@@ -187,6 +187,10 @@ impl<F: AbilityFactory> Guard for AbilityGuard<F> {
         posture == Posture::Public
     }
 
+    fn __policy(&self) -> Option<TypeId> {
+        Some(TypeId::of::<F>())
+    }
+
     /// None: a request is refused here only for a wiring defect, a `500`. The
     /// `403` an ability earns is answered by what reads it — the route's class
     /// gate, the row its `bind` loads, its service.

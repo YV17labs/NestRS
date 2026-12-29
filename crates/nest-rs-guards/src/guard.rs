@@ -190,6 +190,13 @@ pub trait Guard: Layer {
         self.__attaches_ability()
     }
 
+    /// The policy whose rules the ability this guard attaches holds: the type of its
+    /// factory for `nest_rs::authz::AbilityGuard`, none for every other guard.
+    #[doc(hidden)]
+    fn __policy(&self) -> Option<TypeId> {
+        None
+    }
+
     /// Whether this guard may read a `#[meta]` of `declared`, what one level of a site
     /// declares. An app's own may read any; the framework's say which they read.
     #[doc(hidden)]
@@ -309,6 +316,10 @@ impl<T: Guard + ?Sized> Guard for Arc<T> {
 
     fn __attaches_ability_to(&self, posture: Posture) -> bool {
         (**self).__attaches_ability_to(posture)
+    }
+
+    fn __policy(&self) -> Option<TypeId> {
+        (**self).__policy()
     }
 
     fn __may_read_meta(&self, declared: &[MetaValue]) -> bool {

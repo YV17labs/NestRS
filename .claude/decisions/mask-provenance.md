@@ -698,7 +698,8 @@ nested field where the principal its root attached does not. The owner agreed th
 Rules `with_ability` gives around the guards, from an interceptor at the unit stage, narrowed
 nothing there either, none being held yet: they are kept (`AmbientAbility::given`) for what a
 guard attaches inside. They judge nothing alone, so an answer and a loader's key carry one value
-in their place, or each item of a list would load apart where no ability guard ran.
+in their place, or each item of a list would load apart where no ability guard ran. A batch
+keeps them: it may open a job, which reads under them.
 
 **Refused:**
 

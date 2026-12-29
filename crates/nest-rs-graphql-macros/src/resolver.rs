@@ -1066,7 +1066,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         // Unfolded: async-graphql reads a plain `#[cfg]`, never one inside `#[cfg_attr]`.
         let mut deleg_attrs = delegated_attrs(&method.attrs);
         let root = (!is_field).then(|| verb_attr.path());
-        let derived = take_derived(&mut deleg_attrs, root)?;
+        let lent = unlent(&returned(&method.sig).value()).is_some();
+        let derived = take_derived(&mut deleg_attrs, root, lent)?;
         let mut field = camel_case(&method.sig.ident.unraw().to_string());
         if !is_entity {
             match graphql_name(&method.attrs)? {
@@ -1847,8 +1848,10 @@ fn unlent(ty: &Type) -> Option<Unlent> {
                 });
             }
             borrows(item.to_token_stream()).then(|| Unlent {
-                ty: parse_quote!(::std::vec::Vec<&'static #item>),
-                by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(__lent)),
+                ty: parse_quote!(::std::vec::Vec<::nest_rs_graphql::__private::LentItem<#item>>),
+                by: quote!(|__lent: #ty| ::std::vec::Vec::from_iter(
+                    __lent.iter().map(::nest_rs_graphql::__private::LentItem)
+                )),
             })
         }
         Type::Path(_) => {
@@ -1964,9 +1967,11 @@ fn stated(derived: &syn::Meta) -> Option<Derived> {
 ///
 /// One on the operation `root` names, and one `owned`, stay async-graphql's, which hands the
 /// copy that wrapper: only a `with` generic over it compiles, so each without one is refused.
+/// Over a slice `lent`, [`unlent`], `owned` adds nothing and is read as if it were not there.
 fn take_derived(
     attrs: &mut [Attribute],
     root: Option<&syn::Path>,
+    lent: bool,
 ) -> syn::Result<Vec<DerivedField>> {
     let Some(at) = attrs
         .iter()
@@ -2002,14 +2007,14 @@ fn take_derived(
                 owned: true,
                 with: None,
                 ..
-            }) => {
+            }) if !lent => {
                 return Err(syn::Error::new_spanned(
                     &meta,
                     "`owned` is `#[derive(SimpleObject)]`'s: a field derived off a \
                      `#[field_resolver]` takes its answer already, so drop it",
                 ));
             }
-            Some(field) if root.is_none() && !field.owned => fields.push(field),
+            Some(field) if root.is_none() && (lent || !field.owned) => fields.push(field),
             _ => kept.push(meta),
         }
     }
@@ -2599,7 +2604,7 @@ mod tests {
             )]
         }];
 
-        let taken = take_derived(&mut attrs, None).expect("each reads as a key");
+        let taken = take_derived(&mut attrs, None, false).expect("each reads as a key");
 
         let [
             DerivedField {

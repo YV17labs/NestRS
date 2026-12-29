@@ -177,6 +177,9 @@ fn card_of(gear: Widget) -> String {
     serde_json::to_string(&gear).expect("a widget writes")
 }
 
+/// An item that may be missing, its `Option` behind a name.
+type Spare<'a> = Option<&'a Rack>;
+
 /// The racks a field lends, as long as the program.
 static LENT: [&Rack; 1] = [&Rack { id: 1 }];
 static SPARED: [Option<&Rack>; 2] = [Some(&Rack { id: 1 }), None];
@@ -324,7 +327,11 @@ impl RacksResolver {
 
     #[field_resolver]
     #[use_guards(NamelessGuard)]
-    #[graphql(derived(name = "lent_count", into = "usize", with = "count_of"))]
+    #[graphql(
+        derived(name = "lent_count", into = "usize", with = "count_of"),
+        derived(name = "lent_racks", into = "Vec<&'static Rack>", owned),
+        derived(name = "lent_owned", into = "usize", with = "count_of", owned)
+    )]
     async fn nameless_lent(
         &self,
         parent: &Rack,
@@ -337,6 +344,12 @@ impl RacksResolver {
     #[field_resolver]
     #[use_guards(NamelessGuard)]
     async fn nameless_spared(&self, parent: &Rack) -> &'static [Option<&'static Rack>] {
+        let _ = parent;
+        &SPARED
+    }
+
+    #[field_resolver]
+    async fn spares(&self, parent: &Rack) -> &'static [Spare<'static>] {
         let _ = parent;
         &SPARED
     }
@@ -606,6 +619,8 @@ async fn a_list_a_field_lends_answers_under_what_that_field_holds() {
             namelessBorrowed { gearHere { id name } }
             lentCount
             noneLent: lentCount(skip: 1)
+            lentRacks { gearHere { id name } }
+            lentOwned
             tenant { condition }
             tenantLent { condition }
         } }",
@@ -617,7 +632,33 @@ async fn a_list_a_field_lends_answers_under_what_that_field_holds() {
     assert_eq!(rack["namelessSpared"], json!([gear, null]), "{answered}");
     assert_eq!(rack["lentCount"], 1, "{answered}");
     assert_eq!(rack["noneLent"], 0, "{answered}");
+    assert_eq!(rack["lentRacks"], nameless, "{answered}");
+    assert_eq!(rack["lentOwned"], 1, "{answered}");
     assert_eq!(rack["tenantLent"], json!([rack["tenant"]]), "{answered}");
+}
+
+/// A lent list publishes what its items are, one that may be missing nullable.
+#[tokio::test]
+async fn a_list_a_field_lends_publishes_the_type_of_its_items() {
+    let app = app().await;
+
+    let answered = query(
+        &app,
+        "reader",
+        "{ __type(name: \"Rack\") { fields { name type { ofType { ofType { kind } } } } } }",
+    )
+    .await;
+    let fields = answered["data"]["__type"]["fields"].as_array();
+    for (field, kind) in [
+        ("namelessLent", "NON_NULL"),
+        ("namelessBorrowed", "NON_NULL"),
+        ("namelessSpared", "OBJECT"),
+        ("spares", "OBJECT"),
+    ] {
+        let published = fields.and_then(|fields| fields.iter().find(|of| of["name"] == field));
+        let item = published.map(|published| &published["type"]["ofType"]["ofType"]["kind"]);
+        assert_eq!(item, Some(&json!(kind)), "{field}: {answered}");
+    }
 }
 
 #[tokio::test]

@@ -112,7 +112,6 @@ impl Drafting {
     pub(super) fn asks(&self) -> Vec<Question> {
         let asking = Asking {
             reading: &self.reading,
-            entities: &self.entities,
             differences: &self.differences(),
             types: &self.types(),
         };
@@ -149,13 +148,13 @@ impl Drafting {
             }
         };
         for table in &self.reading.standing.tables {
-            let of = self.entities_of(&table.name);
+            let of = self.reading.entities_of(&table.name);
             let name = || table.name.clone();
             let Some(shape) = self.reading.shape(&table.name).filter(|_| !of.is_empty()) else {
                 keep("table", Object::Table(name()), None);
                 continue;
             };
-            let left = leftovers(&of, shape);
+            let left = leftovers(of, shape);
             for one in &left {
                 match one {
                     Leftover::Column(column) => {
@@ -298,7 +297,7 @@ impl Drafting {
     fn may_become(&self, of: &Object, to: &Object) -> Result<(), String> {
         let (old, new) = (of.said(&self.reading), to.said(&self.reading));
         if let (Object::Column(table, held), Object::Column(_, wanted)) = (of, to) {
-            let entities = self.entities_of(table);
+            let entities = self.reading.entities_of(table);
             let read = |name: &str| {
                 let mut columns = entities.iter().flat_map(|entity| entity.columns);
                 columns.any(|column| column.name.to_string() == name)
@@ -326,9 +325,9 @@ impl Drafting {
     fn says(&self, of: &Object) -> Option<&'static str> {
         let types = self.types();
         let entity = match of {
-            Object::Table(name) => self.entities_of(name).first().copied(),
+            Object::Table(name) => self.reading.entities_of(name).first().copied(),
             Object::Column(table, name) => {
-                let mut entities = self.entities_of(table).into_iter();
+                let mut entities = self.reading.entities_of(table).iter().copied();
                 entities.find(|entity| {
                     let mut columns = entity.columns.iter();
                     columns.any(|column| column.name.to_string() == *name)
@@ -342,9 +341,9 @@ impl Drafting {
             }
             Object::Index(table, name) => {
                 let held = self.reading.standing.table(table)?.index(name)?;
-                let of = self.entities_of(table);
+                let of = self.reading.entities_of(table);
                 // Another that does its work is built before it leaves.
-                let said = needed(&of).iter().any(|index| {
+                let said = needed(of).iter().any(|index| {
                     let same = index.columns.iter().flatten().eq(&held.columns);
                     let whole = index.live.is_none() != held.live;
                     same && whole && index.unique == held.unique && held.plain
@@ -352,9 +351,9 @@ impl Drafting {
                 of.first().copied().filter(|_| said)
             }
             Object::ForeignKey(table, name) => {
-                let of = self.entities_of(table);
+                let of = self.reading.entities_of(table);
                 let key = Leftover::ForeignKey(name.clone());
-                let said = !leftovers(&of, self.reading.shape(table)?).contains(&key);
+                let said = !leftovers(of, self.reading.shape(table)?).contains(&key);
                 of.first().copied().filter(|_| said)
             }
         };
@@ -404,8 +403,8 @@ impl Drafting {
             let standing = self.reading.standing.table(table);
             let index = standing.and_then(|table| table.index(name));
             if index.is_some_and(|index| index.primary) {
-                let entities = self.entities_of(table);
-                let of = match &entities[..] {
+                let entities = self.reading.entities_of(table);
+                let of = match entities {
                     [] => Object::Table(table.clone()).said(&self.reading),
                     entities => tables::keyed(entities).name.to_owned(),
                 };
@@ -427,7 +426,8 @@ impl Drafting {
     fn is_loosened(&self, of: &Object) -> bool {
         self.differences().iter().any(|met| {
             let column = met.column.map(|place| columns::name(met.entity, place));
-            let column = column.map(|column| Object::Column(self.table_of(met.entity), column));
+            let column =
+                column.map(|column| Object::Column(self.reading.table_of(met.entity), column));
             matches!(met.what, Differing::Nullable(false)) && column.as_ref() == Some(of)
         })
     }

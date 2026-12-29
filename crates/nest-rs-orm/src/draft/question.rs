@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
-use nest_rs_database::__private::{
-    ColumnShape, Difference, Differing, EntityInfo, Leftover, leftovers,
-};
+use nest_rs_database::__private::{ColumnShape, Difference, Differing, Leftover, leftovers};
 
 use super::answer::Answer;
 use super::columns;
@@ -96,7 +94,6 @@ pub(super) fn typed(answers: &[Answer]) -> String {
 /// What stands, and what the entities say of it: where a question is looked for.
 pub(super) struct Asking<'a> {
     pub(super) reading: &'a Reading,
-    pub(super) entities: &'a [&'static EntityInfo],
     pub(super) differences: &'a [Difference],
     pub(super) types: &'a BTreeMap<Name, Said>,
 }
@@ -111,30 +108,19 @@ impl Asking<'_> {
         of.into_iter().flatten().collect()
     }
 
-    fn table_of(&self, entity: &EntityInfo) -> Name {
-        self.reading.standing.table_of(&entity.table.to_string())
-    }
-
-    /// Each entity whose rows stand in `table`.
-    fn entities_of(&self, table: &Name) -> Vec<&'static EntityInfo> {
-        let mut of = self.entities.to_vec();
-        of.retain(|entity| self.table_of(entity) == *table);
-        of
-    }
-
     /// A table no entity says beside a missing one that has each of its columns.
     fn tables(&self) -> Vec<Asked> {
         let missing = self.differences.iter();
         let missing = missing.filter(|met| matches!(met.what, Differing::NoTable(_)));
         let mut missing: Vec<_> = missing
-            .map(|met| (self.table_of(met.entity), met.entity.name))
+            .map(|met| (self.reading.table_of(met.entity), met.entity.name))
             .collect();
         missing.dedup_by(|one, before| one.0 == before.0);
         let standing = self.reading.standing.tables.iter();
-        let unsaid = standing.filter(|table| self.entities_of(&table.name).is_empty());
+        let unsaid = standing.filter(|table| self.reading.entities_of(&table.name).is_empty());
         let asked = unsaid.filter_map(|table| {
             let has = |(name, _): &&(Name, &'static str)| {
-                let of = self.entities_of(name);
+                let of = self.reading.entities_of(name);
                 let mut columns = table.columns.iter();
                 columns.all(|held| {
                     let mut read = of.iter().flat_map(|entity| entity.columns);
@@ -199,11 +185,11 @@ impl Asking<'_> {
     fn columns(&self) -> Vec<Asked> {
         let mut asked = Vec::new();
         for table in &self.reading.standing.tables {
-            let of = self.entities_of(&table.name);
+            let of = self.reading.entities_of(&table.name);
             let Some(shape) = self.reading.shape(&table.name).filter(|_| !of.is_empty()) else {
                 continue;
             };
-            for left in leftovers(&of, shape) {
+            for left in leftovers(of, shape) {
                 let Leftover::Column(name) = left else {
                     continue;
                 };
@@ -220,7 +206,7 @@ impl Asking<'_> {
         let old = of.said(self.reading);
         let whole = |name: &str| Object::Column(table.clone(), name.into()).said(self.reading);
         let met = self.differences.iter();
-        let met = met.filter(|met| self.table_of(met.entity) == *table);
+        let met = met.filter(|met| self.reading.table_of(met.entity) == *table);
         // Each column of its type a field reads, and whether one stands under that name.
         let mut new: Vec<(String, Option<&str>)> = Vec::new();
         for met in met {

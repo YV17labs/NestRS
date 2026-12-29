@@ -84,7 +84,6 @@ type Key = (usize, String);
 pub(super) struct Drafting {
     rehearsal: Rehearsal,
     pub(super) reading: Reading,
-    pub(super) entities: Vec<&'static EntityInfo>,
     pub(super) answers: Answers,
     pieces: Vec<Piece>,
     said: Vec<String>,
@@ -114,7 +113,6 @@ impl Drafting {
         Ok(Self {
             reading: rehearsal.read().await?,
             rehearsal,
-            entities: entities.to_vec(),
             answers: Answers::new(answers),
             pieces: Vec::new(),
             said: Vec::new(),
@@ -168,7 +166,7 @@ impl Drafting {
             }
         }
         self.read().await?;
-        let table = self.table_of(settles.entity);
+        let table = self.reading.table_of(settles.entity);
         match &settles.what {
             Differing::NoTable(_) if ran => self.complete(table).await?,
             Differing::NoIndex(index) | Differing::LiveIndex(index) if ran => {
@@ -180,7 +178,7 @@ impl Drafting {
             // Null where the field says never: the rows that stand hold none.
             let column = columns::name(settles.entity, place);
             self.unfilled
-                .insert((self.table_of(settles.entity), column));
+                .insert((self.reading.table_of(settles.entity), column));
         }
         let key = key(&settles);
         if let Some(words) = words {
@@ -235,7 +233,7 @@ impl Drafting {
 
     fn replaced(&self, table: &Name, index: &IndexShape) -> Option<&StandingIndex> {
         let standing = self.reading.standing.table(table)?;
-        let left = leftovers(&self.entities_of(table), self.reading.shape(table)?);
+        let left = leftovers(self.reading.entities_of(table), self.reading.shape(table)?);
         let mut columns: Vec<_> = index.columns.iter().flatten().collect();
         columns.sort_unstable();
         standing.indexes.iter().find(|held| {
@@ -252,7 +250,7 @@ impl Drafting {
             let mut wanted: Vec<_> = self
                 .differences()
                 .into_iter()
-                .filter(|met| self.table_of(met.entity) == table)
+                .filter(|met| self.reading.table_of(met.entity) == table)
                 .filter_map(|met| match &met.what {
                     Differing::NoIndex(index) | Differing::LiveIndex(index) => {
                         Some((index.clone(), met))
@@ -289,21 +287,10 @@ impl Drafting {
         self.said.push(LineSafe(line).to_string());
     }
 
-    pub(super) fn table_of(&self, entity: &EntityInfo) -> Name {
-        self.reading.standing.table_of(&entity.table.to_string())
-    }
-
-    /// Each entity whose rows stand in `table`.
-    pub(super) fn entities_of(&self, table: &Name) -> Vec<&'static EntityInfo> {
-        let mut of = self.entities.clone();
-        of.retain(|entity| self.table_of(entity) == *table);
-        of
-    }
-
     /// What the boot finds, of what stands now.
     pub(super) fn differences(&self) -> Vec<Difference> {
         let held = &self.reading.catalog;
-        differences(&self.entities, &held.schemas, &held.tables)
+        differences(&self.reading.entities, &held.schemas, &held.tables)
     }
 
     /// Refuse what the boot refuses of the entities themselves, whatever the database holds.
@@ -367,16 +354,16 @@ impl Drafting {
     /// What settles `met`.
     fn step(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Result<Step, Ended> {
         let (reading, entity) = (&self.reading, met.entity);
-        let table = self.table_of(entity);
+        let table = self.reading.table_of(entity);
         let place = met.column.unwrap_or_default();
         let one = |piece: Piece, words: &str| (vec![piece], words.to_owned());
         let (pieces, words) = match &met.what {
             Differing::NoTable(_) => {
                 let table = self.next_table();
-                let entities = self.entities_of(&table);
+                let entities = self.reading.entities_of(&table);
                 let read = entities.iter().flat_map(|entity| entity.columns);
                 let mut pieces = self.made_for(Some(&table), read.map(|column| column.sql), types);
-                pieces.push(tables::create(reading, &table, &entities));
+                pieces.push(tables::create(reading, &table, entities));
                 return Ok(Step {
                     settles: self.missing(entities[0]).unwrap_or(met),
                     pieces,
@@ -500,7 +487,7 @@ impl Drafting {
             (Differing::Defaulted, Some(column)) => (column, |other| !other.given),
             _ => return false,
         };
-        let of = self.entities_of(&self.table_of(met.entity));
+        let of = self.reading.entities_of(&self.reading.table_of(met.entity));
         let mut others = of.iter().filter(|one| !std::ptr::eq(**one, met.entity));
         others.any(|one| {
             let mut columns = one.columns.iter();
@@ -511,7 +498,7 @@ impl Drafting {
     /// When `met` is settled among the others.
     fn stage(&self, met: &Difference) -> Stage {
         let entity = met.entity;
-        let column = |name| Object::Column(self.table_of(entity), name);
+        let column = |name| Object::Column(self.reading.table_of(entity), name);
         match &met.what {
             Differing::UnlikeOnDelete(..)
             | Differing::UnknownTenant(_)
@@ -542,7 +529,7 @@ impl Drafting {
             Differing::Type(_) | Differing::View => Stage::Type,
             Differing::Nullable(true) => {
                 let column = columns::name(entity, met.column.unwrap_or_default());
-                match self.is_unfilled(&self.table_of(entity), &column) {
+                match self.is_unfilled(&self.reading.table_of(entity), &column) {
                     true => Stage::Fill,
                     false => Stage::Null,
                 }
@@ -566,8 +553,8 @@ impl Drafting {
     fn is_key_of(&self, entity: &'static EntityInfo, index: &IndexShape) -> bool {
         let key: Vec<_> = columns::named(entity, entity.key);
         let same = index.columns.iter().flatten().eq(&key) && index.unique && index.live.is_none();
-        let of = self.entities_of(&self.table_of(entity));
-        same && std::ptr::eq(tables::keyed(&of), entity)
+        let of = self.reading.entities_of(&self.reading.table_of(entity));
+        same && std::ptr::eq(tables::keyed(of), entity)
     }
 
     fn is_unfilled(&self, table: &Name, column: &str) -> bool {
@@ -585,13 +572,19 @@ impl Drafting {
     /// The missing table that points to the fewest missing ones, and the one the most point to among
     /// those: a key that points to none yet is added once it stands.
     fn next_table(&self) -> Name {
-        let held = self.entities.iter().zip(&self.reading.catalog.tables);
+        let held = self
+            .reading
+            .entities
+            .iter()
+            .zip(&self.reading.catalog.tables);
         let missing = held.filter(|(_, held)| held.is_none());
-        let missing: BTreeSet<_> = missing.map(|(entity, _)| self.table_of(entity)).collect();
+        let missing: BTreeSet<_> = missing
+            .map(|(entity, _)| self.reading.table_of(entity))
+            .collect();
         let waits = |from: &Name, to: &Name| {
-            let of = self.entities_of(from);
+            let of = self.reading.entities_of(from);
             let mut relations = of.iter().flat_map(|entity| entity.relations);
-            from != to && relations.any(|by| self.table_of((by.target)()) == *to)
+            from != to && relations.any(|by| self.reading.table_of((by.target)()) == *to)
         };
         let next = missing.iter().min_by_key(|table| {
             let waiting = missing.iter().filter(|other| waits(table, other)).count();
@@ -599,11 +592,11 @@ impl Drafting {
             (waiting, Reverse(waited))
         });
         next.cloned()
-            .unwrap_or_else(|| self.table_of(self.entities[0]))
+            .unwrap_or_else(|| self.reading.table_of(self.reading.entities[0]))
     }
 
     pub(super) fn types(&self) -> BTreeMap<Name, Said> {
-        labels::said(&self.reading, &self.entities)
+        labels::said(&self.reading, &self.reading.entities)
     }
 
     /// The schema of `table` and each type of labels among those `read`, where none is yet.

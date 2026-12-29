@@ -1,6 +1,8 @@
 //! [`Rehearsal`] — the scratch database a draft is played on, statement by statement, and what it
 //! holds after each.
 
+use std::collections::BTreeMap;
+
 use nest_rs_core::error_message;
 use nest_rs_database::__private::{Catalog, DirectDialer, EntityInfo, TableShape, catalog};
 use sqlx::postgres::PgConnection;
@@ -25,6 +27,9 @@ pub(super) struct Rehearsal {
 pub(super) struct Reading {
     pub(super) catalog: Catalog,
     pub(super) standing: Standing,
+    pub(super) entities: Vec<&'static EntityInfo>,
+    /// Those of each table that stands or is to.
+    of: BTreeMap<Name, Vec<&'static EntityInfo>>,
 }
 
 /// How a piece went.
@@ -38,6 +43,16 @@ pub(super) enum Played {
 }
 
 impl Reading {
+    /// Where the rows of `entity` stand, or are to.
+    pub(super) fn table_of(&self, entity: &EntityInfo) -> Name {
+        self.standing.table_of(&entity.table.to_string())
+    }
+
+    /// Each entity whose rows stand in `table`, or are to.
+    pub(super) fn entities_of(&self, table: &Name) -> &[&'static EntityInfo] {
+        self.of.get(table).map_or(&[], Vec::as_slice)
+    }
+
     pub(super) fn names(&self) -> Names<'_> {
         Names(&self.standing)
     }
@@ -93,10 +108,17 @@ impl Rehearsal {
             let told: String = rows.last().ok_or(sqlx::Error::RowNotFound)?.try_get(0)?;
             serde_json::from_str(&told).map_err(|met| sqlx::Error::Decode(met.into()))
         });
-        Ok(Reading {
+        let mut reading = Reading {
             catalog,
             standing: standing.map_err(|met| unread(&met))?,
-        })
+            entities: self.entities.clone(),
+            of: BTreeMap::new(),
+        };
+        for entity in &self.entities {
+            let table = reading.table_of(entity);
+            reading.of.entry(table).or_default().push(entity);
+        }
+        Ok(reading)
     }
 
     /// Run `piece`, then what undoes it and it again. What Postgres refuses is made a line for the

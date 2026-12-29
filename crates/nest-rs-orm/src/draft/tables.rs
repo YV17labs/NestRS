@@ -91,8 +91,7 @@ pub(super) fn create(reading: &Reading, table: &Name, entities: &[&'static Entit
 /// Whether `by` points to the very key `table` is made with.
 fn itself(reading: &Reading, table: &Name, by: &RelationInfo, key: &[String]) -> bool {
     let target = (by.target)();
-    reading.standing.table_of(&target.table.to_string()) == *table
-        && key == [name(target, target.key[0])]
+    reading.table_of(target) == *table && key == [name(target, target.key[0])]
 }
 
 /// The name of the key of `table`, where Postgres would cut it.

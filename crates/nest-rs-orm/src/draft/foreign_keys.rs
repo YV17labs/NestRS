@@ -12,7 +12,7 @@ use super::standing::StandingKey;
 fn references(reading: &Reading, by: &RelationInfo) -> String {
     let target = (by.target)();
     let names = reading.names();
-    let table = reading.standing.table_of(&target.table.to_string());
+    let table = reading.table_of(target);
     format!(
         "REFERENCES {} ({}) ON DELETE {}",
         names.relation(&table),
@@ -44,7 +44,7 @@ pub(super) fn inline(
 pub(super) fn may_point(reading: &Reading, by: &RelationInfo) -> bool {
     let target = (by.target)();
     let key = [Some(name(target, target.key[0]))];
-    let table = reading.standing.table_of(&target.table.to_string());
+    let table = reading.table_of(target);
     let shape = reading.shape(&table);
     shape.is_some_and(|shape| {
         let mut indexes = shape.indexes.iter();

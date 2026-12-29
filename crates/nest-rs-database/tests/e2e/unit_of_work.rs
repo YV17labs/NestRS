@@ -8,15 +8,15 @@ use std::time::Duration;
 use nest_rs_core::operation_log::{Kind, Unit};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, Entity as _, ErrorClass,
-    InstalledSavepoint, Pooler, Statement, UnitTurn, with_executor,
+    Condition, DatabaseConfig, DatabasePool, DatabaseUnitOfWork, EngineError, Entity, ErrorClass,
+    InstalledSavepoint, Lease, Pooler, Statement, UnitTurn, with_executor,
 };
 use nest_rs_database::{
     AtomicError, ExecutorScope, TransactionPolicy, UnhonouredError, UnitOfWork, UnitSpec,
     after_commit, atomic, current_executor, run_unit,
 };
 use nest_rs_orm::__private::Repo;
-use nest_rs_orm_macros::{condition, entity};
+use nest_rs_orm_macros::{column_type, condition, entity};
 use nest_rs_testing::{CapturedEvent, EphemeralDatabase, LogCapture, wait_for, wait_until};
 use tokio::time::timeout;
 
@@ -43,7 +43,6 @@ const WAIT_TO_INSERT: Statement =
 
 #[derive(Debug)]
 enum Failed {
-    #[expect(dead_code, reason = "printed where a unit fails")]
     Engine(EngineError),
     Atomic(AtomicError),
     Unit(UnhonouredError),
@@ -693,26 +692,141 @@ async fn a_unit_is_in_doubt_over_a_read_only_where_its_sql_may_write() {
         ..DatabaseConfig::default()
     });
     let pool = pool.expect("a URL it takes");
-    for (condition, in_doubt) in [
-        (Note::id.gte(10), false),
-        (condition!("nextval('notes_id_seq') > 0"), true),
-    ] {
-        let select = Repo::<Note>::unscoped().filter(condition);
-        let ended = unit(&pool, PerUnit, async {
-            let mut turn = UnitTurn::to_read().await?;
-            let statement = select
-                .statement()
-                .expect("everyone's rows ask for no caller");
-            turn.lease().await?.answered(statement, Note::read).await?;
-            assert_eq!(asked(&database, END).await, 1);
+    let plain: fn() -> Condition<Note> = || Note::id.gte(10);
+    let calls: fn() -> Condition<Note> = || condition!("nextval('notes_id_seq') > 0");
+    for (condition, in_doubt) in [(plain, false), (calls, true)] {
+        for policy in [PerUnit, Pool] {
+            let ended = unit(&pool, policy, async {
+                let mut turn = UnitTurn::to_read().await?;
+                let work = async |lease: &mut Lease| {
+                    let read = lease.answered(selected(condition()), Note::read).await?;
+                    assert_eq!(asked(&database, END).await, 1);
+                    Ok::<_, EngineError>(read)
+                };
+                turn.lease().await?.in_transaction(work).await?;
+                Ok(())
+            });
+            match (ended.await, policy) {
+                (Err(Failed::Unit(why)), _) => {
+                    assert_eq!(why == UnhonouredError::IN_DOUBT, in_doubt);
+                    assert_eq!(why.retryable, !in_doubt);
+                }
+                (Err(Failed::Engine(lost)), Pool) if !in_doubt => {
+                    assert_eq!(lost.class(), ErrorClass::ConnectionLost);
+                }
+                (ended, _) => panic!("its session ended before its commit: {ended:?}"),
+            }
+        }
+    }
+}
+
+fn selected<E: Entity>(condition: Condition<E>) -> Statement {
+    let select = Repo::<E>::unscoped().filter(condition);
+    select
+        .statement()
+        .expect("everyone's rows ask for no caller")
+}
+
+/// What `condition` finds in the unit running here.
+async fn found<E: Entity>(condition: Condition<E>) -> Result<Vec<E>, EngineError> {
+    let mut turn = UnitTurn::to_read().await?;
+    let lease = turn.lease().await?;
+    lease.answered(selected(condition), E::read).await
+}
+
+/// A sequence keeps what it counts whatever undoes the rest, so it tells how often it was called.
+#[tokio::test]
+async fn a_read_whose_sql_may_write_is_sent_once_and_in_a_transaction_of_its_own() {
+    const LOST: &str = "CREATE SEQUENCE calls; \
+                        CREATE FUNCTION lost() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN \
+                        IF nextval('calls') = 1 THEN \
+                        PERFORM pg_terminate_backend(pg_backend_pid()); END IF; \
+                        RETURN true; END $$; INSERT INTO notes DEFAULT VALUES";
+    let database = notes().await;
+    let (pool, logs) = (pool(database.url()), LogCapture::install());
+    execute(&database, LOST).await;
+    drop(pool.lease().await.expect("a connection"));
+    let read = |condition| {
+        unit(&pool, Pool, async {
+            Ok(found::<Note>(condition).await?.len())
+        })
+    };
+
+    // Its connection came idle, so a plain read would be sent once more.
+    let lost = read(condition!("lost()")).await;
+    let Err(Failed::Engine(lost)) = lost else {
+        panic!("nobody heard what it did: {lost:?}");
+    };
+    assert_eq!(lost.class(), ErrorClass::ConnectionLost);
+    assert_eq!(asked(&database, "(SELECT last_value FROM calls)").await, 1);
+
+    let mut past = 0;
+    drop(said(&logs, &mut past));
+    assert_eq!(read(condition!("lost()")).await.expect("it is kept"), 1);
+    assert_eq!(said(&logs, &mut past), ["BEGIN", "SELECT notes", "COMMIT"]);
+    assert_eq!(read(Note::id.gte(1)).await.expect("one"), 1);
+    assert_eq!(said(&logs, &mut past), ["SELECT notes"]);
+}
+
+#[column_type(i32)]
+struct Unread(i32);
+
+impl TryFrom<i32> for Unread {
+    type Error = &'static str;
+
+    fn try_from(_: i32) -> Result<Self, Self::Error> {
+        Err("no row of it reads")
+    }
+}
+
+#[expect(dead_code, reason = "no row of it reads")]
+#[entity(table = "notes")]
+struct UnreadNote {
+    id: Unread,
+}
+
+/// What it wrote is kept with an answer its caller heard, or not at all.
+#[tokio::test]
+async fn a_read_whose_sql_may_write_weighs_on_its_unit_as_a_write_does() {
+    let database = notes().await;
+    execute(&database, "INSERT INTO notes DEFAULT VALUES").await;
+    let pool = pool(database.url());
+    let heard = async || {
+        let read = found::<Note>(condition!("random() >= 0")).await?;
+        assert_eq!(read.len(), 1);
+        Ok::<_, EngineError>(())
+    };
+    unit(&pool, PerUnit, async {
+        heard().await.map_err(Failed::from)
+    })
+    .await
+    .expect("it is kept");
+    let ended = [
+        unit(&pool, PerUnit, async {
+            let waits = condition!("pg_advisory_xact_lock_shared(7)::text IS NOT NULL");
+            given_up(&database, found::<Note>(waits)).await;
             Ok(())
-        });
-        let why = match ended.await {
-            Err(Failed::Unit(why)) => why,
-            ended => panic!("its session ended before its commit: {ended:?}"),
-        };
-        assert_eq!(why == UnhonouredError::IN_DOUBT, in_doubt);
-        assert_eq!(why.retryable, !in_doubt);
+        })
+        .await,
+        unit(&pool, PerUnit, async {
+            let unread = found::<UnreadNote>(condition!("random() >= 0")).await;
+            let unread = unread.expect_err("no row of it reads");
+            assert_eq!(unread.class(), ErrorClass::Unreadable);
+            Ok(())
+        })
+        .await,
+        unit(&pool, PerUnit, async {
+            heard().await?;
+            let ids = (0..65_536).map(|id| Note::id.eq(id));
+            let crowded = ids.fold(Condition::never(), |any, one| any | one);
+            let unsent = found(crowded).await.expect_err("it holds too much");
+            assert_eq!(unsent.class(), ErrorClass::TooLarge);
+            Ok(())
+        })
+        .await,
+    ];
+    for (place, ended) in ended.iter().enumerate() {
+        assert!(matches!(ended, Err(Failed::Unit(_))), "{place}: {ended:?}");
     }
 }
 

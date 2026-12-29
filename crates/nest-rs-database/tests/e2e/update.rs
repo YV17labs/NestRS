@@ -148,7 +148,7 @@ async fn an_update_by_a_key_two_rows_hold_changes_neither() {
     let refused = both.run(&pool).await.expect_err("two rows");
     assert_eq!(
         refused.to_string(),
-        "several rows of `Unkeyed` hold the key it is found by, so the write is not kept"
+        "several rows of `Unkeyed` hold the key it is found by, so nothing it wrote is kept"
     );
     let kept = Repo::<Post>::unscoped().filter(Post::title.eq("First"));
     assert_eq!(kept.all_on(lease).await.expect("it reads").len(), 2);

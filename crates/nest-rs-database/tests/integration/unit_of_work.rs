@@ -350,6 +350,47 @@ async fn a_write_cut_while_it_waits_condemns_nothing() {
     }
 }
 
+/// The one it waits for is a read its caller gave up on, which the server still answers.
+#[tokio::test]
+async fn a_write_cut_while_an_earlier_read_ends_condemns_nothing() {
+    let clock = StillClock::hold();
+    for nested in [false, true] {
+        let peer = PostgresPeer::start().await;
+        let late = Reply::Late(Duration::from_secs(10));
+        peer.script(|script| script.replies = vec![("SELECT 1", late)]);
+        let unit = tokio::spawn(unit(peer.pool(), TransactionPolicy::PerUnit, async move {
+            let cut = async || {
+                for cut in [
+                    timeout(Duration::from_secs(1), asked()).await.map(drop),
+                    timeout(Duration::from_secs(1), write_alone())
+                        .await
+                        .map(drop),
+                ] {
+                    cut.expect_err("the server is late");
+                }
+            };
+            if nested {
+                let block = atomic(async {
+                    cut().await;
+                    Ok::<_, AtomicError>(())
+                });
+                block
+                    .await
+                    .expect("the read is answered, and no write was sent");
+            } else {
+                cut().await;
+            }
+            write_alone().await.is_ok()
+        }));
+        clock.until(|| sent(&peer, "SELECT 1")).await;
+        clock.advance_until(|| unit.is_finished()).await;
+        assert_eq!(unit.await.expect("a unit that ends"), Ok(true), "{nested}");
+        let heard = peer.heard();
+        let queries = heard.iter().flat_map(|on| &on.queries);
+        assert_eq!(queries.filter(|sent| sent.starts_with("INSERT")).count(), 1);
+    }
+}
+
 /// What holds the turn may be kept by the very caller that asks.
 #[tokio::test]
 async fn a_statement_whose_turn_does_not_come_is_refused_unsent_and_undoes_nothing() {

@@ -15,8 +15,8 @@ until that ORM is handed to apps. Correctness and simplicity decided what follow
 - The maximum holds on the server too: `client_connection_check_interval` has it let go
   within a second of a statement its caller gave up, one waiting on a lock included.
 - A connection idle for a second is asked before it is lent. The first read or
-  `BEGIN` of a lease is sent once more where its idle connection turns out dead; a
-  write never.
+  `BEGIN` of a lease is sent once more where its idle connection turns out dead; what
+  may write never.
 - An exchange cut halfway, or a transaction left open, closes its connection: the next
   caller is lent nothing of it.
 - A password the server refuses is read again from the URL's file, once a second at
@@ -76,9 +76,10 @@ what follows, then performance.
   the database costs it nothing. A level of it is a savepoint only where the app writes `atomic`.
 - It commits where its body succeeds, no statement of it failed, no write of it was refused or
   dropped before its answer, and no handle on it outlives it. A body that reports a success over one
-  of these gets the unit's failure. A write given up on before it was sent, as it waits for its turn
-  or for the transaction to open, undoes nothing, in a unit as in a block. A read given up on is
-  heard to its end: one that fails undoes what it ran in, as any other does.
+  of these gets the unit's failure. A write given up on before it was sent, as it waits for its turn,
+  for the transaction to open or for an earlier read to end, undoes nothing, in a unit as in a
+  block. A read given up on is heard to its end: one that fails undoes what it ran in, as any other
+  does.
 - A failure in an `atomic` block undoes that block alone. One dropped open, or that the server does
   not settle, leaves what is around it able only to roll back; where the connection was lost there,
   the unit is worth another run.
@@ -90,8 +91,11 @@ what follows, then performance.
   a block in a transaction of its own and for a lone write on the pool, and the marker is in the
   error's chain, where the queue looks for it.
 - Where the transaction only read, a `COMMIT` nothing answers is a connection lost, worth another
-  run: nothing it did can stand. A `SELECT` may call a function that writes, so one holding SQL
-  written out (`condition!`, `expression!`, a computed value) is no read there.
+  run: nothing it did can stand.
+- A `SELECT` may call a function that writes, so one holding SQL written out (`condition!`,
+  `expression!`, a computed value) is no read here: it is held to all that a write is, but for one
+  refused before it was sent, which called nothing. It costs a `BEGIN` and a `COMMIT` where its unit
+  has no transaction: correctness decides.
 - A `COMMIT` of a transaction that failed is answered by an undo, with no error
   (`.claude/upstream/sqlx.md`). It leaves as `SAVEPOINT nestrs_commit; COMMIT`, one message, where
   the savepoint is refused if the transaction failed. It costs no round trip.
@@ -113,7 +117,8 @@ what follows, then performance.
 
   Behind a pooler a code that ends the session is in doubt too, both completed apart: the pooler
   gives it for a server it lost.
-- Under `TransactionPolicy::Pool` each write, and each `atomic` block, has a transaction of its own.
+- Under `TransactionPolicy::Pool` each statement that may write, and each `atomic` block, has a
+  transaction of its own.
 - Statements of a unit run one at a time, each in the order it asked. Where one, or a block, keeps
   the turn for longer than a statement may take, the next is refused, unsent, and undoes nothing at
   any depth. The wait starts again each time the turn changes hands, so statements sent beside one

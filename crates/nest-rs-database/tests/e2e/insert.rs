@@ -27,7 +27,7 @@ async fn a_row_no_read_would_answer_is_not_kept() {
 
     assert_eq!(
         unread(insert(), lease).await,
-        "`Post.ratio` reads double precision, and its column holds a NaN, so the write is not kept"
+        "`Post.ratio` reads double precision, and its column holds a NaN, so nothing it wrote is kept"
     );
     assert_eq!(rows().all_on(lease).await.expect("it reads"), []);
 
@@ -48,6 +48,6 @@ async fn a_row_no_read_would_answer_is_not_kept() {
     .await;
     assert_eq!(
         unread(insert(), lease).await,
-        "a trigger of its table kept the row of `Post` out, so the write is not kept"
+        "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
     );
 }

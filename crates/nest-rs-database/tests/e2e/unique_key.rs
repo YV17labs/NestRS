@@ -135,7 +135,7 @@ async fn a_key_holding_a_null_meets_nothing() {
         let kept_out = kept_out.expect_err("a trigger keeps it out");
         assert_eq!(
             kept_out.to_string(),
-            "a trigger of its table kept the row of `Post` out, so the write is not kept"
+            "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
         );
     }
     define(

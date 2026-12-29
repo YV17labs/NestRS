@@ -86,7 +86,10 @@ impl UnitTurn {
                 // Cut, or refused its turn, as it waits: nothing of it was sent, so it condemns
                 // nothing, and may be asked again.
                 let writes = mem::take(writing);
-                let begun = transaction.begun(stands).await;
+                let mut begun = transaction.begun(stands).await;
+                if let Ok(lease) = &mut begun {
+                    lease.catch_up().await;
+                }
                 let unsent = |met: &EngineError| met.class() == ErrorClass::NoTurn;
                 *writing = writes && !begun.as_ref().is_err_and(unsent);
                 begun
@@ -102,11 +105,10 @@ impl UnitTurn {
 
 impl Drop for UnitTurn {
     fn drop(&mut self) {
-        if !self.writing {
-            return;
-        }
         match &mut self.on {
-            On::Transaction { stands, .. } => stands.condemn(false),
+            On::Transaction { stands, .. } if self.writing => stands.condemn(false),
+            On::Transaction { .. } => {}
+            // Whoever took the turn: a read may write too, by a function its SQL calls.
             On::Pool { pool, lease } => {
                 if lease.as_ref().is_some_and(|lease| lease.in_doubt()) {
                     pool.unsaw();

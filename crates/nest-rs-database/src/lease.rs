@@ -44,8 +44,8 @@ enum Transaction {
     Closed,
     Open {
         writes: bool,
-        /// Whether a statement of it was never sent, or was a write whose answer no field reads
-        /// or its caller gave up on.
+        /// Whether a statement of it was never sent, or was one that may write whose answer no
+        /// field reads or its caller gave up on.
         missing: bool,
     },
     /// Something undid it, and it can only roll back.
@@ -102,8 +102,8 @@ impl Lease {
     /// many rows it read or wrote.
     ///
     /// The first statement of a lease is sent once more where the connection it was
-    /// lent turns out dead, if it is a read or a `BEGIN`: nothing it did can be done
-    /// twice. The pool sends no other twice.
+    /// lent turns out dead, if it is a `BEGIN` or a read that calls nothing that may write:
+    /// nothing it did can be done twice. The pool sends no other twice.
     ///
     /// Dropped before it answers, it is read to its end while this lease is held, and the next
     /// statement waits for that. One that opens or ends a transaction closes its connection
@@ -277,16 +277,16 @@ impl Lease {
 
     /// What `read` makes of the answer to `statement`.
     ///
-    /// Outside a transaction, a write of an entity's runs in one of its own, so that a row no
-    /// field reads is not kept. So does any statement of one behind a pooler: sqlx prepares in
-    /// one exchange and runs in the next, which the pooler may give another of its connections
-    /// (`.claude/upstream/sqlx.md`).
+    /// Outside a transaction, one of an entity's that may write runs in one of its own, so that
+    /// nothing it wrote is kept where no field reads a row, or where its answer is lost. So does
+    /// any statement of an entity's behind a pooler: sqlx prepares in one exchange and runs in the
+    /// next, which the pooler may give another of its connections (`.claude/upstream/sqlx.md`).
     async fn read<T>(
         &mut self,
         statement: &Arc<Statement>,
         read: impl FnOnce(Answer) -> Result<T, EngineError>,
     ) -> Result<T, EngineError> {
-        let writes = statement.kind == Kind::Write;
+        let writes = statement.may_write();
         let run = async |lease: &mut Self| {
             let answer = lease.answer(statement).await?;
             read(answer).map_err(|met| {
@@ -296,7 +296,7 @@ impl Lease {
                 if let Transaction::Open { missing, .. } = &mut lease.transaction {
                     *missing = true;
                 }
-                let said = format!("{met}, so the write is not kept");
+                let said = format!("{met}, so nothing it wrote is kept");
                 EngineError::met(met.class(), said)
             })
         };
@@ -330,7 +330,7 @@ impl Lease {
 
     /// Hear how a statement its caller gave up on ended: refused, it undid the transaction as any
     /// other does.
-    async fn catch_up(&mut self) {
+    pub(crate) async fn catch_up(&mut self) {
         let wait = self.pool.dialer.config.statement_wait();
         let given_up = self.connection.given_up(wait).await;
         if let Some(GivenUp {
@@ -351,7 +351,7 @@ impl Lease {
         self.wrote = statement.may_write() || self.wrote && statement.kind != Kind::Begin;
         // Until it answers: a caller giving up on it does not know what it did.
         match (statement.kind, stood) {
-            (Kind::Write, Transaction::Open { .. }) => {
+            (_, Transaction::Open { .. }) if statement.may_write() => {
                 self.transaction = Transaction::Open {
                     writes: true,
                     missing: true,
@@ -376,7 +376,7 @@ impl Lease {
         answer: Result<Answer, EngineError>,
     ) -> Result<Answer, EngineError> {
         let answer = answer.map_err(|met| statement.located(met));
-        self.settle(statement.kind, answer.as_ref().err());
+        self.settle(statement, answer.as_ref().err());
         let met = match &answer {
             Ok(answer) => answer.values.as_ref().err(),
             Err(met) => Some(met),
@@ -397,8 +397,9 @@ impl Lease {
         let config = &self.pool.dialer.config;
         let (wait, began) = (config.statement_wait(), tokio::time::Instant::now());
         let left = || wait.saturating_sub(began.elapsed());
-        let again =
-            std::mem::take(&mut self.untried) && matches!(statement.kind, Kind::Read | Kind::Begin);
+        let repeatable =
+            matches!(statement.kind, Kind::Read | Kind::Begin) && !statement.may_write();
+        let again = std::mem::take(&mut self.untried) && repeatable;
         match self.connection.run(statement, wait).await {
             Err(met) if again && met.class() == ErrorClass::ConnectionLost => {
                 let wait = left().min(config.connect_timeout);
@@ -410,9 +411,13 @@ impl Lease {
         }
     }
 
-    /// Leave the transaction where a statement of `kind` does, refused with `met` or not.
-    fn settle(&mut self, kind: Kind, met: Option<&EngineError>) {
-        self.transaction = match (kind, met.map(EngineError::class), self.transaction) {
+    /// Leave the transaction where `statement` does, refused with `met` or not.
+    fn settle(&mut self, statement: &Statement, met: Option<&EngineError>) {
+        self.transaction = match (
+            statement.kind,
+            met.map(EngineError::class),
+            self.transaction,
+        ) {
             (Kind::Begin, None, Transaction::Closed) => Transaction::Open {
                 writes: false,
                 missing: false,
@@ -446,22 +451,25 @@ impl Lease {
                 (around, _) => around.unwrap_or(Transaction::Closed),
             },
             (Kind::Undo, None, _) => self.around.pop().unwrap_or(Transaction::Closed),
-            // Never sent, so the server's transaction stands.
+            // Never sent, so the server's transaction stands: a read called nothing, whatever its
+            // SQL holds, and a write is missing from it.
             (
                 _,
                 Some(ErrorClass::Unwritable | ErrorClass::TooLarge),
                 Transaction::Open { writes, .. },
             ) => Transaction::Open {
-                writes: writes || kind == Kind::Write,
+                writes: writes || statement.kind == Kind::Write,
                 missing: true,
             },
             (_, Some(class), Transaction::Open { .. }) => Transaction::Aborted {
                 clears: class.may_clear(),
             },
-            (Kind::Write, None, Transaction::Open { missing, .. }) => Transaction::Open {
-                writes: true,
-                missing,
-            },
+            (_, None, Transaction::Open { missing, .. }) if statement.may_write() => {
+                Transaction::Open {
+                    writes: true,
+                    missing,
+                }
+            }
             (_, _, stands) => stands,
         };
     }

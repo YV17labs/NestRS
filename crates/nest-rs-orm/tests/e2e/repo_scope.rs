@@ -5,15 +5,18 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Create, Delete, Read, Update};
+use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
 use nest_rs_orm::__private::{
-    Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, unqualified,
+    Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
+    unqualified,
 };
 use nest_rs_orm_macros::{condition, entity, expression};
 
 use crate::BLOG;
-use crate::blog::{Author, Comment, For, NewPost, Post, PostStatus, ability, unit};
+use crate::blog::{
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit,
+};
 use crate::lab::Lab;
 
 /// What the people of an org may do: the posts of an author of theirs who is not banned are
@@ -203,12 +206,17 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
 
 /// A post of `org` by `author`, inserted by one of org 1.
 fn inserted(slug: &str, org: i64, author: i64) -> RepoInsert<Post> {
+    let new = new(slug).set(Post::org_id, org);
+    new.set(Post::author_id, author)
+}
+
+/// A draft, whose org and author its caller's grants give.
+fn new(slug: &str) -> RepoInsert<Post> {
     let new = NewPost {
         slug: slug.into(),
         title: "New".into(),
     };
-    let new = Repo::insert(new).set(Post::status, PostStatus::Draft);
-    new.set(Post::org_id, org).set(Post::author_id, author)
+    Repo::insert(new).set(Post::status, PostStatus::Draft)
 }
 
 /// The rows a write finds, in each of its cases; what it leaves of them; and, in an upsert, what
@@ -450,5 +458,261 @@ async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
             .await;
         let plan = lab.tried(&format!("EXPLAIN {text}")).await.expect("a plan");
         assert!(plan.concat().concat().contains(index), "{plan:#?}");
+    }
+}
+
+/// What `body` answers for a caller whom two policies hold, whichever was asked first.
+async fn held_to_both<T: Send>(
+    lab: &Lab,
+    policies: fn() -> [Ability; 2],
+    first: usize,
+    body: impl Future<Output = Result<T, RepoError>> + Send,
+) -> Result<T, Failed> {
+    let mut policies = policies();
+    policies.rotate_left(first);
+    let [one, other] = policies;
+    let both = with_ability(other.into(), body);
+    unit(lab.pool(), For::Caller(one), both).await
+}
+
+/// The posts of org 1, and those of author 1. Both hold 110 and the deleted 111 alone: 100 and 101
+/// are of nobody, which the second compares with a null, and 210 of org 2.
+fn org_and_author() -> [Ability; 2] {
+    [
+        ability(|rules| rules.tenant(1).can(Manage, (Author, Post, Comment))),
+        ability(|rules| {
+            rules.can(Read, Author).when(Author::name.ne("ada"));
+            rules
+                .can((Create, Read, Update, Delete), Post)
+                .when(Post::author_id.eq(1));
+        }),
+    ]
+}
+
+fn ids(posts: &[Post]) -> Vec<i64> {
+    posts.iter().map(|post| post.id).collect()
+}
+
+/// That `write` is refused naming `columns`, and its unit with it.
+async fn refuses<T: Send>(
+    lab: &Lab,
+    policies: fn() -> [Ability; 2],
+    first: usize,
+    write: impl IntoFuture<Output = Result<T, RepoError>, IntoFuture: Send> + Send,
+    columns: &[&str],
+) {
+    let kept = held_to_both(lab, policies, first, async {
+        assert_eq!(forbidden(write.await), columns);
+        Ok(())
+    });
+    assert!(matches!(kept.await, Err(Failed::Unit(_))));
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_read_where_each_reads_it() {
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        let read = held_to_both(&lab, org_and_author, first, async {
+            let posts = Repo::<Post>::all().await?;
+            let mut deleted = Repo::<Post>::with_tombstones(Read).all().await?;
+            deleted.extend(Repo::<Post>::scoped(Delete).all().await?);
+            let mut found = Vec::new();
+            for id in [100, 110, 130, 210] {
+                found.extend(Repo::<Post>::find_by_id(id).await?);
+            }
+            // The second reads no comment, and not the author by whom the first finds 110.
+            let comments = Repo::<Comment>::all().await?;
+            let by_ada = Repo::<Post>::scoped(Read).filter(Post::author.has(Author::id.eq(1)));
+            assert_eq!((comments.len(), by_ada.all().await?.len()), (0, 0));
+            Ok([ids(&posts), ids(&deleted), ids(&found)])
+        });
+        let read = read.await.expect("answers");
+        assert_eq!(read, [vec![110], vec![110, 111, 110, 111], vec![110]]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_written_where_each_writes_it_and_would_still() {
+    for first in 0..2 {
+        let lab = Lab::holding(BLOG).await;
+        // Left as one policy would have it, and not as the other: a null is no author of theirs.
+        let own = || Repo::<Post>::update(110);
+        let every = || Repo::<Post>::update_many(Post::id.gt(0));
+        refuses(
+            &lab,
+            org_and_author,
+            first,
+            own().set(Post::org_id, 2),
+            &["org_id"],
+        )
+        .await;
+        for by in [Some(3), None] {
+            let given = own().set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, given, &["author_id"]).await;
+            let given = every().set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, given, &["author_id"]).await;
+        }
+
+        let write = held_to_both(&lab, org_and_author, first, async {
+            for id in [100, 130, 210] {
+                let updated = Repo::<Post>::update(id).set(Post::title, "Over").await;
+                let deleted = Repo::<Post>::delete(id).await;
+                let stamped = Repo::<Post>::soft_delete(id).await;
+                let restored = Repo::<Post>::restore(id + 1).await;
+                for none in [updated.map(drop), deleted, stamped, restored.map(drop)] {
+                    assert!(matches!(none, Err(RepoError::NotFound)), "{id}: {none:?}");
+                }
+            }
+            let own = Repo::<Post>::update(110).set(Post::title, "Own").await?;
+            assert_eq!(own.title, "Own");
+            let every = || Post::id.gt(0);
+            Ok([
+                Repo::<Post>::update_many(every())
+                    .set(Post::title, "Own")
+                    .await?,
+                Repo::<Post>::soft_delete_many(every()).await?,
+                Repo::<Post>::restore_many(Post::id.eq(110) | Post::id.gt(111)).await?,
+                Repo::<Post>::delete_many(every()).await?,
+            ])
+        });
+        assert_eq!(write.await.expect("counts"), [1, 1, 1, 2]);
+    }
+}
+
+#[tokio::test]
+async fn a_row_two_policies_hold_is_inserted_as_each_fills_it_and_met_where_each_reaches_it() {
+    for first in 0..2 {
+        let lab = Lab::holding(BLOG).await;
+        let kept = held_to_both(&lab, org_and_author, first, async {
+            // The one gives the org, the other the author.
+            let own = new("own").await?;
+            assert_eq!((own.org_id, own.author_id), (1, Some(1)));
+            let met = new("p110").or_existing(Post::slug).await?;
+            assert!(
+                matches!(met, Insertion::Existing(Post { id: 110, .. })),
+                "{met:?}"
+            );
+            let changed = new("p110").or_update(Post::slug).await?;
+            assert!(
+                matches!(changed, Upsertion::Updated(Post { id: 110, .. })),
+                "{changed:?}"
+            );
+            Ok(())
+        });
+        kept.await.expect("their own");
+        for (insert, column) in [
+            (new("a").set(Post::org_id, 2), "org_id"),
+            (new("b").set(Post::author_id, 3), "author_id"),
+            (new("c").set(Post::author_id, None), "author_id"),
+        ] {
+            refuses(&lab, org_and_author, first, insert, &[column]).await;
+        }
+        let met = || new("p110").or_update(Post::slug);
+        let (org, author) = (met().set(Post::org_id, 2), met().set(Post::author_id, 3));
+        refuses(&lab, org_and_author, first, org, &["org_id"]).await;
+        refuses(&lab, org_and_author, first, author, &["author_id"]).await;
+        // Out of the reach of the one, then of the other.
+        for slug in ["p130", "p210"] {
+            let met = [
+                held_to_both(&lab, org_and_author, first, async {
+                    new(slug).or_existing(Post::slug).await.map(drop)
+                })
+                .await,
+                held_to_both(&lab, org_and_author, first, async {
+                    new(slug).or_update(Post::slug).await.map(drop)
+                })
+                .await,
+            ];
+            for held in met {
+                assert!(
+                    matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
+                    "{slug}: {held:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Drafts to leave as they like, under a policy that names two columns, and under one that names two
+/// others and bars the posts of author 5.
+fn editor_and_columns() -> [Ability; 2] {
+    [
+        ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Post);
+            org.can(Update, Post)
+                .from(Post::status.eq(PostStatus::Draft))
+                .fields((Post::status, Post::title));
+        }),
+        ability(|rules| {
+            rules.can(Read, Post);
+            rules
+                .can(Update, Post)
+                .fields((Post::status, Post::slug, Post::author_id));
+            rules
+                .cannot((Read, Update), Post)
+                .when(Post::author_id.eq(5));
+        }),
+    ]
+}
+
+#[tokio::test]
+async fn a_column_two_policies_name_is_set_where_each_permits_it_and_a_denial_of_either_holds() {
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        // Each column one of them withholds, in the order the caller set them.
+        let set = Repo::<Post>::update(110).set(Post::slug, "own");
+        let set = set
+            .set(Post::status, PostStatus::Published)
+            .set(Post::title, "Own");
+        refuses(&lab, editor_and_columns, first, set, &["slug", "title"]).await;
+
+        let read = held_to_both(&lab, editor_and_columns, first, async {
+            // 150 is by the author denied, and 100 by none, which the denial compares with a null.
+            let posts = ids(&Repo::<Post>::all().await?);
+            let publish = |id| Repo::<Post>::update(id).set(Post::status, PostStatus::Published);
+            for id in [100, 150, 210] {
+                let none = publish(id).await;
+                assert!(matches!(none, Err(RepoError::NotFound)), "{id}: {none:?}");
+            }
+            let id = [110, 130][first];
+            assert_eq!(publish(id).await?.id, id);
+            // It is a draft no more.
+            let again = publish(id).await;
+            assert!(matches!(again, Err(RepoError::NotFound)), "{again:?}");
+            Ok(posts)
+        });
+        assert_eq!(read.await.expect("answers"), [110, 120, 130, 140]);
+    }
+}
+
+#[tokio::test]
+async fn a_write_one_policy_grants_nothing_of_leaves_every_row_as_it_was() {
+    fn writer_and_reader() -> [Ability; 2] {
+        [
+            ability(|rules| drop(rules.tenant(1).can(Manage, Post))),
+            ability(|rules| drop(rules.can(Read, Post))),
+        ]
+    }
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        refuses(&lab, writer_and_reader, first, new("own"), &[]).await;
+        let written = held_to_both(&lab, writer_and_reader, first, async {
+            assert!(Repo::<Post>::find_by_id(110).await?.is_some());
+            let own = Repo::<Post>::update(110).set(Post::title, "Own").await;
+            let stamped = Repo::<Post>::soft_delete(110).await;
+            for none in [own.map(drop), stamped, Repo::<Post>::delete(110).await] {
+                assert!(matches!(none, Err(RepoError::NotFound)), "{none:?}");
+            }
+            let every = || Post::id.gt(0);
+            Ok([
+                Repo::<Post>::update_many(every())
+                    .set(Post::title, "Own")
+                    .await?,
+                Repo::<Post>::soft_delete_many(every()).await?,
+                Repo::<Post>::delete_many(every()).await?,
+            ])
+        });
+        assert_eq!(written.await.expect("counts"), [0, 0, 0]);
     }
 }

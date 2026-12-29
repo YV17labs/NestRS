@@ -199,3 +199,19 @@ Beside the suites, two random testers were run on PostgreSQL 18.6: one held 1.7 
 `Repo`, on schemas drawn at random, to a model of it; the other held units of work to what the
 database kept, their statements dropped and their connections cut or killed. Neither found a
 difference left.
+
+## 2026-12-29 — a row meets each of its caller's policies
+
+An ability narrowed by another holds both rule sets, never their product
+(`repo-hands-out-no-connection.md`, 2026-12-29), and the ORM asks every one of them
+(`nest-rs-authz/src/row_rule.rs`), of the rows a relation reaches too:
+
+- A statement reaches a row that each set admits, a write leaves one that each lets stand, and an
+  entity one of them opens nothing of has no row to reach.
+- Each column set needs, in each set, a grant that reaches the row and permits it. What any of
+  them withholds is refused by its name, in the order the call set it.
+- A grant of any of them fills a fresh row. Two holding a column to two values leave it undecided,
+  and so does one asking anything else of it, a null test included, as `Creatable` has it.
+
+Refused: writing the product of the grants. It grows with each policy, and no bound of it leaves
+the rules what they say.

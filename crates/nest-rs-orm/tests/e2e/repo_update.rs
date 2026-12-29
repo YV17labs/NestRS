@@ -12,7 +12,7 @@ use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability, unit, unit_under};
+use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden, unit, unit_under};
 use crate::lab::Lab;
 
 /// One of org 1, who writes the posts of its authors no one banned.
@@ -32,13 +32,6 @@ async fn titles(lab: &mut Lab, ids: &str) -> Vec<String> {
     let titles = format!("SELECT title FROM post WHERE id IN ({ids}) ORDER BY id");
     let titles: Vec<(String,)> = lab.rows(&titles).await;
     titles.into_iter().map(|(title,)| title).collect()
-}
-
-fn forbidden<T>(answer: Result<T, RepoError>) -> Vec<String> {
-    match answer.map(drop) {
-        Err(RepoError::Forbidden { columns, .. }) => columns,
-        other => panic!("a refusal: {other:?}"),
-    }
 }
 
 #[tokio::test]

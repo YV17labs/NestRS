@@ -118,6 +118,14 @@ impl From<RepoError> for Failed {
     }
 }
 
+/// The columns `answer` is refused for, and nothing else is.
+pub(crate) fn forbidden<T>(answer: Result<T, RepoError>) -> Vec<String> {
+    match answer.map(drop) {
+        Err(RepoError::Forbidden { columns, .. }) => columns,
+        other => panic!("a refusal: {other:?}"),
+    }
+}
+
 const REQUEST: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
 

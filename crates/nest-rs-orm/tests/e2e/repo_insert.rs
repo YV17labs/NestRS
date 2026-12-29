@@ -6,7 +6,9 @@ use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, NewPost, Post, PostStatus, ability, unit, unit_under};
+use crate::blog::{
+    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unit_under,
+};
 use crate::lab::Lab;
 
 /// One of org 1, who writes the posts of its authors no one banned.
@@ -27,13 +29,6 @@ fn post(slug: &str, author: i64) -> RepoInsert<Post> {
     };
     let new = Repo::insert(new).set(Post::author_id, author);
     new.set(Post::status, PostStatus::Draft)
-}
-
-fn forbidden<T>(answer: Result<T, RepoError>) -> Vec<String> {
-    match answer.map(drop) {
-        Err(RepoError::Forbidden { columns, .. }) => columns,
-        other => panic!("a refusal: {other:?}"),
-    }
 }
 
 /// How many posts bear the title an insert here gives.

@@ -12,7 +12,7 @@ use crate::error::RepoError;
 use crate::insertion::Insertion;
 use crate::repo_insert::RepoInsert;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, unknown};
+use crate::repo_write::{RepoWrite, written};
 use crate::upsertion::Upsertion;
 
 /// An insert, or the live row it meets updated: every column the insert is given is set but the
@@ -120,23 +120,27 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             });
         }
         let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let mut upsert = self.statement()?;
-        let asked = upsert.take_references();
+        let upsert = self.statement()?;
         let read = |row: &mut RowReader<'_>| -> Result<_, EngineError> {
             Ok((E::read(row)?, row.read::<bool>()?, row.is_kept()?))
         };
-        let work = async |lease: &mut Lease| match lease.one(upsert, entity, read).await? {
-            Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
-            Some((row, false, true)) => Ok(Upsertion::Updated(row)),
-            Some((_, false, false)) => {
-                Err(self.updating().outside(entity, &self.changes().columns()))
-            }
-            // The row it met is not its caller's to update: the plain insert says which key it
-            // broke.
-            None => {
-                unknown(lease, self.insert.scope, entity, asked).await?;
-                let plain = self.insert.statement()?;
-                self.insert.sent(lease, plain).await.map(Upsertion::New)
+        let work = async |lease: &mut Lease| {
+            let (scope, again) = (self.insert.scope, || self.statement().map(Some));
+            let wrote = written(lease, scope, entity, upsert, again, |lease, upsert| {
+                Box::pin(lease.one(upsert, entity, read))
+            });
+            match wrote.await? {
+                Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
+                Some((row, false, true)) => Ok(Upsertion::Updated(row)),
+                Some((_, false, false)) => {
+                    Err(self.updating().outside(entity, &self.changes().columns()))
+                }
+                // The row it met is not its caller's to update: the plain insert says which key it
+                // broke.
+                None => {
+                    let plain = self.insert.statement()?;
+                    self.insert.sent(lease, plain).await.map(Upsertion::New)
+                }
             }
         };
         write.run(work).await

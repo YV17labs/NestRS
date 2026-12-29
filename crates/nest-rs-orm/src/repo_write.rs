@@ -1,5 +1,7 @@
 //! [`RepoWrite`] — one write of the unit of work running here.
 
+use std::pin::Pin;
+
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Criteria, EngineError, Entity, EntityInfo, Lease, Reference, RowFilter, RowReader, Statement,
@@ -64,6 +66,37 @@ pub(crate) async fn unfound(
         Err(met) => return met.into(),
     }
     RepoError::NotFound
+}
+
+/// A statement on its way. Boxed: an async closure within the one [`RepoWrite::run`] takes is not
+/// known to be `Send`.
+pub(crate) type Sending<'l, T> =
+    Pin<Box<dyn Future<Output = Result<Option<T>, EngineError>> + Send + 'l>>;
+
+/// What `send` makes of `write`, a statement writing `entity`. Where it wrote no row, one of the keys
+/// it gives may be at fault, which is said. Where none is by then, one may have come back since the
+/// write, and the statement `again` builds is sent in its place, once.
+pub(crate) async fn written<T>(
+    lease: &mut Lease,
+    scope: RepoScope,
+    entity: &'static EntityInfo,
+    mut write: Statement,
+    again: impl FnOnce() -> Result<Option<Statement>, RepoError>,
+    send: impl for<'l> Fn(&'l mut Lease, Statement) -> Sending<'l, T>,
+) -> Result<Option<T>, RepoError> {
+    let mut again = Some(again);
+    loop {
+        let asked = write.take_references();
+        let written = send(lease, write).await?;
+        if written.is_some() || asked.is_empty() {
+            return Ok(written);
+        }
+        unknown(lease, scope, entity, asked).await?;
+        write = match again.take().map(|again| again()).transpose()?.flatten() {
+            Some(write) => write,
+            None => return Ok(None),
+        };
+    }
 }
 
 /// Why a write of `entity` that wrote no row did not, where one of `asked`, the keys it gives, points

@@ -4,10 +4,10 @@
 use std::time::Duration;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Create, Read, Update};
+use nest_rs_authz::{Create, Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::{TransactionPolicy, atomic};
-use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_orm::__private::{Insertion, Repo, RepoError, Upsertion};
 use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
@@ -400,4 +400,49 @@ async fn a_row_another_session_moves_is_judged_as_it_leaves_it() {
         panic!("a published post is made a draft: {met:?}");
     };
     assert_eq!(columns, ["status"]);
+}
+
+/// As each write of a post ends, another caller has its author back.
+const BACK: &str = "CREATE FUNCTION back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+UPDATE author SET deleted_at = NULL WHERE id = 2; RETURN NULL; END $$;
+CREATE TRIGGER back AFTER INSERT OR UPDATE ON post EXECUTE FUNCTION back();";
+
+#[tokio::test]
+async fn a_key_whose_row_came_back_since_its_write_is_written_with_it() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(BACK).await;
+    let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
+    let new = |slug: &str| {
+        let (slug, title) = (slug.into(), "New".into());
+        Repo::insert(NewPost { slug, title }).set(Post::author_id, 2)
+    };
+    for write in 0..6 {
+        lab.execute("UPDATE author SET deleted_at = now() WHERE id = 2")
+            .await;
+        let by = unit(lab.pool(), of(), async {
+            let title = |title: &str| Repo::<Post>::update(110).set(Post::title, title);
+            Ok(match write {
+                0 => new("insert").await?.author_id,
+                1 => match new("upsert").or_update(Post::slug).await? {
+                    Upsertion::New(row) => row.author_id,
+                    Upsertion::Updated(_) => None,
+                },
+                2 => match new("upsert").or_update(Post::slug).await? {
+                    Upsertion::Updated(row) => row.author_id,
+                    Upsertion::New(_) => None,
+                },
+                3 => match new("met").or_existing(Post::slug).await? {
+                    Insertion::New(row) => row.author_id,
+                    Insertion::Existing(_) => None,
+                },
+                4 => title("One").set(Post::author_id, 2).await?.author_id,
+                _ => {
+                    let many = Repo::<Post>::update_many(Post::id.eq(110));
+                    assert_eq!(many.set(Post::author_id, 2).await?, 1);
+                    Some(2)
+                }
+            })
+        });
+        assert_eq!(by.await.expect("a row"), Some(2), "{write}");
+    }
 }

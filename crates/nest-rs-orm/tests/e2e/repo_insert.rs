@@ -181,20 +181,13 @@ async fn a_row_a_trigger_keeps_out_is_no_success() {
     )
     .await;
     // One that asks for its author, and one that asks for nothing.
-    for (author, since) in [
-        (
-            Some(1),
-            ", or a row it points to came into reach only since",
-        ),
-        (None, ""),
-    ] {
+    for author in [Some(1), None] {
         let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
         let kept = unit(lab.pool(), of(), async {
             let out = post("out", 1).set(Post::author_id, author).await.map(drop);
-            let said = "a trigger of its table kept the row of `Post` out";
             assert_eq!(
                 out.expect_err("no row stands").to_string(),
-                format!("{said}{since}, so nothing it wrote is kept")
+                "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
             );
             Ok(())
         });

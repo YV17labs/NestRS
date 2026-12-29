@@ -14,7 +14,7 @@ use crate::insertion::Insertion;
 use crate::repo_insert_or_existing::RepoInsertOrExisting;
 use crate::repo_insert_or_update::RepoInsertOrUpdate;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged, unknown};
+use crate::repo_write::{RepoWrite, judged, unknown, written};
 
 /// One row of `E` to insert: what its caller gives, and beside it its key, its dates, its defaults
 /// and, in the columns marked `granted` or `tenant` alone, the one value their grants hold each to.
@@ -154,23 +154,18 @@ impl<E: Entity, W> RepoInsert<E, W> {
     }
 
     /// The row `insert` writes, or why it wrote none.
-    pub(crate) async fn sent(
-        &self,
-        lease: &mut Lease,
-        mut insert: Statement,
-    ) -> Result<E, RepoError> {
-        let (entity, asked) = (E::info(), insert.take_references());
-        if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
+    pub(crate) async fn sent(&self, lease: &mut Lease, insert: Statement) -> Result<E, RepoError> {
+        let entity = E::info();
+        let again = || self.statement().map(Some);
+        let new = written(lease, self.scope, entity, insert, again, |lease, insert| {
+            Box::pin(lease.one(insert, entity, judged::<E>))
+        });
+        if let Some(new) = new.await? {
             return self.kept(new);
         }
-        let since = match asked.is_empty() {
-            true => "",
-            false => ", or a row it points to came into reach only since",
-        };
-        unknown(lease, self.scope, entity, asked).await?;
         let name = entity.name;
         Err(RepoError::other(format!(
-            "a trigger of its table kept the row of `{name}` out{since}, so nothing it wrote is kept"
+            "a trigger of its table kept the row of `{name}` out, so nothing it wrote is kept"
         )))
     }
 

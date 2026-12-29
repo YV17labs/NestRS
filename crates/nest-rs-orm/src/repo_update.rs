@@ -7,7 +7,7 @@ use nest_rs_database::__private::{Changeset, Criteria, Entity, Lease, Settable, 
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
-use crate::repo_write::{RepoWrite, judged, unfound, unknown};
+use crate::repo_write::{RepoWrite, judged, unfound, written};
 
 /// The live row of `E` a key finds, and what it becomes. Awaited, once something is said of it (`S`
 /// is then [`Set`]), it answers the row as it then stands.
@@ -110,17 +110,19 @@ impl<E: Entity> RepoUpdate<E, Set> {
     async fn run(self) -> Result<E, RepoError> {
         let write = RepoWrite::begin().await?;
         let entity = E::info();
-        let Some(mut update) = self.statement()? else {
+        let Some(update) = self.statement()? else {
             self.scope.barred(entity);
             return write.ended(Err(RepoError::NotFound));
         };
-        let asked = update.take_references();
-        let work = async |lease: &mut Lease| match lease.one(update, entity, judged::<E>).await? {
-            Some((row, true)) => Ok(row),
-            Some((_, false)) => Err(self.scope.outside(entity, &self.changes.columns())),
-            None => {
-                unknown(lease, self.scope, entity, asked).await?;
-                Err(unfound(lease, self.scope, entity, self.asked).await)
+        let work = async |lease: &mut Lease| {
+            let again = || self.statement();
+            let wrote = written(lease, self.scope, entity, update, again, |lease, update| {
+                Box::pin(lease.one(update, entity, judged::<E>))
+            });
+            match wrote.await? {
+                Some((row, true)) => Ok(row),
+                Some((_, false)) => Err(self.scope.outside(entity, &self.changes.columns())),
+                None => Err(unfound(lease, self.scope, entity, self.asked).await),
             }
         };
         write.run(work).await

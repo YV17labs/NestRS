@@ -111,8 +111,9 @@ its caller may read, or nothing is written.
   a caller inserts under their own id with no right to read themselves. Merged, the equality of one
   policy would lift what another withholds.
 - Missing, deleted and out of reach are one answer, `UnknownReference`, naming each key at fault and
-  no value. A second read tells which, on a refusal alone. The operator alone is told, at `warn`, of
-  a live row out of reach.
+  no value. A second read tells which, on a refusal alone; where every row stands by then, one having
+  come back since, the write is asked once more. The operator alone is told, at `warn`, of a live row
+  out of reach.
 - A default of the app's, a key every policy holds, and any key under `unscoped()`, are asked for a
   live row alone, and only where the entity pointed to keeps its deleted rows: the foreign key says
   the rest. Unscoped, one at fault is a `ForeignKeyViolation`. A row inserted already deleted asks

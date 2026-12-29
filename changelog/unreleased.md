@@ -568,7 +568,7 @@ another ends by the sooner.
 `PeerAnswer::header` adds ride every answer that writes a head, a body answer
 included), a body cut short or
 stalled halfway, a body in two parts the suite lets through one at a time, or no
-answer at all — and keeping each `RequestHead`.
+answer at all — and keeping each `PeerRequest`, its body included.
 
 #### `Upstream`, the service a TLS double stands in front of
 
@@ -722,15 +722,19 @@ counter hears what the console writes, and nothing its filter or a library's cla
 `Setting::read_again` answers what the file a `<KEY>_FILE` variable names holds now, so a
 credential a deployment renews in a mounted file is taken without a restart.
 
+#### `ClientTls` says which of its material is set
+
+`ClientTls::holds` answers whether the material of a `TlsSetting` is set: the authorities, the
+certificate or its key.
+
 #### Mail — a mail is a type, sent by SMTP over verified TLS from the unit that decided it
 
 A struct under `#[mail(subject = "…", html)]` is a mail written in the HTML file beside it,
 whose placeholders are checked against its fields. Pushed on `MailQueue`, it commits with the unit of work and a
 worker importing `MailQueueModule` sends it, retried by the queue; `Mailer::send` sends one
 at once. One revealing a `Secret` is pushed like any other, since every mailer's queue is
-encrypted. A test reads what an app sent and pushed through `.mail_capture()`, a vendor binds a
-`MailTransport` of its own, and `nestrs lint` reads a mail's name, `PostPublishedMail` in
-`mail.rs`.
+encrypted. A test reads what an app sent and pushed through `.mail_capture()`, and `nestrs lint`
+reads a mail's name, `PostPublishedMail` in `mail.rs`.
 ([Mail](https://nestrs.dev/main/mail/))
 
 A template is compiled with the app: `{{ name }}` writes a field, `{% if %}`, `{% for %}` and
@@ -765,6 +769,12 @@ one that takes over when a server is down
 ([Several mailers](https://nestrs.dev/main/mail/several-mailers/)). The server is signed in to
 with a password or an OAuth token, a staging deployment says where its mails go, `Mailer::check`
 asks the server, and `MailSentEvent` and `MailFailedEvent` tell how each mail ended.
+
+An app sends through a provider's own API by one line of a module, `Foo as dyn MailTransport`,
+for each mailer, and reads the identifier the provider gave a mail off `MailReceipt` and
+`MailSentEvent`. The boot names each setting such a transport leaves unread, and a mail's sender
+is held to the signed domain where a server that signs may take it
+([Writing a mail transport](https://nestrs.dev/main/mail/writing-a-transport/)).
 
 A field holding a `MailAttachment` is a file the mail carries: one the app made, one the
 storage holds, read when the mail leaves, or an invitation its reader answers
@@ -805,6 +815,8 @@ A developer runs it on their own machine, like every other provider
 
 ### Changed
 
+- Two providers bound to one trait in one `providers` list do not compile, where the boot
+  refused them naming one module twice.
 - **The queue's documentation is one page per capability.**
   [Queue](https://nestrs.dev/main/queue/) holds the port, from the first job to
   its retries, its scaling and its tests;
@@ -1631,6 +1643,19 @@ A developer runs it on their own machine, like every other provider
 
 ### Fixed
 
+- What a factory opened closes before all it declared it reads, and what a listed provider
+  opened before all it injects, whatever the order of `imports`: a client could find its pool
+  closed.
+  ([Closing what it opened](https://nestrs.dev/main/extending/#closing-what-it-opened))
+- A cycle of singletons through what a factory declared it reads fails the boot, which names
+  the chain. It booted: the factory ran without the input it declared or, where a port handed
+  it over later, neither side was ever dropped. **Breaking** for a module written by hand whose
+  `provide_factory_after` names a provider that injects, at any depth, what the factory builds:
+  drop that input, or move what both need into a factory of its own (upgrading, step 43).
+- The boot no longer files `skipped lifecycle hook` for a hook of the framework's own with
+  nothing to do, `EventsModule`'s on an app that imports it.
+- A provider a test's double stands in for no longer has its configs loaded, where a missing
+  variable of one failed the test.
 - A `Denial` a handler returns answers its class, its sentence and its wait over HTTP and
   WebSocket, as over GraphQL and MCP. Both said `INTERNAL` and filed an `error` line; behind a
   `503` the chain is now filed once, at `warn`. A status stated by hand,

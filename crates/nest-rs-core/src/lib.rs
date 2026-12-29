@@ -265,7 +265,8 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::access::__private::{
-        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, reachable_providers,
+        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, listed_as,
+        reachable_providers,
     };
     pub use crate::access::ModuleFolders;
     pub use crate::ambient::{
@@ -285,10 +286,10 @@ pub mod __private {
     pub use crate::client_operation::__private::set_client_recorder;
     pub use crate::connection_pool::__private::observed_pools;
     pub use crate::container::__private::{
-        StalledProvider, check_seed, claim_override, claim_own_override, collect_dynamic_import,
-        declaring_site, enter_import, leave_import, overrides_any, reading, record_absent_optional,
-        record_stall, refuse_site, register_dynamic_import, site_chains, stand_down,
-        take_site_refusal,
+        StalledProvider, check_seed, claim_override, claim_own_override, close_bound,
+        collect_dynamic_import, declaring_site, enter_import, leave_import, overrides_any, reading,
+        reads_through, record_absent_optional, record_stall, refuse_site, register_dynamic_import,
+        site_chains, stand_down, stand_in, take_site_refusal, yielding,
     };
     pub use crate::discoverable::__private::Residency;
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};
@@ -376,6 +377,7 @@ pub mod __private {
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
+    pub use crate::wiring::BoundKey;
 
     pub use schemars;
     pub use serde;

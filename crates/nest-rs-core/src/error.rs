@@ -650,7 +650,8 @@ pub(crate) struct UncollectedImportError {
 }
 
 /// Providers waiting on each other, so none can be built first: singletons of
-/// one module, refused by the register phase that cannot order them, or
+/// one module, refused by the register phase that cannot order them, or through a
+/// factory reading one of them, which holds it for ever, or
 /// request-scoped and transient providers, refused at the seal before a
 /// request would resolve them.
 #[derive(Debug, Error)]
@@ -661,7 +662,7 @@ pub(crate) struct UncollectedImportError {
     arrow_chain(.chain)
 )]
 pub struct ProviderCycleError {
-    /// The module of the chain's first provider.
+    /// The module of the chain's first provider a module lists.
     pub module: &'static str,
     /// The scope of the chain's first provider.
     pub scope: ProviderScope,

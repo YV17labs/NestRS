@@ -116,6 +116,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
                     injects_per_request:
                         <#p as ::nest_rs_core::Discoverable>::injected_per_request,
                     inject_remedies: <#p as ::nest_rs_core::Discoverable>::injected_remedies,
+                    pooled: <#p as ::nest_rs_core::Discoverable>::__nestrs_pooled,
                 }
             }
         }
@@ -142,6 +143,7 @@ pub(crate) fn module(args: TokenStream, input: TokenStream) -> TokenStream {
                         <#provider as ::nest_rs_core::Discoverable>::injected_per_request,
                     inject_remedies:
                         <#provider as ::nest_rs_core::Discoverable>::injected_remedies,
+                    pooled: <#provider as ::nest_rs_core::Discoverable>::__nestrs_pooled,
                 }
             }
         }
@@ -523,7 +525,8 @@ enum ProviderGroup<'a> {
 }
 
 /// The list grouped by provider path as written, refusing at the second entry a
-/// provider listed twice or listed bare beside its `as dyn` binding.
+/// provider listed twice or listed bare beside its `as dyn` binding, or a second
+/// provider bound to one trait.
 fn group_providers(bindings: &[ProviderBinding]) -> syn::Result<Vec<ProviderGroup<'_>>> {
     let site = site("module", Some("providers"));
     let mut groups: Vec<(String, ProviderGroup<'_>)> = Vec::new();
@@ -534,6 +537,19 @@ fn group_providers(bindings: &[ProviderBinding]) -> syn::Result<Vec<ProviderGrou
             ProviderBinding::Dyn { provider, trait_ty } => (provider, Some(&**trait_ty)),
         };
         let spelled = written(provider);
+        if let Some(trait_ty) = trait_ty
+            && let Some(first) = bound_by_another(&groups, &spelled, trait_ty)
+        {
+            let bound = written(trait_ty);
+            refusals.push(syn::Error::new_spanned(
+                binding,
+                format!(
+                    "{site}: `{spelled} as {bound}` is listed beside `{first} as {bound}`: one \
+                     provider answers for a trait object — remove one"
+                ),
+            ));
+            continue;
+        }
         let Some((_, group)) = groups.iter_mut().find(|(seen, _)| *seen == spelled) else {
             let group = match trait_ty {
                 None => ProviderGroup::Concrete(provider),
@@ -563,6 +579,23 @@ fn group_providers(bindings: &[ProviderBinding]) -> syn::Result<Vec<ProviderGrou
     }
     refusals.finish()?;
     Ok(groups.into_iter().map(|(_, group)| group).collect())
+}
+
+/// The provider already bound to the trait object `trait_ty` names, in another
+/// group than `spelled`'s.
+fn bound_by_another<'a>(
+    groups: &'a [(String, ProviderGroup<'_>)],
+    spelled: &str,
+    trait_ty: &Type,
+) -> Option<&'a str> {
+    groups
+        .iter()
+        .find(|(seen, group)| {
+            seen != spelled
+                && matches!(group, ProviderGroup::Dyn { traits, .. }
+                    if traits.iter().any(|it| written(it) == written(trait_ty)))
+        })
+        .map(|(seen, _)| seen.as_str())
 }
 
 /// The refusal of a bare `provider` beside its binding `as trait_ty`.
@@ -703,6 +736,11 @@ mod tests {
                 quote! { Store, Store as dyn Cache },
                 "`Store` is listed beside `Store as dyn Cache`",
             ),
+            (
+                quote! { Store as dyn Cache, Other as dyn Cache },
+                "`Other as dyn Cache` is listed beside `Store as dyn Cache`: one provider \
+                 answers for a trait object — remove one",
+            ),
         ] {
             let refused = group_providers(&list(tokens))
                 .err()
@@ -711,6 +749,13 @@ mod tests {
             assert!(refused.starts_with("#[module] `providers`: "), "{refused}");
             assert!(refused.contains(says), "{refused}");
         }
+    }
+
+    #[test]
+    fn one_trait_of_two_parameters_is_bound_twice() {
+        let bindings = list(quote! { Store as dyn Cache<u8>, Other as dyn Cache<u16> });
+        let groups = group_providers(&bindings).expect("two trait objects are no repeat");
+        assert_eq!(groups.len(), 2);
     }
 
     fn imports(tokens: proc_macro2::TokenStream) -> Vec<Import> {

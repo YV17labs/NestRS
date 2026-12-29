@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use nest_rs_config::{Config, ConfigError, ConfigModule, ConfigService, MapSource, config};
 use nest_rs_core::{
-    Collecting, Container, ContainerBuilder, ContainerError, DynamicModule, Unnamed, injectable,
-    module,
+    Collecting, Container, ContainerBuilder, ContainerError, DynamicModule, GlobalInterceptors,
+    Interceptor, Layer, Next, Outcome, UnitContext, Unnamed, async_trait, injectable, module,
 };
 use nest_rs_http::HttpConfig;
 use nest_rs_testing::{HeadlessApp, TestAppBuilder};
@@ -130,6 +130,151 @@ async fn a_config_no_reached_provider_injects_is_never_loaded() {
         .await
         .expect("the app boots");
     assert!(app.container().get::<UnreachedConfig>().is_none());
+}
+
+/// A config with a key the deployment must set, unset here.
+#[config(namespace = "doubled_probe")]
+#[derive(Clone, Debug, Default)]
+struct DoubledConfig {
+    #[validate(length(min = 1))]
+    token: String,
+}
+
+trait Signs: Send + Sync {}
+
+trait Verifies: Send + Sync {}
+
+#[injectable]
+struct Signer {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+impl Signs for Signer {}
+
+impl Verifies for Signer {}
+
+#[module(providers = [Signer as dyn Signs, Signer as dyn Verifies])]
+struct SignerModule;
+
+struct SignsNothing;
+
+impl Signs for SignsNothing {}
+
+/// A provider the test doubles is never built, so what it alone injects need not
+/// exist, whichever of its keys the double takes.
+#[tokio::test]
+async fn a_config_only_an_overridden_provider_injects_is_never_loaded() {
+    let by_trait = HeadlessApp::builder()
+        .module::<SignerModule>()
+        .override_dyn::<dyn Signs>(Arc::new(SignsNothing));
+    let by_type = HeadlessApp::builder()
+        .module::<SignerModule>()
+        .override_value(Signer {
+            _cfg: Arc::default(),
+        });
+    for doubled in [by_trait, by_type] {
+        let app = doubled
+            .build_headless()
+            .await
+            .expect("the config is asked for by nothing");
+        assert!(app.container().get::<DoubledConfig>().is_none());
+    }
+}
+
+#[injectable]
+struct Auditor {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+#[module(imports = [SignerModule], providers = [Auditor])]
+struct AuditedSignerModule;
+
+#[tokio::test]
+async fn a_config_a_provider_still_built_injects_is_loaded_and_checked() {
+    let undoubled = HeadlessApp::builder().module::<SignerModule>();
+    let doubled_beside_another = HeadlessApp::builder()
+        .module::<AuditedSignerModule>()
+        .override_dyn::<dyn Signs>(Arc::new(SignsNothing));
+    for reading in [undoubled, doubled_beside_another] {
+        let Err(refused) = reading.build_headless().await else {
+            panic!("a provider would hold a config nobody checked");
+        };
+        let refused = format!("{refused:#}");
+        let variable = var_name("doubled_probe", "TOKEN");
+        assert!(refused.contains(&variable), "{refused}");
+    }
+}
+
+/// An app-wide layer holding a config.
+#[injectable]
+#[derive(Layer)]
+struct SignedInterceptor {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+#[async_trait]
+impl Interceptor for SignedInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        next.run(cx).await
+    }
+}
+
+/// Another, holding the same.
+#[injectable]
+#[derive(Layer)]
+struct SealedInterceptor {
+    #[inject]
+    _cfg: Arc<DoubledConfig>,
+}
+
+#[async_trait]
+impl Interceptor for SealedInterceptor {
+    async fn intercept(&self, cx: &mut UnitContext<'_>, next: Next<'_>) -> Outcome {
+        next.run(cx).await
+    }
+}
+
+#[module(providers = [GlobalInterceptors<(SignedInterceptor,)>])]
+struct PooledModule;
+
+#[module(providers = [SignedInterceptor, GlobalInterceptors<(SignedInterceptor,)>])]
+struct ListedAndPooledModule;
+
+#[module(providers = [GlobalInterceptors<(SignedInterceptor, SealedInterceptor)>])]
+struct PooledBesideAnotherModule;
+
+/// A pool answers for each layer it lists that no double stands in for.
+#[tokio::test]
+async fn a_config_only_a_doubled_app_wide_layer_injects_is_never_loaded() {
+    let doubling = |app: TestAppBuilder| {
+        app.override_value(SignedInterceptor {
+            _cfg: Arc::default(),
+        })
+    };
+    for app in [
+        HeadlessApp::builder().module::<PooledModule>(),
+        HeadlessApp::builder().module::<ListedAndPooledModule>(),
+    ] {
+        let app = doubling(app)
+            .build_headless()
+            .await
+            .unwrap_or_else(|refused| panic!("the config is asked for by nothing: {refused:#}"));
+        assert!(app.container().get::<DoubledConfig>().is_none());
+    }
+    for reading in [
+        HeadlessApp::builder().module::<PooledModule>(),
+        doubling(HeadlessApp::builder().module::<PooledBesideAnotherModule>()),
+    ] {
+        let Err(refused) = reading.build_headless().await else {
+            panic!("a layer would hold a config nobody checked");
+        };
+        let refused = format!("{refused:#}");
+        let variable = var_name("doubled_probe", "TOKEN");
+        assert!(refused.contains(&variable), "{refused}");
+    }
 }
 
 /// What every configurable module's `for_root(cfg)` does: hand the pinned struct

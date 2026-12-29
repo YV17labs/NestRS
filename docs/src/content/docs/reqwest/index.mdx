@@ -171,7 +171,7 @@ assert_eq!(peer.requests().len(), 1);
 ```
 
 The client trusts the double's authority alone, so the suite runs over TLS like
-production. `peer.requests()` keeps every request's head, and
+production. `peer.requests()` keeps every request, its body included, and
 `requests()[0].header("traceparent")` reads what one carried.
 
 ## Limits

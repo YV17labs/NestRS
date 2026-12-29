@@ -17,7 +17,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::hash::Hash;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_graphql::dataloader::Loader;
 use async_graphql::{Context, Request};
@@ -125,6 +125,8 @@ where
 pub struct DataLoader<L> {
     batches: async_graphql::dataloader::DataLoader<Judged<L>>,
     run_in: Arc<RequestBatches>,
+    /// Held as long as the operation holds the loader, which its batches outlive.
+    _asked: Arc<()>,
 }
 
 impl<L> DataLoader<L> {
@@ -175,8 +177,11 @@ struct JudgedKey<K> {
     judged_by: AnswerContext,
 }
 
-/// `L`, its keys read under what judged each.
-struct Judged<L>(L);
+/// `L`, its keys read under what judged each, as long as the operation asking them runs.
+struct Judged<L> {
+    loader: L,
+    asked: Weak<()>,
+}
 
 impl<K, L> Loader<JudgedKey<K>> for Judged<L>
 where
@@ -197,11 +202,14 @@ where
         }
         let mut answered = HashMap::with_capacity(asked.len());
         for (judged_by, keys) in together {
+            if self.asked.strong_count() == 0 {
+                break;
+            }
             let judged = |key| JudgedKey {
                 key,
                 judged_by: judged_by.clone(),
             };
-            let loaded = judged_by.scope(self.0.load(&keys)).await;
+            let loaded = judged_by.scope(self.loader.load(&keys)).await;
             match loaded {
                 Ok(values) => {
                     answered.extend(
@@ -248,9 +256,15 @@ impl RequestBatches {
 
 /// `loader` for one request, its batches run in `batches`.
 pub fn data_loader<L>(loader: L, batches: &Arc<RequestBatches>) -> DataLoader<L> {
+    let asked = Arc::new(());
+    let loader = Judged {
+        loader,
+        asked: Arc::downgrade(&asked),
+    };
     DataLoader {
-        batches: async_graphql::dataloader::DataLoader::new(Judged(loader), batch_spawner(batches)),
+        batches: async_graphql::dataloader::DataLoader::new(loader, batch_spawner(batches)),
         run_in: Arc::clone(batches),
+        _asked: asked,
     }
 }
 
@@ -804,5 +818,64 @@ mod tests {
         .await;
 
         assert_eq!((carried, outside), (Ok(Some(2)), Ok(Some(2))));
+    }
+
+    /// Says who it reads for, then waits to be let go.
+    struct Held {
+        reading: tokio::sync::mpsc::UnboundedSender<&'static str>,
+        let_go: Arc<tokio::sync::Notify>,
+    }
+
+    impl Loader<i32> for Held {
+        type Value = ();
+        type Error = Infallible;
+
+        async fn load(&self, _: &[i32]) -> Result<HashMap<i32, ()>, Infallible> {
+            let reader = nest_rs_core::ambient::<Reader>().expect("a reader asks");
+            self.reading.send(reader.0).expect("the test reads it");
+            self.let_go.notified().await;
+            Ok(HashMap::new())
+        }
+    }
+
+    /// Two readers asking `held` in one operation, which owns the loader.
+    async fn asked_by_two(held: Held) {
+        let loader = data_loader(held, &batches());
+        let under =
+            |reader| nest_rs_core::with_ambient(Arc::new(Reader(reader)), loader.load_one(1));
+        let (_, _) = tokio::join!(under("ada"), under("bob"));
+    }
+
+    #[tokio::test]
+    async fn a_batch_whose_operation_is_gone_starts_no_read_for_the_next_reader() {
+        let (reading, mut read_for) = tokio::sync::mpsc::unbounded_channel();
+        let let_go = Arc::new(tokio::sync::Notify::new());
+        let mut operation = Box::pin(asked_by_two(Held {
+            reading,
+            let_go: Arc::clone(&let_go),
+        }));
+        tokio::select! {
+            () = &mut operation => panic!("no read is let go"),
+            first = read_for.recv() => assert!(first.is_some()),
+        }
+
+        drop(operation);
+        let_go.notify_one();
+
+        assert_eq!(read_for.recv().await, None, "nobody waits for the second");
+    }
+
+    #[tokio::test]
+    async fn a_batch_whose_operation_is_gone_before_it_starts_reads_nothing() {
+        let (reading, mut read_for) = tokio::sync::mpsc::unbounded_channel();
+        let mut operation = Box::pin(asked_by_two(Held {
+            reading,
+            let_go: Arc::default(),
+        }));
+        assert!(futures_util::poll!(&mut operation).is_pending());
+
+        drop(operation);
+
+        assert_eq!(read_for.recv().await, None);
     }
 }

@@ -228,10 +228,18 @@ async fn a_publish_notifies_its_org_and_mails_its_author_once_after_its_commit_a
     let author_id = Uuid::parse_str(&create_user(&app, &admin_a, "Author", &email).await)
         .expect("valid user uuid");
     let author_a = sign_as(&app, org_a, Role::Admin, author_id);
+    let conn = connection(app.container());
+    features::users::ActiveModel {
+        id: Set(author_id),
+        locale: Set(Some("fr".to_owned())),
+        ..Default::default()
+    }
+    .update(conn.as_ref())
+    .await
+    .expect("the author's language is saved");
 
     let launched = create_post(&app, &author_a, "Launch", "Big news").await;
     let refused = create_post(&app, &author_a, "Refused", "Never").await;
-    let conn = connection(app.container());
     features::posts::publication::ActiveModel {
         id: Set(Uuid::now_v7()),
         post_id: Set(Uuid::parse_str(&refused).expect("valid post uuid")),

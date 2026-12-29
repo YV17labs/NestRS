@@ -6,6 +6,7 @@ use nest_rs::authz::Action;
 use nest_rs::core::{Secret, error_message, hooks, injectable};
 use nest_rs::database::atomic;
 use nest_rs::graphql::dataloader;
+use nest_rs::i18n::current_locale;
 use nest_rs::pipes::validator::Validate;
 use nest_rs::seaorm::{
     Creatable, CreateModel, CrudService, Deletable, Insertion, Repo, RepoError, ServiceError,
@@ -259,7 +260,9 @@ pub(crate) fn prepare_new_user(
         ),
         None => None,
     };
-    Ok(active_for_new_user(input, org_id, password_hash))
+    let mut active = active_for_new_user(input, org_id, password_hash);
+    active.locale = Set(Some(current_locale().to_string()));
+    Ok(active)
 }
 
 pub(crate) fn verify_credentials(
@@ -344,6 +347,10 @@ fn group_users_by_name(names: &[String], rows: Vec<entity::Model>) -> HashMap<St
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use nest_rs::core::with_ambient;
+    use nest_rs::testing::locale;
     use sea_orm::ActiveModelTrait;
 
     use super::*;
@@ -357,6 +364,7 @@ mod tests {
             email: format!("{name}@example.com"),
             role: entity::UserRole::User,
             password_hash: None,
+            locale: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -494,6 +502,19 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_user_who_signs_up_is_written_to_in_the_language_they_did_it_in() {
+        let signing_up =
+            async { prepare_new_user(input("ada", "ada@example.com"), Uuid::now_v7(), None) };
+        let active = with_ambient(Arc::new(locale("fr")), signing_up)
+            .await
+            .expect("valid input");
+        assert_eq!(
+            active_into_get::<Option<String>>(&active, entity::Column::Locale).flatten(),
+            Some("fr".to_owned()),
+        );
+    }
+
     #[test]
     fn prepare_new_user_with_password_sets_an_argon2id_hash() {
         let org = Uuid::now_v7();
@@ -517,6 +538,7 @@ mod tests {
             email: "ada@example.com".into(),
             role: entity::UserRole::User,
             password_hash,
+            locale: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,

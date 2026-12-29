@@ -1,5 +1,6 @@
 //! [`RowFilter`] — which rows of a table a statement reaches, and what it may leave of them.
 
+use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
@@ -86,7 +87,16 @@ impl RowFilter {
 
     /// The columns of a row a write leaves that say whether it is kept.
     pub fn judged_by(&self) -> Vec<ColumnName> {
-        self.left.as_ref().unwrap_or(&self.own).columns()
+        self.leaves().columns()
+    }
+
+    /// Whether the values `set` sets say alone that a write leaving them is not kept.
+    pub fn excludes(&self, set: &Changeset) -> bool {
+        self.leaves().excludes(set)
+    }
+
+    fn leaves(&self) -> &ErasedCondition {
+        self.left.as_ref().unwrap_or(&self.own)
     }
 
     /// What a row a write leaves meets, apart from what it is reached by.

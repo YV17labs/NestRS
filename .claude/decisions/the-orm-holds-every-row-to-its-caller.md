@@ -63,6 +63,9 @@ of its builders and of `RowRules` says how each is written.
 - Each column set needs a grant that reaches the row and permits it. One that none permits is
   refused by its name, unsent. A null given by `.set` is a column set; a `None` in `NewPost` is one
   left unsaid, whose default the database gives, but a null where a row is met by it.
+- A value that alone puts the row out of its caller's scope is refused unsent
+  (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
+  violation would tell of a key held there. One policy putting it out is enough.
 - A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
   marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it
@@ -155,7 +158,10 @@ until someone reads it and does not see a right given later.
 Of what a caller learns:
 
 - A unique key held by a row out of reach is told by its violation. The way out is the app's, the
-  tenant in the key: `unique(org_id, slug)`.
+  tenant in the key, `unique(org_id, slug)`, for a write is refused unsent where a value it gives
+  puts the row out of an equality or a list its grants ask. What puts it out otherwise meets the
+  key first: a value the database computes or a trigger writes, one its column rounds, a date or a
+  document, and a grant asking anything else, a denial or a relation among them.
 - A key may point to a row its writer may not read, another tenant's or one just deleted, and so
   tells that it exists; a row inserted once the delete began stays live on a deleted parent.
   Closing it takes the parent locked `FOR KEY SHARE` in the insert itself, which is not built.

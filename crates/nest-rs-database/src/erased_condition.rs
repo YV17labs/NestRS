@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
 use crate::expression::Expr;
@@ -68,6 +69,12 @@ impl ErasedCondition {
         columns
     }
 
+    /// Whether the values `set` sets say alone that no row holding them meets it: that one of them is
+    /// not what it holds its column to. What it asks otherwise is the database's to say.
+    pub(crate) fn excludes(&self, set: &Changeset) -> bool {
+        self.0.excludes(set)
+    }
+
     /// The columns a row meeting it holds one value in, `pinned` with it, and in `other` those
     /// it asks anything else of.
     pub fn pins(&self, pinned: &mut Vec<(ColumnName, Value)>, other: &mut Vec<ColumnName>) {
@@ -92,6 +99,24 @@ impl Node {
             Self::Any(nodes) => nodes.iter().all(Self::is_never),
             Self::Not(node) => node.is_always(),
             Self::OfOld(node) => node.is_never(),
+            _ => false,
+        }
+    }
+
+    fn excludes(&self, set: &Changeset) -> bool {
+        let another = |column: &ColumnName, held: &[Value]| {
+            let set = set.kept_as_given(*column);
+            set.is_some_and(|set| !held.contains(set))
+        };
+        match self {
+            Self::Compare(Expr::Column(column), Op::Eq, Expr::Value(held)) => {
+                another(column, std::slice::from_ref(held))
+            }
+            Self::Compare(Expr::Column(column), Op::In, Expr::Value(Value::List(_, held))) => {
+                another(column, held)
+            }
+            Self::All(nodes) => nodes.iter().any(|node| node.excludes(set)),
+            Self::Any(nodes) => nodes.iter().all(|node| node.excludes(set)),
             _ => false,
         }
     }

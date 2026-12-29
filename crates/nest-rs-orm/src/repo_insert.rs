@@ -93,7 +93,8 @@ impl<E: Entity, W> RepoInsert<E, W> {
     /// their grants hold it to, then what they give.
     pub(crate) fn row(&self) -> Result<(RowFilter, Changeset), RepoError> {
         let entity = E::info();
-        let allowed = self.scope.writing(entity, &self.given.chosen(entity))?;
+        let chosen = self.given.chosen(entity);
+        let allowed = self.scope.writing(entity, &chosen)?;
         let Some(allowed) = allowed else {
             self.scope.barred(entity);
             return Err(RepoError::Forbidden {
@@ -124,6 +125,10 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 let unsaid: Vec<ColumnName> = unsaid.iter().map(|column| column.name).collect();
                 return Err(self.scope.undecided(entity, &unsaid));
             }
+        }
+        // Sent, it would meet the unique keys first, and tell of one held out of its caller's reach.
+        if allowed.excludes(&row) {
+            return Err(self.scope.outside(entity, &chosen));
         }
         Ok((allowed, row))
     }

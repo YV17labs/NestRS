@@ -9,7 +9,9 @@ use nest_rs_authz::__private::{
 };
 use nest_rs_authz::{Ability, Action, current_ability};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{ColumnName, EntityInfo, ErasedCondition, RowFilter, Value};
+use nest_rs_database::__private::{
+    Changeset, ColumnName, EntityInfo, ErasedCondition, RowFilter, Value,
+};
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::error::RepoError;
@@ -75,6 +77,22 @@ impl RepoScope {
             denying_all_rows(action, entity);
         }
         Ok(reached.filter(|reached| !reached.is_never()))
+    }
+
+    /// The rows of `entity` that `changes` may be written to, as [`writing`](Self::writing) says,
+    /// refused where its values alone put a row out of its caller's scope: sent, it would meet the
+    /// unique keys first, and tell of one held there.
+    pub(crate) fn changing(
+        self,
+        entity: &'static EntityInfo,
+        changes: &Changeset,
+    ) -> Result<Option<RowFilter>, RepoError> {
+        let columns = changes.columns();
+        let reached = self.writing(entity, &columns)?;
+        match &reached {
+            Some(reached) if reached.excludes(changes) => Err(self.outside(entity, &columns)),
+            _ => Ok(reached),
+        }
     }
 
     /// What the grants of its caller fill of a fresh row of `entity`: the columns marked for it,

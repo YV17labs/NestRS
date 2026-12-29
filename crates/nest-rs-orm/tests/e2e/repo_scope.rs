@@ -228,8 +228,11 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let change = |id| Repo::<Post>::update(id).set(Post::title, "New");
     let update = cases(&lab, || {
         let found = [110, 111, 120, 210].map(|id| change(id).statement());
+        // An org a grant refuses of itself is sent only where the database computes it.
         let left = [
-            change(110).set(Post::org_id, 2).statement(),
+            change(110)
+                .set(Post::org_id, expression!("{2_i64}" as i64))
+                .statement(),
             change(110).set(Post::author_id, 2).statement(),
         ];
         let sent = found
@@ -258,21 +261,23 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let mut many = many.await;
     let bounded = many.pop().expect("two of them");
     let insert = cases(&lab, || {
-        [(1, 1), (2, 1), (1, 2)]
-            .map(|(org, by)| inserted("new", org, by).statement())
+        [1, 2]
+            .map(|by| inserted("new", 1, by).statement())
             .into_iter()
             .collect()
     });
     let insert = insert.await;
     let upsert = cases(&lab, || {
         let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
-        let told = [("new", 1, 1), ("new", 2, 1), ("new", 1, 2), ("p110", 1, 1)];
+        let told = [("new", 1, 1), ("new", 1, 2), ("p110", 1, 1)];
         let told = told.map(|(slug, org, by)| met(slug, org, by).statement());
         // The post of another org's, of a deleted author's, and given away.
         let own = || met("p110", 1, 1).set(Post::title, "New");
         let others = ["p210", "p120"].map(|slug| met(slug, 1, 1).statement());
         let given = [
-            own().set(Post::org_id, 2).statement(),
+            own()
+                .set(Post::org_id, expression!("{2_i64}" as i64))
+                .statement(),
             own().set(Post::author_id, 2).statement(),
         ];
         let deleted = met("p111", 1, 1).statement();
@@ -634,7 +639,12 @@ async fn a_row_two_policies_hold_is_written_where_each_writes_it_and_would_still
             &["org_id"],
         )
         .await;
+        // Whichever policy holds it elsewhere, no slug held there is told.
+        let held = || new("p210").set(Post::org_id, 2);
+        refuses(&lab, org_and_author, first, held(), &["org_id"]).await;
         for by in [Some(3), None] {
+            let theirs = own().set(Post::slug, "p210").set(Post::author_id, by);
+            refuses(&lab, org_and_author, first, theirs, &["author_id"]).await;
             let given = own().set(Post::author_id, by);
             refuses(&lab, org_and_author, first, given, &["author_id"]).await;
             let given = every().set(Post::author_id, by);

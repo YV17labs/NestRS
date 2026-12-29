@@ -103,7 +103,7 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
                 entity, allowed, row, &self.key,
             ));
         }
-        let met = self.updating().writing(entity, &changes.columns())?;
+        let met = self.updating().changing(entity, &changes)?;
         changes.stamp(entity, entity.updated_at);
         let met = met.unwrap_or_else(RepoScope::nothing);
         let upsert = Statement::insert_or_update(entity, allowed, row, &self.key, met, changes);

@@ -94,7 +94,7 @@ impl<E: Entity> RepoUpdate<E, Set> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Option<Statement>, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes.clone());
-        let reached = self.scope.writing(entity, &changes.columns())?;
+        let reached = self.scope.changing(entity, &changes)?;
         Ok(reached.map(|reached| {
             if changes.is_empty() {
                 return Statement::rows(entity, reached, self.asked.clone());

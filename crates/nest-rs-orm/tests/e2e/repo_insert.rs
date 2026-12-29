@@ -1,7 +1,7 @@
 //! Covers `src/repo_insert.rs`, `src/repo_insert_or_existing.rs` and
 //! `src/repo_insert_or_update.rs`: what an insert keeps for its caller, and which row it meets.
 
-use nest_rs_authz::{Create, Read, Update};
+use nest_rs_authz::{Ability, Create, Read, Update};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
 use nest_rs_orm_macros::entity;
@@ -216,6 +216,52 @@ async fn an_upsert_inserts_what_its_caller_creates_and_changes_what_they_update(
         matches!(held, Err(Failed::Repo(RepoError::UniqueViolation(_)))),
         "{held:?}"
     );
+}
+
+/// Each write of a post by the slug `slug` that puts it in org 2.
+async fn moved(write: usize, slug: &str) -> Vec<String> {
+    let new = || post(slug, 1).set(Post::org_id, 2);
+    let met = || post("p110", 1).or_update(Post::slug);
+    match write {
+        0 => forbidden(new().await),
+        1 => forbidden(new().or_existing(Post::slug).await),
+        2 => forbidden(met().set(Post::slug, slug).set(Post::org_id, 2).await),
+        3 => {
+            let own = Repo::<Post>::update(110).set(Post::slug, slug);
+            forbidden(own.set(Post::org_id, 2).await)
+        }
+        _ => {
+            let own = Repo::<Post>::update_many(Post::id.eq(110)).set(Post::slug, slug);
+            forbidden(own.set(Post::org_id, 2).await)
+        }
+    }
+}
+
+/// Refused before it is sent, or the unique key the whole blog shares would tell of org 2's posts.
+#[tokio::test]
+async fn a_row_put_out_of_its_callers_scope_tells_no_key_held_there() {
+    let lab = Lab::holding(BLOG).await;
+    let one = || ability(|rules| drop(rules.tenant(1).can((Create, Update), Post)));
+    let several = || {
+        ability(|rules| {
+            for org in [1, 3] {
+                rules.tenant(org).can((Create, Update), Post);
+            }
+            let any = rules.can((Create, Update), Post);
+            drop(any.when(Post::org_id.is_in([1, 4])));
+        })
+    };
+    for caller in [one as fn() -> Ability, several] {
+        for slug in ["p210", "free"] {
+            for write in 0..5 {
+                let kept = unit(lab.pool(), For::Caller(caller()), async {
+                    assert_eq!(moved(write, slug).await, ["org_id"], "{write}, {slug}");
+                    Ok(())
+                });
+                assert!(matches!(kept.await, Err(Failed::Unit(_))));
+            }
+        }
+    }
 }
 
 /// A column its caller's grants withhold keeps what the database gives it.

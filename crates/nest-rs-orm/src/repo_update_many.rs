@@ -80,7 +80,7 @@ impl<E: Entity> RepoUpdateMany<E, Set> {
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Option<Statement>, RepoError> {
         let (entity, mut changes) = (E::info(), self.changes.clone());
-        let reached = self.scope.writing(entity, &changes.columns())?;
+        let reached = self.scope.changing(entity, &changes)?;
         Ok(reached.filter(|_| !changes.is_empty()).map(|reached| {
             changes.stamp(entity, entity.updated_at);
             Statement::update_many(entity, reached, self.asked.clone(), changes)

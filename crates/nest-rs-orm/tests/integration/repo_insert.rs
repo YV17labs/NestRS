@@ -4,7 +4,7 @@
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::Create;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{Statement, Value};
+use nest_rs_database::__private::{Condition, Statement, Value};
 use nest_rs_orm::__private::{Repo, RepoError, RepoInsert, unqualified};
 use nest_rs_orm_macros::entity;
 use nest_rs_testing::LogCapture;
@@ -84,12 +84,15 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
             r#"AND t1."status" = $9::text)) IS TRUE"#
         )
     );
-    // What its caller says is judged by the statement, and never overwritten.
+    // What its caller says is never overwritten: what no grant leaves is refused unsent.
     let given = Repo::insert(new()).set(Post::org_id, 8);
     let given = given.set(Post::author_id, None);
     let given = given.set(Post::status, PostStatus::Draft);
-    let given = sent(of_seven(author), given).await.expect("a statement");
-    assert_eq!(filled(&given), ["8", "null", "draft"]);
+    let refused = sent(of_seven(author), given).await.map(drop);
+    let Err(Failed::Repo(RepoError::Forbidden { columns, .. })) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(columns, ["org_id", "author_id", "status"]);
     // A default stands where no grant holds its column, and what one asks through a key leaves the
     // key held.
     let whole = sent(
@@ -106,16 +109,18 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
         ["7", "3", "DEFAULT"]
     );
     // Nor does one fill a key, nor a column with a default of its own.
-    let sent = unserved(
-        of_seven(|rules| {
-            let grant = rules.can(Create, Ticket).when(Ticket::priority.eq(2));
-            drop(grant.when(Ticket::id.eq(9)));
-        }),
-        async { Repo::<Ticket>::insert(NewTicket { title: "A".into() }).statement() },
-    );
-    let sent = sent.await.expect("a statement");
+    let ticket = |granted: Condition<Ticket>| {
+        let caller = of_seven(|rules| drop(rules.can(Create, Ticket).when(granted)));
+        let new = || Repo::<Ticket>::insert(NewTicket { title: "A".into() });
+        unserved(caller, async move { new().statement() })
+    };
+    let sent = ticket(Ticket::id.eq(9)).await.expect("a statement");
     assert!(sent.text().contains("VALUES (DEFAULT, "), "{}", sent.text());
-    assert!(matches!(sent.values()[1], Value::Int(1)));
+    let refused = ticket(Ticket::priority.eq(2)).await.map(drop);
+    assert!(
+        matches!(refused, Err(Failed::Repo(RepoError::Forbidden { .. }))),
+        "its default is 1: {refused:?}"
+    );
 }
 
 #[tokio::test]

@@ -92,6 +92,26 @@ impl Changeset {
         }
     }
 
+    /// The value it sets `column` to, where its column holds it as it is: one that rounds may hold
+    /// another.
+    pub(crate) fn kept_as_given(&self, column: ColumnName) -> Option<&Value> {
+        let whole =
+            |change: &&Change| change.said && change.column == column && change.keys.is_empty();
+        match &self.changes.iter().find(whole)?.to {
+            Expr::Value(
+                value @ (Value::Null(_)
+                | Value::Uuid(_)
+                | Value::Text(_)
+                | Value::Label(..)
+                | Value::SmallInt(_)
+                | Value::Int(_)
+                | Value::BigInt(_)
+                | Value::Bool(_)),
+            ) => Some(value),
+            _ => None,
+        }
+    }
+
     /// The columns of `entity` at `places` become this instant.
     pub fn stamp(&mut self, entity: &EntityInfo, places: impl IntoIterator<Item = usize>) {
         let now = Timestamp::now();

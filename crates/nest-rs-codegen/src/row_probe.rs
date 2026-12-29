@@ -137,12 +137,14 @@ fn arguments<'a>(arguments: &'a PathArguments, asked: &mut Vec<&'a Type>) {
 }
 
 /// Whether `ty` can be written in a function of its own, its lifetimes read as `'static`: it
-/// infers nothing and holds no `impl` or `dyn`.
+/// infers nothing and holds no `impl`, `dyn` or `for<…>`, which declares its own.
 fn nameable(ty: &Type) -> bool {
     fn walk(tokens: TokenStream) -> bool {
         tokens.into_iter().all(|token| match token {
             TokenTree::Group(group) => walk(group.stream()),
-            TokenTree::Ident(ident) => !["_", "impl", "dyn"].iter().any(|word| ident == word),
+            TokenTree::Ident(ident) => {
+                !["_", "impl", "dyn", "for"].iter().any(|word| ident == word)
+            }
             _ => true,
         })
     }
@@ -201,6 +203,12 @@ mod tests {
         );
         let ty: Type = parse_quote!(&'static str);
         assert_eq!(asked(&ty), ["str"]);
+    }
+
+    #[test]
+    fn a_type_declaring_a_lifetime_of_its_own_is_asked_through_its_arguments() {
+        let ty: Type = parse_quote!(Json<Tagged<Post, for<'a> fn(&'a str)>>);
+        assert_eq!(asked(&ty), ["Post"]);
     }
 
     #[test]

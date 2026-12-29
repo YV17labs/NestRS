@@ -26,6 +26,8 @@ mod secret {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+use std::borrow::Cow;
+
 use nest_rs::http::{Created, HttpError, Json, Paginated, controller, routes};
 
 type Rows = Vec<secret::Model>;
@@ -33,6 +35,8 @@ type Rows = Vec<secret::Model>;
 type Page = Paginated<Json<Rows>>;
 
 type Answer<T> = Result<Created<Json<Vec<(T, secret::Model)>>>, HttpError>;
+
+type Lent<'a> = Cow<'a, [secret::Model]>;
 
 #[controller(path = "/secrets")]
 pub struct SecretsController;
@@ -54,6 +58,12 @@ impl SecretsController {
     #[post("/")]
     #[public]
     async fn create(&self) -> Answer<String> {
+        loop {}
+    }
+
+    #[get("/lent")]
+    #[public]
+    fn lent(&self) -> Json<Lent<'_>> {
         loop {}
     }
 }

@@ -11,6 +11,7 @@
 //! `sea_orm::ModelTrait`, and its bound names the fix. A build without `sea-orm` holds
 //! no row, and the fallback answers alone.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -116,6 +117,7 @@ holds! {
     [T: ?Sized] Box<T> => T;
     [T: ?Sized] Arc<T> => T;
     [T: ?Sized] &'static T => T;
+    [T: ?Sized + ToOwned] Cow<'static, T> => T;
     [P] Pin<P> => P;
     [K, V, S] HashMap<K, V, S> => V;
     [K, V] BTreeMap<K, V> => V;

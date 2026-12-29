@@ -752,6 +752,7 @@ GraphQL stream a type names is asked of its item, `Pin<Box<_>>` being fundamenta
 of a misuse spelled out, told at the row and at what holds it, since telling them apart
 would read the spelling.
 
-**Left, review's:** a DTO's field, an app's own generic wrapper, `Cow`, a map's key, and what
-stands past the sixteenth type. A type of the app's says nothing of what it holds until a
-decorator is written on it.
+**Left, review's:** a DTO's field, an app's own generic wrapper, a map's key, and what stands
+past the sixteenth type. A type of the app's says nothing of what it holds until a decorator is
+written on it. A type declaring a lifetime of its own, `for<'a> fn(&'a T)`, cannot be named in
+the probe, so it is asked through the types it spells.

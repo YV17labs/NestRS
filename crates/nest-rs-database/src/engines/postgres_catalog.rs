@@ -116,7 +116,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         FROM pg_constraint k
         JOIN pg_class f ON f.oid = k.confrelid
         JOIN pg_namespace s ON s.oid = f.relnamespace
-        WHERE k.conrelid = c.oid AND k.contype = 'f'),
+        WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conenforced),
     'denied', ARRAY(
         SELECT way FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) way
         WHERE CASE way WHEN 'DELETE' THEN NOT has_table_privilege(c.oid, way)

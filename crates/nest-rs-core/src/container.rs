@@ -8,6 +8,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -17,7 +18,7 @@ use crate::access::{
     ModuleDescriptor, ProviderDescriptor, reachable_descriptors, scoped_cycle, singleton_cycle,
     unbuilt_cause,
 };
-use crate::close::InstallRecord;
+use crate::close::{InstallRecord, Reads};
 use crate::cycle_guard::{BuildStack, Cycle, CycleGuard};
 use crate::error::FactoryKind;
 use crate::factory_inputs::FactoryInputs;
@@ -317,7 +318,6 @@ impl Default for Container {
 }
 
 fn next_container_id() -> ContainerId {
-    use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     ContainerId(NEXT.fetch_add(1, Ordering::Relaxed))
 }
@@ -525,13 +525,14 @@ pub struct ContainerBuilder {
     /// The checks a seed of a factory's output passes before anything reads
     /// it, by the output's type ([`__private::check_seed`]).
     seed_checks: HashMap<TypeId, SeedCheck>,
-    /// Every type in the order its first registration installed it, the
-    /// reverse of which the closes run in, what a factory declared it reads aside
-    /// ([`install_order`](Self::install_order)).
+    /// Every type in the order its first registration installed it.
     installed: Vec<TypeId>,
-    /// What each factory that ran declared it reads, by each key it provides, in the order
-    /// they ran: what it provides closes before any of it.
-    factory_inputs: Vec<(TypeId, Vec<TypeId>)>,
+    /// What each factory that ran, and each provider a module lists, says it reads.
+    reads: Vec<Reads>,
+    /// Whether the `register` running now took a snapshot, whose reads nothing shows.
+    snapshot_taken: AtomicBool,
+    /// The types a `register` installed after it took one.
+    read_unseen: HashSet<TypeId>,
 }
 
 /// A provider a `#[module]`'s register step built without some of its
@@ -814,8 +815,12 @@ impl ContainerBuilder {
     /// Note the registration of `T` under `scope` by whatever is registering
     /// now ([`note`](Self::note)).
     fn record<T: ?Sized + 'static>(&mut self, scope: ProviderScope) {
-        if self.note(TypeId::of::<T>(), std::any::type_name::<T>(), scope) {
-            self.installed.push(TypeId::of::<T>());
+        let key = TypeId::of::<T>();
+        if self.note(key, std::any::type_name::<T>(), scope) {
+            self.installed.push(key);
+            if *self.snapshot_taken.get_mut() {
+                self.read_unseen.insert(key);
+            }
         }
     }
 
@@ -860,36 +865,27 @@ impl ContainerBuilder {
         }
     }
 
-    /// Note that a factory about to run reads `after` for what it `provides`.
-    pub(crate) fn note_inputs(&mut self, provides: &[TypeId], after: &[TypeId]) {
-        for key in provides {
-            // A trait object bound off the output closes before the output.
-            let inputs = after.iter().chain(provides.first()).copied().collect();
-            self.factory_inputs.push((*key, inputs));
-        }
+    /// Note what the factory or the listed provider registering `provides` says it reads.
+    pub(crate) fn note_reads(&mut self, provides: Vec<TypeId>, inputs: Vec<TypeId>) {
+        self.reads.push(Reads { provides, inputs });
     }
 
-    /// The order the types were installed in, each factory's output moved past what the
-    /// factory declared it reads: a provider a module lists is built once every factory
-    /// ran, and what reads one closes before it all the same.
-    fn install_order(&self) -> Vec<TypeId> {
-        let mut order = self.installed.clone();
-        for (output, inputs) in &self.factory_inputs {
-            let at = |id: &TypeId| order.iter().position(|it| it == id);
-            let last = inputs.iter().filter_map(at).max();
-            if let (Some(from), Some(to)) = (at(output), last)
-                && from < to
-            {
-                order.remove(from);
-                order.insert(to, *output);
-            }
+    /// Note what each provider the app lists injects, `linked` being every module the
+    /// binary links.
+    pub(crate) fn note_listed_reads(mut self, linked: &[&ModuleDescriptor]) -> Self {
+        let listed: Vec<_> = self.collected_providers(linked).collect();
+        let doubled = self.doubled(listed.iter().copied());
+        for it in listed {
+            let also = (it.also_provides)().into_iter().map(|(key, _)| key);
+            let provides = [(it.provider)(), (it.provides)()].into_iter().chain(also);
+            let inputs = it.asks_for(&doubled).into_iter().map(|(key, ..)| key);
+            self.note_reads(provides.collect(), inputs.collect());
         }
-        order
+        self
     }
 
-    /// What the close step reads off the registrations so far: the order each
-    /// type was installed in, a factory's output past what the factory declared it
-    /// reads, and the types the app handed in rather than a module opening them —
+    /// What the close step reads off the registrations so far: the order the closes run
+    /// back through, and the types the app handed in rather than a module opening them —
     /// what it seeded before any root was entered, and what a test overrode.
     pub(crate) fn install_record(&self) -> InstallRecord {
         let handed_in = self
@@ -899,7 +895,7 @@ impl ContainerBuilder {
             .map(|(id, _)| *id)
             .chain(self.overrides.iter().map(|o| o.key))
             .collect();
-        InstallRecord::new(&self.install_order(), handed_in)
+        InstallRecord::new(&self.installed, &self.reads, &self.read_unseen, handed_in)
     }
 
     /// Run `steps` — a factory's output and the trait objects bound off it —
@@ -1101,10 +1097,11 @@ impl ContainerBuilder {
 
     /// Close the `T` this module opened once the app ends: after every shutdown
     /// hook, the `T` installed last closing first, within what the hooks left of
-    /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory provides closes before
-    /// everything it declared it reads ([`FactoryInputs`]), whatever the import order:
-    /// a client opened over a pool before the pool, one over a provider a module lists
-    /// before that provider and all it injects.
+    /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory opened closes before all it
+    /// declared it reads ([`FactoryInputs`]), and a provider a module lists before all it
+    /// injects, whatever the import order: a client over a pool before the pool. What a
+    /// `register` built after a [`snapshot`](Self::snapshot) declares nothing: it closes
+    /// before all that was there, and is named at `warn` where that may be too soon.
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not
@@ -1257,8 +1254,16 @@ impl ContainerBuilder {
             }
         }
         if self.phase == Phase::Register && self.registered_modules.insert(id) {
-            self = M::register(self, Registering::new());
+            self = self.reading_apart(|builder| M::register(builder, Registering::new()));
         }
+        self
+    }
+
+    /// Run one module's `register`, its snapshots told from those of the module importing it.
+    fn reading_apart(mut self, register: impl FnOnce(Self) -> Self) -> Self {
+        let outer = std::mem::take(&mut self.snapshot_taken);
+        self = register(self);
+        self.snapshot_taken = outer;
         self
     }
 
@@ -2022,6 +2027,7 @@ impl ContainerBuilder {
     ///
     /// Deep-clones four maps per call, so boot is O(n²) in provider count.
     pub fn snapshot(&self) -> Container {
+        self.snapshot_taken.store(true, Ordering::Relaxed);
         Container {
             id: next_container_id(),
             providers: Arc::new(self.providers.clone()),
@@ -2163,7 +2169,7 @@ pub(crate) mod __private {
         index: usize,
     ) -> ContainerBuilder {
         match builder.dynamic_registrars.remove(&(module, index)) {
-            Some(registrar) => registrar(builder),
+            Some(registrar) => builder.reading_apart(registrar),
             None => {
                 let site = builder.declaring_site();
                 builder.refuse(crate::error::UncollectedImportError { site })

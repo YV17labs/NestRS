@@ -983,7 +983,8 @@ async fn assemble(
     let reached = reachable_descriptors(&descriptors, &ids);
     let builder = builder
         .yield_to_listed(&descriptors)
-        .build_beside_seats(&descriptors);
+        .build_beside_seats(&descriptors)
+        .note_listed_reads(&descriptors);
     *slot = crate::injected_factory::queue_injected(builder, &reached)
         .provide(ModuleFolders::from_descriptors(&descriptors, &reached));
     check_contested_declarations(slot)?;
@@ -1016,7 +1017,7 @@ async fn assemble(
             }
             Box::new(move |builder| builder.stand_down(id))
         } else {
-            slot.note_inputs(&queued.provides, &queued.after);
+            slot.note_reads(queued.provides.clone(), queued.after);
             let (type_name, reads) = (queued.name, queued.reads);
             let step = if reads {
                 BootStep::Read { type_name }
@@ -1060,7 +1061,9 @@ async fn assemble(
 
     let sealed = seal(slot, &descriptors, &roots, &global)?;
     let installed = slot.install_record();
-    Ok((sealed.provide(std::mem::take(slot)).freeze(), installed))
+    let container = sealed.provide(std::mem::take(slot)).freeze();
+    crate::close::report_unsure(&container, &installed);
+    Ok((container, installed))
 }
 
 /// Close what a boot that never became an app opened, within the shutdown

@@ -2,12 +2,13 @@
 //! shutdown hook, last opened first, within the hooks' budget, and the
 //! container's drop after them is bounded too.
 
+use std::any::TypeId;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nest_rs_core::{
-    App, ContainerBuilder, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT, StopCause, hooks,
-    injectable, module, target,
+    App, ContainerBuilder, DynamicModule, Module, Registering, SHUTDOWN_HOOKS_TIMEOUT, StopCause,
+    hooks, injectable, module, target,
 };
 use nest_rs_testing::LogCapture;
 
@@ -475,4 +476,210 @@ async fn what_a_factory_opened_over_a_listed_provider_closes_before_all_that_pro
         let closed = std::mem::take(&mut *OVER_LISTED.lock().expect("log mutex is not poisoned"));
         assert_eq!(closed, ["Digest closed", "Client closed", "Link closed"]);
     }
+}
+
+static BY_WHAT_WAS_READ: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// `builder` closing `T`, which says `entry`.
+fn saying<T: Send + Sync + 'static>(
+    builder: ContainerBuilder,
+    entry: &'static str,
+) -> ContainerBuilder {
+    builder.provide_close::<T, _, _>(move |_| async move {
+        BY_WHAT_WAS_READ
+            .lock()
+            .expect("log mutex is not poisoned")
+            .push(entry);
+        Ok(())
+    })
+}
+
+trait Inner: Send + Sync {}
+trait Outer: Send + Sync {}
+
+struct InnerClient;
+struct OuterClient;
+
+/// Two clients, each opened over a provider the app lists.
+struct ClientsModule;
+
+impl Module for ClientsModule {
+    fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
+        let builder = builder
+            .provide_factory_after::<OuterClient, (Arc<dyn Outer>,), _, _>(|_| async {
+                Ok(OuterClient)
+            })
+            .provide_factory_after::<InnerClient, (Arc<dyn Inner>,), _, _>(|_| async {
+                Ok(InnerClient)
+            });
+        saying::<InnerClient>(saying::<OuterClient>(builder, "OuterClient"), "InnerClient")
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        saying::<InnerWire>(saying::<OuterWire>(builder, "OuterWire"), "InnerWire")
+    }
+}
+
+#[injectable]
+struct OuterWire {
+    #[inject]
+    _over: Arc<InnerClient>,
+}
+
+impl Outer for OuterWire {}
+
+#[injectable]
+#[derive(Default)]
+struct InnerWire;
+
+impl Inner for InnerWire {}
+
+#[module(imports = [ClientsModule], providers = [OuterWire as dyn Outer])]
+struct OuterWireModule;
+
+#[module(providers = [InnerWire as dyn Inner])]
+struct InnerWireModule;
+
+struct Report;
+
+/// Builds its report over the outer client in a `register`, which declares nothing.
+struct ReportSetup;
+
+impl ReportSetup {
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl DynamicModule for ReportSetup {
+    fn module() -> TypeId {
+        TypeId::of::<Self>()
+    }
+
+    fn register(self, builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let read = builder.snapshot().get::<OuterClient>();
+        assert!(read.is_some(), "the client is open before any `register`");
+        saying::<Report>(builder.provide(Report), "Report")
+    }
+}
+
+#[module(imports = [ClientsModule, ReportSetup::new(), OuterWireModule, InnerWireModule])]
+struct ReadByListedModule;
+
+#[tokio::test]
+async fn what_a_listed_provider_or_a_register_read_closes_after_it() {
+    let logs = LogCapture::install();
+
+    App::builder()
+        .module::<ReadByListedModule>()
+        .build()
+        .await
+        .expect("boots")
+        .close()
+        .await;
+
+    assert_eq!(
+        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
+        [
+            "Report",
+            "OuterClient",
+            "OuterWire",
+            "InnerClient",
+            "InnerWire",
+        ],
+    );
+    logs.expect_none(target::LIFECYCLE, ORDER_UNKNOWN);
+}
+
+const ORDER_UNKNOWN: &str = "nothing says what this resource was built from, so it may close \
+                             before what still reads it: list it in a module's `providers`, or \
+                             queue it with `provide_factory_after`";
+
+struct Channel;
+
+/// Builds a channel over the inner client, which nothing says.
+struct ChannelModule;
+
+impl Module for ChannelModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let read = builder.snapshot().get::<InnerClient>();
+        assert!(read.is_some(), "the client is open before any `register`");
+        saying::<Channel>(builder.provide(Channel), "Channel")
+    }
+}
+
+struct Counter;
+
+/// Builds a counter out of nothing.
+struct CounterSetup;
+
+impl CounterSetup {
+    fn new() -> Self {
+        Self
+    }
+}
+
+impl DynamicModule for CounterSetup {
+    fn module() -> TypeId {
+        TypeId::of::<Self>()
+    }
+
+    fn register(self, builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        saying::<Counter>(builder.provide(Counter), "Counter")
+    }
+}
+
+struct Gauge;
+
+/// Builds a gauge out of nothing, once the channel's module registered.
+struct GaugeModule;
+
+impl Module for GaugeModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        let builder = builder.import::<ChannelModule>();
+        saying::<Gauge>(builder.provide(Gauge), "Gauge")
+    }
+}
+
+#[injectable]
+struct ChannelWire {
+    #[inject]
+    _channel: Arc<Channel>,
+}
+
+impl Outer for ChannelWire {}
+
+#[module(
+    imports = [ClientsModule, ReportSetup::new(), CounterSetup::new(), GaugeModule],
+    providers = [ChannelWire as dyn Outer],
+)]
+struct ReadByHandModule;
+
+#[tokio::test]
+async fn a_register_that_read_what_nothing_shows_is_named_where_its_close_may_come_too_soon() {
+    let logs = LogCapture::install();
+
+    App::builder()
+        .module::<ReadByHandModule>()
+        .build()
+        .await
+        .expect("boots")
+        .close()
+        .await;
+
+    assert_eq!(
+        *BY_WHAT_WAS_READ.lock().expect("log mutex is not poisoned"),
+        [
+            "Report",
+            "OuterClient",
+            "Channel",
+            "Gauge",
+            "Counter",
+            "InnerClient"
+        ],
+        "the channel outlives the client whose wire injects it, and the report is the guess",
+    );
+    let unsure = logs.expect_one(target::LIFECYCLE, ORDER_UNKNOWN);
+    assert_eq!(unsure.level, "warn");
+    assert_eq!(unsure.field("close").as_deref(), Some("Report"));
 }

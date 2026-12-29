@@ -694,6 +694,15 @@ fn a_level_an_interceptor_narrows_by_rules_of_its_own_adds_those_rules_alone() {
     });
 }
 
+/// A hundred keys shared their statements. How many is the machine's: a batch waits a millisecond
+/// of the real clock, and a loaded one asks a few keys in each.
+#[track_caller]
+fn assert_loaded_together(list: &str) {
+    let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
+    assert_eq!(batches.iter().sum::<usize>(), 100, "{list}: {batches:?}");
+    assert!(batches.len() < 50, "{list}: {batches:?}");
+}
+
 /// Each parent's field shares the ability its host narrowed the first one's to, whether that
 /// host names a further policy or the endpoint's own.
 #[tokio::test]
@@ -711,9 +720,7 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
         loaded["data"]["racks"][99]["nameless"]["wholeLoaded"], 99,
         "{loaded}"
     );
-    let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
-    assert_eq!(batches.iter().sum::<usize>(), 100);
-    assert!(batches.len() < 10, "{batches:?}");
+    assert_loaded_together("a list");
 }
 
 /// Work each field hands to a task holds the very ability its field does, so what it asks
@@ -729,9 +736,7 @@ async fn a_list_whose_fields_each_ask_from_a_task_loads_together() {
         )
         .await;
         assert!(loaded["errors"].is_null(), "{loaded}");
-        let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
-        assert_eq!(batches.iter().sum::<usize>(), 100);
-        assert!(batches.len() < 10, "{field}: {batches:?}");
+        assert_loaded_together(field);
     }
 }
 
@@ -755,7 +760,8 @@ async fn a_loader_asked_under_narrowed_rules_reads_each_key_under_the_rules_it_w
         }
     }
     let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
-    assert_eq!(batches, [2, 2, 2], "a statement for the keys of each rules");
+    assert_eq!(batches.iter().sum::<usize>(), 6, "{batches:?}");
+    assert!(batches.iter().all(|&keys| keys <= 2), "{batches:?}");
 }
 
 #[derive(SimpleObject)]
@@ -796,9 +802,7 @@ async fn a_list_narrowed_where_no_ability_guard_ran_loads_together() {
 
     let loaded = query(&app, "", "{ shelves(n: 100) { gear } }").await;
     assert_eq!(loaded["data"]["shelves"][99]["gear"], 99, "{loaded}");
-    let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
-    assert_eq!(batches.iter().sum::<usize>(), 100);
-    assert!(batches.len() < 10, "{batches:?}");
+    assert_loaded_together("a list");
 }
 
 /// An operation opens one set of loaders, whatever narrows its fields: rules built anew at

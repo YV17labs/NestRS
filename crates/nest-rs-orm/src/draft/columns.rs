@@ -283,7 +283,7 @@ pub(super) fn loosen(reading: &Reading, table: &Name, column: &str, read: bool) 
 /// domain's.
 pub(super) fn drop_default(reading: &Reading, table: &Name, column: &str) -> Option<Piece> {
     let names = reading.names();
-    let held = reading.standing.table(table)?.column(column)?;
+    let held = reading.standing.column(table, column)?;
     let default = held.default.as_deref().map(literal)?;
     let alter = format!(
         "ALTER TABLE {} ALTER COLUMN {}",
@@ -416,8 +416,7 @@ pub(super) fn drop(reading: &Reading, table: &Name, column: &str) -> Piece {
 
 /// The line naming what Postgres drops with `column`, where it does.
 fn leaves(reading: &Reading, table: &Name, column: &str) -> Vec<String> {
-    let table = reading.standing.table(table);
-    let held = table.and_then(|table| table.column(column));
+    let held = reading.standing.column(table, column);
     let leaves = held.map_or(&[][..], |held| &held.leaves_with);
     let line = (!leaves.is_empty()).then(|| format!("leaves with it: {}", leaves.join(", ")));
     line.iter().map(|line| note(line)).collect()
@@ -461,8 +460,7 @@ pub(super) fn retype(
         entity.columns[place].sql.to_string(),
     );
     let to = written_type(reading, sql);
-    let standing = reading.standing.table(table);
-    let standing = standing.and_then(|table| table.column(&column));
+    let standing = reading.standing.column(table, &column);
     let from = standing.map_or(held, |column| &column.sql);
     let default = standing.and_then(|column| column.default.as_deref());
     let renewed = default.filter(|_| Cast::renews_a_default(held, &said));

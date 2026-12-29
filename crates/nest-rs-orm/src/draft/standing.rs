@@ -97,6 +97,21 @@ impl Standing {
         self.tables.iter().find(|table| table.name == *name)
     }
 
+    pub(super) fn column(&self, table: &Name, name: &str) -> Option<&StandingColumn> {
+        let mut columns = self.table(table)?.columns.iter();
+        columns.find(|column| column.name == name)
+    }
+
+    pub(super) fn index(&self, table: &Name, name: &str) -> Option<&StandingIndex> {
+        let mut indexes = self.table(table)?.indexes.iter();
+        indexes.find(|index| index.name == name)
+    }
+
+    pub(super) fn foreign_key(&self, table: &Name, name: &str) -> Option<&StandingKey> {
+        let mut keys = self.table(table)?.foreign_keys.iter();
+        keys.find(|key| key.name == name)
+    }
+
     pub(super) fn of_type(&self, name: &Name) -> Option<&StandingType> {
         self.types.iter().find(|one| one.name == *name)
     }
@@ -126,20 +141,6 @@ impl Standing {
     /// Where a field's type of labels stands, or is to.
     pub(super) fn type_of(&self, written: &str) -> Name {
         self.place(written, |name| self.of_type(name).is_some())
-    }
-}
-
-impl StandingTable {
-    pub(super) fn column(&self, name: &str) -> Option<&StandingColumn> {
-        self.columns.iter().find(|column| column.name == name)
-    }
-
-    pub(super) fn index(&self, name: &str) -> Option<&StandingIndex> {
-        self.indexes.iter().find(|index| index.name == name)
-    }
-
-    pub(super) fn foreign_key(&self, name: &str) -> Option<&StandingKey> {
-        self.foreign_keys.iter().find(|key| key.name == name)
     }
 }
 

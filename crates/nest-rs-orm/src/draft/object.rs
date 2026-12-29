@@ -2,6 +2,7 @@
 
 use super::names::Name;
 use super::rehearsal::Reading;
+use super::standing::StandingKey;
 
 /// One thing that stands. In the order they are dropped in: what goes with another comes before it.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -25,6 +26,57 @@ impl Object {
             Self::Label(..) => "label",
             Self::Type(_) => "type",
         }
+    }
+
+    pub(super) fn stands(&self, reading: &Reading) -> bool {
+        let standing = &reading.standing;
+        match self {
+            // A view may bear the name.
+            Self::Table(name) => standing.taken.contains(name),
+            Self::Type(name) => standing.of_type(name).is_some(),
+            Self::Label(name, label) => {
+                let held = standing.of_type(name);
+                held.is_some_and(|held| held.labels.contains(label))
+            }
+            Self::Column(table, name) => standing.column(table, name).is_some(),
+            Self::Index(table, name) => standing.index(table, name).is_some(),
+            Self::ForeignKey(table, name) => standing.foreign_key(table, name).is_some(),
+        }
+    }
+
+    /// What keeps it: each thing whose leaving frees it, and what is said where none leaves.
+    pub(super) fn held(&self, reading: &Reading) -> Option<(Vec<Self>, String)> {
+        let standing = &reading.standing;
+        let said = |of: &Self| of.said(reading);
+        if let Self::Type(name) = self {
+            let stored = standing.of_type(name)?.stored_in.first()?;
+            let column = Self::Column(stored.table.clone(), stored.column.clone());
+            let first = said(&column);
+            let why = format!("{first} is stored in it. Drop that first: --drop {first}");
+            return Some((vec![column, Self::Table(stored.table.clone())], why));
+        }
+        let (Self::Table(to) | Self::Column(to, _) | Self::Index(to, _)) = self else {
+            return None;
+        };
+        standing.tables.iter().find_map(|from| {
+            let own = from.name == *to;
+            let holds = |key: &&StandingKey| match self {
+                _ if key.to != *to => false,
+                Self::Column(_, name) => {
+                    key.targets.contains(name) && !(own && key.columns.contains(name))
+                }
+                Self::Index(_, name) => key.index == *name,
+                _ => !own,
+            };
+            let key = from.foreign_keys.iter().find(holds)?;
+            let columns = key.columns.iter();
+            let mut first = vec![Self::ForeignKey(from.name.clone(), key.name.clone())];
+            first.extend(columns.map(|column| Self::Column(from.name.clone(), column.clone())));
+            let (key, column) = (said(&first[0]), first.get(1).map(said).unwrap_or_default());
+            first.push(Self::Table(from.name.clone()));
+            let why = format!("{column} points at it. Drop that first: --drop {key}");
+            Some((first, why))
+        })
     }
 
     /// Each of them.

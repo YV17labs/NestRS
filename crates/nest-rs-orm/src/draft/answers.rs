@@ -12,7 +12,6 @@ use super::outcome::Kept;
 use super::piece::Piece;
 use super::question::{Asking, Question};
 use super::rehearsal::Played;
-use super::standing::StandingKey;
 use super::{columns, foreign_keys, indexes, labels, tables};
 use crate::ended::Ended;
 
@@ -169,7 +168,12 @@ impl Drafting {
                         keep(Object::Column(name(), column.clone()), note);
                     }
                     Leftover::Index(index) => {
-                        let Some(held) = table.index(index).filter(|held| held.plain) else {
+                        let Some(held) = self
+                            .reading
+                            .standing
+                            .index(&table.name, index)
+                            .filter(|held| held.plain)
+                        else {
                             continue;
                         };
                         if !held.primary && !held.columns.iter().any(goes) {
@@ -178,7 +182,7 @@ impl Drafting {
                         }
                     }
                     Leftover::ForeignKey(key) => {
-                        let held = table.foreign_key(key);
+                        let held = self.reading.standing.foreign_key(&table.name, key);
                         if held.is_some_and(|held| !held.columns.iter().any(goes)) {
                             let note = "it still refuses a row that points at nothing";
                             keep(Object::ForeignKey(name(), key.clone()), Some(note));
@@ -264,7 +268,7 @@ impl Drafting {
         }
         let may = self.may_become(&of, &to);
         may.map_err(|why| self.refused(nth, why))?;
-        if self.stands(&to) {
+        if to.stands(&self.reading) {
             self.free(nth, &to).await?;
         }
         let mut pieces = Vec::new();
@@ -352,7 +356,7 @@ impl Drafting {
                 read.then_some(said.by.0)
             }
             Object::Index(table, name) => {
-                let held = self.reading.standing.table(table)?.index(name)?;
+                let held = self.reading.standing.index(table, name)?;
                 let of = self.reading.entities_of(table);
                 // Another that does its work is built before it leaves.
                 let said = needed(of).iter().any(|index| {
@@ -372,30 +376,6 @@ impl Drafting {
         entity.map(|entity| entity.name)
     }
 
-    fn stands(&self, one: &Object) -> bool {
-        let standing = &self.reading.standing;
-        match one {
-            Object::Table(name) => standing.taken.contains(name),
-            Object::Type(name) => standing.of_type(name).is_some(),
-            Object::Label(name, label) => {
-                let held = standing.of_type(name);
-                held.is_some_and(|held| held.labels.contains(label))
-            }
-            Object::Column(table, name) => {
-                let table = standing.table(table);
-                table.is_some_and(|table| table.column(name).is_some())
-            }
-            Object::Index(table, name) => {
-                let table = standing.table(table);
-                table.is_some_and(|table| table.index(name).is_some())
-            }
-            Object::ForeignKey(table, name) => {
-                let table = standing.table(table);
-                table.is_some_and(|table| table.foreign_key(name).is_some())
-            }
-        }
-    }
-
     /// Drop `held`, whose name the rename `nth` takes, where the developer said it leaves.
     async fn free(&mut self, nth: usize, held: &Object) -> Result<(), Ended> {
         let Some(dropped) = self.leaving(held) else {
@@ -413,8 +393,7 @@ impl Drafting {
     fn is_free(&self, nth: usize, of: &Object) -> Result<(), Ended> {
         if let (Object::Index(table, name), Answer::Drop(_)) = (of, &self.answers.given[nth].answer)
         {
-            let standing = self.reading.standing.table(table);
-            let index = standing.and_then(|table| table.index(name));
+            let index = self.reading.standing.index(table, name);
             if index.is_some_and(|index| index.primary) {
                 let entities = self.reading.entities_of(table);
                 let of = match entities {
@@ -445,41 +424,6 @@ impl Drafting {
         })
     }
 
-    /// What keeps `of`: each thing whose leaving frees it, and what is said where none leaves.
-    fn held(&self, of: &Object) -> Option<(Vec<Object>, String)> {
-        let standing = &self.reading.standing;
-        let said = |of: &Object| of.said(&self.reading);
-        if let Object::Type(name) = of {
-            let stored = standing.of_type(name)?.stored_in.first()?;
-            let column = Object::Column(stored.table.clone(), stored.column.clone());
-            let first = said(&column);
-            let why = format!("{first} is stored in it. Drop that first: --drop {first}");
-            return Some((vec![column, Object::Table(stored.table.clone())], why));
-        }
-        let (Object::Table(to) | Object::Column(to, _) | Object::Index(to, _)) = of else {
-            return None;
-        };
-        standing.tables.iter().find_map(|from| {
-            let own = from.name == *to;
-            let holds = |key: &&StandingKey| match of {
-                _ if key.to != *to => false,
-                Object::Column(_, name) => {
-                    key.targets.contains(name) && !(own && key.columns.contains(name))
-                }
-                Object::Index(_, name) => key.index == *name,
-                _ => !own,
-            };
-            let key = from.foreign_keys.iter().find(holds)?;
-            let columns = key.columns.iter();
-            let mut first = vec![Object::ForeignKey(from.name.clone(), key.name.clone())];
-            first.extend(columns.map(|column| Object::Column(from.name.clone(), column.clone())));
-            let (key, column) = (said(&first[0]), first.get(1).map(said).unwrap_or_default());
-            first.push(Object::Table(from.name.clone()));
-            let why = format!("{column} points at it. Drop that first: --drop {key}");
-            Some((first, why))
-        })
-    }
-
     /// The answer that `of` is to leave, where it still stands.
     fn leaving(&self, of: &Object) -> Option<usize> {
         let mut given = self.answers.given.iter().enumerate();
@@ -492,7 +436,7 @@ impl Drafting {
     /// Drop `of`, once what holds it left where the developer said it does.
     async fn drop(&mut self, nth: usize, of: &Object) -> Result<(), Ended> {
         self.answers.given[nth].done = true;
-        while let Some((first, why)) = self.held(of) {
+        while let Some((first, why)) = of.held(&self.reading) {
             let mut first = first.iter();
             let next = first.find_map(|one| Some((self.leaving(one)?, one)));
             let Some((first, one)) = next else {
@@ -502,38 +446,31 @@ impl Drafting {
         }
         let (reading, standing) = (&self.reading, &self.reading.standing);
         let drawn = match of {
-            Object::Table(name) => standing
-                .table(name)
-                .map(|_| (tables::drop(reading, name), "dropped, with its rows")),
-            Object::Column(table, name) => {
-                let held = standing.table(table).and_then(|table| table.column(name));
-                held.map(|_| {
-                    let piece = columns::drop(reading, table, name);
-                    (piece, "dropped, with its values")
-                })
-            }
-            Object::Index(table, name) => {
-                let held = standing.table(table).and_then(|table| table.index(name));
-                held.map(|held| (indexes::drop(reading, table, held), "dropped"))
-            }
-            Object::ForeignKey(table, name) => {
-                let held = standing.table(table);
-                let held = held.and_then(|table| table.foreign_key(name));
-                held.map(|held| (foreign_keys::drop(reading, table, held), "dropped"))
-            }
-            Object::Label(name, label) => {
-                let held = standing.of_type(name);
-                let held = held.filter(|held| held.labels.contains(label));
-                held.map(|_| (labels::drop(reading, name, label), "dropped"))
-            }
-            Object::Type(name) => {
-                let held = standing.of_type(name);
-                held.map(|held| (labels::drop_type(reading, held), "dropped"))
-            }
+            Object::Table(name) => standing.table(name).map(|_| tables::drop(reading, name)),
+            Object::Column(table, name) => standing
+                .column(table, name)
+                .map(|_| columns::drop(reading, table, name)),
+            Object::Index(table, name) => standing
+                .index(table, name)
+                .map(|held| indexes::drop(reading, table, held)),
+            Object::ForeignKey(table, name) => standing
+                .foreign_key(table, name)
+                .map(|held| foreign_keys::drop(reading, table, held)),
+            Object::Label(name, label) => of
+                .stands(reading)
+                .then(|| labels::drop(reading, name, label)),
+            Object::Type(name) => standing
+                .of_type(name)
+                .map(|held| labels::drop_type(reading, held)),
         };
         // It left with its column or its table, or an index took its place.
-        let Some((piece, words)) = drawn else {
+        let Some(piece) = drawn else {
             return Ok(());
+        };
+        let words = match of {
+            Object::Table(_) => "dropped, with its rows",
+            Object::Column(..) => "dropped, with its values",
+            _ => "dropped",
         };
         let said = of.said(reading);
         let mut words = words.to_owned();

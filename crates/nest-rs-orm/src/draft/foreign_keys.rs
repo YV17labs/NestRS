@@ -119,7 +119,7 @@ pub(super) fn change(
     let mut serving = reading.shape(table)?.foreign_keys.iter();
     let one = serving.find(|key| key.serves(said) && key.on_delete == held)?;
     let one = one.name.as_ref()?;
-    let standing = reading.standing.table(table)?.foreign_key(one)?;
+    let standing = reading.standing.foreign_key(table, one)?;
     let names = reading.names();
     let (of, written) = (names.relation(table), names.one(one));
     let whole = standing.definition.trim_end_matches(" NOT VALID");

@@ -270,7 +270,8 @@ where
                 key,
                 judged_by: judged_by.clone(),
             };
-            let loaded = judged_by.scope(self.loader.load(&keys)).await;
+            let run_under = judged_by.handed_to_a_batch();
+            let loaded = run_under.scope(self.loader.load(&keys)).await;
             match loaded {
                 Ok(values) => {
                     answered.extend(
@@ -901,8 +902,8 @@ mod tests {
     }
 
     /// What judges the asker crosses into the batch as its own `carry` says of a batch, never
-    /// as it judges an answer; one it hands no batch at all leaves the reads withheld, since
-    /// the batch holds the request's alone.
+    /// as it judges an answer; one it hands no batch at all leaves the reads withheld, whoever
+    /// holds it: the batch holds the request's alone, or none.
     #[tokio::test]
     async fn a_batch_never_runs_under_more_than_a_value_hands_a_batch() {
         let correlation = || nest_rs_core::Correlation::minted(None);
@@ -927,6 +928,61 @@ mod tests {
         assert_eq!(request, Ok(Some(("assistant", false))));
         assert_eq!(field, Ok(Some(("deputy", false))));
         assert_eq!(handing_none, Ok(Some(("assistant", true))));
+    }
+
+    #[tokio::test]
+    async fn a_value_handing_a_batch_nothing_withholds_its_reads_whoever_holds_it() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let asked = || async {
+            let loader = data_loader(ReadByClerk, &batches());
+            let auditor = nest_rs_core::with_ambient(Clerk::alone("auditor"), loader.load_one(2));
+            let field = async { tokio::join!(loader.load_one(1), auditor) };
+            nest_rs_core::with_request_scope(None, correlation(), field).await
+        };
+        let (unjudged, asker_alone) =
+            nest_rs_core::with_request_scope(None, correlation(), asked()).await;
+        let (request_alone, both) = nest_rs_core::with_request_scope(
+            None,
+            correlation(),
+            nest_rs_core::with_ambient(Clerk::alone("manager"), asked()),
+        )
+        .await;
+
+        assert_eq!(unjudged, Ok(Some(("nobody", false))));
+        assert_eq!(asker_alone, Ok(Some(("nobody", true))));
+        assert_eq!(request_alone, Ok(Some(("nobody", true))));
+        assert_eq!(both, Ok(Some(("nobody", true))));
+    }
+
+    /// How far down its holder reads, a batch one step less, built where it crosses.
+    struct Depth(u8);
+
+    impl nest_rs_core::AmbientValue for Depth {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            match into {
+                Continuation::Batch => self.0.checked_sub(1).map(|less| Arc::new(Self(less))),
+                _ => Some(self),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_asked_under_one_value_load_in_one_call_whatever_it_builds_for_the_batch() {
+        let correlation = || nest_rs_core::Correlation::minted(None);
+        let read = nest_rs_core::with_request_scope(None, correlation(), async {
+            let loader = data_loader(ReadTogether, &batches());
+            let fields =
+                async { tokio::join!(loader.load_one(1), loader.load_one(2), loader.load_one(3)) };
+            nest_rs_core::with_request_scope(
+                None,
+                correlation(),
+                nest_rs_core::with_ambient(Arc::new(Depth(2)), fields),
+            )
+            .await
+        })
+        .await;
+
+        assert_eq!(read, (Ok(Some(3)), Ok(Some(3)), Ok(Some(3))));
     }
 
     /// Answers how many keys were read with each.

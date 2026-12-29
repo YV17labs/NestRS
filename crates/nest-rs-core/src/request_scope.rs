@@ -369,13 +369,14 @@ impl AnswerContext {
     }
 
     /// Capture what judges the code running here and what `batch`, the unit the work it asks
-    /// runs as, does not hold already, each as its `carry` hands it to a batch. That work reads
-    /// under no value `batch` alone holds: where one judges what this code answers and it hands
-    /// a batch none of that type, its reads are withheld.
+    /// runs as, does not hold already: the very values, which tell the work asked under each
+    /// apart, and that work runs under what they [hand a batch](Self::handed_to_a_batch). It
+    /// reads under no value `batch` alone holds: where one judges what this code answers and it
+    /// holds none of that type, its reads are withheld.
     pub fn asked_of(batch: Option<&RequestContinuation>) -> Self {
         let batch = batch.map(|batch| &batch.0.ambient);
         let asked = |own: &Entries| {
-            let held = own.asked(batch);
+            let held = own.answered(batch);
             match batch {
                 Some(batch) if batch.judges_beyond(own) => {
                     Some(held.unwrap_or_default().withholding_reads())
@@ -386,6 +387,24 @@ impl AnswerContext {
         let held = current_request_ctx(|ctx| asked(&ctx.ambient))
             .unwrap_or_else(|| asked(&Entries::default()));
         Self(held.map(Arc::new))
+    }
+
+    /// What a batch reading for what was captured runs under: each value as its `carry` hands it
+    /// to a [`Batch`](Continuation::Batch), its reads withheld where one hands it nothing.
+    pub fn handed_to_a_batch(&self) -> Self {
+        let carried = |held: &Entries| {
+            let handed = held.carried(Continuation::Batch)?;
+            let lacking = handed.len() < held.len();
+            Some(Arc::new(if lacking {
+                handed.withholding_reads()
+            } else {
+                handed
+            }))
+        };
+        match self.0.as_deref().and_then(carried) {
+            Some(handed) => Self(Some(handed)),
+            None => self.clone(),
+        }
     }
 
     /// The same, its reads withheld where the running unit's are: what the unit's own body

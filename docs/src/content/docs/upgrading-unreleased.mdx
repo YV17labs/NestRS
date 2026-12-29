@@ -11,7 +11,7 @@ published release.
 
 In each block, `-` is the published 7.x and `+` the unreleased changes. Most entries are
 compile errors. Steps 7 to 11, 13, 15, 16, 18, 28, 31 to 34, 42, 43 and 48, part of step 3, one
-entry each of steps 14, 17, 38, 41 and 45, two each of steps 19, 26 and 29, and three each of
+entry each of steps 14, 17, 38 and 41, two each of steps 19, 26, 29 and 45, and three each of
 steps 35, 36 and 40 change behaviour alone, so no compiler sends you there.
 
 ## 1. Move the manifest
@@ -2318,6 +2318,23 @@ defined them for each item an interceptor narrows. Two policies show a column ea
 where 7.x withheld one that needs a rule reading a relation under one of them.
 
 **What to search for:** `with_ability(`, and `#[public]` over a method taking a `&DataLoader`
+
+### Handing a batch what judges an answer
+
+A value of your own that crosses into an answer goes with the keys the answer asks a loader for,
+as its `carry` hands it to a batch, where 7.x handed the batch the answer's. A `carry` that
+answers nothing for `Batch` leaves the reads of those keys withheld, so answer a value there:
+
+```diff lang="rust" title="crates/features/src/posts/audience.rs"
+ impl AmbientValue for Audience {
+     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+-        matches!(into, Continuation::Answer).then_some(self)
++        matches!(into, Continuation::Answer | Continuation::Batch).then_some(self)
+     }
+ }
+```
+
+**What to search for:** `Continuation::Answer`
 
 ## 46. Answer the wire type an alias hides
 

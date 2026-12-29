@@ -1671,8 +1671,11 @@ A developer runs it on their own machine, like every other provider
 - **A loader's batch never runs under more than an app's own value hands it.** An
   `AmbientValue` whose `carry` answers a narrower value for `Continuation::Batch` than for
   `Continuation::Answer` crossed whole with a field's keys. It crosses as it says of a batch now;
-  one handing a batch nothing leaves those keys' reads withheld.
+  one handing a batch nothing leaves those keys' reads withheld, whether the field or its request
+  holds it. A `carry` building the value it answers a batch costs no batch.
   ([Reading a loader](https://nestrs.dev/main/seaorm/#reading-a-loader))
+  **Breaking** for an `AmbientValue` crossing into an answer and not into a batch (upgrading,
+  step 45).
 - **An `#[entity]`'s loader reads what its body may read.** It read under what the
   `/graphql` request was granted, past what a policy in `GlobalGuards`, or an interceptor
   around `_entities`, narrowed the entity to. Exposed on 7.0.14 to 7.1.0: a subgraph whose

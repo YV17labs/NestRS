@@ -258,8 +258,8 @@ impl Lease {
         self.transaction == Transaction::InDoubt
     }
 
-    /// Whether a `COMMIT` that `met` this may have been made: a server that did not make one says
-    /// so under its code, as a pooler does of the server it lost.
+    /// Whether a `COMMIT` that `met` this may have been made: a server that refuses one says so
+    /// under a code, which a pooler gives for the server it lost too.
     fn may_be_made(&self, met: &EngineError) -> bool {
         let lost = matches!(
             met.class(),

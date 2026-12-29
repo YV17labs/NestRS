@@ -175,7 +175,14 @@ impl PostgresSession {
         };
         drop(answers);
         match (completed, met) {
-            (_, None) => (Some(self), Ok(Answer::default())),
+            (COMMANDS, None) => (Some(self), Ok(Answer::default())),
+            (_, None) => {
+                let said = "the server did not say that the commit was made";
+                (
+                    None,
+                    Err(EngineError::met(ErrorClass::ConnectionLost, said)),
+                )
+            }
             (COMMANDS, Some(met)) => {
                 tracing::warn!(
                     target: DATABASE,
@@ -325,8 +332,14 @@ pub(crate) fn refused(met: &SqlxError) -> EngineError {
     let Some(server) = server(met) else {
         return unanswered(met, ErrorClass::ConnectionLost);
     };
+    if server.severity() == PgSeverity::Panic {
+        // The whole server goes down under it, so its code refuses nothing: a `COMMIT` that met one
+        // may be made as the server comes back.
+        let said = format!("the server went down on {}", server.code());
+        return EngineError::met(ErrorClass::ConnectionLost, said);
+    }
     let class = match (server.severity(), server.code()) {
-        (PgSeverity::Fatal | PgSeverity::Panic, _) => ErrorClass::ConnectionLost,
+        (PgSeverity::Fatal, _) => ErrorClass::ConnectionLost,
         (_, "25P02") => ErrorClass::TransactionAborted,
         (_, "55P03") => ErrorClass::Contended,
         (_, "40001" | "40P01") => ErrorClass::Conflict,

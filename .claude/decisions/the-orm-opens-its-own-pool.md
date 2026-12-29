@@ -98,8 +98,14 @@ what follows, then performance.
   | both | the end, or any error | it was made; an error closes the connection |
   | the savepoint | a code | it was refused, and its class says whether to run again |
   | neither | a code | it was not made; the transaction stands, and closes with its connection |
-  | fewer than both | an error with no code | in doubt |
+  | fewer than both | a `PANIC`, whatever its code | in doubt |
+  | fewer than both | an error with no code, or no error | in doubt |
   | whatever it did | no end in time | in doubt |
+
+  A `PANIC` says that the server went down as it wrote its log, not that it refused: seen on
+  PostgreSQL 18.6, the log's flush failing, where the row stood once the server was back. Met by a
+  statement, a savepoint's own among them, it is a connection lost: no `COMMIT` was sent, so the
+  server comes back without the transaction, which is worth another run.
 
   Behind a pooler a code that ends the session is in doubt too, both completed apart: the pooler
   gives it for a server it lost.

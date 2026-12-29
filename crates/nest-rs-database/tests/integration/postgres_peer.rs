@@ -61,6 +61,14 @@ impl Refusal {
         }
     }
 
+    /// One its whole server goes down with.
+    pub(crate) const fn panic(code: &'static str) -> Self {
+        Self {
+            severity: "PANIC",
+            ..Self::fatal(code, MARKED)
+        }
+    }
+
     /// The same, met once `done` commands of its query are.
     pub(crate) const fn past(self, done: usize) -> Self {
         Self {
@@ -101,13 +109,15 @@ pub(crate) enum Login {
 }
 
 /// What a statement meets.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Reply {
     /// It is done, under this command tag.
     Done(&'static str),
+    /// This many commands of it are done, and nothing is said of the others.
+    Short(usize),
     /// It is done this long after it was read.
     Late(Duration),
-    /// Refused, the session going on, or ended where the refusal is fatal.
+    /// Refused, the session going on, or ended where the refusal is worse than an error.
     Refused(Refusal),
     /// It is read, and the connection answers nothing from then on.
     Silent,
@@ -382,7 +392,7 @@ impl Shared {
                         Reply::Refused(refusal) => {
                             let done = refusal.past.unwrap_or_else(|| before(&query));
                             let answer = [complete("DONE").repeat(done), refusal.encoded()];
-                            if refusal.severity == "FATAL" {
+                            if refusal.severity != "ERROR" {
                                 client.write_all(&answer.concat()).await?;
                                 return client.shutdown().await;
                             }
@@ -392,6 +402,7 @@ impl Shared {
                             let bound = locked(&self.script).bound;
                             [row(bound), complete("SELECT 1")].concat()
                         }
+                        Reply::Short(done) => complete("DONE").repeat(done),
                         Reply::Done(tag) => complete(tag).repeat(before(&query) + 1),
                         Reply::Late(by) => {
                             tokio::time::sleep(by).await;

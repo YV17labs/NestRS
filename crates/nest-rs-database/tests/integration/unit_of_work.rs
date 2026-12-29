@@ -126,7 +126,7 @@ async fn a_rollback_nothing_answers_lets_the_failure_stand() {
     );
 }
 
-/// Answered under a code it did not land, but where a pooler answers for the server it lost.
+/// Refused under a code it is not made, but where a pooler answers for the server it lost.
 #[tokio::test]
 async fn a_commit_the_server_refuses_fails_its_unit_and_quotes_nothing() {
     let (clock, logs) = (StillClock::hold(), LogCapture::install());
@@ -169,16 +169,15 @@ async fn a_commit_the_server_refuses_fails_its_unit_and_quotes_nothing() {
     assert!(!format!("{:?}", logs.events()).contains(MARKED));
 }
 
-/// What a write is told, and its unit, as its commit is met with `refused`; and how many
+/// What a write is told, and its unit, as its commit meets `reply`; and how many
 /// connections the pool opened once it lent the next one.
 async fn told(
     writes: Writes,
     pooler: Option<Pooler>,
-    refused: Refusal,
+    reply: Reply,
 ) -> (Result<(), ErrorClass>, usize) {
     let peer = PostgresPeer::start().await;
-    let refused = Reply::Refused(refused);
-    peer.script(|script| script.replies = vec![("COMMIT", refused)]);
+    peer.script(|script| script.replies = vec![("COMMIT", reply)]);
     let pool = pool_on(DatabaseConfig {
         pooler,
         ..peer.config()
@@ -232,8 +231,9 @@ enum Writes {
 async fn a_commit_is_judged_by_the_commands_the_server_completed_and_never_by_a_code() {
     use ErrorClass::{Conflict, ConnectionLost, InDoubt, Refused};
     let ended = || Refusal::fatal("57P01", MARKED);
+    let panicked = || Refusal::panic("58030");
     let pooler = Some(Pooler::Transaction);
-    for (refused, pooler, met, opened) in [
+    let refusals = [
         // Both: it was made, and its connection is lent to no other.
         (ended().past(2), None, Ok(()), 2),
         (Refusal::error("57014").past(2), None, Ok(()), 2),
@@ -248,14 +248,26 @@ async fn a_commit_is_judged_by_the_commands_the_server_completed_and_never_by_a_
         (Refusal::error("53200").past(0), pooler, Err(Refused), 2),
         // The server sends what it completed at once, so a pooler that lost it was told neither.
         (ended().past(0), pooler, Err(InDoubt), 2),
-    ] {
+        // The server goes down, and what its log holds as it comes back says whether it was made.
+        (panicked().past(1), None, Err(InDoubt), 2),
+        (panicked().past(1), pooler, Err(InDoubt), 2),
+        (panicked().past(0), None, Err(InDoubt), 2),
+        (panicked().past(2), None, Ok(()), 2),
+    ];
+    let refusals = refusals.map(|(met, pooler, told, opened)| {
+        let met = Reply::Refused(met);
+        (met, pooler, told, opened)
+    });
+    // Nothing is refused, and nothing says that the last of them was done.
+    let short = [0, 1].map(|done| (Reply::Short(done), None, Err(InDoubt), 2));
+    for (reply, pooler, met, opened) in refusals.into_iter().chain(short) {
         for writes in [Writes::Unit, Writes::Block, Writes::Alone] {
-            let (told, accepted) = told(writes, pooler, refused).await;
+            let (told, accepted) = told(writes, pooler, reply.clone()).await;
             let met = match writes {
                 Writes::Unit if met == Err(ConnectionLost) => Err(Conflict),
                 _ => met,
             };
-            assert_eq!((told, accepted), (met, opened), "{writes:?}, {refused:?}");
+            assert_eq!((told, accepted), (met, opened), "{writes:?}, {reply:?}");
         }
     }
 }

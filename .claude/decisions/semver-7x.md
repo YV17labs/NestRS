@@ -240,7 +240,8 @@ the fix.
 
 A type alias hid a `Model` from the probe of 2026-11-08 (`mask-provenance.md`), so a method
 answering one compiled on 7.x and disclosed each column of its table: OWASP API3:2023,
-excessive data exposure. The 2026-10-12 exception covers it, read as narrowly: the refusal is
-the one the type spelled out already met, it ships under `### Security`, and the upgrading
-guide names the line to write. Every other break waits for 8.0: a `derived` naming no field, a
-loader error that is not `Sync` and async-graphql's `DataLoader` in a parameter compile on.
+excessive data exposure. The owner decided the patch refuses it. The 2026-10-12 exception
+covers it, read as narrowly: the refusal is the one the type spelled out already met, it
+ships under `### Security`, and the upgrading guide names the line to write. Every other
+break waits for 8.0: a `derived` naming no field, a loader error that is not `Sync` and
+async-graphql's `DataLoader` in a parameter compile on.

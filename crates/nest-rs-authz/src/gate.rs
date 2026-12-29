@@ -301,6 +301,7 @@ mod tests {
     use nest_rs_core::{Handler, UnitView};
     use nest_rs_guards::Scope;
     use nest_rs_testing::LogCapture;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -472,6 +473,25 @@ mod tests {
         );
         let line = logs.expect_one(crate::TARGET, "authorization denied");
         assert_eq!(line.field("reason").as_deref(), Some(reason::CLASS_DENIED));
+    }
+
+    /// One of two policies refusing every row is a denial, whichever the unit held first and
+    /// whatever the other grants: the line says so, and never that no grant was written.
+    #[test]
+    fn a_denial_of_one_policy_of_two_is_filed_as_a_denial() {
+        let mut barring = AbilityBuilder::new();
+        barring.can(Action::Manage, Post);
+        barring.cannot(Action::Read, Post);
+        let barring = Arc::new(barring.build().expect("the rules build"));
+        let reading = Arc::new(reader());
+
+        for both in [barring.narrowed_to(&reading), reading.narrowed_to(&barring)] {
+            let subject = TypeId::of::<post::Entity>();
+            let (reason, refused) = decide(&both, Action::Read, subject, Posture::Gated, false)
+                .expect_err("one policy bars every row");
+            assert_eq!(reason, reason::CLASS_DENIED);
+            assert_eq!(refused.http_status(), 403);
+        }
     }
 
     #[test]

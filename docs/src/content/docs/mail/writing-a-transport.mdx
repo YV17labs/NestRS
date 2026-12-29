@@ -500,7 +500,8 @@ DKIM key, though your provider would let another one leave.
 - **Two transports for one mailer** fail the boot, which names both modules. In one
   `providers` list, they do not compile.
 - **A transport that reaches its own `Mailer`** through what it injects fails the boot, which
-  names the chain. It may send by another mailer.
+  names the chain. It may send by another mailer: where that one's `FALLBACK` leads back, your
+  transport is not asked again for the mail, which fails.
 - **A transport bound for a mailer nobody opens** takes no mail, unless another provider
   injects it. The boot says so at `warn`, with the module listing it and the `MailModule` to
   import.

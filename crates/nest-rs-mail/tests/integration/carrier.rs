@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nest_rs_config::{Environment, Namespaced as _, var_name};
-use nest_rs_core::{Instance, Instanced, Unnamed, async_trait, instance, module};
+use nest_rs_core::{Instance, Instanced, Unnamed, async_trait, injectable, instance, module};
 use nest_rs_mail::{
     MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailTransport,
     Mailer,
@@ -468,6 +468,65 @@ async fn a_fallback_reaches_a_transport_the_app_lists_and_it_rests_as_any_other(
         (2, 2),
         "the listed one rests"
     );
+}
+
+/// Sends each mail by another mailer.
+#[injectable]
+struct ForwardingMailTransport {
+    #[inject]
+    letters: Arc<Mailer<Newsletter>>,
+}
+
+#[async_trait]
+impl MailTransport for ForwardingMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.letters.send(welcome()).await?;
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.letters.check().await
+    }
+}
+
+#[module(
+    imports = [MailModule, MailModule<Newsletter>],
+    providers = [ForwardingMailTransport as dyn MailTransport],
+)]
+struct ForwardedModule;
+
+#[tokio::test]
+async fn a_mailer_whose_transport_sends_by_one_falling_back_to_it_is_not_asked_again() {
+    let logs = LogCapture::install();
+    let (down, letters) = down_for_now();
+    let own_config = Instanced::<Newsletter, MailConfig>::from(handing_to("default"));
+    let app = HeadlessApp::builder()
+        .provide(sending())
+        .provide(own_config)
+        .provide_dyn(letters.clone() as Arc<dyn MailTransport<Newsletter>>)
+        .module::<ForwardedModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let failed = mailer::<Unnamed>(&app).send(welcome()).await;
+    let failed = failed.expect_err("both lead to the server that is down");
+    assert!(printed(&failed).contains("the server is down"), "{failed}");
+    assert_eq!(letters.asked(), 1);
+    let lines = logs.events().into_iter();
+    let refused: Vec<_> = lines.filter(|line| line.message == NOT_TAKEN).collect();
+    let [_, own] = &refused[..] else {
+        panic!("two servers, each asked once: {refused:?}");
+    };
+    assert_eq!(own.field("instance"), None);
+    assert!(
+        own.field("error")
+            .expect("why")
+            .contains("leads back to it")
+    );
+
+    down.store(false, Ordering::SeqCst);
+    let sent = mailer::<Unnamed>(&app).send(welcome()).await;
+    sent.expect("the next mail is another one");
 }
 
 #[tokio::test]

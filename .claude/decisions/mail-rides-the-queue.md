@@ -187,6 +187,9 @@ yet. A stored mail holding none is read as before (`mail-is-written-in-html.md`)
 - **It closes before what it injects**, and what a factory opened over the `Mailer` before it.
 - **One that reaches its own `Mailer` is refused**, and one bound for a mailer nobody opens,
   which no other provider injects, is said at `warn`.
+- **One sending by another mailer whose `FALLBACK` leads back is not entered twice for one
+  mail**, stopped at the send. A refusal at the boot would miss a mailer resolved at run time,
+  and take away a fallback that serves the other mailer's own mails.
 
 **Refused:**
 

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::comparison::list;
-use crate::entity::EntityInfo;
+use crate::entity::{ColumnInfo, EntityInfo};
 use crate::expression::Expr;
 use crate::field::Field;
 use crate::insertable::Insertable;
@@ -29,8 +29,8 @@ pub(crate) struct Change {
     /// The keys leading to the place set in a document; none for the column whole.
     pub(crate) keys: Vec<&'static str>,
     pub(crate) to: Expr,
-    /// Whether its caller said it, and did not leave it out of a `New…`.
-    pub(crate) said: bool,
+    /// Whether its caller said it: neither left out of a `New…`, nor filled for them.
+    said: bool,
 }
 
 impl Change {
@@ -43,15 +43,12 @@ impl Change {
 const TWICE: &str = "it is set whole, then at one of its places: write one of the two";
 
 impl Changeset {
-    /// What `new` gives a fresh row, a field all null being one an input did not carry.
+    /// What `new` gives a fresh row, a null being a column an input did not carry.
     pub fn of(new: impl Insertable) -> Self {
         let mut given = Self::default();
         new.write(&mut given);
-        let held = given.changes.iter().filter(|change| !change.is_null());
-        // The field of a group's columns, which are one value.
-        let held: Vec<_> = held.map(|change| change.column.column).collect();
         for change in &mut given.changes {
-            change.said = held.contains(&change.column.column);
+            change.said = !change.is_null();
         }
         given
     }
@@ -84,22 +81,20 @@ impl Changeset {
         });
     }
 
-    /// Every column `given` sets becomes what it says, one its caller left out staying as it was.
+    /// Every column its caller has `given` becomes what they give, over what was filled for them.
     pub fn put_given(&mut self, given: Self) {
-        for change in given.changes {
-            if change.said {
-                self.put(change.column, change.to);
-            } else if !self.changes.iter().any(|held| held.column == change.column) {
-                self.changes.push(change);
-            }
-        }
+        let columns = given.columns();
+        self.changes.retain_mut(|filled| {
+            filled.said = false;
+            !columns.contains(&filled.column)
+        });
+        self.changes.extend(given.changes);
     }
 
     /// The value it sets `column` to, where its column holds it as it is: one that rounds may hold
     /// another.
     pub(crate) fn kept_as_given(&self, column: ColumnName) -> Option<&Value> {
-        let whole =
-            |change: &&Change| change.said && change.column == column && change.keys.is_empty();
+        let whole = |change: &&Change| change.column == column && change.keys.is_empty();
         match &self.changes.iter().find(whole)?.to {
             Expr::Value(
                 value @ (Value::Null(_)
@@ -228,23 +223,24 @@ impl Changeset {
         columns
     }
 
-    /// The columns its caller said something of, each once: not those they left out of a `New…`.
-    pub fn said(&self) -> Vec<ColumnName> {
-        let mut columns = self.columns();
-        columns.retain(|column| {
+    /// The fields of `entity` its caller said something of: a group is one value, said by any
+    /// member of it.
+    pub(crate) fn said(&self, entity: &EntityInfo) -> Vec<&'static str> {
+        let said = |column: &&ColumnInfo| {
             let mut changes = self.changes.iter();
-            changes.any(|change| change.said && change.column == *column)
-        });
-        columns
+            changes.any(|change| change.said && change.column == column.name)
+        };
+        let said = entity.columns.iter().filter(said);
+        said.map(|column| column.field).collect()
     }
 
     /// Of the columns an insert sets, those its caller chose: what they said, but the key, which
     /// addresses the row, save for a part of it that says whose the row is.
     pub fn chosen(&self, entity: &EntityInfo) -> Vec<ColumnName> {
-        let key = entity.key.iter().map(|&place| &entity.columns[place]);
-        let addresses: Vec<_> = key.filter(|key| !key.granted).map(|key| key.name).collect();
-        let mut chosen = self.said();
-        chosen.retain(|column| !addresses.contains(column));
-        chosen
+        let (said, columns) = (self.said(entity), entity.columns.iter().enumerate());
+        let chosen = columns.filter(|(place, column)| {
+            (column.granted || !entity.key.contains(place)) && said.contains(&column.field)
+        });
+        chosen.map(|(_, column)| column.name).collect()
     }
 }

@@ -105,7 +105,9 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
     else {
         panic!("eight more");
     };
-    assert_eq!([kind, street, floor], [&None; 3], "left out of the `New…`");
+    for null in [kind, street, floor] {
+        assert!(matches!(null, Some(Value::Null(_))), "{null:?}");
+    }
     assert!(matches!(token, Some(Value::Text(token)) if token == "k3y"));
     assert_eq!((folded, deleted), (&None, &None));
     assert!(matches!(created, Some(Value::Timestamp(_))));
@@ -146,23 +148,31 @@ fn a_column_nothing_says_is_filled_and_the_last_word_said_of_one_stands() {
     assert_eq!(said[12], Some(Value::Timestamp(long_ago)));
 }
 
-/// Several columns, and one value: beside a street it gives, a floor it lacks is a null, never the
-/// table's default, nor what stands in the row it meets.
+/// Several columns, and one value: a member said of it says the rest, the floor it lacks among them.
 #[test]
-fn a_group_is_said_whole() {
-    let insert = || {
-        let billing = Some(Address {
-            street: "Rue Bleue".into(),
-            floor: None,
-        });
-        Repo::unscoped().insert(NewPost { billing, ..new() })
+fn a_group_is_said_whole_or_not_at_all() {
+    let set = |insert: RepoInsert<Post, ()>| {
+        let met = insert.or_update(Post::id).statement();
+        let met = met.expect("nobody's rules are read");
+        let set = |column| met.text().contains(&format!("\"{column}\" = excluded"));
+        ["billing_street", "billing_floor"].map(set)
     };
-    let floor = &given(&insert().sent())[7];
-    assert!(matches!(floor, Some(Value::Null(_))), "{floor:?}");
-    let met = insert().or_update(Post::id).statement();
-    let met = met.expect("nobody's rules are read");
-    let set = r#""billing_floor" = excluded."billing_floor""#;
-    assert!(met.text().contains(set), "{}", met.text());
+    let left = || Repo::unscoped().insert(new());
+    let whole = Address {
+        street: "Rue Bleue".into(),
+        floor: None,
+    };
+    let given = Repo::unscoped().insert(NewPost {
+        billing: Some(whole.clone()),
+        ..new()
+    });
+    assert_eq!(set(left()), [false; 2]);
+    assert_eq!(set(given), [true; 2]);
+    assert_eq!(set(left().set(Post::billing, whole)), [true; 2]);
+    assert_eq!(
+        set(left().set(Post::billing.street, "Rue Bleue")),
+        [true; 2]
+    );
 }
 
 #[entity]

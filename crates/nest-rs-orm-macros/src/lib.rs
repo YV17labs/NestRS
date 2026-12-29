@@ -39,10 +39,9 @@ mod relation;
 ///
 /// Beside `Post` stands `NewPost`, what an insert takes: every column but the key `id`, the
 /// three dates and those marked `default`, `granted`, `tenant` or `generated`. A field left `None`
-/// is what the table's default says, or a null. The insert's `.set` reaches each one left out, but a
+/// is a null, whatever the table's default. The insert's `.set` reaches each one left out, but a
 /// generated one. `NewPost::from(post)` copies a row, and
-/// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew, and
-/// so is a null of the row copied where the table has a default, unless `.set` says it again.
+/// `NewPost { title, ..post.into() }` all of it but a column: what is left out is filled anew.
 ///
 /// An entity belongs to the innermost module whose folder holds it. An app that imports this
 /// module does not start on a table that is not what the entity says, and is told what differs,
@@ -151,7 +150,9 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 /// holding some and missing a member that is no `Option` is refused by that member's name.
 ///
 /// An update sets it whole or by a member, `Customer::shipping.city`; a member that is no
-/// `Option` takes no `None`, the group under an `Option` does.
+/// `Option` takes no `None`, the group under an `Option` does. An insert saying a member says the
+/// group whole, the others being null: grant it whole too, `Customer::shipping`, since a grant
+/// leaving out a member of one that is no `Option` refuses every insert.
 ///
 /// A group is no key, stands in no index, is not generated, and holds no group nor document.
 ///

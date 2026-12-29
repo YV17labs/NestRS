@@ -353,8 +353,10 @@ impl Statement {
         changes: Changeset,
     ) -> Self {
         let texts = texts(entity);
+        let (said, mut unsaid) = (row.said(entity), Vec::from_iter(entity.columns));
+        unsaid.retain(|column| column.nullable && !said.contains(&column.field));
         let mut sql = inserting(entity, row, key);
-        sql.gives();
+        sql.gives(unsaid);
         sql.push(" DO UPDATE SET ");
         sets(entity, changes, &mut sql);
         // Of the live ones, though its index holds no other: one of every row may stand beside it.
@@ -691,17 +693,11 @@ fn inserting(entity: &'static EntityInfo, mut row: Changeset, key: &[ColumnName]
             Some(change) if deleted && !change.is_null() => {
                 sql.bind(Value::Refused(SqlType::Text, DELETED));
             }
-            // What a `New…` leaves out is the database's to give, but where a row is met by it.
-            Some(change) if change.said || key.contains(&column.name) => change.to.write(&mut sql),
+            Some(change) => change.to.write(&mut sql),
             None if key.contains(&column.name) => {
                 sql.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
             }
-            _ => {
-                sql.push("DEFAULT");
-                if column.nullable {
-                    sql.unsaid(column);
-                }
-            }
+            None => sql.push("DEFAULT"),
         }
         joint = ", ";
     }

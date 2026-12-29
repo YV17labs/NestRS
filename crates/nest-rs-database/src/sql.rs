@@ -73,10 +73,8 @@ pub(crate) struct Sql {
     reaches: Reaches,
     /// Whose word is written here.
     voice: Voice,
-    /// Whether an insert gives what `.given()` reads.
-    gives: bool,
-    /// The columns that may be null its insert says nothing of.
-    unsaid: Vec<&'static ColumnInfo>,
+    /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
+    unsaid: Option<Vec<&'static ColumnInfo>>,
 }
 
 const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
@@ -105,8 +103,7 @@ impl Sql {
             tables: 1,
             reaches: live_alone,
             voice: Voice::Asked,
-            gives: false,
-            unsaid: Vec::new(),
+            unsaid: None,
         }
     }
 
@@ -156,25 +153,20 @@ impl Sql {
         self.write(format_args!("{row}.\"{name}\""));
     }
 
-    /// Say that an insert gives what `.given()` reads from here.
-    pub(crate) fn gives(&mut self) {
-        self.gives = true;
+    /// Say that an insert gives what `.given()` reads from here, and leaves `unsaid` the columns
+    /// that may be null: `excluded` holds what fills a new row there.
+    pub(crate) fn gives(&mut self, unsaid: Vec<&'static ColumnInfo>) {
+        self.unsaid = Some(unsaid);
     }
 
-    /// Say that the insert leaves `column`, which may be null, to the database.
-    pub(crate) fn unsaid(&mut self, column: &'static ColumnInfo) {
-        self.unsaid.push(column);
-    }
-
-    /// Write what the insert gives the column `name`, or refuse it where there is none. One it
-    /// leaves unsaid is a null: `excluded` holds the table's default there.
+    /// Write what the insert gives the column `name`, or refuse it where there is none.
     pub(crate) fn given(&mut self, name: ColumnName) {
-        if !self.gives {
-            self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
-        } else if let Some(column) = self.unsaid.iter().find(|column| column.name == name) {
-            self.bind(Value::Null(column.sql));
-        } else {
-            self.write(format_args!("excluded.\"{name}\""));
+        let Some(unsaid) = &self.unsaid else {
+            return self.bind(Value::Refused(SqlType::Text, NOT_GIVEN));
+        };
+        match unsaid.iter().find(|column| column.name == name) {
+            Some(column) => self.bind(Value::Null(column.sql)),
+            None => self.write(format_args!("excluded.\"{name}\"")),
         }
     }
 

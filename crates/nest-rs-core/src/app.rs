@@ -19,7 +19,7 @@ use crate::access::{
 };
 use crate::app_identity::AppIdentity;
 use crate::app_lifecycle::{AppLifecycle, StopCause};
-use crate::close::InstallRecord;
+use crate::close::{InstallRecord, Reads};
 use crate::container::ProviderScope;
 use crate::container::{Container, ContainerBuilder, Phase, Registrar};
 use crate::discovery::Discovery;
@@ -156,6 +156,7 @@ fn check_singleton_cycles(
         scopes,
         &builder.waiting(),
         &injecting_nothing,
+        &builder.reads,
     ) {
         Some(cycle) => Err(cycle.into()),
         None => Ok(()),
@@ -1017,7 +1018,11 @@ async fn assemble(
             }
             Box::new(move |builder| builder.stand_down(id))
         } else {
-            slot.note_reads(queued.provides.clone(), queued.after);
+            slot.note_reads(Reads {
+                factory: Some(queued.name),
+                provides: queued.provides.clone(),
+                inputs: queued.after,
+            });
             let (type_name, reads) = (queued.name, queued.reads);
             let step = if reads {
                 BootStep::Read { type_name }

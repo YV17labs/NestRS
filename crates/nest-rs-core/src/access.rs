@@ -15,6 +15,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::Container;
+use crate::close::Reads;
 use crate::container::ProviderScope;
 use crate::error::{
     AccessError, AccessGraphError, MissingDependencyError, ProviderCycleError, ScopeViolationError,
@@ -23,6 +24,7 @@ use crate::error::{
 use crate::host_runtime::runtime_modules;
 use crate::layer_chain::__private::PooledProvider;
 use crate::remedy::remedy_for;
+use crate::type_name::short_static;
 
 pub(crate) use self::__private::{HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor};
 
@@ -632,12 +634,12 @@ pub(crate) fn scoped_cycle(
     scopes: &HashMap<TypeId, ProviderScope>,
     overridden: &HashSet<TypeId>,
 ) -> Option<ProviderCycleError> {
-    let graph = ProviderGraph::new(descriptors, roots, overridden, |p| {
+    let graph = ProviderGraph::new(descriptors, roots, overridden, &[], |p| {
         scopes.contains_key(&(p.provides)())
     });
     let cycle = graph.first_cycle(0..graph.nodes.len())?;
     let scope = scopes[&(graph.nodes[cycle[0]].1.provides)()];
-    Some(graph.cycle_error(&cycle, scope))
+    graph.cycle_error(&cycle, scope)
 }
 
 /// The first cycle among the singletons the roots reach that one of `waiting`
@@ -646,30 +648,36 @@ pub(crate) fn scoped_cycle(
 /// a cycle among them refused, by the register phase; across modules importing
 /// each other, one module registers before the other's providers exist, so
 /// the cycle shows only as a provider never built or built without an
-/// optional dependency, from which the walk starts.
+/// optional dependency, from which the walk starts. One through a factory of `reads`
+/// leaves neither: it is walked from the factory.
 pub(crate) fn singleton_cycle(
     descriptors: &[&ModuleDescriptor],
     roots: &[TypeId],
     scopes: &HashMap<TypeId, ProviderScope>,
     waiting: &[TypeId],
     injecting_nothing: &HashSet<TypeId>,
+    reads: &[Reads],
 ) -> Option<ProviderCycleError> {
-    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, |p| {
+    let ran: Vec<_> = reads.iter().filter(|it| it.factory.is_some()).collect();
+    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, &ran, |p| {
         !scopes.contains_key(&(p.provides)())
     });
     let starts = waiting
         .iter()
-        .filter_map(|key| graph.node_of.get(key).copied());
+        .filter_map(|key| graph.node_of.get(key).copied())
+        .chain(graph.nodes.len()..graph.edges.len());
     let cycle = graph.first_cycle(starts)?;
-    Some(graph.cycle_error(&cycle, ProviderScope::Singleton))
+    graph.cycle_error(&cycle, ProviderScope::Singleton)
 }
 
 /// The providers the roots reach that a filter keeps, one node per provider
 /// type with its module, in declaration order, and an edge from each to the
 /// node registering what it injects, optionally or not — none from a provider
-/// [`injecting_nothing`](crate::ContainerBuilder::injecting_nothing).
+/// [`injecting_nothing`](crate::ContainerBuilder::injecting_nothing). The factories that
+/// ran follow the last node, each with an edge to what it declared it reads.
 struct ProviderGraph<'a> {
     nodes: Vec<(&'a ModuleDescriptor, &'a ProviderDescriptor)>,
+    factories: Vec<&'static str>,
     node_of: HashMap<TypeId, usize>,
     edges: Vec<Vec<usize>>,
 }
@@ -679,6 +687,7 @@ impl<'a> ProviderGraph<'a> {
         descriptors: &[&'a ModuleDescriptor],
         roots: &[TypeId],
         injecting_nothing: &HashSet<TypeId>,
+        ran: &[&Reads],
         keep: impl Fn(&ProviderDescriptor) -> bool,
     ) -> Self {
         let by_id: HashMap<TypeId, &ModuleDescriptor> =
@@ -706,6 +715,11 @@ impl<'a> ProviderGraph<'a> {
                 }
             }
         }
+        for (i, factory) in ran.iter().enumerate() {
+            for key in &factory.provides {
+                node_of.entry(*key).or_insert(nodes.len() + i);
+            }
+        }
         let edges = nodes
             .iter()
             .map(|(_, p)| {
@@ -718,8 +732,13 @@ impl<'a> ProviderGraph<'a> {
                     .filter_map(|key| node_of.get(&key).copied())
                     .collect()
             })
+            .chain(ran.iter().map(|factory| {
+                let inputs = factory.inputs.iter();
+                inputs.filter_map(|key| node_of.get(key).copied()).collect()
+            }))
             .collect();
         Self {
+            factories: ran.iter().filter_map(|it| it.factory).collect(),
             nodes,
             node_of,
             edges,
@@ -728,20 +747,23 @@ impl<'a> ProviderGraph<'a> {
 
     /// The first cycle a walk from each of `starts`, in turn, closes.
     fn first_cycle(&self, mut starts: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
-        let mut done = vec![false; self.nodes.len()];
+        let mut done = vec![false; self.edges.len()];
         starts.find_map(|start| cycle_from(start, &self.edges, &mut done))
     }
 
-    /// `cycle` refused, named by its first provider's module.
-    fn cycle_error(&self, cycle: &[usize], scope: ProviderScope) -> ProviderCycleError {
-        ProviderCycleError {
-            module: self.nodes[cycle[0]].0.name,
+    /// `cycle` refused, named by its first listed provider's module; `None` among factories
+    /// alone, which [`FactoryCycleError`](crate::FactoryCycleError) refuses.
+    fn cycle_error(&self, cycle: &[usize], scope: ProviderScope) -> Option<ProviderCycleError> {
+        let listed = |i: &usize| self.nodes.get(*i);
+        let name = |i: &usize| match listed(i) {
+            Some((_, provider)) => provider_name(provider),
+            None => short_static(self.factories[*i - self.nodes.len()]),
+        };
+        Some(ProviderCycleError {
+            module: cycle.iter().find_map(listed)?.0.name,
             scope,
-            chain: cycle
-                .iter()
-                .map(|i| provider_name(self.nodes[*i].1))
-                .collect(),
-        }
+            chain: cycle.iter().map(name).collect(),
+        })
     }
 }
 
@@ -956,7 +978,7 @@ pub(crate) fn dependency_order(
     roots: &[TypeId],
     injecting_nothing: &HashSet<TypeId>,
 ) -> Vec<TypeId> {
-    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, |_| true);
+    let graph = ProviderGraph::new(descriptors, roots, injecting_nothing, &[], |_| true);
     let by_id: HashMap<TypeId, &ModuleDescriptor> =
         descriptors.iter().map(|d| ((d.module)(), *d)).collect();
     let module_rank = positions(modules_imports_first(roots, &by_id));

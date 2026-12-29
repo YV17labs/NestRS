@@ -73,6 +73,8 @@ impl CloseContribution {
 
 /// What one factory or listed provider registers, and what it says it reads.
 pub(crate) struct Reads {
+    /// The factory's type name; `None` for a listed provider.
+    pub(crate) factory: Option<&'static str>,
     pub(crate) provides: Vec<TypeId>,
     pub(crate) inputs: Vec<TypeId>,
 }
@@ -203,6 +205,7 @@ mod tests {
             TypeId::of::<Seeded>(),
         ];
         let says = |provides, input| Reads {
+            factory: None,
             provides: vec![provides],
             inputs: vec![input],
         };

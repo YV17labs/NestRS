@@ -5,7 +5,8 @@ use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
 use nest_rs_config::{Environment, Namespaced as _, var_name};
 use nest_rs_core::{
     App, BudgetPastNetError, Collecting, ContainerBuilder, ContestedDeclarationError,
-    DuplicateProviderError, Instance, Module, Registering, async_trait, injectable, module,
+    DuplicateProviderError, Instance, Module, ProviderCycleError, Registering, async_trait,
+    injectable, module,
 };
 use nest_rs_http::Request;
 use nest_rs_mail::{
@@ -395,6 +396,73 @@ async fn a_transport_listed_for_a_named_mailer_is_that_one_s_alone() {
         .expect("provided");
     named.send(welcome()).await.expect("accepted");
     assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
+}
+
+/// Answers the bounces its transport reads, by a mail.
+#[injectable]
+struct BouncesService {
+    #[inject]
+    _mailer: Arc<Mailer>,
+}
+
+#[injectable]
+struct BouncingMailTransport {
+    #[inject]
+    _bounces: Arc<BouncesService>,
+}
+
+#[async_trait]
+impl<I: Instance> MailTransport<I> for BouncingMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        Ok(MailReceipt::new(delivery))
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [MailModule],
+    providers = [BouncingMailTransport as dyn MailTransport, BouncesService],
+)]
+struct BouncingItselfModule;
+
+#[module(
+    imports = [
+        MailModule::for_root(in_memory()),
+        MailModule::for_root((Newsletter, sending())),
+    ],
+    providers = [BouncingMailTransport as dyn MailTransport<Newsletter>, BouncesService],
+)]
+struct BouncingByAnotherModule;
+
+#[tokio::test]
+async fn a_listed_transport_that_reaches_its_own_mailer_fails_the_boot_naming_the_chain() {
+    let app = HeadlessApp::builder().provide(sending());
+    let booted = app.module::<BouncingItselfModule>().build_headless().await;
+    let Err(refused) = booted else {
+        panic!("the mailer and its transport would hold each other for ever");
+    };
+    let cycle = refused
+        .downcast_ref::<ProviderCycleError>()
+        .unwrap_or_else(|| panic!("not the cycle refusal: {refused:#}"));
+    assert_eq!(cycle.module, "BouncingItselfModule");
+    assert_eq!(
+        cycle.chain,
+        [
+            "Mailer",
+            "BouncingMailTransport",
+            "BouncesService",
+            "Mailer"
+        ]
+    );
+
+    HeadlessApp::builder()
+        .module::<BouncingByAnotherModule>()
+        .build_headless()
+        .await
+        .expect("one mailer's transport may send by another");
 }
 
 pub(crate) const UNREAD: &str =

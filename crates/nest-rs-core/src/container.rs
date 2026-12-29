@@ -528,7 +528,7 @@ pub struct ContainerBuilder {
     /// Every type in the order its first registration installed it.
     installed: Vec<TypeId>,
     /// What each factory that ran, and each provider a module lists, says it reads.
-    reads: Vec<Reads>,
+    pub(crate) reads: Vec<Reads>,
 }
 
 /// A provider a `#[module]`'s register step built without some of its
@@ -858,8 +858,8 @@ impl ContainerBuilder {
     }
 
     /// Note what the factory or the listed provider registering `provides` says it reads.
-    pub(crate) fn note_reads(&mut self, provides: Vec<TypeId>, inputs: Vec<TypeId>) {
-        self.reads.push(Reads { provides, inputs });
+    pub(crate) fn note_reads(&mut self, reads: Reads) {
+        self.reads.push(reads);
     }
 
     /// Note what each provider the app lists injects, `linked` being every module the
@@ -871,7 +871,11 @@ impl ContainerBuilder {
             let also = (it.also_provides)().into_iter().map(|(key, _)| key);
             let provides = [(it.provider)(), (it.provides)()].into_iter().chain(also);
             let inputs = it.asks_for(&doubled).into_iter().map(|(key, ..)| key);
-            self.note_reads(provides.collect(), inputs.collect());
+            self.note_reads(Reads {
+                factory: None,
+                provides: provides.collect(),
+                inputs: inputs.collect(),
+            });
         }
         self
     }
@@ -1867,6 +1871,7 @@ impl ContainerBuilder {
                 &scopes,
                 &waiting,
                 &self.injecting_nothing(),
+                &self.reads,
             )
         {
             return Err(cycle.into());

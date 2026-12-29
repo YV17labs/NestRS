@@ -1196,10 +1196,13 @@ struct InitTimeoutApp;
 async fn a_socket_that_sends_no_connection_init_is_closed_4408() {
     let logs = LogCapture::install();
     let (app, _) = ticks_app::<InitTimeoutApp>().await;
+    // The server's wait starts during the handshake, so it is counted from before it.
+    let asked = tokio::time::Instant::now();
     let mut socket = graphql_ws(&app).connect().await;
 
     tokio::time::pause();
-    socket.expect_silence(Duration::from_millis(999)).await;
+    let before_the_wait = Duration::from_millis(999).saturating_sub(asked.elapsed());
+    socket.expect_silence(before_the_wait).await;
     // A paused clock can jump past the close before the client's socket is
     // polled: the close is read on the real clock, well inside the 3 s default.
     tokio::time::resume();

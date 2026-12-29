@@ -371,8 +371,8 @@ impl AnswerContext {
     /// Capture what judges the code running here and what `batch`, the unit the work it asks
     /// runs as, does not hold already: the very values, which tell the work asked under each
     /// apart, and that work runs under what they [hand a batch](Self::handed_to_a_batch). It
-    /// reads under no value `batch` alone holds: where one judges what this code answers and it
-    /// holds none of that type, its reads are withheld.
+    /// reads under no value `batch` alone holds: where one judges what this code answers and none
+    /// it holds of that type does, its reads are withheld.
     pub fn asked_of(batch: Option<&RequestContinuation>) -> Self {
         let batch = batch.map(|batch| &batch.0.ambient);
         let asked = |own: &Entries| {
@@ -1156,6 +1156,27 @@ mod tests {
             "asked by code no unit judges, it reads nothing the request may",
         );
         assert!(AnswerContext::asked_of(None) == nothing);
+    }
+
+    /// Who an answer is for: it judges one where it names someone.
+    struct Audience(Option<&'static str>);
+
+    impl crate::AmbientValue for Audience {
+        fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
+            (into != Continuation::Answer || self.0.is_some()).then_some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_judging_nothing_is_no_judge_of_what_its_holder_asks_a_batch() {
+        let staff = crate::with_ambient(Arc::new(Audience(Some("staff"))), async {
+            let batch = RequestContinuation::capture(Continuation::Batch).expect("a unit runs");
+            let asked = async { AnswerContext::asked_of(Some(&batch)) };
+            crate::with_ambient(Arc::new(Audience(None)), asked).await
+        });
+
+        let withheld = || ambient::<ReadsWithheld>().is_some();
+        assert!(staff.await.enter(withheld), "the request's judges another");
     }
 
     #[tokio::test]

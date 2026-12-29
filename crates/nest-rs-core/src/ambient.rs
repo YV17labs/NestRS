@@ -364,11 +364,14 @@ impl Entries {
         (!crossing.is_empty()).then_some(crossing)
     }
 
-    /// Whether one of these judges an answer and `asker` holds none of its type. The type is
-    /// read first: `asker` lacks none on the everyday path, which carries nothing.
+    /// Whether one of these judges an answer and none `asker` holds of its type does: one held
+    /// that judges nothing is no judge either. The very value is read first: `asker` holds each
+    /// on the everyday path, which carries nothing.
     pub(crate) fn judges_beyond(&self, asker: &Self) -> bool {
-        self.iter()
-            .any(|entry| !asker.holds_type(entry.id) && entry.judging().is_some())
+        self.iter().any(|entry| {
+            let judged = |own: &Entry| own.id == entry.id && own.judging().is_some();
+            !asker.holds(entry) && entry.judging().is_some() && !asker.iter().any(judged)
+        })
     }
 
     /// Each value as `map` returns it, or dropped; `None` when every value is

@@ -2323,7 +2323,8 @@ where 7.x withheld one that needs a rule reading a relation under one of them.
 
 A value of your own that crosses into an answer goes with the keys the answer asks a loader for,
 as its `carry` hands it to a batch, where 7.x handed the batch the answer's. A `carry` that
-answers nothing for `Batch` leaves the reads of those keys withheld, so answer a value there:
+answers nothing for `Batch` leaves the reads of those keys withheld, and so does one that
+answers nothing for `Answer` where the request's own value answers one. Answer a value for both:
 
 ```diff lang="rust" title="crates/features/src/posts/audience.rs"
  impl AmbientValue for Audience {

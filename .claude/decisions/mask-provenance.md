@@ -726,7 +726,8 @@ keys alone.
   entity adding nothing to it captured nothing, and since 7.0.14 its loader read past the
   policy the pool had narrowed `_entities` to.
 - **What the asker is refused, its key is too**: a bare `#[public]` body's key reads nothing,
-  and so does one asked under none of the abilities the request holds.
+  and so does one asked under none of the abilities the request holds, or under a value of an
+  app's own that judges no answer where the request's of that type does.
 - **A batch runs under what a value hands a batch**, never what it hands an answer: an app's own
   value narrower into a `Batch` was carried whole, so the batch read as the asker. A key holds
   the value as it judges an answer, whose address groups it, and the group crosses it into a

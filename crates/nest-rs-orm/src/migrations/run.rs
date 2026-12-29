@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use nest_rs_config::{__private::boot_environment, Config as _, Environment};
 use nest_rs_core::__private::{StopSignal, stop_signal};
 use nest_rs_core::error_message;
-use nest_rs_core::logging::{LogSettings, install_console};
 use nest_rs_core::operation_log::duration_ms;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabaseConfig, DirectDialer, EngineError, ErrorClass};
@@ -20,6 +19,7 @@ use super::plan::{self, Step};
 use super::record::{CREATE, EXISTS, HELD, OTHER_RECORD, READ, Record, claimed};
 use super::session::{Halt, Session, Stop};
 use crate::ended::Ended;
+use crate::process;
 
 /// What a signal ends, as a run's last line says it.
 pub(crate) const STOPPED: &str = "migration run stopped";
@@ -100,27 +100,13 @@ impl Default for Waits {
 /// A signal that comes while the last migration commits stops nothing, and the code is 0. A
 /// second signal exits at once.
 pub async fn migrate(list: &'static [Migration]) -> ExitCode {
-    let words: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|word| word.to_string_lossy().into_owned())
-        .collect();
-    ExitCode::from(run(list, &words, Waits::default()).await)
+    ExitCode::from(run_migrate(list, &process::words(), Waits::default()).await)
 }
 
 /// [`migrate`] on these `words` and `waits`.
-pub async fn run(list: &'static [Migration], words: &[String], waits: Waits) -> u8 {
-    let signal = stop_signal("migrate");
-    let read = LogSettings::from_env();
-    let settings = read.as_ref().ok().cloned().unwrap_or_default();
-    let text = install_console(&settings) && !settings.format.writes_json();
-    let ran = match read {
-        Ok(_) => asked(list, words, waits, signal.clone()).await,
-        Err(refused) => Err(Ended::refused(error_message(&refused))),
-    };
-    let code = ran.map_or_else(|ended| ended.say(text), |()| 0);
-    // Held to the end, or the first signal would exit at once.
-    drop(signal);
-    code
+pub async fn run_migrate(list: &'static [Migration], words: &[String], waits: Waits) -> u8 {
+    let work = |signal| asked(list, words, waits, signal);
+    process::run("migrate", Ended::refused, work).await
 }
 
 /// What `words` ask, on the database the environment names.
@@ -129,7 +115,7 @@ async fn asked(
     words: &[String],
     waits: Waits,
     signal: StopSignal,
-) -> Result<(), Ended> {
+) -> Result<u8, Ended> {
     let command = Command::read(words).map_err(Ended::refused)?;
     let refused = |met| Ended::refused(error_message(&met));
     let config = DatabaseConfig::load().map_err(refused)?;
@@ -139,7 +125,8 @@ async fn asked(
         Command::Change(_) => boot_environment(),
         _ => Environment::from_env(),
     };
-    Run::whole(list, command, dialer, process, waits, signal).await
+    let ran = Run::whole(list, command, dialer, process, waits, signal).await;
+    ran.map(|()| 0)
 }
 
 /// Apply `list` on the database `dialer` opens, a scratch one.

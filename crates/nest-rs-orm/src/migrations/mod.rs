@@ -19,4 +19,4 @@ pub(crate) use failure::lost;
 pub use migration::{Down, Migration, Part};
 pub(crate) use record::CREATE;
 pub(crate) use run::apply_all;
-pub use run::{Waits, migrate, run};
+pub use run::{Waits, migrate, run_migrate};

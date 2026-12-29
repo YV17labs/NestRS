@@ -5,15 +5,12 @@
 #![warn(missing_docs)]
 #![doc(test(attr(deny(warnings), allow(dead_code, unused_variables))))]
 
-#[expect(
-    dead_code,
-    reason = "what changes a table that stands reads the rest of it"
-)]
 mod draft;
 mod ended;
 mod error;
 mod insertion;
 mod migrations;
+mod process;
 mod repo;
 mod repo_delete_many;
 mod repo_deletion;
@@ -37,11 +34,11 @@ pub mod __private {
     //! Called by this framework's macro expansions and sibling crates. Not API:
     //! may change in any release.
 
-    pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, drafted};
+    pub use crate::draft::{Answer, DraftFile, Kept, Outcome, Question, draft, drafted, run_draft};
     pub use crate::ended::Ended;
     pub use crate::error::{Diagnostics, RepoError};
     pub use crate::insertion::Insertion;
-    pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run};
+    pub use crate::migrations::{Down, Migration, Part, Waits, migrate, run_migrate};
     pub use crate::repo::Repo;
     pub use crate::repo_delete_many::RepoDeleteMany;
     pub use crate::repo_insert::RepoInsert;

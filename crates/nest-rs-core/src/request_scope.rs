@@ -338,7 +338,7 @@ impl TaskContext {
 /// that the unit holds beyond what it was opened with, merged over whatever
 /// resolves it. Empty where the unit added none of it, so an answer its
 /// request's own values judge pays for no install.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct AnswerContext(Option<Arc<Entries>>);
 
 impl AnswerContext {
@@ -354,33 +354,23 @@ impl AnswerContext {
         )
     }
 
-    /// Capture, inside the running unit, what a batch it asks lacks of the same: a
-    /// [`Batch`](Continuation::Batch) carries the outermost unit's values, so read against
-    /// the unit this one was opened in, what a unit between the two attached would go unsaid.
-    pub fn asked_of_a_batch() -> Self {
-        Self(
-            current_request_ctx(|ctx| {
-                let batch = ctx.unit_root();
-                ctx.ambient
-                    .answered((!Arc::ptr_eq(batch, ctx)).then_some(&batch.ambient))
-            })
-            .flatten()
-            .map(Arc::new),
-        )
-    }
-
-    /// Whether the unit held nothing beyond what it was captured against.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-
-    /// Whether `other` captured the very values this did.
-    pub fn alike(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (Some(held), Some(other)) => held.alike(other),
-            (None, None) => true,
-            _ => false,
-        }
+    /// Capture what judges the code running here and what `batch`, the unit the work it asks
+    /// runs as, does not hold already. That work reads under no value `batch` alone holds: where
+    /// one judges what this code answers and it holds none of that type, its reads are withheld.
+    pub fn asked_of(batch: Option<&RequestContinuation>) -> Self {
+        let batch = batch.map(|batch| &batch.0.ambient);
+        let asked = |own: &Entries| {
+            let held = own.answered(batch);
+            match batch {
+                Some(batch) if batch.judges_beyond(own) => {
+                    Some(held.unwrap_or_default().withholding_reads())
+                }
+                _ => held,
+            }
+        };
+        let held = current_request_ctx(|ctx| asked(&ctx.ambient))
+            .unwrap_or_else(|| asked(&Entries::default()));
+        Self(held.map(Arc::new))
     }
 
     /// The same, its reads withheld where the running unit's are: what the unit's own body
@@ -417,7 +407,7 @@ impl AnswerContext {
 /// runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
     let alike = current_request_ctx(|running| {
-        Arc::ptr_eq(running, captured) || running.ambient.alike(&captured.ambient)
+        Arc::ptr_eq(running, captured) || running.ambient == captured.ambient
     });
     if alike.unwrap_or(true) {
         return Arc::clone(captured);
@@ -1009,25 +999,33 @@ mod tests {
         let request = Arc::new(Judge("request"));
         let inherited = nested_in(Arc::clone(&request), async { AnswerContext::capture() }).await;
         assert!(
-            inherited.is_empty(),
+            inherited == AnswerContext::default(),
             "a unit holding only what it was opened with captures nothing to install",
         );
     }
 
     #[tokio::test]
     async fn a_batch_is_asked_for_what_a_unit_between_it_and_the_asking_one_attached() {
+        let request = Arc::new(Judge("request"));
+        let running = nested_in(Arc::clone(&request), async {
+            RequestContinuation::capture(Continuation::Batch)
+        })
+        .await;
         let innermost = || {
             with_request_scope(None, crate::Correlation::minted(None), async {
-                (AnswerContext::capture(), AnswerContext::asked_of_a_batch())
+                (
+                    AnswerContext::capture(),
+                    AnswerContext::asked_of(running.as_ref()),
+                )
             })
         };
-        let request = Arc::new(Judge("request"));
         let (answer, batch) = nested_in(
             Arc::clone(&request),
             crate::with_ambient(Arc::new(Judge("between")), innermost()),
         )
         .await;
-        assert!(answer.is_empty(), "it resolves inside the unit between");
+        let nothing = AnswerContext::default();
+        assert!(answer == nothing, "it resolves inside the unit between");
         let read = || crate::ambient::<Judge>().map(|judge| judge.0);
         assert_eq!(
             batch.enter(read),
@@ -1036,7 +1034,15 @@ mod tests {
         );
 
         let (_, batch) = nested_in(request, innermost()).await;
-        assert!(batch.is_empty(), "the batch carries the request's already");
+        assert!(batch == nothing, "the batch carries the request's already");
+
+        let unjudged = AnswerContext::asked_of(running.as_ref());
+        let withheld = || crate::ambient::<ReadsWithheld>().is_some();
+        assert!(
+            unjudged.enter(withheld),
+            "asked by code no unit judges, it reads nothing the request may",
+        );
+        assert!(AnswerContext::asked_of(None) == nothing);
     }
 
     #[tokio::test]
@@ -1052,14 +1058,11 @@ mod tests {
         .await;
 
         let reads_withheld = || async { ambient::<ReadsWithheld>().is_some() };
-        assert!(first.1.alike(&second.1), "their keys share a batch");
+        assert!(first.1 == second.1, "their keys share a batch");
         assert!(first.1.scope(reads_withheld()).await);
         assert!(!first.0.scope(reads_withheld()).await, "what it answers");
 
         let (answer, alike) = handed_on().await;
-        assert!(
-            alike.alike(&answer),
-            "a unit withholding nothing adds nothing"
-        );
+        assert!(alike == answer, "a unit withholding nothing adds nothing");
     }
 }

@@ -233,6 +233,13 @@ impl RacksResolver {
     }
 
     #[field_resolver]
+    #[use_interceptors(Tenant)]
+    async fn tenant_seeded(&self, parent: &Rack, _gears: &DataLoader<GearsByShelf>) -> i32 {
+        LOADERS.fetch_max(Arc::strong_count(&self.gears), Ordering::Relaxed);
+        parent.id
+    }
+
+    #[field_resolver]
     #[use_guards(WholeGuard)]
     async fn whole(&self, parent: &Rack) -> Rack {
         parent.clone()
@@ -426,6 +433,33 @@ async fn a_list_under_a_host_s_policy_reads_through_one_set_of_loaders() {
     let batches = std::mem::take(&mut *BATCHES.lock().expect("not poisoned"));
     assert_eq!(batches.iter().sum::<usize>(), 100);
     assert!(batches.len() < 10, "{batches:?}");
+}
+
+/// An interceptor building its rules anew at each field narrows a list's rows, and a
+/// subscription's, to one ability.
+#[tokio::test]
+async fn a_list_an_interceptor_narrows_field_by_field_reads_through_one_set_of_loaders() {
+    let app = app().await;
+
+    let all = query(&app, "reader", "{ racks(n: 20000) { tenantSeeded } }").await;
+    assert_eq!(all["data"]["racks"][19_999]["tenantSeeded"], 19_999);
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
+
+    let mut rules = AbilityBuilder::new();
+    rules.can(Action::Read, widget::Entity);
+    let mut socket = app
+        .graphql_socket()
+        .ability(Arc::new(rules.build().expect("one grant builds")))
+        .open();
+    socket.connect().await;
+    socket.subscribe("1", "subscription { rackStream(n: 100) { tenantSeeded } }");
+    for id in 0..100 {
+        let item = socket.next_item("1").await.expect("an item a rack");
+        assert_eq!(item["data"]["rackStream"]["tenantSeeded"], id, "{item}");
+    }
+    let alive = LOADERS.load(Ordering::Relaxed);
+    assert!(alive < 10, "{alive} loaders alive");
 }
 
 /// Its root is public, its nested field's host names a policy of its own: the visitor reads

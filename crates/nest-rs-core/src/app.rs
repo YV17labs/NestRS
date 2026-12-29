@@ -1015,13 +1015,7 @@ async fn assemble(
             if let Some(check) = slot.seed_check(id) {
                 check(&slot.snapshot())?;
             }
-            Box::new(move |builder| {
-                if queued.yields {
-                    builder.stand_down_default(id)
-                } else {
-                    builder.stand_down(id)
-                }
-            })
+            Box::new(move |builder| builder.stand_down(id))
         } else {
             slot.note_reads(queued.provides.clone(), queued.after);
             let (type_name, reads) = (queued.name, queued.reads);

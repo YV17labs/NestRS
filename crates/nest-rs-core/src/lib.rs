@@ -282,9 +282,9 @@ pub mod __private {
     pub use crate::connection_pool::__private::observed_pools;
     pub use crate::container::__private::{
         StalledProvider, check_seed, claim_override, claim_own_override, close_bound,
-        collect_dynamic_import, declaring_site, doubles_the_default, enter_import, leave_import,
-        overrides_any, reading, record_absent_optional, record_stall, refuse_site,
-        register_dynamic_import, site_chains, stand_down, stand_in, take_site_refusal, yielding,
+        collect_dynamic_import, declaring_site, enter_import, leave_import, overrides_any, reading,
+        record_absent_optional, record_stall, refuse_site, register_dynamic_import, site_chains,
+        stand_down, stand_in, take_site_refusal, yielding,
     };
     pub use crate::discoverable::__private::Residency;
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};

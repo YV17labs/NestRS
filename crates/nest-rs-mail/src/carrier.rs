@@ -22,18 +22,11 @@ pub(crate) struct MailCarrier {
     instance: MailInstance,
     /// What a mail leaves by, set once: a listed one is built after its mailer.
     transport: OnceLock<BoundTransport>,
-    /// What a test's double holds the place of, its capture included.
-    double: Option<StandsFor>,
+    /// Whether a test's double stands in for the transport, its capture included.
+    doubled: bool,
     /// The mailer it hands over to, by its label.
     fallback: Option<String>,
     rest: Mutex<Rest>,
-}
-
-/// The transport a mailer would send by were it not for a test's double.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StandsFor {
-    ItsUrl,
-    TheApps,
 }
 
 struct BoundTransport {
@@ -48,15 +41,11 @@ struct Rest {
 }
 
 impl MailCarrier {
-    pub(crate) fn new(
-        instance: MailInstance,
-        fallback: Option<String>,
-        double: Option<StandsFor>,
-    ) -> Self {
+    pub(crate) fn new(instance: MailInstance, fallback: Option<String>, doubled: bool) -> Self {
         Self {
             instance,
             transport: OnceLock::new(),
-            double,
+            doubled,
             fallback,
             rest: Mutex::new(Rest {
                 waits: Retries::new(REST, process_seed()),
@@ -82,18 +71,10 @@ impl MailCarrier {
         });
     }
 
-    /// Whether its mails leave by a transport of the app's own, or by a double of one: one
-    /// not bound yet is one a module lists.
+    /// Whether its mails leave by a transport of the app's own: one not bound yet is one a
+    /// module lists, and a test's double stands for the server the app names.
     pub(crate) fn is_the_apps(&self) -> bool {
-        self.double.map_or_else(
-            || self.transport.get().is_none_or(|it| !it.named_by_a_url),
-            |stands_for| stands_for == StandsFor::TheApps,
-        )
-    }
-
-    /// Whether a test's double holds its transport's place.
-    pub(crate) const fn is_doubled(&self) -> bool {
-        self.double.is_some()
+        !self.doubled && self.transport.get().is_none_or(|it| !it.named_by_a_url)
     }
 
     fn bound(&self) -> Result<&dyn MailTransport, MailError> {

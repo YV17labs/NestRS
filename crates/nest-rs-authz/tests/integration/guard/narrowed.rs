@@ -377,14 +377,15 @@ fn twelve_levels_under_two_policies_hold_the_grants_of_one() {
     });
 }
 
+/// Each rule set is held twice at most, which four levels reach for two of them.
 #[test]
-fn twelve_levels_an_interceptor_narrows_alike_hold_the_grants_of_one() {
+fn twelve_levels_an_interceptor_narrows_alike_hold_the_grants_of_four() {
     on_a_deep_stack(async || {
         let app = app().await;
 
         for narrowed in [["tenant", "tenant"], ["tenant", "nameless"]] {
-            let both = condition_under(&app, narrowed, 2).await;
-            assert_eq!(condition_under(&app, narrowed, 12).await, both);
+            let held = condition_under(&app, narrowed, 4).await;
+            assert_eq!(condition_under(&app, narrowed, 12).await, held);
         }
     });
 }

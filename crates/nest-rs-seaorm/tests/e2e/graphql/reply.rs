@@ -1,6 +1,6 @@
 //! What a `#[crud]` update's reply shows of its row, over live Postgres: the row passed its
-//! write's condition, not a read's, so each policy judges it as a read under that policy alone
-//! would, and under two the reply shows what both do, nothing more.
+//! write's condition, not a read's, so the grants judge it as they judge a read's row, and where
+//! no pair of two policies' grants is one the row decides, it shows what every grant shares.
 
 use std::sync::Arc;
 
@@ -250,7 +250,7 @@ async fn updated(app: &TestApp, role: &str, id: Uuid) -> Value {
 }
 
 #[tokio::test]
-async fn an_update_s_reply_under_two_policies_shows_what_each_shows_alone_and_no_more() {
+async fn an_update_s_reply_under_two_policies_shows_what_a_read_under_both_shows() {
     let app = TestApp::for_module::<PapersModule>()
         .await
         .expect("a resolver naming a further policy boots");
@@ -261,12 +261,13 @@ async fn an_update_s_reply_under_two_policies_shows_what_each_shows_alone_and_no
         let folders = json!({ "title": "second", "memo": "a memo", "source": null });
         assert_eq!(updated(&app, "drafts", id).await, drafts, "open: {open}");
         assert_eq!(updated(&app, "folders", id).await, folders, "open: {open}");
-        assert_eq!(updated(&app, "both", id).await, folders, "open: {open}");
+        let both = json!({ "title": "second", "memo": null, "source": null });
+        assert_eq!(updated(&app, "both", id).await, both, "open: {open}");
 
         let read = format!(r#"{{ paper(id: "{id}") {{ title memo source }} }}"#);
         let read = answer(&app, "both", read).await;
         if open {
-            assert_eq!(read["data"]["paper"], folders);
+            assert_eq!(read["data"]["paper"], both);
         } else {
             let refused = &read["errors"][0]["extensions"]["code"];
             assert_eq!(*refused, code::FORBIDDEN.as_str(), "a read asks the folder");

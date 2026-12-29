@@ -148,6 +148,7 @@ mod layer;
 mod layer_chain;
 mod lifecycle;
 mod line_safe;
+mod locale;
 #[cfg(feature = "logging")]
 pub mod logging;
 mod media_type;
@@ -321,6 +322,10 @@ pub mod __private {
     };
     pub use crate::lifecycle::__private::{HookFuture, LifecycleHook, LifecycleUnitOfWork};
     pub use crate::line_safe::LineSafe;
+    pub use crate::locale::{
+        Locale, LocaleRead, current_locale, default_locale, in_locale, speak, spoken_locale,
+        unmatched_locale,
+    };
     #[cfg(feature = "logging")]
     pub use crate::logging::__private::{
         BRIDGED_TARGET, ConsoleLayer, LibraryClamp, LogFilter, ProfileSource, TextFormat,

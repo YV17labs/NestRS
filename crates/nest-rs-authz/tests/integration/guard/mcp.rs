@@ -621,3 +621,85 @@ async fn rules_given_around_an_mcp_request_hold_what_a_tool_s_guard_attaches() {
     let first = r#"[{\"id\":1,\"name\":\"gear\"}]"#;
     assert!(listed.contains(first), "{listed}");
 }
+
+/// A handler over the protocol, whose tools pass through no operation of the framework's:
+/// what its request's guards attached is all that judges what it answers.
+mod by_hand {
+    use nest_rs_core::module;
+    use nest_rs_guards::GlobalGuards;
+    use nest_rs_http::EndpointGuards;
+    use nest_rs_mcp::model::{CallToolResult, ContentBlock};
+    use nest_rs_mcp::rmcp::{self, tool, tool_handler, tool_router};
+    use nest_rs_mcp::{McpError, McpView, ServerHandler, mcp};
+
+    use super::{ActorGuard, AuthzGuard, Rules, UnnamedGuard, UnnamedRules, gear};
+
+    #[mcp(path = "/mcp/guard/by-hand")]
+    #[derive(Clone)]
+    pub(super) struct ByHandTool;
+
+    #[tool_router]
+    impl ByHandTool {
+        #[tool(description = "The widget, its name included.")]
+        async fn whole(&self) -> Result<CallToolResult, McpError> {
+            let answered = serde_json::to_string(&gear())
+                .map_err(|refused| McpError::internal_error(refused.to_string(), None))?;
+            Ok(CallToolResult::success(vec![ContentBlock::text(answered)]))
+        }
+    }
+
+    #[tool_handler]
+    impl ServerHandler for ByHandTool {}
+
+    #[module(providers = [
+        Rules,
+        ActorGuard,
+        AuthzGuard,
+        EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderOne;
+
+    #[module(providers = [
+        Rules,
+        UnnamedRules,
+        ActorGuard,
+        AuthzGuard,
+        UnnamedGuard,
+        EndpointGuards<McpView, (ActorGuard, UnnamedGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderBoth;
+
+    #[module(providers = [
+        Rules,
+        UnnamedRules,
+        ActorGuard,
+        AuthzGuard,
+        UnnamedGuard,
+        GlobalGuards<(ActorGuard, UnnamedGuard)>,
+        EndpointGuards<McpView, (ActorGuard, AuthzGuard)>,
+        ByHandTool,
+    ])]
+    pub(super) struct UnderThePool;
+}
+
+/// The column one policy withholds is withheld whatever the other shows, though the last
+/// guard of the request shows it.
+#[tokio::test]
+async fn a_hand_written_handler_answers_what_both_policies_over_its_request_grant() {
+    let whole = async |app: nest_rs_core::anyhow::Result<TestApp>| {
+        let app = app.expect("a hand-written handler under its endpoint's guards boots");
+        call_tool(app.http(), "/mcp/guard/by-hand", "whole", None).await
+    };
+
+    let one = whole(TestApp::for_module::<by_hand::UnderOne>().await).await;
+    assert!(one.contains(r#"\"name\":\"gear\""#), "{one}");
+    for app in [
+        TestApp::for_module::<by_hand::UnderBoth>().await,
+        TestApp::for_module::<by_hand::UnderThePool>().await,
+    ] {
+        let both = whole(app).await;
+        assert!(both.contains(r#"\"name\":null"#), "{both}");
+    }
+}

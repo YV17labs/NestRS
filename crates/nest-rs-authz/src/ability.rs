@@ -274,7 +274,9 @@ impl Ability {
         self.id
     }
 
-    /// Whether `other` answers every question as this one does, whichever was built first.
+    /// Whether `other` answers every question as this one does, whichever was built first, but
+    /// for one a create's re-check settles: `eq(column, None)` and `is_null(column)` are one
+    /// condition, and the first alone [pins](Self::pinned_values) the `NULL` it equates.
     pub(crate) fn rules_as(&self, other: &Ability) -> bool {
         self.keeps_to(other) && other.keeps_to(self)
     }
@@ -1261,6 +1263,33 @@ mod tests {
                     "{at} and {other_at}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn two_spellings_of_a_null_read_alike_and_the_equated_one_alone_pins_it() {
+        let writing = |rule: fn(&mut crate::AbilityBuilder)| {
+            let mut b = crate::AbilityBuilder::new();
+            rule(&mut b);
+            held(b)
+        };
+        let equated = writing(|b| {
+            b.can(Action::Create, post::Entity)
+                .when(|p| p.eq(post::Column::ParentId, None::<i32>));
+        });
+        let tested = writing(|b| {
+            b.can(Action::Create, post::Entity)
+                .when(|p| p.is_null(post::Column::ParentId));
+        });
+
+        assert!(equated.rules_as(&tested));
+        assert_eq!(
+            pins(&equated),
+            [("parent_id", sea_orm::Value::from(None::<i32>))]
+        );
+        assert!(pins(&tested).is_empty());
+        for ability in [&equated, &tested] {
+            assert!(ability.can::<post::Entity>(Action::Create, &a_post()));
         }
     }
 

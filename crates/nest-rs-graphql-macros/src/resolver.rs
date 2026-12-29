@@ -1192,11 +1192,11 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
         let tail = tail_args(&sig);
         scoped_params.extend(scoped_types(&tail).map(|ty| (cfgs.clone(), ty)));
         let ambient = ambient_type_ids(tail.iter().map(|(_, ty, _)| ty));
-        sites.push(no_row_answered(
-            &method_name,
-            &cfgs,
-            return_type(&method.sig.output).as_slice(),
-        ));
+        let answers: Vec<&Type> = return_type(&method.sig.output)
+            .into_iter()
+            .chain(derived.iter().map(|field| &field.into))
+            .collect();
+        sites.push(no_row_answered(&method_name, &cfgs, &answers));
         sites.push(no_tail_decoded(&method_name, &cfgs, &method.sig.inputs));
         if !verb_attr.path().is_ident("subscription") {
             answer_probes.extend(aliased_answer_probe(&method.sig, &cfgs));

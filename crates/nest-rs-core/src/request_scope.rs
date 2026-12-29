@@ -88,7 +88,9 @@ tokio::task_local! {
     static REQUEST_CTX: Arc<RequestCtx>;
 }
 
-/// Read one field off the ambient context, or `None` off the request task.
+/// Read one field off the ambient context, or `None` off the request task. `read` runs while
+/// the task-local is borrowed, which then refuses to be entered: a type's `carry` or `reenter`,
+/// an app's code, is called on a clone of the context instead.
 pub(crate) fn current_request_ctx<T>(read: impl FnOnce(&Arc<RequestCtx>) -> T) -> Option<T> {
     REQUEST_CTX.try_with(read).ok()
 }
@@ -260,7 +262,7 @@ impl RequestContinuation {
     /// Capture what the running unit carries into `into`, to re-install around
     /// the work that continues it there; `None` where no unit is running.
     pub fn capture(into: Continuation) -> Option<Self> {
-        current_request_ctx(|ctx| Self(ctx.captured(into)))
+        current_request_ctx(Arc::clone).map(|ctx| Self(ctx.captured(into)))
     }
 
     /// Run `fut` under this context, re-entered where `fut` first runs: inside
@@ -343,7 +345,7 @@ pub struct BatchUnit {
 impl BatchUnit {
     /// The running unit's, `None` where none runs.
     pub fn capture() -> Option<Self> {
-        current_request_ctx(|ctx| Self {
+        current_request_ctx(Arc::clone).map(|ctx| Self {
             carried: RequestContinuation(ctx.captured(Continuation::Batch)),
             opened_by: ctx.unit_root().ambient.judging(),
         })
@@ -368,12 +370,12 @@ impl AnswerContext {
     /// Capture, inside the running unit, what its answer resolves under.
     pub fn capture() -> Self {
         Self(
-            current_request_ctx(|ctx| {
-                ctx.ambient
-                    .answered(ctx.parent.as_deref().map(|opened_in| &opened_in.ambient))
-            })
-            .flatten()
-            .map(Arc::new),
+            current_request_ctx(Arc::clone)
+                .and_then(|ctx| {
+                    ctx.ambient
+                        .answered(ctx.parent.as_deref().map(|opened_in| &opened_in.ambient))
+                })
+                .map(Arc::new),
         )
     }
 
@@ -387,7 +389,8 @@ impl AnswerContext {
             (&batch.opened_by, &batch.carried.0.ambient)
         });
         let asked = |own: &Entries| own.asked_of(opened_by, carried);
-        let held = current_request_ctx(|ctx| asked(&ctx.ambient)).unwrap_or_else(|| asked(&none));
+        let held =
+            current_request_ctx(Arc::clone).map_or_else(|| asked(&none), |ctx| asked(&ctx.ambient));
         Self(held.map(Arc::new))
     }
 
@@ -430,7 +433,6 @@ impl AnswerContext {
 /// called there, beside what narrows a capture holding none, so a capture never
 /// takes a unit past what that unit already runs under.
 fn reentered(captured: &Arc<RequestCtx>) -> Arc<RequestCtx> {
-    // Held, not borrowed: a `reenter` may enter a capture of its own.
     let running = current_request_ctx(Arc::clone)
         .filter(|running| !Arc::ptr_eq(running, captured) && running.ambient != captured.ambient);
     match running.and_then(|running| captured.ambient.reentered(&running.ambient)) {
@@ -1167,6 +1169,34 @@ mod tests {
                 under(Arc::new(Handed(u8::MAX))).await.1,
                 "it judges nothing"
             );
+        })
+        .await;
+    }
+
+    /// It reads another capture where it crosses.
+    struct Consulting(RequestContinuation);
+
+    impl crate::AmbientValue for Consulting {
+        fn carry(self: Arc<Self>, _: Continuation) -> Option<Arc<Self>> {
+            self.0.enter(ambient::<Judge>)?;
+            Some(self)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_value_carried_may_enter_a_capture_of_its_own() {
+        let judged = nested_in(Arc::new(Judge("request")), async {
+            RequestContinuation::capture(Continuation::Task).expect("a unit runs")
+        });
+        let consulting = Arc::new(Consulting(judged.await));
+        let held = || ambient::<Consulting>().is_some();
+
+        nested_in(consulting, async {
+            let task = RequestContinuation::capture(Continuation::Task).expect("a unit runs");
+            assert!(task.enter(held));
+            assert!(BatchUnit::capture().is_some());
+            assert!(AnswerContext::capture().enter(held));
+            assert!(AnswerContext::asked_of(None).enter(held));
         })
         .await;
     }

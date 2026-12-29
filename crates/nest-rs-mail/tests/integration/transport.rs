@@ -17,6 +17,7 @@ use nest_rs_mail::{
 use nest_rs_testing::{
     HeadlessApp, HttpsPeer, PeerAnswer, TestAppBuilder, TestAuthority, printed, wait_until,
 };
+use reqwest::redirect::Policy;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -182,6 +183,8 @@ fn app(authority: &TestAuthority, url: String) -> TestAppBuilder {
     let client = reqwest::Client::builder()
         .tls_certs_only([trusted])
         .connect_timeout(CONNECT)
+        // Followed, a redirect posts the mail to whatever host the answer names.
+        .redirect(Policy::none())
         .build()
         .expect("a client");
     HeadlessApp::builder()
@@ -297,8 +300,11 @@ async fn each_status_is_the_failure_it_means() {
     ];
     let quoting = r#"{"Error":"ada@home.test is unknown-marked"}"#;
     let script = means.map(|(status, _)| PeerAnswer::body(status, quoting));
-    let (_app, mailer, _peer) = mailer_over(script).await;
-    for (status, meant) in means {
+    let redirected = PeerAnswer::status(302).header("location", "/login");
+    let signed_out = PeerAnswer::body(200, "<html>");
+    let script = script.into_iter().chain([redirected, signed_out]);
+    let (_app, mailer, peer) = mailer_over(script).await;
+    for (status, meant) in means.into_iter().chain([(302, "unavailable")]) {
         let failed = mailer.send(shipped()).await.expect_err("refused");
         assert_eq!(kind(&failed), meant, "{status}: {failed:?}");
         let said = printed(&failed);
@@ -307,6 +313,7 @@ async fn each_status_is_the_failure_it_means() {
             assert!(!said.contains(quoted), "{status} quotes {quoted}: {said}");
         }
     }
+    assert_eq!(peer.requests().len(), means.len() + 1, "none is followed");
 }
 
 #[tokio::test]

@@ -14,12 +14,15 @@ use sqlx::postgres::{PgRow, Postgres};
 use sqlx::{Execute, FromRow};
 
 use super::command::{Change, Command};
-use super::ended::Ended;
 use super::environment::{FoundEnvironment, higher, highest};
 use super::migration::Migration;
 use super::plan::{self, Step};
 use super::record::{CREATE, EXISTS, HELD, OTHER_RECORD, READ, Record, claimed};
 use super::session::{Halt, Session, Stop};
+use crate::ended::Ended;
+
+/// What a signal ends, as a run's last line says it.
+pub(crate) const STOPPED: &str = "migration run stopped";
 
 /// How long a run waits for what others hold.
 #[derive(Clone, Copy, Debug)]
@@ -139,8 +142,7 @@ async fn asked(
     Run::whole(list, command, dialer, process, waits, signal).await
 }
 
-/// Apply `list` on the database `dialer` opens, a test's.
-#[cfg(feature = "test-support")]
+/// Apply `list` on the database `dialer` opens, a scratch one.
 pub(crate) async fn apply_all(
     list: &'static [Migration],
     dialer: DirectDialer,
@@ -163,7 +165,7 @@ async fn unless<T>(signal: &StopSignal, work: impl Future<Output = T>) -> Result
     tokio::select! {
         biased;
         signal = signal.wait() => {
-            Err(Ended::stopped(signal).with("outcome", "nothing was run"))
+            Err(Ended::stopped(STOPPED, signal).with("outcome", "nothing was run"))
         }
         done = work => Ok(done),
     }
@@ -396,7 +398,7 @@ impl Run {
                 } else {
                     "nothing was run"
                 };
-                Ended::stopped(*signal).with("outcome", outcome)
+                Ended::stopped(STOPPED, *signal).with("outcome", outcome)
             }
         })
     }

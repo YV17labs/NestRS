@@ -6,14 +6,14 @@ use nest_rs_core::__private::millis;
 use nest_rs_core::operation_log::duration_ms;
 use nest_rs_database::__private::target::ORM;
 
-use super::ended::Ended;
 use super::failure::{absent, passed_over, server};
 use super::migration::{Migration, Part};
 use super::plan::Step;
 use super::record::{Statement, begun, done, forget, undoing};
-use super::run::Run;
+use super::run::{Run, STOPPED};
 use super::session::Halt;
 use super::wipe::WIPE;
+use crate::ended::Ended;
 
 /// How many times a migration is tried on a table in use, and how long apart: everyone
 /// behind it waits as long as it does.
@@ -229,13 +229,13 @@ impl Run {
                 let line = at
                     .and_then(|nth| part.statements.get(nth))
                     .map(|(start, _)| part.line_of(*start));
-                Ended::stopped(*signal)
+                Ended::stopped(STOPPED, *signal)
                     .with("migration", name)
                     .with_some("at", line.map(|line| format!("sql/{name}.sql:{line}")))
             }
             // What a connection cut had answered is not known.
             (Halt::Stopped(signal) | Halt::Cut(signal), migration) => {
-                Ended::stopped(*signal).with_some("migration", migration.map(|it| it.name))
+                Ended::stopped(STOPPED, *signal).with_some("migration", migration.map(|it| it.name))
             }
         };
         let unheard = match halt {

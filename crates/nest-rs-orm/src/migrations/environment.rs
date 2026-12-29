@@ -3,9 +3,9 @@
 
 use nest_rs_config::Environment;
 
-use super::ended::Ended;
 use super::record::Record;
 use super::run::Run;
+use crate::ended::Ended;
 
 /// From the least to the most to lose. One it does not hold ranks above them all.
 const ORDER: [Environment; 4] = [

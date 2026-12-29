@@ -6,10 +6,10 @@ use std::io::Write as _;
 use nest_rs_core::__private::{LineSafe, flush_console};
 use nest_rs_core::error_message;
 
-use super::ended::Ended;
 use super::migration::{Migration, Part};
 use super::plan;
 use super::run::Run;
+use crate::ended::Ended;
 
 impl Run {
     pub(crate) async fn status(&mut self) -> Result<(), Ended> {

@@ -32,6 +32,19 @@ impl DatabaseUrl {
         )
     }
 
+    /// The same URL on the database `database`, every other part of it kept and none read again from
+    /// its file; itself where it is no URL.
+    #[must_use]
+    pub fn on(&self, database: &str) -> Self {
+        let Ok(mut url) = ::url::Url::parse(self.expose_secret()) else {
+            return self.clone();
+        };
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.clear().push(database);
+        }
+        String::from(url).into()
+    }
+
     /// What it says, or one sentence on how to write it.
     pub(crate) fn address(&self) -> Result<Address, ConfigError> {
         let text = self.text.expose_secret();
@@ -253,6 +266,28 @@ mod tests {
         assert_eq!(who(&address), ("/cloudsql/x", 5432, "app", "p", "blog"));
         assert_eq!(address.endpoint(), "/cloudsql/x");
         assert!(address.tls.is_none(), "a socket encrypts nothing");
+    }
+
+    #[test]
+    fn a_url_on_another_database_keeps_every_other_part() {
+        for (url, on) in [
+            (
+                "postgres://app:p%2Fa+%C3%A9@[::1]:6432/blog?sslmode=disable",
+                "postgres://app:p%2Fa+%C3%A9@[::1]:6432/other?sslmode=disable",
+            ),
+            ("postgresql://app@db/blog", "postgresql://app@db/other"),
+            ("postgres://app@db", "postgres://app@db/other"),
+            (
+                "postgres:///blog?host=/run/postgresql&user=app&password=a%26b",
+                "postgres:///other?host=/run/postgresql&user=app&password=a%26b",
+            ),
+            ("mailto:s3cr3t", "mailto:s3cr3t"),
+            ("s3cr3t", "s3cr3t"),
+        ] {
+            assert_eq!(DatabaseUrl::from(url).on("other").expose_secret(), on);
+        }
+        let named = DatabaseUrl::from("postgres://app@db/blog").on("a/b?c");
+        assert_eq!(says(named.expose_secret()).database, "a/b?c");
     }
 
     #[test]

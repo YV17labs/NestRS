@@ -102,7 +102,7 @@ async fn an_app_of_an_entity() {
 fn database(app: &mut Running) -> String {
     let printed = BufReader::new(app.0.stdout.as_mut().expect("its output"));
     let mut lines = printed.lines().map(|line| line.expect("UTF-8"));
-    let said = lines.find(|line| line.starts_with("nestrs_test_"));
+    let said = lines.find(|line| line.starts_with("nestrs_scratch_"));
     said.expect("it booted")
 }
 
@@ -113,7 +113,7 @@ fn end(mut app: Running) {
 
 /// The template `clone` was copied from, and its number.
 fn parts(clone: &str) -> (&str, &str) {
-    let ours = clone.starts_with("nestrs_test_");
+    let ours = clone.starts_with("nestrs_scratch_");
     let parts = clone.rsplit_once('_').filter(|_| ours);
     parts.unwrap_or_else(|| panic!("{clone} is a clone"))
 }
@@ -242,8 +242,8 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
     let mine = database_of(lab.url());
     let (template, number) = parts(&mine);
     let left = [
-        format!("nestrs_test_20200101_{number}"),
-        format!("nestrs_test_20200101_{number}_making"),
+        format!("nestrs_scratch_20200101_{number}"),
+        format!("nestrs_scratch_20200101_{number}_making"),
         format!("{template}_{}", number.chars().rev().collect::<String>()),
     ];
     let url = lab.url().to_owned();

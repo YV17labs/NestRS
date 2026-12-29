@@ -4,8 +4,8 @@
 
 use nest_rs_codegen::__private::pair;
 use proc_macro::TokenStream;
-use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote, quote_spanned};
+use proc_macro2::{TokenStream as TokenStream2, TokenTree};
+use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned as _;
 use syn::{
@@ -1812,16 +1812,16 @@ fn loader_args(sig: &Signature) -> Vec<(Ident, Type)> {
         .collect()
 }
 
-/// Whether `ty` holds a `&'static [&_]`, which rustc proves no `Send` future of behind a
-/// wrapper (E0477): a field answers it bare, so what it selects below resolves under what
-/// resolves the field, never under its own guards' ability.
+/// Whether `ty` holds a `&'static [_]` whose items name a lifetime, which rustc proves no
+/// `Send` future of behind a wrapper (E0477): a field answers it bare, so what it selects
+/// below resolves under what resolves the field, never under its own guards' ability.
 fn holds_static_references(ty: &Type) -> bool {
     match ty {
         Type::Reference(lent) => {
             lent.lifetime
                 .as_ref()
                 .is_some_and(|of| of.ident == "static")
-                && matches!(&*lent.elem, Type::Slice(slice) if matches!(&*slice.elem, Type::Reference(_)))
+                && matches!(&*lent.elem, Type::Slice(slice) if borrows(slice.elem.to_token_stream()))
         }
         Type::Path(path) => path.path.segments.iter().any(|segment| {
             matches!(&segment.arguments, PathArguments::AngleBracketed(generics)
@@ -1831,6 +1831,15 @@ fn holds_static_references(ty: &Type) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Whether a type spells a reference or a lifetime, at any depth.
+fn borrows(ty: TokenStream2) -> bool {
+    ty.into_iter().any(|token| match token {
+        TokenTree::Group(group) => borrows(group.stream()),
+        TokenTree::Punct(punct) => matches!(punct.as_char(), '&' | '\''),
+        _ => false,
+    })
 }
 
 /// A field `#[graphql(derived(…))]` serves beside the one it is written on, off that

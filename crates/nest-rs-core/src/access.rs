@@ -36,14 +36,26 @@ pub(crate) const UNNAMED_DEPENDENCY: &str = "<unnamed dependency>";
 pub(crate) mod __private {
     use std::any::TypeId;
 
-    use super::ReachableProviders;
-    use crate::InjectedRemedy;
+    use super::{Composition, ReachableProviders, provider_name};
     use crate::layer_chain::__private::PooledProvider;
+    use crate::{Container, InjectedRemedy};
 
     /// The reachability set of exactly `types`, for a test that builds its
     /// container by hand and seeds the set it means.
     pub fn reachable_providers(types: impl IntoIterator<Item = TypeId>) -> ReachableProviders {
         ReachableProviders(types.into_iter().collect())
+    }
+
+    /// The provider a module the app imports lists for `key`, by its own type, and that
+    /// module; `None` where a factory or a hand-written module registers the key.
+    pub fn listed_as(container: &Container, key: TypeId) -> Option<(&'static str, &'static str)> {
+        let composition = container.get::<Composition>()?;
+        inventory::iter::<ModuleDescriptor>()
+            .filter(|module| composition.imports((module.module)()))
+            .find_map(|module| {
+                let listed = module.providers.iter().find(|p| (p.provides)() == key)?;
+                Some((provider_name(listed), module.name))
+            })
     }
 
     /// One provider declared in a module's `providers = [...]`, recorded by the
@@ -330,6 +342,7 @@ pub struct Composition {
     modules: HashSet<TypeId>,
     overridden: HashSet<TypeId>,
     imported: HashSet<TypeId>,
+    read: HashSet<TypeId>,
 }
 
 impl Composition {
@@ -355,7 +368,19 @@ impl Composition {
             roots: ids,
             overridden,
             imported,
+            read: HashSet::new(),
         }
+    }
+
+    /// The same, of an app whose factories and listed providers say they read `keys`.
+    pub(crate) fn reading(mut self, keys: impl IntoIterator<Item = TypeId>) -> Self {
+        self.read.extend(keys);
+        self
+    }
+
+    /// Whether a factory or a listed provider of this app says it reads `key`.
+    pub fn reads(&self, key: TypeId) -> bool {
+        self.read.contains(&key)
     }
 
     /// Whether `origin` — a `module_path!()` — is in a crate the app's roots

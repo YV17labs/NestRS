@@ -185,8 +185,8 @@ yet. A stored mail holding none is read as before (`mail-is-written-in-html.md`)
 - **`deliver` and `Mailer::send` answer a `MailReceipt`**, which holds the identifier the
   provider gave the mail beside the Message-ID, `backend_id`, the queue port's word.
 - **It closes before what it injects**, and what a factory opened over the `Mailer` before it.
-- **One that reaches its own `Mailer` is refused**, and one listed for a mailer nobody opens is
-  said at `warn`.
+- **One that reaches its own `Mailer` is refused**, and one bound for a mailer nobody opens,
+  which no other provider injects, is said at `warn`.
 
 **Refused:**
 

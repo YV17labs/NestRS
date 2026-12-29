@@ -165,13 +165,14 @@ impl<I: Instance> Module for MailModule<I> {
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
         let own = TypeId::of::<Arc<dyn MailTransport<I>>>();
         let reads_config = reads_through(&builder, own, TypeId::of::<I::Of<MailConfig>>());
-        let builder = builder
+        let wire = if reads_config {
+            mailer::wire::<I>
+        } else {
+            mailer::wire_and_report::<I>
+        };
+        builder
             .provide_meta(OpenedMailer::of::<I>())
-            .provide_wiring("nest_rs::mail::mailers", mailer::wire::<I>);
-        if reads_config {
-            return builder;
-        }
-        builder.provide_wiring("nest_rs::mail::unread", mailer::report_unread::<I>)
+            .provide_wiring("nest_rs::mail::mailers", wire)
     }
 }
 

@@ -688,35 +688,119 @@ struct ListedForOneUnopened;
 #[module(providers = [AcmeMailTransport as dyn MailTransport])]
 struct ListedWithNoPort;
 
+/// Hands each mail to another mailer's transport, whose mailer nobody opens.
+#[injectable]
+struct WrappingMailTransport {
+    #[inject]
+    inner: Arc<dyn MailTransport<Newsletter>>,
+}
+
+#[async_trait]
+impl MailTransport for WrappingMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<MailReceipt, MailError> {
+        self.inner.deliver(delivery).await
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.inner.check().await
+    }
+}
+
+#[module(
+    imports = [MailModule::for_root(in_memory())],
+    providers = [
+        AcmeMailTransport as dyn MailTransport<Newsletter>,
+        WrappingMailTransport as dyn MailTransport,
+    ],
+)]
+struct WrappingAListedOne;
+
+/// The same, each opened by a factory.
+struct WrappingADeclaredOne;
+
+impl Module for WrappingADeclaredOne {
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        type Inner = Arc<dyn MailTransport<Newsletter>>;
+        builder
+            .import::<MailModule>()
+            .provide_declared_factory::<Inner, _, _>(BACKEND_REMEDY, |container| async move {
+                let sent = container.get::<Recorder>().unwrap_or_default();
+                Ok(Arc::new(AcmeMailTransport { sent }) as Inner)
+            })
+            .provide_declared_factory_after::<Arc<dyn MailTransport>, (Inner,), _, _>(
+                BACKEND_REMEDY,
+                |container| async move {
+                    let inner = container.get_dyn().expect("declared above");
+                    Ok(Arc::new(WrappingMailTransport { inner }) as Arc<dyn MailTransport>)
+                },
+            )
+    }
+
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.import::<MailModule>()
+    }
+}
+
+async fn served(app: TestAppBuilder) -> LogCapture {
+    let logs = LogCapture::install();
+    let app = app.provide(Recorder::default()).build_headless().await;
+    app.expect("boots").init().await.expect("serves");
+    logs
+}
+
+const UNOPENED: &str = "no module opens the mailer this transport is bound for";
+
 #[tokio::test]
-async fn a_transport_listed_for_a_mailer_nobody_opens_is_said_once_naming_it() {
-    let unopened = "no module opens the mailer this transport is bound for";
-    for (app, mailer, import) in [
+async fn a_transport_bound_for_a_mailer_nobody_opens_is_said_once_naming_it() {
+    let newsletter = "nest_rs::mail::MailModule<Newsletter>";
+    let default = "nest_rs::mail::MailModule";
+    let acme = Some("AcmeMailTransport");
+    for (app, mailer, import, transport, module) in [
         (
             HeadlessApp::builder().module::<ListedForOneUnopened>(),
             "Mailer<Newsletter>",
-            "nest_rs::mail::MailModule<Newsletter>",
+            newsletter,
+            acme,
+            Some("ListedForOneUnopened"),
         ),
         (
             HeadlessApp::builder().module::<ListedWithNoPort>(),
             "Mailer",
-            "nest_rs::mail::MailModule",
+            default,
+            acme,
+            Some("ListedWithNoPort"),
+        ),
+        // A factory's value has no name of its own.
+        (
+            HeadlessApp::builder().module::<AcmeMailModule>(),
+            "Mailer",
+            default,
+            None,
+            None,
         ),
     ] {
-        let logs = LogCapture::install();
-        let booted = app.provide(Recorder::default()).build_headless().await;
-        booted.expect("boots");
-        let line = logs.expect_one(nest_rs_mail::TARGET, unopened);
+        let line = served(app).await.expect_one(nest_rs_mail::TARGET, UNOPENED);
         assert_eq!(line.level, "warn");
         assert_eq!(line.field("mailer").as_deref(), Some(mailer));
         assert_eq!(line.field("import").as_deref(), Some(import));
+        assert_eq!(line.field("transport").as_deref(), transport);
+        assert_eq!(line.field("module").as_deref(), module);
     }
+}
 
-    let logs = LogCapture::install();
-    let app = HeadlessApp::builder().provide(Recorder::default());
-    let booted = app.module::<ListedForNewsletter>().build_headless().await;
-    booted.expect("boots");
-    logs.expect_none(nest_rs_mail::TARGET, unopened);
+#[tokio::test]
+async fn a_transport_that_takes_mails_is_not_said_to_take_none() {
+    for app in [
+        HeadlessApp::builder().module::<ListedForNewsletter>(),
+        HeadlessApp::builder().module::<WrappingAListedOne>(),
+        HeadlessApp::builder()
+            .provide(sending())
+            .module::<WrappingADeclaredOne>(),
+    ] {
+        served(app)
+            .await
+            .expect_none(nest_rs_mail::TARGET, UNOPENED);
+    }
 }
 
 /// Another vendor's.

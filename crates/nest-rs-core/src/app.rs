@@ -1164,7 +1164,8 @@ fn seal(
             roots,
             overridden,
             builder.registered_modules(),
-        ),
+        )
+        .reading(builder.reads.iter().flat_map(|it| &it.inputs).copied()),
         hook_order,
     })
 }

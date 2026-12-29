@@ -7,8 +7,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use nest_rs_config::{ConfigError, ConfigModule};
-use nest_rs_core::__private::{BoundTrait, LinkedReport, shorten, typed_import};
-use nest_rs_core::{Container, Discovery, Instance, MissingDependencyError, Unnamed, async_trait};
+use nest_rs_core::__private::{BoundKey, LifecycleHook, listed_as, shorten, typed_import};
+use nest_rs_core::{
+    Composition, Container, Discovered, Discovery, Instance, LifecyclePhase,
+    MissingDependencyError, Unnamed, async_trait,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -18,8 +21,8 @@ use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
 use crate::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailReceipt, MailToken, MailTokenSource,
-    MailTransport, Mailbox, MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailReceipt, MailToken,
+    MailTokenSource, MailTransport, Mailbox, MessageId, TARGET,
 };
 
 /// Sends a mail at once, through the transport it is bound to.
@@ -72,7 +75,6 @@ pub struct Mailer<I = Unnamed> {
 
 /// What each mailer's module leaves in the container of an app opening it.
 pub(crate) struct OpenedMailer {
-    transport: TypeId,
     carrier: fn(&Container) -> Option<Arc<MailCarrier>>,
     #[cfg(feature = "events")]
     telling: fn(&Container) -> Option<Arc<MailTelling>>,
@@ -81,7 +83,6 @@ pub(crate) struct OpenedMailer {
 impl OpenedMailer {
     pub(crate) fn of<I: Instance>() -> Self {
         Self {
-            transport: TypeId::of::<Arc<dyn MailTransport<I>>>(),
             carrier: |container| {
                 let mailer = container.get::<Mailer<I>>()?;
                 Some(Arc::clone(&mailer.own))
@@ -202,9 +203,15 @@ pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// [`wire`], for a mailer whose transport does not read its settings.
+pub(crate) fn wire_and_report<I: Instance>(container: &Container) -> anyhow::Result<()> {
+    wire::<I>(container)?;
+    report_unread::<I>(container)
+}
+
 /// Name each setting nothing the mailer opens reads, beside a transport of the app's own:
 /// one environment may serve another binary that does, so none is refused.
-pub(crate) fn report_unread<I: Instance>(container: &Container) -> anyhow::Result<()> {
+fn report_unread<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let mailer = container.get::<Mailer<I>>();
     let Some(mailer) = mailer.filter(|mailer| mailer.own.is_the_apps()) else {
         return Ok(());
@@ -224,28 +231,50 @@ pub(crate) fn report_unread<I: Instance>(container: &Container) -> anyhow::Resul
     Ok(())
 }
 
-nest_rs_core::inventory::submit! { LinkedReport(report_unopened) }
+// No wiring of `MailModule` can say it: the app may import none.
+nest_rs_core::inventory::submit! {
+    LifecycleHook {
+        phase: LifecyclePhase::OnApplicationBootstrap,
+        host: "MailModule",
+        method: "report_unopened",
+        declaration_index: 0,
+        origin: module_path!(),
+        host_type_id: TypeId::of::<MailModule>,
+        present: |container| !unopened(container).is_empty(),
+        run: |container| Box::pin(report_unopened(container)),
+    }
+}
 
-/// Name each transport bound for a mailer no module opens, which takes no mail.
-fn report_unopened(container: &Container) {
-    let found = Discovery::new(container);
-    let opened = found.meta::<OpenedMailer>();
-    let port = type_name::<dyn MailTransport>();
-    let mut bound = found.meta::<BoundTrait>();
-    bound.retain(|it| {
-        !opened
-            .iter()
-            .any(|mailer| Some(mailer.meta.transport) == it.host_type_id)
-    });
-    for marker in bound.iter().filter_map(|it| it.meta.0.strip_prefix(port)) {
-        let marker = shorten(marker);
+/// Each transport neither a mailer nor another provider reads, by its key, with its marker
+/// as a type writes it.
+fn unopened(container: &Container) -> Vec<(TypeId, String)> {
+    let composition = container.get::<Composition>();
+    // `Arc<dyn MailTransport>`, and its marker before the last `>`.
+    let port = type_name::<Arc<dyn MailTransport>>().trim_end_matches('>');
+    let takes_none = |bound: Discovered<BoundKey>| {
+        let key = bound.host_type_id?;
+        let marker = bound.meta.0.strip_prefix(port)?.strip_suffix('>')?;
+        let is_read = composition.as_ref().is_some_and(|it| it.reads(key));
+        (!is_read).then(|| (key, shorten(marker)))
+    };
+    let bound = Discovery::new(container).meta::<BoundKey>();
+    bound.into_iter().filter_map(takes_none).collect()
+}
+
+/// Name each transport no mail leaves by.
+async fn report_unopened(container: &Container) -> anyhow::Result<()> {
+    for (key, marker) in unopened(container) {
+        let (transport, module) = listed_as(container, key).unzip();
         tracing::warn!(
             target: TARGET,
             mailer = format!("Mailer{marker}"),
+            transport,
+            module,
             import = format!("nest_rs::mail::MailModule{marker}"),
             "no module opens the mailer this transport is bound for",
         );
     }
+    Ok(())
 }
 
 impl<I: nest_rs_core::Instance> nest_rs_core::ProviderResidency for Mailer<I> {

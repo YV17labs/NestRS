@@ -265,7 +265,8 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::access::__private::{
-        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, reachable_providers,
+        HostLayers, HostRequires, ModuleDescriptor, ProviderDescriptor, listed_as,
+        reachable_providers,
     };
     pub use crate::access::ModuleFolders;
     pub use crate::ambient::{
@@ -376,7 +377,7 @@ pub mod __private {
     };
     pub use crate::uri::{is_uri_text, percent_decoded};
     pub use crate::way_down::{MainCrate, Received, StopSignal, flush_console, main, stop_signal};
-    pub use crate::wiring::{BoundTrait, LinkedReport};
+    pub use crate::wiring::BoundKey;
 
     pub use schemars;
     pub use serde;

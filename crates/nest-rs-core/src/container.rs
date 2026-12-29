@@ -922,7 +922,12 @@ impl ContainerBuilder {
         }
         self.providers
             .insert(TypeId::of::<Arc<T>>(), Arc::new(value));
-        self.attach_meta::<Arc<T>, _>(crate::wiring::BoundTrait(std::any::type_name::<T>()))
+        self.bound::<Arc<T>>()
+    }
+
+    /// Say that the app bound `K`, by its type's name.
+    fn bound<K: 'static>(self) -> Self {
+        self.attach_meta::<K, _>(crate::wiring::BoundKey(std::any::type_name::<K>()))
     }
 
     /// Attach metadata of type `M` to the provider type `P`, discovered via
@@ -1324,7 +1329,7 @@ impl ContainerBuilder {
                 ..QueueSpec::default()
             },
             factory,
-            |builder, value| builder.provide(value),
+            |builder, value| builder.provide(value).bound::<T>(),
         )
     }
 
@@ -1371,7 +1376,7 @@ impl ContainerBuilder {
                 ..QueueSpec::default()
             },
             factory,
-            |builder, value| builder.provide(value),
+            |builder, value| builder.provide(value).bound::<T>(),
         )
     }
 

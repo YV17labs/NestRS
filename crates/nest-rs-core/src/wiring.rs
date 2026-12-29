@@ -38,14 +38,9 @@ impl WiringContribution {
     }
 }
 
-/// The type name of a trait object the app bound, attached to its key.
-pub struct BoundTrait(pub &'static str);
-
-/// What a crate says of a boot whether or not the app imports its module, read once every
-/// wiring ran: it names what is inert, and mounts nothing.
-pub struct LinkedReport(pub fn(&Container));
-
-inventory::collect!(LinkedReport);
+/// The type name of a key the app bound, a trait object's or a declared factory's,
+/// attached to that key.
+pub struct BoundKey(pub &'static str);
 
 /// Check every app-wide layer pool, then run every attached wiring against the
 /// sealed `container`, in registration order; the first that fails ends the
@@ -66,9 +61,6 @@ pub(crate) fn wire(container: &Container) -> Result<(), WiringFailedError> {
             registry,
             "registry wired",
         );
-    }
-    for report in inventory::iter::<LinkedReport>() {
-        (report.0)(container);
     }
     Ok(())
 }

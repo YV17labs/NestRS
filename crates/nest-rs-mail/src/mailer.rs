@@ -27,7 +27,7 @@ use crate::{
 
 /// Sends a mail at once, through the transport it is bound to.
 ///
-/// [`MailModule`](crate::MailModule) provides it, and `MailModule<Newsletter>` the
+/// [`MailModule`] provides it, and `MailModule<Newsletter>` the
 /// `Mailer<Newsletter>` of another server. A mail sent here leaves
 /// whatever becomes of the unit of work around it; one that must commit with the
 /// unit is pushed on the queue instead.

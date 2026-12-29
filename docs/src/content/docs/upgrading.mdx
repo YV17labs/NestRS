@@ -1614,6 +1614,26 @@ field may answer fewer rows, or a column as `null`. There is nothing to edit.
 A value of your own that crosses into an answer goes with those keys too, now as its `carry` hands
 it to a batch, where that is narrower.
 
+**An `impl Loader<OtherKey>` of your own on a generated loader.** It answers as before and no
+longer batches: each `load_one` is a call of its own. Write a second method in the
+block for that key, and ask the loader it generates:
+
+```diff lang="rust" title="crates/features/src/posts/service.rs"
+ #[dataloader]
+ impl PostsService {
+     async fn by_id(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, Post>, ServiceError> { … }
++    async fn by_slug(&self, slugs: &[String]) -> Result<HashMap<String, Post>, ServiceError> { … }
+ }
+-
+-impl Loader<String> for PostsServiceById { … }
+```
+
+**A static list a field answers.** What a query selects below `&'static [&'static T]` resolves
+under the rules of the field answering it, where it did under its parent's, so it may answer fewer
+rows and columns. There is nothing to edit. Over a static list, `derived(…, owned)` published the
+field under its derived field's type, and no derived field: both are served as written now, so
+regenerate a committed SDL and the clients typed from it.
+
 **A job unit opened inside `with_ability`.** With no ability held around it, it ran as system
 work and read every row, as did work a job captured before the `with_ability` and ran inside
 it. Each now reads and writes under the rules given. Open a job that is system work outside the

@@ -471,7 +471,7 @@ impl Ability {
     /// [`ColumnsRefusedError`] names each such column. A grant with no `.fields` permits
     /// every column, so where none narrows this is
     /// [`condition_for`](Self::condition_for), as it is for no column at all.
-    /// [`Action::Manage`] conjoins every concrete action's.
+    /// [`Action::Manage`] conjoins every concrete action's, or names each column one refuses.
     ///
     /// ```
     /// # use nest_rs_authz::{AbilityBuilder, Action};
@@ -521,18 +521,8 @@ impl Ability {
         columns: &[&'static str],
         of: impl Fn(&RuleSet) -> Result<Condition, ColumnsRefusedError>,
     ) -> Result<Condition, ColumnsRefusedError> {
-        self.read(&of, &|mine, theirs| match (mine, theirs) {
-            (Ok(mine), Ok(theirs)) => Ok(conjoined(mine, theirs)),
-            (Err(mine), Err(theirs)) => Err(ColumnsRefusedError {
-                columns: columns
-                    .iter()
-                    .copied()
-                    .filter(|column| {
-                        mine.columns.contains(column) || theirs.columns.contains(column)
-                    })
-                    .collect(),
-            }),
-            (Err(refused), Ok(_)) | (Ok(_), Err(refused)) => Err(refused),
+        self.read(&of, &|mine, theirs| {
+            both_setting(columns, mine, theirs, conjoined)
         })
     }
 
@@ -638,6 +628,27 @@ impl Ability {
 /// The conditions of two rule sets, a row having to meet both.
 fn conjoined(mine: Condition, theirs: Condition) -> Condition {
     Condition::all().add(mine).add(theirs)
+}
+
+/// What a write setting `columns` runs under where `mine` and `theirs` must both permit it:
+/// the two as `with` joins them, or every column either refuses, in the order asked.
+fn both_setting(
+    columns: &[&'static str],
+    mine: Result<Condition, ColumnsRefusedError>,
+    theirs: Result<Condition, ColumnsRefusedError>,
+    with: impl FnOnce(Condition, Condition) -> Condition,
+) -> Result<Condition, ColumnsRefusedError> {
+    match (mine, theirs) {
+        (Ok(mine), Ok(theirs)) => Ok(with(mine, theirs)),
+        (Err(mine), Err(theirs)) => Err(ColumnsRefusedError {
+            columns: columns
+                .iter()
+                .copied()
+                .filter(|column| mine.columns.contains(column) || theirs.columns.contains(column))
+                .collect(),
+        }),
+        (Err(refused), Ok(_)) | (Ok(_), Err(refused)) => Err(refused),
+    }
 }
 
 /// [`Ability`]'s reads, each by the rules one factory wrote.
@@ -780,9 +791,14 @@ impl RuleSet {
         let class = TypeId::of::<E>();
         match self.actions_at_site(action, class) {
             [action] => self.condition_of_columns(*action, class, columns, Rule::standing),
-            every => every.iter().try_fold(Condition::all(), |all, &action| {
-                Ok(all.add(self.condition_of_columns(action, class, columns, Rule::standing)?))
-            }),
+            every => {
+                let mut all = Ok(Condition::all());
+                for &action in every {
+                    let one = self.condition_of_columns(action, class, columns, Rule::standing);
+                    all = both_setting(columns, all, one, Condition::add);
+                }
+                all
+            }
         }
     }
 
@@ -2959,6 +2975,24 @@ mod tests {
             scope.contains(r#""posts"."org_id" = 7"#) && scope.contains(r#""posts"."org_id" = 8"#),
             "{scope}",
         );
+    }
+
+    #[test]
+    fn a_site_gated_on_manage_names_each_column_an_action_refuses_in_the_order_asked() {
+        use post::Column::{Id, OrgId, ParentId, Title};
+        let mut b = crate::AbilityBuilder::new();
+        b.can(Action::Read, post::Entity);
+        b.can(Action::Create, post::Entity).fields([Title, OrgId]);
+        b.can(Action::Update, post::Entity)
+            .fields([Title, ParentId, Id]);
+        b.can(Action::Delete, post::Entity);
+
+        let refused = b
+            .build()
+            .unwrap()
+            .condition_for_columns::<post::Entity>(Action::Manage, &[OrgId, ParentId, Title, Id])
+            .unwrap_err();
+        assert_eq!(refused.columns, ["org_id", "parent_id", "id"]);
     }
 
     /// `with_ability` narrows: what either side withholds stays withheld.

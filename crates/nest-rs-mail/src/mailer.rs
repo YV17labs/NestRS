@@ -1,11 +1,14 @@
+use std::any::Any;
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use nest_rs_config::ConfigError;
-use nest_rs_core::{Container, Discovery, Instance, Unnamed, async_trait};
+use nest_rs_config::{ConfigError, ConfigModule};
+use nest_rs_core::__private::shorten;
+use nest_rs_core::{Container, Discovery, Instance, MissingDependencyError, Unnamed, async_trait};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -14,9 +17,11 @@ use crate::signer::MailSigner;
 use crate::stored_files::StoredFiles;
 #[cfg(feature = "events")]
 use crate::telling::MailTelling;
+use crate::transport::SeatedTransport;
+use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
 use crate::{
-    MailConfig, MailDelivery, MailError, MailMessage, MailToken, MailTokenSource, Mailbox,
-    MessageId, TARGET,
+    MailConfig, MailDelivery, MailError, MailMessage, MailToken, MailTokenSource, MailTransport,
+    Mailbox, MessageId, TARGET,
 };
 
 /// Sends a mail at once, through the transport it is bound to.
@@ -146,7 +151,7 @@ pub fn sends(container: &Container) -> bool {
 }
 
 /// The token source of `I`'s mailer, as the transport asks it.
-struct OwnSource<I>(Arc<dyn MailTokenSource<I>>);
+struct OwnSource<I: Instance>(Arc<dyn MailTokenSource<I>>);
 
 #[async_trait]
 impl<I: Instance> MailTokenSource for OwnSource<I> {
@@ -155,13 +160,51 @@ impl<I: Instance> MailTokenSource for OwnSource<I> {
     }
 }
 
-/// Give `I`'s mailer what exists only once every provider does: the token source it
-/// signs in by, the storage its files are read from, the bus its events go on, and the
-/// servers its `FALLBACK` leads to.
+/// What the boot says of a test doubling the one type a listed transport is.
+const TYPE_OVERRIDDEN: &str = "A test overriding the type a module lists `as dyn MailTransport` \
+     leaves none: override the trait object, `override_dyn::<dyn MailTransport>`.";
+
+/// The transport `I`'s mailer sends by; where it is the app's own and a URL is set all the
+/// same, the boot says that nothing reads it.
+fn transport_of<I: Instance>(
+    container: &Container,
+    mailer: &Mailer<I>,
+) -> anyhow::Result<Arc<dyn MailTransport<I>>> {
+    let transport = container.get_dyn::<dyn MailTransport<I>>().ok_or_else(|| {
+        MissingDependencyError::new("MailModule", "Mailer", "dyn MailTransport")
+            .with_remedy(TYPE_OVERRIDDEN)
+    })?;
+    if !named_by_a_url(&transport) && container.get::<SeatedTransport>().is_none() {
+        let held = ConfigModule::resolved_for::<I, MailConfig>(container)?;
+        let config: &MailConfig = (*held).borrow();
+        if !config.url.trim().is_empty() {
+            let instance = mailer.own.instance();
+            tracing::warn!(
+                target: TARGET,
+                instance = instance.name(),
+                variable = instance.reader().var_name(MailConfig::URL.key()).as_str(),
+                backend = %shorten(transport.name()),
+                "the mailer's URL is read by nothing: the app binds a transport of its own",
+            );
+        }
+    }
+    Ok(transport)
+}
+
+/// Whether `transport` is one of those a URL names.
+fn named_by_a_url<I: Instance>(transport: &Arc<dyn MailTransport<I>>) -> bool {
+    let bound: &dyn Any = &**transport;
+    bound.is::<SmtpTransport>() || bound.is::<FileTransport>() || bound.is::<MemoryTransport>()
+}
+
+/// Give `I`'s mailer what exists only once every provider does: the transport the app
+/// lists, the token source it signs in by, the storage its files are read from, the bus its
+/// events go on, and the servers its `FALLBACK` leads to.
 pub(crate) fn wire<I: Instance>(container: &Container) -> anyhow::Result<()> {
     let Some(mailer) = container.get::<Mailer<I>>() else {
         return Ok(());
     };
+    mailer.own.leaves_by(transport_of(container, &mailer)?);
     if let Some(smtp) = mailer.own.smtp() {
         let source = container.get_dyn::<dyn MailTokenSource<I>>();
         smtp.signs_in_by(source.map(|source| Arc::new(OwnSource(source)) as _))?;

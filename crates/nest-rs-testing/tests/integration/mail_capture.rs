@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use nest_rs_config::{config, var_name};
 use nest_rs_core::{
-    ContainerBuilder, Instanced, Module, Registering, async_trait, instance, module,
+    ContainerBuilder, Instance, Instanced, Module, Registering, async_trait, injectable, instance,
+    module,
 };
 use nest_rs_database::{
     AtomicBlock, Deferred, Executor, HeldTransaction, Holds, OpenUnit, Outbox, OutboxError,
@@ -23,7 +25,7 @@ use nest_rs_queue::{
     Capabilities, Capability, Envelope, JobId, JobProducer, Jobs, PushOptions, QueueBackend,
     QueueError, QueueName,
 };
-use nest_rs_testing::{HeadlessApp, MailCapture, TestApp, TestAppBuilder};
+use nest_rs_testing::{HeadlessApp, LogCapture, MailCapture, TestApp, TestAppBuilder};
 use nest_rs_ws::WsModule;
 
 #[mail(subject = "Your post is published", text = "Hello {author}")]
@@ -508,7 +510,7 @@ struct NewsletterVendorModule;
 
 impl Module for NewsletterVendorModule {
     fn collect(builder: ContainerBuilder, _: nest_rs_core::Collecting<Self>) -> ContainerBuilder {
-        builder.provide_declared_factory::<Instanced<Newsletter, Arc<dyn MailTransport>>, _, _>(
+        builder.provide_declared_factory::<Arc<dyn MailTransport<Newsletter>>, _, _>(
             nest_rs_mail::BACKEND_REMEDY,
             |_| async { unreachable!("no transport of any mailer is built") },
         )
@@ -537,6 +539,106 @@ async fn the_capture_keeps_what_a_named_mailer_sends() {
         .expect("provided");
     mailer.send(published()).await.expect("captured");
     let _ = app.mail().assert_sent::<PostPublishedMail>(ADA);
+}
+
+/// What a listed transport signs in with, unset here.
+#[config(namespace = "keyed_mail")]
+#[derive(Clone, Debug, Default)]
+struct KeyedMailConfig {
+    #[validate(length(min = 1))]
+    key: String,
+}
+
+#[injectable]
+struct KeyedMailTransport {
+    #[inject]
+    _config: Arc<KeyedMailConfig>,
+}
+
+#[async_trait]
+impl<I: Instance> MailTransport<I> for KeyedMailTransport {
+    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+        unreachable!("the capture takes its place")
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        unreachable!("the capture takes its place")
+    }
+}
+
+#[module(
+    imports = [MailModule, MailModule<Newsletter>],
+    providers = [
+        KeyedMailTransport as dyn MailTransport,
+        KeyedMailTransport as dyn MailTransport<Newsletter>,
+    ],
+)]
+struct ListedSendingModule;
+
+#[derive(Default)]
+struct OwnDouble {
+    taken: AtomicUsize,
+}
+
+#[async_trait]
+impl MailTransport for OwnDouble {
+    async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
+        self.taken.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_listed_transport_is_never_built_under_the_capture() {
+    let listed = || {
+        let config = || MailConfig {
+            url: "memory:///".into(),
+            ..sending()
+        };
+        HeadlessApp::builder()
+            .provide(config())
+            .provide(Instanced::<Newsletter, MailConfig>::from(config()))
+            .module::<ListedSendingModule>()
+    };
+    let logs = LogCapture::install();
+    let app = listed()
+        .mail_capture()
+        .build_headless()
+        .await
+        .expect("nothing the listed transport injects is asked for");
+    assert!(app.container().get::<KeyedMailConfig>().is_none());
+    assert!(logs.events_at(tracing::Level::WARN).is_empty());
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("captured");
+    let named = app
+        .container()
+        .get::<Mailer<Newsletter>>()
+        .expect("provided");
+    named.send(published()).await.expect("captured");
+    assert_eq!(app.mail().sent::<PostPublishedMail>().len(), 2);
+
+    let Err(refused) = listed().build_headless().await else {
+        panic!("without the capture, the transport is built");
+    };
+    let refused = format!("{refused:#}");
+    let key = var_name("keyed_mail", "KEY");
+    assert!(refused.contains(&key), "{refused}");
+
+    let double = Arc::new(OwnDouble::default());
+    let app = listed()
+        .mail_capture()
+        .override_dyn::<dyn MailTransport>(double.clone())
+        .build_headless()
+        .await
+        .expect("the test's own double stays");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(published()).await.expect("taken");
+    assert_eq!(double.taken.load(Ordering::SeqCst), 1);
+    app.mail().assert_nothing_sent();
 }
 
 #[tokio::test]

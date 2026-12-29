@@ -1,6 +1,6 @@
 use std::io;
 
-use nest_rs_core::async_trait;
+use nest_rs_core::{Instance, async_trait};
 
 use super::smtp::SmtpMail;
 use crate::folder::{MailFolder, Turn};
@@ -36,7 +36,7 @@ impl FileTransport {
 }
 
 #[async_trait]
-impl MailTransport for FileTransport {
+impl<I: Instance> MailTransport<I> for FileTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let written = SmtpMail::of(delivery)?.written;
         // `<id@domain>`, whose id is a UUID: it names a file of the folder and no other.

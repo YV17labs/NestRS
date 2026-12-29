@@ -1,4 +1,4 @@
-use nest_rs_core::async_trait;
+use nest_rs_core::{Instance, async_trait};
 
 use crate::{MailDelivery, MailError, MailTransport};
 
@@ -6,7 +6,7 @@ use crate::{MailDelivery, MailError, MailTransport};
 pub(crate) struct MemoryTransport;
 
 #[async_trait]
-impl MailTransport for MemoryTransport {
+impl<I: Instance> MailTransport<I> for MemoryTransport {
     async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
         Ok(())
     }

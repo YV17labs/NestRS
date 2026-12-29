@@ -1,4 +1,4 @@
-use nest_rs_core::{Unnamed, async_trait};
+use nest_rs_core::{Instance, Unnamed, async_trait};
 
 use crate::{MailError, MailToken};
 
@@ -33,7 +33,7 @@ use crate::{MailError, MailToken};
 /// pub struct AppModule;
 /// ```
 #[async_trait]
-pub trait MailTokenSource<I = Unnamed>: Send + Sync + 'static {
+pub trait MailTokenSource<I: Instance = Unnamed>: Send + Sync + 'static {
     /// A fresh token.
     async fn token(&self) -> Result<MailToken, MailError>;
 }

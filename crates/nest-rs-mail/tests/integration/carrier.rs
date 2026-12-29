@@ -9,7 +9,7 @@ use nest_rs_mail::{
 };
 use nest_rs_testing::{HeadlessApp, LogCapture, TestAppBuilder, TestAuthority, printed};
 
-use crate::module::{block_on, refused_at_boot};
+use crate::module::{AcmeMailTransport, block_on, refused_at_boot};
 use crate::smtp_peer::{CONNECT, MESSAGE, SmtpPeer};
 use crate::transports::smtp::{SHORT, certificate, dialling, signing_in, verbs};
 use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending};
@@ -232,11 +232,11 @@ async fn a_mail_none_took_fails_as_the_first_server_said() {
 }
 
 /// `Backup`'s mailer over `transport`, in `app`.
-fn backed(app: TestAppBuilder, transport: Arc<dyn MailTransport>) -> TestAppBuilder {
+fn backed(app: TestAppBuilder, transport: Arc<dyn MailTransport<Backup>>) -> TestAppBuilder {
     app.provide(Instanced::<Backup, MailConfig>::from(
         standing_in(sending()),
     ))
-    .provide(Instanced::<Backup, Arc<dyn MailTransport>>::from(transport))
+    .provide_dyn(transport)
     .module::<MailModule<Backup>>()
 }
 
@@ -323,7 +323,7 @@ struct Late {
 }
 
 #[async_trait]
-impl MailTransport for Late {
+impl<I: Instance> MailTransport<I> for Late {
     async fn deliver(&self, _: &MailDelivery) -> Result<(), MailError> {
         tokio::time::sleep(self.after).await;
         Err((self.refusal)())
@@ -377,13 +377,16 @@ async fn no_server_is_asked_once_the_bound_is_over() {
 }
 
 /// An app whose own server hands over to `Backup`'s, then to `Newsletter`'s.
-async fn chain_of(servers: [Arc<dyn MailTransport>; 3]) -> HeadlessApp {
-    let [own, backup, third] = servers;
+async fn chain_of(
+    own: Arc<dyn MailTransport>,
+    backup: Arc<dyn MailTransport<Backup>>,
+    third: Arc<dyn MailTransport<Newsletter>>,
+) -> HeadlessApp {
     let app = over(own, handing_to("backup"))
         .provide(Instanced::<Backup, MailConfig>::from(handing_to(
             "newsletter",
         )))
-        .provide(Instanced::<Backup, Arc<dyn MailTransport>>::from(backup))
+        .provide_dyn(backup)
         .module::<MailModule<Backup>>();
     newsletter(app, third)
         .module::<MailModule<Newsletter>>()
@@ -400,12 +403,50 @@ async fn a_server_found_unusable_since_the_send_began_is_asked_last() {
     };
     let (_, backup) = down_for_now();
     let third = Arc::new(Recorder::default());
-    let app = chain_of([Arc::new(own), backup.clone(), third.clone()]).await;
+    let app = chain_of(Arc::new(own), backup.clone(), third.clone()).await;
     let (own, second) = (mailer::<Unnamed>(&app), mailer::<Backup>(&app));
     let (sent, checked) = tokio::join!(own.send(welcome()), second.check());
     checked.expect_err("the second is down");
     sent.expect("the third takes it");
     assert_eq!((backup.asked(), third.asked()), (0, 1));
+}
+
+#[module(
+    imports = [MailModule, MailModule<Backup>, MailModule<Newsletter>],
+    providers = [AcmeMailTransport as dyn MailTransport<Backup>],
+)]
+struct ListedForBackup;
+
+#[tokio::test(start_paused = true)]
+async fn a_fallback_reaches_a_transport_the_app_lists_and_it_rests_as_any_other() {
+    let own = Recorder::answering(|| Err(MailError::unavailable("the server is down")));
+    let (down, listed) = down_for_now();
+    down.store(false, Ordering::SeqCst);
+    let third = Arc::new(Recorder::default());
+    let app = over(own, handing_to("backup"))
+        .provide(Instanced::<Backup, MailConfig>::from(handing_to(
+            "newsletter",
+        )))
+        .provide_arc(listed.clone());
+    let app = newsletter(app, third.clone())
+        .module::<ListedForBackup>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let mailer = mailer::<Unnamed>(&app);
+    let sent = async || mailer.send(welcome()).await.map(drop);
+    sent().await.expect("the listed one takes it");
+    assert_eq!((listed.asked(), third.asked()), (1, 0));
+
+    down.store(true, Ordering::SeqCst);
+    sent().await.expect("the third takes it");
+    assert_eq!((listed.asked(), third.asked()), (2, 1));
+    sent().await.expect("the third is asked first");
+    assert_eq!(
+        (listed.asked(), third.asked()),
+        (2, 2),
+        "the listed one rests"
+    );
 }
 
 #[tokio::test]

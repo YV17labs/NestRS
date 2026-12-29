@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use nest_rs_config::Surface;
-use nest_rs_core::async_trait;
 use nest_rs_core::client_operation::{
     ClientValue, PendingClientOperation, SERVER_ADDRESS, SERVER_PORT, is_recorded_here,
 };
 use nest_rs_core::duration_histogram::{DurationHistogram, MetricAttribute};
+use nest_rs_core::{Instance, async_trait};
 use url::Host;
 
 use super::dialer::SmtpDialer;
@@ -123,7 +123,7 @@ impl SmtpTransport {
 }
 
 #[async_trait]
-impl MailTransport for SmtpTransport {
+impl<I: Instance> MailTransport<I> for SmtpTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let placed = self.placed(delivery).await?;
         self.deliver_placed(&placed, delivery).await

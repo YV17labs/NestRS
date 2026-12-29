@@ -38,7 +38,8 @@ pub struct MailConfig {
     /// whose server is off the loopback. The certificate and its host are always
     /// verified. In a declared development or test profile alone, `file:///` keeps each
     /// mail in `target/mail/`, or in the folder it names, for a browser to show, and
-    /// `memory:///` keeps none. Blank is unset.
+    /// `memory:///` keeps none. Blank is unset. Where the app binds a transport of its own
+    /// nothing reads it, which the boot then says.
     pub url: String,
     /// Who a mail is from when it names no sender of its own, `ada@acme.test` or
     /// `Acme <no-reply@acme.test>`.

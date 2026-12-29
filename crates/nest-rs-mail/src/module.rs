@@ -1,6 +1,6 @@
 //! [`MailModule`] — the port's own seam: a mailer's config, its [`Mailer`], and
-//! the transport its URL names as the default `dyn MailTransport`, which a vendor
-//! binding the app imports supersedes.
+//! the transport its URL names as the default `dyn MailTransport`, which the app's
+//! own, listed or declared, supersedes.
 
 use std::any::TypeId;
 use std::borrow::{Borrow, Cow};
@@ -8,10 +8,10 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use nest_rs_config::{ConfigError, ConfigModule, ConfigSetup, ForInstance};
-use nest_rs_core::__private::{instance_phrase, typed_import};
+use nest_rs_core::__private::{instance_phrase, stand_in, typed_import, yielding};
 use nest_rs_core::{
-    Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance,
-    MissingDependencyError, Module, Registering, Unnamed,
+    Budget, CarriesRemedy, Collecting, ContainerBuilder, DependencyRemedy, Instance, Module,
+    Registering, Unnamed,
 };
 
 use crate::backend::Backend;
@@ -19,7 +19,7 @@ use crate::carrier::MailCarrier;
 use crate::instance::MailInstance;
 use crate::mailer::{self, OpenedMailer};
 use crate::signer::MailSigner;
-use crate::transport::SeatedTransport;
+use crate::transport::{OwnTransport, SeatedTransport};
 use crate::transports::{FileTransport, MemoryTransport, SmtpTransport};
 use crate::{MailConfig, MailTransport, Mailer, TARGET};
 
@@ -37,14 +37,15 @@ impl<I: Instance> CarriesRemedy for Mailer<I> {
 nest_rs_core::inventory::submit! {
     DependencyRemedy::new(
         TypeId::of::<Arc<dyn MailTransport>>,
-        "Import `nest_rs::mail::MailModule`, which binds the transport its URL names, one a \
-         vendor binding supersedes.",
+        "Import `nest_rs::mail::MailModule`, which binds the transport its URL names, one the \
+         app's own supersedes.",
     )
 }
 
 /// The mail port: a mailer's config, the injectable [`Mailer`], and the transport
-/// its URL names. Imported bare it reads `<PREFIX>_MAIL__*`; a vendor binding
-/// beside it takes the transport's place. The boot dials no mail server.
+/// its URL names. Imported bare it reads `<PREFIX>_MAIL__*`; a [`MailTransport`] of the
+/// app's own, listed or declared, takes that transport's place. The boot dials no mail
+/// server.
 ///
 /// `MailModule<Newsletter>` opens another mailer, for a marker declared
 /// `#[instance] pub struct Newsletter;`: it reads `<PREFIX>_MAIL__NEWSLETTER__*`
@@ -85,15 +86,16 @@ pub type MailSetup<I = Unnamed> = ConfigSetup<MailModule<I>, MailConfig, I>;
 impl<I: Instance> Module for MailModule<I> {
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
         let instance = MailInstance::of::<I>();
-        seated::<I>(ConfigModule::provide_feature::<I, MailConfig>(builder))
-            // An *ordinary* factory, so a vendor binding's declared one supersedes
-            // it wherever the two fall in `imports`.
-            .provide_factory_after::<I::Of<Arc<dyn MailTransport>>, (I::Of<MailConfig>,), _, _>(
+        let builder = seated::<I>(ConfigModule::provide_feature::<I, MailConfig>(builder));
+        // An *ordinary* factory, so a declared one supersedes it wherever the two fall in
+        // `imports`; it yields, so one the app lists does too.
+        yielding::<Arc<dyn MailTransport<I>>>(
+            builder.provide_factory_after::<Arc<dyn MailTransport<I>>, (I::Of<MailConfig>,), _, _>(
                 |container| async move {
                     let held = ConfigModule::resolved_for::<I, MailConfig>(&container)?;
                     let config: &MailConfig = (*held).borrow();
                     let instance = MailInstance::of::<I>();
-                    let transport: Arc<dyn MailTransport> =
+                    let transport: Arc<dyn MailTransport<I>> =
                         match config.backend(&instance.reader())? {
                             Backend::Memory => Arc::new(MemoryTransport),
                             Backend::File(folder) => {
@@ -115,25 +117,14 @@ impl<I: Instance> Module for MailModule<I> {
                                 Arc::new(SmtpTransport::new(server, config, instance)?)
                             }
                         };
-                    Ok(transport.into())
+                    Ok(transport)
                 },
-            )
-            .provide_factory_after::<
-                Mailer<I>,
-                (I::Of<Arc<dyn MailTransport>>, I::Of<MailConfig>),
-                _,
-                _,
-            >(|container| async move {
+            ),
+        )
+        .provide_factory_after::<Mailer<I>, (Arc<dyn MailTransport<I>>, I::Of<MailConfig>), _, _>(
+            |container| async move {
                 let held = ConfigModule::resolved_for::<I, MailConfig>(&container)?;
                 let config: &MailConfig = (*held).borrow();
-                let bound = container
-                    .get::<I::Of<Arc<dyn MailTransport>>>()
-                    .ok_or(MissingDependencyError::new(
-                        "MailModule",
-                        "Mailer",
-                        "dyn MailTransport",
-                    ))?;
-                let transport: &Arc<dyn MailTransport> = (*bound).borrow();
                 let instance = MailInstance::of::<I>();
                 let send_timeout =
                     MailConfig::SEND_TIMEOUT.check(instance.namespace(), config.send_timeout)?;
@@ -144,22 +135,27 @@ impl<I: Instance> Module for MailModule<I> {
                     signer.announce(&instance);
                 }
                 let redirect = config.redirect_to.resolved(&instance)?;
-                let fallback = config.fallback.clone();
+                let carrier = MailCarrier::new(instance, config.fallback.clone());
+                // One the app lists is built with its providers: the wiring binds it.
+                if let Some(transport) = container.get_dyn::<dyn MailTransport<I>>() {
+                    carrier.leaves_by(transport);
+                }
                 Ok(Mailer::new(
-                    MailCarrier::new(instance, Arc::clone(transport), fallback),
+                    carrier,
                     config,
                     from,
                     redirect,
                     signer,
                     send_timeout,
                 ))
-            })
-            .provide_meta(Budget::of::<Mailer<I>>(
-                "the mail server",
-                MailConfig::SEND_TIMEOUT.var_or_field(instance.namespace()),
-                |mailer| Some(mailer.send_timeout()),
-            ))
-            .provide_close::<Mailer<I>, _, _>(|mailer| async move { Ok(mailer.close().await?) })
+            },
+        )
+        .provide_meta(Budget::of::<Mailer<I>>(
+            "the mail server",
+            MailConfig::SEND_TIMEOUT.var_or_field(instance.namespace()),
+            |mailer| Some(mailer.send_timeout()),
+        ))
+        .provide_close::<Mailer<I>, _, _>(|mailer| async move { Ok(mailer.close().await?) })
     }
 
     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
@@ -170,8 +166,8 @@ impl<I: Instance> Module for MailModule<I> {
 }
 
 /// `builder` with a test's capture in the place of `I`'s transport, where the
-/// suite booting the app seated one: a value provided here supersedes the default
-/// factory and a vendor's declared one alike.
+/// suite booting the app seated one: it stands for the default factory, a declared one
+/// and a listed one alike.
 fn seated<I: Instance>(builder: ContainerBuilder) -> ContainerBuilder {
     // Asked first: a snapshot copies everything registered so far.
     if !builder.contains(TypeId::of::<SeatedTransport>()) {
@@ -179,7 +175,7 @@ fn seated<I: Instance>(builder: ContainerBuilder) -> ContainerBuilder {
     }
     match builder.snapshot().get::<SeatedTransport>() {
         Some(seated) => {
-            builder.provide::<I::Of<Arc<dyn MailTransport>>>(Arc::clone(&seated.0).into())
+            stand_in::<dyn MailTransport<I>>(builder, Arc::new(OwnTransport(Arc::clone(&seated.0))))
         }
         None => builder,
     }

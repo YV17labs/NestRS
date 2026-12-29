@@ -1,14 +1,15 @@
 //! [`MailCarrier`] — one mailer's server, as every mailer that may ask it does.
 
 use std::any::Any;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use nest_rs_core::__private::shorten;
-use nest_rs_core::{Backoff, Retries, Unanswered, error_message, process_seed, within};
+use nest_rs_core::{Backoff, Instance, Retries, Unanswered, error_message, process_seed, within};
 use tokio::time::Instant;
 
 use crate::instance::MailInstance;
+use crate::transport::OwnTransport;
 use crate::transports::SmtpTransport;
 use crate::{MailDelivery, MailError, MailTransport, TARGET};
 
@@ -19,7 +20,8 @@ const REST: Backoff = Backoff::new(Duration::from_secs(5), Duration::from_mins(1
 /// it stands in for, so that all of them know when it cannot be used.
 pub(crate) struct MailCarrier {
     instance: MailInstance,
-    transport: Arc<dyn MailTransport>,
+    /// What a mail leaves by, set once: a listed one is built after its mailer.
+    transport: OnceLock<Arc<dyn MailTransport>>,
     /// The mailer it hands over to, by its label.
     fallback: Option<String>,
     rest: Mutex<Rest>,
@@ -31,20 +33,36 @@ struct Rest {
 }
 
 impl MailCarrier {
-    pub(crate) fn new(
-        instance: MailInstance,
-        transport: Arc<dyn MailTransport>,
-        fallback: Option<String>,
-    ) -> Self {
+    pub(crate) fn new(instance: MailInstance, fallback: Option<String>) -> Self {
         Self {
             instance,
-            transport,
+            transport: OnceLock::new(),
             fallback,
             rest: Mutex::new(Rest {
                 waits: Retries::new(REST, process_seed()),
                 until: None,
             }),
         }
+    }
+
+    /// Bind the transport, once: by its mailer's factory, or by the wiring where the app
+    /// lists it.
+    pub(crate) fn leaves_by<I: Instance>(&self, transport: Arc<dyn MailTransport<I>>) {
+        self.transport.get_or_init(|| {
+            match (Arc::clone(&transport) as Arc<dyn Any + Send + Sync>).downcast::<SmtpTransport>()
+            {
+                Ok(smtp) => smtp,
+                Err(_) => Arc::new(OwnTransport(transport)),
+            }
+        });
+    }
+
+    fn bound(&self) -> Result<&dyn MailTransport, MailError> {
+        self.transport.get().map(AsRef::as_ref).ok_or_else(|| {
+            MailError::unavailable(
+                "the app is still booting, and the transport it lists is built with its providers",
+            )
+        })
     }
 
     pub(crate) const fn instance(&self) -> &MailInstance {
@@ -57,13 +75,14 @@ impl MailCarrier {
 
     /// The transport where it is the framework's own by SMTP.
     pub(crate) fn smtp(&self) -> Option<&SmtpTransport> {
-        let transport: &dyn Any = &*self.transport;
+        let transport: &dyn Any = &**self.transport.get()?;
         transport.downcast_ref()
     }
 
     /// The transport as a line names it.
     pub(crate) fn backend(&self) -> String {
-        shorten(self.transport.name())
+        let bound = self.transport.get();
+        shorten(bound.map_or("unbound", |transport| transport.name()))
     }
 
     /// Hand `delivery` to the server until `cut`, the end of the `wait` the whole send
@@ -77,8 +96,9 @@ impl MailCarrier {
         left: &[&Arc<Self>],
     ) -> Result<(), MailError> {
         self.within(cut, wait, Some(delivery.message().name()), async {
+            let transport = self.bound()?;
             let Some(smtp) = self.smtp() else {
-                return self.noted(self.transport.deliver(delivery).await);
+                return self.noted(transport.deliver(delivery).await);
             };
             // Its place is held until a failure is noted, else a mail waiting for it would
             // dial the same server.
@@ -96,7 +116,10 @@ impl MailCarrier {
 
     /// Whether the server takes a connection and the sign-in within `wait`.
     pub(crate) async fn check(&self, wait: Duration) -> Result<(), MailError> {
-        let checking = async { self.noted(self.transport.check().await) };
+        let checking = async {
+            let transport = self.bound()?;
+            self.noted(transport.check().await)
+        };
         self.within(Instant::now() + wait, wait, None, checking)
             .await
     }
@@ -154,7 +177,10 @@ impl MailCarrier {
     }
 
     pub(crate) async fn close(&self) -> Result<(), MailError> {
-        self.transport.close().await
+        match self.transport.get() {
+            Some(transport) => transport.close().await,
+            None => Ok(()),
+        }
     }
 
     /// What the server `answered`: it rests where it could not be used, and rests no more

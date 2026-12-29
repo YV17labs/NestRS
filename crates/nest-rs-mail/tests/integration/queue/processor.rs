@@ -19,6 +19,7 @@ use nest_rs_queue::{
 use nest_rs_testing::{HeadlessApp, LogCapture};
 use serde_json::{Value, json};
 
+use crate::module::AcmeMailTransport;
 use crate::{
     HearingModule, JOB, Newsletter, Recorder, WELCOME, attempt, delivered, heard, method,
     newsletter, over, ring, sending, stopped,
@@ -84,6 +85,25 @@ async fn a_named_mailer_s_job_leaves_by_that_mailer() {
 
     let default = worker(Arc::new(Recorder::default())).await;
     assert!(method(&default, LETTERS).is_none(), "no one drains it");
+}
+
+#[module(imports = [MailQueueModule], providers = [AcmeMailTransport as dyn MailTransport])]
+struct ListedWorkerModule;
+
+#[tokio::test]
+async fn a_queued_mail_leaves_by_the_transport_the_app_lists() {
+    let sent = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide(ring())
+        .provide(sending())
+        .provide_arc(sent.clone())
+        .module::<ListedWorkerModule>()
+        .build_headless()
+        .await
+        .expect("a worker over a listed transport boots");
+    let outcome = attempt(&app, &mut delivered(MailQueue::NAME, welcome())).await;
+    assert!(matches!(outcome, AttemptOutcome::Ok), "{outcome:?}");
+    assert_eq!(sent.accepted().len(), 1);
 }
 
 #[tokio::test]

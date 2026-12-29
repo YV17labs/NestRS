@@ -8,8 +8,8 @@
 //! the mail leaves.
 //!
 //! [`MailModule`] provides the [`Mailer`], which sends one at once through the
-//! one [`MailTransport`] it is bound to: the one its URL names, or a vendor's,
-//! declared by a module of its own with [`BACKEND_REMEDY`].
+//! one [`MailTransport`] it is bound to: the one its URL names, or the app's own,
+//! listed in its `providers`.
 //!
 //! An app opens as many mailers as it names, `MailModule<Newsletter>` each, and
 //! one takes over from another by [`MailConfig::fallback`]. Mails are signed with

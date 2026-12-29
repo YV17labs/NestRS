@@ -4,35 +4,42 @@ use std::time::Duration;
 use nest_rs_authn::{AUTHENTICATE_TIMEOUT, AuthError, AuthnGuard, Strategy};
 use nest_rs_config::{Environment, Namespaced as _, var_name};
 use nest_rs_core::{
-    App, BudgetPastNetError, Collecting, ContainerBuilder, ContestedDeclarationError, Instanced,
-    Module, Registering, async_trait, injectable, module,
+    App, BudgetPastNetError, Collecting, ContainerBuilder, ContestedDeclarationError,
+    DuplicateProviderError, Instance, Module, Registering, async_trait, injectable, module,
 };
 use nest_rs_http::Request;
 use nest_rs_mail::{
-    BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailModule, MailTransport, Mailer,
+    BACKEND_REMEDY, MailConfig, MailDelivery, MailError, MailMessage, MailModule, MailTransport,
+    Mailer,
 };
-use nest_rs_testing::{HeadlessApp, LogCapture};
+use nest_rs_testing::{HeadlessApp, LogCapture, printed};
 
 use crate::{Newsletter, Recorder, WELCOME, newsletter, over, sending, stopped};
 
-/// A vendor's transport: the two methods a transport writes, over whatever the
-/// vendor's own client is.
-struct AcmeMailTransport {
+/// A vendor's transport, for any mailer, over whatever the vendor's own client is.
+#[injectable]
+pub(crate) struct AcmeMailTransport {
+    #[inject]
     sent: Arc<Recorder>,
 }
 
 #[async_trait]
-impl MailTransport for AcmeMailTransport {
+impl<I: Instance> MailTransport<I> for AcmeMailTransport {
     async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
         let message = delivery.message();
         if message.subject().is_empty() {
             return Err(MailError::permanent("a mail has a subject here"));
         }
-        self.sent.deliver(delivery).await
+        self.sent.take(delivery)
     }
 
     async fn check(&self) -> Result<(), MailError> {
-        self.sent.check().await
+        self.sent.answer()
+    }
+
+    async fn close(&self) -> Result<(), MailError> {
+        self.sent.close();
+        Ok(())
     }
 }
 
@@ -125,6 +132,308 @@ async fn two_vendors_fail_the_boot_naming_both() {
     }
 }
 
+#[module(providers = [AcmeMailTransport as dyn MailTransport])]
+struct ListedModule;
+
+#[module(imports = [MailModule], providers = [AcmeMailTransport as dyn MailTransport])]
+struct ListedBesideThePort;
+
+#[module(imports = [ListedModule, MailModule])]
+struct ListedBeforeThePort;
+
+#[module(imports = [MailModule, ListedModule])]
+struct ListedAfterThePort;
+
+fn welcome() -> MailMessage {
+    WELCOME.to("ada@acme.test").expect("a mail")
+}
+
+#[tokio::test]
+async fn a_listed_transport_sends_wherever_it_stands_and_asks_for_no_url() {
+    for config in [sending, in_memory] {
+        for app in [
+            HeadlessApp::builder().module::<ListedBesideThePort>(),
+            HeadlessApp::builder().module::<ListedBeforeThePort>(),
+            HeadlessApp::builder().module::<ListedAfterThePort>(),
+        ] {
+            let logs = LogCapture::install();
+            let sent = Arc::new(Recorder::default());
+            let app = app
+                .provide(config())
+                .provide_arc(sent.clone())
+                .build_headless()
+                .await
+                .expect("the listed transport is the mailer's");
+            let mailer = app.container().get::<Mailer>().expect("provided");
+            mailer.check().await.expect("it answers");
+            mailer.send(welcome()).await.expect("accepted");
+            assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
+            let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+            assert_eq!(line.field("backend").as_deref(), Some("AcmeMailTransport"));
+            assert!(!sent.is_closed());
+            stopped(app).await;
+            assert!(sent.is_closed(), "closed with the app");
+        }
+    }
+
+    let app = HeadlessApp::builder()
+        .provide(sending())
+        .provide_arc(Recorder::answering(|| Err(MailError::transient("later"))))
+        .module::<ListedBesideThePort>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    let failed = mailer.check().await.expect_err("what it answers a check");
+    assert!(matches!(failed, MailError::Transient(_)), "{failed:?}");
+}
+
+#[module(
+    imports = [
+        MailModule::for_root(in_memory()),
+        MailModule::for_root((Newsletter, sending())),
+    ],
+    providers = [AcmeMailTransport as dyn MailTransport<Newsletter>],
+)]
+struct ListedForNewsletter;
+
+#[tokio::test]
+async fn a_transport_listed_for_a_named_mailer_is_that_one_s_alone() {
+    let logs = LogCapture::install();
+    let sent = Arc::new(Recorder::default());
+    let app = HeadlessApp::builder()
+        .provide_arc(sent.clone())
+        .module::<ListedForNewsletter>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let default = app.container().get::<Mailer>().expect("provided");
+    default.send(welcome()).await.expect("accepted");
+    let line = logs.expect_one(nest_rs_mail::TARGET, "mail sent");
+    assert_eq!(line.field("backend").as_deref(), Some("memory"));
+    assert!(sent.accepted().is_empty(), "the default keeps its URL's");
+
+    let named = app
+        .container()
+        .get::<Mailer<Newsletter>>()
+        .expect("provided");
+    named.send(welcome()).await.expect("accepted");
+    assert_eq!(sent.accepted().len(), 1, "the listed transport sent it");
+}
+
+const URL_UNREAD: &str =
+    "the mailer's URL is read by nothing: the app binds a transport of its own";
+
+#[module(
+    imports = [MailModule, MailModule::for_root((Newsletter, in_memory()))],
+    providers = [
+        AcmeMailTransport as dyn MailTransport,
+        AcmeMailTransport as dyn MailTransport<Newsletter>,
+    ],
+)]
+struct ListedForBoth;
+
+#[tokio::test]
+async fn a_url_beside_a_listed_transport_is_said_once_to_be_read_by_nothing() {
+    let logs = LogCapture::install();
+    HeadlessApp::builder()
+        .provide(in_memory())
+        .provide(Recorder::default())
+        .module::<ListedForBoth>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let said: Vec<_> = logs
+        .events()
+        .into_iter()
+        .filter(|line| line.message == URL_UNREAD)
+        .map(|line| {
+            assert_eq!(
+                (line.level.as_str(), &*line.target),
+                ("warn", "nest_rs::mail")
+            );
+            assert_eq!(line.field("backend").as_deref(), Some("AcmeMailTransport"));
+            (line.field("instance"), line.field("variable"))
+        })
+        .collect();
+    assert_eq!(said.len(), 2, "once a mailer: {said:?}");
+    for (instance, namespace) in [(None, "mail"), (Some("newsletter"), "mail__newsletter")] {
+        let variable = var_name(namespace, "URL");
+        let line = (instance.map(str::to_owned), Some(variable));
+        assert!(said.contains(&line), "{line:?} in {said:?}");
+    }
+    assert!(!logs.quotes("memory:"), "a line quotes the URL");
+
+    let blank = MailConfig {
+        url: "  ".into(),
+        ..sending()
+    };
+    let logs = LogCapture::install();
+    for app in [
+        HeadlessApp::builder()
+            .provide(blank)
+            .module::<ListedBesideThePort>(),
+        HeadlessApp::builder()
+            .provide(in_memory())
+            .module::<MailModule>(),
+    ] {
+        let booted = app.provide(Recorder::default()).build_headless().await;
+        booted.expect("boots");
+    }
+    logs.expect_none(nest_rs_mail::TARGET, URL_UNREAD);
+}
+
+/// Another vendor's.
+#[injectable]
+struct OtherMailTransport {
+    #[inject]
+    sent: Arc<Recorder>,
+}
+
+#[async_trait]
+impl MailTransport for OtherMailTransport {
+    async fn deliver(&self, delivery: &MailDelivery) -> Result<(), MailError> {
+        self.sent.take(delivery)
+    }
+
+    async fn check(&self) -> Result<(), MailError> {
+        self.sent.answer()
+    }
+}
+
+#[module(providers = [OtherMailTransport as dyn MailTransport])]
+struct OtherListedModule;
+
+#[module(imports = [MailModule::for_root(in_memory()), ListedModule, OtherListedModule])]
+struct TwoListed;
+
+#[module(imports = [MailModule::for_root(in_memory()), OtherMailModule, ListedModule])]
+struct ListedAndDeclared;
+
+#[tokio::test]
+async fn two_transports_bound_for_one_mailer_fail_the_boot_naming_both() {
+    async fn duplicate<M: Module + 'static>() -> String {
+        let app = HeadlessApp::builder()
+            .provide(Recorder::default())
+            .module::<M>();
+        let Err(refused) = app.build_headless().await else {
+            panic!("two transports, one mailer");
+        };
+        assert!(refused.is::<DuplicateProviderError>(), "{refused:#}");
+        format!("{refused:#}")
+    }
+    for (said, named) in [
+        (duplicate::<TwoListed>().await, "`OtherListedModule`"),
+        (duplicate::<ListedAndDeclared>().await, "`OtherMailModule`"),
+    ] {
+        assert!(said.contains(named), "{named} in {said}");
+        assert!(said.contains("`ListedModule`"), "{said}");
+    }
+}
+
+/// What a mail sent while the app boots became.
+struct SentAtBoot(Result<(), MailError>);
+
+/// Sends a mail once the mailer is built, before any provider is.
+struct SendingAtBootModule;
+
+impl Module for SendingAtBootModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder.import::<MailModule>()
+    }
+
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder
+            .import::<MailModule>()
+            .provide_factory_after::<SentAtBoot, (Mailer,), _, _>(|container| async move {
+                let mailer = container.get::<Mailer>().expect("built before");
+                Ok(SentAtBoot(mailer.send(welcome()).await.map(drop)))
+            })
+    }
+}
+
+#[module(imports = [SendingAtBootModule, ListedModule, MailModule<Newsletter>])]
+struct SendingAtBootOverListed;
+
+#[tokio::test]
+async fn a_mail_sent_while_the_app_boots_waits_for_no_listed_transport() {
+    let app = HeadlessApp::builder()
+        .provide(in_memory())
+        .module::<SendingAtBootModule>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let sent = app.container().get::<SentAtBoot>().expect("sent");
+    assert!(sent.0.is_ok(), "the URL's transport is open: {:?}", sent.0);
+
+    let [own, other] = [(); 2].map(|()| Arc::new(Recorder::default()));
+    let app = HeadlessApp::builder()
+        .provide(MailConfig {
+            fallback: Some("newsletter".into()),
+            ..sending()
+        })
+        .provide_arc(own.clone());
+    let app = newsletter(app, other.clone())
+        .module::<SendingAtBootOverListed>()
+        .build_headless()
+        .await
+        .expect("boots");
+    let sent = app.container().get::<SentAtBoot>().expect("sent");
+    let Err(failed @ MailError::Unavailable(_)) = &sent.0 else {
+        panic!("the transport is built with the providers: {:?}", sent.0);
+    };
+    assert!(printed(failed).contains("still booting"), "{failed:?}");
+
+    let mailer = app.container().get::<Mailer>().expect("provided");
+    mailer.send(welcome()).await.expect("accepted");
+    assert_eq!((own.asked(), other.asked()), (1, 0), "its server rests not");
+}
+
+struct Unopened;
+
+/// Fails once the mailer is built.
+struct FailingModule;
+
+impl Module for FailingModule {
+    fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
+        builder
+    }
+
+    fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
+        builder.provide_factory_after::<Unopened, (Mailer,), _, _>(|_| async {
+            Err(std::io::Error::other("nothing answers").into())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_boot_refused_once_the_transport_opened_closes_it() {
+    let transport = Arc::new(Recorder::default());
+    let booted = over(transport.clone(), sending())
+        .module::<FailingModule>()
+        .build_headless()
+        .await;
+    assert!(booted.is_err(), "a factory failed");
+    assert!(transport.is_closed());
+}
+
+#[tokio::test]
+async fn overriding_the_type_a_module_lists_is_refused_with_the_override_to_write() {
+    let Err(refused) = HeadlessApp::builder()
+        .provide(sending())
+        .override_value(AcmeMailTransport {
+            sent: Arc::default(),
+        })
+        .module::<ListedBesideThePort>()
+        .build_headless()
+        .await
+    else {
+        panic!("the mailer has no transport");
+    };
+    let said = format!("{refused:#}");
+    assert!(said.contains("override_dyn::<dyn MailTransport>"), "{said}");
+}
+
 #[tokio::test]
 async fn an_app_naming_no_server_or_no_sender_is_refused_naming_the_variable() {
     for (config, key) in [
@@ -189,12 +498,11 @@ impl Module for AcmeNewsletterModule {
     }
 
     fn collect(builder: ContainerBuilder, _: Collecting<Self>) -> ContainerBuilder {
-        builder.provide_declared_factory::<Instanced<Newsletter, Arc<dyn MailTransport>>, _, _>(
+        builder.provide_declared_factory::<Arc<dyn MailTransport<Newsletter>>, _, _>(
             BACKEND_REMEDY,
             |container| async move {
                 let sent = container.get::<Recorder>().unwrap_or_default();
-                let transport: Arc<dyn MailTransport> = Arc::new(AcmeMailTransport { sent });
-                Ok(transport.into())
+                Ok(Arc::new(AcmeMailTransport { sent }) as Arc<dyn MailTransport<Newsletter>>)
             },
         )
     }
@@ -316,7 +624,7 @@ async fn closing_the_app_closes_every_mailer_s_transport_and_that_alone() {
         .expect("boots");
     stopped(app).await;
     for transport in transports {
-        assert!(*transport.closed.lock().expect("lock"));
+        assert!(transport.is_closed());
     }
     let said = logs.events_at(tracing::Level::INFO);
     let ran = |it: &str| {

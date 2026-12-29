@@ -3161,6 +3161,7 @@ dependencies = [
  "nest-rs-redis",
  "nest-rs-seaorm",
  "nest-rs-testing",
+ "reqwest",
  "sea-orm",
  "sea-orm-migration",
  "serde",

@@ -22,6 +22,7 @@ mod smtp_peer;
 mod stored_files;
 #[path = "../harness/system_store.rs"]
 mod system_store;
+mod transport;
 mod transports;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

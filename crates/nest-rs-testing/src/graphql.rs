@@ -153,7 +153,8 @@ impl GraphqlSocketBuilder {
     }
 }
 
-/// The policy the `/graphql` request's last ability guard decides under; none where it runs none.
+/// The policy of the last guard naming one in the chain `GET /graphql` composes, read off that
+/// chain and not off a run; none where no guard of it names one.
 #[cfg(feature = "authz")]
 fn request_policy(container: &Container) -> Option<std::any::TypeId> {
     nest_rs_http::__private::carried_request_chain::<nest_rs_graphql::GraphqlView>(

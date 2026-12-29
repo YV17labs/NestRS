@@ -359,3 +359,38 @@ async fn a_connection_left_halfway_is_lent_to_no_other() {
     pool.lease().await.expect("its place is free");
     assert_eq!(peer.accepted(), 3);
 }
+
+/// Nobody is left who knows whether its transaction is open.
+#[tokio::test]
+async fn a_connection_whose_transaction_was_cut_as_it_opened_or_ended_is_used_no_more() {
+    let clock = StillClock::hold();
+    for (cut, text) in [
+        (Statement::begin(), "BEGIN"),
+        (Statement::commit(), "COMMIT"),
+        (Statement::rollback(), "ROLLBACK"),
+    ] {
+        let peer = PostgresPeer::start().await;
+        let late = Reply::Late(Duration::from_secs(2));
+        peer.script(|script| script.replies = vec![(text, late)]);
+        let pool = peer.pool();
+        let used = {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                let mut lease = pool.lease().await.expect("a connection");
+                if text != "BEGIN" {
+                    lease.run(&Statement::begin()).await.expect("it opens");
+                }
+                let halfway = tokio::time::timeout(Duration::from_secs(1), lease.run(&cut)).await;
+                halfway.expect_err("it takes two");
+                lease.run(&READ).await.map_err(|met| met.class())
+            })
+        };
+        clock.until(|| sent(&peer, text) > 0).await;
+        clock.advance_until(|| used.is_finished()).await;
+        let used = used.await.expect("it ends");
+        assert_eq!(used, Err(ErrorClass::ConnectionLost), "{text}");
+        assert_eq!(sent(&peer, TEXT), 0, "{text}");
+        pool.lease().await.expect("its place is free");
+        assert_eq!(peer.accepted(), 2, "{text}");
+    }
+}

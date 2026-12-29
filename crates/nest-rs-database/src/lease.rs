@@ -101,8 +101,9 @@ impl Lease {
     /// lent turns out dead, if it is a read or a `BEGIN`: nothing it did can be done
     /// twice. The pool sends no other twice.
     ///
-    /// Dropped before it answers, it closes the connection it ran on: what the server
-    /// was doing goes on there until its own bound.
+    /// Dropped before it answers, it is read to its end while this lease is held, and the next
+    /// statement waits for that. One that opens or ends a transaction closes its connection
+    /// instead, and the lease runs nothing more.
     pub async fn run(&mut self, statement: &Statement) -> Result<u64, EngineError> {
         let counted = |answer: Answer| answer.values.map(|_| answer.rows);
         self.read(&Arc::new(statement.clone()), counted).await

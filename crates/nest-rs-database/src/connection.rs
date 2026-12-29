@@ -15,7 +15,7 @@ use tokio::time::{Instant, timeout};
 use crate::engine::{Answer, Catalog, Ran, Session};
 use crate::engine_error::{EngineError, ErrorClass};
 use crate::entity::EntityInfo;
-use crate::statement::Statement;
+use crate::statement::{Kind, Statement};
 use crate::target::DATABASE;
 
 /// One connection to the database: open while its last exchange was answered,
@@ -92,7 +92,8 @@ impl Connection {
 
     /// Run `statement`, for `wait` at most. Dropped before it answers, it ends all the same,
     /// within that wait and while this connection is held: [`given_up`](Self::given_up) says how,
-    /// and is asked before the next one runs.
+    /// and is asked before the next one runs. One that opens or ends a transaction closes the
+    /// connection instead.
     pub(crate) async fn run(
         &mut self,
         statement: &Arc<Statement>,
@@ -225,7 +226,13 @@ struct Running<'a> {
 /// of an answer. It is read to its end elsewhere, for as long as the connection is held.
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let Some(runtime) = Handle::try_current().ok().filter(|_| !self.ended) else {
+        // Whether its transaction is open is then known to nobody, and no other may run in it.
+        let bounds = matches!(
+            self.statement.kind,
+            Kind::Begin | Kind::Commit | Kind::Rollback
+        );
+        let given_up = !self.ended && !bounds;
+        let Some(runtime) = Handle::try_current().ok().filter(|_| given_up) else {
             return;
         };
         let (ran, until) = (mem::replace(&mut self.ran, pending().boxed()), self.until);

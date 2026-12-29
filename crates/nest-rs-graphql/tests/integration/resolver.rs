@@ -611,3 +611,78 @@ mod field_host {
         }
     }
 }
+
+// `derived(…)` this crate does not write: async-graphql reads each, and serves none.
+
+#[derive(nest_rs_graphql::async_graphql::SimpleObject)]
+#[graphql(complex)]
+struct Bundle {
+    id: i32,
+}
+
+fn weighed<T>(_: T) -> i64 {
+    0
+}
+
+#[resolver]
+struct BundleResolver;
+
+#[operations]
+impl BundleResolver {
+    #[query]
+    #[public]
+    async fn bundle(&self) -> Bundle {
+        Bundle { id: 3 }
+    }
+
+    #[field_resolver]
+    #[graphql(derived(name = "gross"))]
+    async fn unconverted(&self, parent: &Bundle) -> i32 {
+        parent.id
+    }
+
+    #[field_resolver]
+    #[graphql(derived(into = "i64"), derived(with = "weighed"), derived())]
+    async fn unnamed(&self, parent: &Bundle) -> i32 {
+        parent.id
+    }
+
+    #[field_resolver]
+    #[graphql(
+        derived(name = "net", into = "i64", with = "weighed", owned = true),
+        derived(name = "tare", into = "i64")
+    )]
+    async fn weight(&self, parent: &Bundle) -> i32 {
+        parent.id
+    }
+}
+
+#[module(imports = [GraphqlModule], providers = [BundleResolver])]
+struct BundleModule;
+
+#[tokio::test]
+async fn a_derived_field_async_graphql_does_not_serve_leaves_the_one_it_stands_on() {
+    let app = TestApp::for_module::<BundleModule>()
+        .await
+        .expect("the schema boots");
+
+    let answer = super::graphql_answer(
+        &app,
+        r#"{ bundle { unconverted unnamed weight tare } __type(name: "Bundle") { fields { name } } }"#,
+    )
+    .await;
+    assert_eq!(
+        answer["data"]["bundle"],
+        serde_json::json!({ "unconverted": 3, "unnamed": 3, "weight": 3, "tare": 3 }),
+    );
+    assert_eq!(
+        answer["data"]["__type"]["fields"],
+        serde_json::json!([
+            { "name": "id" },
+            { "name": "unconverted" },
+            { "name": "unnamed" },
+            { "name": "weight" },
+            { "name": "tare" },
+        ]),
+    );
+}

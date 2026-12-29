@@ -24,8 +24,10 @@ pub enum RepoError {
     #[error("{}", not_theirs(.columns))]
     #[non_exhaustive]
     Forbidden {
-        /// The columns that say so, as their table names them, never one its caller did not set:
-        /// none where no grant opens the entity to them.
+        /// The columns that say so, as their table names them: of those the write sets, the ones no
+        /// grant permits or a rule reads, else those an insert leaves undecided. A rule reading
+        /// others is said to the operator alone, so none is named where it reads none of those set,
+        /// nor where no grant opens the entity.
         columns: Vec<String>,
     },
     /// A unique key refused the write.

@@ -173,3 +173,31 @@ page says to declare it `encrypted`.
 
 `html` is a key beside `text` in the stored format, still `v: 1`: no release had written one
 yet. A stored mail holding none is read as before (`mail-is-written-in-html.md`).
+
+## 2026-12-29 — an app's own transport is one line
+
+- **A transport is listed**: `Foo as dyn MailTransport`, or `dyn MailTransport<Newsletter>`,
+  takes the place of the one the URL names. The port opts its own default into standing down.
+- **It wins over the URL, `file:///` and `memory:///` included**, and each setting nothing then
+  reads is said once at `warn`, never refused: one environment serves several binaries. Silent
+  where the transport injects `MailConfig`. A `MailTokenSource` beside it is not said, since the
+  transport may ask it.
+- **`deliver` and `Mailer::send` answer a `MailReceipt`**, which holds the identifier the
+  provider gave the mail beside the Message-ID, `backend_id`, the queue port's word.
+- **It closes before what it injects**, and what a factory opened over the `Mailer` before it.
+- **One that reaches its own `Mailer` is refused**, and one listed for a mailer nobody opens is
+  said at `warn`.
+
+**Refused:**
+
+- **Standing down as a rule of every default**: it would replace the outbox's store and starve
+  the throttler's guard, which takes its store in its factory.
+- **A bare `Option<String>` for an answer**, which has no room for a later fact; **the
+  provider's identifier in the Message-ID's place**; **one on `PushReceipt`**, answered before
+  the mail leaves; **the queue id of an SMTP `250`**, which no standard gives a form.
+- **A close order read off what stood in the container when a `register` ran**: it warned on
+  correct code. A value a `register` built says nothing, so one that sends in its close is
+  queued by `provide_factory_after::<_, (Mailer,)>`.
+- **A provider's transport, a generic HTTP one, a kit**, still: a contract and an example.
+
+**Limits:** no real provider was sent any mail by the example, whose API is Mailpit's.

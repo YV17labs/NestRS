@@ -42,7 +42,8 @@ the [queue worker](/redis-queue/#shutdown) each take twenty seconds. A running
 [tick](/schedule/) gets five, spent before the hooks so that none runs through the
 cleanup it depends on.
 
-A resource module closes what it opened, the last opened first: SeaORM's pool says
+A resource module closes what it opened, the last opened first and
+[each before what it reads](/extending/#closing-what-it-opened): SeaORM's pool says
 goodbye to Postgres on every connection rather than letting the sockets fall. A close
 or a provider's `Drop` still waiting when the budget is spent is abandoned at `warn`.
 

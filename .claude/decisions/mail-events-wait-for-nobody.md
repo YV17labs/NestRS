@@ -31,3 +31,9 @@ no line. The event bus tells it: `MailSentEvent` and `MailFailedEvent`, under th
 - **An event at each failed attempt of a queued mail**: the queue files that line.
 
 Held by the integration suite of `crates/nest-rs-mail`.
+
+## 2026-12-29 — the event holds the provider's identifier
+
+`MailSentEvent::backend_id` holds what the provider's API named the mail by, which its webhooks
+repeat and which names no one. A queued mail's is read there, its push having answered long
+before.

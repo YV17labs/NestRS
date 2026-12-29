@@ -1927,7 +1927,18 @@ struct DerivedField {
 
 /// What `derived(…)` takes, as async-graphql's own does.
 const DERIVED: nest_rs_codegen::Grammar =
-    nest_rs_codegen::Grammar::new("graphql(derived)", &["name", "into", "with"]);
+    nest_rs_codegen::Grammar::new("graphql(derived)", &["name", "into", "with"])
+        .elsewhere(simple_objects_own);
+
+/// A key async-graphql takes on a `SimpleObject`'s field, where it borrows what it converts.
+fn simple_objects_own(key: &str) -> Option<String> {
+    (key == "owned").then(|| {
+        "`owned` is `#[derive(SimpleObject)]`'s: a field derived off a `#[field_resolver]` \
+         takes its answer already — drop it, and write `derived(name = \"total\", into = \
+         \"i64\")`"
+            .to_owned()
+    })
+}
 
 /// Take each `derived(…)` off a field's `attrs`. async-graphql would serve one by copying
 /// the field's method, under the name that method states and over the answer its wrapper
@@ -2695,7 +2706,11 @@ mod tests {
             (quote!(derived(into = "i64")), "`derived` names the field"),
             (
                 quote!(derived(name = "total", into = "i64", owned)),
-                "unknown #[graphql(derived)] argument `owned`",
+                "`owned` is `#[derive(SimpleObject)]`'s: ",
+            ),
+            (
+                quote!(derived(name = "total", into = "i64", via = "of")),
+                "unknown #[graphql(derived)] argument `via`",
             ),
         ] {
             let item: ItemImpl = parse_quote! {

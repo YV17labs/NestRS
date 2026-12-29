@@ -121,7 +121,7 @@ impl AbilityBuilder {
     pub fn build(mut self) -> Result<Ability, MalformedRuleError> {
         match self.malformed.drain(..).next() {
             Some(err) => Err(err),
-            None => Ok(Ability::of(Rules::Written(self.rules))),
+            None => Ok(Ability::of(Rules::Written(Arc::new(self.rules)))),
         }
     }
 

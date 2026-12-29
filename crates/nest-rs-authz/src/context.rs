@@ -11,7 +11,7 @@ use nest_rs_database::__private::installed_scope;
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
 use crate::Ability;
-use crate::narrowing::Narrowings;
+use crate::narrowing::Narrowing;
 
 /// The ability a unit runs under as the ambient context holds it — a type only
 /// this crate builds, so no `with_ambient` or `cx.attach` elsewhere puts a
@@ -21,9 +21,16 @@ pub struct AmbientAbility {
     pub(crate) held: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
-    /// What it is narrowed to under each further policy and each ability given, kept so that
-    /// every unit one of them narrows holds one ability, and one set of loaders.
-    pub(crate) narrowings: Mutex<Narrowings>,
+    /// What it is narrowed to under each further policy, kept so that every unit
+    /// one policy narrows holds one ability, and one set of loaders.
+    #[cfg_attr(
+        not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
+        expect(
+            dead_code,
+            reason = "only an ability guard narrows, and it takes an edge"
+        )
+    )]
+    pub(crate) narrowings: Mutex<Vec<Narrowing>>,
 }
 
 impl AmbientAbility {
@@ -66,25 +73,23 @@ impl AmbientValue for AmbientAbility {
     }
 
     /// Re-entered inside another unit, a capture's ability is narrowed to the
-    /// one that unit reads under, the same where it keeps to those rules already, and holds
-    /// that unit's policies with its own, since naming none reads as holding every one;
-    /// kept where that unit is a job or no unit at all — the capture continuing
-    /// its own — and dropped in a request reading under none, whose reads stay
-    /// closed.
+    /// one that unit reads under, and holds that unit's policies with its own, since
+    /// naming none reads as holding every one; kept where that unit is a job or no
+    /// unit at all — the capture continuing its own — and dropped in a request
+    /// reading under none, whose reads stay closed.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
         let Some(captured) = self.ability() else {
             return Some(self);
         };
         match current_ability() {
             Some(held) => {
-                let both = captured.narrowed_to(&held);
                 let mut policies = policies_held();
                 policies.retain(|policy| !self.policies.contains(policy));
-                if Arc::ptr_eq(&both, &captured) && policies.is_empty() {
+                if Arc::ptr_eq(&held, &captured) && policies.is_empty() {
                     return Some(self);
                 }
                 policies.extend(&self.policies);
-                Some(Arc::new(Self::under(both, policies)))
+                Some(Arc::new(Self::under(captured.narrowed_to(&held), policies)))
             }
             None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
         }
@@ -153,10 +158,9 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — nothing is installed, and a read that
 /// failed closed still does.
 ///
-/// Rules the unit already holds, built anew or not, change nothing, and every unit given the
-/// same ones runs under one ability, so a GraphQL list's fields an interceptor narrows alike
-/// load in one batch. Rules that differ at each call, as those reading the clock do, share
-/// none: read the clock once per request.
+/// Rules the unit already holds, built anew or not, narrow it no further. Each call runs
+/// `fut` under an ability of its own, so a GraphQL list's fields an interceptor narrows load
+/// one by one, even by the same rules.
 ///
 /// A batch runs under one ability, its first key's. `load_one` or `load_many` called
 /// inside `fut` may join a batch another field opened: narrow the whole field with an
@@ -188,7 +192,10 @@ fn policies_held() -> Vec<TypeId> {
 fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     let running = nest_rs_core::ambient::<AmbientAbility>();
     match running.and_then(|running| running.ability().map(|held| (running, held))) {
-        Some((running, held)) => running.narrowed_to(&held, ability),
+        Some((running, held)) => Arc::new(AmbientAbility::under(
+            held.narrowed_to(&ability),
+            running.policies.clone(),
+        )),
         None => Arc::new(AmbientAbility::of(
             (current_executor_scope() == Some(ExecutorScope::Job)).then_some(ability),
         )),
@@ -464,7 +471,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_capture_re_entered_where_it_keeps_to_the_rules_runs_under_the_ability_captured() {
+    async fn a_capture_re_entered_under_another_ability_runs_under_one_of_its_own() {
         let naming = {
             let mut ab = AbilityBuilder::new();
             ab.can(Action::Read, widget::Entity)
@@ -486,13 +493,18 @@ mod tests {
         )
         .await;
 
-        for running in [held, reading()] {
+        for (running, own) in [
+            (held, false),
+            (reading(), false),
+            (Arc::clone(&ability), true),
+        ] {
             let entered = with_request_executor(
                 Arc::new(Handle),
                 install_ability(running, captured.scope(async { current_ability() })),
             )
-            .await;
-            assert!(entered.is_some_and(|entered| entered.id() == ability.id()));
+            .await
+            .expect("both read widgets");
+            assert_eq!(entered.id() == ability.id(), own);
         }
     }
 

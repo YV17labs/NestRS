@@ -232,8 +232,9 @@ pub struct Ability {
 /// What an [`Ability`] holds: the rules one factory wrote, or what two abilities both
 /// allow, each kept whole. Their rules multiplied out would grow by a factor at each
 /// narrowing.
+#[derive(Clone)]
 pub(crate) enum Rules {
-    Written(RuleSet),
+    Written(Arc<RuleSet>),
     Both(Arc<Ability>, Arc<Ability>),
 }
 
@@ -256,7 +257,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl Default for Ability {
     fn default() -> Self {
-        Self::of(Rules::Written(RuleSet::default()))
+        Self::of(Rules::Written(Arc::default()))
     }
 }
 
@@ -274,16 +275,9 @@ impl Ability {
         self.id
     }
 
-    /// Whether `other` answers every question as this one does, whichever was built first, but
-    /// for one a create's re-check settles: `eq(column, None)` and `is_null(column)` are one
-    /// condition, and the first alone [pins](Self::pinned_values) the `NULL` it equates.
-    pub(crate) fn rules_as(&self, other: &Ability) -> bool {
-        self.keeps_to(other) && other.keeps_to(self)
-    }
-
     /// Whether every rule set of `given` is one of its own, so that narrowing it to `given`
     /// changes nothing.
-    pub(crate) fn keeps_to(&self, given: &Ability) -> bool {
+    fn keeps_to(&self, given: &Ability) -> bool {
         self.id == given.id
             || match &given.rules {
                 Rules::Written(rules) => self.holds(rules),
@@ -291,18 +285,23 @@ impl Ability {
             }
     }
 
-    fn holds(&self, given: &RuleSet) -> bool {
+    fn holds(&self, given: &Arc<RuleSet>) -> bool {
         match &self.rules {
-            Rules::Written(rules) => std::ptr::eq(rules, given) || rules == given,
+            Rules::Written(rules) => Arc::ptr_eq(rules, given) || rules == given,
             Rules::Both(mine, theirs) => mine.holds(given) || theirs.holds(given),
         }
     }
 
-    /// What it and `given` both allow: itself where it [keeps to](Self::keeps_to) `given`,
-    /// else its rule sets with those of `given` it does not hold.
+    /// What it and `given` both allow: its rule sets with those of `given` it does not hold.
+    ///
+    /// Always an ability of its own, but where `given` is this one: a batch runs under one
+    /// ability, so two units sharing theirs share their loads, whatever each narrows further.
     pub(crate) fn narrowed_to(self: &Arc<Self>, given: &Arc<Ability>) -> Arc<Ability> {
-        if self.keeps_to(given) {
+        if Arc::ptr_eq(self, given) {
             return Arc::clone(self);
+        }
+        if self.keeps_to(given) {
+            return Arc::new(Self::of(self.rules.clone()));
         }
         match &given.rules {
             Rules::Both(mine, theirs) => self.narrowed_to(mine).narrowed_to(theirs),
@@ -1258,7 +1257,7 @@ mod tests {
         for (at, mine) in abilities().enumerate() {
             for (other_at, theirs) in abilities().enumerate() {
                 assert_eq!(
-                    mine.rules_as(&theirs),
+                    mine.keeps_to(&theirs),
                     at == other_at,
                     "{at} and {other_at}"
                 );
@@ -1282,7 +1281,7 @@ mod tests {
                 .when(|p| p.is_null(post::Column::ParentId));
         });
 
-        assert!(equated.rules_as(&tested));
+        assert!(equated.keeps_to(&tested) && tested.keeps_to(&equated));
         assert_eq!(
             pins(&equated),
             [("parent_id", sea_orm::Value::from(None::<i32>))]
@@ -1545,7 +1544,7 @@ mod tests {
                 ..mismatched_rule()
             },
         );
-        let ability = Ability::of(Rules::Written(rules));
+        let ability = Ability::of(Rules::Written(Arc::new(rules)));
 
         assert!(
             ability
@@ -1989,20 +1988,19 @@ mod tests {
     }
 
     #[test]
-    fn an_ability_given_rules_it_holds_is_itself() {
+    fn an_ability_given_rules_it_holds_is_another_holding_no_more() {
         let (one, two, three) = (three_from(1000), three_from(1100), three_from(1200));
         let both = one.narrowed_to(&two);
 
-        for given in [&one, &two, &both, &three_from(1000), &three_from(1100)] {
-            assert!(Arc::ptr_eq(&both, &both.narrowed_to(given)));
+        let turned = two.narrowed_to(&one);
+        for given in [&one, &two, &three_from(1000), &three_from(1100), &turned] {
+            let narrowed = both.narrowed_to(given);
+            assert_ne!(narrowed.id(), both.id());
+            assert_eq!(sql(&narrowed, Action::Read), sql(&both, Action::Read));
         }
-        assert!(Arc::ptr_eq(
-            &both,
-            &both.narrowed_to(&two.narrowed_to(&one))
-        ));
+        assert_eq!(both.narrowed_to(&both).id(), both.id(), "given itself");
 
         let shared = both.narrowed_to(&two.narrowed_to(&three));
-        assert!(!Arc::ptr_eq(&both, &shared));
         assert_eq!(
             sql(&shared, Action::Read),
             sql(&both.narrowed_to(&three), Action::Read),
@@ -2125,7 +2123,7 @@ mod tests {
         for mine in shapes().map(reading_where) {
             for theirs in shapes().map(reading_where) {
                 let both = mine.narrowed_to(&theirs);
-                if !Arc::ptr_eq(&both, &mine) {
+                if !mine.keeps_to(&theirs) {
                     let chained = post::Entity::find()
                         .filter(mine.condition_for::<post::Entity>(Action::Read))
                         .filter(theirs.condition_for::<post::Entity>(Action::Read))

@@ -34,7 +34,7 @@ mod judged;
     not(any(feature = "http", feature = "graphql", feature = "ws", feature = "mcp")),
     expect(
         dead_code,
-        reason = "only an ability guard names a policy, and it takes an edge"
+        reason = "only an ability guard narrows, and it takes an edge"
     )
 )]
 mod narrowing;

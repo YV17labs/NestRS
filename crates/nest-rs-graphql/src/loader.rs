@@ -30,6 +30,7 @@ use nest_rs_core::{
     ambient, anyhow, with_ambient,
 };
 use nest_rs_http::DetachedWork;
+use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tracing::Instrument;
 
@@ -190,27 +191,15 @@ where
             .into_batch()
             .scope(with_ambient(gathered, async move {
                 lock(&keys.0).open_in = ambient_place();
-                let mut batches: Vec<Vec<_>> = Vec::new();
-                let mut alone = Vec::new();
+                let mut waiting = Vec::new();
                 for mut load in loads {
                     // Asked once, so its keys are joined before any batch is read.
-                    if poll_fn(|cx| Poll::Ready(load.as_mut().poll(cx).is_ready())).await {
-                        continue;
-                    }
-                    match lock(&keys.0).joined.take() {
-                        Some(batch) if batch < batches.len() => batches[batch].push(load),
-                        Some(_) => batches.push(vec![load]),
-                        None => alone.push(vec![load]),
+                    if poll_fn(|cx| Poll::Ready(load.as_mut().poll(cx).is_pending())).await {
+                        waiting.push(load);
                     }
                 }
                 lock(&keys.0).open_in = None;
-                // The first ask of a batch reads it, and the others find it read.
-                join_all(batches.into_iter().chain(alone).map(async |batch| {
-                    for load in batch {
-                        load.await;
-                    }
-                }))
-                .await;
+                join_all(waiting).await;
             }))
     });
     join_all(run).await;
@@ -219,18 +208,19 @@ where
 /// The keys the asks running together join, ambient where they load.
 struct Gathered<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static>(Mutex<Keys<L, K>>);
 
-/// Their batches, the one the last ask `joined`, and the place whose code alone joins one: a
-/// load narrowing itself further reads its own keys.
+/// Their batches, and the place whose code alone joins one: a load narrowing itself further reads
+/// its own keys.
 struct Keys<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> {
     batches: Vec<Batch<L, K>>,
-    joined: Option<usize>,
     open_in: Option<usize>,
 }
 
-/// One call of the loader's method, and what it `answered`.
+/// One call of the loader's method, and what it `answered`: read by whichever of its asks gets
+/// there first, and by the next where that one is dropped before it is read. The lock is what
+/// shares an error, which need not be `Sync`.
 struct Batch<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> {
     keys: HashSet<K>,
-    answered: Option<Answered<L, K>>,
+    answered: Arc<OnceCell<Mutex<Answered<L, K>>>>,
 }
 
 /// What a loader's method answers.
@@ -240,7 +230,6 @@ impl<L: Loader<K>, K: Send + Sync + Hash + Eq + Clone + 'static> Default for Gat
     fn default() -> Self {
         Self(Mutex::new(Keys {
             batches: Vec::new(),
-            joined: None,
             open_in: None,
         }))
     }
@@ -261,34 +250,33 @@ where
     K: Send + Sync + Hash + Eq + Clone + 'static,
 {
     let gathered = ambient::<Gathered<L, K>>()?;
-    let (batch, first) = {
+    let (batch, answered) = {
         let mut held = lock(&gathered.0);
         if held.open_in.is_none() || held.open_in != ambient_place() {
             return None;
         }
         let open = held.batches.last();
-        let first = open.is_none_or(|batch| batch.keys.len() >= BATCH_KEYS);
-        if first {
+        if open.is_none_or(|batch| batch.keys.len() >= BATCH_KEYS) {
             held.batches.push(Batch {
                 keys: HashSet::new(),
-                answered: None,
+                answered: Arc::default(),
             });
         }
         let batch = held.batches.len() - 1;
         held.batches[batch].keys.extend(keys.iter().cloned());
-        held.joined = Some(batch);
-        (batch, first)
+        (batch, Arc::clone(&held.batches[batch].answered))
     };
     tokio::task::yield_now().await;
-    if first {
-        let keys = std::mem::take(&mut lock(&gathered.0).batches[batch].keys);
-        let keys: Vec<K> = keys.into_iter().collect();
+    let read = async || {
+        let keys: Vec<K> = lock(&gathered.0).batches[batch]
+            .keys
+            .iter()
+            .cloned()
+            .collect();
         let read: crate::BoxFuture<'_, _> = Box::pin(loader.load(&keys));
-        let read = read.await;
-        lock(&gathered.0).batches[batch].answered = Some(read);
-    }
-    let held = lock(&gathered.0);
-    Some(match held.batches[batch].answered.as_ref()? {
+        Mutex::new(read.await)
+    };
+    Some(match &*lock(answered.get_or_init(read).await) {
         Ok(values) => Ok(keys
             .iter()
             .filter_map(|key| Some((key.clone(), values.get(key)?.clone())))
@@ -492,6 +480,7 @@ mod tests {
     use async_graphql::registry::Registry;
 
     use std::convert::Infallible;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use nest_rs_core::RequestContinuation;
 
@@ -1006,6 +995,99 @@ mod tests {
         .await;
 
         assert_eq!((own, narrowed), (Ok(Some("request")), Ok(Some("ada"))));
+    }
+
+    /// Reads in a while, and by a code whose impl works on once it has read the row.
+    #[derive(Default)]
+    struct Meters {
+        reads: Arc<AtomicUsize>,
+        printer: Arc<tokio::sync::Mutex<()>>,
+    }
+
+    const READ: Duration = Duration::from_millis(10);
+    const PRINT: Duration = Duration::from_millis(400);
+
+    impl Loader<i32> for Meters {
+        type Value = i32;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[i32]) -> Result<HashMap<i32, i32>, Infallible> {
+            if let Some(answered) = answered_together(self, keys).await {
+                return answered;
+            }
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(READ).await;
+            Ok(keys.iter().map(|&key| (key, key)).collect())
+        }
+    }
+
+    impl Loader<String> for Meters {
+        type Value = i32;
+        type Error = Infallible;
+
+        async fn load(&self, codes: &[String]) -> Result<HashMap<String, i32>, Infallible> {
+            let Ok(read) = Loader::<i32>::load(self, &[1]).await;
+            let printing = self.printer.lock().await;
+            tokio::time::sleep(PRINT).await;
+            drop(printing);
+            Ok(codes.iter().map(|code| (code.clone(), read[&1])).collect())
+        }
+    }
+
+    /// Gives its read up before it is answered.
+    impl Loader<char> for Meters {
+        type Value = bool;
+        type Error = Infallible;
+
+        async fn load(&self, keys: &[char]) -> Result<HashMap<char, bool>, Infallible> {
+            let read = tokio::time::timeout(READ / 2, Loader::<i32>::load(self, &[1])).await;
+            Ok(keys.iter().map(|&key| (key, read.is_ok())).collect())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_waits_for_its_read_and_not_for_what_another_does_with_it() {
+        let meters = Meters::default();
+        let reads = Arc::clone(&meters.reads);
+        let loader = data_loader::<_, i32>(meters, &batches());
+        let began = tokio::time::Instant::now();
+        let by_id = async { (loader.load_one(2).await, began.elapsed()) };
+
+        let (by_code, (by_id, waited)) = tokio::join!(loader.load_one("M-1".to_owned()), by_id);
+
+        assert_eq!((by_code, by_id), (Ok(Some(1)), Ok(Some(2))));
+        assert!(waited < PRINT, "{waited:?}");
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_holding_what_another_of_its_batch_waits_for_is_answered() {
+        let meters = Meters::default();
+        let printer = Arc::clone(&meters.printer);
+        let loader = data_loader::<_, i32>(meters, &batches());
+        let by_id = async {
+            let _printing = printer.lock().await;
+            loader.load_one(2).await
+        };
+
+        let both = async { tokio::join!(loader.load_one("M-1".to_owned()), by_id) };
+        let answered = tokio::time::timeout(Duration::from_secs(5), both).await;
+
+        assert_eq!(answered, Ok((Ok(Some(1)), Ok(Some(2)))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_ask_given_up_while_it_reads_leaves_its_batch_to_another() {
+        let meters = Meters::default();
+        let reads = Arc::clone(&meters.reads);
+        let loader = data_loader::<_, i32>(meters, &batches());
+
+        let all =
+            async { tokio::join!(loader.load_one('M'), loader.load_one(2), loader.load_one(3)) };
+        let answered = tokio::time::timeout(Duration::from_secs(5), all).await;
+
+        assert_eq!(answered, Ok((Ok(Some(false)), Ok(Some(2)), Ok(Some(3)))));
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "one given up, one for all");
     }
 
     /// Each reader's keys fill batches of their own, one ask never split.

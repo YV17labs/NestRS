@@ -346,14 +346,19 @@ impl Ability {
         Arc::new(Self::holding(Arc::clone(&self.first), further))
     }
 
-    /// Every rule a site gated on `action` reads on `class`, rule set after rule set.
-    fn rules_at_site(&self, action: Action, class: TypeId) -> impl Iterator<Item = &Rule> {
-        self.sets().flat_map(move |rules| {
-            let actions = rules.actions_at_site(action, class);
-            actions
-                .iter()
-                .flat_map(move |&action| rules.rules_for(action, class))
-        })
+    /// Every rule of the concrete `action` on `class`, rule set after rule set.
+    fn rules_for(&self, action: Action, class: TypeId) -> impl Iterator<Item = &Rule> {
+        self.sets()
+            .flat_map(move |rules| rules.rules_for(action, class))
+    }
+
+    /// The concrete actions a site gated on `action` holds a caller to, `Read` alone standing
+    /// for [`Action::Manage`]'s only where no rule set names one of them.
+    fn actions_at_site(&self, action: Action, class: TypeId) -> &'static [Action] {
+        self.sets()
+            .map(|rules| rules.actions_at_site(action, class))
+            .max_by_key(|actions| actions.len())
+            .unwrap_or_default()
     }
 
     /// The scopes one grant of `action` on `class` lacks: every one of them
@@ -528,12 +533,17 @@ impl Ability {
     /// comparison, a null test, inside `any` or `not`), leave it out, and the
     /// scope check decides. A grant with no `when` and a denial pin nothing.
     /// [`Action::Manage`] reads every concrete action's grants, a row having to
-    /// fall in each one's scope.
+    /// fall in each one's scope. Under several policies, an action one of them
+    /// grants nothing of pins nothing.
     pub fn pinned_values<E: EntityTrait>(&self, action: Action) -> Vec<(E::Column, Value)> {
         let mut agreed: Vec<(E::Column, Value)> = Vec::new();
         let mut contested: Vec<E::Column> = Vec::new();
         let mut pinned = Vec::new();
-        for rule in self.rules_at_site(action, TypeId::of::<E>()) {
+        let class = TypeId::of::<E>();
+        // An action one rule set grants nothing of admits no row, so its grants pin none.
+        let granted = (self.actions_at_site(action, class).iter())
+            .filter(|&&action| self.sets().all(|rules| rules.grants(action, class)));
+        for rule in granted.flat_map(|&action| self.rules_for(action, class)) {
             let Some(when) = rule.when.as_ref().filter(|_| !rule.inverted) else {
                 continue;
             };
@@ -735,6 +745,11 @@ impl RuleSet {
             }
             granted
         })
+    }
+
+    /// Whether some grant opens the concrete `action`, a denial or not beside it.
+    fn grants(&self, action: Action, class: TypeId) -> bool {
+        self.rules_for(action, class).any(|rule| !rule.inverted)
     }
 
     fn denied_outright(&self, action: Action, class: TypeId) -> bool {
@@ -1138,7 +1153,7 @@ pub struct WrittenRow {
 pub fn written_row<E: EntityTrait>(ability: &Ability, chosen: &[E::Column]) -> Option<WrittenRow> {
     let class = TypeId::of::<E>();
     let is_read = |column: &E::Column| {
-        let mut rules = ability.rules_at_site(Action::Update, class);
+        let mut rules = ability.rules_for(Action::Update, class);
         rules.any(|rule| rule.reads::<E>(*column))
     };
     let read: Vec<E::Column> = E::Column::iter().filter(is_read).collect();
@@ -2047,6 +2062,27 @@ mod tests {
             pins(&in_org.narrowed_to(&creating(post::Column::OrgId, 8.into()))),
             []
         );
+    }
+
+    #[test]
+    fn an_action_one_side_grants_nothing_of_pins_nothing() {
+        let writing = |action: Action| {
+            let mut b = crate::AbilityBuilder::new();
+            b.can(action, post::Entity)
+                .when(|p| p.eq(post::Column::OrgId, 7));
+            held(b)
+        };
+        let (creating, reading) = (writing(Action::Create), writing(Action::Read));
+        for both in [
+            creating.narrowed_to(&reading),
+            reading.narrowed_to(&creating),
+        ] {
+            assert_eq!(pins(&both), []);
+            assert_eq!(pins_for(&both, Action::Manage), []);
+        }
+        let both = creating.narrowed_to(&writing(Action::Manage));
+        assert_eq!(pins(&both), [org(7)]);
+        assert_eq!(pins_for(&both, Action::Manage), [org(7)]);
     }
 
     #[test]

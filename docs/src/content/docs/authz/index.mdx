@@ -661,8 +661,9 @@ scopes the body's reads to `ability`, a principal's or a visitor's the job acts 
 there, since `None` in a job reads every row;
 inside a unit already holding an ability, the body runs under what both allow, and around the
 guards, in an [interceptor at the unit stage](/fundamentals/interceptors/#running-at-the-unit-stage),
-so does the ability they attach; in a request no ability guard authorized, the reads still
-fail closed. Rules the unit already holds change nothing.
+so does the ability they attach. A job opened inside it runs under `ability` too; in a request
+no ability guard authorized, the reads still fail closed. Rules the unit already holds change
+nothing.
 
 A [loader](/seaorm/#reading-a-loader) asked inside `with_ability` reads under it, one
 statement for each distinct set of rules. A set differing at each call, such as one

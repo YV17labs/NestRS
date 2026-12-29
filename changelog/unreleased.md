@@ -1682,6 +1682,10 @@ A developer runs it on their own machine, like every other provider
   too, on a route, a `/graphql` or `/mcp` request and a gateway's upgrade.
   ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
   **Breaking** for an app declaring such an interceptor (upgrading, step 47).
+- **A job opened inside `with_ability` runs under the rules it was given.** Where no unit ran
+  around it, the rules were lost where the job began, and its reads took every row. A batch, a
+  task or a commit hook captured there, or re-entered there, holds them too.
+  ([Reading through Repo](https://nestrs.dev/main/authz/#reading-through-repo))
 
 ### Fixed
 

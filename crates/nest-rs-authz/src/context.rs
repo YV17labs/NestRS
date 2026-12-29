@@ -19,7 +19,8 @@ use crate::narrowing::Narrowings;
 pub struct AmbientAbility {
     /// `None` where [`with_ability`] had nothing to narrow.
     pub(crate) held: Option<Arc<Ability>>,
-    /// The rules [`with_ability`] was given there: what a guard running inside attaches holds them.
+    /// The rules [`with_ability`] was given there: what a guard running inside attaches holds
+    /// them, and a job opened inside runs under them.
     pub(crate) given: Option<Arc<Ability>>,
     /// The policies whose rules it holds; none where none said so, as in a test.
     pub(crate) policies: Vec<TypeId>,
@@ -57,6 +58,16 @@ impl AmbientAbility {
     pub fn ability(&self) -> Option<Arc<Ability>> {
         self.held.clone()
     }
+
+    /// The ability in force: the one held, else in a job the rules given around it, since a
+    /// job under none reads every row.
+    fn in_force(&self) -> Option<&Arc<Ability>> {
+        self.held.as_ref().or_else(|| {
+            self.given
+                .as_ref()
+                .filter(|_| current_executor_scope() == Some(ExecutorScope::Job))
+        })
+    }
 }
 
 /// The caller's rules travel wherever the unit continues, and never into a
@@ -68,7 +79,7 @@ impl AmbientValue for AmbientAbility {
     fn carry(self: Arc<Self>, into: Continuation) -> Option<Arc<Self>> {
         match into {
             Continuation::Envelope => None,
-            Continuation::Answer | Continuation::Batch if self.held.is_none() => {
+            Continuation::Answer | Continuation::Batch if self.in_force().is_none() => {
                 Some(Arc::clone(&NOTHING_NARROWED))
             }
             _ => Some(self),
@@ -80,9 +91,17 @@ impl AmbientValue for AmbientAbility {
     /// that unit's policies with its own, since naming none reads as holding every one;
     /// kept where that unit is a job or no unit at all — the capture continuing
     /// its own — and dropped in a request reading under none, whose reads stay
-    /// closed.
+    /// closed. Rules given where the capture held none, and those given around where it is
+    /// re-entered, hold what runs there all the same.
     fn reenter(self: Arc<Self>) -> Option<Arc<Self>> {
+        let running = nest_rs_core::ambient::<Self>();
+        let around = running
+            .as_deref()
+            .filter(|running| running.held.is_none() && running.given.is_some());
         let Some(captured) = self.ability() else {
+            if around.is_some() || current_executor_scope() == Some(ExecutorScope::Job) {
+                return self.given.clone().map(narrowed).or(running);
+            }
             return Some(self);
         };
         match current_ability() {
@@ -96,23 +115,27 @@ impl AmbientValue for AmbientAbility {
                 policies.extend(&self.policies);
                 Some(Arc::new(Self::under(both, policies)))
             }
-            None => (installed_scope(ExecutorScope::Job) == ExecutorScope::Job).then_some(self),
+            None if installed_scope(ExecutorScope::Job) != ExecutorScope::Job => None,
+            None if around.is_some() => Some(Arc::new(Self::under(
+                within_given(around, captured),
+                self.policies.clone(),
+            ))),
+            None => Some(self),
         }
     }
 }
 
-/// The ability installed for the running unit, withheld from its reads or not.
+/// The ability in force in the running unit, withheld from its reads or not.
 pub(crate) fn installed() -> Option<Arc<Ability>> {
-    nest_rs_core::ambient::<AmbientAbility>().and_then(|held| held.ability())
+    nest_rs_core::ambient::<AmbientAbility>().and_then(|running| running.in_force().cloned())
 }
 
 /// The [`Ability::id`] of the ability [`installed`] answers, read without a clone:
 /// a wire row checks it at every column it writes.
 pub(crate) fn installed_id() -> Option<u64> {
     nest_rs_core::ambient::<AmbientAbility>()?
-        .held
-        .as_deref()
-        .map(Ability::id)
+        .in_force()
+        .map(|ability| ability.id())
 }
 
 /// The ability the unit `cx` runs carries: attached earlier in its stage, else
@@ -163,7 +186,7 @@ impl AmbientValue for VisitorReadNamed {}
 /// authorized, outside every unit — a read that failed closed still does.
 ///
 /// Around the guards of a unit, as in an `#[interceptor(stage = unit)]`, it holds
-/// what they attach to `ability` too.
+/// what they attach to `ability` too, and a job opened inside it runs under `ability`.
 ///
 /// Rules `fut` already runs under change nothing, and units given the same rules, built
 /// anew or not, run under one ability: the fields of a GraphQL list, each narrowed alike,
@@ -200,9 +223,9 @@ fn policies_held() -> Vec<TypeId> {
 fn narrowed(ability: Arc<Ability>) -> Arc<AmbientAbility> {
     let running = nest_rs_core::ambient::<AmbientAbility>();
     if let Some(running) = &running
-        && let Some(held) = running.ability()
+        && let Some(held) = running.in_force()
     {
-        return Arc::clone(running).narrowed_to(&held, ability);
+        return Arc::clone(running).narrowed_to(held, ability);
     }
     if current_executor_scope() == Some(ExecutorScope::Job) {
         return Arc::new(AmbientAbility::new(ability));
@@ -336,6 +359,76 @@ mod tests {
         )
         .await;
         assert!(installed.is_some_and(|installed| Arc::ptr_eq(&installed, &narrowed)));
+    }
+
+    #[tokio::test]
+    async fn a_job_opened_inside_rules_given_outside_every_unit_reads_under_them() {
+        let given = ability();
+        let (running, judging, narrowed) = with_ability(
+            Arc::clone(&given),
+            with_job_executor(Arc::new(Handle), async {
+                (
+                    current_ability(),
+                    installed_id(),
+                    with_ability(reading(), async { reads_widgets() }).await,
+                )
+            }),
+        )
+        .await;
+        assert!(
+            running.is_some_and(|running| Arc::ptr_eq(&running, &given)),
+            "none in a job reads as system work, every row",
+        );
+        assert_eq!(judging, Some(given.id()), "and judges the rows it answers");
+        assert_eq!(narrowed, Some(false), "the rules given read no widget");
+    }
+
+    #[tokio::test]
+    async fn a_batch_a_job_given_rules_loads_reads_under_them() {
+        let batch = with_ability(
+            ability(),
+            with_job_executor(Arc::new(Handle), async {
+                RequestContinuation::capture(Continuation::Batch)
+            }),
+        )
+        .await
+        .expect("a unit runs");
+        let read = batch
+            .scope(with_job_executor(Arc::new(Handle), async {
+                reads_widgets()
+            }))
+            .await;
+        assert_eq!(read, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_capture_holding_none_re_entered_in_a_narrowed_job_widens_nothing() {
+        let given = with_request_executor(
+            Arc::new(Handle),
+            with_ability(reading(), async {
+                (
+                    RequestContinuation::capture(Continuation::Commit),
+                    RequestContinuation::capture(Continuation::Batch),
+                )
+            }),
+        )
+        .await;
+        for captured in [given.0, given.1] {
+            let captured = captured.expect("a unit runs");
+            let read = with_job_executor(
+                Arc::new(Handle),
+                with_ability(ability(), captured.scope(async { reads_widgets() })),
+            )
+            .await;
+            assert_eq!(read, Some(false), "the job reads no widget");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_re_entered_inside_rules_given_outside_every_unit_reads_under_both() {
+        let captured = a_readers_commit().await;
+        let read = with_ability(ability(), captured.scope(async { reads_widgets() })).await;
+        assert_eq!(read, Some(false), "the rules given read no widget");
     }
 
     /// A visitor's ability, which reads no widget.

@@ -123,6 +123,21 @@ async fn a_job_acting_for_a_principal_reads_under_its_ability() {
 }
 
 #[tokio::test]
+async fn a_job_opened_for_a_principal_reads_under_its_ability() {
+    let app = app().await;
+    let both = [Action::Read, Action::Delete];
+
+    let read = with_ability(
+        granting(&[Action::Read]),
+        app.system_unit(|| allowed(&both)),
+    )
+    .await
+    .expect("the body answers");
+
+    assert_eq!(read, Some(vec![Action::Read]));
+}
+
+#[tokio::test]
 async fn a_request_unit_handed_a_visitor_reads_what_the_visitor_may() {
     let app = app().await;
     let mut visitor = AbilityBuilder::new();

@@ -148,12 +148,30 @@ impl Run {
             Work::Down(..) => {
                 "undone in part: the next `migrate up` or `migrate down` goes on from there"
             }
+            Work::Up(migration) if self.taken_back(migration, &halt).await => {
+                "undone: the next `migrate up` starts it again"
+            }
             Work::Up(migration) if migration.undone_by().is_some() => {
                 "not rolled back: the next `migrate up` undoes it and starts it again"
             }
             _ => "not rolled back: the next `migrate up` runs it again as it is",
         };
         Err(self.halted_in(work, at, &halt, outcome))
+    }
+
+    /// Whether what `halt` left of `migration` is undone at once, and its record with it: an index
+    /// whose build failed refuses the app's rows as a whole one does. A signal leaves it to the next
+    /// `up`, for the process is to end.
+    async fn taken_back(&mut self, migration: &'static Migration, halt: &Halt) -> bool {
+        let (Halt::Failed(_), Some(part), false) =
+            (halt, migration.undone_by(), self.session.is_cut())
+        else {
+            return false;
+        };
+        let work = Work::Down(migration, part);
+        let (forgotten, mut at) = (Some(forget(migration)), None);
+        let undone = self.attempt_outside(work, true, forgotten, &mut at);
+        undone.await.is_ok()
     }
 
     async fn attempt_outside(

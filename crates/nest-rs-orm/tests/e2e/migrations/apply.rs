@@ -255,7 +255,7 @@ async fn a_down_outside_a_transaction_that_fails_is_gone_on_from() {
 }
 
 #[tokio::test]
-async fn an_index_the_rows_break_is_built_anew_once_they_are_corrected() {
+async fn an_index_the_rows_break_is_undone_at_once_and_built_once_they_are_corrected() {
     let mut lab = Lab::new().await;
     let folder = Folder::new(&[
         ("1_post", POST),
@@ -268,13 +268,10 @@ async fn an_index_the_rows_break_is_built_anew_once_they_are_corrected() {
     let migrate = folder.on(lab.url());
     let printed = migrate.run("up", 1);
     assert!(
-        printed.contains("not rolled back: the next `migrate up` undoes it and starts it again"),
+        printed.contains("outcome    undone: the next `migrate up` starts it again"),
         "{printed}"
     );
-    assert!(
-        !lab.is(VALID).await && !lab.is(GONE).await,
-        "it is left invalid"
-    );
+    assert!(lab.is(GONE).await, "an invalid one still refuses rows");
     lab.execute("DELETE FROM post WHERE id = 2").await;
     migrate.run("up", 0);
     assert!(lab.is(VALID).await && !lab.is(INTERRUPTED).await);

@@ -1055,10 +1055,8 @@ fn resolver_impl_inner(mut item: ItemImpl) -> syn::Result<TokenStream2> {
 
         // Unfolded: async-graphql reads a plain `#[cfg]`, never one inside `#[cfg_attr]`.
         let mut deleg_attrs = delegated_attrs(&method.attrs);
-        let derived = match is_field {
-            true => take_derived(&mut deleg_attrs)?,
-            false => Vec::new(),
-        };
+        let root = (!is_field).then(|| verb_attr.path());
+        let derived = take_derived(&mut deleg_attrs, root)?;
         let mut field = camel_case(&method.sig.ident.unraw().to_string());
         if !is_entity {
             match graphql_name(&method.attrs)? {
@@ -1830,23 +1828,38 @@ struct DerivedField {
     attrs: Vec<Attribute>,
 }
 
-/// The name, the type and the conversion a `derived(…)` states, `None` for one
-/// async-graphql reads: it serves none lacking either of the first two, refuses a key it
-/// does not know, and takes `owned`.
-fn served(derived: &syn::Meta) -> Option<(Ident, Type, Option<syn::Path>)> {
+/// What a `derived(…)` naming a field and its type states.
+struct Derived {
+    ident: Ident,
+    into: Type,
+    with: Option<syn::Path>,
+    /// Whether it is `owned`, as a `SimpleObject`'s may be.
+    owned: bool,
+}
+
+/// The [`Derived`] of a `derived(…)`, `None` for one async-graphql reads: it serves none
+/// lacking a name or a type, and refuses a key it does not know.
+fn stated(derived: &syn::Meta) -> Option<Derived> {
     let pairs = derived
         .require_list()
         .ok()?
-        .parse_args_with(
-            syn::punctuated::Punctuated::<syn::MetaNameValue, syn::Token![,]>::parse_terminated,
-        )
+        .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
         .ok()?;
-    let (mut name, mut into, mut with) = (None, None, None);
-    for syn::MetaNameValue { path, value, .. } in &pairs {
-        let syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Str(written),
+    let (mut name, mut into, mut with, mut owned) = (None, None, None, false);
+    for pair in &pairs {
+        if pair.path().is_ident("owned") {
+            owned = true;
+            continue;
+        }
+        let syn::Meta::NameValue(syn::MetaNameValue {
+            path,
+            value:
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(written),
+                    ..
+                }),
             ..
-        }) = value
+        }) = pair
         else {
             return None;
         };
@@ -1860,17 +1873,24 @@ fn served(derived: &syn::Meta) -> Option<(Ident, Type, Option<syn::Path>)> {
             return None;
         }
     }
-    Some((
-        name?.parse().ok()?,
-        into?.parse().ok()?,
-        with.map(LitStr::parse).transpose().ok()?,
-    ))
+    Some(Derived {
+        ident: name?.parse().ok()?,
+        into: into?.parse().ok()?,
+        with: with.map(LitStr::parse).transpose().ok()?,
+        owned,
+    })
 }
 
 /// Take each `derived(…)` naming a field off a field's `attrs`. async-graphql would serve one
 /// by copying the field's method, under the name that method states and over the answer its
 /// wrapper holds, so [`field_method`] writes it.
-fn take_derived(attrs: &mut [Attribute]) -> syn::Result<Vec<DerivedField>> {
+///
+/// One on the operation `root` names, and one `owned`, stay async-graphql's, which hands the
+/// copy that wrapper: only a `with` generic over it compiles, so each without one is refused.
+fn take_derived(
+    attrs: &mut [Attribute],
+    root: Option<&syn::Path>,
+) -> syn::Result<Vec<DerivedField>> {
     let Some(at) = attrs
         .iter()
         .position(|attr| attr.path().is_ident("graphql"))
@@ -1887,9 +1907,33 @@ fn take_derived(attrs: &mut [Attribute]) -> syn::Result<Vec<DerivedField>> {
         syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
     )? {
         let is_derived = meta.path().is_ident("derived");
-        match is_derived.then(|| served(&meta)).flatten() {
-            Some(field) => fields.push(field),
-            None => kept.push(meta),
+        match is_derived.then(|| stated(&meta)).flatten() {
+            Some(Derived {
+                ident, with: None, ..
+            }) if let Some(root) = root => {
+                return Err(syn::Error::new_spanned(
+                    &ident,
+                    format!(
+                        "`derived` serves a second field off a `#[field_resolver]`'s answer, \
+                         and a `#[{}]` is an operation with a posture of its own: write \
+                         `{ident}` as a method of its own",
+                        key_as_written(root),
+                    ),
+                ));
+            }
+            Some(Derived {
+                owned: true,
+                with: None,
+                ..
+            }) => {
+                return Err(syn::Error::new_spanned(
+                    &meta,
+                    "`owned` is `#[derive(SimpleObject)]`'s: a field derived off a \
+                     `#[field_resolver]` takes its answer already, so drop it",
+                ));
+            }
+            Some(field) if root.is_none() && !field.owned => fields.push(field),
+            _ => kept.push(meta),
         }
     }
     if fields.is_empty() {
@@ -1901,18 +1945,22 @@ fn take_derived(attrs: &mut [Attribute]) -> syn::Result<Vec<DerivedField>> {
     attrs[at] = parse_quote!(#[#path(#(#shared),*)]);
     let derived = fields
         .into_iter()
-        .map(|(ident, into, with)| {
-            let field = camel_case(&ident.unraw().to_string());
-            let mut attrs = attrs.to_vec();
-            name_the_field(&mut attrs, &field)?;
-            Ok(DerivedField {
-                ident,
-                field,
-                into,
-                with,
-                attrs,
-            })
-        })
+        .map(
+            |Derived {
+                 ident, into, with, ..
+             }| {
+                let field = camel_case(&ident.unraw().to_string());
+                let mut attrs = attrs.to_vec();
+                name_the_field(&mut attrs, &field)?;
+                Ok(DerivedField {
+                    ident,
+                    field,
+                    into,
+                    with,
+                    attrs,
+                })
+            },
+        )
         .collect::<syn::Result<_>>()?;
     attrs[at] = parse_quote!(#[#path(#(#kept),*)]);
     Ok(derived)
@@ -2480,7 +2528,12 @@ mod tests {
         let left = [
             quote!(derived(name = "total")),
             quote!(derived(into = "i64")),
-            quote!(derived(name = "total", into = "i64", owned)),
+            quote!(derived(
+                name = "total",
+                into = "i64",
+                owned,
+                with = "sum_of"
+            )),
             quote!(derived(name = "total", name = "sum", into = "i64")),
             quote!(derived(name = "total", into = "i64", whit = "sum_of")),
         ];
@@ -2493,7 +2546,7 @@ mod tests {
             )]
         }];
 
-        let taken = take_derived(&mut attrs).expect("each reads as a key");
+        let taken = take_derived(&mut attrs, None).expect("each reads as a key");
 
         let [
             DerivedField {
@@ -2512,6 +2565,80 @@ mod tests {
         let kept: Attribute =
             parse_quote!(#[graphql(name = "count", #(#left,)* deprecation = "gone")]);
         assert_eq!(attrs, [kept]);
+    }
+
+    /// Each refused here failed to compile already, on a type of the expansion; what compiles,
+    /// a `with` generic over the answer it converts, is left as it was.
+    #[test]
+    fn a_derived_that_never_compiles_is_refused_in_a_sentence() {
+        let refused = |item| {
+            resolver_impl_inner(item)
+                .map(|_| ())
+                .map_err(|refused| refused.to_string())
+        };
+        for (kind, answer) in [
+            (quote!(#[query]), quote!(i32)),
+            (quote!(#[mutation]), quote!(i32)),
+            (quote!(#[subscription]), quote!(BoxStream<'static, i32>)),
+        ] {
+            let derived = |derived: TokenStream2| -> ItemImpl {
+                parse_quote! {
+                    impl DemoResolver {
+                        #kind
+                        #[public]
+                        #[graphql(#derived)]
+                        async fn count(&self, id: i32) -> #answer { todo!() }
+                    }
+                }
+            };
+            let kind = kind.to_string().replace(' ', "");
+            let sentence = format!(
+                "`derived` serves a second field off a `#[field_resolver]`'s answer, and a \
+                 `{kind}` is an operation with a posture of its own: write `total` as a method \
+                 of its own"
+            );
+
+            for written in [
+                quote!(derived(name = "total", into = "i64")),
+                quote!(derived(name = "total", into = "i64", owned)),
+            ] {
+                assert_eq!(refused(derived(written)), Err(sentence.clone()));
+            }
+            assert_eq!(
+                refused(derived(quote!(derived(
+                    name = "total",
+                    into = "i64",
+                    with = "sum_of"
+                )))),
+                Ok(())
+            );
+        }
+
+        let field = |derived: TokenStream2| -> ItemImpl {
+            parse_quote! {
+                impl DemoResolver {
+                    #[field_resolver]
+                    #[graphql(#derived)]
+                    async fn count(&self, parent: &Thing) -> i32 { 0 }
+                }
+            }
+        };
+        let owned = refused(field(quote!(derived(name = "total", into = "i64", owned))));
+        assert_eq!(
+            owned,
+            Err(
+                "`owned` is `#[derive(SimpleObject)]`'s: a field derived off a \
+                 `#[field_resolver]` takes its answer already, so drop it"
+                    .into()
+            )
+        );
+        let converted = quote!(derived(
+            name = "total",
+            into = "i64",
+            owned,
+            with = "sum_of"
+        ));
+        assert_eq!(refused(field(converted)), Ok(()));
     }
 
     #[test]

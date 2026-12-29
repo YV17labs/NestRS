@@ -51,7 +51,8 @@ of its builders and of `RowRules` says how each is written.
 
 - A write finds its rows under its action's grant, and the same statement judges each row it
   leaves, on the values the database keeps: a default, a rounding and a trigger run before it are
-  judged too. An unknown is a no. One row of an `update_many` left outside refuses them all.
+  judged too, where what was sent did not already put the row out. An unknown is a no. One row of an
+  `update_many` left outside refuses them all.
 - A rule's `from` is asked of the row found alone, read by `RETURNING old`: a row another session
   moved meanwhile is judged as it stood when it was locked. A denial saying `from` and `when`
   bars an update where the first holds of the row found and the second of the row found or left.
@@ -68,7 +69,9 @@ of its builders and of `RowRules` says how each is written.
   grant for. Its `.given()` is a null, or the table's default where the column holds none.
 - A value that alone puts the row out of its caller's scope is refused unsent
   (`RowFilter::excludes`): the database looks its unique keys up before it judges the row, and the
-  violation would tell of a key held there. One policy putting it out is enough.
+  violation would tell of a key held there. One policy putting it out is enough. It reads what the
+  caller sent alone, so a value under an equality or a list is sent as the column will hold it:
+  `ADA` is refused where the rule says `ada`, though a trigger would lower it. Security decides.
 - A column of the key marked `granted` or `tenant` is set by a caller's insert as any other one
   marked so, and judged; the rest of the key is an unscoped insert's to say.
 - `.or_existing` answers the live row met where its caller reads it, `.or_update` changes it

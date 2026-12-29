@@ -1095,11 +1095,15 @@ impl ContainerBuilder {
     /// hook, the `T` installed last closing first, within what the hooks left of
     /// their budget (`SHUTDOWN_HOOKS_TIMEOUT`). What a factory opened closes before all it
     /// declared it reads ([`FactoryInputs`]), and a provider a module lists before all it
-    /// injects, whatever the import order: a client over a pool before the pool.
+    /// injects, whatever the import order: a client over a pool before the pool. A value
+    /// `register` builds says nothing of what it reads: one whose close still uses what
+    /// another module opened is queued by
+    /// [`provide_factory_after`](Self::provide_factory_after) instead.
     ///
     /// The kernel resolves `T` from the final container; a `T` nothing
     /// provides, or one the app was handed (a seed, a test's override), is not
-    /// the module's to close and is skipped. An error is filed at `error`, a
+    /// the module's to close and is skipped; what a module built for a key a test's
+    /// override holds is dropped, never closed. An error is filed at `error`, a
     /// close still waiting when the budget is spent is abandoned at `warn`, and
     /// the next close still starts.
     ///

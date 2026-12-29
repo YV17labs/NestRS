@@ -26,6 +26,8 @@ impl TestAppBuilder {
     /// A transport the app lists is not built, and neither its config nor what it
     /// injects is asked for, unless a provider the app builds injects it by its own
     /// type or another trait: it is then built as in production, and no mail goes to it.
+    /// Where the app sets a DKIM key, a sender outside the key's domain is refused here
+    /// even over a transport of the app's own, which signs nothing and would let it leave.
     ///
     /// The boot refuses an app that neither sends nor pushes, and one sharing
     /// its `Jobs` with an app captured already.

@@ -15,7 +15,6 @@ use crate::{MailDelivery, MessageId};
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct MailReceipt {
     message_id: MessageId,
     backend_id: Option<String>,

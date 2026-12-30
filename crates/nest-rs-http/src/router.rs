@@ -261,14 +261,31 @@ fn child<'a>(children: &'a mut Vec<(Box<str>, Node)>, key: Cow<'_, str>) -> &'a 
 /// percent-encoded, so it can end neither a path segment nor a query value:
 /// what [`percent_decoded`] reads back. Borrowed when nothing needs it.
 pub(crate) fn percent_encoded(value: &str) -> Cow<'_, str> {
-    let unreserved =
-        |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
-    if value.bytes().all(unreserved) {
+    encoded_but(value, unreserved)
+}
+
+/// `query`, a query as its caller wrote it, with every byte RFC 3986 §3.4
+/// allows in none percent-encoded: `http::Uri` takes more, UTF-8 included. Its
+/// delimiters and its escapes stay as written, so it reads as it did.
+pub(crate) fn query_encoded(query: &str) -> Cow<'_, str> {
+    encoded_but(query, |byte| {
+        unreserved(byte) || b"%!$&'()*+,;=:@/?".contains(&byte)
+    })
+}
+
+/// RFC 3986 §2.3's unreserved characters.
+fn unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+}
+
+/// `value` with every byte `kept` refuses percent-encoded.
+fn encoded_but(value: &str, kept: impl Fn(u8) -> bool) -> Cow<'_, str> {
+    if value.bytes().all(&kept) {
         return Cow::Borrowed(value);
     }
     let mut out = String::with_capacity(value.len() * 3);
     for byte in value.bytes() {
-        if unreserved(byte) {
+        if kept(byte) {
             out.push(char::from(byte));
         } else {
             out.push('%');
@@ -441,6 +458,16 @@ mod tests {
             assert_eq!(percent_decoded(&encoded).as_deref(), Some(value));
         }
         assert!(matches!(percent_encoded("ab-1"), Cow::Borrowed("ab-1")));
+    }
+
+    #[test]
+    fn a_query_keeps_its_spelling_but_for_what_no_query_holds() {
+        let allowed = "Az09-._~%2F%zz!$&'()*+,;=:@/?";
+        assert!(matches!(query_encoded(allowed), Cow::Borrowed(kept) if kept == allowed));
+        assert_eq!(
+            query_encoded("\"<>[\\]^`{|} #é"),
+            "%22%3C%3E%5B%5C%5D%5E%60%7B%7C%7D%20%23%C3%A9",
+        );
     }
 
     #[test]

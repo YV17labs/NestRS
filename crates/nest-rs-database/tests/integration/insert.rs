@@ -40,7 +40,8 @@ struct Post {
     deleted_at: Option<Timestamp>,
 }
 
-const COLUMNS: &str = r#"("id", "title", "org_id", "status", "views", "ref", "billing_street", "billing_floor", "token", "folded", "created_at", "updated_at", "deleted_at")"#;
+const COLUMNS: &str = "id title org_id status views ref billing_street billing_floor token folded \
+                       created_at updated_at deleted_at";
 
 /// The statement an insert sends.
 trait Sent {
@@ -62,19 +63,25 @@ fn new() -> NewPost {
     }
 }
 
-/// What `statement` gives the columns, in their order, its casts left out.
+/// What `statement` gives the columns, in their order, its casts left out: `None` of one it leaves
+/// to the database.
 fn given(statement: &Statement) -> Vec<Option<Value>> {
     let text = statement.text();
-    let (columns, answered) = text.split_once(" VALUES (").expect("an insert");
-    assert_eq!(
-        columns,
-        format!(r#"INSERT INTO "blog"."post" AS t1 {COLUMNS}"#)
-    );
-    let (given, answered) = answered.split_once(") RETURNING ").expect("its row");
+    let named = text.strip_prefix(r#"INSERT INTO "blog"."post" AS t1 ("#);
+    let (named, answered) = named
+        .and_then(|past| past.split_once(") VALUES ("))
+        .expect("an insert");
+    let (_, answered) = answered.split_once(") RETURNING ").expect("its row");
     assert!(answered.starts_with(r#"t1."id", t1."title""#), "{answered}");
+    let mut named = named.split(", ").peekable();
     let mut values = statement.values().iter().cloned();
-    let one = |written: &str| (written != "DEFAULT").then(|| values.next().expect("a value"));
-    given.split(", ").map(one).collect()
+    let one = |column: &str| {
+        named.next_if(|named| named.trim_matches('"') == column)?;
+        Some(values.next().expect("a value"))
+    };
+    let given = COLUMNS.split(' ').map(one).collect();
+    assert_eq!(named.next(), None);
+    given
 }
 
 #[test]
@@ -210,7 +217,8 @@ fn a_key_is_the_insert_s_or_the_database_s_and_one_marked_is_the_app_s() {
     let _: Column<Country, i64> = Country::id;
 
     let counted = Repo::unscoped().insert(NewCounter {}).sent();
-    assert!(counted.text().contains("VALUES (DEFAULT, DEFAULT)"));
+    let alone = r#"INSERT INTO "counter" AS t1 DEFAULT VALUES RETURNING "#;
+    assert!(counted.text().starts_with(alone), "{}", counted.text());
 }
 
 /// Under this name `#[column_type]` leaves to the app which one is an id.

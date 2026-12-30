@@ -6,16 +6,18 @@ use std::ops::Range;
 
 use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
+use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{BelongsTo, Condition, Entity, Statement, Timestamp, Value};
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
     unqualified,
 };
 use nest_rs_orm_macros::{condition, entity, expression};
+use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
 use crate::blog::{
-    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit,
+    Author, Comment, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unknown,
 };
 use crate::lab::Lab;
 
@@ -230,6 +232,19 @@ const GIVEN_AWAY: &str = "\
         'BEGIN NEW.org_id := 2; RETURN NEW; END'; \
     CREATE TRIGGER given BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION given(); ";
 
+/// The same, that gives the author 2, who is deleted.
+const LEFT_TO_BOB: &str = "\
+    CREATE FUNCTION by_bob() RETURNS trigger LANGUAGE plpgsql AS \
+        'BEGIN NEW.author_id := 2; RETURN NEW; END'; \
+    CREATE TRIGGER by_bob BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION by_bob(); ";
+
+/// The same of the post 110 as it is updated.
+const MOVED_TO_BOB: &str = "\
+    CREATE FUNCTION to_bob() RETURNS trigger LANGUAGE plpgsql AS \
+        'BEGIN NEW.author_id := 2; RETURN NEW; END'; \
+    CREATE TRIGGER to_bob BEFORE UPDATE ON post FOR EACH ROW WHEN (OLD.id = 110) \
+        EXECUTE FUNCTION to_bob(); ";
+
 /// The rows a write finds, in each of its cases; what it leaves of them; and, in an upsert, what
 /// it would insert.
 #[tokio::test]
@@ -240,39 +255,54 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let update = cases(&lab, || {
         let found = [110, 111, 120, 210].map(|id| change(id).statement());
         // An org a grant refuses of itself is sent only where the database computes it.
-        let left = [
-            change(110)
-                .set(Post::org_id, expression!("{2_i64}" as i64))
-                .statement(),
-            change(110).set(Post::author_id, 2).statement(),
-        ];
-        let sent = found
-            .into_iter()
-            .chain(left)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(sent.into_iter().flatten().collect())
+        let org = expression!("{2_i64}" as i64);
+        let left = change(110).set(Post::org_id, org).statement();
+        let sent: Result<Vec<_>, _> = found.into_iter().chain([left]).collect();
+        Ok(sent?.into_iter().flatten().collect())
     });
-    let update = update.await;
+    let mut update = update.await;
+    update.push(format!("{MOVED_TO_BOB}{}", update[0]));
+    let by = |id, author| change(id).set(Post::author_id, author);
+    let update_key = cases(&lab, || {
+        // The key is `ada`'s, `bob`'s and `eve`'s, then hers for a post not found.
+        let asked = [(110, 1), (110, 2), (110, 3), (111, 1), (120, 1), (210, 1)];
+        let asked = asked.map(|(id, author)| by(id, author).statement());
+        let org = expression!("{2_i64}" as i64);
+        let left = by(110, 1).set(Post::org_id, org).statement();
+        let sent: Result<Vec<_>, _> = asked.into_iter().chain([left]).collect();
+        Ok(sent?.into_iter().flatten().collect())
+    });
+    let mut update_key = update_key.await;
+    update_key.push(format!("{MOVED_TO_BOB}{}", update_key[0]));
     let many = cases(&lab, || {
         // 130 would be given to org 2, and 110 to `bob`.
-        let moved = |rows: RepoUpdateMany<Post>| {
+        let moved = |rows: RepoUpdateMany<Post>, author: Option<i64>| {
             let org =
                 expression!("CASE WHEN {Post::id} = 130 THEN 2 ELSE {Post::org_id} END" as i64);
-            let by = expression!(
-                "CASE WHEN {Post::id} = 110 THEN 2 ELSE {Post::author_id} END" as Option<i64>
-            );
-            let moved = rows.set(Post::org_id, org).set(Post::author_id, by);
-            moved.statement()
+            let moved = rows.set(Post::org_id, org);
+            moved.set_if_some(Post::author_id, author).statement()
         };
         let every = || Repo::<Post>::update_many(any_of([110, 111, 120, 130, 210]));
         let first = every().order_by(Post::id.asc()).limit(9);
-        let sent = [moved(every())?, moved(first)?];
+        let sent = [
+            moved(first, None)?,
+            moved(every(), None)?,
+            moved(every(), Some(1))?,
+            moved(every(), Some(2))?,
+            moved(every(), Some(3))?,
+        ];
         Ok(sent.into_iter().flatten().collect())
     });
     let mut many = many.await;
-    let bounded = many.pop().expect("two of them");
+    for held in &mut many {
+        held.insert_str(0, MOVED_TO_BOB);
+    }
+    let many_key = many.split_off(2);
+    let many_alone = many.pop().expect("two of them");
+    let bounded = many;
     let insert = cases(&lab, || {
-        [1, 2]
+        // By `ada`, by `bob` and by `eve`.
+        [1, 2, 3]
             .map(|by| inserted("new", 1, by).statement())
             .into_iter()
             .collect()
@@ -280,7 +310,7 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let mut insert = insert.await;
     let upsert = cases(&lab, || {
         let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
-        let told = [("new", 1, 1), ("new", 1, 2), ("p110", 1, 1)];
+        let told = [("new", 1, 1), ("new", 1, 2), ("new", 1, 3), ("p110", 1, 1)];
         let told = told.map(|(slug, org, by)| met(slug, org, by).statement());
         // The post of another org's, of a deleted author's, and given away.
         let own = || met("p110", 1, 1).set(Post::title, "New");
@@ -289,19 +319,52 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
             own()
                 .set(Post::org_id, expression!("{2_i64}" as i64))
                 .statement(),
-            own().set(Post::author_id, 2).statement(),
+            own().statement(),
         ];
         let deleted = met("p111", 1, 1).statement();
         let sent = told.into_iter().chain(others).chain(given);
         sent.chain([deleted]).collect()
     });
-    let mut upsert = upsert.await;
-    // 111 is met where an index of every row stands beside the one of the live ones.
-    let deleted = upsert.pop().expect("the last of them");
-    upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
-    for new in [&mut insert, &mut upsert] {
-        // One of org 1's as it is sent, and org 2's as it is kept.
-        new.push(format!("{GIVEN_AWAY}{}", new[0]));
+    let upsert_key = cases(&lab, || {
+        // Inserted by the first, and the post met given to the second, whom its caller reads too.
+        let met = |slug, by, to| {
+            let met = inserted(slug, 1, by).or_update(Post::slug);
+            met.set(Post::author_id, to)
+        };
+        let told = [
+            ("new", 1, 5),
+            ("new", 2, 1),
+            ("new", 3, 1),
+            ("new", 1, 2),
+            ("new", 1, 3),
+            ("p110", 5, 1),
+            ("p210", 1, 5),
+            ("p120", 1, 5),
+        ];
+        let told = told.map(|(slug, by, to)| met(slug, by, to).statement());
+        let given = [
+            met("p110", 5, 1)
+                .set(Post::org_id, expression!("{2_i64}" as i64))
+                .statement(),
+            met("p110", 5, 1).statement(),
+        ];
+        let deleted = met("p111", 1, 5).statement();
+        let sent = told.into_iter().chain(given);
+        sent.chain([deleted]).collect()
+    });
+    let (mut upsert, mut upsert_key) = (upsert.await, upsert_key.await);
+    for upsert in [&mut upsert, &mut upsert_key] {
+        // 111 is met where an index of every row stands beside the one of the live ones.
+        let deleted = upsert.pop().expect("the last of them");
+        let own = upsert.pop().expect("the one before it");
+        upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
+        upsert.push(format!("{MOVED_TO_BOB}{own}"));
+    }
+    for new in [&mut insert, &mut upsert, &mut upsert_key] {
+        // One of org 1's, by `ada`, as it is sent, and another's as it is kept.
+        for trigger in [GIVEN_AWAY, LEFT_TO_BOB] {
+            new.push(format!("{trigger}{}", new[0]));
+        }
         // An undo gives a sequence nothing back, but where the sequence itself was altered.
         for case in new {
             case.insert_str(0, "ALTER TABLE post ALTER id RESTART WITH 500; ");
@@ -316,11 +379,16 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
     let paths = [
         // What it finds: three filters. What it leaves: two.
         path("update", update, 5),
-        path("update many", many, 5),
-        path("update the first", vec![bounded], 5),
-        path("insert", insert, 2),
-        // Its key's index, what it finds, what it inserts, what it leaves.
-        path("upsert", upsert, 8),
+        // The author it points to is asked for before.
+        path("update, a key", update_key, 7),
+        path("update many", vec![many_alone], 5),
+        path("update many, a key", many_key, 7),
+        path("update the first", bounded, 5),
+        // The author it points to, and what it leaves.
+        path("insert", insert, 4),
+        // The author it points to, its key's index, what it finds, what it inserts, what it leaves.
+        path("upsert", upsert, 10),
+        path("upsert, a key set", upsert_key, 12),
     ];
     let mut report = String::new();
     for path in paths {
@@ -406,7 +474,13 @@ async fn deleting_what_a_rule_asks_of_lifts_no_denial_and_opens_no_grant() {
             posts.await.expect("answers")
         };
         assert_eq!(read(&lab).await, (vec![110, 111], vec![110]), "{asks}");
-        lab.execute("UPDATE author SET deleted_at = now()").await;
+        lab.execute(
+            "UPDATE author SET deleted_at = now();
+             CREATE FUNCTION his() RETURNS trigger LANGUAGE plpgsql AS
+                 'BEGIN NEW.author_id := 5; RETURN NEW; END';
+             CREATE TRIGGER his BEFORE INSERT ON post FOR EACH ROW EXECUTE FUNCTION his()",
+        )
+        .await;
         // The last asks for an author who stands: with none, it bars them all.
         let left = match asks {
             3 => (vec![], vec![]),
@@ -423,10 +497,9 @@ async fn deleting_what_a_rule_asks_of_lifts_no_denial_and_opens_no_grant() {
             }
             let updated = Repo::<Post>::update(150).set(Post::title, "Over").await;
             assert!(matches!(updated, Err(RepoError::NotFound)), "{asks}");
-            assert_eq!(
-                forbidden(new("his").set(Post::author_id, 5).await),
-                ["author_id"]
-            );
+            // The trigger gives it to him.
+            let his = new("his").set(Post::author_id, None);
+            assert_eq!(forbidden(his.await), ["author_id"]);
             Ok(())
         });
         assert!(matches!(kept.await, Err(Failed::Unit(_))), "{asks}");
@@ -747,6 +820,55 @@ async fn a_row_two_policies_hold_is_inserted_as_each_fills_it_and_met_where_each
                 );
             }
         }
+    }
+}
+
+/// The one holds a new post to author 1, whom it reads; the other creates posts, and reads the
+/// authors where it `reads`.
+fn holding_and_creating<const READS: bool>() -> [Ability; 2] {
+    [
+        ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Author);
+            org.can(Create, Post).when(Post::author_id.eq(1));
+        }),
+        ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Create, Post);
+            if READS {
+                org.can(Read, Author);
+            }
+        }),
+    ]
+}
+
+/// A policy answers for the keys it holds itself, and for those alone.
+#[tokio::test]
+async fn a_key_one_policy_holds_is_still_asked_of_the_other() {
+    let logs = LogCapture::install();
+    let lab = Lab::holding(BLOG).await;
+    for first in 0..2 {
+        // Said, and left to the grant that holds it.
+        for own in [|| new("own").set(Post::author_id, 1), || new("own")] {
+            let refused = held_to_both(&lab, holding_and_creating::<false>, first, async {
+                assert_eq!(unknown(own().await), ["author_id"]);
+                Ok(())
+            });
+            assert!(matches!(refused.await, Err(Failed::Unit(_))));
+        }
+        let kept = held_to_both(&lab, holding_and_creating::<true>, first, async {
+            new(["one", "other"][first]).await
+        });
+        assert_eq!(kept.await.expect("read by both").author_id, Some(1));
+    }
+    // The grant that is missing is told each time, beside what asked for it.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    assert_eq!(said.len(), 4);
+    for line in said {
+        assert_eq!(line.field("points_to").as_deref(), Some("author"));
+        let hint = line.field("hint").expect("what to do");
+        assert!(hint.contains("`AbilityFactory`"), "{hint}");
     }
 }
 

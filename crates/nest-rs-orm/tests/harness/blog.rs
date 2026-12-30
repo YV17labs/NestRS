@@ -187,6 +187,14 @@ pub(crate) fn forbidden<T>(answer: Result<T, RepoError>) -> Vec<String> {
     }
 }
 
+/// The keys `answer` says point to no row its caller may read, and nothing else is said.
+pub(crate) fn unknown<T>(answer: Result<T, RepoError>) -> Vec<String> {
+    match answer.map(drop) {
+        Err(RepoError::UnknownReference { columns, .. }) => columns,
+        other => panic!("a key out of reach: {other:?}"),
+    }
+}
+
 const REQUEST: Unit =
     nest_rs_core::__private::declare_unit("nest-rs-ws", "nest_rs::ws", Kind::Server, "ws.message");
 

@@ -10,7 +10,7 @@ use nest_rs_database::__private::{
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
 use crate::repo_update::{Set, Unset};
-use crate::repo_write::RepoWrite;
+use crate::repo_write::{RepoWrite, unwritten};
 use crate::row_count::RowCount;
 
 /// The live rows of `E` that meet a condition, and what each becomes. Awaited, once something is
@@ -89,12 +89,22 @@ impl<E: Entity> RepoUpdateMany<E, Set> {
 
     async fn run(self) -> Result<u64, RepoError> {
         let write = RepoWrite::begin().await?;
-        let Some(update) = self.statement()? else {
+        let Some(mut update) = self.statement()? else {
             return write.ended(Ok(0));
         };
-        let work = async |lease: &mut Lease| match lease.wrote(update).await? {
-            (changed, 0) => Ok(changed),
-            _ => Err(self.scope.outside(E::info(), &self.changes.columns())),
+        let entity = E::info();
+        let work = async |lease: &mut Lease| {
+            let asked = update.take_references();
+            match lease.wrote(update).await? {
+                (0, 0) => {
+                    let sought = self.scope.changing(entity, &self.changes)?;
+                    let sought = sought.map(|reached| (reached, self.asked));
+                    unwritten(lease, self.scope, entity, asked, sought).await?;
+                    Ok(0)
+                }
+                (changed, 0) => Ok(changed),
+                _ => Err(self.scope.outside(entity, &self.changes.columns())),
+            }
         };
         write.run(work).await
     }

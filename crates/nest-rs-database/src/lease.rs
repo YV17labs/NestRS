@@ -154,23 +154,6 @@ impl Lease {
         Ok(tally.unwrap_or_default())
     }
 
-    /// What `read` makes of the one row of `entity` that `statement` inserts.
-    pub async fn inserted<T>(
-        &mut self,
-        statement: Statement,
-        entity: &'static EntityInfo,
-        read: impl FnMut(&mut RowReader<'_>) -> Result<T, EngineError>,
-    ) -> Result<T, EngineError> {
-        let one = |mut rows: Vec<T>| {
-            rows.pop().ok_or_else(|| {
-                let name = entity.name;
-                let said = format!("a trigger of its table kept the row of `{name}` out");
-                EngineError::met(ErrorClass::Refused, said)
-            })
-        };
-        self.checked(statement, read, one).await
-    }
-
     /// What `check` makes of the rows `statement` answers, each as `read` reads it.
     async fn checked<T, A>(
         &mut self,
@@ -239,6 +222,13 @@ impl Lease {
             self.transaction = around;
             self.condemn(clears);
         }
+    }
+
+    /// That a write met another transaction, `said` saying how: this one can only roll back, and
+    /// the same asked again may be answered.
+    pub fn lost(&mut self, said: &'static str) -> EngineError {
+        self.condemn(true);
+        EngineError::met(ErrorClass::Conflict, said)
     }
 
     /// Leave the transaction, or the level open last, able only to roll back; `clears` says

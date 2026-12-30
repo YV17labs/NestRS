@@ -33,7 +33,7 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
         erased,
         format!(r#"DELETE FROM "post" AS t1 WHERE {own}1::int8 AND t1."id" > $2::int8"#)
     );
-    // Rows point to a post: it is locked first, so that none is written meanwhile, then answered.
+    // It is locked first, so that no row pointing to it is written meanwhile.
     let met = |asked: &str, order: &str| {
         format!(
             r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."id" FROM "post" AS t1 WHERE {asked}{own}1::int8 AND t1."id" > $2::int8{order} FOR UPDATE)"#
@@ -64,12 +64,12 @@ async fn a_delete_reaches_its_callers_rows_and_a_soft_one_the_live_ones_alone() 
         )),
         "{back}"
     );
-    // None points to a vote, which nothing is asked of but to be deleted.
+    // Whether or not an entity of this binary points to it: another's may.
     let votes = Repo::unscoped().soft_delete_many(Vote::post_id.eq(9));
     assert_eq!(
         sent(For::Job, votes).await,
         format!(
-            r#"UPDATE "vote" AS t1 SET "deleted_at" = $1::timestamptz WHERE {LIVE} AND t1."post_id" = $2::int8"#
+            r#"WITH nestrs_met AS MATERIALIZED (SELECT t1."post_id", t1."author_id" FROM "vote" AS t1 WHERE {LIVE} AND t1."post_id" = $1::int8 FOR UPDATE) UPDATE "vote" AS t1 SET "deleted_at" = $2::timestamptz FROM nestrs_met WHERE t1."post_id" = nestrs_met."post_id" AND t1."author_id" = nestrs_met."author_id""#
         )
     );
 }

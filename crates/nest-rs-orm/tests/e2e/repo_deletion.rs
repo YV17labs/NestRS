@@ -5,13 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Delete, Read};
+use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_orm::__private::{Repo, RepoError};
 use tokio::sync::Notify;
 
 use crate::BLOG;
 use crate::accounts::{ACCOUNTS, Account, ExternalAccount};
-use crate::blog::{Author, Comment, Failed, For, Post, Report, Vote, ability, unit};
+use crate::blog::{
+    Author, Comment, Failed, For, NewComment, Post, Report, Vote, ability, unit, unknown,
+};
 use crate::lab::Lab;
 
 /// One of org 1, who deletes the posts of its authors no one banned, and its comments.
@@ -479,6 +481,82 @@ async fn a_row_is_not_given_back_as_the_one_it_points_to_is_deleted() {
     assert!(matches!(answer(restored).await, Err(Failed::Unit(_))));
     let live = "comment WHERE post_id = 110 AND deleted_at IS NULL";
     assert!(ids(&mut lab, live).await.is_empty());
+}
+
+/// Each write that gives a comment to the post 110, the one it met included.
+async fn put_on_110(write: usize) -> Result<(), RepoError> {
+    let late = Repo::<Comment>::insert(NewComment {
+        post_id: 110,
+        reply_to: None,
+        pinned_by: None,
+        body: "late".into(),
+    });
+    // 1300 is on the post 130.
+    let moved = || Repo::<Comment>::update_many(Comment::id.eq(1300)).set(Comment::post_id, 110);
+    match write {
+        0 => late.await.map(drop),
+        1 => {
+            let moved = Repo::<Comment>::update(1300).set(Comment::post_id, 110);
+            moved.await.map(drop)
+        }
+        2 => moved().await.map(drop),
+        _ => {
+            let first = moved().order_by(Comment::id.asc()).limit(1);
+            first.await.map(drop)
+        }
+    }
+}
+
+/// The foreign key would let each in: the post is there, and deleted.
+#[tokio::test]
+async fn no_row_is_put_on_one_as_it_is_deleted() {
+    for (write, kept) in [(0, false), (1, false), (2, false), (3, false), (0, true)] {
+        let mut lab = Lab::holding(BLOG).await;
+        let (stamped, settle) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let deleted = tokio::spawn({
+            let (pool, stamped, settle) = (lab.pool(), stamped.clone(), settle.clone());
+            async move {
+                let deleted = unit(pool, ada(), async {
+                    Repo::<Post>::soft_delete(110).await?;
+                    stamped.notify_one();
+                    settle.notified().await;
+                    // Undone, the post is live again.
+                    match kept {
+                        true => Err(RepoError::NotFound),
+                        false => Ok(()),
+                    }
+                });
+                deleted.await
+            }
+        });
+        let first = tokio::time::timeout(Duration::from_secs(20), stamped.notified()).await;
+        first.expect("the post is stamped");
+        let pool = lab.pool();
+        let put = tokio::spawn(async move {
+            let writer = For::Caller(ability(|rules| {
+                let mut org = rules.tenant(1);
+                org.can(Read, (Post, Comment));
+                org.can((Create, Update), Comment);
+            }));
+            let put = unit(pool, writer, async {
+                let put = put_on_110(write).await;
+                if kept {
+                    return put;
+                }
+                assert_eq!(unknown(put), ["post_id"]);
+                Ok(())
+            });
+            put.await
+        });
+        waiting(&mut lab).await;
+        settle.notify_one();
+        assert_eq!(answer(deleted).await.is_ok(), !kept);
+        assert_eq!(answer(put).await.is_ok(), kept, "{write}");
+        let live = "comment JOIN post ON post.id = post_id \
+                    WHERE comment.deleted_at IS NULL AND post.deleted_at IS NOT NULL AND post_id = 110";
+        let live: Vec<(i64,)> = lab.rows(&format!("SELECT count(*) FROM {live}")).await;
+        assert_eq!(live, [(0,)], "{write}");
+    }
 }
 
 /// Rows are followed by the column each relation points to, whichever entity they are deleted by.

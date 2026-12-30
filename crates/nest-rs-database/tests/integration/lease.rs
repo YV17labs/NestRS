@@ -211,7 +211,7 @@ impl Step {
                 let new = NewPost { title: "\0".into() };
                 let insert = Repo::unscoped().insert(new).statement();
                 let insert = insert.expect("nobody's rules are read");
-                let refused = lease.inserted(insert, Post::info(), Post::read).await;
+                let refused = lease.one(insert, Post::info(), Post::read).await;
                 let refused = refused.map(drop);
                 let said = refused.expect_err("no text holds it").to_string();
                 assert!(said.starts_with("`Post.title` is not written"), "{said}");

@@ -30,6 +30,19 @@ pub enum RepoError {
         /// nor where no grant opens the entity.
         columns: Vec<String>,
     },
+    /// A key the write gives points to no row its caller may read: one that is not there, that is
+    /// deleted, or that a policy of theirs withholds, which of them they are never told. It is
+    /// answered before any unique key of the row, and a line at `warn` tells the operator of a live
+    /// row out of reach. A policy that itself holds the key to that value asks nothing of the row, but
+    /// that it is live, and a write of `unscoped()` answers a
+    /// [`ForeignKeyViolation`](Self::ForeignKeyViolation) in its place. Nothing of it is kept, and
+    /// its unit commits nothing after it.
+    #[error("{} to no row the caller may read", pointing(.columns))]
+    #[non_exhaustive]
+    UnknownReference {
+        /// The keys that do, as their table names them.
+        columns: Vec<String>,
+    },
     /// A unique key refused the write.
     #[error("{0}")]
     UniqueViolation(Diagnostics),
@@ -38,6 +51,11 @@ pub enum RepoError {
     ForeignKeyViolation(Diagnostics),
     /// The transaction lost to a concurrent one, by a serialization failure or a deadlock: run
     /// again, it may succeed.
+    ///
+    /// So does a write that gives a key, and wrote no row though the key is one it may give: the
+    /// row pointed to came back since. Nothing tells that from a `BEFORE` trigger that answers
+    /// `NULL`, from row security that lets a row be read and not updated, or from an `expression!`
+    /// that answers no row, and each of these three answers the same every time: bound the attempts.
     #[error("{0}")]
     SerializationFailure(Diagnostics),
     /// The server gave up on the statement, past its bound most often.
@@ -65,6 +83,15 @@ fn not_theirs(columns: &[String]) -> String {
         [] => "the caller may not write the row".to_owned(),
         columns => format!("the caller may not write {}", columns.join(", ")),
     }
+}
+
+fn pointing(columns: &[String]) -> String {
+    let point = if columns.len() == 1 {
+        "points"
+    } else {
+        "point"
+    };
+    format!("{} {point}", columns.join(", "))
 }
 
 impl RepoError {

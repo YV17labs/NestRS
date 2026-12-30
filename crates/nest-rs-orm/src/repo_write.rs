@@ -2,8 +2,8 @@
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Criteria, EngineError, Entity, EntityInfo, Lease, RowFilter, RowReader, Statement, UnitTurn,
-    Value,
+    Criteria, EngineError, Entity, EntityInfo, Lease, Reference, RowFilter, RowReader, Statement,
+    UnitTurn, Value,
 };
 
 use crate::error::RepoError;
@@ -65,6 +65,45 @@ pub(crate) async fn unfound(
     }
     RepoError::NotFound
 }
+
+/// Why a write of `entity` that wrote no row did not, `asked` being the keys it gave and `sought`
+/// the rows an update looked for: one of these keys points to no row it may, or all of them do and a
+/// row is there. Where none is, nothing is said. A read of its own tells, which a write that wrote
+/// never pays for.
+pub(crate) async fn unwritten(
+    lease: &mut Lease,
+    scope: RepoScope,
+    entity: &'static EntityInfo,
+    asked: Vec<Reference>,
+    sought: Option<(RowFilter, Criteria)>,
+) -> Result<(), RepoError> {
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let read = Statement::referenced(entity, sought, &asked);
+    let told = |row: &mut RowReader<'_>| {
+        let found: bool = row.read()?;
+        let each = asked.iter().map(|_| Ok((row.read()?, row.read()?)));
+        let each = each.collect::<Result<Vec<(bool, bool)>, EngineError>>()?;
+        Ok((found, each))
+    };
+    let (found, stand) = lease.answered(read, told).await?.pop().unwrap_or_default();
+    let missing = asked.into_iter().zip(stand);
+    let missing = missing.filter_map(|(key, (reached, live))| (!reached).then_some((key, live)));
+    match missing.collect::<Vec<_>>() {
+        missing if missing.is_empty() && !found => Ok(()),
+        missing if missing.is_empty() => Err(lease.lost(LOST).into()),
+        missing => Err(match scope {
+            RepoScope::Everyone => missing[0].0.missing().into(),
+            RepoScope::Caller(_) => scope.unknown(entity, &missing),
+        }),
+    }
+}
+
+/// Why nothing was written though every key the write gives may be: it is not sent twice, or what
+/// its triggers did would be done twice.
+pub(crate) const LOST: &str = "the row, or one it points to, came into reach only since, or a trigger of its \
+                               table kept its row: run it again, nothing it wrote is kept";
 
 /// `key` as a line names a row by it: a `Uuid` and a number do, and anything else is the row's own
 /// words, which no line says.

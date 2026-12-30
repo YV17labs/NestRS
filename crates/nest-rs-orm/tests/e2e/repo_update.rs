@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Read, Update};
+use nest_rs_authz::{Create, Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::{TransactionPolicy, atomic};
 use nest_rs_orm::__private::{Repo, RepoError};
@@ -12,7 +12,9 @@ use nest_rs_orm_macros::expression;
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
-use crate::blog::{Author, Failed, For, Post, PostStatus, ability, forbidden, unit, unit_under};
+use crate::blog::{
+    Author, Failed, For, NewPost, Post, PostStatus, ability, forbidden, unit, unit_under, unknown,
+};
 use crate::lab::Lab;
 
 /// One of org 1, who writes the posts of its authors no one banned.
@@ -168,7 +170,9 @@ async fn a_row_leaves_a_state_a_rule_says_from_of_and_no_other_enters_it() {
     // Asked of a relation, it is asked of the author the post had.
     let mover = ability(|rules| {
         let unbanned = Post::author.has(Author::banned.eq(false));
-        rules.tenant(1).can(Update, Post).from(unbanned);
+        let mut org = rules.tenant(1);
+        org.can(Read, Author);
+        org.can(Update, Post).from(unbanned);
     });
     let given = unit(lab.pool(), For::Caller(mover), async {
         Repo::<Post>::update(110).set(Post::author_id, 5).await?;
@@ -177,6 +181,95 @@ async fn a_row_leaves_a_state_a_rule_says_from_of_and_no_other_enters_it() {
         Ok(())
     });
     given.await.expect("a post is given to anyone");
+}
+
+/// The post `write` gives to `author`, beside the slug `slug` where one is said.
+async fn given(write: usize, author: i64, slug: Option<&str>) -> Result<(), RepoError> {
+    let slug = slug.map(str::to_owned);
+    match write {
+        0 => {
+            let one = Repo::<Post>::update(110).set(Post::author_id, author);
+            one.set_if_some(Post::slug, slug).await.map(drop)
+        }
+        1 | 2 => {
+            let rows = Repo::<Post>::update_many(Post::id.eq(110)).set(Post::author_id, author);
+            let rows = rows.set_if_some(Post::slug, slug);
+            let rows = match write {
+                1 => rows,
+                _ => rows.order_by(Post::id.asc()).limit(1),
+            };
+            rows.await.map(drop)
+        }
+        _ => {
+            let new = NewPost {
+                slug: "p110".into(),
+                title: "New".into(),
+            };
+            let new = Repo::insert(new).set(Post::author_id, 1);
+            let met = new.or_update(Post::slug).set(Post::author_id, author);
+            met.set_if_some(Post::slug, slug).await.map(drop)
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_update_gives_no_key_out_of_reach() {
+    let logs = LogCapture::install();
+    let mut lab = Lab::holding(BLOG).await;
+    let writer = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, (Post, Author));
+            org.can((Create, Update), Post);
+        }))
+    };
+    for write in 0..4 {
+        // An author of org 2, a deleted one, and none.
+        for author in [3, 2, 999] {
+            // Its own, and one a post of org 2 holds.
+            for slug in [None, Some("p210")] {
+                let kept = unit(lab.pool(), writer(), async {
+                    let refused = unknown(given(write, author, slug).await);
+                    assert_eq!(refused, ["author_id"], "{write}, {author}, {slug:?}");
+                    Ok(())
+                });
+                assert!(matches!(kept.await, Err(Failed::Unit(_))));
+            }
+        }
+        let held = "SELECT author_id FROM post WHERE id = 110";
+        assert_eq!(lab.rows::<(i64,)>(held).await, [(1,)]);
+        // One their caller reads, and `p210` is then held.
+        let held = unit(lab.pool(), writer(), async {
+            let held = given(write, 5, Some("p210")).await;
+            assert!(
+                matches!(held, Err(RepoError::UniqueViolation(_))),
+                "{held:?}"
+            );
+            Ok(())
+        });
+        assert!(matches!(held.await, Err(Failed::Unit(_))));
+    }
+    // The operator is told of the one that stands.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    let by = |action: &str| {
+        let said = said
+            .iter()
+            .filter(|line| line.field("action").as_deref() == Some(action));
+        said.count()
+    };
+    assert_eq!((by("update"), by("create")), (6, 2));
+
+    let kept = unit(lab.pool(), writer(), async {
+        // A key at fault is said whatever row was asked for, and one that is not says nothing.
+        let none = || Repo::<Post>::update_many(Post::id.eq(999));
+        assert_eq!(none().set(Post::author_id, 1).await?, 0);
+        let gone = Repo::<Post>::update(999).set(Post::author_id, 1).await;
+        assert!(matches!(gone, Err(RepoError::NotFound)), "{gone:?}");
+        assert_eq!(unknown(none().set(Post::author_id, 3).await), ["author_id"]);
+        Ok(())
+    });
+    assert!(matches!(kept.await, Err(Failed::Unit(_))));
 }
 
 /// On the pool nothing is around a write but the transaction it opens for itself.
@@ -307,4 +400,139 @@ async fn a_row_another_session_moves_is_judged_as_it_leaves_it() {
         panic!("a published post is made a draft: {met:?}");
     };
     assert_eq!(columns, ["status"]);
+}
+
+/// As each write of a post ends, another caller has its author back.
+const BACK: &str = "CREATE FUNCTION back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+UPDATE author SET deleted_at = NULL WHERE id = 2; RETURN NULL; END $$;
+CREATE TRIGGER back AFTER INSERT OR UPDATE ON post EXECUTE FUNCTION back();";
+
+/// Nothing says any more what kept it from the row, and it is not sent a second time.
+#[tokio::test]
+async fn a_write_whose_key_came_back_since_is_to_run_again() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(BACK).await;
+    // One deleted that bore the slug of a live one says nothing of it.
+    lab.execute(
+        "INSERT INTO post SELECT (jsonb_populate_record(post, '{\"id\": 9110, \"slug\": \"p110\"}')).* \
+         FROM post WHERE id = 111",
+    )
+    .await;
+    let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
+    let new = |slug: &str| {
+        let (slug, title) = (slug.into(), "New".into());
+        Repo::insert(NewPost { slug, title }).set(Post::author_id, 2)
+    };
+    for write in 0..5 {
+        lab.execute("UPDATE author SET deleted_at = now() WHERE id = 2")
+            .await;
+        let kept = unit(lab.pool(), of(), async {
+            let lost = match write {
+                0 => new("insert").await.map(drop),
+                1 => new("upsert").or_update(Post::slug).await.map(drop),
+                2 => new("p110").or_update(Post::slug).await.map(drop),
+                3 => given(0, 2, None).await,
+                _ => given(1, 2, None).await,
+            };
+            let Err(RepoError::SerializationFailure(said)) = lost else {
+                panic!("{write}: {lost:?}");
+            };
+            assert!(said.to_string().ends_with("nothing it wrote is kept"));
+            Ok(())
+        });
+        let Err(Failed::Unit(why)) = kept.await else {
+            panic!("{write}: it is kept");
+        };
+        assert!(why.retryable, "{write}: {why:?}");
+    }
+    let kept =
+        "SELECT id FROM post WHERE author_id = 2 AND slug NOT IN ('p120', 'p121', 'p220', 'p221')";
+    assert!(lab.rows::<(i64,)>(kept).await.is_empty());
+}
+
+/// Each update of posts, said as it ends.
+const SAID: &str = "CREATE TABLE said (id bigint GENERATED ALWAYS AS IDENTITY);
+CREATE FUNCTION say() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+INSERT INTO said DEFAULT VALUES; RETURN NULL; END $$;
+CREATE TRIGGER say AFTER UPDATE ON post EXECUTE FUNCTION say();";
+
+#[tokio::test]
+async fn an_update_that_finds_no_row_is_sent_once() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(SAID).await;
+    let kept = unit(lab.pool(), ada(), async {
+        let none = || Repo::<Post>::update_many(Post::id.eq(999)).set(Post::author_id, 1);
+        assert_eq!(none().await?, 0);
+        let own = Repo::<Post>::update_many(Post::id.eq(110)).set(Post::author_id, 1);
+        assert_eq!(own.limit(0).await?, 0);
+        let gone = Repo::<Post>::update(999).set(Post::author_id, 1).await;
+        assert!(matches!(gone, Err(RepoError::NotFound)), "{gone:?}");
+        Ok(())
+    });
+    kept.await.expect("a unit that goes on");
+    let said: Vec<(i64,)> = lab.rows("SELECT count(*) FROM said").await;
+    assert_eq!(said, [(3,)]);
+}
+
+/// A form that sends every field gives back the author it read, who has left since.
+#[tokio::test]
+async fn a_key_a_row_holds_already_is_given_back_to_it_wherever_it_points() {
+    let mut lab = Lab::holding(BLOG).await;
+    let writer = || {
+        For::Caller(ability(|rules| {
+            let mut org = rules.tenant(1);
+            org.can(Read, Author);
+            org.can(Update, Post);
+        }))
+    };
+    let form = |id: i64, author: i64| {
+        let form = Repo::<Post>::update(id).set(Post::title, "Kept");
+        form.set(Post::author_id, author)
+    };
+    for of in [writer(), For::Job] {
+        let job = matches!(of, For::Job);
+        let kept = unit(lab.pool(), of, async {
+            let form = |id, author| match job {
+                true => {
+                    let form = Repo::<Post>::unscoped().update(id).set(Post::title, "Kept");
+                    form.set(Post::author_id, author)
+                }
+                false => form(id, author),
+            };
+            // 120 is by `bob`, who is deleted, and 110 by `ada`.
+            assert_eq!(form(120, 2).await?.title, "Kept");
+            let moved = form(110, 2).await;
+            match job {
+                true => assert!(matches!(moved, Err(RepoError::ForeignKeyViolation(_)))),
+                false => assert_eq!(unknown(moved), ["author_id"]),
+            }
+            Ok(())
+        });
+        assert!(matches!(kept.await, Err(Failed::Unit(_))));
+    }
+    let kept = unit(lab.pool(), writer(), async { form(120, 2).await });
+    assert_eq!(kept.await.expect("theirs").author_id, Some(2));
+
+    // Given to another, and its author gone, by one who ends as it waits.
+    let mut other = lab.session().await;
+    let moved = "BEGIN; UPDATE post SET author_id = 5 WHERE id = 110; \
+                 SELECT FROM author WHERE id = 1 FOR UPDATE; \
+                 UPDATE author SET deleted_at = now() WHERE id = 1";
+    crate::lab::run(&mut other, moved).await;
+    let pool = lab.pool();
+    let late = tokio::spawn(async move {
+        let late = unit(pool, writer(), async {
+            assert_eq!(unknown(form(110, 1).await), ["author_id"]);
+            Ok(())
+        });
+        late.await
+    });
+    lab.until_true(
+        "SELECT count(*) = 1 FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock'",
+    )
+    .await;
+    crate::lab::run(&mut other, "COMMIT").await;
+    let late = late.await.expect("it runs");
+    assert!(matches!(late, Err(Failed::Unit(_))), "{late:?}");
 }

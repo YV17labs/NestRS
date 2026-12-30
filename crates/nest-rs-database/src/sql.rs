@@ -6,6 +6,7 @@ use std::mem;
 
 use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
+use crate::reference::Reference;
 use crate::row_filter::{Reaches, live_alone};
 use crate::statement::{Binding, Kind, Mark, Statement};
 use crate::value::{Named, SqlType, Value};
@@ -99,6 +100,7 @@ impl Sql {
                 read: None,
                 beside: Vec::new(),
                 calls: false,
+                references: Vec::new(),
             },
             row: Row::Of(1),
             tables: 1,
@@ -137,6 +139,11 @@ impl Sql {
     /// Say that it holds SQL written out, which may call what writes.
     pub(crate) fn calls(&mut self) {
         self.bound.calls = true;
+    }
+
+    /// Say that it asks for the rows `references` point to.
+    pub(crate) fn points(&mut self, references: Vec<Reference>) {
+        self.bound.references = references;
     }
 
     /// Say that what follows is written into the column at `place`, or into none.

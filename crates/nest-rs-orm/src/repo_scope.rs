@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nest_rs_authz::__private::{
-    pinned_columns, row_condition, visitors_read_unnamed, written_rows,
+    pinned_columns, read_by_each, row_condition, visitors_read_unnamed, written_rows,
 };
 use nest_rs_authz::{Ability, Action, current_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EntityInfo, ErasedCondition, RowFilter, Value,
+    Changeset, ColumnName, EntityInfo, ErasedCondition, Reference, RowFilter, Value,
 };
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
@@ -76,7 +76,8 @@ impl RepoScope {
         if reached.is_none() {
             denying_all_rows(action, entity);
         }
-        Ok(reached.filter(|reached| !reached.is_never()))
+        let reached = reached.filter(|reached| !reached.is_never());
+        Ok(reached.map(|reached| reached.by_each(readable_by_each)))
     }
 
     /// The rows of `entity` that `changes` may be written to, as [`writing`](Self::writing) says,
@@ -186,6 +187,42 @@ impl RepoScope {
         }
     }
 
+    /// That a write gives a row of `entity` the keys `missing`, which point to no row its caller may
+    /// read. The operator is told of those whose row is live, which is said beside each.
+    pub(crate) fn unknown(
+        self,
+        entity: &'static EntityInfo,
+        missing: &[(Reference, bool)],
+    ) -> RepoError {
+        let mut columns: Vec<String> = Vec::new();
+        for (key, stands) in missing {
+            let column = key.column().to_string();
+            if *stands {
+                let target = key.target();
+                let hint = key.reaches_none().then(|| {
+                    format!(
+                        "no rule of the caller's reads `{}`: grant `Read` on it in the \
+                         `AbilityFactory`",
+                        target.name
+                    )
+                });
+                tracing::warn!(
+                    target: ORM,
+                    entity = %entity.table,
+                    action = self.action(),
+                    columns = column,
+                    points_to = %target.table,
+                    hint,
+                    "access denied — a key the write gives points outside the caller's scope",
+                );
+            }
+            if !columns.contains(&column) {
+                columns.push(column);
+            }
+        }
+        RepoError::UnknownReference { columns }
+    }
+
     /// What it reaches rows by, as a line says it.
     fn action(self) -> Option<&'static str> {
         match self {
@@ -203,6 +240,13 @@ fn names(columns: &[ColumnName]) -> Vec<String> {
 /// What a row of an entity a relation reaches is held to: what its caller may read.
 fn readable(entity: &'static EntityInfo) -> ErasedCondition {
     reached(Action::Read, entity).unwrap_or_else(|_| ErasedCondition::never())
+}
+
+/// The same, by each of their policies.
+fn readable_by_each(entity: &'static EntityInfo) -> Vec<ErasedCondition> {
+    let ability = caller(entity).ok().flatten();
+    let each = ability.map(|ability| read_by_each(&ability, entity));
+    each.unwrap_or_else(|| vec![ErasedCondition::never()])
 }
 
 /// What the caller of the unit running here may do, none where nothing says who they are. A job

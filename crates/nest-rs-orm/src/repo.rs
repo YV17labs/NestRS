@@ -28,6 +28,9 @@ use crate::repo_update_many::RepoUpdateMany;
 /// dropped before it answered, it leaves its unit able only to roll back: a caller goes on past
 /// one in an [`atomic`](fn@nest_rs_database::atomic) block. The row judged and answered is the one
 /// the statement writes: what an `AFTER` trigger or a rule of the table changes next is not seen.
+///
+/// A key a write gives points to a live row its caller may read, or it is an
+/// [`UnknownReference`](RepoError::UnknownReference).
 pub struct Repo<E>(PhantomData<fn() -> E>);
 
 impl<E: Entity> Repo<E> {

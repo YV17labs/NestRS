@@ -1970,7 +1970,7 @@ A developer runs it on their own machine, like every other provider
 - The `Link` to the next page keeps the caller's query, `first` and `after` replaced: a
   client following it from `/posts?tag=rust` read the next page of every post. A page's
   head now repeats that query, which a proxy's buffer must hold (nginx's
-  `proxy_buffer_size`, 4 or 8 KB by default).
+  `proxy_buffer_size`, 4 or 8 KB by default). Also fixed in 7.2.0.
   ([Following the next link](https://nestrs.dev/main/seaorm/#following-the-next-link))
 - A Server-Timing description outside ASCII leaves whole, where `http` 1.6 refused it
   and the whole header with it.

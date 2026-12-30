@@ -42,7 +42,8 @@ fn date(new: NewPost, then: Timestamp) {
 fn meet(new: NewPost) {
     let _ = Repo::insert(new.clone()).set(Post::preferences.path("a"), "b");
     let _ = Repo::insert(new.clone()).or_existing(User::email);
-    let _ = Repo::insert(new).or_existing("title");
+    let _ = Repo::insert(new.clone()).or_existing("title");
+    let _ = Repo::<Post>::insert(new.set(Post::views, 1));
 }
 
 #[entity]

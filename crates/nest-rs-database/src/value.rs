@@ -183,7 +183,8 @@ pub enum Value {
     Json(String),
     /// One of the labels of a column of the type.
     Label(SqlType, &'static str),
-    /// One array of values of the type, none a null.
+    /// One array of values of the type: a null among them is a row's, where it is a column of
+    /// several.
     List(&'static SqlType, Vec<Value>),
     /// One no column of the type is to be given, and why: its statement is never sent.
     Refused(SqlType, &'static str),

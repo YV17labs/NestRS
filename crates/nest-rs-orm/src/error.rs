@@ -21,7 +21,7 @@ pub enum RepoError {
     /// The write is not its caller's to do: it sets a column no grant of theirs permits, leaves one
     /// they grant undecided, or would leave a row where their rules let none be. Nothing of it is
     /// kept, and its unit commits nothing after it.
-    #[error("{}", not_theirs(.columns))]
+    #[error("{}{}", of(*.row), not_theirs(.columns))]
     #[non_exhaustive]
     Forbidden {
         /// The columns that say so, as their table names them: of those the write sets, the ones no
@@ -29,6 +29,8 @@ pub enum RepoError {
         /// others is said to the operator alone, so none is named where it reads none of those set,
         /// nor where no grant opens the entity.
         columns: Vec<String>,
+        /// The place, counted from 0, of the row that says so, among those of an `insert_many`.
+        row: Option<usize>,
     },
     /// A key the write gives points to no row its caller may read: one that is not there, that is
     /// deleted, or that a policy of theirs withholds, which of them they are never told. It is
@@ -37,11 +39,13 @@ pub enum RepoError {
     /// that it is live, and a write of `unscoped()` answers a
     /// [`ForeignKeyViolation`](Self::ForeignKeyViolation) in its place. Nothing of it is kept, and
     /// its unit commits nothing after it.
-    #[error("{} to no row the caller may read", pointing(.columns))]
+    #[error("{}{} to no row the caller may read", of(*.row), pointing(.columns))]
     #[non_exhaustive]
     UnknownReference {
         /// The keys that do, as their table names them.
         columns: Vec<String>,
+        /// The place, counted from 0, of the row that gives them, among those of an `insert_many`.
+        row: Option<usize>,
     },
     /// A unique key refused the write.
     #[error("{0}")]
@@ -78,6 +82,12 @@ pub enum RepoError {
     },
 }
 
+/// The row a refusal is of, before it: Rust's own words for the place of one in the list given.
+fn of(row: Option<usize>) -> String {
+    row.map(|place| format!("rows[{place}]: "))
+        .unwrap_or_default()
+}
+
 fn not_theirs(columns: &[String]) -> String {
     match columns {
         [] => "the caller may not write the row".to_owned(),
@@ -95,6 +105,26 @@ fn pointing(columns: &[String]) -> String {
 }
 
 impl RepoError {
+    /// That `columns` are not the caller's to write.
+    pub(crate) fn forbidden(columns: Vec<String>) -> Self {
+        Self::Forbidden { columns, row: None }
+    }
+
+    /// The same, of the row at `place` among those of a call.
+    pub(crate) fn of_row(mut self, place: usize) -> Self {
+        match &mut self {
+            Self::Forbidden { row, .. } | Self::UnknownReference { row, .. } => *row = Some(place),
+            Self::UniqueViolation(met)
+            | Self::ForeignKeyViolation(met)
+            | Self::SerializationFailure(met)
+            | Self::QueryCanceled(met)
+            | Self::Rejected(met) => met.row = Some(place),
+            Self::Other { __said, .. } => *__said = format!("{}{__said}", of(Some(place))).into(),
+            Self::NotFound => {}
+        }
+        self
+    }
+
     /// A failure no variant names.
     pub(crate) fn other(said: impl Into<Arc<str>>) -> Self {
         Self::Other {
@@ -117,7 +147,7 @@ impl RepoError {
 
 impl From<EngineError> for RepoError {
     fn from(met: EngineError) -> Self {
-        let said = Diagnostics;
+        let said = |met| Diagnostics { met, row: None };
         match met.class() {
             ErrorClass::UniqueViolation => Self::UniqueViolation(said(met)),
             ErrorClass::ForeignKeyViolation => Self::ForeignKeyViolation(said(met)),
@@ -146,33 +176,42 @@ impl From<AtomicError> for RepoError {
 
 /// What a server reported of a failure beside its message: its code, and the names it gave.
 #[derive(Clone, Debug)]
-pub struct Diagnostics(EngineError);
+pub struct Diagnostics {
+    met: EngineError,
+    row: Option<usize>,
+}
 
 impl Diagnostics {
     /// The five-character SQLSTATE the server answered (`23505`), empty where it answered none.
     pub fn sqlstate(&self) -> &str {
-        self.0.code().unwrap_or_default()
+        self.met.code().unwrap_or_default()
     }
 
     /// The constraint the server named: a unique key's, a foreign key's.
     pub fn constraint(&self) -> Option<&str> {
-        self.0.constraint()
+        self.met.constraint()
     }
 
     /// The table the server named.
     pub fn table(&self) -> Option<&str> {
-        self.0.table()
+        self.met.table()
     }
 
     /// The column the server named.
     pub fn column(&self) -> Option<&str> {
-        self.0.column()
+        self.met.column()
+    }
+
+    /// The place, counted from 0, of the row it is of, among those of an `insert_many`: none where
+    /// the server refused several together, and names none.
+    pub fn row(&self) -> Option<usize> {
+        self.row
     }
 }
 
 impl fmt::Display for Diagnostics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
+        write!(f, "{}{}", of(self.row), self.met)
     }
 }
 

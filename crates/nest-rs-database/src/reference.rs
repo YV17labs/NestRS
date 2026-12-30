@@ -1,6 +1,8 @@
 //! [`Reference`] — a key a write gives a row, and what the row it points to must meet.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::slice;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
@@ -9,6 +11,7 @@ use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
 use crate::inventory::Pointer;
+use crate::key::Key;
 use crate::row_filter::{RowFilter, live_alone};
 use crate::sql::Sql;
 use crate::table;
@@ -17,7 +20,7 @@ use crate::value::Value;
 /// A key a write gives a row, and what the one it points to must meet.
 #[derive(Clone)]
 pub struct Reference {
-    entity: &'static EntityInfo,
+    pub(crate) entity: &'static EntityInfo,
     /// The key's, among the columns of `entity`.
     pub(crate) place: usize,
     pub(crate) value: Value,
@@ -92,6 +95,28 @@ impl Reference {
             })
         };
         table::keys(entity).iter().filter_map(of).collect()
+    }
+
+    /// Those asked alike for one column together, and the keys of each once.
+    pub(crate) fn alike(references: impl IntoIterator<Item = Self>) -> Vec<(Self, Vec<Value>)> {
+        let mut groups: Vec<(Self, Vec<Value>)> = Vec::new();
+        for reference in references {
+            let key = reference.value.clone();
+            let alike = |(other, _): &&mut (Self, _)| {
+                other.place == reference.place && other.readable == reference.readable
+            };
+            match groups.iter_mut().find(alike) {
+                Some((_, keys)) => keys.push(key),
+                None => groups.push((reference, vec![key])),
+            }
+        }
+        for (_, keys) in &mut groups {
+            let mut met = HashSet::with_capacity(keys.len());
+            let first = |key| met.insert(Key(slice::from_ref(key)));
+            let mut first = keys.iter().map(first).collect::<Vec<bool>>().into_iter();
+            keys.retain(|_| first.next().unwrap_or_default());
+        }
+        groups
     }
 
     /// Its column.

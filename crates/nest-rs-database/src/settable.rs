@@ -80,6 +80,11 @@ where
 pub struct Granted;
 
 /// An insert, whoever's.
+#[diagnostic::on_unimplemented(
+    message = "an insert computes nothing from a row of `{Self}`",
+    label = "computed from a row, and an insert finds none",
+    note = "give a value, `.set(Post::position, 1)`; an upsert computes from the row it meets: `.or_update(Post::slug).set(Post::views, Post::views + 1)`"
+)]
 pub trait Inserting {}
 
 impl Inserting for () {}

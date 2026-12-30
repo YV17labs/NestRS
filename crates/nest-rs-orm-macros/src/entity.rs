@@ -243,6 +243,8 @@ fn new_row(item: &ItemStruct, columns: &[Column]) -> TokenStream {
             write(self.#ident, #name, changes);
         }}
     });
+    let said = |name: &str| quiet(&Ident::new(name, entity.span()));
+    let [set, set_if_some, what, value] = ["set", "set_if_some", "what", "value"].map(said);
     quote! {
         #[doc = #doc]
         #[derive(::core::clone::Clone, ::core::fmt::Debug)]
@@ -254,6 +256,32 @@ fn new_row(item: &ItemStruct, columns: &[Column]) -> TokenStream {
             fn from(row: #entity) -> Self {
                 let #entity { #(#idents,)* .. } = row;
                 Self { #(#idents),* }
+            }
+        }
+
+        impl #new {
+            /// It, `what`, a column or a group whole, becoming `value` in this row alone.
+            #vis fn #set<W, V, S>(
+                self,
+                #what: impl ::nest_rs_database::__private::Settable<#entity, W, V, S>,
+                #value: V,
+            ) -> ::nest_rs_database::__private::NewRow<#entity, W>
+            where
+                W: ::nest_rs_database::__private::Inserting,
+            {
+                ::nest_rs_database::__private::NewRow::from(self).set(#what, #value)
+            }
+
+            /// The same where there is a value, and nothing where there is none.
+            #vis fn #set_if_some<W, V, S>(
+                self,
+                #what: impl ::nest_rs_database::__private::Settable<#entity, W, V, S>,
+                #value: ::core::option::Option<V>,
+            ) -> ::nest_rs_database::__private::NewRow<#entity, W>
+            where
+                W: ::nest_rs_database::__private::Inserting,
+            {
+                ::nest_rs_database::__private::NewRow::from(self).set_if_some(#what, #value)
             }
         }
 

@@ -585,12 +585,13 @@ these: a table is written with the filter of its live rows, and a write with the
 the row it leaves, in `table.rs` alone; a relation read with rows is a table with its own
 filter, in the `ON` or in its own statement, and its keys go in one array
 (`.claude/decisions/the-orm-loads-its-relations.md`); a text reaches a statement as a
-`&'static str`, and a value through `Sql::bind`, which writes its type; what a write sets a column to is an
-implementation of `Settable`, for an insert and an update alike, kept in one `Changeset`; a
-type the database compares otherwise than Rust does is read by no field; a column's type is
-one implementation of `Scalar` and of the capabilities it has, never a branch elsewhere, and
-an operator asks for one, so a `Secret` is never ordered and a document never compared whole;
-one holding a `Secret` is never sent.
+`&'static str`, and a value through `Sql::bind`, which writes its type; many rows are one
+array a column, and one their statement leaves out is told by the path of one row; what a
+write sets a column to is an implementation of `Settable`, for an insert and an update
+alike, kept in one `Changeset`; a type the database compares otherwise than Rust does is
+read by no field; a column's type is one implementation of `Scalar` and of the capabilities
+it has, never a branch elsewhere, and an operator asks for one, so a `Secret` is never
+ordered and a document never compared whole; one holding a `Secret` is never sent.
 
 **Every path to a row takes its caller's filter**
 (`.claude/decisions/the-orm-holds-every-row-to-its-caller.md`). A statement that finds rows takes a

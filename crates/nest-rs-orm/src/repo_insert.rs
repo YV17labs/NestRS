@@ -6,10 +6,11 @@ use std::pin::Pin;
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Changeset, ColumnName, Criteria, Entity, Granted, Insertable, Lease, RowFilter, Settable,
-    Statement, UniqueKey, Value,
+    Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
+use crate::fresh_rows::FreshRows;
 use crate::insertion::Insertion;
 use crate::repo_insert_or_existing::RepoInsertOrExisting;
 use crate::repo_insert_or_update::RepoInsertOrUpdate;
@@ -58,14 +59,20 @@ pub struct RepoInsert<E, W = Granted> {
     of: PhantomData<fn() -> (E, W)>,
 }
 
-const UNSAID: &str = "what its caller is granted fills it, and an insert of \
-                      `Repo::<Post>::unscoped()` has none: say it with `.set`";
-
 impl<E: Entity, W> RepoInsert<E, W> {
     pub(crate) fn new(scope: RepoScope, new: impl Insertable<Entity = E>) -> Self {
         Self {
             scope,
             given: Changeset::of(new),
+            of: PhantomData,
+        }
+    }
+
+    /// One of `row`, filled already: given again, it makes the same.
+    pub(crate) fn filled(scope: RepoScope, row: Changeset) -> Self {
+        Self {
+            scope,
+            given: row,
             of: PhantomData,
         }
     }
@@ -96,45 +103,9 @@ impl<E: Entity, W> RepoInsert<E, W> {
     /// What its caller may insert, and the whole row: what fills a column by itself, then what
     /// their grants hold it to, then what they give.
     pub(crate) fn row(&self) -> Result<(RowFilter, Changeset), RepoError> {
-        let entity = E::info();
-        let chosen = self.given.chosen(entity);
-        let allowed = self.scope.writing(entity, &chosen)?;
-        let Some(allowed) = allowed else {
-            self.scope.barred(entity);
-            return Err(RepoError::Forbidden {
-                columns: Vec::new(),
-            });
-        };
-        let mut row = Changeset::default();
-        let dates = entity.created_at.into_iter().chain(entity.updated_at);
-        row.stamp(entity, dates);
-        E::fill(&mut row);
-        for (column, value) in self.scope.pinned(entity) {
-            row.fill(column, value);
-        }
-        row.put_given(entity, self.given.clone());
-        let said = row.columns();
-        let unsaid = entity.columns.iter().filter(|column| column.granted);
-        let unsaid: Vec<_> = unsaid
-            .filter(|column| !said.contains(&column.name))
-            .collect();
-        match self.scope {
-            RepoScope::Everyone => {
-                for column in unsaid {
-                    row.fill(column.name, Value::Refused(column.sql, UNSAID));
-                }
-            }
-            RepoScope::Caller(_) if unsaid.is_empty() => {}
-            RepoScope::Caller(_) => {
-                let unsaid: Vec<ColumnName> = unsaid.iter().map(|column| column.name).collect();
-                return Err(self.scope.undecided(entity, &unsaid));
-            }
-        }
-        // Sent, it would meet the unique keys first, and tell of one held out of its caller's reach.
-        if allowed.excludes(&row) {
-            return Err(self.scope.outside(entity, &chosen));
-        }
-        Ok((allowed, row))
+        let mut fresh = FreshRows::of(self.scope, E::info());
+        let (alike, row) = fresh.row::<E>(self.given.clone())?;
+        Ok((fresh.alike.swap_remove(alike).allowed, row))
     }
 
     /// The statement it sends from the unit running here, for a test to read.
@@ -163,15 +134,21 @@ impl<E: Entity, W> RepoInsert<E, W> {
         if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
             return self.kept(new);
         }
-        if !asked.is_empty() {
-            unwritten(lease, self.scope, entity, asked, None).await?;
-            return Err(lease.lost(LOST).into());
+        let keyed = !asked.is_empty();
+        unwritten(lease, self.scope, entity, asked, None).await?;
+        Err(Self::kept_out(lease, keyed))
+    }
+
+    /// Why no row was written though each key it gives, where it is `keyed`, is one it may.
+    pub(crate) fn kept_out(lease: &mut Lease, keyed: bool) -> RepoError {
+        if keyed {
+            return lease.lost(LOST).into();
         }
-        let name = entity.name;
-        Err(RepoError::other(format!(
+        let name = E::info().name;
+        RepoError::other(format!(
             "a trigger of its table kept the row of `{name}` out, or an expression it gives answers \
              none: nothing it wrote is kept"
-        )))
+        ))
     }
 
     /// Whether rows hold what it gives `key`, live or deleted, and `reached` reaches none of them.
@@ -197,39 +174,48 @@ impl<E: Entity, W> RepoInsert<E, W> {
             .await
     }
 
-    /// Insert it, unless a live row holds what it gives `key`: that one is then answered as it
-    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
-    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
     pub(crate) async fn run_or_read(
         self,
         key: &[ColumnName],
         action: Action,
     ) -> Result<Insertion<E>, RepoError> {
-        let write = RepoWrite::begin().await?;
-        let (entity, (allowed, row)) = (E::info(), self.row()?);
+        let (write, fresh) = (RepoWrite::begin().await?, self.row()?);
+        write
+            .run(async |lease: &mut Lease| self.sent_or_read(lease, fresh, key, action).await)
+            .await
+    }
+
+    /// Insert `row`, unless a live one holds what it gives `key`: that one is then answered as it
+    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
+    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
+    pub(crate) async fn sent_or_read(
+        &self,
+        lease: &mut Lease,
+        (allowed, row): (RowFilter, Changeset),
+        key: &[ColumnName],
+        action: Action,
+    ) -> Result<Insertion<E>, RepoError> {
+        let entity = E::info();
         let (reached, mut held) = (self.scope.by(action).filter(entity)?, Criteria::default());
         held.holding(&row, key);
-        let work = async |lease: &mut Lease| {
-            for _ in 0..2 {
-                let mut insert =
-                    Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
-                let asked = insert.take_references();
-                if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
-                    return self.kept(new).map(Insertion::New);
-                }
-                let met = Statement::rows(entity, reached.clone(), held.clone());
-                if let Some(met) = lease.one(met, entity, E::read).await? {
-                    return Ok(Insertion::Existing(met));
-                }
-                unwritten(lease, self.scope, entity, asked, None).await?;
-                if self.meets_out_of(reached.clone(), key, lease).await? {
-                    break;
-                }
+        for _ in 0..2 {
+            let mut insert =
+                Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
+            let asked = insert.take_references();
+            if let Some(new) = lease.one(insert, entity, judged::<E>).await? {
+                return self.kept(new).map(Insertion::New);
             }
-            let plain = Statement::insert(entity, allowed, row);
-            self.sent(lease, plain).await.map(Insertion::New)
-        };
-        write.run(work).await
+            let met = Statement::rows(entity, reached.clone(), held.clone());
+            if let Some(met) = lease.one(met, entity, E::read).await? {
+                return Ok(Insertion::Existing(met));
+            }
+            unwritten(lease, self.scope, entity, asked, None).await?;
+            if self.meets_out_of(reached.clone(), key, lease).await? {
+                break;
+            }
+        }
+        let plain = Statement::insert(entity, allowed, row);
+        self.sent(lease, plain).await.map(Insertion::New)
     }
 }
 

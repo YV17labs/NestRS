@@ -7,7 +7,8 @@ use crate::entity::Entity;
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is no row to insert",
     label = "a struct of the columns nobody else gives",
-    note = "write `NewPost {{ title, body }}`, the struct `#[entity]` makes beside `Post`; `NewPost::from(post)` copies a row"
+    note = "write `NewPost {{ title, body }}`, the struct `#[entity]` makes beside `Post`; `NewPost::from(post)` copies a row",
+    note = "what one row says goes after it: `Repo::<Post>::insert(new).set(Post::position, 1)`"
 )]
 pub trait Insertable {
     /// What it becomes a row of.

@@ -8,7 +8,8 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Entity, HasMany, Relation, RelationKind, Statement, Timestamp, Value,
+    BelongsTo, Condition, Entity, HasMany, NewRow, Relation, RelationKind, Statement, Timestamp,
+    Value,
 };
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
@@ -38,6 +39,7 @@ fn told(statement: &Statement) -> String {
     for (place, value) in statement.values().iter().enumerate().rev() {
         let value = match value {
             Value::BigInt(number) => number.to_string(),
+            Value::Int(number) => number.to_string(),
             Value::Bool(held) => held.to_string(),
             Value::Text(text) => format!("'{text}'"),
             Value::Label(_, label) => format!("'{label}'"),
@@ -46,6 +48,9 @@ fn told(statement: &Statement) -> String {
             Value::List(_, keys) => {
                 let keys = keys.iter().map(|key| match key {
                     Value::BigInt(key) => key.to_string(),
+                    Value::Text(text) => text.clone(),
+                    Value::Label(_, label) => (*label).to_owned(),
+                    Value::Timestamp(at) => at.to_string(),
                     other => panic!("no path is reached from {other:?}"),
                 });
                 format!("'{{{}}}'", keys.collect::<Vec<_>>().join(","))
@@ -391,6 +396,15 @@ fn new(slug: &str) -> RepoInsert<Post> {
     Repo::insert(new).set(Post::status, PostStatus::Draft)
 }
 
+/// The posts `slugs` of `org` by `author`, inserted together by one of org 1.
+fn several<const N: usize>(slugs: [&str; N], org: i64, author: i64) -> [NewRow<Post>; N] {
+    slugs.map(|slug| {
+        let (slug, title) = (slug.into(), "New".into());
+        let new = NewPost { slug, title }.set(Post::status, PostStatus::Draft);
+        new.set(Post::org_id, org).set(Post::author_id, author)
+    })
+}
+
 /// A trigger that gives org 2 each post inserted.
 const GIVEN_AWAY: &str = "\
     CREATE FUNCTION given() RETURNS trigger LANGUAGE plpgsql AS \
@@ -493,6 +507,18 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
             .collect()
     });
     let mut insert = insert.await;
+    let insert_many = cases(&lab, || {
+        let by = |by| Repo::insert_many(several(["new", "newer"], 1, by)).statements();
+        Ok([by(1)?, by(2)?, by(3)?].concat())
+    });
+    let mut insert_many = insert_many.await;
+    let met_by_many = cases(&lab, || {
+        let slugs = ["p110", "p210", "p111", "new"];
+        let sent = Repo::insert_many(several(slugs, 1, 1)).or_existing(Post::slug);
+        // The read of those it meets, after the insert of the others.
+        Ok(sent.statements()?.split_off(1))
+    });
+    let met_by_many = met_by_many.await;
     let upsert = cases(&lab, || {
         let met = |slug, org, by| inserted(slug, org, by).or_update(Post::slug);
         let told = [("new", 1, 1), ("new", 1, 2), ("new", 1, 3), ("p110", 1, 1)];
@@ -537,15 +563,40 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         let sent = told.into_iter().chain(given);
         sent.chain([deleted]).collect()
     });
+    let upsert_many = cases(&lab, || {
+        let met = |slugs, by| Repo::insert_many(several(slugs, 1, by)).or_update(Post::slug);
+        let own = || met(["p110", "new"], 1).set(Post::title, "New");
+        let sent = [
+            met(["new", "newer"], 1),
+            met(["new", "newer"], 2),
+            met(["new", "newer"], 3),
+            met(["p110", "new"], 1),
+            met(["p210", "new"], 1),
+            met(["p120", "new"], 1),
+            own().set(Post::org_id, expression!("{2_i64}" as i64)),
+            own(),
+            met(["p111", "new"], 1),
+        ];
+        let sent = sent.map(|upsert| upsert.statements());
+        let sent: Result<Vec<_>, _> = sent.into_iter().collect();
+        Ok(sent?.concat())
+    });
     let (mut upsert, mut upsert_key) = (upsert.await, upsert_key.await);
-    for upsert in [&mut upsert, &mut upsert_key] {
+    let mut upsert_many = upsert_many.await;
+    for upsert in [&mut upsert, &mut upsert_key, &mut upsert_many] {
         // 111 is met where an index of every row stands beside the one of the live ones.
         let deleted = upsert.pop().expect("the last of them");
         let own = upsert.pop().expect("the one before it");
         upsert.push(format!("CREATE UNIQUE INDEX ON post (slug); {deleted}"));
         upsert.push(format!("{MOVED_TO_BOB}{own}"));
     }
-    for new in [&mut insert, &mut upsert, &mut upsert_key] {
+    for new in [
+        &mut insert,
+        &mut insert_many,
+        &mut upsert,
+        &mut upsert_key,
+        &mut upsert_many,
+    ] {
         // One of org 1's, by `ada`, as it is sent, and another's as it is kept.
         for trigger in [GIVEN_AWAY, LEFT_TO_BOB] {
             new.push(format!("{trigger}{}", new[0]));
@@ -572,9 +623,12 @@ async fn every_table_a_write_names_holds_the_filter_of_its_tenant_and_of_its_liv
         path("update the first", bounded, 5),
         // The author it points to, and what it leaves.
         path("insert", insert, 4),
+        path("insert many", insert_many, 4),
+        path("insert many, the rows met", met_by_many, 2),
         // The author it points to, its key's index, what it finds, what it inserts, what it leaves.
         path("upsert", upsert, 10),
         path("upsert, a key set", upsert_key, 12),
+        path("upsert many", upsert_many, 10),
     ];
     let mut report = String::new();
     for path in paths {

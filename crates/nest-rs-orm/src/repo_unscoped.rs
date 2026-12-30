@@ -3,14 +3,15 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
-    RelationKind, RowCount, SoftDeletable,
+    Condition, Entity, Insertable, IntoNewRow, Is, Lengthens, Loadable, NullsSaid, OfSelect,
+    OrderBy, Relation, RelationKind, RowCount, SoftDeletable,
 };
 
 use crate::error::RepoError;
 use crate::repo_delete_many::RepoDeleteMany;
 use crate::repo_deletion::RepoDeletion;
 use crate::repo_insert::RepoInsert;
+use crate::repo_insert_many::RepoInsertMany;
 use crate::repo_load::RepoLoad;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
@@ -106,6 +107,14 @@ impl<E: Entity> RepoUnscoped<E> {
     /// `new` becomes a row, which says each column marked `granted` or `tenant` itself, by `.set`.
     pub fn insert(self, new: impl Insertable<Entity = E>) -> RepoInsert<E, ()> {
         RepoInsert::new(EVERYONE, new)
+    }
+
+    /// `rows` become rows, each of which, or `.set` on the call, says what `insert` asks it to.
+    pub fn insert_many<N: IntoNewRow<E, ()>>(
+        self,
+        rows: impl IntoIterator<Item = N>,
+    ) -> RepoInsertMany<E, ()> {
+        RepoInsertMany::new(EVERYONE, rows)
     }
 
     /// The live row whose key is `id`, to change.

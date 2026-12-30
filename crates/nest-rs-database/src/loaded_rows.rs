@@ -1,11 +1,12 @@
 //! [`LoadedRows`] — the rows a statement answered, and what was read apart for them.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::slice;
 use std::sync::Arc;
 
 use crate::engine_error::EngineError;
 use crate::entity::EntityInfo;
+use crate::key::Key;
 use crate::relation::Related;
 use crate::row_filter::RowFilter;
 use crate::row_reader::RowReader;
@@ -117,11 +118,12 @@ impl Follow {
         apart: Vec<Following>,
     ) -> Result<Following, EngineError> {
         let (keys, statement) = (self.keys, self.statement);
-        let places: HashMap<_, _> = keys.each.iter().map(Key).zip(0..).collect();
+        let each = keys.each.iter().map(key);
+        let places: HashMap<_, _> = each.zip(0..).collect();
         let mut groups = vec![Vec::new(); keys.each.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
             // The server found it equal to a key: one Rust does not is of no row rather than lost.
-            let place = places.get(&Key(&values[self.from]));
+            let place = places.get(&key(&values[self.from]));
             let place = place.ok_or_else(|| self.entity.unreadable(self.far, UNEQUAL))?;
             groups[*place].push(row);
         }
@@ -189,7 +191,7 @@ impl Keys {
                 continue;
             }
             let next = keys.each.len();
-            let place = *places.entry(Key(value)).or_insert(next);
+            let place = *places.entry(key(value)).or_insert(next);
             if place == next {
                 keys.each.push(value.clone());
                 keys.shared.push(false);
@@ -202,88 +204,7 @@ impl Keys {
     }
 }
 
-/// A key, equal to another where the database finds it so.
-struct Key<'v>(&'v Value);
-
-impl Key<'_> {
-    /// A label is read as a text.
-    fn text(&self) -> Option<&str> {
-        match self.0 {
-            Value::Text(held) => Some(held),
-            Value::Label(_, held) => Some(held),
-            _ => None,
-        }
-    }
-}
-
-impl PartialEq for Key<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self.text(), other.text()) {
-            (Some(held), Some(other)) => held == other,
-            _ => self.0 == other.0,
-        }
-    }
-}
-
-/// None is a NaN, which no column is given.
-impl Eq for Key<'_> {}
-
-impl Hash for Key<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        match self.0 {
-            Value::SmallInt(held) => held.hash(state),
-            Value::Int(held) => held.hash(state),
-            Value::BigInt(held) => held.hash(state),
-            Value::Uuid(held) => held.hash(state),
-            Value::Numeric(held) => held.hash(state),
-            Value::Date(held) => held.hash(state),
-            Value::Timestamp(held) => held.hash(state),
-            Value::Bytes(held) => held.hash(state),
-            Value::Inet(held) => held.hash(state),
-            Value::Bool(held) => held.hash(state),
-            Value::Time(held) => held.hash(state),
-            Value::LocalDateTime(held) => held.hash(state),
-            // The zero below zero is the other one.
-            Value::Real(held) => (held + 0.0).to_bits().hash(state),
-            Value::Double(held) => (held + 0.0).to_bits().hash(state),
-            Value::Text(_) | Value::Label(..) => self.text().hash(state),
-            // No key of a relation is one.
-            Value::Null(_) | Value::Json(_) | Value::List(..) | Value::Refused(..) => {}
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::hash_map::DefaultHasher;
-
-    use super::*;
-    use crate::value::SqlType;
-
-    fn hashed(value: Value) -> u64 {
-        let mut state = DefaultHasher::new();
-        Key(&value).hash(&mut state);
-        state.finish()
-    }
-
-    /// Of one hash, the keys of a load would each be compared with every other.
-    #[test]
-    fn two_keys_of_any_type_are_told_apart_by_their_hashes() {
-        let time = |text: &str| Value::Time(text.parse().expect("a time"));
-        let local = |text: &str| Value::LocalDateTime(text.parse().expect("a time"));
-        for (one, other) in [
-            (time("21:15:00"), time("21:15:01")),
-            (local("2026-12-30T21:15:00"), local("2026-12-30T21:15:01")),
-            (Value::Bool(true), Value::Bool(false)),
-            (Value::Real(1.5), Value::Real(2.5)),
-            (Value::Double(1.5), Value::Double(-1.5)),
-            (Value::Text("a".into()), Value::Text("b".into())),
-        ] {
-            assert_ne!(hashed(one.clone()), hashed(other), "{:?}", one.sql());
-        }
-        assert_eq!(hashed(Value::Double(0.0)), hashed(Value::Double(-0.0)));
-        assert_eq!(hashed(Value::Real(0.0)), hashed(Value::Real(-0.0)));
-        let label = Value::Label(SqlType::Text, "calm");
-        assert_eq!(hashed(label), hashed(Value::Text("calm".into())));
-    }
+/// `value`, the one a row is reached by.
+fn key(value: &Value) -> Key<'_> {
+    Key(slice::from_ref(value))
 }

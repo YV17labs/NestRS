@@ -116,6 +116,11 @@ impl RowFilter {
         self.own.is_never()
     }
 
+    /// Whether it asks of a row a write leaves what `other` does.
+    pub fn leaves_as(&self, other: &Self) -> bool {
+        self.leaves() == other.leaves()
+    }
+
     /// The columns of a row a write leaves that say whether it is kept.
     pub fn judged_by(&self) -> Vec<ColumnName> {
         ErasedCondition::all(self.leaves().to_vec()).columns()

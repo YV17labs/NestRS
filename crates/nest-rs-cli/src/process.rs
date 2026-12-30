@@ -151,3 +151,19 @@ pub(crate) fn ended_as(status: ExitStatus) -> CliError {
     let signal = None;
     CliError::Ended(status.code().or(signal).unwrap_or(1))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_written_once_a_signal_came_however_long_ago() {
+        // It ends by the signal this process passes on to it.
+        let mut command = Command::new("sh");
+        command.args(["-c", "kill -TERM $PPID; exec sleep 300"]);
+        let ran = run(&mut command, "sh");
+        assert!(matches!(ran, Err(CliError::Ended(143))), "{ran:?}");
+        let held = hold();
+        assert!(matches!(held, Err(CliError::Ended(143))), "{held:?}");
+    }
+}

@@ -10,6 +10,8 @@ use std::path::Path;
 
 use nest_rs_orm::__private::{draft, run_draft};
 use nest_rs_orm_macros::entity;
+use sqlx::postgres::types::Oid;
+use sqlx::{AssertSqlSafe, Connection as _, Executor as _};
 
 use crate::child::{Folder, MARKER, Migrate, Running, given, given_list, given_words};
 use crate::lab::Lab;
@@ -334,6 +336,35 @@ async fn a_signal_before_the_files_are_written_leaves_none() {
         assert_eq!(code, Some(130), "{words}");
         assert_eq!(drafts.files(), [], "{words}");
     }
+}
+
+/// The server drops them in its own time: a signal that comes meanwhile finds none to leave behind.
+#[tokio::test]
+async fn no_file_is_written_before_its_databases_are_dropped() {
+    let mut drafts = Drafts::over(&[("1_post", RENAMED)]).await;
+    let mut terminal = drafts.open("rename_two");
+    terminal.types("1 to 4: ", "1\n");
+    terminal.types("1 to 3: ", "");
+    // Each is named by the lock its asker holds, from a session on the database of the URL.
+    let database = "SELECT d.oid, d.datname::text FROM pg_database d \
+                    JOIN pg_locks l ON l.locktype = 'advisory' \
+                     AND (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended(d.datname, 0) \
+                    JOIN pg_stat_activity a ON a.pid = l.pid AND a.datname = current_database()";
+    let held: Vec<(Oid, String)> = drafts.lab.rows(database).await;
+    let [(Oid(oid), name), ..] = &held[..] else {
+        panic!("no scratch database");
+    };
+    let mut other = drafts.lab.session().await;
+    let hold = format!("BEGIN; COMMENT ON DATABASE {name} IS 'held'");
+    let hold = other.execute(sqlx::raw_sql(AssertSqlSafe(hold)));
+    hold.await.expect("it is held");
+    terminal.types("", "1\n");
+    let waits = format!("EXISTS (SELECT FROM pg_locks WHERE objid = {oid} AND NOT granted)");
+    drafts.lab.until_true(&waits).await;
+    assert_eq!(drafts.files(), []);
+    other.close().await.expect("it lets go");
+    terminal.exits(0);
+    assert_eq!(drafts.files().len(), 1);
 }
 
 #[tokio::test]

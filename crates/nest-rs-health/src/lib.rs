@@ -3,9 +3,10 @@
 //! Importing [`HealthModule`] mounts three routes on the HTTP transport —
 //! `GET /health/live`, `GET /health/ready`, `GET /health/startup`. Each route
 //! runs every indicator of its [`ProbeKind`] — each [`HealthIndicator`] a
-//! reachable provider declares and each [`IndicatorEntry`] an imported module
-//! attaches — against the assembled container and returns `200` with a JSON
-//! body when all are `up`, `503` when any is `down`.
+//! reachable provider declares and each
+//! [`IndicatorEntry`](nest_rs_core::IndicatorEntry) an imported module attaches —
+//! against the assembled container and returns `200` with a JSON body when all
+//! are `up`, `503` when any is `down`.
 //!
 //! **The routes sit under `HttpConfig::global_prefix`**: with
 //! `<PREFIX>_HTTP__GLOBAL_PREFIX=/api/v1` a probe answers on
@@ -21,7 +22,7 @@
 //!
 //! Indicators are declared with [`indicators`] on an `#[injectable]` provider's
 //! `impl` block; one whose provider lives in an unimported module does not run.
-//! A resource the framework opens ships its check as an [`IndicatorEntry`] the
+//! A resource the framework opens ships its check as such an entry, which the
 //! module opening it attaches from `register` — the pool, each Redis
 //! instance, the object store — so an app importing `HealthModule` checks
 //! every resource it or its features opened, and writes nothing else.
@@ -39,11 +40,10 @@ mod module;
 mod service;
 
 pub use config::HealthConfig;
-pub use indicator::{
-    HealthIndicator, IndicatorEntry, IndicatorFuture, IndicatorReport, IndicatorRun,
-    IndicatorStatus, ProbeKind, ProbeReport,
-};
+pub use indicator::{HealthIndicator, IndicatorReport, IndicatorStatus, ProbeReport};
 pub use module::{HealthModule, HealthSetup};
+/// Which probe an indicator answers on, what [`HealthService::probe`] takes.
+pub use nest_rs_core::ProbeKind;
 
 #[doc(hidden)]
 pub mod __private {

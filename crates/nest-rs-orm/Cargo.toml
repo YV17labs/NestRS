@@ -30,6 +30,10 @@ tokio.workspace = true
 futures-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+# The chance a slug ends by, where a hundred are taken.
+uuid.workspace = true
+# A letter and its accent apart, whichever way a slug's text writes them (UAX #15).
+icu_normalizer.workspace = true
 # What the scratch database of a draft holds, answered as one document.
 serde.workspace = true
 serde_json.workspace = true
@@ -47,8 +51,6 @@ nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 tempfile.workspace = true
-# The key of an entity the suites declare.
-uuid.workspace = true
 
 [lints]
 workspace = true

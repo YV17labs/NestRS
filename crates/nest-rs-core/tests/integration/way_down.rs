@@ -471,6 +471,17 @@ async fn run_child(role: String) -> anyhow::Result<()> {
             tokio::time::sleep(WAITS_FOR).await;
             Ok(())
         }
+        #[cfg(feature = "logging")]
+        "system-unit" => {
+            install_console(&LogSettings::default());
+            let app = crate::system_unit::bound_to(crate::lifecycle::UnitsOnRecord).await;
+            app.system_unit(|| async {
+                println!("{READY}");
+                tokio::time::sleep(WAITS_FOR).await;
+                anyhow::Ok(())
+            })
+            .await
+        }
         other => anyhow::bail!("no child role `{other}`"),
     }
 }
@@ -576,6 +587,22 @@ fn a_command_hears_the_first_signal_and_the_second_exits_at_once_naming_the_comm
     let line = exiting(&printed);
     assert!(line.contains("seed"), "{line}");
     assert!(line.contains("SIGINT"), "{line}");
+}
+
+#[cfg(all(unix, feature = "logging"))]
+#[test]
+fn a_second_signal_while_a_system_unit_runs_exits_at_once_naming_it() {
+    let mut child = ChildProcess::spawn(CHILD_TEST, "system-unit");
+    child.expect_line(READY);
+    child.signal("TERM");
+    child.expect_line("app draining");
+    child.signal("TERM");
+
+    let (code, printed) = child.exit_within(Duration::from_secs(2));
+
+    assert_eq!(code, Some(143), "SIGTERM's code: {printed:#?}");
+    let line = exiting(&printed);
+    assert!(line.contains("lifecycle.system_unit"), "{line}");
 }
 
 #[cfg(all(unix, feature = "logging"))]

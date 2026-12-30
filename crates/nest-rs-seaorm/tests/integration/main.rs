@@ -2,9 +2,9 @@
 //! `expose/`, which mirrors their macro crate's `src/` — their refusals are
 //! trybuild snapshots in `nest-rs-macro-hygiene`'s suite — the pool's refusal
 //! of a server it cannot verify, before any login, the indicator the pool's
-//! module attaches, in `health/`, the unit of work under the
-//! HTTP edge's deadline, a page cursor refused at every edge reading one, and
-//! what a `#[resource]`'s binding answers over a service standing in for the row.
+//! module attaches, the unit of work under the HTTP edge's deadline, a page
+//! cursor refused at every edge reading one, and what a `#[resource]`'s binding
+//! answers over a service standing in for the row.
 //! A server's refusal reaches `Repo` from a Postgres double, so what it hands
 //! out is held to what it prints with no server running; and the occurrence
 //! lock's binding refused before Postgres is reached, in `schedule/`.
@@ -23,8 +23,8 @@ mod database;
 mod error;
 mod expose;
 mod graphql;
-mod health;
 mod http;
+mod indicator;
 mod module;
 mod page;
 mod repo;

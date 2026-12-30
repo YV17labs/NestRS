@@ -112,7 +112,7 @@ mod failover {
     async fn a_queue_runs_on_across_a_failover() {
         let logs = nest_rs_testing::LogCapture::install_global();
         let replica = crate::failover_replica().await;
-        let probed = crate::health::probing().await;
+        let probed = crate::indicator::probing().await;
         let run = crate::this_run();
         for offset in 0..5 {
             crate::push_until_answered(&replica.producer, run + offset).await;
@@ -124,9 +124,9 @@ mod failover {
 
         let before = crate::sentinel_primary().await;
         let frozen = crate::freeze(&before).await;
-        crate::health::assert_down_naming_redis_and_alive(&probed).await;
+        crate::indicator::assert_down_naming_redis_and_alive(&probed).await;
         let after = failed_over_from(&before).await;
-        crate::health::assert_ready_again(&probed).await;
+        crate::indicator::assert_ready_again(&probed).await;
 
         for offset in 5..10 {
             crate::push_until_answered(&replica.producer, run + offset).await;

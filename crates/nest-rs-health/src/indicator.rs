@@ -1,46 +1,13 @@
-//! Health indicator contract: the link-time registry `#[indicators]` fills,
-//! and the container metadata the module opening a resource attaches.
+//! The link-time registry `#[indicators]` fills, and what a probe reports.
 
 use std::any::TypeId;
 use std::borrow::Cow;
-use std::future::Future;
-use std::pin::Pin;
 
-use nest_rs_core::{Container, Module};
+use nest_rs_core::{IndicatorRun, ProbeKind};
 use nest_rs_http::__private::{DocumentedAnswer, DocumentedPayload};
 use nest_rs_http::schemars::JsonSchema;
 use nest_rs_http::{HeaderValue, IntoResponse, Response, StatusCode};
 use serde::Serialize;
-
-/// Which Kubernetes-style probe an indicator participates in.
-///
-/// Exhaustive on purpose: Kubernetes' container probes are these three, so a
-/// caller matches each and never needs a `_` arm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "closed by Kubernetes, whose container probes are these three"
-)]
-pub enum ProbeKind {
-    /// Liveness — is the process healthy enough to keep running?
-    Liveness,
-    /// Readiness — can the process serve traffic right now?
-    Readiness,
-    /// Startup — has the process finished initializing?
-    Startup,
-}
-
-impl ProbeKind {
-    /// The word a line names this probe by.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Liveness => "liveness",
-            Self::Readiness => "readiness",
-            Self::Startup => "startup",
-        }
-    }
-}
 
 /// `up` when the indicator's check returned `Ok`; `down` otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -160,13 +127,6 @@ impl IntoResponse for ProbeReport {
     }
 }
 
-/// The boxed future one indicator check resolves to, borrowing the [`Container`].
-pub type IndicatorFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
-
-/// The check an indicator runs: a function pointer, because `inventory`
-/// submits a [`HealthIndicator`] from a `const` context.
-pub type IndicatorRun = for<'a> fn(&'a Container) -> IndicatorFuture<'a>;
-
 /// One indicator submitted to the link-time registry by `#[indicators]`.
 pub struct HealthIndicator {
     origin: &'static str,
@@ -224,66 +184,3 @@ pub const fn health_indicator(
 }
 
 ::nest_rs_core::inventory::collect!(HealthIndicator);
-
-/// An indicator a module attaches to the container from its `register` — how a
-/// resource the framework opens, once per instance, ships its check: the
-/// module opening the resource attaches it, so no app imports a check of its
-/// own; an `inventory` entry cannot be generic, and metadata is gated by
-/// construction, since only an imported module registers.
-///
-/// Its name is the probe body's key, read off the crate owning the resource
-/// and the instance, never chosen: `seaorm`, `redis`, `redis:cache`,
-/// `storage` — a package's rooted at its crate, `nestrs_acme`. An app's own
-/// indicator keeps its method name through [`indicators`](crate::indicators).
-///
-/// ```
-/// use nest_rs_core::{App, Container, ContainerBuilder, Module, Registering, module};
-/// use nest_rs_health::{HealthModule, HealthService, IndicatorEntry, IndicatorFuture, ProbeKind};
-///
-/// fn ping(_container: &Container) -> IndicatorFuture<'_> {
-///     Box::pin(async { Ok(()) })
-/// }
-///
-/// struct PoolModule;
-///
-/// impl Module for PoolModule {
-///     fn register(builder: ContainerBuilder, _: Registering<Self>) -> ContainerBuilder {
-///         builder.provide_meta(IndicatorEntry::new::<Self>("pool", ProbeKind::Readiness, ping))
-///     }
-/// }
-///
-/// #[module(imports = [HealthModule, PoolModule])]
-/// struct AppModule;
-/// # #[nest_rs_core::main]
-/// # async fn main() -> anyhow::Result<()> {
-/// let app = App::builder().module::<AppModule>().build().await?;
-/// # let health = app.container().get::<HealthService>().expect("HealthModule provides it");
-/// let ready = health.probe(ProbeKind::Readiness).await;
-/// assert!(ready.details.contains_key("pool"));
-/// # Ok(())
-/// # }
-/// ```
-pub struct IndicatorEntry {
-    pub(crate) name: Cow<'static, str>,
-    pub(crate) kind: ProbeKind,
-    /// The module that attached it, as a boot refusal names it.
-    pub(crate) origin: &'static str,
-    pub(crate) run: IndicatorRun,
-}
-
-impl IndicatorEntry {
-    /// The indicator `name` on the `kind` probe, attached by the module `M`
-    /// and answering through `run`.
-    pub fn new<M: Module>(
-        name: impl Into<Cow<'static, str>>,
-        kind: ProbeKind,
-        run: IndicatorRun,
-    ) -> Self {
-        Self {
-            name: name.into(),
-            kind,
-            origin: std::any::type_name::<M>(),
-            run,
-        }
-    }
-}

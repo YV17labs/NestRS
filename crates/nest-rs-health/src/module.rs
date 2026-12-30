@@ -26,7 +26,7 @@ use crate::service::HealthService;
 /// bare. Import it to mount `/health` and let
 /// any reachable provider contribute `#[liveness]`/`#[readiness]`/`#[startup]`
 /// indicators, and any imported module attach an
-/// [`IndicatorEntry`](crate::IndicatorEntry).
+/// [`IndicatorEntry`](nest_rs_core::IndicatorEntry).
 pub struct HealthModule;
 
 impl HealthModule {

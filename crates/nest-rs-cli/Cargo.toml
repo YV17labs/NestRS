@@ -47,6 +47,8 @@ quote.workspace = true
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 # Compiles the docs folder into the binary: the pages `nestrs docs` prints.
 rust-embed.workspace = true
+# `g migration --squash` cuts what `pg_dump` wrote as `migrations!` reads a file.
+nest-rs-codegen.workspace = true
 # `nestrs docs` reads a project's release line off `Cargo.lock`, and asks
 # Cargo's grammar whether the manifest's requirement still admits it.
 semver.workspace = true
@@ -61,14 +63,11 @@ toml_edit.workspace = true
 [dev-dependencies]
 # The doctor's parity tests run the loader it mirrors beside it. Path-only
 # dev-dependencies: they never reach `cargo install`, so the command still links
-# no framework crate, and publishing strips them.
+# nothing an app runs, and publishing strips them.
 nest-rs-config = { path = "../nest-rs-config" }
 # The selector and the prefix a cascade may not name, from the kernel's own
 # constants rather than a literal.
 nest-rs-core = { path = "../nest-rs-core" }
-# `#[instance]` refuses the reserved vocabulary from a list of its own, which
-# a test holds to the one this crate scrapes from `architecture.md`.
-nest-rs-codegen = { path = "../nest-rs-codegen" }
 # `g migration nestrs_outbox` and `g migration nestrs_schedule_claims` place
 # the framework's migrations by the names `nest-rs-seaorm` gives them, which a
 # test reads off each migration itself.

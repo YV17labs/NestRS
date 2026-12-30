@@ -10,6 +10,8 @@ pub struct Migration {
     pub name: &'static str,
     /// Neither part runs in a transaction, and each is one statement at most.
     pub outside: bool,
+    /// Each migration it stands for: a database that holds them all records it, and runs nothing.
+    pub replaces: &'static [&'static str],
     /// What applies it.
     pub up: Part,
     /// What undoes it.

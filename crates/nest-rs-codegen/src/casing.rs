@@ -88,8 +88,7 @@ pub fn camel_case(name: &str) -> String {
 /// Naive English singularization over the last word of a PascalCase name:
 /// `Users` → `User`, `Categories` → `Category`, `Statuses` → `Status`; a word
 /// already singular passes through. `#[crud]` reads a host's resource by it,
-/// and `nestrs g` names an entity by its own copy, which links no framework
-/// crate: a test there holds the two alike.
+/// and `nestrs g` names an entity by it.
 pub fn singular(pascal: &str) -> String {
     let lower = pascal.to_lowercase();
     if let Some(stem) = pascal.get(..pascal.len().saturating_sub(3))

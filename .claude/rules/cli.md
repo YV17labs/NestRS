@@ -150,7 +150,10 @@ runs `crates/seed/src/bin/draft.rs`, then dates, lists and writes what it answer
 nothing where it exits otherwise than 0
 (`decisions/a-migration-is-drafted-from-the-entities.md`). The integration suite holds the
 command to a `cargo` of its own, the e2e suite to a workspace drafted, migrated and drafted
-again. A list of SeaORM's takes the templates' path, unchanged.
+again. `--squash` asks the same binary for a dump, cuts it with the reader `migrations!` has, and
+writes one file in place of the list
+(`decisions/migrations-go-up-and-down.md`, 2026-12-30). A list of SeaORM's takes the templates'
+path, unchanged.
 
 **Scaffolded span targets are app-style** (`features::<snake>`), never
 `nest_rs::*`: generated code is the developer's, not the framework's.

@@ -242,9 +242,9 @@ pub enum Resolution {
 /// helper below takes its environment as an argument.
 #[expect(
     clippy::disallowed_methods,
-    reason = "doctor reports what the process environment holds, without linking the loader"
+    reason = "the CLI reads what the process environment holds, without linking the loader"
 )]
-fn process_env(var: &str) -> Option<OsString> {
+pub(crate) fn process_env(var: &str) -> Option<OsString> {
     std::env::var_os(var)
 }
 
@@ -384,7 +384,7 @@ fn cascade_text(
 /// The environment whose files the loader reads for a `<PREFIX>_ENV` value,
 /// mirroring `nest_rs_config::Environment`: `dev` reads `.env.development`, and
 /// empty, unset or unrecognised read the production files.
-fn cascade_environment(declared: Option<&str>) -> &'static str {
+pub(crate) fn cascade_environment(declared: Option<&str>) -> &'static str {
     match declared.map(str::trim) {
         Some("development" | "dev") => "development",
         Some("staging" | "stage") => "staging",

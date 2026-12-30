@@ -205,6 +205,14 @@ pub enum CliError {
     )]
     NoDraft { path: PathBuf },
 
+    /// A draft asked for in a deployed environment.
+    #[error(
+        "nothing was written: `{variable}` is `{declared}` here, and a draft makes and drops a \
+         database on the server this shell names. Run it where `{variable}` is `development`, or \
+         unset"
+    )]
+    DraftDeployed { variable: String, declared: String },
+
     /// `g migration create_<table>` over a table a registered `create_`
     /// migration creates.
     #[error(

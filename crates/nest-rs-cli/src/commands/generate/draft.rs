@@ -5,11 +5,11 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::migration::next_seq;
-use super::support::finish;
+use crate::commands::doctor::{cascade_environment, process_env};
 use crate::context::NestrsWorkspace;
 use crate::error::{CliError, CliResult, FileAction};
 use crate::migration_list::{MigrationList, add_migrations};
-use crate::scaffold::{Scaffold, rel};
+use crate::scaffold::{Scaffold, rel, rustfmt};
 
 /// What a developer answers to the questions of a draft, each as they typed it.
 #[derive(Debug, Default)]
@@ -76,17 +76,15 @@ pub(super) fn draft(
             path: binary.trim_prefix(&ws.root).to_path_buf(),
         });
     }
+    let variable = format!("{}_ENV", crate::context::env_prefix());
+    let environment = environment(&variable)?;
     let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
     let status = Command::new("cargo")
         .args(["run", "-p", "seed", "--bin", "draft", "--", name, "--into"])
         .arg(folder.path())
         .args(answers.flags())
         .current_dir(&ws.root)
-        // As `db.just` does: the profile whose `.env.development` names the services.
-        .env(
-            format!("{}_ENV", crate::context::env_prefix()),
-            "development",
-        )
+        .env(variable, environment)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -103,6 +101,21 @@ pub(super) fn draft(
             println!();
             write(ws, list, files, dry_run)
         }
+    }
+}
+
+/// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,
+/// the one whose `.env.development` names the services. None of a deployment.
+fn environment(variable: &str) -> CliResult<String> {
+    let declared = process_env(variable).unwrap_or_default();
+    let declared = declared.to_string_lossy().trim().to_owned();
+    match cascade_environment(Some(&declared)) {
+        _ if declared.is_empty() => Ok("development".into()),
+        profile @ ("development" | "test") => Ok(profile.into()),
+        _ => Err(CliError::DraftDeployed {
+            variable: variable.into(),
+            declared,
+        }),
     }
 }
 
@@ -165,9 +178,21 @@ fn write(
     s.edit(ws.migrations_lib(), add_migrations(names.clone()));
     let what = match names.len() {
         1 => "1 migration".to_owned(),
-        several => format!("{several} migrations"),
+        several => format!(
+            "{several} migrations, each applied by itself, so that no table stops being read for \
+             another"
+        ),
     };
-    finish(s, dry_run, &ws.root, &what)?;
+    let mut report = s.apply(dry_run)?;
+    if !dry_run {
+        rustfmt(&report.rust_files());
+    }
+    println!("{} {what}", report.verb("Wrote", "Would write"));
+    // The list holds the names of the files, which are printed already.
+    for (_, added) in &mut report.modified {
+        added.clear();
+    }
+    report.print(&ws.root);
     if dry_run {
         for (name, (_, sql)) in names.iter().zip(&files) {
             println!("\n-- {name}.sql\n{}", sql.trim_end());
@@ -177,7 +202,10 @@ fn write(
     if left.is_empty() {
         println!("Read them, then: nestrs run db up");
     } else {
-        println!("To write first, or the build is refused:");
+        println!(
+            "Left to you: write the SQL, then delete the `-- to write:` note, or the build is \
+             refused:"
+        );
         left.iter().for_each(|line| println!("{line}"));
         println!("Then: nestrs run db up");
     }

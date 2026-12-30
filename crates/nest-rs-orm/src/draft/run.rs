@@ -84,7 +84,7 @@ async fn whole(
             "a draft makes and drops a database on this server, and this process is in {}",
             process.as_str()
         );
-        return Err(Ended::unwritten(why).with("to_go_on", "nestrs g migration <name>"));
+        return Err(Ended::unwritten(why));
     }
     if entities.is_empty() {
         return Err(Ended::unwritten(

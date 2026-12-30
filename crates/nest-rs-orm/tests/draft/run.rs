@@ -166,7 +166,7 @@ async fn it_refuses_a_deployed_environment_before_it_dials() {
     assert_eq!(
         printed,
         "ERROR nothing was written\n      why        a draft makes and drops a database on this \
-         server, and this process is in production\n      to go on   nestrs g migration <name>\n"
+         server, and this process is in production\n"
     );
     assert_eq!(drafts.files(), []);
 }

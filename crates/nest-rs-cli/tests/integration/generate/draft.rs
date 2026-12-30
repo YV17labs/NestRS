@@ -161,14 +161,21 @@ fn a_draft_is_dated_listed_and_written_as_the_app_drafted_it() {
             "\n    \"20260101_000000_init\", // the first\n    \"{add}\",\n    \"{fill}\",\n"
         ))
     );
-    let report = "Post.slug: no column \"slug\"; added\n\nWrote 2 migrations\n";
-    assert!(said.starts_with(report), "{said}");
-    let last = format!(
-        "To write first, or the build is refused:\n  \
-         crates/migrations/sql/{fill}.sql:1: the slug of each row\n\
-         Then: nestrs run db up\n"
+    assert_eq!(
+        said,
+        format!(
+            "Post.slug: no column \"slug\"; added\n\n\
+             Wrote 2 migrations, each applied by itself, so that no table stops being read for \
+             another\n  \
+             + crates/migrations/sql/{add}.sql\n  \
+             + crates/migrations/sql/{fill}.sql\n  \
+             ~ crates/migrations/src/lib.rs\n\
+             Left to you: write the SQL, then delete the `-- to write:` note, or the build is \
+             refused:\n  \
+             crates/migrations/sql/{fill}.sql:1: the slug of each row\n\
+             Then: nestrs run db up\n"
+        )
     );
-    assert!(said.ends_with(&last), "{said}");
 }
 
 #[test]
@@ -232,11 +239,29 @@ fn nothing_is_written_where_the_app_drafts_nothing_refuses_or_is_only_asked_to_s
 }
 
 #[test]
-fn the_app_drafts_in_development_under_the_prefix_the_process_names() {
-    let workspace = Workspace::new("", &[], 0);
-    let env = [(ENV_PREFIX_VAR, "ACME"), ("ACME_ENV", "production")];
-    assert!(workspace.run(&["add_slug"], &env).status.success());
-    assert_eq!(workspace.given()[1], "development");
+fn the_app_drafts_in_development_and_never_where_the_shell_names_a_deployment() {
+    for (declared, given) in [
+        (None, "development"),
+        (Some(""), "development"),
+        (Some("dev"), "development"),
+        (Some("test"), "test"),
+    ] {
+        let workspace = Workspace::new("", &[], 0);
+        let mut env = vec![(ENV_PREFIX_VAR, "ACME")];
+        env.extend(declared.map(|declared| ("ACME_ENV", declared)));
+        assert!(workspace.run(&["add_slug"], &env).status.success());
+        assert_eq!(workspace.given()[1], given, "{declared:?}");
+    }
+    for declared in ["production", "prod", "staging", "live"] {
+        let workspace = Workspace::new("", &DRAFTS, 0);
+        let env = [(ENV_PREFIX_VAR, "ACME"), ("ACME_ENV", declared)];
+        let output = workspace.run(&["add_slug"], &env);
+        assert!(!output.status.success(), "{declared}");
+        let said = String::from_utf8_lossy_owned(output.stderr);
+        let why = format!("nothing was written: `ACME_ENV` is `{declared}` here");
+        assert!(said.contains(&why), "{said}");
+        assert!(!workspace.dir.path().join("given").exists(), "the app ran");
+    }
 }
 
 #[test]

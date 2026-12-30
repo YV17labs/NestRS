@@ -61,6 +61,7 @@ pub struct Alone<'a>(PhantomData<&'a ()>);
 
 macro_rules! beside_what_it_embeds {
     ($(($($member:ident)+)),+) => {$(
+        #[diagnostic::do_not_recommend]
         impl<E: Exposable, $($member),+> Exposes for (E, $($member,)+)
         where
             Self: Complete<E, E::Row>,

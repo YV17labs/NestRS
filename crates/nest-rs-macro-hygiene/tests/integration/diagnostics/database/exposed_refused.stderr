@@ -4,13 +4,13 @@ error: #[entity] takes no condition on a field: what is stored is the same in ev
 24 |     #[cfg_attr(windows, expose)]
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: #[expose] on `Post` says nothing: write it on each field that goes out
+error: #[expose] on `Post` says nothing: write it on each field that goes out; here it takes `graphql` and `complex`
  --> tests/integration/diagnostics/database/exposed_refused.rs:9:1
   |
 9 | #[expose]
   | ^^^^^^^^^
 
-error: unknown #[expose] argument `input`; expected `embed` or `nullable`
+error: unknown #[expose] argument `input`; expected `complexity`, `embed` or `nullable`
   --> tests/integration/diagnostics/database/exposed_refused.rs:15:14
    |
 15 |     #[expose(input(create))]
@@ -117,6 +117,36 @@ error: #[expose] `embed`: `readers` and `banned` are both `HasMany<User>`, which
    |
 60 |     pub banned: HasMany<User>,
    |         ^^^^^^
+
+error: #[expose] `complex`: it opens the GraphQL object to your own fields, and only `graphql` makes one — add `graphql`, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:64:10
+   |
+64 | #[expose(complex)]
+   |          ^^^^^^^
+
+error: #[expose] `complexity`: only a GraphQL object is weighed, and `Comment` is none — write `#[expose(graphql)]` on it, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:66:27
+   |
+66 |     #[expose(complexity = 3)]
+   |                           ^
+
+error: #[expose] `graphql`: no field of `Draft` goes out — write `#[expose]` on each that does, or take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:71:10
+   |
+71 | #[expose(graphql)]
+   |          ^^^^^^^
+
+error: unknown #[expose] argument `name`; expected `complex` or `graphql`
+  --> tests/integration/diagnostics/database/exposed_refused.rs:77:10
+   |
+77 | #[expose(name = "Label")]
+   |          ^^^^
+
+error: #[expose] `complexity`: what an embedded relation costs is read with its row, and each of its fields says its own: take it off
+  --> tests/integration/diagnostics/database/exposed_refused.rs:89:34
+   |
+89 |     #[expose(embed, complexity = 3)]
+   |                                  ^
 
 warning: unused imports: `BelongsTo`, `HasMany`, `HasOne`, and `Json`
  --> tests/integration/diagnostics/database/exposed_refused.rs:4:36

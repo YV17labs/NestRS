@@ -10,13 +10,16 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::ParseStream;
 use syn::spanned::Spanned as _;
-use syn::{Attribute, Field, ItemStruct, LitStr, Meta, Type, Visibility};
+use syn::{Attribute, Expr, Field, ItemStruct, LitStr, Meta, Type, Visibility};
 
 use crate::entity::{Column, derived, place, quiet, taken};
 use crate::relation::{self, Kind};
 
 /// Every key `#[expose]` takes on a field.
-const FIELD: Grammar = Grammar::new("expose", &["embed", "nullable"]);
+const FIELD: Grammar = Grammar::new("expose", &["complexity", "embed", "nullable"]);
+
+/// Every key it takes on the struct.
+const STRUCT: Grammar = Grammar::new("expose", &["complex", "graphql"]);
 
 /// What a field a grant may withhold says of itself in every schema.
 const WITHHOLDABLE: &str =
@@ -26,6 +29,10 @@ const WITHHOLDABLE: &str =
 pub(crate) struct Exposure {
     /// In the order the entity declares them.
     fields: Vec<Exposed>,
+    /// Whether it is a GraphQL object too.
+    graphql: bool,
+    /// Whether the app adds fields of its own to that object.
+    complex: bool,
 }
 
 /// A field marked `#[expose]`.
@@ -39,6 +46,8 @@ struct Exposed {
     embed: Option<Span>,
     /// Where `nullable` is written.
     nullable: Option<Span>,
+    /// What GraphQL counts for it.
+    complexity: Option<Expr>,
 }
 
 /// What an exposed field is written as.
@@ -56,17 +65,36 @@ impl Exposure {
     pub(crate) fn take(item: &mut ItemStruct, refusals: &mut Refusals) -> Self {
         let entity = item.ident.clone();
         no_wire_derived(&item.attrs, &entity, refusals);
-        for attr in taken(&mut item.attrs, "expose", refusals) {
-            let why = format!(
-                "#[expose] on `{}` says nothing: write it on each field that goes out",
-                entity.unraw()
-            );
-            refusals.push(syn::Error::new_spanned(attr, why));
-        }
+        let marks = taken(&mut item.attrs, "expose", refusals);
+        let (graphql, complex) = marks.first().map_or((None, None), |mark| {
+            on_the_struct(mark, &entity, cfg!(feature = "graphql"), refusals)
+        });
         let fields = item.fields.iter_mut();
         let fields = fields.filter_map(|field| Exposed::take(field, &entity, refusals));
+        let fields: Vec<_> = fields.collect();
+        let entity = entity.unraw();
+        if let (Some(at), true) = (graphql, fields.is_empty()) {
+            let why = format!(
+                "{}: no field of `{entity}` goes out — write `#[expose]` on each that does, or \
+                 take it off",
+                site("expose", Some("graphql"))
+            );
+            refusals.push(syn::Error::new(at, why));
+        }
+        if graphql.is_none() {
+            for weighed in fields.iter().filter_map(|field| field.complexity.as_ref()) {
+                let why = format!(
+                    "{}: only a GraphQL object is weighed, and `{entity}` is none — write \
+                     `#[expose(graphql)]` on it, or take it off",
+                    site("expose", Some("complexity"))
+                );
+                refusals.push(syn::Error::new_spanned(weighed, why));
+            }
+        }
         Self {
-            fields: fields.collect(),
+            fields,
+            graphql: graphql.is_some(),
+            complex: complex.is_some(),
         }
     }
 
@@ -140,11 +168,15 @@ impl Exposure {
         let (entity, vis) = (&item.ident, &item.vis);
         let name = entity.unraw().to_string();
         let docs = item.attrs.iter().filter(|attr| attr.path().is_ident("doc"));
+        let table = quote! {
+            <#entity as ::nest_rs_database::__private::Entity>::info().table.name()
+        };
+        let object = self.graphql.then_some(&table);
         let (mut fields, mut schemas, mut values) = (vec![], vec![], vec![]);
         let (mut serialized, mut answered) = (vec![], vec![]);
         for field in &self.fields {
             let written = if field.embed.is_some() {
-                field.embedded(entity)
+                field.embedded(entity, object)
             } else {
                 let Some(place) = place(columns, &field.ident) else {
                     continue;
@@ -153,7 +185,7 @@ impl Exposure {
                 if !column.is_of_the_key() && !field.is_withholdable(column) {
                     answered.push(&column.name);
                 }
-                field.column(column, exposed)
+                field.column(column, exposed, object)
             };
             fields.push(written.field);
             schemas.extend(written.schema);
@@ -179,20 +211,45 @@ impl Exposure {
         };
         let exposes = exposes(entity, exposed, embedded.is_empty());
         let width = self.fields.len();
-        let table = quote! {
-            <#entity as ::nest_rs_database::__private::Entity>::info().table.name()
+        let (object, object_says, skip) = if self.graphql {
+            let complex = self.complex.then(|| quote!(, complex));
+            (
+                quote!(::nest_rs_orm::__private::async_graphql::SimpleObject,),
+                quote! {
+                    #[graphql(
+                        crate = "::nest_rs_orm::__private::async_graphql",
+                        name = #name
+                        #complex
+                    )]
+                },
+                quote!(#[graphql(skip)]),
+            )
+        } else {
+            (quote!(), quote!(), quote!())
         };
+        let no_object = (cfg!(feature = "graphql") && !self.graphql).then(|| {
+            let asked = quote!(::nest_rs_orm::__private::AnExposedRowIsNoObject<#exposed>);
+            let row = quote!(::nest_rs_orm::__private::StoredRow);
+            no_object(
+                exposed,
+                &quote!(for<'__row> #row<'__row>: #asked),
+                &quote!(<#row<'static> as #asked>::refused()),
+            )
+        });
         quote! {
             #(#docs)*
             #[derive(
                 ::core::clone::Clone,
                 ::core::fmt::Debug,
                 ::nest_rs_orm::__private::schemars::JsonSchema,
+                #object
             )]
             #[schemars(crate = "::nest_rs_orm::__private::schemars", rename = #name)]
+            #object_says
             #vis struct #exposed {
                 #(#fields,)*
                 #[schemars(skip)]
+                #skip
                 __judged: ::nest_rs_orm::__private::Judged,
             }
 
@@ -218,6 +275,8 @@ impl Exposure {
             }
 
             #exposes
+
+            #no_object
 
             // Every key is written, a withheld one as `null`, once the row proved that it answers
             // the caller being written for.
@@ -273,16 +332,16 @@ impl Exposed {
     fn take(field: &mut Field, of: &Ident, refusals: &mut Refusals) -> Option<Self> {
         let marks = taken(&mut field.attrs, "expose", refusals);
         let (mark, ident) = (marks.first()?, field.ident.clone()?);
-        let (mut embed, mut nullable, mut whole) = (None, None, true);
+        let (mut embed, mut nullable, mut complexity, mut whole) = (None, None, None, true);
         // Bare, it says the whole of it.
         if !matches!(mark.meta, Meta::Path(_)) {
             refusals.handle(mark.parse_args_with(|input: ParseStream<'_>| {
                 parse_each(&FIELD, input, &mut whole, |arg| {
-                    let said = match arg.key() {
-                        "embed" => &mut embed,
-                        _ => &mut nullable,
-                    };
-                    *said = Some(arg.ident().span());
+                    match arg.key() {
+                        "complexity" => complexity = Some(arg.expr()?),
+                        "embed" => embed = Some(arg.ident().span()),
+                        _ => nullable = Some(arg.ident().span()),
+                    }
                     Ok(())
                 })
             }));
@@ -306,6 +365,14 @@ impl Exposed {
                         site("expose", Some("nullable"))
                     );
                     refusals.push(syn::Error::new(at, why));
+                }
+                if let Some(weighed) = &complexity {
+                    let why = format!(
+                        "{}: what an embedded relation costs is read with its row, and each of \
+                         its fields says its own: take it off",
+                        site("expose", Some("complexity"))
+                    );
+                    refusals.push(syn::Error::new_spanned(weighed, why));
                 }
             }
             (false, Some(at)) => {
@@ -333,11 +400,26 @@ impl Exposed {
             ident,
             embed,
             nullable,
+            complexity,
         })
     }
 
-    /// It as a column, `column`, of the struct `exposed`.
-    fn column(&self, column: &Column, exposed: &Ident) -> Written {
+    /// What GraphQL reads of it, `table` naming the entity's and `key` saying whether it is of its
+    /// key: the row it is of answers it to whom the row was judged for, and to no other.
+    fn on_graphql(&self, table: &TokenStream, key: bool) -> TokenStream {
+        let complexity = self.complexity.iter();
+        quote! {
+            #(#[graphql(complexity = #complexity)])*
+            #[graphql(
+                guard = ::nest_rs_orm::__private::judged_field(self.__judged, #table, #key)
+            )]
+        }
+    }
+
+    /// It as a column, `column`, of the struct `exposed`, where that is a GraphQL object one of
+    /// `object`, the name of its table.
+    fn column(&self, column: &Column, exposed: &Ident, object: Option<&TokenStream>) -> Written {
+        let graphql = object.map(|table| self.on_graphql(table, column.is_of_the_key()));
         let (ident, vis, name) = (&self.ident, &self.vis, quiet(&self.ident));
         let at = Span::call_site().located_at(self.ty.span());
         let (column_name, wire, docs) = (&column.name, self.wire(at), self.docs(column));
@@ -348,7 +430,7 @@ impl Exposed {
             let by = format!("{exposed}::{schema}");
             let ty = quote_spanned!(at=> ::core::option::Option<#wire>);
             return Written {
-                field: quote!(#(#docs)* #[schemars(schema_with = #by)] #vis #name: #ty),
+                field: quote!(#(#docs)* #graphql #[schemars(schema_with = #by)] #vis #name: #ty),
                 schema: Some(quote! {
                     #[doc(hidden)]
                     fn #schema(
@@ -366,7 +448,7 @@ impl Exposed {
             quote!(#name: #value)
         };
         Written {
-            field: quote!(#(#docs)* #vis #name: #wire),
+            field: quote!(#(#docs)* #graphql #vis #name: #wire),
             schema: None,
             value,
         }
@@ -374,12 +456,16 @@ impl Exposed {
 
     /// It as a relation of `entity`: each row it reaches, as its reader may see it. One they may
     /// not read is not there, and none is where they may not read the column it goes by.
-    fn embedded(&self, entity: &Ident) -> Written {
+    fn embedded(&self, entity: &Ident, object: Option<&TokenStream>) -> Written {
+        // How many there are says something of the row, so it is guarded as a column is.
+        let graphql = object.map(|table| self.on_graphql(table, false));
         let (vis, name, docs) = (&self.vis, quiet(&self.ident), &self.docs);
         let ((at, kind, to), local) = (self.relation(), self.local());
         let exposable = quote_spanned!(at=> <#to as ::nest_rs_orm::__private::Exposable>);
         Written {
-            field: quote_spanned!(at=> #(#docs)* #vis #name: #kind::Added<#exposable::Exposed>),
+            field: quote_spanned!(at=>
+                #(#docs)* #graphql #vis #name: #kind::Added<#exposable::Exposed>
+            ),
             schema: None,
             value: quote_spanned! {at=>
                 #name: if judgement.shows(entity, <#entity>::#name.__nestrs_near()) {
@@ -441,6 +527,52 @@ impl Exposed {
     }
 }
 
+/// Where `graphql` and `complex` are written in `mark`, the `#[expose]` of the struct `entity`,
+/// `enabled` saying whether this build knows what a GraphQL object is.
+fn on_the_struct(
+    mark: &Attribute,
+    entity: &Ident,
+    enabled: bool,
+    refusals: &mut Refusals,
+) -> (Option<Span>, Option<Span>) {
+    let (mut graphql, mut complex, mut whole) = (None, None, true);
+    if matches!(mark.meta, Meta::Path(_)) {
+        let why = format!(
+            "#[expose] on `{}` says nothing: write it on each field that goes out; here it takes \
+             `graphql` and `complex`",
+            entity.unraw()
+        );
+        refusals.push(syn::Error::new_spanned(mark, why));
+        return (None, None);
+    }
+    refusals.handle(mark.parse_args_with(|input: ParseStream<'_>| {
+        parse_each(&STRUCT, input, &mut whole, |arg| {
+            let said = match arg.key() {
+                "graphql" => &mut graphql,
+                _ => &mut complex,
+            };
+            *said = Some(arg.ident().span());
+            Ok(())
+        })
+    }));
+    if let (true, None, Some(at)) = (whole, graphql, complex) {
+        let why = format!(
+            "{}: it opens the GraphQL object to your own fields, and only `graphql` makes one — \
+             add `graphql`, or take it off",
+            site("expose", Some("complex"))
+        );
+        refusals.push(syn::Error::new(at, why));
+    }
+    if let (Some(at), false) = (graphql, enabled) {
+        let why = format!(
+            "{}: it needs the `graphql` feature of `nest-rs-orm`, which this build does not enable",
+            site("expose", Some("graphql"))
+        );
+        refusals.push(syn::Error::new(at, why));
+    }
+    (graphql, complex)
+}
+
 /// How `.expose()` takes a row of `entity`, `whole` saying that it embeds nothing.
 fn exposes(entity: &Ident, exposed: &Ident, whole: bool) -> TokenStream {
     let private = quote!(::nest_rs_orm::__private);
@@ -498,6 +630,35 @@ fn no_wire_derived(attrs: &[Attribute], entity: &Ident, refusals: &mut Refusals)
     }
 }
 
+/// The impl of async-graphql's `OutputType` on `row`, met by nothing: `bound` says why, and
+/// `refused` stands for each body.
+fn no_object(row: &Ident, bound: &TokenStream, refused: &TokenStream) -> TokenStream {
+    let root = quote!(::nest_rs_orm::__private::async_graphql);
+    quote! {
+        #[doc(hidden)]
+        impl #root::OutputType for #row where #bound {
+            fn type_name() -> ::std::borrow::Cow<'static, str> {
+                #refused
+            }
+
+            fn create_type_info(_: &mut #root::registry::Registry) -> ::std::string::String {
+                #refused
+            }
+
+            // No `async fn`, which would hold the row, and rustc would first say that what
+            // refuses it cannot be sent.
+            fn resolve(
+                &self,
+                _: &#root::ContextSelectionSet<'_>,
+                _: &#root::Positioned<#root::parser::types::Field>,
+            ) -> impl ::core::future::Future<Output = #root::ServerResult<#root::Value>>
+            + ::core::marker::Send {
+                async { #refused }
+            }
+        }
+    }
+}
+
 /// The impl of every trait that carries a row across a wire, on `entity`, bounded on what nothing
 /// meets: using one reports the bound's sentence, which names `exposed`, and writing another
 /// overlaps it. Hidden, since its page would read a refusal as something it does.
@@ -506,6 +667,42 @@ fn refused_wires(entity: &Ident, exposed: &TokenStream) -> TokenStream {
     let answer = quote!(#private::AStoredRowCrossesNoWire<fn(#entity) -> #exposed>);
     let bound = quote!(for<'__row> #private::StoredRow<'__row>: #answer);
     let refused = quote!(<#private::StoredRow<'static> as #answer>::refused());
+    // async-graphql's two, under this crate's feature and not the entity's key, which a row needs
+    // none of to be answered.
+    let graphql = cfg!(feature = "graphql").then(|| {
+        let root = quote!(#private::async_graphql);
+        let answered = no_object(entity, &bound, &refused);
+        quote! {
+            #answered
+
+            #[doc(hidden)]
+            impl #root::InputType for #entity where #bound {
+                type RawValueType = Self;
+
+                fn type_name() -> ::std::borrow::Cow<'static, str> {
+                    #refused
+                }
+
+                fn create_type_info(_: &mut #root::registry::Registry) -> ::std::string::String {
+                    #refused
+                }
+
+                fn parse(
+                    _: ::core::option::Option<#root::Value>,
+                ) -> #root::InputValueResult<Self> {
+                    #refused
+                }
+
+                fn to_value(&self) -> #root::Value {
+                    #refused
+                }
+
+                fn as_raw_value(&self) -> ::core::option::Option<&Self::RawValueType> {
+                    #refused
+                }
+            }
+        }
+    });
     quote! {
         #[doc(hidden)]
         impl #private::serde::Serialize for #entity where #bound {
@@ -538,5 +735,33 @@ fn refused_wires(entity: &Ident, exposed: &TokenStream) -> TokenStream {
                 #refused
             }
         }
+
+        #graphql
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+
+    #[test]
+    fn a_build_without_graphql_names_the_feature_it_lacks() {
+        let said = |enabled| {
+            let mut refusals = Refusals::default();
+            let mark: Attribute = parse_quote!(#[expose(graphql)]);
+            let (graphql, _) = on_the_struct(&mark, &parse_quote!(Post), enabled, &mut refusals);
+            assert!(graphql.is_some(), "it is read either way");
+            refusals.finish().err().map(|refused| refused.to_string())
+        };
+        assert_eq!(said(true), None);
+        assert_eq!(
+            said(false).as_deref(),
+            Some(
+                "#[expose] `graphql`: it needs the `graphql` feature of `nest-rs-orm`, which this \
+                 build does not enable"
+            )
+        );
     }
 }

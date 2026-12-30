@@ -198,6 +198,8 @@ mod sql;
 mod statement;
 #[cfg(feature = "postgres")]
 mod stored_as;
+#[cfg(feature = "graphql")]
+mod stored_on_graphql;
 #[cfg(feature = "postgres")]
 mod subject;
 #[cfg(feature = "postgres")]
@@ -231,6 +233,8 @@ mod url;
 mod value;
 #[cfg(feature = "postgres")]
 mod wire_id;
+#[cfg(feature = "graphql")]
+mod wire_scalar;
 #[cfg(feature = "postgres")]
 mod wire_type;
 
@@ -260,6 +264,8 @@ pub mod __private {
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 
+    #[cfg(feature = "graphql")]
+    pub use crate::stored_on_graphql::StoredOnGraphql;
     #[cfg(feature = "postgres")]
     pub use crate::{
         asked_columns::AskedColumns,

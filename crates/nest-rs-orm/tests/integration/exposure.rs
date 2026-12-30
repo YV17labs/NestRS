@@ -4,6 +4,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use async_graphql::SimpleObject;
 use nest_rs_authz::__private::{JudgedRow, RowRules, install_ability};
 use nest_rs_authz::{Delete, Manage, Read, Update};
 use nest_rs_core::{Secret, output, wire_enum};
@@ -20,14 +21,14 @@ use uuid::Uuid;
 use crate::blog::ability;
 
 #[column_enum]
-#[wire_enum]
-enum Mood {
+#[wire_enum(graphql)]
+pub(crate) enum Mood {
     Glad,
     VerySad,
 }
 
 #[column_type(String)]
-struct Email(String);
+pub(crate) struct Email(String);
 
 impl From<String> for Email {
     fn from(text: String) -> Self {
@@ -36,20 +37,21 @@ impl From<String> for Email {
 }
 
 #[column_type(Uuid)]
-struct BadgeId(Uuid);
+pub(crate) struct BadgeId(Uuid);
 
 /// Where one lives.
 #[output]
 #[column_group]
-struct Address {
+#[derive(SimpleObject)]
+pub(crate) struct Address {
     street: String,
     city: Option<String>,
 }
 
 /// What one asked for.
 #[output]
-#[derive(Clone, Debug, Deserialize)]
-struct Preferences {
+#[derive(Clone, Debug, Deserialize, SimpleObject)]
+pub(crate) struct Preferences {
     theme: String,
 }
 
@@ -57,7 +59,8 @@ struct Preferences {
 ///
 /// None is left out but the hidden ones.
 #[entity]
-struct Sample {
+#[expose(graphql)]
+pub(crate) struct Sample {
     #[expose]
     id: Uuid,
     hidden: String,
@@ -133,7 +136,7 @@ fn address(city: Option<&str>) -> Address {
 
 const ID: Uuid = Uuid::from_u128(0x0192_0000_0000_7000_8000_0000_0000_01a1);
 
-fn sample() -> Sample {
+pub(crate) fn sample() -> Sample {
     Sample {
         id: ID,
         hidden: "hidden".into(),
@@ -172,7 +175,7 @@ fn sample() -> Sample {
 }
 
 /// What `body` answers where `rules` are its caller's.
-async fn under<T>(rules: impl FnOnce(&mut RowRules<'_>), body: impl FnOnce() -> T) -> T {
+pub(crate) async fn under<T>(rules: impl FnOnce(&mut RowRules<'_>), body: impl FnOnce() -> T) -> T {
     install_ability(Arc::new(ability(rules)), async { body() }).await
 }
 
@@ -284,7 +287,8 @@ async fn a_list_and_an_option_go_out_as_their_rows_do() {
 
 /// Goes by its key to its writer and to what follows it, and by its code to its copies.
 #[entity]
-struct Piece {
+#[expose(graphql)]
+pub(crate) struct Piece {
     #[expose]
     id: i64,
     #[expose]
@@ -302,7 +306,8 @@ struct Piece {
 }
 
 #[entity]
-struct Writer {
+#[expose(graphql)]
+pub(crate) struct Writer {
     #[expose]
     id: i64,
     #[expose(nullable)]
@@ -310,22 +315,24 @@ struct Writer {
 }
 
 #[entity]
-struct Copy {
+#[expose(graphql)]
+pub(crate) struct Copy {
     #[expose]
     id: i64,
     code: String,
 }
 
 #[entity]
-struct Sequel {
+#[expose(graphql)]
+pub(crate) struct Sequel {
     #[expose]
     id: i64,
     piece_id: i64,
 }
 
-type ReadPiece = (Piece, Option<Writer>, Vec<Copy>, Option<Sequel>);
+pub(crate) type ReadPiece = (Piece, Option<Writer>, Vec<Copy>, Option<Sequel>);
 
-fn piece() -> ReadPiece {
+pub(crate) fn piece() -> ReadPiece {
     let writer = Writer {
         id: 1,
         name: "ada".into(),

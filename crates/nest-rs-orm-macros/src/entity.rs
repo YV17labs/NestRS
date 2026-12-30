@@ -65,6 +65,12 @@ fn expand(args: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
         unconditional("entity", "a field", &field.attrs, &mut refusals);
     }
     underived("entity", &["Clone", "Debug"], &item.attrs, &mut refusals);
+    let on_the_struct = item
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg_attr"));
+    let on_the_struct: Vec<_> = on_the_struct.cloned().collect();
+    unconditional("entity", "what goes out", &on_the_struct, &mut refusals);
     let exposure = Exposure::take(&mut item, &mut refusals);
     let fields = relation::take(&mut item);
     let columns = columns(&mut item, &mut refusals);

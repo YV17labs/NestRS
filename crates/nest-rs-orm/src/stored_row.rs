@@ -18,5 +18,16 @@ pub trait AStoredRowCrossesNoWire<Reply> {
     fn refused() -> !;
 }
 
+/// The same, asked of an exposed row whose entity says no `#[expose(graphql)]`.
+#[cfg(feature = "graphql")]
+#[diagnostic::on_unimplemented(
+    message = "`{Exposed}` is no GraphQL object: write `#[expose(graphql)]` on its entity",
+    label = "a schema has no type for it"
+)]
+pub trait AnExposedRowIsNoObject<Exposed> {
+    /// Stands for the body of the impl.
+    fn refused() -> !;
+}
+
 /// What a row whose entity marks no field `#[expose]` goes out as.
 pub struct NothingExposed;

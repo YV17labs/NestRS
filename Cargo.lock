@@ -459,11 +459,13 @@ dependencies = [
  "num-traits",
  "pin-project-lite",
  "regex",
+ "rust_decimal",
  "serde",
  "serde_json",
  "serde_urlencoded",
  "static_assertions_next",
  "thiserror 2.0.24",
+ "time",
  "tokio",
  "uuid",
 ]
@@ -3242,6 +3244,8 @@ name = "nest-rs-database"
 version = "7.0.0"
 dependencies = [
  "anyhow",
+ "async-graphql",
+ "chrono",
  "figment",
  "futures-util",
  "jiff 1.1.1",
@@ -3744,6 +3748,7 @@ name = "nest-rs-orm"
 version = "7.0.0"
 dependencies = [
  "anyhow",
+ "async-graphql",
  "aws-lc-rs",
  "futures-util",
  "icu_normalizer",
@@ -3752,6 +3757,7 @@ dependencies = [
  "nest-rs-config",
  "nest-rs-core",
  "nest-rs-database",
+ "nest-rs-graphql",
  "nest-rs-orm",
  "nest-rs-orm-macros",
  "nest-rs-testing",

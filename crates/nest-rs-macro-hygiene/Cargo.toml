@@ -73,7 +73,7 @@ tracing.workspace = true
 # What no umbrella feature turns on, or re-exports, before the framework's own ORM is
 # handed to apps; the three leave with that change.
 nest-rs-database = { path = "../nest-rs-database", features = ["postgres"] }
-nest-rs-orm = { path = "../nest-rs-orm" }
+nest-rs-orm = { path = "../nest-rs-orm", features = ["graphql"] }
 nest-rs-orm-macros = { path = "../nest-rs-orm-macros" }
 
 [lints]

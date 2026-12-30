@@ -1,10 +1,11 @@
-//! Mirror of `src/judged.rs`: a wire row judged where `#[expose]`'s conversion
-//! builds it, through the real decorator, on a real route and a real schema — no
-//! database, every row built from a whole `Model` as a `Repo` read hands it over.
+//! Mirror of `src/judged.rs`: a wire row judged where `.expose()` builds it, through
+//! the real decorator, on a real route and a real schema — no database, every row
+//! built whole, as a `Repo` read hands it over.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nest_rs_authz::{AbilityBuilder, Action, Read, Update};
+use nest_rs_authz::__private::RowRules;
+use nest_rs_authz::{AbilityBuilder, Read, Update};
 use nest_rs_core::{Layer, async_trait, injectable, module};
 use nest_rs_events::{EventBus, EventsModule, listeners};
 use nest_rs_graphql::async_graphql::futures_util::stream::{self, Stream, StreamExt};
@@ -15,52 +16,40 @@ use nest_rs_graphql::{GraphqlModule, GraphqlView, operations, resolver};
 use nest_rs_guards::{Denial, GlobalGuards, Guard, GuardFor};
 use nest_rs_http::{EndpointGuards, HttpView, Json, StatusCode, controller, routes};
 use nest_rs_mcp::{McpError, mcp, tools};
+use nest_rs_orm::__private::Expose;
+use nest_rs_orm_macros::entity;
 use nest_rs_testing::TestApp;
 use nest_rs_ws::{WsClient, gateway, messages};
 
 /// A member of an org: its name every reply reads, its email and nickname a grant
 /// may withhold, its password hash no reply ever holds.
-pub(crate) mod member {
-    use nest_rs_seaorm::expose;
-    use sea_orm::entity::prelude::*;
-
-    #[expose(name = "Member", graphql, complex)]
-    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
-    #[sea_orm(table_name = "members")]
-    pub(crate) struct Model {
-        #[sea_orm(primary_key)]
-        #[expose]
-        pub id: i32,
-        #[expose]
-        pub org_id: i32,
-        #[expose]
-        pub name: String,
-        #[expose(nullable)]
-        pub email: String,
-        #[expose]
-        pub nickname: Option<String>,
-        pub password_hash: String,
-    }
-
-    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-    pub(crate) enum Relation {}
-
-    impl ActiveModelBehavior for ActiveModel {}
-
-    /// Member `id` of org `org_id`, every column filled.
-    pub(crate) fn row(id: i32, org_id: i32) -> Model {
-        Model {
-            id,
-            org_id,
-            name: format!("member {id}"),
-            email: format!("member{id}@example.test"),
-            nickname: Some(format!("m{id}")),
-            password_hash: "$argon2id$secret".into(),
-        }
-    }
+#[entity]
+#[expose(graphql, complex)]
+pub(crate) struct Member {
+    #[expose]
+    pub id: i32,
+    #[expose]
+    pub org_id: i32,
+    #[expose]
+    pub name: String,
+    #[expose(nullable)]
+    pub email: String,
+    #[expose]
+    pub nickname: Option<String>,
+    pub password_hash: String,
 }
 
-use member::Member;
+/// Member `id` of org `org_id`, every column filled.
+pub(crate) fn row(id: i32, org_id: i32) -> Member {
+    Member {
+        id,
+        org_id,
+        name: format!("member {id}"),
+        email: format!("member{id}@example.test"),
+        nickname: Some(format!("m{id}")),
+        password_hash: "$argon2id$secret".into(),
+    }
+}
 
 /// What no reply may ever hold, whichever shape carries the row.
 const WITHHELD: [&str; 3] = ["member1@example.test", "m1", "$argon2id$secret"];
@@ -71,38 +60,24 @@ const WITHHELD: [&str; 3] = ["member1@example.test", "m1", "$argon2id$secret"];
 /// ids and names; anyone else reads nothing.
 fn ability_of(role: &str) -> nest_rs_authz::Ability {
     let mut ab = AbilityBuilder::new();
+    let mut rules = RowRules::of(&mut ab);
+    let named = (Member::id, Member::org_id, Member::name);
     match role {
-        "admin" => {
-            ab.can(Action::Read, member::Entity);
-        }
+        "admin" => drop(rules.can(Read, Member)),
         "member" => {
-            ab.can(Action::Read, member::Entity).fields([
-                member::Column::Id,
-                member::Column::OrgId,
-                member::Column::Name,
-            ]);
-            ab.can(Action::Read, member::Entity)
-                .when(|p| p.eq(member::Column::Id, 1));
+            rules.can(Read, Member).fields(named);
+            rules.can(Read, Member).when(Member::id.eq(1));
         }
-        "peer" => {
-            ab.can(Action::Read, member::Entity)
-                .when(|p| p.eq(member::Column::OrgId, 1))
-                .fields([
-                    member::Column::Id,
-                    member::Column::OrgId,
-                    member::Column::Name,
-                ]);
-        }
-        "writer" => {
-            ab.can(Action::Update, member::Entity);
-        }
+        "peer" => drop(
+            rules
+                .can(Read, Member)
+                .when(Member::org_id.eq(1))
+                .fields(named),
+        ),
+        "writer" => drop(rules.can(Update, Member)),
         "editor" => {
-            ab.can(Action::Update, member::Entity);
-            ab.can(Action::Read, member::Entity).fields([
-                member::Column::Id,
-                member::Column::OrgId,
-                member::Column::Name,
-            ]);
+            rules.can(Update, Member);
+            rules.can(Read, Member).fields(named);
         }
         _ => {}
     }
@@ -145,9 +120,9 @@ impl Guard for RoleGuard {
 impl GuardFor<HttpView> for RoleGuard {}
 
 /// A row built in an earlier request, under that request's ability: a cache.
-static CACHED: OnceLock<Mutex<Option<Member>>> = OnceLock::new();
+static CACHED: OnceLock<Mutex<Option<ExposedMember>>> = OnceLock::new();
 
-fn cache() -> &'static Mutex<Option<Member>> {
+fn cache() -> &'static Mutex<Option<ExposedMember>> {
     CACHED.get_or_init(Mutex::default)
 }
 
@@ -158,35 +133,30 @@ struct MembersController;
 #[routes]
 impl MembersController {
     #[get("/")]
-    #[authorize(Read, member::Entity)]
-    async fn list(&self) -> nest_rs_http::Result<Json<Vec<Member>>> {
-        Ok(Json(
-            [member::row(1, 1), member::row(2, 1)]
-                .iter()
-                .map(Member::from)
-                .collect(),
-        ))
+    #[authorize(Read, Member)]
+    async fn list(&self) -> nest_rs_http::Result<Json<Vec<ExposedMember>>> {
+        Ok(Json(vec![row(1, 1), row(2, 1)].expose()))
     }
 
     #[get("/cache")]
-    #[authorize(Read, member::Entity)]
-    async fn fill(&self) -> nest_rs_http::Result<Json<Member>> {
-        let row = Member::from(&member::row(1, 1));
+    #[authorize(Read, Member)]
+    async fn fill(&self) -> nest_rs_http::Result<Json<ExposedMember>> {
+        let row = row(1, 1).expose();
         *cache().lock().expect("the cache") = Some(row.clone());
         Ok(Json(row))
     }
 
     #[get("/cached")]
-    #[authorize(Read, member::Entity)]
-    async fn cached(&self) -> nest_rs_http::Result<Json<Member>> {
+    #[authorize(Read, Member)]
+    async fn cached(&self) -> nest_rs_http::Result<Json<ExposedMember>> {
         let row = cache().lock().expect("the cache").clone();
         Ok(Json(row.expect("filled by an earlier request")))
     }
 
     #[post("/1")]
-    #[authorize(Update, member::Entity)]
-    async fn written(&self) -> nest_rs_http::Result<Json<Member>> {
-        Ok(Json(Member::from(&member::row(1, 1))))
+    #[authorize(Update, Member)]
+    async fn written(&self) -> nest_rs_http::Result<Json<ExposedMember>> {
+        Ok(Json(row(1, 1).expose()))
     }
 }
 
@@ -290,7 +260,7 @@ async fn a_reply_the_caller_may_not_read_is_refused() {
     );
     assert_eq!(filed.len(), 1, "one line per refused reply: {filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "row_not_granted"),
         ("host", "MembersController"),
         ("method", "written"),
@@ -343,7 +313,7 @@ async fn a_row_judged_for_another_caller_names_the_route_that_answered_it() {
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "MembersController"),
         ("method", "cached"),
@@ -355,7 +325,7 @@ async fn a_row_judged_for_another_caller_names_the_route_that_answered_it() {
 }
 
 /// A row a job built, every exposed column, kept past the job as a cache keeps it.
-static WARMED: OnceLock<Mutex<Option<Member>>> = OnceLock::new();
+static WARMED: OnceLock<Mutex<Option<ExposedMember>>> = OnceLock::new();
 
 /// The executor a job's unit runs on: nothing here reads through it.
 struct NoDatabase;
@@ -379,7 +349,7 @@ impl nest_rs_database::HeldPool for NoDatabase {
 /// Member 2 of org 2, built by a job as system work.
 async fn warm() {
     let row = nest_rs_database::__private::with_job_executor(Arc::new(NoDatabase), async {
-        Member::from(&member::row(2, 2))
+        row(2, 2).expose()
     })
     .await;
     *WARMED.get_or_init(Mutex::default).lock().expect("warmed") = Some(row);
@@ -393,7 +363,7 @@ struct WarmedController;
 impl WarmedController {
     #[get("/")]
     #[public]
-    async fn warmed(&self) -> nest_rs_http::Result<Json<Member>> {
+    async fn warmed(&self) -> nest_rs_http::Result<Json<ExposedMember>> {
         let row = WARMED
             .get_or_init(Mutex::default)
             .lock()
@@ -429,7 +399,7 @@ async fn a_row_a_job_built_answers_no_caller() {
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "WarmedController"),
         ("method", "warmed"),
@@ -447,9 +417,9 @@ struct MembersGateway;
 #[messages]
 impl MembersGateway {
     #[subscribe_message("written")]
-    #[authorize(Update, member::Entity)]
-    async fn written(&self) -> Member {
-        Member::from(&member::row(1, 1))
+    #[authorize(Update, Member)]
+    async fn written(&self) -> ExposedMember {
+        row(1, 1).expose()
     }
 }
 
@@ -467,9 +437,9 @@ struct MembersTool;
 impl MembersTool {
     /// The member a write answers.
     #[tool]
-    #[authorize(Update, member::Entity)]
-    async fn written(&self) -> Result<nest_rs_mcp::Json<Member>, McpError> {
-        Ok(nest_rs_mcp::Json(Member::from(&member::row(1, 1))))
+    #[authorize(Update, Member)]
+    async fn written(&self) -> Result<nest_rs_mcp::Json<ExposedMember>, McpError> {
+        Ok(nest_rs_mcp::Json(row(1, 1).expose()))
     }
 }
 
@@ -484,8 +454,9 @@ mod by_hand {
     use nest_rs_mcp::model::{CallToolResult, ContentBlock};
     use nest_rs_mcp::rmcp::{self, tool, tool_handler, tool_router};
     use nest_rs_mcp::{McpAccess, McpError, McpModule, ServerHandler, mcp};
+    use nest_rs_orm::__private::Expose;
 
-    use super::{Member, RoleGuard, member};
+    use super::{RoleGuard, row};
 
     #[mcp(path = "/mcp/hand")]
     #[derive(Clone)]
@@ -496,7 +467,7 @@ mod by_hand {
         #[tool(description = "Say whether an ability reads here, and what member 1's row answers.")]
         async fn probe(&self) -> Result<CallToolResult, McpError> {
             let ability = nest_rs_authz::current_ability().is_some();
-            let row = match serde_json::to_value(Member::from(&member::row(1, 1))) {
+            let row = match serde_json::to_value(row(1, 1).expose()) {
                 Ok(row) => format!(
                     "{}/{}",
                     row["name"].as_str().unwrap_or("withheld"),
@@ -543,7 +514,7 @@ async fn a_message_reply_the_caller_may_not_read_is_refused_naming_its_message()
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "row_not_granted"),
         ("host", "MembersGateway"),
         ("method", "written"),
@@ -571,9 +542,9 @@ struct PushesGateway {
 #[messages]
 impl PushesGateway {
     #[subscribe_message("typed")]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn typed(&self, client: &WsClient<Self>) -> Vec<bool> {
-        let row = Member::from(&member::row(1, 1));
+        let row = row(1, 1).expose();
         vec![
             client.to(ROOM, PUSHED, &row).is_err(),
             client.broadcast(PUSHED, &row).is_err(),
@@ -584,9 +555,9 @@ impl PushesGateway {
     }
 
     #[subscribe_message("by_hand")]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn by_hand(&self, client: &WsClient<Self>) -> usize {
-        let built = serde_json::to_value(Member::from(&member::row(1, 1)))
+        let built = serde_json::to_value(row(1, 1).expose())
             .expect("a row serializes for the caller it was judged for");
         client
             .broadcast(PUSHED, &built)
@@ -594,10 +565,10 @@ impl PushesGateway {
     }
 
     #[subscribe_message("own")]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn own(&self, client: &WsClient<Self>) -> bool {
         client
-            .emit(PUSHED, &Member::from(&member::row(1, 1)))
+            .emit(PUSHED, &row(1, 1).expose())
             .expect("a row serializes for the caller it was judged for")
     }
 }
@@ -636,7 +607,7 @@ async fn a_callers_row_refuses_every_typed_push_naming_its_event() {
     assert_eq!(filed.len(), 5, "{filed:#?}");
     for line in &filed {
         for (field, named) in [
-            ("entity", "members"),
+            ("entity", "member"),
             ("reason", "pushed_to_others"),
             ("event", PUSHED),
         ] {
@@ -682,7 +653,7 @@ async fn a_row_serialized_by_hand_is_pushed_as_built() {
     assert_eq!(pushed["event"], PUSHED, "{pushed}");
     assert_eq!(
         pushed["data"]["email"],
-        member::row(1, 1).email.as_str(),
+        row(1, 1).email.as_str(),
         "built under the admin's ability, read by a peer whose grant withholds it: {pushed}"
     );
     assert!(
@@ -720,7 +691,7 @@ async fn a_jobs_row_is_pushed_whole_to_every_recipient() {
     })
     .await;
     let reached = nest_rs_database::__private::with_job_executor(Arc::new(NoDatabase), async {
-        server.broadcast(PUSHED, &Member::from(&member::row(1, 1)))
+        server.broadcast(PUSHED, &row(1, 1).expose())
     })
     .await
     .expect("a job's row is pushed");
@@ -731,7 +702,7 @@ async fn a_jobs_row_is_pushed_whole_to_every_recipient() {
     assert_eq!(pushed["event"], PUSHED, "{pushed}");
     assert_eq!(
         pushed["data"]["email"],
-        member::row(1, 1).email.as_str(),
+        row(1, 1).email.as_str(),
         "built by a job, read by a peer whose grant withholds it: {pushed}"
     );
     for message in [
@@ -759,7 +730,7 @@ async fn a_row_nothing_judged_refuses_a_push_naming_its_event() {
         .get::<nest_rs_ws::WsServer<PushesGateway>>()
         .expect("WsModule provides the registry");
     let logs = nest_rs_testing::LogCapture::install();
-    let row = Member::from(&member::row(1, 1));
+    let row = row(1, 1).expose();
     let refused = server.broadcast(PUSHED, &row).is_err();
     ws.shutdown().await.expect("the transport stops cleanly");
     assert!(refused, "a row nothing judged answers no one");
@@ -769,7 +740,7 @@ async fn a_row_nothing_judged_refuses_a_push_naming_its_event() {
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_by_nothing"),
         ("event", PUSHED),
     ] {
@@ -817,7 +788,7 @@ async fn client_emit_sends_its_caller_the_row_judged_for_it() {
 
 /// A member joined: its whole `Model`, as an event carries a row to a listener.
 #[derive(Clone)]
-struct MemberJoined(member::Model);
+struct MemberJoined(Member);
 
 /// Whether each listener call's push was refused, in the order the calls ran.
 #[injectable]
@@ -842,7 +813,7 @@ impl JoinedListener {
     async fn on_member_joined(&self, event: MemberJoined) {
         let refused = self
             .server
-            .broadcast(PUSHED, &Member::from(&event.0))
+            .broadcast(PUSHED, &event.0.clone().expose())
             .is_err();
         self.pushes.refused.lock().expect("pushes").push(refused);
     }
@@ -858,9 +829,9 @@ struct JoinsGateway {
 #[messages]
 impl JoinsGateway {
     #[subscribe_message("join")]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn join(&self) -> bool {
-        self.bus.emit(MemberJoined(member::row(1, 1))).await;
+        self.bus.emit(MemberJoined(row(1, 1))).await;
         true
     }
 }
@@ -911,10 +882,10 @@ async fn a_listeners_row_is_pushed_as_its_emitters_would_be() {
     })
     .await;
 
-    bus.emit(MemberJoined(member::row(1, 1))).await;
+    bus.emit(MemberJoined(row(1, 1))).await;
     nest_rs_database::__private::with_job_executor(
         Arc::new(NoDatabase),
-        bus.emit(MemberJoined(member::row(1, 1))),
+        bus.emit(MemberJoined(row(1, 1))),
     )
     .await;
     let pushed = peer.next_envelope().await;
@@ -930,7 +901,7 @@ async fn a_listeners_row_is_pushed_as_its_emitters_would_be() {
     assert_eq!(pushed["event"], PUSHED, "{pushed}");
     assert_eq!(
         pushed["data"]["email"],
-        member::row(1, 1).email.as_str(),
+        row(1, 1).email.as_str(),
         "built by a job's listener, read by a peer whose grant withholds it: {pushed}"
     );
     assert_eq!(
@@ -951,7 +922,7 @@ async fn a_listeners_row_is_pushed_as_its_emitters_would_be() {
         "{filed:#?}"
     );
     for line in &filed {
-        for (field, named) in [("entity", "members"), ("event", PUSHED)] {
+        for (field, named) in [("entity", "member"), ("event", PUSHED)] {
             assert_eq!(line.field(field).as_deref(), Some(named), "{field}");
         }
     }
@@ -990,7 +961,7 @@ async fn a_tool_answer_the_caller_may_not_read_is_refused_naming_its_tool() {
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "row_not_granted"),
         ("host", "MembersTool"),
         ("method", "written"),
@@ -1042,7 +1013,7 @@ async fn a_hand_written_host_reads_by_a_principals_ability_and_nothing_on_an_ope
 #[derive(SimpleObject)]
 #[graphql(name = "Holder")]
 struct Holder {
-    member: Member,
+    member: ExposedMember,
     note: String,
 }
 
@@ -1050,19 +1021,19 @@ struct Holder {
 #[derive(SimpleObject)]
 struct Flattened {
     #[graphql(flatten)]
-    member: Member,
+    member: ExposedMember,
     rank: i32,
 }
 
 /// A push of the body's own holding the member it is about.
 #[derive(SimpleObject)]
 struct MemberMoved {
-    member: Member,
+    member: ExposedMember,
 }
 
 /// Member 1 of org 1 and member 2 of org 2, which the peer may not read.
-fn both_orgs() -> [member::Model; 2] {
-    [member::row(1, 1), member::row(2, 2)]
+fn both_orgs() -> [Member; 2] {
+    [row(1, 1), row(2, 2)]
 }
 
 #[resolver]
@@ -1072,94 +1043,91 @@ struct MembersResolver;
 #[operations]
 impl MembersResolver {
     #[query]
-    #[authorize(Read, member::Entity)]
-    async fn members(&self) -> Vec<Member> {
-        [member::row(1, 1), member::row(2, 1)]
-            .iter()
-            .map(Member::from)
-            .collect()
+    #[authorize(Read, Member)]
+    async fn members(&self) -> Vec<ExposedMember> {
+        vec![row(1, 1), row(2, 1)].expose()
     }
 
     /// A list a body built by hand, holding a row the peer's grants refuse.
     #[query]
-    #[authorize(Read, member::Entity)]
-    async fn everyone(&self) -> Vec<Member> {
-        both_orgs().iter().map(Member::from).collect()
+    #[authorize(Read, Member)]
+    async fn everyone(&self) -> Vec<ExposedMember> {
+        Vec::from(both_orgs()).expose()
     }
 
     /// A scalar the body builds: the rows serialize whole.
     #[query]
-    #[authorize(Read, member::Entity)]
-    async fn members_json(&self) -> GqlJson<Vec<Member>> {
-        GqlJson([member::row(1, 1)].iter().map(Member::from).collect())
+    #[authorize(Read, Member)]
+    async fn members_json(&self) -> GqlJson<Vec<ExposedMember>> {
+        GqlJson(vec![row(1, 1)].expose())
     }
 
     #[query]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn holder(&self) -> Holder {
         Holder {
-            member: Member::from(&member::row(1, 1)),
+            member: row(1, 1).expose(),
             note: "held".into(),
         }
     }
 
     #[query]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn flattened(&self) -> Flattened {
         Flattened {
-            member: Member::from(&member::row(1, 1)),
+            member: row(1, 1).expose(),
             rank: 1,
         }
     }
 
     #[query]
-    #[authorize(Read, member::Entity)]
-    async fn cached(&self) -> Option<Member> {
+    #[authorize(Read, Member)]
+    async fn cached(&self) -> Option<ExposedMember> {
         cache().lock().expect("the cache").clone()
     }
 
     /// A scalar the body builds around the row a cache kept.
     #[query]
-    #[authorize(Read, member::Entity)]
-    async fn cached_json(&self) -> GqlJson<Option<Member>> {
+    #[authorize(Read, Member)]
+    async fn cached_json(&self) -> GqlJson<Option<ExposedMember>> {
         GqlJson(cache().lock().expect("the cache").clone())
     }
 
     #[mutation]
-    #[authorize(Update, member::Entity)]
-    async fn write_member(&self) -> Member {
-        Member::from(&member::row(1, 1))
+    #[authorize(Update, Member)]
+    async fn write_member(&self) -> ExposedMember {
+        row(1, 1).expose()
     }
 
     #[subscription]
-    #[authorize(Read, member::Entity)]
-    async fn member_feed(&self) -> impl Stream<Item = Member> {
-        stream::iter(both_orgs()).map(|row| Member::from(&row))
+    #[authorize(Read, Member)]
+    async fn member_feed(&self) -> impl Stream<Item = ExposedMember> {
+        stream::iter(both_orgs()).map(|row| row.expose())
     }
 
     #[subscription]
-    #[authorize(Read, member::Entity)]
-    async fn optional_feed(&self) -> impl Stream<Item = Option<Member>> {
-        stream::iter(both_orgs()).map(|row| Some(Member::from(&row)))
+    #[authorize(Read, Member)]
+    async fn optional_feed(&self) -> impl Stream<Item = Option<ExposedMember>> {
+        stream::iter(both_orgs()).map(|row| Some(row.expose()))
     }
 
     #[subscription]
-    #[authorize(Read, member::Entity)]
-    async fn fallible_feed(&self) -> impl Stream<Item = GqlResult<Member>> {
-        stream::iter(both_orgs()).map(|row| Ok(Member::from(&row)))
+    #[authorize(Read, Member)]
+    async fn fallible_feed(&self) -> impl Stream<Item = GqlResult<ExposedMember>> {
+        stream::iter(both_orgs()).map(|row| Ok(row.expose()))
     }
 
     #[subscription]
-    #[authorize(Read, member::Entity)]
+    #[authorize(Read, Member)]
     async fn moves(&self) -> impl Stream<Item = MemberMoved> {
         stream::iter(both_orgs()).map(|row| MemberMoved {
-            member: Member::from(&row),
+            member: row.expose(),
         })
     }
 
     /// A scalar a field resolver derives from its parent's columns.
     #[field_resolver]
-    async fn email_domain(&self, parent: &Member) -> Option<String> {
+    async fn email_domain(&self, parent: &ExposedMember) -> Option<String> {
         parent
             .email
             .as_deref()
@@ -1169,18 +1137,18 @@ impl MembersResolver {
 
     /// A push carrying a row a publisher built, under its own ability.
     #[subscription]
-    #[authorize(Read, member::Entity)]
-    async fn published_feed(&self) -> impl Stream<Item = Member> {
+    #[authorize(Read, Member)]
+    async fn published_feed(&self) -> impl Stream<Item = ExposedMember> {
         let published = published();
         stream::iter([published])
     }
 }
 
 /// A row built under the admin's ability, as a publisher hands it to a bus.
-fn published() -> Member {
+fn published() -> ExposedMember {
     let ability = Arc::new(ability_of("admin"));
     futures_executor_block(nest_rs_authz::__private::install_ability(ability, async {
-        Member::from(&member::row(1, 1))
+        row(1, 1).expose()
     }))
 }
 
@@ -1341,7 +1309,7 @@ async fn a_columns_refusal_names_its_root_field_never_the_clients_alias() {
         "{filed:#?}"
     );
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "MembersResolver"),
         ("method", "cached"),
@@ -1375,7 +1343,7 @@ async fn a_json_scalars_refusal_is_answered_and_names_its_root_field() {
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "MembersResolver"),
         ("method", "cached_json"),
@@ -1412,7 +1380,7 @@ async fn a_field_resolver_under_a_row_judged_for_another_caller_answers_nothing(
     );
     assert_eq!(filed.len(), 1, "{filed:#?}");
     for (field, named) in [
-        ("entity", "members"),
+        ("entity", "member"),
         ("reason", "judged_for_another"),
         ("host", "MembersResolver"),
         ("method", "email_domain"),
@@ -1601,8 +1569,9 @@ async fn a_row_a_publisher_built_reaches_no_subscriber() {
 #[test]
 fn a_reply_grant_withholding_a_column_no_null_answers_fails_the_build() {
     let mut ab = AbilityBuilder::new();
-    ab.can(Action::Read, member::Entity)
-        .fields([member::Column::Id, member::Column::OrgId]);
+    RowRules::of(&mut ab)
+        .can(Read, Member)
+        .fields((Member::id, Member::org_id));
     let Err(refused) = ab.build() else {
         panic!("`name` cannot answer null");
     };
@@ -1613,13 +1582,11 @@ fn a_reply_grant_withholding_a_column_no_null_answers_fails_the_build() {
     );
 
     let mut ab = AbilityBuilder::new();
-    ab.can(Action::Update, member::Entity)
-        .fields([member::Column::Email]);
-    ab.can(Action::Read, member::Entity).fields([
-        member::Column::Id,
-        member::Column::OrgId,
-        member::Column::Name,
-    ]);
+    let mut rules = RowRules::of(&mut ab);
+    rules.can(Update, Member).fields(Member::email);
+    rules
+        .can(Read, Member)
+        .fields((Member::id, Member::org_id, Member::name));
     ab.build()
         .expect("a write's columns and a reply's nullable ones are left out freely");
 }

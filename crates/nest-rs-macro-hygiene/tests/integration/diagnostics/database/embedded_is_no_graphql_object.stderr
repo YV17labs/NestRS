@@ -1,0 +1,89 @@
+error[E0277]: `ExposedUser` is no GraphQL object: write `#[expose(graphql)]` on its entity
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:12:1
+   |
+12 | #[entity]
+   | ^^^^^^^^^ a schema has no type for it
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AnExposedRowIsNoObject<ExposedUser>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is implemented for `std::option::Option<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/external/optional.rs
+   |
+   | impl<T: OutputType + Sync> OutputType for Option<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required for `ExposedUser` to implement `OutputType`
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:6:1
+   |
+ 6 | #[entity]
+   | ^^^^^^^^^
+   | |
+   | unsatisfied trait bound introduced here
+   | in this attribute macro expansion
+ 7 | pub struct User {
+   |            ^^^^
+   = note: 2 redundant requirements hidden
+   = note: required for `&std::option::Option<ExposedUser>` to implement `OutputType`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `ExposedUser` is no GraphQL object: write `#[expose(graphql)]` on its entity
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:12:1
+   |
+12 | #[entity]
+   | ^^^^^^^^^ a schema has no type for it
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AnExposedRowIsNoObject<ExposedUser>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/external/optional.rs
+   |
+   | impl<T: OutputType + Sync> OutputType for Option<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `ExposedUser: OutputType`
+note: required for `ExposedUser` to implement `OutputType`
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:6:1
+   |
+ 6 | #[entity]
+   | ^^^^^^^^^
+   | |
+   | unsatisfied trait bound introduced here
+   | in this attribute macro expansion
+ 7 | pub struct User {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<ExposedUser>` to implement `OutputType`
+note: required by a bound in `<&T as OutputType>`
+  --> $CARGO/async-graphql-$VERSION/src/base.rs
+   |
+   | impl<T: OutputType + ?Sized> OutputType for &T {
+   |         ^^^^^^^^^^ required by this bound in `<&T as OutputType>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `ExposedUser` is no GraphQL object: write `#[expose(graphql)]` on its entity
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:19:17
+   |
+12 | #[entity]
+   | --------- in this attribute macro expansion
+...
+19 |     pub author: BelongsTo<User>,
+   |                 ^^^^^^^^^ a schema has no type for it
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AnExposedRowIsNoObject<ExposedUser>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/external/optional.rs
+   |
+   | impl<T: OutputType + Sync> OutputType for Option<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `ExposedUser: OutputType`
+note: required for `ExposedUser` to implement `OutputType`
+  --> tests/integration/diagnostics/database/embedded_is_no_graphql_object.rs:6:1
+   |
+ 6 | #[entity]
+   | ^^^^^^^^^
+   | |
+   | unsatisfied trait bound introduced here
+   | in this attribute macro expansion
+ 7 | pub struct User {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<ExposedUser>` to implement `OutputType`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

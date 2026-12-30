@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::net::IpAddr;
+use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use uuid::Uuid;
@@ -19,6 +20,14 @@ macro_rules! said_as_its_text {
         impl fmt::Display for $wire {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        impl FromStr for $wire {
+            type Err = <$rust as FromStr>::Err;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                text.parse().map(Self)
             }
         }
 
@@ -84,6 +93,7 @@ mod tests {
             let id = WireId::from(Uuid::parse_str(text).expect("a UUID"));
             assert_eq!(to_value(id).expect("its text"), text);
             assert_eq!(id.to_string(), text);
+            assert_eq!(text.parse(), Ok(id));
             assert_eq!(from_value::<WireId>(text.into()).expect("an id"), id);
         }
         for text in ["192.0.2.7", "2001:db8::7"] {

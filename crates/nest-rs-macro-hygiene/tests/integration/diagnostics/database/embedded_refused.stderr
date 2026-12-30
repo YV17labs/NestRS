@@ -103,6 +103,40 @@ help: the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audi
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: no `Audit` goes out
+  --> tests/integration/diagnostics/database/embedded_refused.rs:48:12
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+48 | pub struct Page {
+   |            ^^^^ it exposes nothing
+   |
+help: within `ExposedPage`, the trait `nest_rs_orm::__private::Exposable` is not implemented for `Audit`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:42:1
+   |
+42 | pub struct Audit {
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[expose]` on a field of an `#[entity]` says that it goes out
+   = help: the following other types implement trait `nest_rs_orm::__private::Exposable`:
+             Page
+             Post
+             Tag
+             Team
+             User
+note: required because it appears within the type `ExposedPage`
+  --> tests/integration/diagnostics/database/embedded_refused.rs:48:12
+   |
+47 | #[entity]
+   | --------- in this attribute macro expansion
+48 | pub struct Page {
+   |            ^^^^
+note: required by a bound in `OutputType`
+  --> $CARGO/async-graphql-$VERSION/src/base.rs
+   |
+   | pub trait OutputType: Send + Sync {
+   |                              ^^^^ required by this bound in `OutputType`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: no `Audit` goes out
   --> tests/integration/diagnostics/database/embedded_refused.rs:52:17
    |
 47 | #[entity]
@@ -252,12 +286,17 @@ error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::
 66 |     let _ = posts.expose();
    |                   ^^^^^^ read without what it embeds, or with something beside
    |
-   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, Vec<Tag>, std::option::Option<(User, std::option::Option<Team>)>)`
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `(Post, Vec<Tag>, std::option::Option<(User, std::option::Option<Team>)>)`
    = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
    = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
    = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
-             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
-   = note: required for `(Post, Vec<Tag>, std::option::Option<(User, std::option::Option<Team>)>)` to implement `nest_rs_orm::__private::Exposes`
+             Page
+             Post
+             Tag
+             Team
+             User
+             Vec<T>
+             std::option::Option<T>
 
 error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
   --> tests/integration/diagnostics/database/embedded_refused.rs:70:18
@@ -265,12 +304,17 @@ error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::
 70 |     let _ = post.expose();
    |                  ^^^^^^ read without what it embeds, or with something beside
    |
-   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>, i64)`
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>, i64)`
    = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
    = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
    = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
-             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
-   = note: required for `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>, i64)` to implement `nest_rs_orm::__private::Exposes`
+             Page
+             Post
+             Tag
+             Team
+             User
+             Vec<T>
+             std::option::Option<T>
 
 error[E0277]: a row of `Team` goes out with all it embeds, read as `Team`
   --> tests/integration/diagnostics/database/embedded_refused.rs:71:18
@@ -278,12 +322,17 @@ error[E0277]: a row of `Team` goes out with all it embeds, read as `Team`
 71 |     let _ = team.expose();
    |                  ^^^^^^ read without what it embeds, or with something beside
    |
-   = help: the trait `nest_rs_orm::__private::Complete<Team, Team>` is not implemented for `(Team, i64)`
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `(Team, i64)`
    = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
    = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
    = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
-             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
-   = note: required for `(Team, i64)` to implement `nest_rs_orm::__private::Exposes`
+             Page
+             Post
+             Tag
+             Team
+             User
+             Vec<T>
+             std::option::Option<T>
 
 error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
   --> tests/integration/diagnostics/database/embedded_refused.rs:75:18
@@ -291,12 +340,17 @@ error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::
 75 |     let _ = post.expose();
    |                  ^^^^^^ read without what it embeds, or with something beside
    |
-   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>)`
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `(Post, std::option::Option<(User, std::option::Option<Team>)>)`
    = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
    = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
    = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
-             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
-   = note: required for `(Post, std::option::Option<(User, std::option::Option<Team>)>)` to implement `nest_rs_orm::__private::Exposes`
+             Page
+             Post
+             Tag
+             Team
+             User
+             Vec<T>
+             std::option::Option<T>
 
 error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)`
   --> tests/integration/diagnostics/database/embedded_refused.rs:80:18
@@ -304,9 +358,14 @@ error[E0277]: a row of `Post` goes out with all it embeds, read as `(Post, std::
 80 |     let _ = post.expose();
    |                  ^^^^^^ read without what it embeds, or with something beside
    |
-   = help: the trait `nest_rs_orm::__private::Complete<Post, (Post, std::option::Option<(User, std::option::Option<Team>)>, Vec<Tag>)>` is not implemented for `(Post, std::option::Option<User>, Vec<Tag>)`
+   = help: the trait `nest_rs_orm::__private::Exposes` is not implemented for `(Post, std::option::Option<User>, Vec<Tag>)`
    = note: what it embeds is read with it, in the order of its fields: `.with(Post::author)`; or, one in hand, `Repo::<Post>::load(post, Post::author)`
    = note: what stands beside is named by a DTO: `let (post, votes) = line;`, then `post.expose()`
    = help: the following other types implement trait `nest_rs_orm::__private::Exposes`:
-             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 9
-   = note: required for `(Post, std::option::Option<User>, Vec<Tag>)` to implement `nest_rs_orm::__private::Exposes`
+             Page
+             Post
+             Tag
+             Team
+             User
+             Vec<T>
+             std::option::Option<T>

@@ -1,0 +1,319 @@
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:22:10
+   |
+22 | #[derive(SimpleObject)]
+   |          ^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^
+note: required for `Post` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `&Post` to implement `OutputType`
+   = note: this error originates in the derive macro `SimpleObject` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `nest_rs::graphql::__private::FieldAnswer<T>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Post: OutputType`
+note: required for `Post` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `nest_rs::graphql::__private::FieldAnswer<Post>` to implement `OutputType`
+   = note: this error originates in the attribute macro `operations` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+note: required by a bound in `<nest_rs::graphql::__private::FieldAnswer<T> as OutputType>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   |         ^^^^^^^^^^ required by this bound in `<FieldAnswer<T> as OutputType>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `nest_rs::graphql::__private::FieldAnswer<T>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Vec<Audit>: OutputType`
+note: required for `Audit` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+18 | pub struct Audit {
+   |            ^^^^^
+   = note: 2 redundant requirements hidden
+   = note: required for `nest_rs::graphql::__private::FieldAnswer<Vec<Audit>>` to implement `OutputType`
+   = note: this error originates in the attribute macro `operations` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `Vec<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/external/list/vec.rs
+   |
+   | impl<T: OutputType> OutputType for Vec<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Audit: OutputType`
+note: required for `Audit` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+18 | pub struct Audit {
+   |            ^^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `Vec<Audit>` to implement `OutputType`
+note: required by a bound in `<nest_rs::graphql::__private::FieldAnswer<T> as OutputType>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   |         ^^^^^^^^^^ required by this bound in `<FieldAnswer<T> as OutputType>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `nest_rs::graphql::__private::FieldAnswer<T>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `nest_rs::graphql::async_graphql::Json<Post>: OutputType`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: required for `nest_rs::graphql::async_graphql::Json<Post>` to implement `OutputType`
+   = note: 1 redundant requirement hidden
+   = note: required for `nest_rs::graphql::__private::FieldAnswer<nest_rs::graphql::async_graphql::Json<Post>>` to implement `OutputType`
+   = note: this error originates in the attribute macro `operations` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:36:1
+   |
+36 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `nest_rs::graphql::async_graphql::Json<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/json.rs
+   |
+   | impl<T: Serialize + Send + Sync> OutputType for Json<T> {
+   | ^^^^^^^^---------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Post: nest_rs::mcp::rmcp::serde::Serialize`
+note: required for `Post` to implement `nest_rs::mcp::rmcp::serde::Serialize`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: required for `nest_rs::graphql::async_graphql::Json<Post>` to implement `OutputType`
+note: required by a bound in `<nest_rs::graphql::__private::FieldAnswer<T> as OutputType>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   |         ^^^^^^^^^^ required by this bound in `<FieldAnswer<T> as OutputType>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:58:27
+   |
+36 | #[operations]
+   | ------------- required by a bound introduced by this call
+...
+58 |     fn read(&self, _post: Post) -> i32 {
+   |                           ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `InputType` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `InputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+note: required by a bound in `ContextBase::<'a, &'a Positioned<nest_rs::graphql::async_graphql::async_graphql_parser::types::Field>>::param_value`
+  --> $CARGO/async-graphql-$VERSION/src/context.rs
+   |
+   | impl<'a> ContextBase<'a, &'a Positioned<Field>> {
+   |     #[doc(hidden)]
+   |     pub fn param_value<T: InputType>(
+   |                           ^^^^^^^^^ required by this bound in `ContextBase::<'a, &Positioned<Field>>::param_value`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:72:1
+   |
+72 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `nest_rs::graphql::__private::FieldAnswer<T>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `std::option::Option<Audit>: OutputType`
+note: required for `Audit` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+18 | pub struct Audit {
+   |            ^^^^^
+   = note: 2 redundant requirements hidden
+   = note: required for `nest_rs::graphql::__private::FieldAnswer<std::option::Option<Audit>>` to implement `OutputType`
+   = note: this error originates in the attribute macro `operations` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Audit) -> nest_rs_orm::__private::NothingExposed` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:72:1
+   |
+72 | #[operations]
+   | ^^^^^^^^^^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Audit) -> nest_rs_orm::__private::NothingExposed>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `std::option::Option<T>`
+  --> $CARGO/async-graphql-$VERSION/src/types/external/optional.rs
+   |
+   | impl<T: OutputType + Sync> OutputType for Option<T> {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `Audit: OutputType`
+note: required for `Audit` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+18 | pub struct Audit {
+   |            ^^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `std::option::Option<Audit>` to implement `OutputType`
+note: required by a bound in `<nest_rs::graphql::__private::FieldAnswer<T> as OutputType>`
+  --> $WORKSPACE/crates/nest-rs-graphql/src/field_answer.rs
+   |
+   | impl<T: OutputType> OutputType for FieldAnswer<T> {
+   |         ^^^^^^^^^^ required by this bound in `<FieldAnswer<T> as OutputType>`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:25:15
+   |
+25 |     pub post: Post,
+   |               ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `OutputType` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `OutputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a stored row crosses no wire: `fn(Post) -> ExposedPost` is how it goes out, by `.expose()`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:58:27
+   |
+58 |     fn read(&self, _post: Post) -> i32 {
+   |                           ^^^^ this carries every column, hidden ones included
+   |
+   = help: the trait `for<'__row> nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>` is not implemented for `nest_rs_orm::__private::StoredRow<'__row>`
+help: the trait `InputType` is conditionally implemented for `Post`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied requirement introduced here: `for<'__row> nest_rs_orm::__private::StoredRow<'__row>: nest_rs_orm::__private::AStoredRowCrossesNoWire<fn(Post) -> ExposedPost>`
+note: required for `Post` to implement `InputType`
+  --> tests/integration/diagnostics/database/stored_row_on_graphql.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ unsatisfied trait bound introduced here
+ 9 | #[expose(graphql)]
+10 | pub struct Post {
+   |            ^^^^
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

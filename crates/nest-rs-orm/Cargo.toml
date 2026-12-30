@@ -13,6 +13,13 @@ categories = ["database"]
 publish = false
 
 [features]
+# A row as a GraphQL object, where its entity says `#[expose(graphql)]`.
+graphql = [
+    "dep:nest-rs-graphql",
+    "nest-rs-authz/graphql",
+    "nest-rs-database/graphql",
+    "nest-rs-orm-macros/graphql",
+]
 # The database of a test's own (`src/testing.rs`), for another crate's suite.
 test-support = ["dep:anyhow", "dep:nest-rs-testing"]
 
@@ -41,18 +48,23 @@ serde_json.workspace = true
 schemars.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
+# Behind `graphql`: async-graphql as every edge of the framework names it.
+nest-rs-graphql = { workspace = true, optional = true }
 # Behind `test-support`: the boot a test's database is made in.
 anyhow = { workspace = true, optional = true }
 nest-rs-testing = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Its own suite is the first to use `src/testing.rs`.
-nest-rs-orm = { path = ".", features = ["test-support"] }
+nest-rs-orm = { path = ".", features = ["graphql", "test-support"] }
 # The reader the compiled list is held to.
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
 tempfile.workspace = true
+# The schema a row is an object of, and the enum and the document it holds there.
+nest-rs-graphql = { path = "../nest-rs-graphql" }
+async-graphql.workspace = true
 
 [lints]
 workspace = true

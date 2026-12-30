@@ -60,4 +60,34 @@ pub struct BlogPost {
     pub banned: HasMany<User>,
 }
 
+#[entity]
+#[expose(complex)]
+pub struct Comment {
+    #[expose(complexity = 3)]
+    pub id: i64,
+}
+
+#[entity]
+#[expose(graphql)]
+pub struct Draft {
+    pub id: i64,
+}
+
+#[entity]
+#[expose(name = "Label")]
+pub struct Tag {
+    #[expose]
+    pub id: i64,
+}
+
+#[entity]
+#[expose(graphql)]
+pub struct Reply {
+    #[expose]
+    pub id: i64,
+    pub author_id: i64,
+    #[expose(embed, complexity = 3)]
+    pub author: BelongsTo<User>,
+}
+
 fn main() {}

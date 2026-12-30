@@ -1,0 +1,183 @@
+"""
+Where one lives.
+"""
+type Address {
+	street: String!
+	city: String
+}
+
+type Copy {
+	id: Int!
+}
+
+"""
+ISO 8601 calendar date without timezone.
+Format: %Y-%m-%d
+
+# Examples
+
+* `1994-11-13`
+* `2000-02-24`
+"""
+scalar Date
+
+"""
+Implement the DateTime<FixedOffset> scalar
+
+The input/output is a string in RFC3339 format.
+"""
+scalar DateTime
+
+scalar Decimal
+
+"""
+A field whose value is either an IPv4 or IPv6 address: https://en.wikipedia.org/wiki/IP_address.
+"""
+scalar IP
+
+"""
+A local datetime without timezone offset.
+
+The input/output is a string in ISO 8601 format without timezone, including
+subseconds. E.g. "2022-01-12T07:30:19.12345".
+"""
+scalar LocalDateTime
+
+enum Mood {
+	GLAD
+	VERY_SAD
+}
+
+type Mutation {
+	piece: Piece!
+}
+
+"""
+Goes by its key to its writer and to what follows it, and by its code to its copies.
+"""
+type Piece {
+	id: Int!
+	title: String!
+	"""
+	Who wrote it.
+	"""
+	writer: Writer
+	copies: [Copy!]!
+	next: Sequel
+}
+
+"""
+What one asked for.
+"""
+type Preferences {
+	theme: String!
+}
+
+type Query {
+	sample: Sample!
+	piece: Piece!
+	"""
+	One another caller was answered, kept.
+	"""
+	kept: Piece!
+	ticket: Ticket!
+}
+
+"""
+One column of each type.
+
+None is left out but the hidden ones.
+"""
+type Sample {
+	id: ID!
+	"""
+	Its other key.
+	
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	parentId: ID
+	type: String!
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	text: String
+	"""
+	What one says.
+	
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	said: String
+	tiny: Int!
+	small: Int!
+	int: Int!
+	big: Int!
+	flag: Boolean!
+	real: Float!
+	double: Float!
+	decimal: Decimal!
+	instant: DateTime!
+	day: Date!
+	hour: Time!
+	local: LocalDateTime!
+	ip: IP!
+	mood: Mood!
+	email: String!
+	badge: ID!
+	badges: [ID!]!
+	ids: [ID!]!
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	tags: [String!]
+	home: Address!
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	away: Address
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	work: Address
+	preferences: Preferences!
+	doubleInt: Int!
+}
+
+type Sequel {
+	id: Int!
+}
+
+"""
+An app adds a field of its own, and says what one of them weighs.
+"""
+type Ticket {
+	id: Int!
+	price: Int!
+	priceWithTax: Int!
+}
+
+scalar Time
+
+type Writer {
+	id: Int!
+	"""
+	Field-level authorization applies: reads `null` where the caller's ability withholds it.
+	"""
+	name: String
+}
+
+"""
+Directs the executor to include this field or fragment only when the `if` argument is true.
+"""
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Directs the executor to skip this field or fragment when the `if` argument is true.
+"""
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Provides a scalar specification URL for specifying the behavior of custom scalar types.
+"""
+directive @specifiedBy(url: String!) on SCALAR
+schema {
+	query: Query
+	mutation: Mutation
+}

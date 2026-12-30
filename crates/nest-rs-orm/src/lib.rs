@@ -67,15 +67,21 @@ pub mod __private {
     pub use crate::repo_update_many::RepoUpdateMany;
     pub use crate::scratch_database::ScratchDatabase;
     pub use crate::slug::resolve_unique_slug;
+    #[cfg(feature = "graphql")]
+    pub use crate::stored_row::AnExposedRowIsNoObject;
     pub use crate::stored_row::{AStoredRowCrossesNoWire, NothingExposed, StoredRow};
     #[cfg(feature = "test-support")]
     pub use crate::testing::{TestAppBuilderExt, TestDatabase, unqualified};
     pub use crate::upsertion::Upsertion;
+    #[cfg(feature = "graphql")]
+    pub use nest_rs_authz::__private::judged_field;
     pub use nest_rs_authz::__private::{
         ExposedColumns, Judged, JudgedRow, RefusedAnswer, RowJudge, WireRow, inventory,
     };
     pub use nest_rs_authz::Grantable;
     pub use nest_rs_database::__private::{RowCount, WireType};
+    #[cfg(feature = "graphql")]
+    pub use nest_rs_graphql::async_graphql;
     pub use nest_rs_orm_macros::migrations;
     pub use schemars;
     pub use serde;

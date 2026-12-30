@@ -6,7 +6,7 @@ use std::time::Duration;
 use nest_rs_config::{ConfigService, Environment};
 use nest_rs_core::EnvPrefix;
 use nest_rs_database::__private::{DatabaseConfig, DatabasePool, DirectDialer};
-use nest_rs_orm::__private::{Migration, TestDatabase, Waits};
+use nest_rs_orm::__private::{Migration, ScratchDatabase, TestDatabase, Waits};
 use nest_rs_testing::{load_project_env, url_as, wait_for};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Executor as _, FromRow, Row as _};
@@ -68,6 +68,11 @@ impl Lab {
 
     pub(crate) fn url(&self) -> &str {
         self.database.url()
+    }
+
+    /// It as a draft plays on it.
+    pub(crate) fn scratch(&self) -> &ScratchDatabase {
+        self.database.as_ref()
     }
 
     /// It as a run names it, on whichever server this suite was given.

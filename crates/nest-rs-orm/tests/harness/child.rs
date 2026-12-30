@@ -9,7 +9,7 @@ use std::time::Duration;
 use nest_rs_codegen::__private::{MigrationDown, MigrationFile, MigrationPart};
 use nest_rs_config::{Environment, var_name};
 use nest_rs_core::EnvPrefix;
-use nest_rs_orm::__private::{Down, Migration, Part, Waits, run};
+use nest_rs_orm::__private::{Down, Migration, Part, Waits, run_migrate};
 
 /// What the child reads: the folder, then the words and the waits.
 const FOLDER: &str = "NEST_RS_ORM_CHILD_FOLDER";
@@ -17,7 +17,7 @@ const WORDS: &str = "NEST_RS_ORM_CHILD_WORDS";
 pub(crate) const WAITS: &str = "NEST_RS_ORM_CHILD_WAITS";
 
 /// libtest writes on the child's first line: what it printed itself follows this one.
-const MARKER: &str = "NEST-RS-ORM-CHILD";
+pub(crate) const MARKER: &str = "NEST-RS-ORM-CHILD";
 
 /// The app's `sql/`, written by the test.
 pub(crate) struct Folder(tempfile::TempDir);
@@ -66,9 +66,12 @@ impl Migrate {
         self
     }
 
+    pub(crate) fn words(self, words: &str) -> Self {
+        self.var(WORDS.to_owned(), words)
+    }
+
     pub(crate) fn start(&self, words: &str) -> Running {
-        let given = self.clone().var(WORDS.to_owned(), words);
-        given.start_test("child::the_command")
+        self.clone().words(words).start_test("child::the_command")
     }
 
     /// `test`, of this binary, in a process of its own.
@@ -139,10 +142,14 @@ fn given(name: &str) -> Option<String> {
 #[test]
 fn the_command() {
     if let Some(list) = given_list() {
-        let words = given(WORDS).unwrap_or_default();
-        let words = words.split_whitespace().map(str::to_owned).collect();
-        std::process::exit(command(list, words, given_waits()).into());
+        std::process::exit(command(list, given_words(), given_waits()).into());
     }
+}
+
+/// The words of its command.
+pub(crate) fn given_words() -> Vec<String> {
+    let words = given(WORDS).unwrap_or_default();
+    words.split_whitespace().map(str::to_owned).collect()
 }
 
 /// The list a parent test hands this process, where one does.
@@ -170,7 +177,7 @@ fn given_waits() -> Waits {
 #[nest_rs_core::main]
 async fn command(list: &'static [Migration], words: Vec<String>, waits: Waits) -> u8 {
     println!("\n{MARKER}");
-    run(list, &words, waits).await
+    run_migrate(list, &words, waits).await
 }
 
 /// What `migrations!` compiles, read from `folder` by the same reader.

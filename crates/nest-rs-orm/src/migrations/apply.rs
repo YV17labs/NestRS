@@ -6,14 +6,14 @@ use nest_rs_core::__private::millis;
 use nest_rs_core::operation_log::duration_ms;
 use nest_rs_database::__private::target::ORM;
 
-use super::ended::Ended;
 use super::failure::{absent, passed_over, server};
 use super::migration::{Migration, Part};
 use super::plan::Step;
 use super::record::{Statement, begun, done, forget, undoing};
-use super::run::Run;
+use super::run::{Run, STOPPED};
 use super::session::Halt;
 use super::wipe::WIPE;
+use crate::ended::Ended;
 
 /// How many times a migration is tried on a table in use, and how long apart: everyone
 /// behind it waits as long as it does.
@@ -148,12 +148,30 @@ impl Run {
             Work::Down(..) => {
                 "undone in part: the next `migrate up` or `migrate down` goes on from there"
             }
+            Work::Up(migration) if self.taken_back(migration, &halt).await => {
+                "undone: the next `migrate up` starts it again"
+            }
             Work::Up(migration) if migration.undone_by().is_some() => {
                 "not rolled back: the next `migrate up` undoes it and starts it again"
             }
             _ => "not rolled back: the next `migrate up` runs it again as it is",
         };
         Err(self.halted_in(work, at, &halt, outcome))
+    }
+
+    /// Whether what `halt` left of `migration` is undone at once, and its record with it: an index
+    /// whose build failed refuses the app's rows as a whole one does. A signal leaves it to the next
+    /// `up`, for the process is to end.
+    async fn taken_back(&mut self, migration: &'static Migration, halt: &Halt) -> bool {
+        let (Halt::Failed(_), Some(part), false) =
+            (halt, migration.undone_by(), self.session.is_cut())
+        else {
+            return false;
+        };
+        let work = Work::Down(migration, part);
+        let (forgotten, mut at) = (Some(forget(migration)), None);
+        let undone = self.attempt_outside(work, true, forgotten, &mut at);
+        undone.await.is_ok()
     }
 
     async fn attempt_outside(
@@ -229,13 +247,13 @@ impl Run {
                 let line = at
                     .and_then(|nth| part.statements.get(nth))
                     .map(|(start, _)| part.line_of(*start));
-                Ended::stopped(*signal)
+                Ended::stopped(STOPPED, *signal)
                     .with("migration", name)
                     .with_some("at", line.map(|line| format!("sql/{name}.sql:{line}")))
             }
             // What a connection cut had answered is not known.
             (Halt::Stopped(signal) | Halt::Cut(signal), migration) => {
-                Ended::stopped(*signal).with_some("migration", migration.map(|it| it.name))
+                Ended::stopped(STOPPED, *signal).with_some("migration", migration.map(|it| it.name))
             }
         };
         let unheard = match halt {

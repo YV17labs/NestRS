@@ -133,6 +133,8 @@ mod json_path;
 #[cfg(feature = "postgres")]
 mod lease;
 #[cfg(feature = "postgres")]
+mod leftover;
+#[cfg(feature = "postgres")]
 mod literal;
 #[cfg(feature = "postgres")]
 mod loadable;
@@ -254,8 +256,9 @@ pub mod __private {
         declared::Declared,
         difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
+        engine::Catalog,
         engine_error::{EngineError, ErrorClass},
-        engines::MIGRATION_LOCK,
+        engines::{MIGRATION_LOCK, catalog},
         entity::{
             ColumnInfo, Entity, EntityInfo, IndexInfo, KeyValue, Stamp, WrittenAt, keyed, stamp,
             written_at,
@@ -267,10 +270,11 @@ pub mod __private {
             left_to_its_table, member, place,
         },
         insertable::Insertable,
-        inventory::{LinkedEntity, Over, Pointed, Pointer, over, pointing_to},
+        inventory::{LinkedEntity, Over, Pointed, Pointer, linked_entities, over, pointing_to},
         json::{Document, Json},
         json_path::{InDocument, JsonKeys, JsonPath, NumberInDocument},
         lease::Lease,
+        leftover::{Leftover, leftovers, needed},
         literal::{Literal, Slot},
         loadable::{Loadable, RowOf},
         loading::Loading,
@@ -306,7 +310,7 @@ pub mod __private {
         url::DatabaseUrl,
         value::{
             Array, ColumnType, Equal, Listed, Numeric, Ordered, Ranked, Scalar, SqlType, Textual,
-            Value, Whole, is_no,
+            Value, Whole, is_no, text_in_sql,
         },
     };
 

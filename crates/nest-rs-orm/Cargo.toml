@@ -30,6 +30,9 @@ tokio.workspace = true
 futures-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+# What the scratch database of a draft holds, answered as one document.
+serde.workspace = true
+serde_json.workspace = true
 # The checksum of what a migration applied.
 aws-lc-rs.workspace = true
 # Behind `test-support`: the boot a test's database is made in.
@@ -43,8 +46,8 @@ nest-rs-orm = { path = ".", features = ["test-support"] }
 nest-rs-codegen = { path = "../nest-rs-codegen" }
 # What a last line filed, and the double between a run and its server.
 nest-rs-testing = { path = "../nest-rs-testing", features = ["tls"] }
-serde_json.workspace = true
 tempfile.workspace = true
+# The key of an entity the suites declare.
 uuid.workspace = true
 
 [lints]

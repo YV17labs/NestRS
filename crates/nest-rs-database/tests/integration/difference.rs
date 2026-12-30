@@ -598,6 +598,7 @@ fn relations_that_ask_for_one_another_without_end_are_refused_by_their_names() {
 #[test]
 fn a_foreign_key_no_relation_says_is_told_but_the_tenants() {
     let key = |columns: &[&str]| ForeignKeyShape {
+        name: None,
         columns: columns
             .iter()
             .map(|&key| (key.into(), "id".into()))

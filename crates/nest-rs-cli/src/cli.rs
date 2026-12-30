@@ -274,6 +274,45 @@ pub struct EntityTarget {
     pub dry_run: bool,
 }
 
+/// What `g migration` takes: [`GenTarget`]'s, plus what a draft of a list of SQL files asks.
+#[derive(Args, Debug)]
+pub struct MigrationTarget {
+    /// Name (e.g. `create_posts`).
+    pub name: String,
+
+    /// Workspace root or working directory (default: auto-discover from cwd).
+    #[arg(long, short = 'p')]
+    pub path: Option<PathBuf>,
+
+    /// Print what would be written without touching the filesystem.
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// What no entity says any more is what one says now: `post.title=heading`.
+    #[arg(long, value_name = "OLD=NEW", hide = true)]
+    pub rename: Vec<String>,
+
+    /// An entity's table that is missing is a new one, and none that stands: `badge`.
+    #[arg(long, value_name = "TABLE", hide = true)]
+    pub new: Vec<String>,
+
+    /// What no entity says any more stays: `post.title`.
+    #[arg(long, value_name = "WHAT", hide = true)]
+    pub keep: Vec<String>,
+
+    /// What no entity says any more leaves, with what it holds: `post.title`.
+    #[arg(long, value_name = "WHAT", hide = true)]
+    pub drop: Vec<String>,
+
+    /// A type takes the order its labels have in the enum: `post_status`.
+    #[arg(long, value_name = "WHAT", hide = true)]
+    pub reorder: Vec<String>,
+
+    /// Write one file to fill by hand, drafting nothing.
+    #[arg(long, hide = true, conflicts_with_all = ["rename", "new", "keep", "drop", "reorder"])]
+    pub empty: bool,
+}
+
 /// `g mail` takes the feature a mail joins and the mail's own name, or `--layout` in their place.
 #[derive(Args, Debug)]
 pub struct MailTarget {
@@ -331,7 +370,7 @@ pub enum GenerateCommand {
     Auth(AuthTarget),
     /// A SeaORM migration, registered in both lib.rs and migrator.rs (`nestrs_outbox`,
     /// `nestrs_schedule_claims`: the framework's own, in migrator.rs alone).
-    Migration(GenTarget),
+    Migration(MigrationTarget),
     /// Add an HTTP controller adapter to an existing feature.
     Http(WiredTarget),
     /// Add a GraphQL resolver adapter to an existing feature.
@@ -434,6 +473,14 @@ fn run_generate(cmd: GenerateCommand) -> CliResult<()> {
             name: t.name,
             path: t.path,
             dry_run: t.dry_run,
+            answers: commands::Answers {
+                rename: t.rename,
+                new: t.new,
+                keep: t.keep,
+                drop: t.drop,
+                reorder: t.reorder,
+            },
+            empty: t.empty,
         }),
         Http(t) => adapter(Transport::Http, t),
         Graphql(t) => adapter(Transport::Graphql, t),

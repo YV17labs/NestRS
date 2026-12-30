@@ -1,8 +1,11 @@
 //! What Postgres holds under the names entities give, read from its catalog: the names, the
 //! types and the labels of a table, and no text of a default, of a check nor of a value.
 
-use sqlx::Row as _;
-use sqlx::postgres::PgRow;
+use std::future::ready;
+
+use futures_util::TryStreamExt as _;
+use sqlx::postgres::{PgConnection, PgRow};
+use sqlx::{AssertSqlSafe, Executor as _, Row as _};
 
 use crate::engine::Catalog;
 use crate::engine_error::{EngineError, ErrorClass};
@@ -97,6 +100,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         ORDER BY a.attnum),
     'indexes', ARRAY(
         SELECT json_build_object(
+            'name', (SELECT relname FROM pg_class WHERE oid = i.indexrelid),
             'columns', ARRAY(
                 SELECT a.attname
                 FROM unnest(i.indkey[:i.indnkeyatts - 1]) WITH ORDINALITY k (num, place)
@@ -109,6 +113,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
             OR pg_get_expr(i.indpred, c.oid) = '(' || quote_ident(asked.live) || ' IS NULL)')),
     'foreign_keys', ARRAY(
         SELECT json_build_object(
+            'name', k.conname,
             'columns', ARRAY(
                 SELECT ARRAY[a.attname, b.attname]
                 FROM unnest(k.conkey, k.confkey) p (here, there)
@@ -121,7 +126,7 @@ SELECT CASE WHEN c.oid IS NOT NULL THEN json_build_object(
         FROM pg_constraint k
         JOIN pg_class f ON f.oid = k.confrelid
         JOIN pg_namespace s ON s.oid = f.relnamespace
-        WHERE k.conrelid = c.oid AND k.contype = 'f'),
+        WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conenforced),
     'denied', ARRAY(
         SELECT way FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) way
         WHERE CASE way WHEN 'DELETE' THEN NOT has_table_privilege(c.oid, way)
@@ -143,9 +148,28 @@ LEFT JOIN LATERAL (
 ) c ON true
 ORDER BY asked.place"#;
 
+/// What the database `session` is on holds under the table of each of `entities`, whatever the role
+/// may read of it. `session` is in no transaction.
+pub fn catalog<'s>(
+    session: &'s mut PgConnection,
+    entities: &[&'static EntityInfo],
+) -> impl Future<Output = Result<Catalog, EngineError>> + use<'s> {
+    let (text, asked) = (text(entities), entities.len());
+    let answers = session.fetch(sqlx::raw_sql(AssertSqlSafe(text)));
+    async move {
+        let mut rows = Vec::new();
+        let ended = answers.try_for_each(|row| {
+            rows.push(row);
+            ready(Ok(()))
+        });
+        let ended = ended.await.map_err(|met| refused(&met));
+        read(&rows, ended, asked)
+    }
+}
+
 /// The text asking what stands under the table of each of `entities`: a name the macro took
 /// holds no quote.
-pub(super) fn text(entities: &[&'static EntityInfo]) -> String {
+fn text(entities: &[&'static EntityInfo]) -> String {
     let asked = entities.iter().enumerate().map(|(place, entity)| {
         let table = entity.table.to_string();
         let (schema, name) = match table.split_once('.') {
@@ -167,7 +191,7 @@ pub(super) fn text(entities: &[&'static EntityInfo]) -> String {
 
 /// What `rows` say, and how their answer `ended`, to the [`text`] asking for as many tables as
 /// `asked`.
-pub(super) fn read(
+fn read(
     rows: &[PgRow],
     ended: Result<(), EngineError>,
     asked: usize,

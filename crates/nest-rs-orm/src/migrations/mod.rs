@@ -3,7 +3,6 @@
 
 mod apply;
 mod command;
-mod ended;
 mod environment;
 mod failure;
 mod lock;
@@ -16,9 +15,8 @@ mod sqlstate;
 mod status;
 mod wipe;
 
+pub(crate) use failure::lost;
 pub use migration::{Down, Migration, Part};
-#[cfg(feature = "test-support")]
 pub(crate) use record::CREATE;
-#[cfg(feature = "test-support")]
 pub(crate) use run::apply_all;
-pub use run::{Waits, migrate, run};
+pub use run::{Waits, migrate, run_migrate};

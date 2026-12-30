@@ -8,7 +8,7 @@ use nest_rs_config::var_name;
 use nest_rs_core::module;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{DatabaseConfig, DatabaseModule, DatabasePool, Statement};
-use nest_rs_orm::__private::{TestAppBuilderExt as _, TestDatabase};
+use nest_rs_orm::__private::{ScratchDatabase, TestAppBuilderExt as _, TestDatabase};
 use nest_rs_testing::{HeadlessApp, LogCapture, url_on};
 use sqlx::Executor as _;
 
@@ -102,7 +102,7 @@ async fn an_app_of_an_entity() {
 fn database(app: &mut Running) -> String {
     let printed = BufReader::new(app.0.stdout.as_mut().expect("its output"));
     let mut lines = printed.lines().map(|line| line.expect("UTF-8"));
-    let said = lines.find(|line| line.starts_with("nestrs_test_"));
+    let said = lines.find(|line| line.starts_with("nestrs_scratch_"));
     said.expect("it booted")
 }
 
@@ -113,7 +113,7 @@ fn end(mut app: Running) {
 
 /// The template `clone` was copied from, and its number.
 fn parts(clone: &str) -> (&str, &str) {
-    let ours = clone.starts_with("nestrs_test_");
+    let ours = clone.starts_with("nestrs_scratch_");
     let parts = clone.rsplit_once('_').filter(|_| ours);
     parts.unwrap_or_else(|| panic!("{clone} is a clone"))
 }
@@ -242,8 +242,8 @@ async fn a_test_that_ends_drops_what_no_test_holds_and_nothing_else() {
     let mine = database_of(lab.url());
     let (template, number) = parts(&mine);
     let left = [
-        format!("nestrs_test_20200101_{number}"),
-        format!("nestrs_test_20200101_{number}_making"),
+        format!("nestrs_scratch_20200101_{number}"),
+        format!("nestrs_scratch_20200101_{number}_making"),
         format!("{template}_{}", number.chars().rev().collect::<String>()),
     ];
     let url = lab.url().to_owned();
@@ -337,8 +337,11 @@ async fn a_template_another_role_made_is_cloned_by_no_test() {
 
     let refused = TestDatabase::create_with(server(), list).await;
     let refused = format!("{:#}", refused.err().expect("another role's"));
+    let alone = ScratchDatabase::alone(server(), list).await;
+    let alone = alone.err().expect("another role's").to_string();
     for said in [&*theirs.name, &*role.name, "drop it"] {
         assert!(refused.contains(said), "{refused}");
+        assert!(alone.contains(said), "{alone}");
     }
 }
 

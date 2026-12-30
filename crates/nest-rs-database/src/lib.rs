@@ -177,6 +177,8 @@ mod relation_info;
 #[cfg(feature = "postgres")]
 mod relation_kind;
 #[cfg(feature = "postgres")]
+mod row_condition;
+#[cfg(feature = "postgres")]
 mod row_count;
 #[cfg(feature = "postgres")]
 mod row_filter;
@@ -314,6 +316,7 @@ pub mod __private {
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
         relation_info::{InverseInfo, RelationInfo},
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_lock::{IfHeld, RowLock},

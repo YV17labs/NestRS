@@ -52,6 +52,28 @@ fn written<E: Entity>(conditions: impl IntoIterator<Item = Condition<E>>) -> (St
     (unqualified(past), statement.values().to_vec())
 }
 
+/// A filter that a request leaves out is no filter, and those beside it stand.
+#[test]
+fn a_filter_that_is_none_keeps_every_row() {
+    let sent = |select: RepoSelect<Post>| {
+        let statement = select.statement().unwrap();
+        (statement.text().to_owned(), statement.values().to_vec())
+    };
+    let titled = |title: Option<&'static str>| title.map(|title| Post::title.eq(title));
+    let posts = || Repo::<Post>::unscoped().limit(None);
+    assert_eq!(sent(posts().filter(titled(None))), sent(posts()));
+    assert_eq!(
+        sent(Repo::unscoped().filter(titled(None)).limit(None)),
+        sent(posts())
+    );
+    let of_rust = sent(posts().filter(Post::title.eq("rust")));
+    assert_eq!(sent(posts().filter(titled(Some("rust")))), of_rust);
+    assert_eq!(
+        sent(posts().filter(titled(None)).filter(titled(Some("rust")))),
+        of_rust
+    );
+}
+
 /// The server would fail on the texts it follows up to there, and on them alone.
 #[test]
 fn a_pattern_ending_with_an_escape_of_nothing_is_refused() {

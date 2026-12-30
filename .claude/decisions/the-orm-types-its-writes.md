@@ -87,12 +87,11 @@ security. `#[entity]`'s rustdoc says what fills a column.
 
 ## 2026-12-24 — the boot compares the entities with their tables
 
-It closes two of the limits above, and not the one on what a column rounds
-(`the-boot-holds-entities-to-the-schema.md`). An app does not start where no unique index holds,
-over the live rows at least, what an entity says is unique, nor where its role may not read a column, so
-a violation is left unnamed on a partition and on an index over an expression alone. It does not
-start either where nothing fills what an insert leaves to the database, a `#[column(default)]`
-or an integer key. A column that rounds passes: no entity says a size.
+It closes two of the limits above (`the-boot-holds-entities-to-the-schema.md`). An app does not start
+where no unique index holds, over the live rows at least, what an entity says is unique, nor where its
+role may not read a column, so a violation is left unnamed on a partition and on an index over an
+expression alone. It does not start either where nothing fills what an insert leaves to the database,
+a `#[column(default)]` or an integer key.
 
 ## 2026-12-25 — an upsert is one statement, on PostgreSQL 18
 
@@ -172,3 +171,26 @@ columns nobody says.
 - `MERGE` takes neither a table with a `CREATE RULE` nor a foreign one.
 - A statement over 1 GiB is refused unsent, so a thousand documents of over a mebibyte: call in parts.
 - An array of texts is read whole for each row: 200 ms for a thousand rows of two hundred.
+
+## 2026-12-30 — a value its column does not hold is refused unsent
+
+A field says `length`, or `precision` and `scale`, in the words of SQL. Correctness decided it:
+PostgreSQL rounds 1.005 to 1.01 in a `numeric(10,2)`, and cuts the spaces a text ends with past its
+length, both without a word. The limit above on what a column rounds is left to a time's precision.
+
+- A value past the size of its column is refused by its field and its size, never by itself, and
+  nothing is sent. `ColumnSize::takes` says what fits, and random values are held to the server's own
+  answer.
+- Every write asks it, by the two places that make a row whole, `FreshRows::row` and
+  `RepoScope::changing`, of what a grant fills and of a default the entity says too.
+- It is asked last, so that a caller who may not write the column, or the row, is told that alone.
+- No statement changes: a bind cast to a size would cut the value.
+- What the database computes is its own to judge, and a condition by a longer text finds nothing.
+
+**Refused:** a `precision` with no `scale`, since a `numeric(10)` holds whole numbers, which nobody reads
+in it; a `scale` past its `precision`, a pair written in the wrong order; `max`, which is what a body is
+validated by.
+
+**Known limits:** `.set(Product::price, …)` to what the database computes is rounded without a word. A
+default the entity says longer than its length is met by the first insert. In a database that is not in
+UTF-8, a length may count bytes, and the server then refuses what passed here.

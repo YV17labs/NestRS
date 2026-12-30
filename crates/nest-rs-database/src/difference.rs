@@ -434,7 +434,8 @@ impl Difference {
     /// withheld, a migration in two releases, one rolled back under an app that worked. There
     /// a write may be refused, and a row whose label no variant reads, each at its statement;
     /// a search may be slow, a deleted row read, a default unused, a deletion may do what the
-    /// table says, and a key may point to a row its writer may not read.
+    /// table says, and a key may point to a row its writer may not read. A column that rounds what
+    /// its field takes is meant by none: nothing would say that a value changed.
     pub fn refuses(&self) -> bool {
         !matches!(
             self.what,

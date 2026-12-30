@@ -493,7 +493,7 @@ async fn crud_cursor_pagination_walks_the_collection_in_order() {
     }
 
     let mut seen: Vec<String> = Vec::new();
-    let mut next = Some("/orgs?first=2".to_owned());
+    let mut next = Some("/orgs?view=a%20b&first=2".to_owned());
     while let Some(path) = next.take() {
         let resp = app
             .http()
@@ -515,8 +515,8 @@ async fn crud_cursor_pagination_walks_the_collection_in_order() {
             });
         if let Some(target) = &next {
             assert!(
-                target.starts_with("/orgs?first=2&after="),
-                "the link keeps the page size and carries the cursor: {target}",
+                target.starts_with("/orgs?view=a%20b&first=2&after="),
+                "the link keeps the caller's query and carries the cursor: {target}",
             );
         }
         let body = resp.json().await;

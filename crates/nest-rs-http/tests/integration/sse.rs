@@ -10,12 +10,13 @@ use nest_rs_http::futures_util::StreamExt;
 use nest_rs_http::{
     HttpConfig, HttpModule, SseEvent, SseStream, controller, futures_util::stream, routes,
 };
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::LogCapture;
 use tokio::io::AsyncWriteExt;
 
 use crate::boot;
 use crate::transport::{
-    PATIENCE, Serving, after, connect, read_head, read_to_end, request, serve_module, small_window,
+    PATIENCE, Serving, connect, read_head, read_to_end, request, serve_module, small_window,
     still_open,
 };
 
@@ -184,6 +185,7 @@ async fn a_peer_that_stops_reading_an_event_stream_is_cut_at_the_send_deadline()
         ..HttpConfig::default()
     })
     .await;
+    let clock = StillClock::hold();
     let mut socket = small_window(port).await;
     socket
         .write_all(
@@ -196,7 +198,7 @@ async fn a_peer_that_stops_reading_an_event_stream_is_cut_at_the_send_deadline()
         .expect("the stream opens");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
 
-    after(3 * SEND).await;
+    clock.pass(3 * SEND).await;
     let mut next = request(port, "/flood/missing").await;
     let head = tokio::time::timeout(PATIENCE, read_head(&mut next))
         .await
@@ -282,7 +284,7 @@ async fn a_stream_that_panics_ends_its_body_and_files_panic() {
     );
 
     assert!(
-        still_open(&mut quiet).await,
+        still_open(&StillClock::hold(), &mut quiet).await,
         "the other connection serves on"
     );
     let said = logs.expect_one(nest_rs_http::target::HTTP, ENDED);

@@ -12,7 +12,7 @@ use nest_rs_core::client_operation::{
 };
 use nest_rs_core::{Correlation, TraceParent};
 use nest_rs_reqwest::ReqwestMiddleware;
-use nest_rs_testing::{HttpsPeer, PeerAnswer};
+use nest_rs_testing::{HttpsPeer, PeerAnswer, wait_until};
 use reqwest_middleware::ClientWithMiddleware;
 
 use crate::{AUTHORITY, CERTIFICATE};
@@ -192,12 +192,11 @@ async fn a_request_its_caller_gives_up_on_is_still_the_span_its_peer_was_told_of
     let unit = Correlation::minted(None);
 
     nest_rs_core::with_request_scope(None, unit, async {
-        let given_up = tokio::time::timeout(
-            Duration::from_millis(200),
-            client(ANSWERED).get(silent.url("/")).send(),
-        )
-        .await;
-        assert!(given_up.is_err(), "the caller gave up first");
+        // Given up once the peer heard it.
+        tokio::select! {
+            answered = client(ANSWERED).get(silent.url("/")).send() => panic!("{answered:?}"),
+            () = wait_until(ANSWERED, || silent.requests().len() == 1) => {}
+        }
     })
     .await;
 

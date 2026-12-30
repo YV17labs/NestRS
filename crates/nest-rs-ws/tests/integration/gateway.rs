@@ -1156,6 +1156,7 @@ async fn one_path_and_one_version_shared_by_two_gateways_still_fails_boot() {
     );
 }
 
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::LogCapture;
 use nest_rs_testing::ws::WsFrame;
 use nest_rs_ws::CloseCode;
@@ -2316,6 +2317,8 @@ async fn a_frame_returned_through_anyhow_is_sent_whole() {
     );
 }
 
+/// How long the `slow` message runs, well inside the shutdown window.
+const SLOW: Duration = Duration::from_millis(300);
 static SLOW_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static STUCK_STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// Told once the flood is queued: from there the writer has more to send than
@@ -2339,7 +2342,7 @@ impl LeavingGateway {
     #[public]
     async fn slow(&self, text: String) -> String {
         SLOW_STARTED.notify_one();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::sleep(SLOW).await;
         text
     }
 
@@ -2423,24 +2426,6 @@ async fn each_unit_deadline_past_the_shutdown_window_is_said_at_boot() {
     app.shutdown().await.expect("the transport stops cleanly");
 }
 
-/// Tokio's clock, paused and held still while the test waits on a real
-/// socket: it does not auto-advance while a blocking task runs (`time::pause`,
-/// *Preventing auto-advance*), so no timer fires whatever the machine's load.
-/// Held 60 s at most, so a wait that needed the clock to move meets its timers
-/// then and fails rather than hang; dropped, it lets the clock go.
-struct Frozen {
-    _thaw: std::sync::mpsc::Sender<()>,
-}
-
-impl Frozen {
-    fn clock() -> Self {
-        tokio::time::pause();
-        let (thaw, frozen) = std::sync::mpsc::channel::<()>();
-        tokio::task::spawn_blocking(move || frozen.recv_timeout(Duration::from_secs(60)));
-        Self { _thaw: thaw }
-    }
-}
-
 #[tokio::test]
 async fn an_idle_socket_is_closed_going_away_at_the_signal() {
     let logs = LogCapture::install();
@@ -2449,7 +2434,7 @@ async fn an_idle_socket_is_closed_going_away_at_the_signal() {
     socket.send("echo", serde_json::json!("hi")).await;
     assert_eq!(socket.next_envelope().await["data"], "hi");
 
-    let frozen = Frozen::clock();
+    let clock = StillClock::hold();
     let asked = tokio::time::Instant::now();
     let stopping = tokio::spawn(app.shutdown());
     let (code, reason) = socket.expect_close().await;
@@ -2472,7 +2457,7 @@ async fn an_idle_socket_is_closed_going_away_at_the_signal() {
         Duration::ZERO,
         "an idle socket does not spend the window: the way down ran on a clock held still",
     );
-    drop(frozen);
+    drop(clock);
     let left = logs.expect_one(
         nest_rs_core::operation_log::TARGET,
         nest_rs_ws::unit::DISCONNECT.name(),
@@ -2488,10 +2473,13 @@ async fn an_idle_socket_is_closed_going_away_at_the_signal() {
 async fn a_message_running_at_the_signal_is_answered_before_the_close() {
     let app = leaving_app().await;
     let mut socket = app.socket("/leaving").connect().await;
+    let clock = StillClock::hold();
     socket.send("slow", serde_json::json!("last word")).await;
     SLOW_STARTED.notified().await;
 
     let stopping = tokio::spawn(app.shutdown());
+    // The signal is heard on the first step, the message answered on the last.
+    clock.pass(SLOW + Duration::from_millis(1)).await;
     let reply = socket.next_envelope().await;
     let (code, _) = socket.expect_close().await;
     stopping

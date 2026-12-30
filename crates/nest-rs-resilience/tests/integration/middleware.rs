@@ -25,7 +25,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nest_rs_core::client_operation::{ClientOperation, HTTP_REQUEST_RESEND_COUNT, SERVER_PORT};
 use nest_rs_core::{Correlation, Instance, Problem, code, injectable, instance, module};
@@ -37,6 +37,7 @@ use nest_rs_resilience::{
     BreakerPhase, BreakerState, ResilienceConfig, ResilienceError, ResilienceEvent,
     ResilienceMiddleware, ResilienceModule, ResiliencePolicy, ResilienceRefusal, TARGET, resilient,
 };
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{
     HeadlessApp, HttpsPeer, LogCapture, PeerAnswer, TestAuthority, TestCertificate,
 };
@@ -407,6 +408,7 @@ const TOKEN_EVERY: Duration = Duration::from_millis(200);
 #[tokio::test]
 async fn a_request_finding_no_token_waits_for_one_within_the_rates_wait_and_is_refused_one_past_it()
 {
+    let clock = StillClock::hold();
     let peer = answering([]).await;
     let (_app, policy) = policy(ResilienceConfig {
         rate_limit: Some(1),
@@ -419,10 +421,14 @@ async fn a_request_finding_no_token_waits_for_one_within_the_rates_wait_and_is_r
     let send = || client.get(peer.url(PARCEL)).send();
 
     // Polled in this order, each meets the bucket as the one before left it.
-    // The third is refused for arriving while the second waits: within
-    // `TOKEN_EVERY` of the first, the one bound here real time holds.
-    let began = Instant::now();
-    let (sent, waited, refused) = tokio::join!(send(), send(), send());
+    // The third is refused for arriving while the second waits.
+    let began = tokio::time::Instant::now();
+    let (sent, waited, refused, ()) = tokio::join!(send(), send(), send(), async {
+        clock.until(|| peer.requests().len() == 1).await;
+        clock.pass(TOKEN_EVERY - Duration::from_millis(1)).await;
+        assert_eq!(peer.requests().len(), 1, "its token has not come");
+        clock.pass(Duration::from_millis(2)).await;
+    });
     let took = began.elapsed();
 
     let sent = sent.expect("the bucket's one token");
@@ -547,6 +553,7 @@ async fn a_client_following_no_redirect_sends_each_request_as_an_attempt_of_its_
 
 #[tokio::test]
 async fn a_peer_that_never_answers_is_given_up_at_the_policys_timeout() {
+    let clock = StillClock::hold();
     let peer = HttpsPeer::answering(&CERTIFICATE, [PeerAnswer::Silent]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: Duration::from_millis(200),
@@ -554,9 +561,9 @@ async fn a_peer_that_never_answers_is_given_up_at_the_policys_timeout() {
     })
     .await;
 
-    let given_up = client(policy)
-        .get(peer.url(PARCEL))
-        .send()
+    let sent = client(policy).get(peer.url(PARCEL)).send();
+    let given_up = clock
+        .elapse_once(|| peer.requests().len() == 1, sent)
         .await
         .expect_err("no answer");
 
@@ -1272,6 +1279,7 @@ async fn a_reqwest_error_held_behind_a_pointer_is_told_without_its_url_or_a_cert
 /// verdict and the run's slot of the bulkhead until its body ends.
 #[tokio::test]
 async fn an_answers_body_is_read_within_its_attempts_timeout_and_counts_in_the_breaker() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: Duration::from_millis(200),
@@ -1287,10 +1295,9 @@ async fn an_answers_body_is_read_within_its_attempts_timeout_and_counts_in_the_b
         .await
         .expect("the head answered");
     assert_eq!(answered.status(), StatusCode::OK);
-    // Guards against a hang alone: a body no bound covers is read for good.
-    let read = tokio::time::timeout(Duration::from_secs(3), answered.bytes()).await;
+    let read = clock.elapse(answered.bytes()).await;
     assert!(
-        matches!(read, Ok(Err(_))),
+        read.is_err(),
         "the body's read ends at the attempt's timeout: {read:?}"
     );
     assert!(
@@ -1512,8 +1519,7 @@ async fn an_answers_body_is_read_as_it_comes_never_buffered() {
 }
 
 /// The timeout the body tests below read under, which each of them outlasts
-/// on purpose before it reads or drops: long enough for a part the peer then
-/// writes to cross loopback on a loaded machine, the one wait it bounds.
+/// on purpose before it reads or drops.
 const BODY_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// A policy of [`BODY_TIMEOUT`] whose breaker one failure opens.
@@ -1534,6 +1540,7 @@ fn opening_on_one_failure() -> ResilienceConfig {
 async fn a_caller_slower_than_the_dependency_is_handed_a_part_that_comes_past_the_bounds_instant() {
     const FIRST: &str = "the first part, ";
     const SECOND: &str = "then the second";
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::parted(200, FIRST, SECOND)]).await;
     let (_app, policy) = policy(opening_on_one_failure()).await;
 
@@ -1547,7 +1554,9 @@ async fn a_caller_slower_than_the_dependency_is_handed_a_part_that_comes_past_th
         let chunk = answered.chunk().await.expect("a chunk");
         read.extend_from_slice(&chunk.expect("the first part"));
     }
-    tokio::time::sleep(BODY_TIMEOUT + Duration::from_millis(50)).await;
+    clock
+        .advance(BODY_TIMEOUT + Duration::from_millis(50))
+        .await;
 
     peer.release();
     let rest = answered.text().await.expect("the part the read waited for");
@@ -1562,6 +1571,7 @@ async fn a_caller_slower_than_the_dependency_is_handed_a_part_that_comes_past_th
 #[tokio::test]
 async fn a_read_abandoned_then_dropped_past_the_bound_counts_what_the_dependency_delivered() {
     const FIRST: &str = "the first part, ";
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::parted(200, FIRST, "then the second")]).await;
     let (_app, policy) = policy(opening_on_one_failure()).await;
 
@@ -1575,11 +1585,12 @@ async fn a_read_abandoned_then_dropped_past_the_bound_counts_what_the_dependency
         let chunk = answered.chunk().await.expect("a chunk");
         read += chunk.expect("the first part").len();
     }
-    let abandoned = tokio::time::timeout(Duration::from_millis(10), answered.chunk()).await;
+    let abandoned = tokio::time::timeout(Duration::from_millis(10), answered.chunk());
+    let abandoned = clock.elapse(abandoned).await;
     assert!(abandoned.is_err(), "the second part is held back");
 
     peer.release();
-    tokio::time::sleep(BODY_TIMEOUT + Duration::from_millis(50)).await;
+    clock.pass(BODY_TIMEOUT + Duration::from_millis(50)).await;
     drop(answered);
     assert_eq!(policy.breaker_state(), Some(BreakerState::Closed));
 }
@@ -1591,6 +1602,7 @@ async fn a_read_abandoned_then_dropped_past_the_bound_counts_what_the_dependency
 #[tokio::test]
 async fn a_response_dropped_with_a_read_waiting_past_the_bound_is_a_timeout_told_to_no_caller() {
     const FIRST: &str = "the first part, ";
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::parted(200, FIRST, "then the second")]).await;
     let (_app, policy) = policy(opening_on_one_failure()).await;
     let logs = LogCapture::install();
@@ -1606,9 +1618,12 @@ async fn a_response_dropped_with_a_read_waiting_past_the_bound_is_a_timeout_told
         let chunk = answered.chunk().await.expect("a chunk");
         read += chunk.expect("the first part").len();
     }
-    let abandoned = tokio::time::timeout(Duration::from_millis(10), answered.chunk()).await;
+    let abandoned = tokio::time::timeout(Duration::from_millis(10), answered.chunk());
+    let abandoned = clock.elapse(abandoned).await;
     assert!(abandoned.is_err(), "the second part is held back");
-    tokio::time::sleep(BODY_TIMEOUT + Duration::from_millis(50)).await;
+    clock
+        .advance(BODY_TIMEOUT + Duration::from_millis(50))
+        .await;
     assert_eq!(
         policy.breaker_state(),
         Some(BreakerState::Closed),
@@ -1647,6 +1662,7 @@ async fn a_response_dropped_with_a_read_waiting_past_the_bound_is_a_timeout_told
 /// still held.
 #[tokio::test]
 async fn a_body_given_up_at_its_bound_answers_reqwests_error_holding_the_policys_refusal() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: Duration::from_millis(200),
@@ -1668,10 +1684,9 @@ async fn a_body_given_up_at_its_bound_answers_reqwests_error_holding_the_policys
         declared,
         "the half the peer wrote before it stalled"
     );
-    // Guards against a hang alone: a body no bound covers is read for good.
-    let given_up = tokio::time::timeout(Duration::from_secs(3), answered.chunk())
+    let given_up = clock
+        .elapse(answered.chunk())
         .await
-        .expect("the read ends at the attempt's timeout")
         .expect_err("the rest never came");
 
     assert!(given_up.is_decode(), "reqwest's own error: {given_up:?}");
@@ -1700,6 +1715,7 @@ async fn a_body_given_up_at_its_bound_answers_reqwests_error_holding_the_policys
 /// counted in; the head that answered before it told nothing.
 #[tokio::test]
 async fn a_body_given_up_at_its_bound_is_told_as_a_timeout_once() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: Duration::from_millis(200),
@@ -1716,10 +1732,9 @@ async fn a_body_given_up_at_its_bound_is_told_as_a_timeout_once() {
         .await
         .expect("the head answered");
     assert_eq!(told(&mut events), [], "an answer's head tells nothing");
-    // Guards against a hang alone: a body no bound covers is read for good.
-    let read = tokio::time::timeout(Duration::from_secs(3), answered.bytes()).await;
+    let read = clock.elapse(answered.bytes()).await;
     assert!(
-        matches!(read, Ok(Err(_))),
+        read.is_err(),
         "the body's read ends at the attempt's timeout: {read:?}"
     );
 
@@ -1751,6 +1766,7 @@ const BODY_GIVEN_UP: &str = "error decoding response body: request or response b
 /// decode with its cause left out.
 #[tokio::test]
 async fn a_body_the_policy_gave_up_says_so_on_a_line() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: Duration::from_millis(200),
@@ -1758,14 +1774,12 @@ async fn a_body_the_policy_gave_up_says_so_on_a_line() {
     })
     .await;
 
-    let given_up = client(policy)
+    let answered = client(policy)
         .get(peer.url(PARCEL))
         .send()
         .await
-        .expect("the head answers")
-        .bytes()
-        .await
-        .expect_err("given up");
+        .expect("the head answers");
+    let given_up = clock.elapse(answered.bytes()).await.expect_err("given up");
 
     assert_eq!(nest_rs_core::error_message(&given_up), BODY_GIVEN_UP);
     assert_eq!(
@@ -1794,6 +1808,7 @@ struct TrackerModule;
 /// opens, unsent.
 #[tokio::test]
 async fn a_named_instances_middleware_names_it_in_each_refusal() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200), PeerAnswer::Silent]).await;
     let app = HeadlessApp::builder()
         .module::<TrackerModule>()
@@ -1803,13 +1818,11 @@ async fn a_named_instances_middleware_names_it_in_each_refusal() {
     let client = client(held::<Tracker>(&app));
     let sent = || client.get(peer.url(PARCEL)).send();
 
-    let cut = sent()
-        .await
-        .expect("the head answers")
-        .bytes()
-        .await
-        .expect_err("the body is given up");
-    let unanswered = sent().await.expect_err("the head is given up");
+    let answered = sent().await.expect("the head answers");
+    let cut = clock.elapse(answered.bytes()).await;
+    let cut = cut.expect_err("the body is given up");
+    let unanswered = clock.elapse_once(|| peer.requests().len() == 2, sent());
+    let unanswered = unanswered.await.expect_err("the head is given up");
     let refused = sent().await.expect_err("the breaker opened on both");
 
     let named = "the call did not answer within the timeout of the instance `tracker`: 503 \
@@ -1850,12 +1863,15 @@ struct Carrier {
     reading: Arc<ResiliencePolicy<Reading>>,
     http: ClientWithMiddleware,
     parcel: String,
+    /// Whether the head of its answer came.
+    answered: AtomicBool,
 }
 
 impl Carrier {
     #[resilient(reading, idempotent)]
     async fn parcel(&self) -> Result<String, ResilienceError<CarrierFailed>> {
         let answered = self.http.get(&self.parcel).send().await?;
+        self.answered.store(true, Ordering::Relaxed);
         Ok(answered.text().await?)
     }
 }
@@ -1881,6 +1897,7 @@ struct ReadingModule;
 /// in that retry's event and in the opening of its own breaker.
 #[tokio::test]
 async fn a_body_the_clients_policy_gave_up_is_told_as_its_timeout_by_the_method_reading_it() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let app = HeadlessApp::builder()
         .module::<ReadingModule>()
@@ -1891,11 +1908,14 @@ async fn a_body_the_clients_policy_gave_up_is_told_as_its_timeout_by_the_method_
         reading: held::<Reading>(&app),
         http: client(held::<nest_rs_core::Unnamed>(&app)),
         parcel: peer.url(PARCEL),
+        answered: AtomicBool::new(false),
     };
     let logs = LogCapture::install();
     let mut events = carrier.reading.events();
 
-    let refused = carrier.parcel().await.expect_err("its breaker opened");
+    let answered = || carrier.answered.load(Ordering::Relaxed);
+    let refused = clock.elapse_once(answered, carrier.parcel());
+    let refused = refused.await.expect_err("its breaker opened");
     assert!(
         matches!(
             refused,
@@ -2296,15 +2316,15 @@ impl CarrierIndicator {
     async fn carrier_answers(&self) -> Result<(), CarrierFailed> {
         let http = client(Arc::clone(&self.upstream));
         let answered = http.get(&self.watched.parcel).send().await?;
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::advance(Duration::from_millis(5)).await;
         self.watched.reading.store(true, Ordering::Relaxed);
         answered.bytes().await?;
         Ok(())
     }
 }
 
-/// How long the health edge below lets a check run: long enough for a head
-/// to cross loopback on a loaded machine, and well inside the policy's timeout.
+/// How long the health edge below lets a check run: well inside the policy's
+/// timeout.
 const CHECK: Duration = Duration::from_millis(300);
 
 #[module(
@@ -2330,6 +2350,7 @@ struct CarrierHealthModule;
 /// however much of the policy's timeout is left.
 #[tokio::test]
 async fn a_body_its_indicator_reads_as_the_health_edge_cuts_it_has_timed_out() {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let app = HeadlessApp::builder()
         .module::<CarrierHealthModule>()
@@ -2345,8 +2366,10 @@ async fn a_body_its_indicator_reads_as_the_health_edge_cuts_it_has_timed_out() {
     let policy = held::<nest_rs_core::Unnamed>(&app);
     let logs = LogCapture::install();
 
-    let started = Instant::now();
-    let probed = health.probe(ProbeKind::Readiness).await;
+    let started = tokio::time::Instant::now();
+    let probed = health.probe(ProbeKind::Readiness);
+    let probed = clock.elapse_once(|| watched.reading.load(Ordering::Relaxed), probed);
+    let probed = probed.await;
 
     assert_eq!(probed.status, IndicatorStatus::Down);
     assert!(
@@ -2447,6 +2470,7 @@ async fn a_body_cut_short_by_the_dependency_is_told_by_the_breakers_opening_alon
 #[tokio::test]
 async fn the_body_of_a_request_answered_with_a_retry_left_is_read_under_the_policy_never_buffered()
 {
+    let clock = StillClock::hold();
     let peer = answering([PeerAnswer::stalling(200)]).await;
     let (_app, policy) = policy(ResilienceConfig {
         timeout: BODY_TIMEOUT,
@@ -2471,10 +2495,9 @@ async fn the_body_of_a_request_answered_with_a_retry_left_is_read_under_the_poli
         "the call runs while its answer's body is unread"
     );
 
-    // Guards against a hang alone: a body no bound covers is read for good.
-    let given_up = tokio::time::timeout(Duration::from_secs(3), answered.bytes())
+    let given_up = clock
+        .elapse(answered.bytes())
         .await
-        .expect("the read ends at the attempt's timeout")
         .expect_err("the rest never came");
     assert!(
         matches!(

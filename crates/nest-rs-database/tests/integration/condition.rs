@@ -4,6 +4,7 @@ use nest_rs_core::Secret;
 use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
 use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
+use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
 #[entity]
@@ -418,11 +419,14 @@ fn a_value_is_given_owned_or_borrowed() {
 
 #[test]
 fn a_condition_said_in_thousands_of_calls_costs_no_more_for_each() {
-    let each = || (0..65_536).map(|id| Post::id.eq(id));
-    let began = std::time::Instant::now();
-    let any = each().fold(Condition::never(), |held, one| held | one);
-    let all = each().fold(Condition::always(), |held, one| held & one);
-    let took = began.elapsed();
-    drop((any, all));
-    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    let cost = |calls| {
+        let each = || (0_i64..).take(calls).map(|id| Post::id.eq(id));
+        let began = thread_cpu_time();
+        let any = each().fold(Condition::never(), |held, one| held | one);
+        let all = each().fold(Condition::always(), |held, one| held & one);
+        let cost = thread_cpu_time() - began;
+        drop((any, all));
+        cost
+    };
+    assert_linear(4_096, cost);
 }

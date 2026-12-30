@@ -839,6 +839,8 @@ macro_rules! operation_span {
 
 #[cfg(test)]
 mod tests {
+    use nest_rs_testing::__private::{assert_linear, thread_cpu_time};
+
     use super::*;
 
     #[test]
@@ -1174,27 +1176,22 @@ mod tests {
 
     #[test]
     fn truncating_a_hostile_header_costs_one_pass_not_one_per_member() {
-        // A quadratic truncate returns the right answer, so only a clock catches
-        // it; the bound is loose enough not to flake on a loaded machine.
-        let mut hostile = "a,".repeat(262_144);
-        hostile.pop();
-        assert!(hostile.len() > 500_000, "{} bytes", hostile.len());
-
-        let started = std::time::Instant::now();
-        let adopted = TraceState::adopt(&hostile);
-        let elapsed = started.elapsed();
-
-        let kept = adopted
-            .as_str()
-            .expect("a hostile header still yields state");
-        assert!(kept.len() <= TraceState::MAX_LEN);
-        // The only fixture where the 32-member cap, not the length, binds.
-        assert_eq!(kept.split(',').count(), TraceState::MAX_MEMBERS);
-        assert!(
-            elapsed < std::time::Duration::from_secs(2),
-            "truncation went superlinear again: {elapsed:?} for {} bytes",
-            hostile.len(),
-        );
+        // A quadratic truncate returns the right answer: only its cost tells.
+        let cost = |members: usize| {
+            let mut hostile = "a,".repeat(members);
+            hostile.pop();
+            let before = thread_cpu_time();
+            let adopted = TraceState::adopt(&hostile);
+            let cost = thread_cpu_time() - before;
+            let kept = adopted
+                .as_str()
+                .expect("a hostile header still yields state");
+            assert!(kept.len() <= TraceState::MAX_LEN);
+            // The only fixture where the 32-member cap, not the length, binds.
+            assert_eq!(kept.split(',').count(), TraceState::MAX_MEMBERS);
+            cost
+        };
+        assert_linear(4_096, cost);
     }
 
     #[test]

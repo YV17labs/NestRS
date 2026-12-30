@@ -10,6 +10,7 @@ use std::time::Duration;
 use nest_rs_core::{App, Transport, module};
 use nest_rs_http::Result;
 use nest_rs_http::{HttpConfig, HttpTls, HttpTransport, controller, routes};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{LogCapture, TestAuthority, TestCertificate};
 use rustls::pki_types::ServerName;
 use rustls::pki_types::pem::PemObject;
@@ -18,7 +19,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::transport::{after, connect, free_port, read_head, read_to_end, still_open};
+use crate::transport::{connect, free_port, read_head, read_to_end, still_open};
 
 const HOST_A: &str = "a.nestrs.test";
 const HOST_B: &str = "b.nestrs.test";
@@ -533,19 +534,22 @@ async fn a_tls_client_that_never_sends_a_client_hello_is_dropped_at_the_head_dea
     let material = Material::new("silent");
     let port = free_port();
     let cancel = serve(port, &material, None).await;
-    let logs = LogCapture::install();
+    let served = async || {
+        let answered = ping_until_ok(HOST_A, port, Duration::from_secs(5)).await;
+        assert_eq!(answered.as_deref(), Some("pong"));
+    };
+    served().await;
+    let (clock, logs) = (StillClock::hold(), LogCapture::install());
     let mut silent = connect(port).await;
     // Answered over a handshake of its own: the silent socket was accepted first.
-    assert_eq!(
-        ping_until_ok(HOST_A, port, Duration::from_secs(5))
-            .await
-            .as_deref(),
-        Some("pong"),
-    );
+    served().await;
 
-    after(Duration::from_secs(29)).await;
-    assert!(still_open(&mut silent).await, "inside the head deadline");
-    after(Duration::from_secs(2)).await;
+    clock.pass(Duration::from_secs(29)).await;
+    assert!(
+        still_open(&clock, &mut silent).await,
+        "inside the head deadline"
+    );
+    clock.pass(Duration::from_secs(2)).await;
     assert_eq!(read_to_end(&mut silent).await, "", "dropped without a byte");
     let dropped = logs.expect_one(
         nest_rs_http::target::HTTP,

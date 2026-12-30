@@ -59,12 +59,15 @@ impl TestAppBuilder {
 /// in the URL or libpq's `PGSSLMODE=disable` beside a URL naming no mode, and a
 /// mode asking for TLS without verification refused.
 ///
-/// Orphans from crashed runs are reaped on the next [`create`](Self::create).
+/// The next [`create`](Self::create) on the server drops what a killed run left
+/// there once it is five minutes old, and never a database whose guard lives.
 pub struct EphemeralDatabase {
     admin_url: String,
     name: String,
     url: String,
     connection: Arc<DatabaseConnection>,
+    /// The session holding `name`, which ends with the process at the latest.
+    _held: DatabaseConnection,
 }
 
 impl EphemeralDatabase {
@@ -89,16 +92,25 @@ impl EphemeralDatabase {
     /// the server refuses, a migration's statement included, is a [`RepoError`]:
     /// said by its SQLSTATE, never by the value its message quotes.
     pub async fn create_with<M: MigratorTrait>(admin_url: &str) -> Result<Self> {
-        let admin = Database::connect(options(admin_url)?)
-            .await
-            .map_err(RepoError::from)?;
+        let mut session = options(admin_url)?;
+        // One connection, never closed while idle: the lock is its session's.
+        session
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None);
+        let admin = Database::connect(session).await.map_err(RepoError::from)?;
         let name = unique_name();
 
         // Concurrent CREATEs fail with "source database template1 is being
         // accessed by other users".
         {
             let _guard = CREATE_LOCK.lock().await;
-            reap_stale(&admin).await;
+            drop_unheld(&admin).await;
+            let key = key(&format!("'{name}'::text"));
+            admin
+                .execute_unprepared(&format!("SELECT pg_advisory_lock({key})"))
+                .await
+                .map_err(RepoError::from)?;
             admin
                 .execute_unprepared(&format!("CREATE DATABASE \"{name}\""))
                 .await
@@ -116,6 +128,7 @@ impl EphemeralDatabase {
             name,
             url,
             connection: Arc::new(connection),
+            _held: admin,
         })
     }
 
@@ -138,7 +151,7 @@ impl Drop for EphemeralDatabase {
         let name = std::mem::take(&mut self.name);
         #[expect(
             clippy::let_underscore_must_use,
-            reason = "teardown is best-effort: the next create's reaper drops what a failed one leaves"
+            reason = "teardown is best-effort: the next create drops what a failed one leaves"
         )]
         let _ = std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -151,11 +164,7 @@ impl Drop for EphemeralDatabase {
                 if let Ok(options) = options(&admin_url)
                     && let Ok(admin) = Database::connect(options).await
                 {
-                    let _ = admin
-                        .execute_unprepared(&format!(
-                            "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                        ))
-                        .await;
+                    let _ = admin.execute_unprepared(&drop_statement(&name)).await;
                 }
             });
         })
@@ -165,64 +174,71 @@ impl Drop for EphemeralDatabase {
 
 static CREATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Past this a [`PREFIX`]`*` database is an orphan, not a concurrent sibling's.
+/// Past this a [`PREFIX`]`*` database no session holds is an orphan.
 const STALE_AFTER_NANOS: u128 = 5 * 60 * 1_000_000_000;
 
-/// The namespace every ephemeral database is created under, and the one the
-/// reaper sweeps: the reaper reads the creation time after it, so a mismatch
-/// drops a concurrent sibling's live database.
-const PREFIX: &str = "nest_rs_e2e";
+/// The namespace every ephemeral database is created under, and the one
+/// [`drop_unheld`] sweeps, reading the creation time after it.
+const PREFIX: &str = "nestrs_ephemeral";
 
-/// `LIKE` takes a `text`: a `name LIKE name` another role left in the admin's
-/// database would be nearer, and a `true` from it drops every database.
-async fn reap_stale(admin: &DatabaseConnection) {
-    let stmt = Statement::from_string(
+/// The key of the lock a database named `name`, an SQL `text`, is held by.
+fn key(name: &str) -> String {
+    format!("hashtextextended({name}, 0::bigint)")
+}
+
+/// Drop every ephemeral database past its age that no session holds, best-effort:
+/// one this role cannot drop is left to the next. `pg_locks` shows every session's
+/// locks, whatever database of the server it is on.
+async fn drop_unheld(admin: &DatabaseConnection) {
+    let unheld = Statement::from_string(
         DbBackend::Postgres,
-        format!("SELECT datname FROM pg_database WHERE datname::text LIKE '{PREFIX}\\_%'"),
+        format!(
+            "SELECT datname FROM pg_database WHERE starts_with(datname::text, '{PREFIX}_') \
+             AND NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' \
+             AND ((classid::bigint << 32) | objid::bigint) = {})",
+            key("datname::text"),
+        ),
     );
-    let Ok(rows) = admin.query_all_raw(stmt).await else {
+    let Ok(rows) = admin.query_all_raw(unheld).await else {
         return;
     };
     let now = now_nanos();
-    for row in rows {
-        let Ok(name) = row.try_get::<String>("", "datname") else {
-            continue;
-        };
-        let stale = match created_nanos(&name) {
-            Some(created) => now.saturating_sub(created) > STALE_AFTER_NANOS,
-            None => true,
-        };
-        if stale {
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the reaper is best-effort: an orphan it cannot drop is retried by the next run"
-            )]
-            let _ = admin
-                .execute_unprepared(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
-                .await;
-        }
+    let stale = |name: &String| {
+        created_nanos(name).is_none_or(|created| now.saturating_sub(created) > STALE_AFTER_NANOS)
+    };
+    for name in rows
+        .iter()
+        .filter_map(|row| row.try_get::<String>("", "datname").ok())
+        .filter(stale)
+    {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "best-effort: a database it cannot drop is left to the next"
+        )]
+        let _ = admin.execute_unprepared(&drop_statement(&name)).await;
     }
+}
+
+/// Drop the database `name`, where there is one, and end every session on it.
+fn drop_statement(name: &str) -> String {
+    format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)")
 }
 
 /// The `<nanos>` of a [`unique_name`].
 fn created_nanos(name: &str) -> Option<u128> {
-    name.strip_prefix(PREFIX)?
-        .split('_')
-        .nth(2)?
-        .parse::<u128>()
-        .ok()
+    name.strip_prefix(PREFIX)?.split('_').nth(2)?.parse().ok()
 }
 
 fn now_nanos() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or_default(|d| d.as_nanos())
+        .map_or_default(|since| since.as_nanos())
 }
 
 fn unique_name() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("{PREFIX}_{}_{}_{}", std::process::id(), now_nanos(), seq)
+    format!("{PREFIX}_{}_{}_{seq}", std::process::id(), now_nanos())
 }
 
 /// `url`'s connect options, as the app's pool opens its connections.
@@ -239,10 +255,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_round_trips_through_the_reaper() {
-        let name = unique_name();
-        assert!(name.starts_with(PREFIX));
-        assert!(created_nanos(&name).is_some_and(|n| n > 0));
-        assert_eq!(created_nanos("nest_rs_e2e_nope"), None);
+    fn a_name_says_when_its_database_was_created() {
+        let before = now_nanos();
+        assert!(created_nanos(&unique_name()).is_some_and(|created| created >= before));
+        assert_eq!(created_nanos("nestrs_ephemeral_nope"), None);
     }
 }

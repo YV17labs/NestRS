@@ -31,12 +31,14 @@ async fn what_a_file_leaves_in_the_session_reaches_neither_the_next_nor_the_reco
         (
             "1_a",
             "CREATE TABLE a (n int);\nSELECT pg_catalog.set_config('search_path', '', false);\n\
-             SET statement_timeout = '1ms';\nSET SESSION AUTHORIZATION pg_read_all_data;\n\n\
+             SET statement_timeout = '1h';\nSET SESSION AUTHORIZATION pg_read_all_data;\n\n\
              -- down\nDROP TABLE a;\nSET ROLE pg_read_all_data;\n",
         ),
         (
             "2_b",
-            "CREATE TABLE b (n int);\nSELECT pg_sleep(0.05);\n\n-- down\nDROP TABLE b;\n\
+            "CREATE TABLE b (n int);\nDO $$ BEGIN\n\
+             IF current_setting('statement_timeout') = '1h' THEN RAISE 'still bounded'; END IF;\n\
+             END $$;\n\n-- down\nDROP TABLE b;\n\
              SELECT pg_catalog.set_config('search_path', '', false);\nSET ROLE pg_read_all_data;\n",
         ),
     ]);

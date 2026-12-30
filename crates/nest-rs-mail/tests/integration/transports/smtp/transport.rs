@@ -6,6 +6,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use lettre::message::header::{Date, Header as _};
 use nest_rs_core::client_operation::ClientOperation;
 use nest_rs_mail::{MailAttachment, MailConfig, Mailbox, mail};
+use nest_rs_testing::__private::StillClock;
 use nest_rs_testing::{LogCapture, TestAuthority};
 
 use super::{SHORT, booted, certificate, dialling, signing_in, verbs};
@@ -572,19 +573,19 @@ async fn each_send_is_a_client_operation_named_for_the_mail_and_its_server() {
         ..dialling(&peer, &authority)
     };
     let (_app, mailer) = booted(config).await;
+    let clock = StillClock::hold();
     let mail = || WELCOME.to("ada@home.test").expect("a mail");
     mailer.send(mail()).await.expect("accepted");
     peer.falls_silent("MAIL");
-    mailer.send(mail()).await.expect_err("silent");
+    let cut = clock.elapse_once(|| peer.taken("MAIL"), mailer.send(mail()));
+    cut.await.expect_err("silent");
     peer.answers("RCPT", "550 5.1.1 never");
     mailer.send(mail()).await.expect_err("refused");
     peer.answers("DATA", "words");
     mailer.send(mail()).await.expect_err("unreadable");
     peer.falls_silent(MESSAGE);
-    mailer
-        .send(mail())
-        .await
-        .expect_err("cut by the whole bound");
+    let cut = clock.elapse_once(|| peer.taken(MESSAGE), mailer.send(mail()));
+    cut.await.expect_err("cut by the whole bound");
 
     let recorded = std::mem::take(&mut *RECORDED.lock().expect("lock"));
     let classes: Vec<_> = recorded

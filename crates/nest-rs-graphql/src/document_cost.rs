@@ -567,7 +567,7 @@ mod tests {
     use async_graphql::{EmptyMutation, EmptySubscription, Object, OutputType, Request, Schema};
 
     use super::*;
-    use crate::testing::thread_cpu_time;
+    use nest_rs_testing::__private::thread_cpu_time;
 
     const NO_COPIES_COUNTED: usize = usize::MAX;
 

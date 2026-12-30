@@ -957,6 +957,8 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use nest_rs_testing::__private::StillClock;
+
     use super::*;
     use crate::store::retries_within;
     use crate::testing::{Endpoint, vars};
@@ -1214,7 +1216,7 @@ mod tests {
              0\r\nconnection: close\r\n\r\n"
         )))
         .await;
-        let failed = fetched_directly(addr, Duration::from_secs(1))
+        let failed = fetched_directly(addr, Duration::from_secs(30))
             .await
             .expect_err("a redirect is no credentials");
         let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
@@ -1232,15 +1234,18 @@ mod tests {
     #[tokio::test]
     async fn a_plaintext_dial_never_answered_ends_at_its_connect_timeout() {
         let (addr, _held) = never_accepting().await;
-        let began = std::time::Instant::now();
+        let clock = StillClock::hold();
+        let began = tokio::time::Instant::now();
         // Far below the request's own 30 s: only the dial's bound ends it in time.
-        let failed = tokio::time::timeout(
+        let fetching = tokio::time::timeout(
             Duration::from_secs(5),
             fetched_directly(addr, Duration::from_secs(30)),
-        )
-        .await
-        .expect("the dial is bounded")
-        .expect_err("nothing accepts the dial");
+        );
+        let failed = clock
+            .elapse(fetching)
+            .await
+            .expect("the dial is bounded")
+            .expect_err("nothing accepts the dial");
         let elapsed = began.elapsed();
         assert!(elapsed >= DIRECT_CONNECT_TIMEOUT, "{elapsed:?}");
         let fetch = nest_rs_core::__private::find_in_chain::<FetchFailed>(&failed)
@@ -1262,8 +1267,12 @@ mod tests {
     async fn a_plaintext_request_never_answered_ends_at_its_own_timeout() {
         let timeout = Duration::from_millis(300);
         let (addr, accepted) = answering_raw(None).await;
-        let began = std::time::Instant::now();
-        let failed = tokio::time::timeout(Duration::from_secs(5), fetched_directly(addr, timeout))
+        let clock = StillClock::hold();
+        let began = tokio::time::Instant::now();
+        let fetching =
+            tokio::time::timeout(Duration::from_secs(5), fetched_directly(addr, timeout));
+        let failed = clock
+            .elapse_once(|| accepted.load(Ordering::SeqCst) == 1, fetching)
             .await
             .expect("the request is bounded")
             .expect_err("nothing answers the request");

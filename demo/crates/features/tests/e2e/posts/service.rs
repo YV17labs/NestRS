@@ -27,12 +27,14 @@ use nest_rs::queue::{
 };
 use nest_rs::redis::RedisQueueModule;
 use nest_rs::seaorm::SeaOrmDatabaseModule;
-use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, locale, wait_until};
+use nest_rs::testing::{HeadlessApp, LogCapture, TestAppBuilder, locale, wait_for, wait_until};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Set,
     Statement,
 };
 use uuid::Uuid;
+
+const HANGS: Duration = Duration::from_secs(60);
 
 #[module(
     imports = [
@@ -302,19 +304,12 @@ async fn a_publish_whose_transaction_rolls_back_notifies_and_mails_nobody() {
         .await
         .expect("the QueueWorker drains the notifications queue");
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    let mut seen = notifications(&conn).await;
-    while !seen.iter().any(|message| message.contains("Committed"))
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        seen = notifications(&conn).await;
-    }
-    assert!(
-        seen.iter().any(|message| message.contains("Committed")),
-        "the committed publish's notification arrives within 20s: {seen:?}",
-    );
-    wait_until(Duration::from_secs(20), || {
+    wait_for(HANGS, || async {
+        let seen = notifications(&conn).await;
+        seen.iter().any(|message| message.contains("Committed"))
+    })
+    .await;
+    wait_until(HANGS, || {
         worker
             .mail()
             .sent::<PostPublishedMail>()

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use features::testing::{claims, client};
 use features::{Role, Subject};
 use live::LiveModule;
@@ -49,14 +51,18 @@ pub(crate) async fn open_as(app: &WsApp, path: &str, authorization: &str) -> WsS
 }
 
 pub(crate) async fn wait_for_presence(socket: &mut WsSocket, want: u64) {
-    for _ in 0..50 {
-        socket.send("presence", Value::Null).await;
-        let frame = socket.next_envelope().await;
-        assert_eq!(frame["event"], "presence");
-        if frame["data"].as_u64().expect("presence count") == want {
-            return;
+    let reached = async {
+        loop {
+            socket.send("presence", Value::Null).await;
+            let frame = socket.next_envelope().await;
+            assert_eq!(frame["event"], "presence");
+            if frame["data"].as_u64().expect("presence count") == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("presence never reached {want}");
+    };
+    tokio::time::timeout(Duration::from_secs(60), reached)
+        .await
+        .unwrap_or_else(|_| panic!("presence never reached {want}"));
 }

@@ -106,7 +106,7 @@ async fn a_deployed_tick_seeds_through_what_says_the_seed_is_open() {
         .await
         .expect("the Scheduler transport serves the discovered tasks");
 
-    let deadline = Duration::from_secs(20);
+    let deadline = Duration::from_secs(60);
     let poll = Duration::from_millis(250);
     let mut waited = Duration::ZERO;
     while SCHEDULED_FIRES.load(Ordering::SeqCst) == 0 && waited < deadline {

@@ -180,6 +180,7 @@ mod row_reader;
 mod row_with;
 #[cfg(feature = "postgres")]
 mod selectable;
+#[cfg(feature = "postgres")]
 mod settable;
 #[cfg(feature = "postgres")]
 mod soft_deletable;

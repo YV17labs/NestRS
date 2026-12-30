@@ -70,6 +70,10 @@ pub enum RepoError {
     /// that answers no row, and each of these three answers the same every time: bound the attempts.
     #[error("{0}")]
     SerializationFailure(Diagnostics),
+    /// Another transaction holds the row or the table asked for, and nothing waits for it: `no_wait`
+    /// says so, or the role's own `lock_timeout`.
+    #[error("{0}")]
+    Locked(Diagnostics),
     /// The server gave up on the statement, past its bound most often.
     #[error("{0}")]
     QueryCanceled(Diagnostics),
@@ -127,6 +131,7 @@ impl RepoError {
             Self::UniqueViolation(met)
             | Self::ForeignKeyViolation(met)
             | Self::SerializationFailure(met)
+            | Self::Locked(met)
             | Self::QueryCanceled(met)
             | Self::Rejected(met) => met.row = Some(place),
             Self::Other { __said, .. } => *__said = format!("{}{__said}", of(Some(place))).into(),
@@ -162,6 +167,7 @@ impl From<EngineError> for RepoError {
             ErrorClass::UniqueViolation => Self::UniqueViolation(said(met)),
             ErrorClass::ForeignKeyViolation => Self::ForeignKeyViolation(said(met)),
             ErrorClass::Conflict => Self::SerializationFailure(said(met)),
+            ErrorClass::Contended => Self::Locked(said(met)),
             ErrorClass::Cancelled => Self::QueryCanceled(said(met)),
             ErrorClass::Rejected => Self::Rejected(said(met)),
             _ => Self::unnamed(&met),

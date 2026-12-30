@@ -41,8 +41,13 @@ of its builders and of `RowRules` says how each is written.
   row can fail is asked behind a `CASE` holding the grant, in a filter, in a relation's condition
   and in an order; what cannot is a closed list, `Node::can_fail`, whose `match` a new kind of
   condition must enter. A generated column can, since PostgreSQL 18 computes it as it reads it
-  unless its table stores it; a key cannot, being stored always. An unscoped statement has no
-  `CASE`. What a group computes is fenced in its place (`the-orm-selects-values.md`).
+  unless its table stores it; a key cannot, being stored always. What a group computes is fenced in
+  its place (`the-orm-selects-values.md`).
+- A deleted row fails nothing either, whoever asks, an unscoped statement as one whose grant asks
+  nothing: a filter's `CASE` holds that the row is live. An index of the live rows on what the filter
+  computes, read a page at a time, failed on a deleted one (`.claude/upstream/postgresql.md`). An
+  order alone needs none: a row is put in it once it is found live. An entity with no soft delete,
+  read by who reads it all, has no `CASE`.
 - How many calls say a rule changes nothing of what it grants, nor of what it fills.
 
 ## What a statement asks is read
@@ -334,10 +339,12 @@ Of the rest:
 - What an app writes itself, a text of `condition!` or `expression!` and its triggers, still calls
   what its path finds. So is a table or an enum its entity names with no schema: `table =
   "app.post"` says which.
-- What is asked behind the `CASE` no longer finds its rows, for a caller, by an index of its own:
-  the tenant's serves it. So it is of a condition written in SQL, and of a generated column its
-  table stores, which could not fail: the entity does not say yet which of the two it is, and the
-  word that does comes with the search on a text.
+- What is asked behind the `CASE` no longer finds its rows by an index of its own: the tenant's
+  serves it, and where nobody's grant narrows it, none does. Of 500,000 rows, 50 found by such an
+  index took 0.3 milliseconds and take 50; a scan costs the same with the `CASE` as without. It is of
+  a condition written in SQL, and of a generated column its table stores, which could not fail: the
+  entity does not say yet which of the two it is, and the word that does comes with the search on a
+  text, before an app reads by one.
 - That `CASE` says the caller's grant again, so a grant through a relation asks for its row twice.
 - Not run: PostgreSQL behind a real PgBouncer, on a managed server, or in plaintext. MariaDB is
   designed and not built: it answers no row to an update, so its engine reads the rows locked,

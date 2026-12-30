@@ -167,7 +167,9 @@ ERROR nest_rs::orm: the transaction's commit was not confirmed; its writes may h
 
 Look for the unit's rows before you run it again. `discarded` counts what
 [waited for that commit](#what-waits-for-the-commit), an event's listeners among
-it: none of it ran, whether the rows are there or not.
+it: none of it ran, whether the rows are there or not. SeaORM does not say whether
+a transaction wrote, so one that only read is told the same: there is then no row
+to look for, and the unit can run again.
 
 ## What waits for the commit
 
@@ -274,7 +276,8 @@ let provisioned: Result<entity::Model, ServiceError> = atomic(async {
   is a savepoint of its own and rolls back alone. Its `COMMIT` runs on the
   driver's task too, then the work it held: a deadline that cuts the body while
   it commits leaves both to finish, and the unit fails *in doubt*, its writes
-  possibly landed. So does a unit that fails over a block's `COMMIT` nothing
+  possibly landed. Once the commit is answered, a cut while the held work runs
+  leaves nothing in doubt. So does a unit that fails over a block's `COMMIT` nothing
   confirmed, which the block answers as `AtomicError::Database` with
   `Unhonoured::IN_DOUBT` in its chain.
 - **Nothing is sent until the block's first statement**: a block that never

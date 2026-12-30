@@ -489,7 +489,9 @@ two predicates), so **a timeout is retryable only when it cut the body**: a
 commit that did not answer within the driver's settle net, or met anything but
 an `ERROR` that undid it, is in doubt
 (`Unhonoured::IN_DOUBT`; `is_refused_commit`), an atomic block's own on the pool
-as a unit's, dead-lettered and reported `retryable=false`. **The promise is the transaction's, not the attempt's**:
+as a unit's, dead-lettered and reported `retryable=false`. Whatever decides another run
+reads it off the chain (`nest_rs_database::__private::is_in_doubt`), before any disposition
+and beneath what hides a cause from an answer (a `KeptCause`). **The promise is the transaction's, not the attempt's**:
 work stepped outside it — an HTTP call, `non_transactional` — is replayed with
 the body.
 

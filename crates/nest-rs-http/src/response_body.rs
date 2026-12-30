@@ -350,6 +350,8 @@ mod tests {
             RequestContinuation::new(None, Correlation::minted(None)),
             tracing::Span::none(),
             Some(AccessLog::open(
+                &crate::request::Request::builder().finish(),
+                crate::client_ip::ClientOrigin::Unknown,
                 std::borrow::Cow::Borrowed("GET"),
                 &crate::matched::MatchedRoute::default(),
                 std::time::Instant::now(),

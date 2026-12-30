@@ -84,6 +84,7 @@ mod trace_context;
 mod transport;
 mod trusted_proxy;
 pub mod unit;
+mod user_agent;
 mod vary;
 mod versioning;
 mod view;

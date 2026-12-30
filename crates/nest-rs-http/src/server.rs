@@ -11,7 +11,7 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -332,6 +332,12 @@ struct Connection {
 }
 
 impl Connection {
+    /// Who a line about the connection alone names: its peer, as the access line
+    /// reads an address, no header having been read.
+    fn client(&self) -> IpAddr {
+        self.peer.ip().to_canonical()
+    }
+
     async fn serve<Io>(self, socket: Io, tls: Option<TlsAcceptor>)
     where
         Io: AsyncRead + AsyncWrite + Send + Unpin + 'static,
@@ -341,6 +347,7 @@ impl Connection {
             self.deadlines.header_read,
             self.deadlines.idle,
         );
+        let client = self.client();
         let Some(acceptor) = tls else {
             return self.http(socket, Scheme::HTTP, phases).await;
         };
@@ -354,11 +361,13 @@ impl Connection {
             Ok(Ok(stream)) => self.http(stream, Scheme::HTTPS, phases).await,
             Ok(Err(error)) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 error = %nest_rs_core::error_message(&error),
                 "tls handshake failed; the connection is dropped",
             ),
             Err(_) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 header_read_timeout_ms = millis(self.deadlines.header_read),
                 "tls handshake unfinished at the head deadline; the connection is dropped",
             ),
@@ -372,6 +381,7 @@ impl Connection {
     where
         Io: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        let client = self.client();
         let Self {
             peer,
             local,
@@ -413,6 +423,7 @@ impl Connection {
             phase = phases.expired() => {
                 tracing::debug!(
                     target: crate::target::HTTP,
+                    client_ip = %client,
                     phase = phase.name(),
                     "a connection outlived its phase deadline; it is closed",
                 );
@@ -427,12 +438,14 @@ impl Connection {
             Ok(()) => {}
             Err(error) if send_stalled(&*error) => tracing::warn!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 send_timeout_ms = millis(deadlines.send),
                 error = %nest_rs_core::error_message(&*error),
                 "the peer took nothing within the send deadline; it is cut off",
             ),
             Err(error) => tracing::debug!(
                 target: crate::target::HTTP,
+                client_ip = %client,
                 error = %nest_rs_core::error_message(&*error),
                 "connection ended on an error",
             ),
@@ -850,6 +863,7 @@ mod tests {
         served.await.expect("the connection ends");
 
         let ended = logs.expect_one(crate::target::HTTP, "connection ended on an error");
+        assert_eq!(ended.field("client_ip").as_deref(), Some("127.0.0.1"));
         let error = ended.field("error").expect("the error is said");
         assert!(error.contains("connection error received"), "{error}");
         assert!(

@@ -855,13 +855,19 @@ impl Transport for HttpTransport {
             known_methods,
             Probes::new(probes),
         );
+        let trusted_proxies =
+            || trusted_proxies(container.get::<crate::HttpConfig>().as_deref()).into();
         // Outside the edge, so a preflight carries no request scope; compression
         // inside CORS, so a preflight is never encoded.
         let endpoint = match (cors, self.compression) {
             (None, false) => endpoint,
             (None, true) => BoxEndpoint::new(Normalized(Compression(endpoint))),
-            (Some(cors), false) => BoxEndpoint::new(Normalized(cors.around(endpoint))),
-            (Some(cors), true) => BoxEndpoint::new(Normalized(cors.around(Compression(endpoint)))),
+            (Some(cors), false) => {
+                BoxEndpoint::new(Normalized(cors.around(endpoint, trusted_proxies())))
+            }
+            (Some(cors), true) => BoxEndpoint::new(Normalized(
+                cors.around(Compression(endpoint), trusted_proxies()),
+            )),
         };
 
         self.endpoint = Some(endpoint);

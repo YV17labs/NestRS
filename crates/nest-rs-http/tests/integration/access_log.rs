@@ -21,34 +21,230 @@ impl GreetingsController {
 #[module(providers = [GreetingsController])]
 struct GreetingsModule;
 
-#[tokio::test]
-async fn the_line_carries_no_client_address() {
-    let logs = LogCapture::install();
-    let client = boot::<GreetingsModule>().await;
+/// The owner's decision of 2026-12-30 (`.claude/decisions/access-line-names-its-client.md`):
+/// every way a request ends files the address and the user agent it came from.
+mod an_attack_is_traced_to_its_source_by_the_line_of_a_request {
+    use std::sync::LazyLock;
 
-    client.get("/greetings").send().await.assert_status_is_ok();
+    use nest_rs_http::{Body, HttpConfig, TrustedProxy, trusted_proxy};
+    use nest_rs_testing::{CapturedEvent, TestApp, TestRequestBuilder};
+    use tokio::sync::Notify;
 
-    let line = logs.expect_one(
-        nest_rs_core::operation_log::TARGET,
-        nest_rs_http::unit::REQUEST.name(),
-    );
-    assert_eq!(line.field("client_ip"), None, "{:?}", line.fields);
-    assert_eq!(line.field("forwarded"), None, "{:?}", line.fields);
+    use super::*;
+
+    /// Told once `/ends/never` runs, so its request is dropped while it does.
+    static RUNNING: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+    #[controller(path = "/ends")]
+    struct EndsController;
+
+    #[routes]
+    impl EndsController {
+        #[get("/answered")]
+        #[public]
+        async fn answered(&self) -> &'static str {
+            "hello"
+        }
+
+        #[get("/empty")]
+        #[public]
+        async fn empty(&self) {}
+
+        #[get("/panicked")]
+        #[public]
+        async fn panicked(&self) -> &'static str {
+            panic!("the handler panicked")
+        }
+
+        #[get("/cut")]
+        #[public]
+        async fn cut(&self) -> Body {
+            Body::from_stream(futures_util::stream::poll_fn(
+                |_| -> std::task::Poll<Option<std::io::Result<bytes::Bytes>>> {
+                    panic!("the body panicked")
+                },
+            ))
+        }
+
+        #[get("/never")]
+        #[public]
+        async fn never(&self) -> &'static str {
+            RUNNING.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    #[module(providers = [EndsController])]
+    struct EndsModule;
+
+    const CLIENT: &str = "203.0.113.7";
+    const AGENT: &str = "sqlmap/1.8";
+
+    fn from_the_client(asked: TestRequestBuilder<'_>) -> TestRequestBuilder<'_> {
+        asked
+            .peer_addr(format!("{CLIENT}:40000").parse().expect("a socket address"))
+            .header("user-agent", AGENT)
+    }
+
+    fn the_line(logs: &LogCapture) -> CapturedEvent {
+        logs.expect_one(
+            nest_rs_core::operation_log::TARGET,
+            nest_rs_http::unit::REQUEST.name(),
+        )
+    }
+
+    #[track_caller]
+    fn names_its_client(line: &CapturedEvent) {
+        assert_eq!(
+            line.field("client_ip").as_deref(),
+            Some(CLIENT),
+            "{:?}",
+            line.fields
+        );
+        assert_eq!(
+            line.field("user_agent").as_deref(),
+            Some(AGENT),
+            "{:?}",
+            line.fields
+        );
+    }
+
+    /// The line of a request read to its last byte, and its outcome.
+    async fn line_of(path: &str) -> CapturedEvent {
+        let logs = LogCapture::install();
+        let client = boot::<EndsModule>().await;
+        let answered = from_the_client(client.get(path)).send().await;
+        // A body that panicked ends in an error; its line is what is read here.
+        let _ = answered.0.into_body().into_bytes().await;
+        the_line(&logs)
+    }
+
+    #[tokio::test]
+    async fn answered() {
+        names_its_client(&line_of("/ends/answered").await);
+    }
+
+    #[tokio::test]
+    async fn answered_with_no_body() {
+        names_its_client(&line_of("/ends/empty").await);
+    }
+
+    #[tokio::test]
+    async fn no_route_matched() {
+        let line = line_of("/wp-login.php").await;
+        assert_eq!(line.field("status").as_deref(), Some("404"));
+        names_its_client(&line);
+    }
+
+    #[tokio::test]
+    async fn whose_handler_panicked() {
+        let line = line_of("/ends/panicked").await;
+        assert_eq!(line.field("outcome").as_deref(), Some("panic"));
+        assert_eq!(line.field("status").as_deref(), Some("500"));
+        names_its_client(&line);
+    }
+
+    #[tokio::test]
+    async fn whose_body_panicked() {
+        let line = line_of("/ends/cut").await;
+        assert_eq!(line.field("outcome").as_deref(), Some("panic"));
+        assert_eq!(line.field("status").as_deref(), Some("200"));
+        names_its_client(&line);
+    }
+
+    #[tokio::test]
+    async fn cancelled_before_it_answered() {
+        let logs = LogCapture::install();
+        let client = boot::<EndsModule>().await;
+        let dropped = tokio::spawn(async move {
+            from_the_client(client.get("/ends/never")).send().await;
+        });
+        RUNNING.notified().await;
+        dropped.abort();
+        assert!(dropped.await.is_err_and(|ended| ended.is_cancelled()));
+        let line = the_line(&logs);
+        assert_eq!(line.field("outcome").as_deref(), Some("cancelled"));
+        names_its_client(&line);
+    }
+
+    /// The `client_ip` of a request from `10.0.0.1` claiming `forwarded_for`.
+    async fn attributed_to(trusted_proxies: Vec<TrustedProxy>, forwarded_for: &str) -> String {
+        let logs = LogCapture::install();
+        let app = TestApp::builder()
+            .module::<EndsModule>()
+            .provide(HttpConfig {
+                trusted_proxies,
+                ..HttpConfig::default()
+            })
+            .build()
+            .await
+            .expect("the module boots");
+        app.http()
+            .get("/ends/answered")
+            .peer_addr("10.0.0.1:40000".parse().expect("a socket address"))
+            .header("x-forwarded-for", forwarded_for)
+            .send()
+            .await
+            .assert_text("hello")
+            .await;
+        the_line(&logs)
+            .field("client_ip")
+            .expect("the line names a client")
+    }
+
+    #[tokio::test]
+    async fn never_by_a_header_an_untrusted_peer_forged() {
+        assert_eq!(attributed_to(Vec::new(), "198.51.100.9").await, "10.0.0.1");
+        assert_eq!(
+            attributed_to(vec![trusted_proxy!("10.0.0.2")], "198.51.100.9").await,
+            "10.0.0.1"
+        );
+    }
+
+    /// The hop the proxy wrote, never the one its caller put before it.
+    #[tokio::test]
+    async fn by_the_hop_a_trusted_proxy_recorded() {
+        assert_eq!(
+            attributed_to(
+                vec![trusted_proxy!("10.0.0.1")],
+                "198.51.100.9, 203.0.113.7"
+            )
+            .await,
+            "203.0.113.7"
+        );
+    }
+
+    #[tokio::test]
+    async fn which_names_neither_where_the_request_had_neither() {
+        for asked in [None, Some("")] {
+            let logs = LogCapture::install();
+            let client = boot::<EndsModule>().await;
+            let mut request = client.get("/ends/answered");
+            if let Some(agent) = asked {
+                request = request.header("user-agent", agent);
+            }
+            request.send().await.assert_text("hello").await;
+            let line = the_line(&logs);
+            assert_eq!(line.field("client_ip"), None, "{:?}", line.fields);
+            assert_eq!(line.field("user_agent"), None, "{:?}", line.fields);
+        }
+    }
 }
 
-/// The line carries the server's values only: a `User-Agent` is free text the
-/// client writes, and a method outside the known set is a token it chose.
+/// But for the `User-Agent`, the line carries the server's values only: neither
+/// a method outside the known set, a query, a `Referer` nor any other header.
 #[tokio::test]
-async fn the_line_carries_no_value_the_client_chose() {
+async fn the_line_carries_no_other_value_the_client_chose() {
     let logs = LogCapture::install();
     let client = boot::<GreetingsModule>().await;
 
     client
         .request(
             nest_rs_http::Method::from_bytes(b"MARKED").expect("a method token"),
-            "/greetings",
+            "/greetings?token=marked",
         )
-        .header("user-agent", "agent-marked/1.0")
+        .header("referer", "https://marked.example/")
+        .header("cookie", "session=marked")
         .send()
         .await;
 
@@ -63,7 +259,6 @@ async fn the_line_carries_no_value_the_client_chose() {
         );
     }
     assert_eq!(line.field("verb").as_deref(), Some("_OTHER"));
-    assert_eq!(line.field("user_agent"), None, "{:?}", line.fields);
 }
 
 /// A method the HTTP conventions know is named as sent.

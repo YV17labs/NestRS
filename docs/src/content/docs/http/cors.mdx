@@ -87,8 +87,9 @@ forbids a page to send — `CONNECT`, `TRACE`, `TRACK` — fails the boot when
 `methods` lists it. A request the policy refuses — an unlisted origin, or a
 method or header its preflight asks for that the policy does not admit —
 answers `403` and files one `warn` on `nest_rs::http`, `cross-origin request
-refused by the CORS policy`, whose `reason` names the check it failed and
-nothing the request sent.
+refused by the CORS policy`. Its `reason` names the check it failed, and it says
+[who sent the request](/opentelemetry/operation-log/#who-sent-the-request), since no
+access line follows it.
 
 The same origins, the one list read once, decide who opens a socket or calls
 MCP: an entry admits a page's socket exactly when it admits its `fetch`. A

@@ -9,6 +9,7 @@
 )]
 
 mod column_size;
+mod decimal;
 mod dialer;
 mod direct_dialer;
 mod engines;

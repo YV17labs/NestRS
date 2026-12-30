@@ -75,8 +75,8 @@ mod relation;
 ///   `Decimal`: ten digits at most, two of them past the point. One is never said without the other.
 ///
 /// A value past its column's size is refused before anything is sent, never cut nor rounded, and a
-/// number fits where its column keeps it as it is, `1.500` in two places as `1.50`. What the database
-/// computes is its own to round or to refuse.
+/// number fits where its column keeps it as it is, `1.500` in two places as `1.50`: one computed is
+/// rounded by the app, `price.round(2)`. What the database computes is its own to round or to refuse.
 ///
 /// No field carries a `#[cfg]`: a table has the same columns in every build.
 ///

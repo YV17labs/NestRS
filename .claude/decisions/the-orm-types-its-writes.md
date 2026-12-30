@@ -184,6 +184,8 @@ length, both without a word. The limit above on what a column rounds is left to 
 - Every write asks it, by the two places that make a row whole, `FreshRows::row` and
   `RepoScope::changing`, of what a grant fills and of a default the entity says too.
 - It is asked last, so that a caller who may not write the column, or the row, is told that alone.
+- An app that computes a number says where it is rounded, by `Decimal::round(places)`: a half goes away
+  from zero, as in PostgreSQL, whose own `round` random numbers are held to.
 - No statement changes: a bind cast to a size would cut the value.
 - What the database computes is its own to judge, and a condition by a longer text finds nothing.
 

@@ -3,6 +3,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use rust_decimal::RoundingStrategy;
+
 use crate::text::{TextError, in_text};
 
 /// An exact number of 28 digits at most, such as a price: one of more is refused, never
@@ -35,6 +37,13 @@ impl Decimal {
         let held = mantissa.unsigned_abs() < 10_u128.pow(28);
         let number = rust_decimal::Decimal::try_from_i128_with_scale(mantissa, scale);
         number.ok().filter(|_| held).map(Self)
+    }
+
+    /// It with `places` digits at most after the point, as the database rounds one: a half goes away
+    /// from zero, `1.005` being `1.01` at two.
+    pub fn round(self, places: u32) -> Self {
+        let strategy = RoundingStrategy::MidpointAwayFromZero;
+        Self(self.0.round_dp_with_strategy(places, strategy))
     }
 
     /// Its digits, without their point.
@@ -94,6 +103,26 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn a_decimal_rounded_says_no_more_places_than_it_is_asked() {
+        for (held, places, rounded) in [
+            ("1.005", 2, "1.01"),
+            ("-1.005", 2, "-1.01"),
+            ("1.0049", 2, "1.00"),
+            ("2.5", 0, "3"),
+            ("-0.004", 2, "0.00"),
+            ("12.5", 2, "12.5"),
+            (
+                "0.9999999999999999999999999999",
+                27,
+                "1.000000000000000000000000000",
+            ),
+        ] {
+            let held: Decimal = held.parse().expect(held);
+            assert_eq!(held.round(places).to_string(), rounded);
+        }
+    }
 
     #[test]
     fn a_decimal_keeps_every_digit_or_is_refused() {

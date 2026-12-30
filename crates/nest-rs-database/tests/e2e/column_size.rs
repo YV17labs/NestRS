@@ -17,10 +17,10 @@ EXCEPTION WHEN numeric_value_out_of_range THEN
 END $$";
 
 /// SplitMix64: what is drawn is the same on every run.
-struct Draws(u64);
+pub(crate) struct Draws(pub(crate) u64);
 
 impl Draws {
-    fn under(&mut self, count: u32) -> u32 {
+    pub(crate) fn under(&mut self, count: u32) -> u32 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut drawn = self.0;
         drawn = (drawn ^ (drawn >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -29,7 +29,7 @@ impl Draws {
     }
 
     /// A number of 28 digits at most, the last of them often zeros.
-    fn number(&mut self) -> Decimal {
+    pub(crate) fn number(&mut self) -> Decimal {
         let digits = self.under(29);
         let mut mantissa = (0..digits).fold(0, |held, _| held * 10 + i128::from(self.under(10)));
         let zeros = 10_i128.pow(self.under(4));

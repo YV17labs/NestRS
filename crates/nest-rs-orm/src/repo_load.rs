@@ -14,7 +14,7 @@ use crate::repo_scope::RepoScope;
 /// [`with`](crate::repo_select::RepoSelect::with) would have, by the relation's statement alone.
 ///
 /// ```
-/// use nest_rs_database::__private::HasMany;
+/// use nest_rs_database::__private::{BelongsTo, HasMany};
 /// use nest_rs_orm::__private::{Repo, RepoError};
 /// use nest_rs_orm_macros::entity;
 ///
@@ -29,6 +29,7 @@ use crate::repo_scope::RepoScope;
 /// struct Comment {
 ///     id: i64,
 ///     post_id: i64,
+///     post: BelongsTo<Post>,
 ///     body: String,
 /// }
 ///

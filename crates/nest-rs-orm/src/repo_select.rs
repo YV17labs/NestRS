@@ -130,7 +130,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// that it is there.
     ///
     /// ```
-    /// use nest_rs_database::__private::HasMany;
+    /// use nest_rs_database::__private::{BelongsTo, HasMany};
     /// use nest_rs_orm::__private::{Repo, RepoError};
     /// use nest_rs_orm_macros::entity;
     ///
@@ -144,6 +144,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// struct Post {
     ///     id: i64,
     ///     author_id: i64,
+    ///     author: BelongsTo<Author>,
     /// }
     ///
     /// # async fn read() -> Result<(), RepoError> {
@@ -152,13 +153,12 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn of<P, K, M>(mut self, relation: Relation<P, K, M>, parent: P::Key) -> Self
+    pub fn of<P, K>(mut self, relation: Relation<P, K>, parent: P::Key) -> Self
     where
         P: Entity,
         K: RelationKind<To: OfSelect<E>>,
-        M: 'static,
     {
-        self.asked.of(&relation, parent);
+        self.asked.of(relation, parent);
         self
     }
 

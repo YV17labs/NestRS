@@ -70,11 +70,10 @@ impl<E: Entity> RepoUnscoped<E> {
     }
 
     /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.
-    pub fn of<P, K, M>(self, relation: Relation<P, K, M>, parent: P::Key) -> RepoSelect<E>
+    pub fn of<P, K>(self, relation: Relation<P, K>, parent: P::Key) -> RepoSelect<E>
     where
         P: Entity,
         K: RelationKind<To: OfSelect<E>>,
-        M: 'static,
     {
         self.live().of(relation, parent)
     }

@@ -1,6 +1,7 @@
 //! [`RelationInfo`] and [`InverseInfo`] — a relation, as its entity says it.
 
 use crate::column_name::ColumnName;
+use crate::declared::Declared;
 use crate::engine_error::{EngineError, ErrorClass, Names};
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::on_delete::OnDelete;
@@ -31,6 +32,8 @@ pub struct InverseInfo {
     pub to: usize,
     /// Whether one row does at most, no order saying which.
     pub one: bool,
+    /// What it asks of them more.
+    pub declared: fn() -> Option<&'static Declared>,
 }
 
 impl RelationInfo {

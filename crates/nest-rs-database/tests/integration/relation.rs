@@ -311,6 +311,48 @@ fn a_row_one_points_to_is_joined_where_it_is_held_to_its_reader() {
     );
 }
 
+/// The one row that points to another is joined as the one a key finds is: no order says which, and
+/// its key is unique.
+#[test]
+fn the_one_row_that_points_to_another_is_joined_too() {
+    assert_eq!(
+        plain(&beside::<Seller>(RowFilter::unscoped(), Seller::badge)),
+        concat!(
+            r#"SELECT t1."id", t1."code", t2."id", t2."seller_id" FROM "seller" AS t1 "#,
+            r#"LEFT JOIN "badge" AS t2 ON t2."seller_id" = t1."id""#,
+        )
+    );
+}
+
+#[entity]
+struct Room {
+    id: i64,
+    #[relation(filter = Door::room.has(Room::doors.exists()))]
+    doors: HasMany<Door>,
+}
+
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Door {
+    id: i64,
+    room_id: i64,
+    room: BelongsTo<Room>,
+}
+
+/// The boot refuses it; what an entity no app imports asks is refused unsent, and never overflows.
+#[test]
+fn a_relation_whose_declaration_asks_itself_is_refused_unsent() {
+    let endless = "what this relation declares asks for it again, and never ends: ask its rows' \
+                   columns alone";
+    // As often as it is asked: none is left behind.
+    for _ in 0..2 {
+        let mut asked = Criteria::new();
+        asked.filter(Room::doors.exists());
+        let rooms = Statement::rows(Room::info(), RowFilter::unscoped(), asked);
+        assert_eq!(refused(&rooms), Some(endless));
+    }
+}
+
 #[expect(dead_code, reason = "what the struct declares is read, never a row")]
 #[entity]
 struct Shop {
@@ -345,7 +387,7 @@ fn a_row_is_joined_by_a_column_one_row_alone_holds() {
 fn the_rows_of_one_row_are_asked_beside_it() {
     let of = |relation: Relation<Seller, _>, more: Option<Condition<Offer>>| {
         let mut asked = Criteria::new();
-        asked.of(&relation, 7);
+        asked.of(relation, 7);
         more.into_iter().for_each(|more| asked.filter(more));
         let read = plain(&Statement::rows(
             Offer::info(),
@@ -416,7 +458,7 @@ fn what_a_relation_reaches_from_every_row_is_one_statement() {
     assert_eq!(
         plain(&first),
         concat!(
-            r#"SELECT nestrs_rows.* FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (key) "#,
+            r#"SELECT nestrs_rows.*, nestrs_from.key FROM ROWS FROM (unnest($1::text[])) AS nestrs_from (key) "#,
             r#"CROSS JOIN LATERAL (SELECT t1."id", t1."price", t1."seller_code", t1."deleted_at" "#,
             r#"FROM "offer" AS t1 WHERE t1."seller_code" = nestrs_from.key "#,
             r#"AND t1."deleted_at" IS NULL AND t1."price" > $2::int4 "#,

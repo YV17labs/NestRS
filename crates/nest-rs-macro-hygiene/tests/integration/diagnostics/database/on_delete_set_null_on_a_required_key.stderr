@@ -7,12 +7,12 @@ error[E0277]: a `i64` is never null, and `on_delete = set_null` empties it
    = help: the trait `nest_rs::database::__private::Emptied` is not implemented for `i64`
    = note: make the key an `Option`, or say `cascade` or `restrict`
 help: the trait `nest_rs::database::__private::Emptied` is implemented for `std::option::Option<T>`
-  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+  --> $WORKSPACE/crates/nest-rs-database/src/on_delete.rs
    |
    | impl<T: Scalar> Emptied for Option<T> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `nest_rs::database::__private::set_null`
-  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
+  --> $WORKSPACE/crates/nest-rs-database/src/on_delete.rs
    |
    | pub const fn set_null<K: Emptied>() -> OnDelete {
    |                          ^^^^^^^ required by this bound in `set_null`

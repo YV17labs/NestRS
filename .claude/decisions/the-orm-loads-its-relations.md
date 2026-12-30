@@ -26,8 +26,9 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   Postgres 18 may answer it beneath one left out (`.claude/upstream/postgresql.md`).
 - A bound is each parent's own, counted on the rows its caller may read. Without one, every row is
   answered.
-- Each key is bound once, in one array, and a row says whose it is by the key it holds. One the
-  database finds equal to a key and Rust does not is an error, never a row lost.
+- Each key is bound once, in one array. Under a bound, a row is of the key it was chosen for;
+  without one, of the key it holds, as Rust compares them: *Known limits* says where the database
+  compares otherwise.
 - `.of(Author::posts, id)` reads the rows of one parent where its caller may read that parent.
   Otherwise their number would tell that it is there.
 - A row that several parents share is given whole to each.
@@ -52,6 +53,9 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
 - **A `HasMany` with no `BelongsTo` that answers it.** The other side is what gives the key its
   check, its index and its `on_delete`, so the boot refuses it.
 - **A second word for a required load, or for the latest row.** `exists` and `order_by` say both.
+- **A relation whose declaration asks for it again**, itself or through another. It has no end: the
+  boot refuses it by the names of the ring, and the statement of an entity no app imports is never
+  sent.
 - **A chosen row in a rule that bars.** Deleting the row a `limit` or an order chose would choose
   another, and lift the denial.
 
@@ -66,8 +70,8 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   since the first.
 - A deleted related row is reached by that entity's own `with_tombstones`, and by no relation.
 - The boot refuses a text column under a collation that folds case. Where the entity's module is
-  not imported, the read meets it: a row holding `ann` is an error for a parent `Ann`, and where
-  both parents are read, it is `ann`'s alone.
+  not imported, a list read with no bound meets it: a row holding `ann` is an error for a parent
+  `Ann`, and where both parents are read, it is `ann`'s alone.
 - A text written by hand in a relation's filter may be asked of rows the join then leaves out: the
   server picks the order, so a volatile function counts more calls than rows.
 - The rows of a `LATERAL` come in its order because the server loops over the parents. The tests

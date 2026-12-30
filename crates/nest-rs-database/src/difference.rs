@@ -4,6 +4,7 @@ use std::fmt;
 
 use nest_rs_core::__private::LineSafe;
 
+use crate::declared::Declared;
 use crate::entity::EntityInfo;
 use crate::on_delete::OnDelete;
 use crate::relation_info::{InverseInfo, RelationInfo};
@@ -73,6 +74,8 @@ pub enum Differing {
     /// Several rows of its entity may point to one by this column, after its table, and the relation
     /// of this name says neither that there is one nor which.
     SeveralRows(&'static str, String),
+    /// What the relation of this name declares never ends, these asking for one another.
+    Endless(&'static str, String),
     /// No foreign key does what this one says.
     NoForeignKey(ForeignKeyShape),
     /// The table has this foreign key, and no relation says its column's.
@@ -224,6 +227,8 @@ fn ill_pointed(
         let by = target.column(inverse.key);
         met.push(Differing::SeveralRows(inverse.name, by));
     }
+    let endless = (inverse.declared)().and_then(Declared::endless);
+    met.extend(endless.map(|ring| Differing::Endless(inverse.name, ring)));
     met.into_iter().map(|met| (None, met)).collect()
 }
 
@@ -410,9 +415,9 @@ impl fmt::Display for Difference {
         let column = self.column.map(|place| &entity.columns[place]);
         let at = self.column.map(|place| entity.field(place));
         let at = at.unwrap_or_else(|| match &self.what {
-            Differing::NoRelationBack(BackShape { name, .. }) | Differing::SeveralRows(name, _) => {
-                format!("{}.{name}", entity.name)
-            }
+            Differing::NoRelationBack(BackShape { name, .. })
+            | Differing::SeveralRows(name, _)
+            | Differing::Endless(name, _) => format!("{}.{name}", entity.name),
             _ => entity.name.to_owned(),
         });
         let held = column.map(|column| column.name.to_string());
@@ -515,6 +520,10 @@ impl fmt::Display for Difference {
             Differing::SeveralRows(_, by) => write!(
                 f,
                 "{by} is not unique: mark it so, or say which row with `order_by`"
+            ),
+            Differing::Endless(_, ring) => write!(
+                f,
+                "what it asks never ends, {ring}: ask one of them of its rows' columns alone"
             ),
             Differing::NoForeignKey(key) => write!(f, "no {key}"),
             Differing::UnknownForeignKey(key) => write!(

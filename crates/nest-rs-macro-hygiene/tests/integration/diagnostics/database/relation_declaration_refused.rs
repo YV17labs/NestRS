@@ -19,6 +19,8 @@ pub struct Author {
     pub latest: HasOne<Post>,
     #[relation(order_by = Post::rank.desc())]
     pub ranked: HasOne<Post>,
+    #[relation(filter = Post::rank.eq(asked))]
+    pub asked: HasMany<Post>,
 }
 
 #[entity]

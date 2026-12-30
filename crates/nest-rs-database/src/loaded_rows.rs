@@ -70,8 +70,11 @@ impl LoadedRows {
 /// What is asked for others: the keys they hold, and the statement reading the rows of each.
 pub(crate) struct Follow {
     entity: &'static EntityInfo,
-    /// Where each row it answers holds the key it is reached by.
+    /// The place of the column a row of it is reached by.
     far: usize,
+    /// Where each row it answers says the key it is reached from: in that column, or after all of
+    /// its own where it was chosen for that key.
+    from: usize,
     keys: Keys,
     statement: Arc<Statement>,
     sent: bool,
@@ -85,11 +88,15 @@ impl Follow {
         held: impl Iterator<Item = &'v Value>,
     ) -> Self {
         let (keys, entity) = (Keys::of(held), (related.target)());
+        let (far, chosen) = (entity.place(related.far), related.asked.counts_off());
+        let sent = !keys.each.is_empty() && !filter.is_never();
+        let statement = Statement::rows_by_keys(related, filter, keys.each.clone());
         Self {
             entity,
-            far: entity.place(related.far),
-            sent: !keys.each.is_empty() && !filter.is_never(),
-            statement: Arc::new(Statement::rows_by_keys(related, filter, keys.each.clone())),
+            far,
+            from: if chosen { statement.width() - 1 } else { far },
+            sent,
+            statement: Arc::new(statement),
             keys,
         }
     }
@@ -114,7 +121,7 @@ impl Follow {
         let mut groups = vec![Vec::new(); keys.each.len()];
         for (row, values) in values.chunks(statement.width().max(1)).enumerate() {
             // The server found it equal to a key: one Rust does not is of no row rather than lost.
-            let place = places.get(&Key(&values[self.far]));
+            let place = places.get(&Key(&values[self.from]));
             let place = place.ok_or_else(|| self.entity.unreadable(self.far, UNEQUAL))?;
             groups[*place].push(row);
         }
@@ -233,8 +240,50 @@ impl Hash for Key<'_> {
             Value::Timestamp(held) => held.hash(state),
             Value::Bytes(held) => held.hash(state),
             Value::Inet(held) => held.hash(state),
-            // Any other is told by comparing alone.
-            _ => self.text().hash(state),
+            Value::Bool(held) => held.hash(state),
+            Value::Time(held) => held.hash(state),
+            Value::LocalDateTime(held) => held.hash(state),
+            // The zero below zero is the other one.
+            Value::Real(held) => (held + 0.0).to_bits().hash(state),
+            Value::Double(held) => (held + 0.0).to_bits().hash(state),
+            Value::Text(_) | Value::Label(..) => self.text().hash(state),
+            // No key of a relation is one.
+            Value::Null(_) | Value::Json(_) | Value::List(..) | Value::Refused(..) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::hash_map::DefaultHasher;
+
+    use super::*;
+    use crate::value::SqlType;
+
+    fn hashed(value: Value) -> u64 {
+        let mut state = DefaultHasher::new();
+        Key(&value).hash(&mut state);
+        state.finish()
+    }
+
+    /// Of one hash, the keys of a load would each be compared with every other.
+    #[test]
+    fn two_keys_of_any_type_are_told_apart_by_their_hashes() {
+        let time = |text: &str| Value::Time(text.parse().expect("a time"));
+        let local = |text: &str| Value::LocalDateTime(text.parse().expect("a time"));
+        for (one, other) in [
+            (time("21:15:00"), time("21:15:01")),
+            (local("2026-12-30T21:15:00"), local("2026-12-30T21:15:01")),
+            (Value::Bool(true), Value::Bool(false)),
+            (Value::Real(1.5), Value::Real(2.5)),
+            (Value::Double(1.5), Value::Double(-1.5)),
+            (Value::Text("a".into()), Value::Text("b".into())),
+        ] {
+            assert_ne!(hashed(one.clone()), hashed(other), "{:?}", one.sql());
+        }
+        assert_eq!(hashed(Value::Double(0.0)), hashed(Value::Double(-0.0)));
+        assert_eq!(hashed(Value::Real(0.0)), hashed(Value::Real(-0.0)));
+        let label = Value::Label(SqlType::Text, "calm");
+        assert_eq!(hashed(label), hashed(Value::Text("calm".into())));
     }
 }

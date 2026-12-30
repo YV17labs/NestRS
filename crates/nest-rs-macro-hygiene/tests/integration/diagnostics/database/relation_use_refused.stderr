@@ -109,23 +109,46 @@ note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::of`
    |
    | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
 ...
-   |     pub fn of<P, K, M>(mut self, relation: Relation<P, K, M>, parent: P::Key) -> Self
+   |     pub fn of<P, K>(mut self, relation: Relation<P, K>, parent: P::Key) -> Self
 ...
    |         K: RelationKind<To: OfSelect<E>>,
    |                             ^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::of`
 
-error[E0609]: no field `author` on type `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:40:10
+error[E0271]: type mismatch resolving `<HasMany<Post> as RelationKind>::To == (Post, Option<User>)`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:39:13
    |
-40 |     post.author;
+39 |     posts().of(User::posts.with(Post::author), 1);
+   |             ^^ expected `(Post, Option<User>)`, found `Post`
+   |
+   = note: expected tuple `(Post, std::option::Option<User>)`
+             found struct `Post`
+
+error[E0599]: the method `exists` exists for struct `nest_rs::database::__private::Relation<User, nest_rs::database::__private::HasMany<Post>, (Post, std::option::Option<User>)>`, but its trait bounds were not satisfied
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:40:70
+   |
+40 |     Repo::<User>::scoped(Read).filter(User::posts.with(Post::author).exists());
+   |                                                                      ^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
+   |
+   | pub struct HasMany<T>(PhantomData<fn() -> T>);
+   | --------------------- doesn't satisfy `<_ as RelationKind>::To = (Post, Option<User>)`
+   |
+   = note: the following trait bounds were not satisfied:
+           `<nest_rs::database::__private::HasMany<Post> as nest_rs::database::__private::RelationKind>::To = (Post, std::option::Option<User>)`
+
+error[E0609]: no field `author` on type `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:42:10
+   |
+42 |     post.author;
    |          ^^^^^^ unknown field
    |
    = note: available fields are: `id`, `author_id`
 
 error[E0277]: nothing more can be added to a `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:55:11
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:57:11
    |
-55 |     eight.with(Post::author);
+57 |     eight.with(Post::author);
    |           ^^^^ one member too many, or on rows that take none
    |
    = help: the trait `nest_rs::database::__private::RowWith<std::option::Option<User>>` is not implemented for `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`

@@ -2,7 +2,7 @@
 
 use nest_rs_authz::Read;
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Decimal, HasMany, Timestamp, Value};
+use nest_rs_database::__private::{BelongsTo, Decimal, HasMany, HasOne, Timestamp, Value};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Repo, RepoError};
 use nest_rs_orm_macros::{column_enum, condition, entity};
@@ -270,6 +270,85 @@ async fn a_text_the_database_alone_finds_equal_is_refused_and_never_lost() {
             "{said}"
         );
     }
+}
+
+/// A bound is taken key by key, and what it chose is of the key it was chosen for, whatever the row
+/// holds: the database finds one till for both shops.
+#[tokio::test]
+async fn what_a_bound_chooses_is_of_the_key_it_was_chosen_for() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE COLLATION folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+         CREATE TABLE shop (id bigint PRIMARY KEY, code text NOT NULL);
+         INSERT INTO shop VALUES (1, 'Ann'), (2, 'ann'), (3, 'bob');
+         CREATE TABLE till (id bigint PRIMARY KEY, shop_code text COLLATE folded NOT NULL);
+         INSERT INTO till VALUES (10, 'Ann'), (11, 'ann'), (12, 'bob'), (13, 'bob')",
+    )
+    .await;
+    let kept = unit(lab.pool(), For::Job, async {
+        let first = Shop::tills.order_by(Till::id.asc()).limit(1);
+        let shops = Repo::<Shop>::unscoped().order_by(Shop::id.asc());
+        let read = shops.with(first).all().await?;
+        let read = read.iter().map(|(shop, tills)| {
+            let tills: Vec<i64> = tills.iter().map(|till| till.id).collect();
+            (shop.id, tills)
+        });
+        let read: Vec<_> = read.collect();
+        assert_eq!(read, [(1, vec![10]), (2, vec![10]), (3, vec![12])]);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+#[entity]
+struct Rider {
+    id: i64,
+    helmet: HasOne<Helmet>,
+}
+
+#[expect(dead_code, reason = "what a helmet holds is read by the database")]
+#[entity]
+struct Helmet {
+    id: i64,
+    #[column(unique)]
+    rider_id: i64,
+    rider: BelongsTo<Rider>,
+    lent: bool,
+    deleted_at: Option<Timestamp>,
+}
+
+/// The one row that points to another is joined, as the one a key finds is: one missing, one deleted
+/// and one its caller may not read are alike.
+#[tokio::test]
+async fn the_one_row_that_points_to_another_is_read_with_it_or_after() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        "CREATE TABLE rider (id bigint PRIMARY KEY);
+         INSERT INTO rider SELECT generate_series(1, 4);
+         CREATE TABLE helmet (id bigint PRIMARY KEY, rider_id bigint NOT NULL UNIQUE,
+             lent boolean NOT NULL, deleted_at timestamptz);
+         INSERT INTO helmet VALUES (10, 1, false, NULL), (30, 3, false, now()), (40, 4, true, NULL)",
+    )
+    .await;
+    let caller = For::Caller(ability(|rules| {
+        rules.can(Read, Rider);
+        rules.can(Read, Helmet).when(Helmet::lent.eq(false));
+    }));
+    let logs = LogCapture::install();
+    let kept = unit(lab.pool(), caller, async {
+        let riders = || Repo::<Rider>::scoped(Read).order_by(Rider::id.asc());
+        let ids = |read: Vec<(Rider, Option<Helmet>)>| -> Vec<(i64, Option<i64>)> {
+            let ids = |(rider, on): (Rider, Option<Helmet>)| (rider.id, on.map(|on| on.id));
+            read.into_iter().map(ids).collect()
+        };
+        let stands = [(1, Some(10)), (2, None), (3, None), (4, None)];
+        assert_eq!(ids(riders().with(Rider::helmet).all().await?), stands);
+        assert_eq!(reads(&logs), 1, "joined");
+        let loaded = Repo::<Rider>::load(riders().all().await?, Rider::helmet);
+        assert_eq!(ids(loaded.await?), stands);
+        Ok(())
+    });
+    kept.await.expect("what stands");
 }
 
 #[column_enum(type = "mood")]

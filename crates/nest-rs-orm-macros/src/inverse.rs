@@ -6,7 +6,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens as _, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt as _;
 use syn::spanned::Spanned as _;
-use syn::{Expr, Field, Type};
+use syn::{Expr, Field, Ident, Type};
 
 use crate::relation::{Arguments, Declaring, Kind};
 
@@ -53,19 +53,27 @@ impl Arguments {
             ::nest_rs_database::__private::found::<#ty, #found_by, _>(<#target>::#key)
         );
         let first = kind == Kind::HasOne && self.order_by.is_some();
+        // Its own, which a filter written there does not see.
+        let asked = Ident::new("asked", Span::mixed_site());
         // Each of one span, so that one asked of another entity is refused where it is written.
         let written = |said: &Expr| Span::call_site().located_at(said.span());
         let filter = self.filter.map(
-            |(_, filter)| quote_spanned!(written(&filter)=> ::nest_rs_database::__private::Criteria::filter::<#target>(asked, #filter);),
+            |(_, filter)| quote_spanned!(written(&filter)=> ::nest_rs_database::__private::Criteria::filter::<#target>(#asked, #filter);),
         );
         let order_by = self.order_by.map(
-            |(_, order)| quote_spanned!(written(&order)=> ::nest_rs_database::__private::Criteria::order_by::<#target, _>(asked, #order);),
+            |(_, order)| quote_spanned!(written(&order)=> ::nest_rs_database::__private::Criteria::order_by::<#target, _>(#asked, #order);),
         );
+        let whole = format!("{}.{name}", entity.unraw());
         let declared = match filter.is_some() || order_by.is_some() {
-            true => quote_spanned!(at=> ::core::option::Option::Some(|asked| {
-                #filter
-                #order_by
-            })),
+            true => quote_spanned!(at=> ::core::option::Option::Some(
+                &::nest_rs_database::__private::Declared {
+                    name: #whole,
+                    asks: |#asked| {
+                        #filter
+                        #order_by
+                    },
+                }
+            )),
             false => quote_spanned!(at=> ::core::option::Option::None),
         };
         let near = of.columns[to].near(at);
@@ -79,6 +87,7 @@ impl Arguments {
             key: #key,
             to: ::nest_rs_database::__private::place(FIELDS, #to),
             one: #one,
+            declared: || <#entity>::#ident.__nestrs_declared(),
         });
         Some((named, info))
     }

@@ -8,33 +8,36 @@ use crate::column::Column;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node};
 use crate::criteria::Criteria;
+use crate::declared::Declared;
 use crate::entity::{Entity, EntityInfo};
 use crate::order::{NullsSaid, OrderBy};
 use crate::read_as::ReadAs;
 use crate::relation_kind::{RelationKind, ToMany};
 use crate::row_count::RowCount;
 use crate::row_with::{Is, Lengthens};
-use crate::value::{ColumnType, Value};
+use crate::value::{ColumnType, Listed, Value};
 
 /// A key a column holding a `T` finds.
 #[diagnostic::on_unimplemented(
     message = "this key holds a `{T}`, and the row it points to is found by a `{Self}`",
     label = "a key of another type",
-    note = "a relation's key has the type of the column it points to, or is an `Option` of it"
+    note = "a relation's key has the type of the column it points to, or is an `Option` of it",
+    note = "it is one value, and neither a list nor a document is"
 )]
 pub trait FoundBy<T> {}
 
-impl<T> FoundBy<T> for T {}
+impl<T: Listed> FoundBy<T> for T {}
 
 /// The same, asked of the key.
 #[diagnostic::on_unimplemented(
     message = "this key holds a `{Self}`, and the row it points to is found by a `{T}`",
     label = "a key of another type",
-    note = "a relation's key has the type of the column it points to, or is an `Option` of it"
+    note = "a relation's key has the type of the column it points to, or is an `Option` of it",
+    note = "it is one value, and neither a list nor a document is"
 )]
 pub trait Finds<T> {}
 
-impl<T> Finds<T> for T {}
+impl<T: Listed> Finds<T> for T {}
 
 /// The entity a select reads.
 #[diagnostic::on_unimplemented(
@@ -88,7 +91,7 @@ pub struct Relation<E, K: RelationKind, R = <K as RelationKind>::To> {
     held: fn(&E) -> Value,
     /// The one it goes by of the entity it reaches: its key, where none is said.
     far: Option<ColumnName>,
-    declared: Option<fn(&mut Criteria)>,
+    declared: Option<&'static Declared>,
     asked: Criteria,
     /// What each of its rows is read as, where one adds it to its own.
     read: ReadAs<R>,
@@ -103,7 +106,7 @@ impl<E, K: RelationKind> Relation<E, K> {
         near: &'static str,
         held: fn(&E) -> Value,
         far: Option<ColumnName>,
-        declared: Option<fn(&mut Criteria)>,
+        declared: Option<&'static Declared>,
     ) -> Self {
         Self {
             near: ColumnName::new(near),
@@ -114,6 +117,38 @@ impl<E, K: RelationKind> Relation<E, K> {
             read: ReadAs::new(<K::To as Entity>::read),
             of: PhantomData,
         }
+    }
+
+    /// What its declaration asks, for its entity to say.
+    #[doc(hidden)]
+    pub fn __nestrs_declared(self) -> Option<&'static Declared> {
+        self.declared
+    }
+
+    /// The rows one of whose rows meets `condition`: a live one, which their reader may read. It is
+    /// true or false of every row, one that reaches none having none.
+    ///
+    /// Of a relation that chooses its rows, by a bound or as the first in an order, those chosen are
+    /// asked and no other: the author whose latest post is about Rust, and not one of whose posts is.
+    ///
+    /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
+    /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
+    /// chooses its rows is refused there, since deleting the row it chose would choose another.
+    pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
+        let mut related = self.clone().related();
+        if related.asked.counts_off() {
+            related.test = Some(condition.node);
+        } else {
+            related.asked.filter(condition);
+        }
+        Condition::new(Node::Related(Box::new(related)))
+    }
+
+    /// The rows it reaches one from, as [`has`](Self::has) says.
+    pub fn exists(&self) -> Condition<E> {
+        let mut related = self.clone().related();
+        related.asked.any();
+        Condition::new(Node::Related(Box::new(related)))
     }
 }
 
@@ -184,39 +219,6 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
         }
     }
 
-    /// The rows one of whose rows meets `condition`: a live one, which their reader may read. It is
-    /// true or false of every row, one that reaches none having none.
-    ///
-    /// Of a relation that chooses its rows, by a bound or as the first in an order, those chosen are
-    /// asked and no other: the author whose latest post is about Rust, and not one of whose posts is.
-    ///
-    /// A rule asks it of rows whosever they are, and, where it bars what it finds, under a denial
-    /// or a `!`, of deleted ones too: deleting the row a denial names never lifts it. One that
-    /// chooses its rows is refused there, since deleting the row it chose would choose another.
-    pub fn has(&self, condition: Condition<K::To>) -> Condition<E> {
-        let mut related = self.asking();
-        if related.asked.counts_off() {
-            related.test = Some(condition.node);
-        } else {
-            related.asked.filter(condition);
-        }
-        Condition::new(Node::Related(Box::new(related)))
-    }
-
-    /// The rows it reaches one from, as [`has`](Self::has) says.
-    pub fn exists(&self) -> Condition<E> {
-        let mut related = self.asking();
-        related.asked.any();
-        Condition::new(Node::Related(Box::new(related)))
-    }
-
-    /// What a condition asks of it: nothing of what is read beside its rows.
-    pub(crate) fn asking(&self) -> Related {
-        let mut related = self.clone().related();
-        related.asked.with.clear();
-        related
-    }
-
     /// What a row holds in the column it goes by.
     pub(crate) fn held(&self) -> fn(&E) -> Value {
         self.held
@@ -230,10 +232,10 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
 
     /// What it goes by, and all it asks of the rows it reaches: what its declaration does, then what
     /// its use does.
-    fn related(self) -> Related {
+    pub(crate) fn related(self) -> Related {
         let mut asked = Criteria::new();
         if let Some(declared) = self.declared {
-            declared(&mut asked);
+            declared.ask(&mut asked);
         }
         let first = !K::MANY && asked.is_ordered();
         asked.at_use(self.asked);

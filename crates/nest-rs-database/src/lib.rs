@@ -95,6 +95,8 @@ mod day;
 #[cfg(feature = "postgres")]
 mod decimal;
 #[cfg(feature = "postgres")]
+mod declared;
+#[cfg(feature = "postgres")]
 mod dialer;
 #[cfg(feature = "postgres")]
 mod difference;
@@ -249,6 +251,7 @@ pub mod __private {
         date::Date,
         day::Day,
         decimal::Decimal,
+        declared::Declared,
         difference::{Difference, Differing, differences},
         direct_dialer::{DirectDialer, SessionId},
         engine_error::{EngineError, ErrorClass},

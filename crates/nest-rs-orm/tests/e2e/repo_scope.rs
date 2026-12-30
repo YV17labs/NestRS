@@ -8,7 +8,7 @@ use nest_rs_authz::__private::RowRules;
 use nest_rs_authz::{Ability, Create, Delete, Manage, Read, Update, with_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Entity, HasMany, Relation, Statement, Timestamp, Value,
+    BelongsTo, Condition, Entity, HasMany, Relation, RelationKind, Statement, Timestamp, Value,
 };
 use nest_rs_orm::__private::{
     Insertion, Repo, RepoDeleteMany, RepoError, RepoInsert, RepoSelect, RepoUpdateMany, Upsertion,
@@ -101,6 +101,27 @@ async fn read<E: Entity, R: Send + 'static>(
     Path {
         said,
         cases: cases(lab, || Ok(vec![select.statement()?])).await,
+        filters,
+        answers,
+    }
+}
+
+/// The rows of `select` that `relation` reaches from `ada`, from `bob`, deleted, and from `eve`, of
+/// org 2.
+async fn of_each<K: RelationKind<To = Post>>(
+    lab: &Lab,
+    said: &'static str,
+    select: fn() -> RepoSelect<Post>,
+    relation: Relation<Author, K>,
+    (filters, answers): (usize, &'static [i64]),
+) -> Path {
+    let sends = || {
+        let sent = [1, 2, 3].map(|author| select().of(relation.clone(), author).statement());
+        sent.into_iter().collect()
+    };
+    Path {
+        said,
+        cases: cases(lab, sends).await,
         filters,
         answers,
     }
@@ -278,6 +299,15 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
             (2, &[]),
         )
         .await,
+        of_each(&lab, "of one", posts, Author::posts, (4, &[110])).await,
+        of_each(
+            &lab,
+            "with the deleted, of one",
+            || Repo::<Post>::with_tombstones(Read),
+            Author::posts,
+            (3, &[110, 111]),
+        )
+        .await,
         loaded(&lab, "loaded", Author::posts, (2, POSTS_BY)).await,
         loaded(
             &lab,
@@ -329,6 +359,21 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         unmissed(&mut lab, path, &mut report).await;
     }
     assert!(report.is_empty(), "nothing misses:\n{report}");
+    // The row chosen is the one read, so what holds the second holds the first already.
+    let chosen = of_each(
+        &lab,
+        "of one, chosen",
+        posts,
+        Author::latest_post,
+        (6, &[110]),
+    )
+    .await;
+    unmissed(&mut lab, chosen, &mut report).await;
+    let twice = [
+        r#"of one, chosen: `t1."deleted_at" IS NULL` 0"#,
+        r#"of one, chosen: `t1."org_id" = 1::int8` 1"#,
+    ];
+    assert_eq!(report.lines().collect::<Vec<_>>(), twice);
 }
 
 /// A post of `org` by `author`, inserted by one of org 1.
@@ -772,6 +817,7 @@ async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
         Ok(vec![
             posts(Read).filter(failing()).statement()?,
             by_slug.statement()?,
+            posts(Read).of(Author::posts, 1).statement()?,
         ])
     });
     let read = read.await;
@@ -779,6 +825,7 @@ async fn what_a_caller_asks_leaves_a_statement_its_indexes() {
     for (index, column, text) in [
         ("the_tenants", "org_id", &read[0]),
         ("the_columns", "slug", &read[1]),
+        ("the_authors", "author_id", &read[2]),
     ] {
         lab.execute(&format!("CREATE INDEX {index} ON post ({column})"))
             .await;

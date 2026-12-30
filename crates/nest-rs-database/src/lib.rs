@@ -279,7 +279,7 @@ pub mod __private {
         pool::DatabasePool,
         read_as::ReadAs,
         reference::Reference,
-        relation::{Finds, FoundBy, Relation, found, pointed, pointing, target},
+        relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
         relation_info::{InverseInfo, RelationInfo},
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
         row_count::RowCount,

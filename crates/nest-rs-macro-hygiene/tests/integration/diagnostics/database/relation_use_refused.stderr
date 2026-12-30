@@ -90,18 +90,42 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>:
    |         K: ToMany,
    |            ^^^^^^ required by this bound in `Relation::<E, K, R>::order_by`
 
-error[E0609]: no field `author` on type `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:39:10
+error[E0277]: this relation reaches rows of `User`, and the select reads `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:38:16
    |
-39 |     post.author;
+38 |     posts().of(Post::author, 1);
+   |             -- ^^^^^^^^^^^^ reaches `User`, not `Post`
+   |             |
+   |             required by a bound introduced by this call
+   |
+help: the trait `nest_rs::database::__private::OfSelect<Post>` is not implemented for `User`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:10:1
+   |
+10 | pub struct User {
+   | ^^^^^^^^^^^^^^^
+   = note: the rows of one parent are read by the select of their own entity: `Repo::<Post>::scoped(Read).of(Author::posts, id)`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::of`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
+...
+   |     pub fn of<P, K, M>(mut self, relation: Relation<P, K, M>, parent: P::Key) -> Self
+...
+   |         K: RelationKind<To: OfSelect<E>>,
+   |                             ^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::of`
+
+error[E0609]: no field `author` on type `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:40:10
+   |
+40 |     post.author;
    |          ^^^^^^ unknown field
    |
    = note: available fields are: `id`, `author_id`
 
 error[E0277]: nothing more can be added to a `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:54:11
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:55:11
    |
-54 |     eight.with(Post::author);
+55 |     eight.with(Post::author);
    |           ^^^^ one member too many, or on rows that take none
    |
    = help: the trait `nest_rs::database::__private::RowWith<std::option::Option<User>>` is not implemented for `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`

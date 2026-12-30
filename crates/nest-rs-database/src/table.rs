@@ -14,7 +14,7 @@ use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
 use crate::inventory::{self, Over, Pointed, Pointer};
 use crate::reference::Reference;
-use crate::relation::Related;
+use crate::relation::{Origin, Related};
 use crate::relation_info::RelationInfo;
 use crate::row_filter::RowFilter;
 use crate::sql::{ROW, Row, Selected, Sql, operator, quoted};
@@ -513,9 +513,68 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
     if !asked.counts_off() {
         return stands(entity, &filter, (far, holds), conditions, "", sql);
     }
-    // Those it chooses, then what is asked of them.
-    let mut joint = "EXISTS (SELECT 1 FROM (SELECT ";
-    let row = sql.another();
+    sql.push("EXISTS (SELECT 1 FROM ");
+    let chosen = chosen(entity, &filter, (far, holds), conditions, asked, sql);
+    if let Some(test) = test {
+        sql.push(" WHERE ");
+        sql.off(chosen, |sql| test.write(sql));
+    }
+    sql.push(")");
+}
+
+/// Whether the row read here is one of those `origin` reaches: from one row alone, live and one
+/// their reader may read, as the rows it reaches are.
+pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
+    let Origin {
+        entity,
+        keyed,
+        related,
+    } = origin;
+    let Related {
+        near,
+        far,
+        target,
+        mut asked,
+        ..
+    } = related;
+    let (entity, target, row) = (entity(), target(), sql.row());
+    let (filter, keyed) = (reachable(entity, sql), vec![keyed]);
+    if !asked.counts_off() {
+        let holds = |sql: &mut Sql| sql.off(row, |sql| sql.column(far));
+        return stands(entity, &filter, (near, holds), keyed, "", sql);
+    }
+    // An `EXISTS` of its own would choose them again for each row read.
+    sql.push("EXISTS (SELECT 1 FROM ");
+    let from = sql.table(&texts(entity).table);
+    sql.push(" CROSS JOIN LATERAL ");
+    let conditions = mem::take(&mut asked.conditions);
+    let holds = |sql: &mut Sql| sql.off(from, |sql| sql.column(near));
+    let filtered = reachable(target, sql);
+    let chosen = chosen(target, &filtered, (far, holds), conditions, asked, sql);
+    let mut joint = " WHERE ";
+    for place in target.key {
+        let key = target.columns[*place].name;
+        sql.push(joint);
+        sql.off(chosen, |sql| sql.column(key));
+        sql.push(operator!("="));
+        sql.column(key);
+        joint = " AND ";
+    }
+    sql.off(from, |sql| held(entity, &filter, keyed, joint, sql));
+    sql.push(")");
+}
+
+/// Write the rows of `entity` that `filter` reaches, that hold in a column what is written beside
+/// it and meet `conditions`, those of them `asked` chooses, and answer what they are called.
+fn chosen(
+    entity: &'static EntityInfo,
+    filter: &RowFilter,
+    by: (ColumnName, impl FnOnce(&mut Sql)),
+    conditions: Vec<Node>,
+    asked: Criteria,
+    sql: &mut Sql,
+) -> Row {
+    let (mut joint, row) = ("(SELECT ", sql.another());
     sql.off(row, |sql| {
         for column in entity.columns {
             sql.push(joint);
@@ -525,16 +584,12 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         sql.push(" FROM ");
         sql.called(&texts(entity).table, row);
         sql.push(" WHERE ");
-        holding(entity, &filter, (far, holds), conditions, sql);
-        ordered(entity, &filter, asked, sql);
+        holding(entity, filter, by, conditions, sql);
+        ordered(entity, filter, asked, sql);
     });
     let chosen = sql.another();
     sql.called(")", chosen);
-    if let Some(test) = test {
-        sql.push(" WHERE ");
-        sql.off(chosen, |sql| test.write(sql));
-    }
-    sql.push(")");
+    chosen
 }
 
 /// Write whether a row of `entity` that `filter` reaches holds in a column what is written beside

@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Is, Lengthens, NullsSaid, OrderBy, ReadAs, RowCount, RowFilter,
-    SoftDeletable, Statement, UnitTurn, keyed,
+    Condition, Criteria, Entity, Is, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
+    RelationKind, RowCount, RowFilter, SoftDeletable, Statement, UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
@@ -121,6 +121,45 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
             read,
             of: PhantomData,
         }
+    }
+
+    /// The rows that `relation` reaches from the one whose key is `parent` too, in the order the
+    /// relation says where no other is said.
+    ///
+    /// Where that one is deleted, or its caller may not read it, it has none: their number would tell
+    /// that it is there.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::HasMany;
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Author {
+    ///     id: i64,
+    ///     posts: HasMany<Post>,
+    /// }
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     author_id: i64,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let posts = Repo::<Post>::unscoped().of(Author::posts, 7);
+    /// let last = posts.order_by(Post::id.desc()).limit(20).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn of<P, K, M>(mut self, relation: Relation<P, K, M>, parent: P::Key) -> Self
+    where
+        P: Entity,
+        K: RelationKind<To: OfSelect<E>>,
+        M: 'static,
+    {
+        self.asked.of(&relation, parent);
+        self
     }
 
     /// The rows that meet `condition` too, whatever the filters before it.

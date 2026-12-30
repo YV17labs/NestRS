@@ -339,6 +339,44 @@ fn a_row_is_joined_by_a_column_one_row_alone_holds() {
     assert_eq!(refused(&bid), None);
 }
 
+/// The parent is asked for as any row is, by its key; the rows a relation chooses are chosen of it
+/// alone, whatever the select asks of them after.
+#[test]
+fn the_rows_of_one_row_are_asked_beside_it() {
+    let of = |relation: Relation<Seller, _>, more: Option<Condition<Offer>>| {
+        let mut asked = Criteria::new();
+        asked.of(&relation, 7);
+        more.into_iter().for_each(|more| asked.filter(more));
+        let read = plain(&Statement::rows(
+            Offer::info(),
+            RowFilter::unscoped(),
+            asked,
+        ));
+        read.split_once(" WHERE ")
+            .expect("a condition")
+            .1
+            .to_owned()
+    };
+    assert_eq!(
+        of(Seller::offers.order_by(Offer::price.desc()), None),
+        concat!(
+            r#"t1."deleted_at" IS NULL AND t1."price" > $1::int4 "#,
+            r#"AND EXISTS (SELECT 1 FROM "seller" AS t2 WHERE t2."code" = t1."seller_code" "#,
+            r#"AND t2."id" = $2::int8) ORDER BY t1."price" DESC, t1."id" DESC"#,
+        )
+    );
+    assert_eq!(
+        of(Seller::offers.limit(3), Some(Offer::id.gt(9))),
+        concat!(
+            r#"t1."deleted_at" IS NULL AND EXISTS (SELECT 1 FROM "seller" AS t2 "#,
+            r#"CROSS JOIN LATERAL (SELECT t3."id", t3."price", t3."seller_code", t3."deleted_at" "#,
+            r#"FROM "offer" AS t3 WHERE t3."seller_code" = t2."code" AND t3."deleted_at" IS NULL "#,
+            r#"AND t3."price" > $1::int4 LIMIT $2::int8) AS t4 "#,
+            r#"WHERE t4."id" = t1."id" AND t2."id" = $3::int8) AND t1."id" > $4::int8"#,
+        )
+    );
+}
+
 /// What loading `relation` into `rows` sends, its reader held to an offer dearer than 1.
 fn loading<K: RelationKind>(rows: Vec<Seller>, relation: Relation<Seller, K>) -> Option<Statement> {
     let filter = RowFilter::scoped(Offer::price.gt(1).into(), |_| ErasedCondition::always());

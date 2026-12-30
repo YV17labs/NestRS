@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
-    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OrderBy, Relation,
+    Condition, Entity, Insertable, Is, Lengthens, Loadable, NullsSaid, OfSelect, OrderBy, Relation,
     RelationKind, RowCount, SoftDeletable,
 };
 
@@ -67,6 +67,16 @@ impl<E: Entity> RepoUnscoped<E> {
         M::Of: Is<E>,
     {
         self.live().with(member)
+    }
+
+    /// The live rows that `relation` reaches from the one whose key is `parent`, a live one too.
+    pub fn of<P, K, M>(self, relation: Relation<P, K, M>, parent: P::Key) -> RepoSelect<E>
+    where
+        P: Entity,
+        K: RelationKind<To: OfSelect<E>>,
+        M: 'static,
+    {
+        self.live().of(relation, parent)
     }
 
     /// `rows`, one or a list of them, and beside each what `relation` adds to it.

@@ -35,6 +35,7 @@ async fn refused() -> Result<(), RepoError> {
     posts().with(String::new());
     posts().with(Post::author.limit(3));
     posts().with(Post::author.order_by(User::name.asc()));
+    posts().of(Post::author, 1);
     let post = posts().one().await?.unwrap();
     post.author;
     Ok(())

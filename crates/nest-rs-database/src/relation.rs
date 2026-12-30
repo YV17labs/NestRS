@@ -36,6 +36,16 @@ pub trait Finds<T> {}
 
 impl<T> Finds<T> for T {}
 
+/// The entity a select reads.
+#[diagnostic::on_unimplemented(
+    message = "this relation reaches rows of `{Self}`, and the select reads `{E}`",
+    label = "reaches `{Self}`, not `{E}`",
+    note = "the rows of one parent are read by the select of their own entity: `Repo::<Post>::scoped(Read).of(Author::posts, id)`"
+)]
+pub trait OfSelect<E> {}
+
+impl<E> OfSelect<E> for E {}
+
 /// What `K` points to, once its key, a column of type `T`, is known to find it.
 pub const fn target<K: RelationKind, T: ColumnType>() -> fn() -> &'static EntityInfo
 where
@@ -200,7 +210,7 @@ impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
     }
 
     /// What a condition asks of it: nothing of what is read beside its rows.
-    fn asking(&self) -> Related {
+    pub(crate) fn asking(&self) -> Related {
         let mut related = self.clone().related();
         related.asked.with.clear();
         related
@@ -256,6 +266,22 @@ pub(crate) struct Related {
     pub(crate) asked: Criteria,
     /// What is asked of those a bound of `asked` chose.
     pub(crate) test: Option<Node>,
+}
+
+/// One row, and the rows a relation reaches from it.
+#[derive(Clone)]
+pub(crate) struct Origin {
+    pub(crate) entity: fn() -> &'static EntityInfo,
+    /// That it is that one.
+    pub(crate) keyed: Node,
+    pub(crate) related: Related,
+}
+
+impl PartialEq for Origin {
+    fn eq(&self, other: &Self) -> bool {
+        let entity = (self.entity)().id == (other.entity)().id;
+        entity && self.keyed == other.keyed && self.related == other.related
+    }
 }
 
 impl Related {

@@ -3,11 +3,12 @@
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
-use crate::entity::EntityInfo;
+use crate::entity::{Entity, EntityInfo, keyed};
 use crate::expression::Expr;
 use crate::order::{NullsSaid, Order, OrderBy};
-use crate::relation::Related;
+use crate::relation::{Origin, Related, Relation};
 use crate::relation_info::RelationInfo;
+use crate::relation_kind::RelationKind;
 use crate::sql::Sql;
 use crate::value::Value;
 
@@ -17,6 +18,8 @@ use crate::value::Value;
 pub struct Criteria {
     pub(crate) conditions: Vec<Node>,
     orders: Vec<Order>,
+    /// Those of the rows the others leave equal, which are a relation's own.
+    closing: Vec<Order>,
     limit: Option<u64>,
     offset: Option<u64>,
     /// What is read beside each of them.
@@ -29,6 +32,7 @@ impl Criteria {
         Self {
             conditions: Vec::new(),
             orders: Vec::new(),
+            closing: Vec::new(),
             limit: None,
             offset: None,
             with: Vec::new(),
@@ -64,6 +68,26 @@ impl Criteria {
         self.orders.push(order.into());
     }
 
+    /// The rows that `relation` reaches from the one whose key is `parent` too, in the order it says
+    /// them where no other is said.
+    pub fn of<P: Entity, K: RelationKind, R: 'static>(
+        &mut self,
+        relation: &Relation<P, K, R>,
+        parent: P::Key,
+    ) {
+        let mut related = relation.asking();
+        let asked = &mut related.asked;
+        self.closing.extend(asked.orders.iter().cloned());
+        if !asked.counts_off() {
+            self.conditions.append(&mut asked.conditions);
+        }
+        self.conditions.push(Node::ReachedFrom(Box::new(Origin {
+            entity: P::info,
+            keyed: keyed::<P>(parent).node,
+            related,
+        })));
+    }
+
     /// At most `limit` rows; `None` for all of them.
     pub fn limit(&mut self, limit: Option<u64>) {
         self.limit = limit;
@@ -84,12 +108,14 @@ impl Criteria {
         let Self {
             conditions,
             orders,
+            closing,
             limit,
             offset,
             with,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
+        self.closing.extend(closing);
         (self.limit, self.offset) = (limit, offset);
         self.with.extend(with);
     }
@@ -97,6 +123,7 @@ impl Criteria {
     /// Whether there is one alone, whichever it is.
     pub(crate) fn any(&mut self) {
         self.orders.clear();
+        self.closing.clear();
         if self.offset.is_none() && self.limit != Some(0) {
             self.limit = None;
         }
@@ -110,13 +137,14 @@ impl Criteria {
     /// Whether asking it of a row may fail.
     pub(crate) fn can_fail(&self) -> bool {
         let fails = self.conditions.iter().any(Node::can_fail);
-        let fails = fails || self.orders.iter().any(|order| order.by.can_fail());
+        let mut orders = self.orders.iter().chain(&self.closing);
+        let fails = fails || orders.any(|order| order.by.can_fail());
         fails || self.with.iter().any(Related::can_fail)
     }
 
     /// Whether the rows it asks for are put in an order, or counted off.
     pub(crate) fn is_ordered(&self) -> bool {
-        !self.orders.is_empty() || self.counts_off()
+        !(self.orders.is_empty() && self.closing.is_empty()) || self.counts_off()
     }
 
     /// Write its order, which the columns of the key none of its orders names close, in the last
@@ -128,6 +156,7 @@ impl Criteria {
         sql: &mut Sql,
         write: impl Fn(Expr, &mut Sql),
     ) {
+        self.orders.append(&mut self.closing);
         if let Some(descending) = self.orders.last().map(|last| last.descending) {
             for place in entity.key {
                 let key = entity.columns[*place].name;

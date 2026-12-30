@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 
 use crate::BLOG;
 use crate::accounts::{ACCOUNTS, Account, Badge, ExternalAccount, Session};
-use crate::blog::{Author, Comment, Failed, For, Post, ability, unit, unknown};
+use crate::blog::{Author, Comment, Failed, For, Post, Vote, ability, unit, unknown};
 use crate::countries::{COUNTRIES, Country, Customer, NewCustomer};
 use crate::lab::Lab;
 
@@ -475,6 +475,95 @@ async fn what_a_relation_reaches_is_live_whatever_the_select_reads() {
         assert_eq!(loaded.collect::<Vec<_>>(), [Some("ada"), None, None]);
         let kept = three().filter(Post::author.exists()).all().await?;
         assert_eq!(kept.iter().map(|post| post.id).collect::<Vec<_>>(), [111]);
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// 120 is a post of org 1 by `bob`, who is deleted, and 130 one by `eve`, of org 2: asked of either,
+/// their reader is told of none, as of an author who is not there.
+#[tokio::test]
+async fn a_parent_out_of_reach_has_no_rows() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute(MORE_AUTHORS).await;
+    let kept = unit(lab.pool(), of_all(1), async {
+        let read =
+            async |posts: RepoSelect<Post>| Ok::<_, RepoError>(posts_of(&posts.all().await?));
+        let posts = || Repo::<Post>::scoped(Read);
+        let every = || Repo::<Post>::with_tombstones(Read);
+        let by_id = |posts: RepoSelect<Post>| posts.order_by(Post::id.asc());
+        assert_eq!(read(by_id(posts().of(Author::posts, 1))).await?, [110, 112]);
+        assert_eq!(
+            read(by_id(every().of(Author::posts, 1))).await?,
+            [110, 111, 112, 113]
+        );
+        for author in [2, 3, 6, 99] {
+            assert_eq!(
+                read(posts().of(Author::posts, author)).await?,
+                [0; 0],
+                "{author}"
+            );
+            assert_eq!(
+                read(every().of(Author::posts, author)).await?,
+                [0; 0],
+                "{author}"
+            );
+        }
+        let everyones = Repo::<Post>::unscoped().of(Author::posts, 3);
+        assert_eq!(read(by_id(everyones)).await?, [130, 230]);
+
+        // What the relation asks, and the order it says where no other is said.
+        assert_eq!(read(posts().of(Author::published_posts, 1)).await?, [110]);
+        let last = || Author::posts.order_by(Post::id.desc());
+        assert_eq!(read(posts().of(last(), 1)).await?, [112, 110]);
+        assert_eq!(read(by_id(posts().of(last(), 1))).await?, [110, 112]);
+        assert_eq!(read(posts().of(last(), 1).limit(1).offset(1)).await?, [110]);
+
+        // One that chooses its rows is asked of those it chose, and of no other.
+        assert_eq!(read(posts().of(last().limit(1), 1)).await?, [112]);
+        assert_eq!(read(posts().of(Author::latest_post, 1)).await?, [112]);
+        let first = posts().of(last().limit(1), 1).filter(Post::id.eq(110));
+        assert_eq!(read(first).await?, [0; 0]);
+        // The deleted one is none of them, whatever the select reads.
+        assert_eq!(read(every().of(last().limit(1), 1)).await?, [112]);
+
+        // By the key the row holds, and with what is read beside each.
+        let author = Repo::<Author>::scoped(Read)
+            .of(Post::author, 110)
+            .one()
+            .await?;
+        assert_eq!(author.map(|author| author.id), Some(1));
+        let read = posts()
+            .of(Author::posts, 1)
+            .with(Post::comments)
+            .with(Post::author);
+        let read = read.find_by_id(110).await?.expect("hers");
+        assert_eq!((read.1.len(), read.2.map(|by| by.id)), (1, Some(1)));
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// The key is asked whole: one column of a vote, and another of the next, are no vote.
+#[tokio::test]
+async fn a_row_keyed_by_two_columns_is_the_parent_of_its_own_rows_alone() {
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("INSERT INTO vote (post_id, author_id) VALUES (100, 1), (110, 3)")
+        .await;
+    let kept = unit(lab.pool(), For::Job, async {
+        for ((post, author), expected) in [
+            ((100, 1), Some(100)),
+            ((110, 3), Some(110)),
+            ((100, 3), None),
+            ((110, 1), None),
+        ] {
+            let of = Repo::<Post>::unscoped().of(Vote::post, (post, author));
+            assert_eq!(
+                of.one().await?.map(|post| post.id),
+                expected,
+                "{post} {author}"
+            );
+        }
         Ok(())
     });
     kept.await.expect("what stands");

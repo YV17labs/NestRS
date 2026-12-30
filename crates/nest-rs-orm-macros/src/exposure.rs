@@ -123,7 +123,7 @@ impl Exposure {
         let columns = self.fields.iter().filter(|field| field.embed.is_none());
         let documents = columns.map(|field| {
             let (at, ty) = (Span::call_site().located_at(field.ty.span()), &field.ty);
-            quote_spanned!(at=> ::nest_rs_database::__private::DocumentProbe::<#ty>::new().goes_out();)
+            quote_spanned!(at=> ::nest_rs_database::__private::DocumentProbe::<#ty>(::core::marker::PhantomData).goes_out();)
         });
         let embedded: Vec<_> = self.embedded().collect();
         let pairs = embedded.iter().enumerate();
@@ -133,7 +133,7 @@ impl Exposure {
             let at = Span::call_site().located_at(other.ty.span());
             let (one, other) = (one.added(), other.added());
             quote_spanned!(at=>
-                ::nest_rs_orm::__private::EmbeddedProbe::<#one, #other>::new().told_apart();
+                ::nest_rs_orm::__private::EmbeddedProbe::<#one, #other>(::core::marker::PhantomData).told_apart();
             )
         });
         let asked = [

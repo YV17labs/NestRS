@@ -7,14 +7,7 @@ use std::marker::PhantomData;
 ///
 /// [`told_apart`](Self::told_apart) has an inherent arm, which method resolution prefers and which
 /// is there for one type twice, and [`EmbeddedProbeFallback`]'s for two.
-pub struct EmbeddedProbe<A, B>(PhantomData<fn() -> (A, B)>);
-
-impl<A, B> EmbeddedProbe<A, B> {
-    /// The probe the expansion asks.
-    pub const fn new() -> Self {
-        Self(PhantomData)
-    }
-}
+pub struct EmbeddedProbe<A, B>(pub PhantomData<fn() -> (A, B)>);
 
 impl<T> EmbeddedProbe<T, T> {
     /// Refused, by a bound no type meets.

@@ -11,14 +11,7 @@ use crate::stored_as::StoredAs;
 ///
 /// [`goes_out`](Self::goes_out) has an inherent arm, which method resolution prefers and which is
 /// there for an [`AnyDocument`] alone, and [`DocumentProbeFallback`]'s for any other type.
-pub struct DocumentProbe<T>(PhantomData<fn() -> T>);
-
-impl<T> DocumentProbe<T> {
-    /// The probe the expansion asks.
-    pub const fn new() -> Self {
-        Self(PhantomData)
-    }
-}
+pub struct DocumentProbe<T>(pub PhantomData<fn() -> T>);
 
 impl<T: AnyDocument> DocumentProbe<T> {
     /// Refused, by a bound no type meets.

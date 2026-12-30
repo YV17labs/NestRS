@@ -10,6 +10,7 @@ use crate::erased_condition::ErasedCondition;
 use crate::expression::Expr;
 use crate::inventory::Pointer;
 use crate::row_filter::{RowFilter, live_alone};
+use crate::sql::Sql;
 use crate::table;
 use crate::value::Value;
 
@@ -23,19 +24,24 @@ pub struct Reference {
     /// The relation it is the key of, and the entity that one is of.
     pub(crate) by: Pointer,
     readable: ErasedCondition,
+    /// Whether the row it is given to keeps it, holding it already.
+    pub(crate) kept: bool,
 }
+
+/// What an upsert gives a new row, and the key by which it meets one instead.
+pub(crate) type Upserted<'u> = (&'u Changeset, &'u [ColumnName]);
 
 const COMPUTED: &str = "a key is checked as the value given, and this one is computed: give its \
                         value, or write it with `unscoped()`";
 
 impl Reference {
-    /// Those of what `changes` gives a row of `entity`, `insert` being what the insert it stands
-    /// beside gives a new one: every write of a row asks for them here.
+    /// Those of what `changes` gives a row of `entity`, the one an `upsert` meets where one is said:
+    /// every write of a row asks for them here.
     pub(crate) fn all(
         entity: &'static EntityInfo,
         filter: &RowFilter,
         changes: &Changeset,
-        insert: Option<&Changeset>,
+        upsert: Option<Upserted<'_>>,
     ) -> Vec<Self> {
         let deleted = entity.deleted_at.map(|place| entity.columns[place].name);
         let deleted = deleted.and_then(|deleted| changes.whole(deleted));
@@ -48,8 +54,8 @@ impl Reference {
                 Expr::Given(other) => {
                     let mut columns = entity.columns.iter();
                     let null = columns.any(|column| column.nullable && column.name == *other);
-                    let said = |insert: &&Changeset| !null || insert.says(*other);
-                    insert.filter(said)?.whole(*other)?
+                    let (insert, _) = upsert?;
+                    (!null || insert.says(*other)).then(|| insert.whole(*other))??
                 }
                 given => given,
             };
@@ -61,7 +67,12 @@ impl Reference {
             };
             let (target, found_by) = ((by.1.target)(), by.1.found_by().name);
             let itself = |found: &Expr| matches!(found, Expr::Value(found) if *found == value);
-            if target.table == entity.table && changes.whole(found_by).is_some_and(itself) {
+            // The row met holds the key that meets it.
+            let own = match upsert {
+                Some((insert, key)) if key == [found_by] => insert,
+                _ => changes,
+            };
+            if target.table == entity.table && own.whole(found_by).is_some_and(itself) {
                 return None;
             }
             let given = changes.says(column.name) || column.granted;
@@ -77,6 +88,7 @@ impl Reference {
                 value,
                 by,
                 readable,
+                kept: false,
             })
         };
         table::keys(entity).iter().filter_map(of).collect()
@@ -96,6 +108,13 @@ impl Reference {
     /// The entity it points to.
     pub fn target(&self) -> &'static EntityInfo {
         (self.by.1.target)()
+    }
+
+    /// Write it, as the value its column takes.
+    pub(crate) fn value(&self, sql: &mut Sql) {
+        sql.writes(Some(self.place));
+        sql.bind(self.value.clone());
+        sql.writes(None);
     }
 
     /// Whether its writer may point to no row at all.

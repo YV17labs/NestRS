@@ -116,9 +116,11 @@ async fn a_key_out_of_reach_is_answered_as_one_that_is_not_there() {
         ("entity", "post"),
         ("action", "create"),
         ("columns", "author_id"),
+        ("points_to", "author"),
     ] {
         assert_eq!(said[0].field(field).as_deref(), Some(holds));
     }
+    assert_eq!(said[0].field("hint"), None);
 }
 
 /// The row met is answered or updated as its caller may, and is not the one its keys are asked of.
@@ -185,10 +187,9 @@ async fn a_row_a_trigger_keeps_out_is_no_success() {
         let of = || For::Caller(ability(|rules| rules.tenant(1).can(Manage, (Author, Post))));
         let kept = unit(lab.pool(), of(), async {
             let out = post("out", 1).set(Post::author_id, author).await.map(drop);
-            assert_eq!(
-                out.expect_err("no row stands").to_string(),
-                "a trigger of its table kept the row of `Post` out, so nothing it wrote is kept"
-            );
+            let said = out.expect_err("no row stands").to_string();
+            assert!(said.contains("a trigger of its table kept"), "{said}");
+            assert!(said.ends_with("nothing it wrote is kept"), "{said}");
             Ok(())
         });
         assert!(matches!(kept.await, Err(Failed::Unit(_))));

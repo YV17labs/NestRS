@@ -224,6 +224,13 @@ impl Lease {
         }
     }
 
+    /// That a write met another transaction, `said` saying how: this one can only roll back, and
+    /// the same asked again may be answered.
+    pub fn lost(&mut self, said: &'static str) -> EngineError {
+        self.condemn(true);
+        EngineError::met(ErrorClass::Conflict, said)
+    }
+
     /// Leave the transaction, or the level open last, able only to roll back; `clears` says
     /// whether the same thing asked again may be answered. What condemned it first stands.
     pub(crate) fn condemn(&mut self, clears: bool) {

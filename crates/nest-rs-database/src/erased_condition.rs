@@ -1,7 +1,5 @@
 //! [`ErasedCondition`] — a condition whose entity its keeper knows, and not its type.
 
-use std::collections::HashSet;
-
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
 use crate::condition::{Condition, Node, Op};
@@ -62,11 +60,14 @@ impl ErasedCondition {
 
     /// The columns of its row it reads, but in `old`, each once.
     pub fn columns(&self) -> Vec<ColumnName> {
-        let mut columns = Vec::new();
-        self.0.columns(&mut columns);
-        let mut named = HashSet::new();
-        columns.retain(|column| named.insert(*column));
-        columns
+        let (mut read, mut each) = (Vec::new(), Vec::new());
+        self.0.columns(&mut read);
+        for column in read {
+            if !each.contains(&column) {
+                each.push(column);
+            }
+        }
+        each
     }
 
     /// Whether the values `set` sets say alone that no row holding them meets it: that one of them

@@ -43,7 +43,7 @@ async fn sent(of: For, insert: Insert) -> Result<Statement, Failed> {
 }
 
 /// What `statement` gives the org, the author and the status of its row, in the words of the
-/// database: where it asks for the row a key points to, it names the columns it gives alone.
+/// database, or that it leaves one to it.
 fn filled(statement: &Statement) -> Vec<String> {
     let (into, past) = statement
         .text()
@@ -57,7 +57,7 @@ fn filled(statement: &Statement) -> Vec<String> {
     let (_, named) = into.split_once('(').expect("its columns");
     let named = named.trim_end_matches(')').split(", ");
     let given: HashMap<&str, &str> = named.zip(given.split(", ")).collect();
-    let given = |column: &str| given.get(column).copied().unwrap_or("DEFAULT");
+    let given = |column: &str| given.get(column).copied().unwrap_or("left");
     let told = |column: &str| match given(column).strip_prefix('$') {
         Some(bound) => {
             let (at, _) = bound.split_once("::").expect("its type");
@@ -88,7 +88,7 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     let written = written.expect("a statement");
     // What a grant asks of a column marked neither `granted` nor `tenant` is judged, and the
     // table's own default, which nobody said is `published`, stands.
-    assert_eq!(filled(&written), ["7", "3", "DEFAULT"]);
+    assert_eq!(filled(&written), ["7", "3", "left"]);
     let written = unqualified(written.text());
     let judged = written.rsplit_once(r#"t1."deleted_at", "#);
     assert_eq!(
@@ -120,7 +120,7 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
     );
     assert_eq!(
         filled(&whole.await.expect("a statement")),
-        ["7", "3", "DEFAULT"]
+        ["7", "3", "left"]
     );
     // Nor does one fill a key, nor a column with a default of its own.
     let ticket = |granted: Condition<Ticket>| {
@@ -129,7 +129,8 @@ async fn a_row_is_filled_by_its_callers_grants_then_by_what_it_is_given() {
         unserved(caller, async move { new().statement() })
     };
     let sent = ticket(Ticket::id.eq(9)).await.expect("a statement");
-    assert!(sent.text().contains("VALUES (DEFAULT, "), "{}", sent.text());
+    let named = sent.text().contains(r#" ("title", "priority") VALUES"#);
+    assert!(named, "{}", sent.text());
     let refused = ticket(Ticket::priority.eq(2)).await.map(drop);
     assert!(
         matches!(refused, Err(Failed::Repo(RepoError::Forbidden { .. }))),

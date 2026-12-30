@@ -861,10 +861,15 @@ async fn a_key_one_policy_holds_is_still_asked_of_the_other() {
         });
         assert_eq!(kept.await.expect("read by both").author_id, Some(1));
     }
-    // The grant that is missing is told, once.
-    let said = "no rule of the caller's opens the entity — denying all rows";
-    let line = logs.expect_one(ORM, said);
-    assert_eq!(line.field("entity").as_deref(), Some("author"));
+    // The grant that is missing is told each time, beside what asked for it.
+    let said = "access denied — a key the write gives points outside the caller's scope";
+    let said = logs.find(ORM, said);
+    assert_eq!(said.len(), 4);
+    for line in said {
+        assert_eq!(line.field("points_to").as_deref(), Some("author"));
+        let hint = line.field("hint").expect("what to do");
+        assert!(hint.contains("`AbilityFactory`"), "{hint}");
+    }
 }
 
 /// Drafts to leave as they like, under a policy that names two columns, and under one that names two

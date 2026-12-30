@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// The name of a column, `shipping_city` being the member `city` of the group `shipping`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy)]
 pub struct ColumnName {
     pub(crate) column: &'static str,
     pub(crate) member: Option<&'static str>,
@@ -50,6 +50,18 @@ impl ColumnName {
     }
 }
 
+/// Two are equal that name one column, a field's or a member's of a group.
+impl PartialEq for ColumnName {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.member, other.member) {
+            (None, None) => self.column == other.column,
+            _ => self.is(*other),
+        }
+    }
+}
+
+impl Eq for ColumnName {}
+
 impl fmt::Display for ColumnName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.column)?;
@@ -61,5 +73,22 @@ impl fmt::Display for ColumnName {
 impl fmt::Debug for ColumnName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}", self.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_column_is_the_same_whether_a_field_or_a_group_holds_it() {
+        let of = |column, member| ColumnName {
+            column,
+            member: Some(member),
+        };
+        assert_eq!(ColumnName::new("author_id"), of("author", "id"));
+        assert_eq!(of("home_floor", "at"), of("home", "floor_at"));
+        assert_ne!(ColumnName::new("author"), of("author", "id"));
+        assert_ne!(of("author", "id"), of("author", "ids"));
     }
 }

@@ -140,12 +140,13 @@ answered as deleted only where it stands deleted.
 
 **What it guarantees** (`lease.rs`, `unit_turn.rs`; `nest-rs-orm/src/retry.rs`):
 
-- The connection keeps the conflict it met since the last `SAVEPOINT` it answered, and
-  `retry_on_conflict` asks it before its block settles: an app's own error is run again though it hides
-  its cause, and a business error after a block that met one is not.
+- The connection keeps the conflict it met until it answers another statement, but the one undoing the
+  block that met it, and `retry_on_conflict` asks it before its block settles: an app's own error is run
+  again though it hides its cause, and what fails after a block that met one, gone past, is not.
 - An attempt is an `atomic`, so one that does not stand leaves neither its writes, its locks nor the
   events it held.
-- A `COMMIT` that met a conflict is run again; one nothing answered never is.
+- A `COMMIT` alone says what became of its attempt, whatever was met before: one that met a conflict is
+  run again, and one nothing answered, or refused for another reason, never is.
 - Three attempts, 5 then 10 milliseconds apart.
 
 **Refused:**

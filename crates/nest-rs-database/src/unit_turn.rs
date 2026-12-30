@@ -110,8 +110,8 @@ impl UnitTurn {
         }
     }
 
-    /// What the transaction running here met last of another, since a block of it sent its first
-    /// statement: none on a pool, or where nothing was sent.
+    /// What the transaction running here met of another, where nothing it sent since was answered: none
+    /// on a pool, or where nothing was sent.
     pub async fn conflict() -> Option<EngineError> {
         let mut turn = Self::to_read().await.ok()?;
         match &mut turn.on {

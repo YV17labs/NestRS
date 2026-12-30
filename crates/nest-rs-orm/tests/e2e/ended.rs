@@ -1,4 +1,4 @@
-//! Covers `src/migrations/ended.rs`: the end of a run that failed is its last line.
+//! Covers `src/ended.rs`: the end of a run that failed is its last line.
 
 use crate::child::Folder;
 use crate::lab::{Lab, last_event};

@@ -18,8 +18,10 @@ mod entity;
 mod entity_proof;
 mod field;
 mod insert;
+mod inventory;
 mod json_path;
 mod lease;
+mod leftover;
 mod literal;
 mod module;
 #[path = "../harness/on_pool.rs"]

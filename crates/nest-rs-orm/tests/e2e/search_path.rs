@@ -1,17 +1,19 @@
 //! No statement of `Repo` calls what another role left on the app's search path (CVE-2018-1058):
 //! an operator or a function nearer than the server's own to a `varchar`, to an enum, to an array
-//! or to a domain, nor a domain of a type's own name, whose check is a function.
+//! or to a domain, nor a domain of a type's own name, whose check is a function. Nor does a draft, which
+//! reads the catalog.
 
 use std::net::IpAddr;
 
 use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
-    BelongsTo, Condition, Date, Decimal, Json, LocalDateTime, Time, Timestamp,
+    BelongsTo, Condition, Date, Decimal, Entity as _, Json, LocalDateTime, Time, Timestamp,
 };
-use nest_rs_orm::__private::{Repo, RepoError};
+use nest_rs_orm::__private::{Answer, Outcome, Repo, RepoError, drafted};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
 
+use crate::accounts::Region;
 use crate::blog::{Failed, For, ability, unit, unknown};
 use crate::lab::Lab;
 
@@ -342,4 +344,61 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         Repo::<Parcel>::delete("crate".to_owned()).await
     });
     erased.await.expect("a parcel of theirs");
+}
+
+/// What is nearer than each operator and function of the server's to what a draft asks the catalog
+/// for the text of: it raises once called.
+const CATALOG_TRAPS: &str = "
+    CREATE SCHEMA nearer;
+    DO $$
+    DECLARE
+        near record;
+        nth int := 0;
+        body text := $f$LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''sprung''; END'$f$;
+    BEGIN
+        FOR near IN VALUES ('oid', 'oid', '=', 'boolean'), ('oid', 'oid', '<>', 'boolean'),
+            ('oid', 'regclass', '=', 'boolean'), ('smallint', 'smallint', '=', 'boolean'),
+            ('integer', 'smallint', '=', 'boolean'), ('smallint', 'integer', '>', 'boolean'),
+            ('smallint', 'integer', '<>', 'boolean'), ('bigint', 'integer', '>', 'boolean'),
+            ('name', 'text', '=', 'boolean'), ('name', 'text', '<>', 'boolean'),
+            ('name', 'text', '!~~', 'boolean'), ('\"char\"', '\"char\"', '=', 'boolean'),
+            ('\"char\"', '\"char\"', '<>', 'boolean'), ('text', 'text', '=', 'boolean'),
+            ('text', 'text', '||', 'text'), ('smallint', 'integer', '-', 'integer')
+        LOOP
+            nth := nth + 1;
+            EXECUTE format('CREATE FUNCTION nearer.sprung%s(%s, %s) RETURNS %s %s',
+                nth, near.column1, near.column2, near.column4, body);
+            EXECUTE format('CREATE OPERATOR nearer.%s (LEFTARG = %s, RIGHTARG = %s,
+                FUNCTION = nearer.sprung%s)', near.column3, near.column1, near.column2, nth);
+        END LOOP;
+        FOR near IN VALUES ('set_config(text, text, boolean)', 'text'),
+            ('current_setting(text)', 'text'), ('current_schemas(boolean)', 'name[]'),
+            ('pg_get_keywords()', 'TABLE (word text, catcode text)'),
+            ('pg_relation_size(oid)', 'bigint'), ('pg_partition_tree(oid)', 'TABLE (relid oid)'),
+            ('format_type(oid, integer)', 'text'), ('pg_get_expr(pg_node_tree, oid)', 'text'),
+            ('pg_describe_object(oid, oid, integer)', 'text'),
+            ('pg_get_indexdef(oid, integer, boolean)', 'text'),
+            ('pg_get_constraintdef(oid, boolean)', 'text'), ('quote_ident(name)', 'text'),
+            ('unnest(smallint[])', 'SETOF smallint'), ('unnest(int2vector)', 'SETOF smallint'),
+            ('unnest(oidvector)', 'SETOF oid'),
+            ('json_build_object(text, name, text, name)', 'json'),
+            ('json_build_object(text, name[], text, name[])', 'json')
+        LOOP
+            EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
+                near.column1, near.column2, body);
+        END LOOP;
+        EXECUTE format('ALTER DATABASE %I SET search_path = public, nearer, pg_catalog',
+            current_database());
+    END $$";
+
+#[tokio::test]
+async fn no_draft_reads_the_catalog_by_what_another_role_left_on_the_apps_path() {
+    let mut lab = Lab::new().await;
+    lab.execute(PARCELS).await;
+    lab.execute(CATALOG_TRAPS).await;
+    let new = [Answer::New("region".into())];
+    let outcome = drafted(lab.scratch(), &[Region::info()], "drafted", &new).await;
+    let Ok(Outcome::Drafted { .. }) = outcome else {
+        panic!("a draft: {outcome:?}");
+    };
 }

@@ -1,0 +1,228 @@
+//! `nestrs g migration <name>` where the migrations are files of SQL: drafted by the app's own
+//! `draft` binary, which alone reads its entities, then dated, listed and written here.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use super::migration::next_seq;
+use crate::commands::doctor::{cascade_environment, process_env};
+use crate::context::NestrsWorkspace;
+use crate::error::{CliError, CliResult, FileAction};
+use crate::migration_list::{MigrationList, add_migrations};
+use crate::scaffold::{Scaffold, rel, rustfmt};
+
+/// What a developer answers to the questions of a draft, each as they typed it.
+#[derive(Debug, Default)]
+pub(crate) struct Answers {
+    pub(crate) rename: Vec<String>,
+    pub(crate) new: Vec<String>,
+    pub(crate) keep: Vec<String>,
+    pub(crate) drop: Vec<String>,
+    pub(crate) reorder: Vec<String>,
+}
+
+impl Answers {
+    pub(super) fn are_none(&self) -> bool {
+        self.flags().is_empty()
+    }
+
+    fn flags(&self) -> Vec<&str> {
+        let of = [
+            ("--rename", &self.rename),
+            ("--new", &self.new),
+            ("--keep", &self.keep),
+            ("--drop", &self.drop),
+            ("--reorder", &self.reorder),
+        ];
+        let flags = of.into_iter().flat_map(|(flag, words)| {
+            let words = words.iter();
+            words.flat_map(move |word| [flag, word.as_str()])
+        });
+        flags.collect()
+    }
+}
+
+/// What a migration written by hand opens with.
+const EMPTY: &str = "\
+-- to write: what applies it
+
+-- down
+-- to write: what undoes it; or, in place of the line above, why it cannot be undone
+";
+
+/// How a line only the developer can write is said.
+const TO_WRITE: &str = "-- to write: ";
+
+/// A file of a draft: its name, undated, and its SQL.
+type Drafted = (String, String);
+
+/// Write one file, to be filled by hand.
+pub(super) fn empty(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    name: &str,
+    dry_run: bool,
+) -> CliResult<()> {
+    write(ws, list, vec![(name.to_owned(), EMPTY.to_owned())], dry_run)
+}
+
+/// Write what the entities say and no migration makes.
+pub(super) fn draft(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    name: &str,
+    answers: &Answers,
+    dry_run: bool,
+) -> CliResult<()> {
+    let binary = ws.root.join("crates/seed/src/bin/draft.rs");
+    if !binary.is_file() {
+        return Err(CliError::NoDraft {
+            path: binary.trim_prefix(&ws.root).to_path_buf(),
+        });
+    }
+    let variable = format!("{}_ENV", crate::context::env_prefix());
+    let environment = environment(&variable)?;
+    let folder = tempfile::tempdir().map_err(|err| CliError::Anyhow(err.into()))?;
+    let status = Command::new("cargo")
+        .args(["run", "-p", "seed", "--bin", "draft", "--", name, "--into"])
+        .arg(folder.path())
+        .args(answers.flags())
+        .current_dir(&ws.root)
+        .env(variable, environment)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(CliError::spawn("cargo"))?;
+    if !status.success() {
+        // It said why. An exit runs no drop.
+        drop(folder);
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    match drafted(folder.path())? {
+        files if files.is_empty() => Ok(()),
+        files => {
+            println!();
+            write(ws, list, files, dry_run)
+        }
+    }
+}
+
+/// The profile the draft runs in: the one the shell's `variable` says, else, as `db.just` does,
+/// the one whose `.env.development` names the services. None of a deployment.
+fn environment(variable: &str) -> CliResult<String> {
+    let declared = process_env(variable).unwrap_or_default();
+    let declared = declared.to_string_lossy().trim().to_owned();
+    match cascade_environment(Some(&declared)) {
+        _ if declared.is_empty() => Ok("development".into()),
+        profile @ ("development" | "test") => Ok(profile.into()),
+        _ => Err(CliError::DraftDeployed {
+            variable: variable.into(),
+            declared,
+        }),
+    }
+}
+
+/// The files the process wrote in `folder`, in the order of their places.
+fn drafted(folder: &Path) -> CliResult<Vec<Drafted>> {
+    let read = CliError::file(FileAction::Read, folder);
+    let entries = std::fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+    let mut paths: Vec<_> = entries
+        .map_err(read)?
+        .into_iter()
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    let files = paths.into_iter().map(|path| {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let (_place, name) = stem.split_once('_').unwrap_or(("", &stem));
+        let sql = std::fs::read_to_string(&path);
+        Ok((
+            name.to_owned(),
+            sql.map_err(CliError::file(FileAction::Read, &path))?,
+        ))
+    });
+    files.collect()
+}
+
+/// Date `files` after the last listed, list them and write them, in one transaction.
+fn write(
+    ws: &NestrsWorkspace,
+    list: &MigrationList,
+    files: Vec<Drafted>,
+    dry_run: bool,
+) -> CliResult<()> {
+    let today = chrono::Utc::now().format("%Y%m%d").to_string();
+    let day = list.names.last().and_then(|last| day(last));
+    let day = day.map_or(today.as_str(), |last| last.max(&today));
+    let first = next_seq(&list.names, &format!("{day}_"));
+    let dated = files.iter().zip(first..);
+    let names: Vec<_> = dated
+        .map(|((name, _), place)| format!("{day}_{place:06}_{name}"))
+        .collect();
+    if let (Some(last), Some(first)) = (list.names.last(), names.first())
+        && first <= last
+    {
+        return Err(CliError::MigrationOutOfOrder {
+            name: first.clone(),
+            last: last.clone(),
+        });
+    }
+
+    let mut s = Scaffold::new();
+    let mut left = Vec::new();
+    for (name, (_, sql)) in names.iter().zip(&files) {
+        let path = ws.migrations_sql().join(format!("{name}.sql"));
+        left.extend(to_write(sql).map(|(line, what)| {
+            let at = rel(&path, &ws.root);
+            format!("  {at}:{line}: {what}")
+        }));
+        s.create(path, sql.clone());
+    }
+    s.edit(ws.migrations_lib(), add_migrations(names.clone()));
+    let what = match names.len() {
+        1 => "1 file".to_owned(),
+        several => {
+            format!("{several} files, so that the app keeps running while each is applied")
+        }
+    };
+    let mut report = s.apply(dry_run)?;
+    if !dry_run {
+        rustfmt(&report.rust_files());
+    }
+    println!("{} {what}", report.verb("Wrote", "Would write"));
+    // The list holds the names of the files, which are printed already.
+    for (_, added) in &mut report.modified {
+        added.clear();
+    }
+    report.print(&ws.root);
+    if dry_run {
+        for (name, (_, sql)) in names.iter().zip(&files) {
+            println!("\n-- {name}.sql\n{}", sql.trim_end());
+        }
+        println!();
+    }
+    if left.is_empty() {
+        println!("Read them, then: nestrs run db up");
+    } else {
+        println!(
+            "Left to you: write the SQL, then delete the `-- to write:` note, or the build is \
+             refused:"
+        );
+        left.iter().for_each(|line| println!("{line}"));
+        println!("Then: nestrs run db up");
+    }
+    Ok(())
+}
+
+/// The day `name` is dated, `20261229`, where it opens with one.
+fn day(name: &str) -> Option<&str> {
+    let (day, _) = name.split_once('_')?;
+    (day.len() == 8 && day.chars().all(|c| c.is_ascii_digit())).then_some(day)
+}
+
+/// Each line `sql` leaves to the developer: its number, and what it is to say.
+fn to_write(sql: &str) -> impl Iterator<Item = (usize, &str)> {
+    let lines = sql.lines().zip(1..);
+    lines.filter_map(|(line, nth)| Some((nth, line.split_once(TO_WRITE)?.1)))
+}

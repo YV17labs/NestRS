@@ -1,5 +1,5 @@
-//! [`Ended`] — the end of a run that did not do everything asked: its last line, and
-//! the code it exits with.
+//! [`Ended`] — the end of a command that did not do everything asked: its last line, and the
+//! code it exits with.
 
 use std::fmt;
 use std::io::Write as _;
@@ -7,8 +7,9 @@ use std::io::Write as _;
 use nest_rs_core::__private::{LineSafe, Received, flush_console};
 use nest_rs_database::__private::target::ORM;
 
+/// Why a command of the ORM did not do what it was asked.
 #[derive(Debug)]
-pub(crate) struct Ended {
+pub struct Ended {
     code: u8,
     message: &'static str,
     fields: Vec<(&'static str, String)>,
@@ -52,17 +53,22 @@ impl Ended {
         }
     }
 
-    /// The process was asked to stop.
-    pub(crate) fn stopped(signal: Received) -> Self {
+    /// The process was asked to stop, which `message` says of what it did.
+    pub(crate) fn stopped(message: &'static str, signal: Received) -> Self {
         Self {
             code: signal.exit_code(),
-            ..Self::failed("migration run stopped").with("signal", signal.name())
+            ..Self::failed(message).with("signal", signal.name())
         }
     }
 
     /// Refused before anything was applied or undone.
     pub(crate) fn refused(why: impl ToString) -> Self {
         Self::failed("nothing was run").with("why", why)
+    }
+
+    /// Refused or failed before a file was written.
+    pub(crate) fn unwritten(why: impl ToString) -> Self {
+        Self::failed("nothing was written").with("why", why)
     }
 
     /// `name` holds `value`, whatever it held before.

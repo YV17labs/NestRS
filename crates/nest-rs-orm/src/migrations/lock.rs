@@ -6,8 +6,8 @@ use nest_rs_core::__private::millis;
 use nest_rs_database::__private::MIGRATION_LOCK;
 use nest_rs_database::__private::target::ORM;
 
-use super::ended::Ended;
 use super::run::Run;
+use crate::ended::Ended;
 
 const ASK_EVERY: Duration = Duration::from_millis(100);
 

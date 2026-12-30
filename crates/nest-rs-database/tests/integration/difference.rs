@@ -447,6 +447,7 @@ fn two_entities_of_a_table_say_one_thing_of_what_a_delete_does_to_it() {
 #[test]
 fn a_foreign_key_no_relation_says_is_told_but_the_tenants() {
     let key = |columns: &[&str]| ForeignKeyShape {
+        name: None,
         columns: columns
             .iter()
             .map(|&key| (key.into(), "id".into()))

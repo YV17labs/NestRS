@@ -5,6 +5,7 @@
 mod adapter;
 mod auth;
 mod cargo;
+mod draft;
 mod entity;
 mod feature;
 mod mail;
@@ -20,6 +21,7 @@ pub(crate) use migration::{Registered, queue_db_crates};
 
 pub(crate) use adapter::{AdapterOptions, run as run_adapter};
 pub(crate) use auth::{AuthOptions, run as run_auth};
+pub(crate) use draft::Answers;
 pub(crate) use entity::{EntityOptions, run as run_entity};
 pub(crate) use feature::{FeatureOptions, run as run_feature};
 pub(crate) use mail::run as run_mail;

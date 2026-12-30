@@ -49,6 +49,10 @@ pub trait Entity: Sized + Send + Sync + 'static {
     /// The next row of `row`, its columns in the order of the fields.
     fn read(row: &mut RowReader<'_>) -> Result<Self, EngineError>;
 
+    /// Set in `row` each default the entity says as a constant: a literal, or a path to one. It
+    /// runs no code of the app's.
+    fn constants(row: &mut Changeset);
+
     /// Set in `row` what an insert is not asked for: the key `id`, and each default the entity
     /// says.
     fn fill(row: &mut Changeset);
@@ -96,9 +100,25 @@ pub struct EntityInfo {
     pub indexes: &'static [IndexInfo],
     /// Its relations, in the order of its fields.
     pub relations: &'static [RelationInfo],
+    /// [`Entity::constants`].
+    pub constants: fn(&mut Changeset),
 }
 
 impl EntityInfo {
+    /// The constant that fills the column at `place`, in SQL, where one does and SQL has a word for
+    /// it. A group is one value, which no column of it has a part of as its default.
+    pub fn constant(&self, place: usize) -> Option<String> {
+        if self.columns[place].name.is_of_a_group() {
+            return None;
+        }
+        let mut row = Changeset::default();
+        (self.constants)(&mut row);
+        match row.given(&[self.columns[place].name]).next()? {
+            (_, Expr::Value(value)) => value.in_sql(),
+            _ => None,
+        }
+    }
+
     /// That the column at `place` holds what its field does not read: never the value.
     pub(crate) fn unreadable(&self, place: usize, holds: impl fmt::Display) -> EngineError {
         let (field, sql) = (self.field(place), self.columns[place].sql);

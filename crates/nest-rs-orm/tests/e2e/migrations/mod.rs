@@ -1,5 +1,4 @@
 mod apply;
-mod ended;
 mod environment;
 mod failure;
 mod lock;

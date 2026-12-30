@@ -53,11 +53,12 @@ semver.workspace = true
 # The site's redirect tables are JSON, the one format its Astro config and this
 # crate both read: `nestrs docs` follows them to the page a moved route leads to.
 serde_json.workspace = true
+# The folder an app's `draft` binary writes its files in, before they are dated and listed.
+tempfile.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 # The doctor's parity tests run the loader it mirrors beside it. Path-only
 # dev-dependencies: they never reach `cargo install`, so the command still links
 # no framework crate, and publishing strips them.

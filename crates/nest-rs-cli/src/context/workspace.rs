@@ -146,7 +146,12 @@ impl NestrsWorkspace {
         self.root.join("crates/migrations/src")
     }
 
-    /// The migration crate's `lib.rs` (the `mod m…;` registry).
+    /// `crates/migrations/sql` — the files a `migrations![…]` lists.
+    pub(crate) fn migrations_sql(&self) -> PathBuf {
+        self.root.join("crates/migrations/sql")
+    }
+
+    /// The migration crate's `lib.rs` (the `mod m…;` registry, or the `migrations![…]`).
     pub(crate) fn migrations_lib(&self) -> PathBuf {
         self.migrations_root().join("lib.rs")
     }

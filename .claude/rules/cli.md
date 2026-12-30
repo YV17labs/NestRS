@@ -144,5 +144,13 @@ table's migration: a next step the generator could have taken is a defect
 (`decisions/generator-wires-its-app.md`). The integration suite holds each
 generator to it.
 
+**`g migration` drafts in the app's own process where the migrations are files of SQL**, a
+`migrations![…]` in `crates/migrations/src/lib.rs`: rustc alone reads an entity, so the command
+runs `crates/seed/src/bin/draft.rs`, then dates, lists and writes what it answered, and
+nothing where it exits otherwise than 0
+(`decisions/a-migration-is-drafted-from-the-entities.md`). The integration suite holds the
+command to a `cargo` of its own, the e2e suite to a workspace drafted, migrated and drafted
+again. A list of SeaORM's takes the templates' path, unchanged.
+
 **Scaffolded span targets are app-style** (`features::<snake>`), never
 `nest_rs::*`: generated code is the developer's, not the framework's.

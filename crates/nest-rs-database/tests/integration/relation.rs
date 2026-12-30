@@ -305,7 +305,7 @@ fn a_row_one_points_to_is_joined_where_it_is_held_to_its_reader() {
             r#"FROM "bid" AS t1 "#,
             r#"LEFT JOIN "offer" AS t2 ON t2."id" = t1."offer_id" AND t2."deleted_at" IS NULL "#,
             r#"AND t2."id" > $1::int8 AND t2."price" > $2::int4 "#,
-            r#"LEFT JOIN "seller" AS t3 ON t3."code" = t2."seller_code" "#,
+            r#"LEFT JOIN "seller" AS t3 ON t2."id" IS NOT NULL AND t3."code" = t2."seller_code" "#,
             r#"WHERE t1."id" > $3::int8"#,
         )
     );

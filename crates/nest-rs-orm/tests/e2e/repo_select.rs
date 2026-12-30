@@ -2,7 +2,7 @@
 
 use nest_rs_authz::{Create, Delete, Read, with_ability};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{Condition, Entity};
+use nest_rs_database::__private::{BelongsTo, Condition, Entity};
 use nest_rs_database::after_commit;
 use nest_rs_orm::__private::{Repo, RepoError, RepoSelect};
 use nest_rs_orm_macros::{condition, entity};
@@ -444,6 +444,52 @@ async fn what_points_to_a_row_is_read_by_the_column_it_points_to() {
                 (1, vec![10], vec![11]),
                 (2, vec![20], vec![21]),
                 (3, vec![], vec![])
+            ]
+        );
+        Ok(())
+    });
+    kept.await.expect("what stands");
+}
+
+/// A folder is within another, or within none.
+#[entity]
+struct Folder {
+    id: i64,
+    within_id: Option<i64>,
+    within: BelongsTo<Folder>,
+}
+
+/// The server plans the join of a small table so that a filter on the row between, left out, still
+/// brings in the one beneath: `.claude/upstream/postgresql.md`.
+#[tokio::test]
+async fn what_is_joined_beneath_a_row_left_out_is_left_out_with_it() {
+    let mut lab = Lab::new().await;
+    lab.execute(
+        r#"CREATE TABLE folder (id bigint PRIMARY KEY, within_id bigint REFERENCES folder);
+        INSERT INTO folder VALUES (5, NULL), (2, 5), (6, 2), (8, 6), (9, 8);
+        ANALYZE folder;
+        UPDATE pg_class SET reltuples = 1 WHERE oid = 'folder'::regclass"#,
+    )
+    .await;
+    let kept = unit(lab.pool(), For::Job, async {
+        let in_the_second = Folder::within.filter(Folder::within_id.eq(2));
+        let up = Folder::within.with(in_the_second.with(Folder::within));
+        let read = Repo::<Folder>::unscoped().order_by(Folder::id.asc());
+        let read = read.with(up).all().await?;
+        let read = read.into_iter().map(|(folder, up)| {
+            let (up, above) = up.unzip();
+            let (above, top) = above.flatten().unzip();
+            let ids = [up, above, top.flatten()].map(|it| it.map(|it: Folder| it.id));
+            (folder.id, ids)
+        });
+        assert_eq!(
+            read.collect::<Vec<_>>(),
+            [
+                (2, [Some(5), None, None]),
+                (5, [None, None, None]),
+                (6, [Some(2), None, None]),
+                (8, [Some(6), None, None]),
+                (9, [Some(8), Some(6), Some(2)]),
             ]
         );
         Ok(())

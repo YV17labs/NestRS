@@ -283,6 +283,8 @@ struct Join {
     related: Related,
     /// What the row it is related to is called.
     near: Row,
+    /// The key of that row, where it is a joined one, which may be absent.
+    beneath: Option<ColumnName>,
     /// What it is called.
     row: Row,
 }
@@ -305,7 +307,12 @@ impl Joins {
             let (target, starts) = ((related.target)(), self.values);
             let (near, row) = (sql.row(), sql.another());
             let within = mem::take(&mut related.asked.with);
-            self.rows.push(Join { related, near, row });
+            self.rows.push(Join {
+                related,
+                near,
+                beneath: (at > 0).then(|| entity.columns[entity.key[0]].name),
+                row,
+            });
             self.values += target.columns.len();
             sql.joined(|sql| {
                 sql.off(row, |sql| self.add(within, (target, starts), sql));
@@ -336,6 +343,12 @@ impl Join {
         if !entity.is_unique(&[far]) {
             sql.bind(Value::Refused(SqlType::Bool, SEVERAL));
             sql.push(" AND ");
+        }
+        // The key it holds is none where it is absent, and Postgres may take it for the one the
+        // filter of that row asks for: `.claude/upstream/postgresql.md`.
+        if let Some(key) = self.beneath {
+            sql.off(self.near, |sql| sql.column(key));
+            sql.push(" IS NOT NULL AND ");
         }
         let holds = |sql: &mut Sql| sql.off(self.near, |sql| sql.column(held));
         let filter = reachable(entity, sql);

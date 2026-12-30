@@ -19,7 +19,8 @@ runs:
     - name: Start the services
       shell: bash
       run: docker compose -f .devcontainer/compose/base.yml up --detach --wait --no-deps postgres valkey-standalone rustfs
-    # `nestrs g migration --squash` runs the `pg_dump` of the PATH, as recent as the server.
+    # `nestrs g migration --squash` runs the `pg_dump` of the PATH, as recent as the server. Debian's
+    # launcher would run the version of the runner's own cluster, so the binaries come before it.
     - name: Install Postgres's client
       shell: bash
       run: |
@@ -27,6 +28,7 @@ runs:
         sudo apt-get install -y --no-install-recommends postgresql-common
         sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
         sudo apt-get install -y --no-install-recommends postgresql-client-18
+        echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
     # The names a committed `.env` reaches Valkey and RustFS by: a URL no job
     # variable overrides keeps its host — a named Redis instance's, and the
     # storage URL and endpoint, since a variable set beside the in-process

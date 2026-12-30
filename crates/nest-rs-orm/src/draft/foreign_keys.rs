@@ -92,7 +92,7 @@ fn added(
 }
 
 /// The rows of `table` that stand held to `constraint`.
-fn checked(reading: &Reading, table: &Name, constraint: &str) -> Piece {
+pub(super) fn checked(reading: &Reading, table: &Name, constraint: &str) -> Piece {
     let names = reading.names();
     Piece::validate(
         format!("validate_{constraint}"),

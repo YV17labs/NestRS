@@ -80,7 +80,7 @@ pub(super) struct StandingKey {
     pub(super) name: String,
     pub(super) columns: Vec<String>,
     pub(super) to: Name,
-    /// The columns of `to` it points at, and the index they are found by.
+    /// The column of `to` each of `columns` points at, and the index they are found by.
     pub(super) targets: Vec<String>,
     pub(super) index: String,
     pub(super) definition: String,
@@ -312,8 +312,9 @@ THEN json_build_object(
                         FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace
                         WHERE r.oid = k.confrelid),
                     'targets', ARRAY(
-                        SELECT attname FROM pg_attribute
-                        WHERE attrelid = k.confrelid AND attnum = ANY (k.confkey)),
+                        SELECT a.attname FROM unnest(k.confkey) WITH ORDINALITY o (num, place)
+                        JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = o.num
+                        ORDER BY o.place),
                     'index', (SELECT relname FROM pg_class WHERE oid = k.conindid),
                     'definition', pg_get_constraintdef(k.oid, true))
                 FROM pg_constraint k

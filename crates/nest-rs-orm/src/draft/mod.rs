@@ -11,6 +11,7 @@ mod drafting;
 mod file;
 mod foreign_keys;
 mod indexes;
+mod joined;
 mod labels;
 mod names;
 mod notes;

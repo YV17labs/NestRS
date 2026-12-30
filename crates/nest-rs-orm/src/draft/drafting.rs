@@ -19,6 +19,7 @@ use super::foreign_keys::{self, may_point};
 use super::indexes;
 use super::labels::{self, Said};
 use super::names::Name;
+use super::joined::{self, Retyped, joined};
 use super::object::Object;
 use super::outcome::Outcome;
 use super::piece::Piece;
@@ -103,6 +104,8 @@ struct Step {
     settles: Difference,
     pieces: Vec<Piece>,
     /// What its line says was done, where it has one.
+    /// The others its pieces settle.
+    also: Vec<Difference>,
     words: Option<String>,
 }
 
@@ -162,6 +165,7 @@ impl Drafting {
             words,
         } = step;
         let says = words.is_some();
+            also,
         let mut words = words.unwrap_or_default();
         let mut ran = !pieces.is_empty();
         for piece in pieces {
@@ -200,7 +204,8 @@ impl Drafting {
         if says {
             self.say(&format!("{settles}; {words}"));
         }
-        self.settled.insert(key, ran);
+        let settled = also.iter().map(self::key).chain([key]);
+        self.settled.extend(settled.map(|key| (key, ran)));
         Ok(())
     }
 
@@ -323,18 +328,14 @@ impl Drafting {
                 pieces.push(tables::create(reading, &table, entities));
                 (pieces, "created".into())
             }
+                also: Vec::new(),
             Differing::NoColumn => {
                 let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
                 let (piece, words) = columns::add(reading, &table, entity, place);
                 pieces.push(piece);
                 (pieces, words)
             }
-            Differing::Type(held) => {
-                let mut pieces = self.made_for(None, [entity.columns[place].sql], types);
-                let (piece, words) = columns::retype(reading, &table, entity, place, held);
-                pieces.push(piece);
-                (pieces, words)
-            }
+            Differing::Type(_) => return Ok(self.retyped(met, types)),
             Differing::Nullable(true) => {
                 let column = columns::name(entity, place);
                 let required = columns::require(reading, &table, &column);
@@ -362,6 +363,7 @@ impl Drafting {
                 columns::loosen(reading, &table, name, false),
                 "may be null from now on",
             ),
+                        also: Vec::new(),
             Differing::Unfilled => match columns::unfilled(entity, place) {
                 None => one(
                     columns::count(reading, &table, entity, place),
@@ -445,11 +447,54 @@ impl Drafting {
         others.any(|one| {
             let mut columns = one.columns.iter();
             columns.any(|other| other.name.to_string() == name && asks(other))
+            also: Vec::new(),
         })
     }
 
     /// Whether `met`, a column nothing fills but a trigger may, stays so: one computed is asked, for
     /// its values.
+    /// What gives the column of `met` its field's type, and each one a foreign key joins to it.
+    fn retyped(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Step {
+        let reading = &self.reading;
+        let of = |met: &Difference| {
+            let place = met.column.unwrap_or_default();
+            (
+                reading.table_of(met.entity),
+                columns::name(met.entity, place),
+            )
+        };
+        let joined = joined(reading, of(&met));
+        let mut also = self.differences();
+        also.retain(|other| {
+            let typed = matches!(other.what, Differing::Type(_));
+            typed && key(other) != key(&met) && joined.columns.contains(&of(other))
+        });
+        let mut seen = BTreeSet::new();
+        let changes = [&met].into_iter().chain(&also);
+        // Two entities may read one column.
+        let changes = changes.filter(|met| seen.insert(of(met)));
+        let changes = changes.filter_map(|met| match &met.what {
+            Differing::Type(held) => Some(Retyped {
+                entity: met.entity,
+                place: met.column?,
+                held,
+            }),
+            _ => None,
+        });
+        let changes: Vec<_> = changes.collect();
+        let sql = changes.iter().map(|one| one.entity.columns[one.place].sql);
+        let mut pieces = self.made_for(None, sql, types);
+        let (changed, words) = joined::change(reading, &joined.keys, &changes);
+        pieces.extend(changed);
+        drop(changes);
+        Step {
+            settles: met,
+            also,
+            pieces,
+            words: Some(words),
+        }
+    }
+
     pub(super) fn is_left_to_a_trigger(&self, met: &Difference) -> bool {
         let table = self.reading.table_of(met.entity);
         let (Differing::Unfilled, Some(place)) = (&met.what, met.column) else {

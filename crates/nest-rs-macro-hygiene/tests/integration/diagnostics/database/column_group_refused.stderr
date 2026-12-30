@@ -23,10 +23,10 @@ error: #[column_group] derives `Clone` and `Debug`: take it off
    |          ^^^^^
 
 error: #[column] applies to a field of an entity: a group's member is named by its field
-  --> tests/integration/diagnostics/database/column_group_refused.rs:14:5
+  --> tests/integration/diagnostics/database/column_group_refused.rs:14:14
    |
 14 |     #[column(name = "road")]
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |              ^^^^
 
 error: #[column_group] takes no condition on a field: what is stored is the same in every build — take it off
   --> tests/integration/diagnostics/database/column_group_refused.rs:16:5

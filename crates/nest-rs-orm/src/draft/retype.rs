@@ -3,12 +3,13 @@
 
 use nest_rs_database::__private::{EntityInfo, SqlType};
 
-use super::cast::Cast;
-use super::columns::{altered, literal, name, written_type};
+use super::cast::{Cast, Typed};
+use super::columns::{altered, literal, name, size, written_type};
 use super::names::Name;
-use super::notes::{commented, fails, note, rewrites};
+use super::notes::{commented, fails, note, reads, rewrites};
 use super::piece::{Piece, Undone};
 use super::rehearsal::Reading;
+use super::standing::StandingColumn;
 
 /// One column that changes type.
 pub(super) struct Retype {
@@ -33,30 +34,40 @@ struct Way {
     after: Vec<String>,
 }
 
-/// The column of `entity` at `place`, of the type `held` says, made the one its field reads.
-pub(super) fn retype(
-    reading: &Reading,
-    table: &Name,
-    entity: &EntityInfo,
-    place: usize,
-    held: &str,
-) -> Retype {
+/// The column of `entity` at `place`, made the type and the size its field says.
+pub(super) fn retype(reading: &Reading, table: &Name, entity: &EntityInfo, place: usize) -> Retype {
     let names = reading.names();
     let (of, column) = (names.relation(table), name(entity, place));
     let written = names.one(&column);
-    let (sql, said) = (
-        entity.columns[place].sql,
-        entity.columns[place].sql.to_string(),
-    );
-    let to = written_type(reading, sql);
+    let sql = entity.columns[place].sql;
+    let word = sql.to_string();
+    let said = (&*word, size(reading, entity, place));
+    let to = written_type(reading, entity, place);
     let standing = reading.standing.column(table, &column);
-    let from = standing.map_or(held, |column| &column.sql);
+    let shape = reading.column_shape(table, &column);
+    let held = shape.map_or(said, |held| (&*held.sql[0], held.size));
+    let read = shape.is_some_and(|held| held.sql.contains(&word));
+    let from = standing.map_or(held.0, |column| &column.sql);
     let default = standing.and_then(|column| column.default.as_deref());
-    let does = Cast::between(held, &said);
-    let using = Cast::using(&written, held, &said, &to);
+    // What the database computes is cast by itself alone, then computed again: nothing of it is lost.
+    let computed = standing.and_then(|column| column.computed.as_ref());
+    let between = |from, to| match Cast::between(from, to) {
+        Cast::Loses(_) if computed.is_some() => Cast::Fails,
+        does => does,
+    };
+    let using = |from, to, by: &str| match computed {
+        None => Cast::using(&written, from, to, by),
+        Some(_) => String::new(),
+    };
+    let again = |from, to| {
+        let by = computed.filter(|_| is_rewritten(standing, from, to));
+        by.map(|by| format!("ALTER TABLE {of} ALTER COLUMN {written} SET EXPRESSION AS ({by});"))
+    };
+    let does = between(held, said);
+    let by_using = using(held.0, said.0, &to);
     // Postgres casts a default as it does a value, by itself or not at all.
-    let by_itself = using.is_empty() && !matches!(does, Cast::Loses(_));
-    let renewed = default.filter(|_| !by_itself || Cast::renews_a_default(held, &said));
+    let by_itself = by_using.is_empty() && !matches!(does, Cast::Loses(_));
+    let renewed = default.filter(|_| !by_itself || Cast::renews_a_default(held.0, said.0));
     let changed = |to: &str, using: &str, default: Option<&str>| {
         let mut clauses = vec![format!("ALTER COLUMN {written} TYPE {to}{using}")];
         if renewed.is_some() {
@@ -90,7 +101,7 @@ pub(super) fn retype(
     let mut stands_in = None;
     let mut words = match does {
         Cast::Loses(why) => {
-            let how = Cast::to_correct(&written, held, sql, &to);
+            let how = Cast::to_correct(&written, held.0, sql, &to);
             let lost = renewed.filter(|_| own.is_none()).map(literal);
             let lost = lost.map(|default| format!(". Its default was {default}: say it again"));
             up.notes.push(note(&format!(
@@ -106,18 +117,9 @@ pub(super) fn retype(
             format!("to write: by itself, {why}")
         }
         _ => {
-            up.notes
-                .extend(Cast::rewrites(held, &to).then(|| rewrites(&of)));
-            up.notes.push(note(&format!(
-                "a release still running that reads {}.{column} as {from} fails from the moment \
-                 this is applied",
-                names.said(table)
-            )));
-            if does == Cast::Fails {
-                up.notes.push(fits());
-            }
-            up.clauses = changed(&to, &using, set);
+            up.clauses = changed(&to, &by_using, set);
             up.after = counted(&to);
+            up.after.extend(again(held, said));
             match does {
                 Cast::Fails => format!("made {to}, where every value fits"),
                 Cast::Loosens(why) => format!("made {to}: {why}"),
@@ -125,31 +127,46 @@ pub(super) fn retype(
             }
         }
     };
+    let released = match said.1 {
+        _ if !read => Some(format!(
+            "a release still running that reads {}.{column} as {from} fails from the moment this is \
+             applied",
+            names.said(table)
+        )),
+        Some(size) if size.rounds(held.1) && computed.is_none() => Some(format!(
+            "a release still running has what it writes to {}.{column} past those places rounded, \
+             in silence",
+            names.said(table)
+        )),
+        _ => None,
+    };
+    up.notes.extend(told(&of, standing, held, said, does));
+    up.notes.extend(released.map(|released| note(&released)));
+    if standing.is_some_and(|column| column.domain) {
+        up.notes
+            .push(note("the checks and the default of its domain leave it"));
+    }
     if numbered {
         up.notes.push(note(&format!(
             "an identity takes integers alone: {column} is one no more, and each insert says it"
         )));
         words.push_str(". It is an identity no more, which takes integers alone");
     }
-    // One of no length takes any text.
-    let bounded = from != "character varying";
-    let back = Cast::between(&said, if bounded { held } else { "text" });
+    let bounded = held.1.is_none() && standing.is_some_and(|held| held.length().is_some());
+    let back = match between(said, held) {
+        // By what the boot has no word for.
+        Cast::Keeps if bounded => Cast::Fails,
+        back => back,
+    };
     let down = match back {
         Cast::Loses(why) => Err(format!("from {to} to {from}, {why}")),
         _ => {
-            let using = Cast::using(&written, &said, held, from);
-            let rewrites = Cast::rewrites(&said, from).then(|| rewrites(&of));
-            let mut notes: Vec<_> = rewrites.into_iter().collect();
-            // A length or a precision, which no entity says.
-            if back == Cast::Fails || standing.is_some_and(|held| held.length().is_some()) {
-                notes.push(fits());
-            }
             let was = sequence.filter(|_| !matches!(does, Cast::Loses(_)));
             Ok(Way {
-                notes,
+                notes: told(&of, standing, said, held, back),
                 before: was.map_or_else(Vec::new, |(_, was)| counted(was)),
-                clauses: changed(from, &using, renewed.map(literal)),
-                after: Vec::new(),
+                clauses: changed(from, &using(said.0, held.0, from), renewed.map(literal)),
+                after: again(said, held).into_iter().collect(),
             })
         }
     };
@@ -163,8 +180,29 @@ pub(super) fn retype(
     }
 }
 
-fn fits() -> String {
-    fails("a value does not fit")
+/// What a statement that makes each value of `from` one of `to` says: how long it holds the table
+/// `of`, what stops it, and what it cuts.
+fn told(
+    of: &str,
+    column: Option<&StandingColumn>,
+    from: Typed<'_>,
+    to: Typed<'_>,
+    does: Cast,
+) -> Vec<String> {
+    let checked = column.is_some_and(|column| column.checked);
+    let holds = match is_rewritten(column, from, to) {
+        true => Some(rewrites(of)),
+        false => checked.then(|| reads(of)),
+    };
+    let refused = does.may_fail(from, to);
+    let refused = refused.then(|| fails("a value does not fit"));
+    let cut = Cast::cuts(from, to);
+    let cut = cut.then(|| note("the spaces a text ends with, past its length, are cut"));
+    [holds, refused, cut].into_iter().flatten().collect()
+}
+
+fn is_rewritten(column: Option<&StandingColumn>, from: Typed<'_>, to: Typed<'_>) -> bool {
+    column.is_none_or(|column| column.stored) && Cast::rewrites(from, to)
 }
 
 /// The one file of `changes`, a statement for each table; `None` where there is no change.

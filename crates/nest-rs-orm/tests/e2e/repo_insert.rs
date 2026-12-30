@@ -3,7 +3,7 @@
 
 use nest_rs_authz::{Ability, Action, Create, Manage, Read, Update};
 use nest_rs_database::__private::target::ORM;
-use nest_rs_database::__private::{BelongsTo, Timestamp};
+use nest_rs_database::__private::{BelongsTo, Decimal, Timestamp};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Insertion, Repo, RepoError, RepoInsert, Upsertion};
 use nest_rs_orm_macros::{column_enum, column_group, entity, expression};
@@ -1272,4 +1272,68 @@ async fn a_tenant_in_the_key_is_said_by_a_caller_of_several() {
         Ok(())
     });
     assert!(matches!(refused.await, Err(Failed::Unit(_))));
+}
+
+#[entity]
+#[derive(PartialEq)]
+struct Jar {
+    #[column(key)]
+    id: i64,
+    #[column(unique, length = 8)]
+    label: String,
+    #[column(precision = 6, scale = 2)]
+    price: Decimal,
+}
+
+/// The same table, whose fields say no size.
+#[entity(table = "jar")]
+struct Pot {
+    #[column(key)]
+    id: i64,
+    #[column(unique)]
+    label: String,
+    price: Decimal,
+}
+
+#[tokio::test]
+async fn a_size_changes_no_statement_nor_what_a_row_holds() {
+    let mut lab = Lab::new().await;
+    // Held to more than its fields say, as a table is between two releases.
+    lab.execute(
+        "CREATE TABLE jar (id bigint PRIMARY KEY, label text NOT NULL UNIQUE, price numeric NOT NULL); \
+         INSERT INTO jar VALUES (1, 'longer than eight', 12345.678)",
+    )
+    .await;
+    let price = |held: &str| held.parse::<Decimal>().expect("a number");
+    let kept = unit(lab.pool(), For::Job, async {
+        let (id, label) = (2, String::from("eight ok"));
+        let jar = Repo::<Jar>::unscoped().insert(NewJar {
+            id,
+            label: label.clone(),
+            price: price("1.500"),
+        });
+        let pot = Repo::<Pot>::unscoped().insert(NewPot {
+            id,
+            label: label.clone(),
+            price: price("1.500"),
+        });
+        assert_eq!(jar.statement()?.text(), pot.statement()?.text());
+        let inserted = jar.await?;
+        assert_eq!((&*inserted.label, inserted.price), (&*label, price("1.5")));
+        let by = |label: &str| Repo::<Jar>::unscoped().filter(Jar::label.eq(label));
+        let past = by("longer than eight").one().await?.expect("a row");
+        assert_eq!(
+            (&*past.label, past.price),
+            ("longer than eight", price("12345.678"))
+        );
+        // It is written again as it is asked, and what is not said of it stays.
+        let changed = Repo::<Jar>::unscoped()
+            .update(1)
+            .set(Jar::price, price("2"));
+        assert_eq!(changed.await?.label, past.label);
+        assert_eq!(by("no jar is said so long").all().await?, []);
+        assert_eq!(by("longer than eight").all().await?.len(), 1);
+        Ok(())
+    });
+    kept.await.expect("each is sent");
 }

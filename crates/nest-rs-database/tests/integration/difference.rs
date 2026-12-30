@@ -2,8 +2,8 @@
 //! whether the app starts all the same.
 
 use nest_rs_database::__private::{
-    BelongsTo, ColumnShape, Difference, Entity, EntityInfo, ForeignKeyShape, HasMany, HasOne,
-    TableShape, Timestamp, differences,
+    BelongsTo, ColumnShape, ColumnSize, Decimal, Difference, Entity, EntityInfo, ForeignKeyShape,
+    HasMany, HasOne, TableShape, Timestamp, differences,
 };
 use nest_rs_orm_macros::{column_enum, column_group, entity};
 use uuid::Uuid;
@@ -105,6 +105,29 @@ struct Draft {
     deleted_at: Option<Timestamp>,
 }
 
+/// What says a size, what says none, and what the database computes.
+#[expect(dead_code, reason = "what the struct declares is read, never a row")]
+#[entity]
+struct Product {
+    id: Uuid,
+    #[column(length = 200)]
+    name: String,
+    notes: Option<String>,
+    #[column(precision = 12, scale = 4)]
+    price: Decimal,
+    rate: Option<Decimal>,
+    #[column(generated)]
+    total: Decimal,
+    made_in: Place,
+}
+
+#[column_group]
+struct Place {
+    #[column(length = 2)]
+    country: String,
+    city: String,
+}
+
 /// Each line met by `entities` where `tables` stand, and whether it refuses the boot.
 fn met(entities: &[&'static EntityInfo], tables: &[Option<TableShape>]) -> Vec<(String, bool)> {
     let met = differences(entities, "public", tables);
@@ -124,6 +147,7 @@ fn unknown(name: &str) -> ColumnShape {
     ColumnShape {
         name: name.into(),
         sql: vec!["text".into()],
+        size: None,
         labels: Vec::new(),
         nullable: true,
         required: false,
@@ -355,6 +379,129 @@ fn a_table_differs_from_its_entity_by_one_line_for_each_thing_it_does_not_hold()
             .collect();
         assert_eq!(met(&[Post::info()], &[Some(post)]), lines, "case {place}");
     }
+}
+
+#[test]
+fn a_column_that_rounds_what_its_field_takes_refuses_the_boot_and_any_other_size_is_said() {
+    const LENGTH: fn(u32) -> Option<ColumnSize> = |most| Some(ColumnSize::Length(most));
+    const DIGITS: fn(u32, i32) -> Option<ColumnSize> =
+        |precision, scale| Some(ColumnSize::Digits { precision, scale });
+    let silent = "what it is given past that would be rounded in silence";
+    for (name, size, line, refuses) in [
+        ("name", LENGTH(200), String::new(), false),
+        (
+            "name",
+            LENGTH(255),
+            "Product.name: the column is varchar(255), and the field says varchar(200)".into(),
+            false,
+        ),
+        (
+            "name",
+            None,
+            "Product.name: the column has no bound, and the field says varchar(200)".into(),
+            false,
+        ),
+        (
+            "notes",
+            LENGTH(255),
+            "Product.notes: the column is varchar(255), and the field does not say so: write \
+             `#[column(length = 255)]`, or widen the column"
+                .into(),
+            false,
+        ),
+        (
+            "made_in_country",
+            LENGTH(3),
+            "Product.made_in.country: the column is varchar(3), and the field says varchar(2)"
+                .into(),
+            false,
+        ),
+        (
+            "price",
+            DIGITS(10, 2),
+            format!(
+                "Product.price: the column is numeric(10,2), and the field says numeric(12,4): \
+                 {silent}"
+            ),
+            true,
+        ),
+        (
+            "price",
+            DIGITS(16, 2),
+            format!(
+                "Product.price: the column is numeric(16,2), and the field says numeric(12,4): \
+                 {silent}"
+            ),
+            true,
+        ),
+        (
+            // It refuses a larger number, and rounds none.
+            "price",
+            DIGITS(10, 4),
+            "Product.price: the column is numeric(10,4), and the field says numeric(12,4)".into(),
+            false,
+        ),
+        (
+            "price",
+            DIGITS(16, 6),
+            "Product.price: the column is numeric(16,6), and the field says numeric(12,4)".into(),
+            false,
+        ),
+        (
+            "price",
+            None,
+            "Product.price: the column has no bound, and the field says numeric(12,4)".into(),
+            false,
+        ),
+        (
+            "rate",
+            DIGITS(10, 2),
+            format!(
+                "Product.rate: the column is numeric(10,2), and the field does not say so: \
+                 {silent}. Write `#[column(precision = 10, scale = 2)]`, or widen the column"
+            ),
+            true,
+        ),
+        (
+            "rate",
+            DIGITS(3, -2),
+            format!(
+                "Product.rate: the column is numeric(3,-2), and the field does not say so: \
+                 {silent}. Widen the column"
+            ),
+            true,
+        ),
+        (
+            "rate",
+            DIGITS(3, 5),
+            format!(
+                "Product.rate: the column is numeric(3,5), and the field does not say so: \
+                 {silent}. Widen the column"
+            ),
+            true,
+        ),
+        (
+            "total",
+            DIGITS(10, 2),
+            "Product.total: the column is numeric(10,2), and the field does not say so: write \
+             `#[column(precision = 10, scale = 2)]`, or widen the column"
+                .into(),
+            false,
+        ),
+    ] {
+        let mut product = TableShape::from(Product::info());
+        column(&mut product, name).size = size;
+        let lines = (!line.is_empty()).then_some((line, refuses));
+        let met = met(&[Product::info()], &[Some(product)]);
+        assert_eq!(met, Vec::from_iter(lines), "{name} {size:?}");
+    }
+    // A type that differs is told alone.
+    let mut product = TableShape::from(Product::info());
+    let name = column(&mut product, "name");
+    (name.sql, name.size) = (vec!["numeric".into()], DIGITS(10, 2));
+    let line = "Product.name: the column is numeric, and the field reads text";
+    let met = met(&[Product::info()], &[Some(product)]);
+    assert_eq!(met, [(line.to_owned(), true)]);
 }
 
 #[test]

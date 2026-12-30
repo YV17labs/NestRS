@@ -10,7 +10,7 @@ use std::path::Path;
 use nest_rs_orm::__private::run_draft;
 use nest_rs_orm_macros::entity;
 
-use crate::child::{Folder, MARKER, Migrate, given_list, given_words};
+use crate::child::{Folder, MARKER, Migrate, Running, given_list, given_words};
 use crate::lab::Lab;
 
 /// What this binary links, and all a draft of it reads.
@@ -64,11 +64,15 @@ impl Drafts {
         format!("{name} --into {} {flags}", self.into.path().display())
     }
 
+    pub(crate) fn start(&self, words: &str) -> Running {
+        let started = self.process.clone().words(&self.words(words));
+        started.start_test("run::the_draft")
+    }
+
     /// What it printed, once it exited with `code`.
     #[track_caller]
     pub(crate) fn run(&self, words: &str, code: i32) -> String {
-        let started = self.process.clone().words(&self.words(words));
-        started.start_test("run::the_draft").exits(code)
+        self.start(words).exits(code)
     }
 
     /// Each file it wrote, by its name.

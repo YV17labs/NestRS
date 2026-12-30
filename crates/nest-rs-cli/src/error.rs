@@ -209,6 +209,10 @@ pub enum CliError {
     #[error("nothing was written: what `pg_dump` says is no migration, which {0}")]
     NoSquash(String),
 
+    /// The list, or a file of it, is no longer what a squash made its own of.
+    #[error("nothing was written: the migrations were edited while they were dumped: run it again")]
+    MigrationsEdited,
+
     /// A draft asked for in a deployed environment.
     #[error(
         "nothing was written: `{variable}` is `{declared}` here, and a draft makes and drops a \

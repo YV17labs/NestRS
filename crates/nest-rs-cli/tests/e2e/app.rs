@@ -152,10 +152,11 @@ pub(crate) fn lib(names: &[&str]) -> String {
     )
 }
 
-/// What the database at `url` holds but for the records, as `pg_dump <with>` says it.
+/// What the database at `url` holds but for the records, and whose it is, as `pg_dump <with>` says
+/// it.
 pub(crate) fn dump(url: &str, with: &str) -> String {
     let output = Command::new("pg_dump")
-        .args(["--no-owner", "--restrict-key=nestrs", with])
+        .args(["--restrict-key=nestrs", with])
         .args([
             "--exclude-table=nestrs_migrations",
             "--exclude-table=seaql_migrations",

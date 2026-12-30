@@ -190,7 +190,7 @@ pub mod __private {
     pub use crate::specs::{
         exception_filter_specs, force_guard_typeids, interceptor_specs, scoped_specs,
     };
-    pub use crate::sql::{SqlComment, SqlStatement, read_sql};
+    pub use crate::sql::{SqlComment, SqlStatement, read_sql, sql_pieces};
     pub use crate::time_zone::invalid_time_zone;
     pub use crate::trusted_proxy::trusted_proxy_entry;
     pub use crate::ty::{

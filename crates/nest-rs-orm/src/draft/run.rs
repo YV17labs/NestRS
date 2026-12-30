@@ -40,10 +40,10 @@ use crate::scratch_database::ScratchDatabase;
 /// stdout what each settles. A line says how far it is every two seconds.
 ///
 /// `--squash` writes in the folder what one migration in place of the list is made of: `dump.sql`,
-/// the schema and the rows it makes as `pg_dump` says them, and `replaces.txt`, its names. A list of
-/// none stands for what SeaORM applied on the database `<PREFIX>_DATABASE__URL` names: that one is
-/// read then, its schema alone, and stdout takes the tables that hold rows. The `pg_dump` of the
-/// `PATH` is as recent as the server.
+/// the schema and the rows it makes as `pg_dump` says them, passwords included, `role.txt`, who dumped
+/// them, and `replaces.txt`, its names. A list of none stands for what SeaORM applied on the database
+/// `<PREFIX>_DATABASE__URL` names: that one is read then, its schema alone, and stdout takes what
+/// stays on it. The `pg_dump` of the `PATH` is as recent as the server.
 ///
 /// The list is applied on a scratch database of the server `<PREFIX>_DATABASE__URL` names, made for
 /// it and dropped after it: nothing of it stays there. The database that URL names is not changed,

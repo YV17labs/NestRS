@@ -130,15 +130,29 @@ from the database SeaORM made where nothing is listed.
 |---|---|
 | `pg_dump` writes the schema, never the draft: a draft says what entities say, and the triggers, checks and views a hand wrote would be lost in silence | correctness |
 | The dump is cut statement by statement: by line, a row holding one that starts with `SET ` lost it (run) | correctness |
-| Every row of a list's database is written, since a migration wrote it. None is of a database the command did not make: it may be someone's, and the file is committed. The command that adds them is printed | security |
-| A row's carriage return is spelled `\r`: a file's Windows line ends are made ours when it is read | correctness |
-| The materialized views an arriving database had filled are refreshed: a dump of a schema leaves each unfilled, and a query of it is refused | correctness |
+| Every row of a list's database is written, since a migration wrote it. None is of a database the command did not make: it may be someone's, and the file is committed. Each table that holds some and each sequence no column owns is named, with the command that adds them | security |
+| How to sign in elsewhere is never written: no user mapping, no subscription, and nothing a foreign server, wrapper, table or column takes in `OPTIONS (…)`, since each wrapper has its own names for a secret. The command names each, never its value | security |
+| Another role's object stays that role's: a `SECURITY DEFINER` function given to whoever migrates would run with more rights | security |
+| The role that dumped is the one that migrates, `CURRENT_USER` in the file: what it owns, gives, and has a policy name. Left out, a right taken from it or a default it gives would be lost (run) | correctness |
+| The file runs under an empty `search_path`, as it was dumped: under the app's, a view of the server's `concat` read the app's (run) | correctness |
+| A carriage return is spelled `\r` in every text, a function's body included: a file's Windows line ends are made ours when it is read. A name that holds one is refused | correctness |
+| The materialized views an arriving database had filled are refreshed in the order of the dump: a dump of a schema leaves each unfilled, and a query of it is refused | correctness |
+| A list edited while it is dumped refuses the file, which would drop what was added | correctness |
 | `pg_dump` is as recent as the server, the minor included: 18.6 on an 18.7 writes as the app's own what that server came to keep beside each column (run) | correctness |
 | The password goes by the environment, never by a word of the process, and no `PG…` variable of the shell reaches the tool | security |
 
 **Known limits:**
 
+- An older release over SeaORM reads `seaql_migrations` alone: on a database the file made, it runs its
+  list. Roll it back only on a database SeaORM made.
 - The whole list or none is squashed, and a large table of rows makes a large file: load it by a job.
 - A SeaORM record of another name than `seaql_migrations` is not read: rename it in the old release first.
-- `ALTER DEFAULT PRIVILEGES` names the role that dumped. Grants are written as they stand.
-- The body of a function written with Windows line ends is given ours.
+- A role the file names, an owner or who is given a right, must be there: a dump makes none. Migrating
+  as no superuser takes being given each role that owns something.
+- The tablespace of a table is not written: it is the server's, not the schema's.
+- A right another role than the owner gave is given by the owner.
+- What a function, a view or a row a migration wrote says is written as it is, a secret included: a
+  `dblink` that signs in by its own text, say.
+- A large object is left out, and said.
+- A `CHECK` whose function names a table without its schema fails under the empty path, as it does for
+  `pg_restore`: qualify it first.

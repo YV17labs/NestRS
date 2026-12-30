@@ -7,7 +7,7 @@ use nest_rs_seaorm::sea_orm::{ConnectionTrait, Statement};
 
 use crate::app::{App, database, dump, lib};
 
-const SCHEMA: &str = "\
+const SCHEMA: &str = r"
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE TYPE state AS ENUM ('draft', 'published');
 CREATE TABLE author (
@@ -41,6 +41,23 @@ CREATE TRIGGER post_seen BEFORE UPDATE ON post FOR EACH ROW EXECUTE FUNCTION see
 CREATE VIEW published AS SELECT id, title FROM post WHERE state = 'published';
 CREATE MATERIALIZED VIEW written AS SELECT author_id, count(*) AS posts FROM post GROUP BY 1;
 CREATE UNIQUE INDEX written_author ON written (author_id);
+-- Read by its bare name, it is the server's own that is called.
+CREATE FUNCTION concat(text, text) RETURNS text LANGUAGE sql AS 'SELECT ''mine''';
+CREATE VIEW signed AS SELECT pg_catalog.concat(title, body) AS said FROM post;
+-- Another role's, with that role's rights.
+CREATE FUNCTION seen() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT 1::bigint';
+ALTER FUNCTION seen() OWNER TO pg_monitor;
+REVOKE ALL ON FUNCTION seen() FROM PUBLIC;
+GRANT SELECT ON post TO pg_monitor;
+REVOKE DELETE ON author FROM CURRENT_USER;
+CREATE POLICY mine ON post TO CURRENT_USER USING (true);
+ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO pg_monitor;
+CREATE SEQUENCE tickets;
+CREATE ACCESS METHOD columnar TYPE TABLE HANDLER heap_tableam_handler;
+CREATE TABLE measure (n int) USING columnar;
+CREATE TYPE odd AS ENUM (E'a\rb', 'c');
+COMMENT ON TYPE odd IS E'one\r\ntwo';
+CREATE FUNCTION windows() RETURNS text LANGUAGE sql AS E'SELECT ''it\\''::text\r\n';
 
 -- down
 SELECT 1;
@@ -52,6 +69,7 @@ INSERT INTO post (author_id, title, body, state) VALUES
     (1, 'One', E'first;\nSET x = 1;\n-- down\n\\restrict nestrs\nlast', 'published'),
     (1, 'It''s two', E'a\r\nb \\ ''c''\t\\r', 'draft');
 UPDATE post SET title = 'Two' WHERE id = 2;
+SELECT setval('tickets', 41);
 REFRESH MATERIALIZED VIEW written;
 
 -- down
@@ -123,10 +141,14 @@ async fn a_squash_makes_what_its_list_made() {
     app.up(held.url());
     app.g_migration(&["schema", "--squash"], held.url());
     let [(again, sql)] = files(&app).try_into().expect("one file");
-    let replaces = format!("-- replaces {name}\n-- replaces {later}\n\n");
-    assert!(sql.starts_with(&replaces), "{sql}");
+    // What the first stood for is held by a release older than both.
+    let replaces = [LISTED[0], LISTED[1], &name, &later];
+    let replaces = replaces
+        .map(|name| format!("-- replaces {name}\n"))
+        .concat();
+    assert!(sql.starts_with(&(replaces + "\n")), "{sql}");
     let said = app.up(held.url());
-    let recorded = format!("holds all it stands for migration=\"{again}\" replaced=2");
+    let recorded = format!("holds all it stands for migration=\"{again}\" replaced=4");
     assert!(said.contains(&recorded), "{said}");
 }
 
@@ -136,7 +158,11 @@ async fn an_app_arrives_from_seaorm() {
     let held = database().await;
     let connection = held.connection();
     let seaorm = include_str!("../../../nest-rs-orm/tests/e2e/migrations/seaorm.sql");
-    let views = "CREATE MATERIALIZED VIEW public.orgs AS SELECT count(*) AS n FROM public.org;
+    // The first made reads the second since.
+    let views = "CREATE VIEW public.counted AS SELECT 0::int8 AS n;
+                 CREATE MATERIALIZED VIEW public.\"Early\" AS SELECT n FROM public.counted;
+                 CREATE MATERIALIZED VIEW public.orgs AS SELECT count(*) AS n FROM public.org;
+                 CREATE OR REPLACE VIEW public.counted AS SELECT n FROM public.orgs;
                  CREATE MATERIALIZED VIEW public.later AS SELECT 1 AS n WITH NO DATA;";
     // The one made with the database.
     for statements in ["DROP TABLE seaql_migrations", seaorm, views] {
@@ -147,19 +173,38 @@ async fn an_app_arrives_from_seaorm() {
         dump(held.url(), "--schema-only"),
         dump(held.url(), "--inserts"),
     );
+    let far = "CREATE EXTENSION postgres_fdw WITH SCHEMA public;
+               CREATE SERVER far FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'hunter2.test');
+               CREATE USER MAPPING FOR CURRENT_USER SERVER far OPTIONS (password 'hunter2');
+               CREATE FOREIGN TABLE public.far_post (id int OPTIONS (column_name 'hunter2'))
+                   SERVER far OPTIONS (table_name 'hunter2');
+               CREATE VIEW public.far_posts AS SELECT id FROM public.far_post";
+    let made = connection.execute_unprepared(far).await;
+    made.expect("a server elsewhere");
 
     let said = app.g_migration(&["schema", "--squash"], held.url());
     for told in [
-        ", which SeaORM made in 12 migrations.\nRows are left where they are: public.nestrs_outbox \
-         (1), public.notification (2), public.org (2), public.post (3), public.post_publication \
-         (1), public.\"user\" (7), public.user_identity (3). If a migration wrote them, add them \
-         to the file:\n  pg_dump --data-only --inserts --no-owner -t public.nestrs_outbox ",
+        ", which SeaORM made in 12 migrations.\nLeft on that database: public.nestrs_outbox (1 row), \
+         public.notification (2 rows), public.org (2 rows), public.post (3 rows), \
+         public.post_publication (1 row), public.\"user\" (7 rows), public.user_identity (3 rows). \
+         If a migration wrote them, add them to the file:\n  \
+         pg_dump --data-only --inserts --no-owner -t public.nestrs_outbox ",
         " -t 'public.\"user\"' -t public.user_identity\n",
         "\nWrote 1 file\n",
+        "\nLeft out, since each may hold a secret; give them to each database by hand:\n  \
+         CREATE SERVER far FOREIGN DATA WRAPPER postgres_fdw OPTIONS (…)\n  \
+         CREATE USER MAPPING FOR ",
+        " SERVER far OPTIONS (…)\n  \
+         CREATE FOREIGN TABLE public.far_post (…) SERVER far OPTIONS (…)\n  \
+         ALTER FOREIGN TABLE ONLY public.far_post ALTER COLUMN id OPTIONS (…)\n",
     ] {
         assert!(said.contains(told), "{told}: {said}");
     }
     let [(name, sql)] = files(&app).try_into().expect("one file");
+    assert!(
+        !said.contains("hunter2") && !sql.contains("hunter2"),
+        "{sql}"
+    );
     assert!(!sql.contains("INSERT"), "{sql}");
     assert!(
         sql.starts_with("-- replaces m20260526_000000_create_org\n"),
@@ -171,17 +216,22 @@ async fn an_app_arrives_from_seaorm() {
     let said = app.up(held.url());
     let recorded = format!("holds all it stands for migration=\"{name}\" replaced=12");
     assert!(said.contains(&recorded), "{said}");
+    let gone = "DROP EXTENSION postgres_fdw CASCADE";
+    let dropped = connection.execute_unprepared(gone).await;
+    dropped.expect("it is dropped");
     assert_eq!(dump(held.url(), "--inserts"), rows);
     let empty = database().await;
     let said = app.up(empty.url());
     assert!(said.contains("applied=1"), "{said}");
+    let dropped = empty.connection().execute_unprepared(gone).await;
+    dropped.expect("what read it was made too");
     assert_eq!(dump(empty.url(), "--schema-only"), schema);
     // A view the old database could answer from is answered from here.
     let connection = empty.connection();
-    let filled = "SELECT string_agg(relname::text, ' ') FROM pg_class \
+    let filled = "SELECT string_agg(relname::text, ' ' ORDER BY relname) FROM pg_class \
                   WHERE relkind = 'm' AND relispopulated";
     let filled = Statement::from_string(connection.get_database_backend(), filled);
     let row = connection.query_one_raw(filled).await.expect("it is read");
     let filled = row.expect("one row").try_get_by_index::<Option<String>>(0);
-    assert_eq!(filled.expect("a text").as_deref(), Some("orgs"));
+    assert_eq!(filled.expect("a text").as_deref(), Some("Early orgs"));
 }

@@ -2056,5 +2056,5 @@ A developer runs it on their own machine, like every other provider
   false: its initialiser and its entries in the access graph stayed, naming a field no
   longer there.
 - `EphemeralDatabase` never drops a database whose test still runs, where a test past five
-  minutes lost its own to the next one that opened; what a killed run left goes at once.
+  minutes lost its own to the next one that opened; what a killed run left still goes then.
   ([Booting on a throwaway database](https://nestrs.dev/main/testing/#booting-on-a-throwaway-database))

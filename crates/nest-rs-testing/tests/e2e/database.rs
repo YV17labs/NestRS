@@ -1,7 +1,7 @@
-//! Covers `src/database.rs`: a throwaway database lasts as long as its guard,
-//! and one whose process is gone goes with the next.
+//! Covers `src/database.rs`: a throwaway database stands while a session holds
+//! it, however old, and an old one no session holds goes with the next made.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nest_rs_testing::EphemeralDatabase;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -15,57 +15,88 @@ impl MigratorTrait for NoMigrations {
     }
 }
 
-/// The name of the database `connection` is on.
-async fn name(connection: &DatabaseConnection) -> String {
-    let query = Statement::from_string(
-        connection.get_database_backend(),
-        "SELECT current_database()::text",
-    );
-    let row = connection.query_one_raw(query).await;
-    let row = row.expect("Postgres answers").expect("one row");
-    row.try_get_by_index(0).expect("a name")
+async fn database() -> EphemeralDatabase {
+    EphemeralDatabase::create::<NoMigrations>()
+        .await
+        .expect("a database of the test's own")
 }
 
-/// Whether the server `connection` is on has a database `name`.
-async fn stands(connection: &DatabaseConnection, name: &str) -> bool {
-    let query = format!("SELECT FROM pg_database WHERE datname = '{name}'");
+async fn run(connection: &DatabaseConnection, sql: &str) {
+    let ran = connection.execute_unprepared(sql).await;
+    ran.unwrap_or_else(|refused| panic!("{sql}: {refused}"));
+}
+
+/// Whether `query` finds a row.
+async fn finds(connection: &DatabaseConnection, query: &str) -> bool {
     let query = Statement::from_string(connection.get_database_backend(), query);
     let row = connection.query_one_raw(query).await;
     row.expect("Postgres answers").is_some()
 }
 
-#[tokio::test]
-async fn a_database_outlives_every_other_made_while_its_guard_does() {
-    let held = EphemeralDatabase::create::<NoMigrations>()
-        .await
-        .expect("a database of the test's own");
-    let held_name = name(&held.connection()).await;
-    // Made from another database of the server, where a lock taken in the first's is not seen.
-    let later = EphemeralDatabase::create_with::<NoMigrations>(held.url())
-        .await
-        .expect("another");
-    let later = later.connection();
-    assert!(stands(&later, &held_name).await, "dropped under its test");
-    drop(held);
-    assert!(!stands(&later, &held_name).await, "left by its guard");
+async fn stands(connection: &DatabaseConnection, name: &str) -> bool {
+    let query = format!("SELECT FROM pg_database WHERE datname = '{name}'");
+    finds(connection, &query).await
+}
+
+/// The key a database named `name` is held by.
+fn key(name: &str) -> String {
+    format!("hashtextextended('{name}', 0)")
+}
+
+/// A database named as the harness names one it created `nanos` after the epoch.
+async fn made_at(nanos: u128, connection: &DatabaseConnection) -> String {
+    let name = format!("nestrs_ephemeral_{}_{nanos}_test", std::process::id());
+    run(connection, &format!("CREATE DATABASE {name}")).await;
+    name
 }
 
 #[tokio::test]
-async fn a_database_no_process_holds_goes_with_the_next_made() {
-    let database = EphemeralDatabase::create::<NoMigrations>()
-        .await
-        .expect("a database of the test's own");
-    let connection = database.connection();
-    // As a killed process leaves it: no session of its own is on the server any more.
-    let orphan = format!("{}_orphan", name(&connection).await);
-    connection
-        .execute_unprepared(&format!("CREATE DATABASE {orphan}"))
-        .await
-        .expect("it is created");
-    let _next = EphemeralDatabase::create::<NoMigrations>()
-        .await
-        .expect("another");
-    // Another process's may be the one dropping it, and not be done yet.
-    let gone = async || !stands(&connection, &orphan).await;
+async fn a_database_a_session_holds_stands_however_old() {
+    let holder = database().await;
+    let holder = holder.connection();
+    let old = made_at(1, &holder).await;
+    // From another database than the one the next is made from.
+    run(&holder, &format!("SELECT pg_advisory_lock({})", key(&old))).await;
+
+    let _next = database().await;
+    assert!(stands(&holder, &old).await, "dropped under its test");
+    run(&holder, &format!("DROP DATABASE {old}")).await;
+}
+
+#[tokio::test]
+async fn a_database_is_held_until_its_guard_drops() {
+    let other = database().await;
+    let other = other.connection();
+    let database = database().await;
+    let name = database.url().rsplit('/').next().expect("a database");
+    let name = name.split('?').next().expect("its name").to_owned();
+    let held = format!(
+        "SELECT FROM pg_locks WHERE locktype = 'advisory' AND granted \
+         AND (classid::bigint << 32 | objid::bigint) = {}",
+        key(&name)
+    );
+    assert!(finds(&other, &held).await, "no session holds {name}");
+    drop(database);
+    assert!(!stands(&other, &name).await, "left by its guard");
+    let freed = async || !finds(&other, &held).await;
+    nest_rs_testing::wait_for(Duration::from_secs(60), freed).await;
+}
+
+#[tokio::test]
+async fn a_database_no_session_holds_goes_once_it_is_five_minutes_old() {
+    let connection = database().await;
+    let connection = connection.connection();
+    let old = made_at(2, &connection).await;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let young = made_at(now.expect("past the epoch").as_nanos(), &connection).await;
+
+    let _next = database().await;
+    // Another process may be the one dropping it, and not be done yet.
+    let gone = async || !stands(&connection, &old).await;
     nest_rs_testing::wait_for(Duration::from_secs(60), gone).await;
+    assert!(
+        stands(&connection, &young).await,
+        "it may be one being made"
+    );
+    run(&connection, &format!("DROP DATABASE {young}")).await;
 }

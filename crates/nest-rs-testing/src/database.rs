@@ -60,13 +60,13 @@ impl TestAppBuilder {
 /// mode asking for TLS without verification refused.
 ///
 /// The next [`create`](Self::create) on the server drops what a killed run left
-/// there, and never a database whose guard lives.
+/// there once it is five minutes old, and never a database whose guard lives.
 pub struct EphemeralDatabase {
     admin_url: String,
     name: String,
     url: String,
     connection: Arc<DatabaseConnection>,
-    /// The session holding the lock of `name`, which ends with the process at the latest.
+    /// The session holding `name`, which ends with the process at the latest.
     _held: DatabaseConnection,
 }
 
@@ -92,9 +92,7 @@ impl EphemeralDatabase {
     /// the server refuses, a migration's statement included, is a [`RepoError`]:
     /// said by its SQLSTATE, never by the value its message quotes.
     pub async fn create_with<M: MigratorTrait>(admin_url: &str) -> Result<Self> {
-        // Where locks meet, whatever database the URL names.
-        let admin_url = crate::url_on(admin_url, "postgres");
-        let mut session = options(&admin_url)?;
+        let mut session = options(admin_url)?;
         // One connection, never closed while idle: the lock is its session's.
         session
             .max_connections(1)
@@ -108,12 +106,9 @@ impl EphemeralDatabase {
         {
             let _guard = CREATE_LOCK.lock().await;
             drop_unheld(&admin).await;
-            // Before the database is there for another to find.
+            let key = key(&format!("'{name}'::text"));
             admin
-                .execute_unprepared(&format!(
-                    "SELECT pg_advisory_lock({})",
-                    key(&format!("'{name}'"))
-                ))
+                .execute_unprepared(&format!("SELECT pg_advisory_lock({key})"))
                 .await
                 .map_err(RepoError::from)?;
             admin
@@ -122,14 +117,14 @@ impl EphemeralDatabase {
                 .map_err(RepoError::from)?;
         }
 
-        let url = crate::url_on(&admin_url, &name);
+        let url = crate::url_on(admin_url, &name);
         let mut options = options(&url)?;
         options.statement_timeout(nest_rs_seaorm::__private::DEFAULT_STATEMENT_TIMEOUT);
         let connection = Database::connect(options).await.map_err(RepoError::from)?;
         M::up(&connection, None).await.map_err(RepoError::from)?;
 
         Ok(Self {
-            admin_url,
+            admin_url: admin_url.to_owned(),
             name,
             url,
             connection: Arc::new(connection),
@@ -179,32 +174,42 @@ impl Drop for EphemeralDatabase {
 
 static CREATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// What every ephemeral database is named under, and what [`drop_unheld`]
-/// looks for.
+/// Past this a [`PREFIX`]`*` database no session holds is an orphan.
+const STALE_AFTER_NANOS: u128 = 5 * 60 * 1_000_000_000;
+
+/// The namespace every ephemeral database is created under, and the one
+/// [`drop_unheld`] sweeps, reading the creation time after it.
 const PREFIX: &str = "nestrs_ephemeral";
 
-/// The key of the lock a database named `name`, an SQL text, is held by.
+/// The key of the lock a database named `name`, an SQL `text`, is held by.
 fn key(name: &str) -> String {
     format!("hashtextextended({name}, 0::bigint)")
 }
 
-/// Drop every ephemeral database no session holds, best-effort: one this role
-/// cannot drop is left to the next.
+/// Drop every ephemeral database past its age that no session holds, best-effort:
+/// one this role cannot drop is left to the next. `pg_locks` shows every session's
+/// locks, whatever database of the server it is on.
 async fn drop_unheld(admin: &DatabaseConnection) {
-    let key = key("datname::text");
     let unheld = Statement::from_string(
         DbBackend::Postgres,
         format!(
-            "SELECT datname FROM pg_database \
-             WHERE starts_with(datname::text, '{PREFIX}_') AND pg_try_advisory_lock({key})"
+            "SELECT datname FROM pg_database WHERE starts_with(datname::text, '{PREFIX}_') \
+             AND NOT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' \
+             AND ((classid::bigint << 32) | objid::bigint) = {})",
+            key("datname::text"),
         ),
     );
     let Ok(rows) = admin.query_all_raw(unheld).await else {
         return;
     };
+    let now = now_nanos();
+    let stale = |name: &String| {
+        created_nanos(name).is_none_or(|created| now.saturating_sub(created) > STALE_AFTER_NANOS)
+    };
     for name in rows
         .iter()
         .filter_map(|row| row.try_get::<String>("", "datname").ok())
+        .filter(stale)
     {
         #[expect(
             clippy::let_underscore_must_use,
@@ -219,13 +224,21 @@ fn drop_statement(name: &str) -> String {
     format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)")
 }
 
+/// The `<nanos>` of a [`unique_name`].
+fn created_nanos(name: &str) -> Option<u128> {
+    name.strip_prefix(PREFIX)?.split('_').nth(2)?.parse().ok()
+}
+
+fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or_default(|since| since.as_nanos())
+}
+
 fn unique_name() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or_default(|since| since.as_nanos());
-    format!("{PREFIX}_{}_{now}_{seq}", std::process::id())
+    format!("{PREFIX}_{}_{}_{seq}", std::process::id(), now_nanos())
 }
 
 /// `url`'s connect options, as the app's pool opens its connections.
@@ -235,4 +248,16 @@ fn options(url: &str) -> Result<ConnectOptions> {
         ..SeaOrmConfig::default()
     }
     .connect_options()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_says_when_its_database_was_created() {
+        let before = now_nanos();
+        assert!(created_nanos(&unique_name()).is_some_and(|created| created >= before));
+        assert_eq!(created_nanos("nestrs_ephemeral_nope"), None);
+    }
 }

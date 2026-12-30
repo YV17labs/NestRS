@@ -46,6 +46,7 @@ mod repo_update;
 )]
 mod sales;
 mod search_path;
+mod slug;
 mod testing;
 
 /// The blog of two orgs, as its entities declare it and filled alike for both.

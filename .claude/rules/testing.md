@@ -119,6 +119,9 @@ nextest prints each test's time: compare before and after.
   `exp` at its lifetime unless the claims carry one. No app's suite commits a
   private key, and none signs with the app's own
   (`.claude/decisions/suite-signs-with-a-key-of-its-own.md`).
+- **`TestAppBuilder::countries([(address, code), …])`** (`geoip`) — the country
+  each address is in, in place of the deployment's file; a request names its
+  address with `peer_addr`. No suite commits a country file or writes one by hand.
 - **`load_project_env`** — the `.env` cascade, so a test reaches the
   devcontainer's `postgres`, `valkey-standalone` and `rustfs`.
 

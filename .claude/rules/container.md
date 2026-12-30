@@ -251,7 +251,8 @@ arbitrates between variables or tiers.
   namespaced variable has it (the kernel's pre-container `<PREFIX>_LOG_FORMAT`,
   `<PREFIX>_LOG_SOURCE_LOCATION` and `<PREFIX>_ENV` do not), so a secret never
   has to sit in the process environment. Every file is read through the one
-  bounded reader (`read_material`), at the boot: only the HTTP server's
+  bounded reader (`read_material`; `read_bounded`, its ceiling given, for a file
+  that is no value), at the boot: only the HTTP server's
   certificate renews in place, and a consumer that comes to re-read on
   renewal reuses it. The deployment chooses the spelling: either one present
   in the deployment tier shadows both in `.env`; both set in the answering
@@ -589,8 +590,8 @@ nothing else; a health module it would import beside the resource is refused
 (`.claude/decisions/resource-reports-its-own-health.md`; held by each resource
 crate's suites). A resource exempt from the proof ships none, for the
 reason its `//!` gives: an outage that must not stop the boot — the OTLP
-collector, an authorization server, a social provider — must not take every
-replica out of rotation either. **A loop
+collector, an authorization server, a social provider, a country file — must not
+take every replica out of rotation either. **A loop
 retrying a backend waits `nest_rs_core::Backoff`'s curve** — exponential,
 ±20 % jitter drawn from a seed, gRPC's connection backoff — never a doubling
 of its own: a reconnect loop seeds it with `process_seed()`, so replicas come

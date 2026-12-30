@@ -21,7 +21,7 @@
 //! own with `ephemeral_signing_key` and `TestApp::bearer` (feature `authn`).
 //! Read back the mails an app sends and pushes, which then reach no server,
 //! with `mail_capture` and its app's `mail()`, and look at one in a browser with `preview`
-//! (feature `mail`).
+//! (feature `mail`). Name the country each address is in with `countries` (feature `geoip`).
 //!
 //! [`LogCapture`] covers the other half of a transport's contract: the events
 //! it emits. A denial that fails closed but logs nothing passes every response
@@ -55,6 +55,8 @@
 mod app;
 #[cfg(feature = "http")]
 mod client;
+#[cfg(feature = "geoip")]
+mod country_file;
 #[cfg(unix)]
 mod cpu_time;
 mod env;
@@ -143,6 +145,8 @@ pub mod __private {
     //! may change in any release.
 
     pub use crate::app::on_database;
+    #[cfg(feature = "geoip")]
+    pub use crate::country_file::country_file;
     #[cfg(unix)]
     pub use crate::cpu_time::{assert_linear, thread_cpu_time};
     pub use crate::still_clock::StillClock;

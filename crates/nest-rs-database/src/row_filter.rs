@@ -4,6 +4,7 @@ use std::slice;
 
 use crate::changeset::Changeset;
 use crate::column_name::ColumnName;
+use crate::condition::Node;
 use crate::entity::EntityInfo;
 use crate::erased_condition::ErasedCondition;
 use crate::value::Value;
@@ -80,6 +81,20 @@ impl RowFilter {
             each: Some(each),
             ..self
         }
+    }
+
+    /// Of the same rows, those that meet `condition` too, whatever a write leaves of them. What
+    /// they are held to already is asked once.
+    pub fn also(mut self, condition: ErasedCondition) -> Self {
+        self.left.get_or_insert_with(|| vec![self.own.clone()]);
+        let mut own = self.own.0.operands();
+        for asked in condition.0.operands() {
+            if !own.contains(&asked) {
+                own.push(asked);
+            }
+        }
+        self.own = ErasedCondition(Node::all(own));
+        self
     }
 
     /// Every live row, whoever asks, those a relation reaches included.

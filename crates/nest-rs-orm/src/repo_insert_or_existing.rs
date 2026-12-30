@@ -7,7 +7,7 @@ use nest_rs_database::__private::{ColumnName, Entity, Granted, Statement, Unique
 
 use crate::error::RepoError;
 use crate::insertion::Insertion;
-use crate::repo_insert::RepoInsert;
+use crate::repo_insert::{Meeting, RepoInsert};
 
 /// An insert, or the live row it meets as it stands. A row its caller may not read is met as a
 /// plain insert meets it, by the unique key it breaks. So is one where rows took the key and let go
@@ -27,7 +27,7 @@ impl<E: Entity, W> RepoInsertOrExisting<E, W> {
     /// The statement that inserts it, sent first, for a test to read.
     #[doc(hidden)]
     pub fn statement(&self) -> Result<Statement, RepoError> {
-        let (allowed, row) = self.insert.row()?;
+        let Meeting { allowed, row, .. } = self.insert.meeting(&self.key, Action::Read)?;
         let insert = Statement::insert_unless_met(E::info(), allowed, row, &self.key);
         Ok(insert)
     }

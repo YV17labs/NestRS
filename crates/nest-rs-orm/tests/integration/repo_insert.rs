@@ -246,7 +246,7 @@ async fn a_null_is_a_column_its_caller_writes_where_they_say_it() {
         ),
     ] {
         let sent = unserved(answers(), async { insert.statement() }).await;
-        let refused = refused.map(|column| format!("the caller may not write {column}"));
+        let refused = refused.map(|column| format!("the caller's grants do not cover {column}"));
         let said = sent.err().map(|failed| match failed {
             Failed::Repo(said) => said.to_string(),
             other => panic!("a refusal: {other:?}"),
@@ -284,11 +284,11 @@ async fn an_insert_its_caller_may_not_do_sends_nothing_and_its_unit_commits_noth
         drop(grant.fields(Post::title));
     });
     let row = (
-        "the caller may not write the row",
+        "the caller's grants do not cover the row",
         "access denied — no row of the entity is in the caller's scope",
     );
     let column = (
-        "the caller may not write slug",
+        "the caller's grants do not cover slug",
         "access denied — a column the caller's grants withhold",
     );
     for (of, (said, line)) in [

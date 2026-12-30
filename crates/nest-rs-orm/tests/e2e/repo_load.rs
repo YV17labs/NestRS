@@ -5,7 +5,7 @@ use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{BelongsTo, Decimal, HasMany, HasOne, Timestamp, Value};
 use nest_rs_database::TransactionPolicy;
 use nest_rs_orm::__private::{Repo, RepoError};
-use nest_rs_orm_macros::{column_enum, condition, entity};
+use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use nest_rs_testing::LogCapture;
 
 use crate::BLOG;
@@ -295,6 +295,17 @@ async fn what_a_bound_chooses_is_of_the_key_it_was_chosen_for() {
         });
         let read: Vec<_> = read.collect();
         assert_eq!(read, [(1, vec![10]), (2, vec![10]), (3, vec![12])]);
+        // And so is what a window counts.
+        let counted = expression!("count(*) OVER ()" as i64);
+        let counted = Shop::tills.order_by(Till::id.asc()).with(counted);
+        let shops = Repo::<Shop>::unscoped().order_by(Shop::id.asc());
+        let read = shops.with(counted).all().await?;
+        let read = read.iter().map(|(_, tills)| {
+            let tills = tills.iter().map(|(till, of)| (till.id, *of));
+            tills.collect::<Vec<_>>()
+        });
+        let both = [(10, 2), (11, 2)];
+        assert_eq!(read.collect::<Vec<_>>(), [both, both, [(12, 2), (13, 2)]]);
         Ok(())
     });
     kept.await.expect("what stands");

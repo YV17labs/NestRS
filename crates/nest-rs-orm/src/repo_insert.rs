@@ -5,8 +5,8 @@ use std::pin::Pin;
 
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, Criteria, Entity, Granted, Insertable, Lease, RowFilter, Settable,
-    Statement, UniqueKey,
+    Changeset, ColumnName, Criteria, Entity, EntityInfo, Granted, Insertable, Lease, RowFilter,
+    Settable, Statement, UniqueKey,
 };
 
 use crate::error::RepoError;
@@ -151,19 +151,18 @@ impl<E: Entity, W> RepoInsert<E, W> {
         ))
     }
 
-    /// Whether rows hold what it gives `key`, live or deleted, and `reached` reaches none of them.
-    pub(crate) async fn meets_out_of(
-        &self,
-        reached: RowFilter,
-        key: &[ColumnName],
-        lease: &mut Lease,
-    ) -> Result<bool, RepoError> {
-        let (_, row) = self.row()?;
-        let mut held = Criteria::default();
-        held.holding(&row, key);
-        let hidden = Statement::hidden(E::info(), reached, held);
-        let hidden = lease.answered(hidden, |row| row.read::<bool>()).await?;
-        Ok(hidden.contains(&true))
+    /// What it sends unless a live row holds what it gives `key`, and the rows that do, of which its
+    /// caller reaches those they reach by `action`.
+    pub(crate) fn meeting(&self, key: &[ColumnName], action: Action) -> Result<Meeting, RepoError> {
+        let (allowed, row) = self.row()?;
+        let held = Criteria::holding(&row, key);
+        let reached = self.scope.by(action).filter(E::info(), [&held])?;
+        Ok(Meeting {
+            allowed,
+            row,
+            held,
+            reached,
+        })
     }
 
     async fn run(self) -> Result<E, RepoError> {
@@ -179,25 +178,28 @@ impl<E: Entity, W> RepoInsert<E, W> {
         key: &[ColumnName],
         action: Action,
     ) -> Result<Insertion<E>, RepoError> {
-        let (write, fresh) = (RepoWrite::begin().await?, self.row()?);
+        let (write, met) = (RepoWrite::begin().await?, self.meeting(key, action)?);
         write
-            .run(async |lease: &mut Lease| self.sent_or_read(lease, fresh, key, action).await)
+            .run(async |lease: &mut Lease| self.sent_or_read(lease, met, key).await)
             .await
     }
 
-    /// Insert `row`, unless a live one holds what it gives `key`: that one is then answered as it
-    /// stands, where its caller reaches it by `action`. One met that is gone by the read leaves the
-    /// key free, so all of it is asked for once more. The plain insert then says what keeps it out.
+    /// Insert the row of `met`, unless a live one holds what it gives `key`: that one is then answered
+    /// as it stands, where its caller reaches it. One met that is gone by the read leaves the key
+    /// free, so all of it is asked for once more. The plain insert then says what keeps it out.
     pub(crate) async fn sent_or_read(
         &self,
         lease: &mut Lease,
-        (allowed, row): (RowFilter, Changeset),
+        met: Meeting,
         key: &[ColumnName],
-        action: Action,
     ) -> Result<Insertion<E>, RepoError> {
         let entity = E::info();
-        let (reached, mut held) = (self.scope.by(action).filter(entity)?, Criteria::default());
-        held.holding(&row, key);
+        let Meeting {
+            allowed,
+            row,
+            held,
+            reached,
+        } = met;
         for _ in 0..2 {
             let mut insert =
                 Statement::insert_unless_met(entity, allowed.clone(), row.clone(), key);
@@ -210,13 +212,36 @@ impl<E: Entity, W> RepoInsert<E, W> {
                 return Ok(Insertion::Existing(met));
             }
             unwritten(lease, self.scope, entity, asked, None).await?;
-            if self.meets_out_of(reached.clone(), key, lease).await? {
+            if hides(entity, reached.clone(), held.clone(), lease).await? {
                 break;
             }
         }
         let plain = Statement::insert(entity, allowed, row);
         self.sent(lease, plain).await.map(Insertion::New)
     }
+}
+
+/// An insert that a live row may keep out.
+pub(crate) struct Meeting {
+    /// What its caller may insert.
+    pub(crate) allowed: RowFilter,
+    pub(crate) row: Changeset,
+    /// The rows that keep it out.
+    pub(crate) held: Criteria,
+    /// Those its caller reaches.
+    pub(crate) reached: RowFilter,
+}
+
+/// Whether there are rows of `entity` that `asked` asks for, live or deleted, and `reached` reaches
+/// none of them.
+pub(crate) async fn hides(
+    entity: &'static EntityInfo,
+    reached: RowFilter,
+    asked: Criteria,
+    lease: &mut Lease,
+) -> Result<bool, RepoError> {
+    let hidden = Statement::hidden(entity, reached, asked);
+    Ok(lease.computed(hidden, |row| row.read()).await?)
 }
 
 impl<E: Entity, W: 'static> IntoFuture for RepoInsert<E, W> {

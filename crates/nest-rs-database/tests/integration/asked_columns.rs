@@ -1,0 +1,304 @@
+//! Covers `src/asked_columns.rs`: what each word of a statement asks of a row, column by column.
+
+use nest_rs_database::__private::{
+    AskedColumns, BelongsTo, Changeset, ColumnName, Condition, Criteria, Decimal, Entity,
+    EntityInfo, Expression, HasMany, HasOne, Json, Lengthens, ReadAs, Rows, Timestamp,
+};
+use nest_rs_orm_macros::{column_group, condition, entity, expression};
+use serde::{Deserialize, Serialize};
+
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity]
+struct Post {
+    id: i64,
+    slug: String,
+    title: String,
+    votes: i64,
+    #[column(generated)]
+    score: i64,
+    home: Place,
+    layout: Json<Layout>,
+    author_id: i64,
+    author: BelongsTo<Author>,
+    pinned_by: Option<i64>,
+    #[relation(key = pinned_by)]
+    pinner: BelongsTo<Author>,
+    comments: HasMany<Comment>,
+    deleted_at: Option<Timestamp>,
+}
+
+#[column_group]
+struct Place {
+    city: String,
+    floor: Option<i32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Layout {
+    theme: String,
+}
+
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity]
+struct Author {
+    id: i64,
+    name: String,
+    banned: bool,
+    #[relation(filter = Post::votes.gt(1), order_by = Post::title.asc())]
+    best_post: HasOne<Post>,
+    #[relation(key = author_id)]
+    posts: HasMany<Post>,
+}
+
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity]
+struct Comment {
+    id: i64,
+    post_id: i64,
+    post: BelongsTo<Post>,
+    body: String,
+}
+
+/// The one vote of an author on a post.
+#[expect(dead_code, reason = "what a statement asks of it is read, never a row")]
+#[entity]
+struct Vote {
+    #[column(key)]
+    post_id: i64,
+    #[column(key)]
+    author_id: i64,
+    weight: i64,
+}
+
+/// Those `asked` asks of each entity.
+fn named(asked: &AskedColumns) -> Vec<String> {
+    let of = |(entity, columns): (&'static EntityInfo, &[ColumnName])| {
+        let columns = columns.iter();
+        let columns = columns.map(|column| format!("{}.{column}", entity.table));
+        columns.collect::<Vec<_>>()
+    };
+    asked.by_entity().flat_map(of).collect()
+}
+
+fn of<E: Entity>(ask: impl FnOnce(&mut Criteria)) -> Vec<String> {
+    let mut asked = Criteria::new();
+    ask(&mut asked);
+    named(&AskedColumns::of(E::info(), &asked))
+}
+
+fn filter<E: Entity>(condition: Condition<E>) -> Vec<String> {
+    of::<E>(|asked| asked.filter(condition))
+}
+
+fn with<E: Entity>(member: impl Lengthens<E, E>) -> Vec<String> {
+    of::<E>(|asked| drop(member.lengthen(ReadAs::new(E::read), asked)))
+}
+
+#[test]
+fn a_condition_asks_for_every_column_it_reads() {
+    let place = Place {
+        city: "Paris".into(),
+        floor: Some(1),
+    };
+    for (condition, asked) in [
+        (Post::votes.gt(1), &["post.votes"][..]),
+        (Post::votes.gt(Post::id), &["post.votes", "post.id"]),
+        (Post::pinned_by.is_null(), &["post.pinned_by"]),
+        (
+            Post::slug.ignore_case().eq(Post::title),
+            &["post.slug", "post.title"],
+        ),
+        (
+            !(Post::slug.eq("a") & (Post::title.eq("b") | Post::slug.eq("c"))),
+            &["post.slug", "post.title"],
+        ),
+        (Post::score.gt(1), &["post.score"]),
+        (Post::home.eq(place), &["post.home_city", "post.home_floor"]),
+        (Post::home.city.eq("Paris"), &["post.home_city"]),
+        (
+            (Post::votes + Post::author_id).gt(1),
+            &["post.votes", "post.author_id"],
+        ),
+        (Condition::always(), &[]),
+    ] {
+        assert_eq!(filter(condition), asked);
+    }
+}
+
+/// A word of a text is a column where a server reads it as one, and where it may.
+#[test]
+fn a_text_asks_for_the_columns_it_names_by_hand() {
+    for (condition, asked) in [
+        (condition!("lower({Post::slug}) = 'a'"), &["post.slug"][..]),
+        (condition!("lower(slug) = 'a'"), &["post.slug"]),
+        (
+            condition!("lower(SLUG) = \"title\""),
+            &["post.slug", "post.title"],
+        ),
+        (condition!("post.slug = 'a'"), &["post.slug"]),
+        (
+            condition!("home_city = 'votes'"),
+            &["post.home_city", "post.votes"],
+        ),
+        (condition!("slug_of(home) > 1 AND slugs = my_slug"), &[]),
+        (
+            condition!("score + {Post::votes} > 1"),
+            &["post.score", "post.votes"],
+        ),
+    ] {
+        assert_eq!(filter::<Post>(condition), asked);
+    }
+}
+
+#[test]
+fn an_order_asks_for_what_it_goes_by() {
+    let rank = expression!("rank() OVER (PARTITION BY {Post::author_id} ORDER BY votes)" as i64);
+    let asked = of::<Post>(|asked| {
+        asked.order_by::<Post, _>(rank.desc());
+        asked.order_by(Post::pinned_by.asc().nulls_last());
+        asked.order_by(Post::slug.in_order_of(["a", "b"]));
+    });
+    let order = [
+        "post.votes",
+        "post.author_id",
+        "post.pinned_by",
+        "post.slug",
+    ];
+    assert_eq!(asked, order);
+}
+
+#[test]
+fn a_select_asks_for_the_values_it_chooses_and_adds_and_for_no_row() {
+    let half = || expression!("votes / 2" as i64);
+    let chosen = of::<Post>(|asked| drop(asked.select::<Post, _>((Post::slug, half()))));
+    assert_eq!(chosen, ["post.slug", "post.votes"]);
+    assert_eq!(with::<Post>(half()), ["post.votes"]);
+    let within = Author::posts.with(half());
+    assert_eq!(
+        with::<Author>(within),
+        ["author.id", "post.author_id", "post.votes"]
+    );
+    assert_eq!(of::<Post>(|_| {}), [""; 0]);
+}
+
+#[test]
+fn what_rows_add_up_to_asks_for_the_columns_it_is_computed_of() {
+    let share = expression!("sum({Post::votes}) FILTER (WHERE slug = 'a')" as Option<Decimal>);
+    let values = (
+        Post::id.count(),
+        (Post::author_id + 1).sum(),
+        Post::pinned_by.max(),
+        share,
+    );
+    let added = of::<Post>(|asked| drop(asked.select::<Rows<Post>, _>(values)));
+    let asked = [
+        "post.id",
+        "post.author_id",
+        "post.pinned_by",
+        "post.slug",
+        "post.votes",
+    ];
+    assert_eq!(added, asked);
+    assert_eq!(of::<Post>(|asked| *asked = Criteria::counting()), [""; 0]);
+}
+
+#[test]
+fn a_relation_asks_for_the_columns_it_goes_by_and_for_all_it_is_asked() {
+    let banned = || Author::banned.eq(true);
+    let by = ["post.author_id", "author.id"];
+    assert_eq!(filter(Post::author.exists()), by);
+    assert_eq!(with::<Post>(Post::author), by);
+    let both = ["post.author_id", "author.id", "author.banned"];
+    assert_eq!(filter(Post::author.has(banned())), both);
+    assert_eq!(with::<Post>(Post::author.filter(banned())), both);
+    // What its declaration asks, then what is asked of the row it chose.
+    let best = Author::best_post.has(Post::slug.eq("a"));
+    assert_eq!(
+        filter(best),
+        [
+            "author.id",
+            "post.author_id",
+            "post.votes",
+            "post.title",
+            "post.slug"
+        ]
+    );
+    // At every depth, and by each of its orders.
+    let said = Post::comments.has(Comment::body.eq("a"));
+    let posts = Author::posts
+        .filter(said)
+        .order_by(Post::slug.asc())
+        .limit(2);
+    let nested = posts.with(Post::pinner.filter(Author::name.eq("a")));
+    assert_eq!(
+        with::<Author>(nested),
+        [
+            "author.id",
+            "author.name",
+            "post.author_id",
+            "post.id",
+            "post.slug",
+            "post.pinned_by",
+            "comment.post_id",
+            "comment.body",
+        ]
+    );
+    let of_one = of::<Post>(|asked| asked.of(Author::posts.filter(Post::votes.gt(1)), 1));
+    assert_eq!(of_one, ["post.votes", "post.author_id", "author.id"]);
+    let loaded = named(&AskedColumns::through(&Post::author.filter(banned())));
+    assert_eq!(loaded, both);
+}
+
+#[test]
+fn a_group_asks_for_its_keys_and_for_what_it_is_told_by() {
+    let groups = |ask: fn(&mut Criteria)| {
+        of::<Post>(|asked| {
+            drop(asked.group_by::<Post, _>((Post::title, expression!("lower(slug)" as String))));
+            ask(asked);
+        })
+    };
+    assert_eq!(groups(|_| {}), ["post.title", "post.slug"]);
+    let having = groups(|asked| asked.filter(Post::votes.sum().gt(1)));
+    assert_eq!(having, ["post.votes", "post.title", "post.slug"]);
+    let order = groups(|asked| asked.order_groups::<Post, _, _>(Post::score.max().asc()));
+    assert_eq!(order, ["post.score", "post.title", "post.slug"]);
+}
+
+#[test]
+fn a_write_asks_for_what_it_computes_from_and_for_nothing_it_sets() {
+    let writes = |changes: &Changeset| {
+        let none = AskedColumns::of(Post::info(), &Criteria::new());
+        named(&none.and(Post::info(), changes))
+    };
+    let mut plain = Changeset::default();
+    plain.set_if_some::<Post, Post, _, _>(Post::title, Some("a"));
+    plain.set_if_some::<Post, Post, _, _>(Post::layout.path("theme"), Some("dark"));
+    assert_eq!(writes(&plain), [""; 0]);
+    let mut given = Changeset::default();
+    given.set_if_some::<Post, Post, _, _>(Post::title, Some(Post::title.given()));
+    assert_eq!(writes(&given), [""; 0]);
+    let mut computed = Changeset::default();
+    computed.set_if_some::<Post, Post, _, _>(Post::votes, Some(Post::votes + 1));
+    let lower: Expression<Post, String> = expression!("lower(slug)" as String);
+    computed.set_if_some::<Post, Post, _, _>(Post::title, Some(lower));
+    assert_eq!(writes(&computed), ["post.votes", "post.slug"]);
+}
+
+#[test]
+fn a_key_is_what_a_row_is_named_by_and_anything_else_is_past_it() {
+    fn past<E: Entity>(condition: Condition<E>, entity: &'static EntityInfo) -> bool {
+        let mut asked = Criteria::new();
+        asked.filter(condition);
+        AskedColumns::of(E::info(), &asked).past_key(entity)
+    }
+    assert!(!past(Condition::<Post>::always(), Post::info()));
+    assert!(!past(Post::id.eq(1), Post::info()));
+    assert!(past(Post::id.eq(1) & Post::votes.gt(1), Post::info()));
+    // Its own key alone, though more is asked of the rows that point to it.
+    let commented = || Post::comments.has(Comment::body.eq("a"));
+    assert!(!past(commented(), Post::info()));
+    assert!(past(commented(), Comment::info()));
+    let whole = || Vote::post_id.eq(1) & Vote::author_id.eq(2);
+    assert!(!past(whole(), Vote::info()));
+    assert!(past(whole() & Vote::weight.gt(1), Vote::info()));
+}

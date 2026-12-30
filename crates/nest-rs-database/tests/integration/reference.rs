@@ -229,7 +229,7 @@ fn an_upsert_of_a_row_that_points_to_itself_asks_for_nothing_where_its_key_meets
         row.set(Post::id, 3);
         row.set(Post::parent_id, 3);
         let mut changes = Changeset::default();
-        changes.set_if_some(Post::parent_id, Some(Post::parent_id.given()));
+        changes.set_if_some::<Post, Post, _, _>(Post::parent_id, Some(Post::parent_id.given()));
         let upsert = Statement::insert_or_update(Post::info(), open(), row, &key, open(), changes);
         let text = text(&upsert);
         assert_eq!(text.contains(r#"FROM "article" AS t2"#), asks, "{text}");
@@ -302,7 +302,7 @@ fn an_upsert_asks_for_what_either_side_of_it_points_to() {
     };
     let brought = |given: Option<i64>| {
         let mut changes = Changeset::default();
-        changes.set_if_some(
+        changes.set_if_some::<Post, Post, _, _>(
             Post::parent_id,
             given.is_some().then(|| Post::author_id.given()),
         );

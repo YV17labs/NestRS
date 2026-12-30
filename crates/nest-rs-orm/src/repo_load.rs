@@ -3,7 +3,7 @@
 use std::pin::Pin;
 
 use nest_rs_database::__private::{
-    Entity, Loadable, Loading, Relation, RelationKind, Statement, UnitTurn,
+    AskedColumns, Entity, Loadable, Loading, Relation, RelationKind, Statement, UnitTurn,
 };
 
 use crate::error::RepoError;
@@ -48,6 +48,7 @@ pub struct RepoLoad<E, L, K: RelationKind, R> {
 
 impl<E, L, K, R> RepoLoad<E, L, K, R>
 where
+    E: Entity,
     L: Loadable<K::Added<R>, Of = E>,
     K: RelationKind,
     R: Send + 'static,
@@ -61,7 +62,8 @@ where
     }
 
     fn loading(self) -> Result<Loading<L, K::Added<R>>, RepoError> {
-        let filter = self.scope.filter(<K::To as Entity>::info())?;
+        let asked = AskedColumns::through(&self.relation);
+        let filter = self.scope.reaching(<K::To as Entity>::info(), &asked)?;
         Ok(Loading::new(self.rows, self.relation, filter))
     }
 
@@ -84,7 +86,7 @@ where
 
 impl<E, L, K, R> IntoFuture for RepoLoad<E, L, K, R>
 where
-    E: 'static,
+    E: Entity,
     L: Loadable<K::Added<R>, Of = E>,
     K: RelationKind,
     R: Send + 'static,

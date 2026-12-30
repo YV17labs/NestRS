@@ -140,13 +140,16 @@ const TRAPS: &str = "
             ('unnest(timestamptz[])', 'SETOF timestamptz'),
             ('array_position(text[], varchar)', 'int'), ('array_position(text[], text)', 'int'),
             ('array_append(text[], text)', 'text[]'), ('cardinality(text[])', 'int'),
-            ('jsonb_typeof(details)', 'text'),
+            ('jsonb_typeof(details)', 'text'), ('count(grams)', 'bigint'),
+            ('sum(grams)', 'numeric'), ('avg(grams)', 'numeric'), ('min(grams)', 'bigint'),
+            ('max(grams)', 'bigint'), ('counted(bigint)', 'bigint'),
             ('jsonb_path_exists(details, jsonpath, jsonb)', 'boolean'),
             ('jsonb_path_query_first(jsonb, jsonpath, text, boolean)', 'jsonb')
         LOOP
             EXECUTE format('CREATE FUNCTION nearer.%s RETURNS %s %s',
                 near.column1, near.column2, body);
         END LOOP;
+        CREATE AGGREGATE nearer.count(*) (SFUNC = nearer.counted, STYPE = bigint);
         EXECUTE 'CREATE FUNCTION nearer.typed(anyelement) RETURNS boolean ' || body;
         FOR near IN SELECT typname FROM pg_type
             WHERE typnamespace = 'pg_catalog'::regnamespace AND typname IN ('uuid', 'text', 'int2',
@@ -302,6 +305,23 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         let read = read.expect("its rows");
         assert!(matches!(&read[..], [first, _] if first.code == "crate"));
     }
+    let added = unit(pool.clone(), seven(), async {
+        let weight = Parcel::weight;
+        let of_all = (
+            weight.count(),
+            weight.count_distinct(),
+            weight.sum(),
+            weight.avg(),
+            weight.min(),
+            weight.max(),
+        );
+        let parcels = || Repo::<Parcel>::scoped(Read);
+        assert_eq!(parcels().count().await?, 2);
+        parcels().aggregate(of_all).await
+    });
+    let two = Decimal::from(2);
+    let told = (2, 2, Some(4), Some(two), Some(1), Some(3));
+    assert_eq!(added.await.expect("what they weigh"), told);
     let sample = unit(pool.clone(), For::Job, every_type_named());
     sample.await.expect("a sample");
     let related = unit(pool.clone(), seven(), async {

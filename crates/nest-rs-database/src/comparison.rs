@@ -8,6 +8,7 @@ use crate::date::Date;
 use crate::day;
 use crate::expression::{Expr, Expression};
 use crate::order::{Nullable, Nulls, Said};
+use crate::rows::Rows;
 use crate::sql::operator;
 use crate::text::TextError;
 use crate::timestamp::Timestamp;
@@ -155,21 +156,20 @@ where
     }
 }
 
-impl<E, C: ColumnType> Compared<E, C::Scalar> for Column<E, C> {
-    type Nulls = C::Nulls;
+macro_rules! of_a_row {
+    ($($of:ident: $asked:ty),+) => {$(
+        impl<E, C: ColumnType> Compared<$asked, C::Scalar> for $of<E, C> {
+            type Nulls = C::Nulls;
 
-    fn compared(self) -> Expr {
-        self.into()
-    }
+            fn compared(self) -> Expr {
+                self.into()
+            }
+        }
+    )+};
 }
 
-impl<E, C: ColumnType> Compared<E, C::Scalar> for Expression<E, C> {
-    type Nulls = C::Nulls;
-
-    fn compared(self) -> Expr {
-        self.into()
-    }
-}
+// What is asked of rows takes a column of theirs, which the text of a filtered sum names.
+of_a_row!(Column: E, Expression: E, Column: Rows<E>, Expression: Rows<E>);
 
 /// A range of what `within` takes for a `T`. It says the one type its ends have, which a
 /// range of borrows leaves open to `RangeBounds`.

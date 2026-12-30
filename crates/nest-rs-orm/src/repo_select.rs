@@ -2,13 +2,15 @@
 
 use std::marker::PhantomData;
 
-use nest_rs_authz::Action;
 use nest_rs_database::__private::{
-    Condition, Criteria, Entity, Is, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs, Relation,
-    RelationKind, RowCount, RowFilter, SoftDeletable, Statement, UnitTurn, keyed,
+    Condition, Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs,
+    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn, keyed,
 };
 
 use crate::error::RepoError;
+use crate::repo_aggregate::RepoAggregate;
+use crate::repo_group_by::RepoGroupBy;
+use crate::repo_rows::RepoRows;
 use crate::repo_scope::RepoScope;
 
 /// The rows of `E` that [`Repo`](crate::repo::Repo) lets through, narrowed, put in an order and
@@ -35,41 +37,125 @@ use crate::repo_scope::RepoScope;
 /// ```
 #[must_use = "nothing is read until it runs"]
 pub struct RepoSelect<E, R = E> {
-    scope: RepoScope,
-    deleted: bool,
-    asked: Criteria,
+    rows: RepoRows,
     read: ReadAs<R>,
     of: PhantomData<fn() -> E>,
+}
+
+impl<E, R> Clone for RepoSelect<E, R> {
+    fn clone(&self) -> Self {
+        Self {
+            rows: self.rows.clone(),
+            read: self.read.clone(),
+            of: PhantomData,
+        }
+    }
 }
 
 impl<E: Entity> RepoSelect<E> {
     pub(crate) fn new(scope: RepoScope) -> Self {
         Self {
-            scope,
-            // A delete erases a row a soft delete stamped too.
-            deleted: matches!(scope, RepoScope::Caller(Action::Delete)),
-            asked: Criteria::default(),
+            rows: RepoRows::new(E::info(), scope),
             read: ReadAs::new(E::read),
             of: PhantomData,
         }
     }
 
     /// The same rows, and the ones a soft delete stamped.
-    pub(crate) fn with_deleted(self) -> Self
+    pub(crate) fn with_deleted(mut self) -> Self
     where
         E: SoftDeletable,
     {
-        Self {
-            deleted: true,
-            ..self
-        }
+        self.rows.deleted = true;
+        self
+    }
+
+    /// `values` of each row, in the place of the row: a column, an `expression!`, or a tuple of two to
+    /// eight of them. All else stands, the order, the bounds and what `with` adds, after the values.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     title: String,
+    ///     body: String,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let list = Repo::<Post>::unscoped().select((Post::id, Post::title));
+    /// let list: Vec<(i64, String)> = list.order_by(Post::id.desc()).limit(20).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn select<V: Selectable<E>>(self, values: V) -> RepoSelect<E, V::Value> {
+        self.reading(|asked, _| asked.select::<E, V>(values))
+    }
+
+    /// What the rows it asks for add up to, those within its bounds alone: an aggregate of a column
+    /// or of an expression, or a tuple of two to eight of them. What each is where there is no row,
+    /// [`Rows`] says.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::Decimal;
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Order {
+    ///     id: i64,
+    ///     total: Decimal,
+    ///     paid: bool,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let paid = Repo::<Order>::unscoped().filter(Order::paid.eq(true));
+    /// let (orders, total): (i64, Option<Decimal>) = paid
+    ///     .aggregate((Order::id.count(), Order::total.sum()))
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn aggregate<V: Selectable<Rows<E>>>(self, values: V) -> RepoAggregate<V::Value> {
+        let mut asked = Criteria::new();
+        let read = asked.select::<Rows<E>, V>(values);
+        RepoAggregate::of(self.rows, asked, read)
+    }
+
+    /// A row for each group of those it asks for, the ones holding the same `keys`: a column, an
+    /// expression, or a tuple of two to eight of them, which it answers. [`RepoGroupBy`] says what
+    /// each group answers beside them, and which groups.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     author_id: i64,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let by_author = Repo::<Post>::unscoped().group_by(Post::author_id);
+    /// let by_author: Vec<(i64, i64)> = by_author.with(Post::id.count()).all().await?;
+    /// // Each author of a post once.
+    /// let authors: Vec<i64> = Repo::<Post>::unscoped().group_by(Post::author_id).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+        RepoGroupBy::new(self.rows, keys)
     }
 }
 
 impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// Each row, and beside it what `member` adds to it: the one row a relation reaches, as an
     /// `Option`, or a `Vec` of those one reaches, each a row or a row and what was added to it in
-    /// its turn.
+    /// its turn; or the value an `expression!` computes of it, which a window computes over the rows
+    /// the others ask for, their bounds left out.
     ///
     /// The rows, their number and their order are the same with it and without: a related row that is
     /// deleted, that its caller may not read or that is not there is `None`, or is not in the list,
@@ -109,15 +195,18 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn with<M: Lengthens<R>>(mut self, member: M) -> RepoSelect<E, M::Row>
-    where
-        M::Of: Is<E>,
-    {
-        let read = member.lengthen(self.read, &mut self.asked);
+    pub fn with<M: Lengthens<E, R>>(self, member: M) -> RepoSelect<E, M::Row> {
+        self.reading(|asked, read| member.lengthen(read, asked))
+    }
+
+    /// The same rows, each read as `read` says, what it asks for being asked.
+    fn reading<V>(
+        mut self,
+        read: impl FnOnce(&mut Criteria, ReadAs<R>) -> ReadAs<V>,
+    ) -> RepoSelect<E, V> {
+        let read = read(&mut self.rows.asked, self.read);
         RepoSelect {
-            scope: self.scope,
-            deleted: self.deleted,
-            asked: self.asked,
+            rows: self.rows,
             read,
             of: PhantomData,
         }
@@ -158,59 +247,91 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         P: Entity,
         K: RelationKind<To: OfSelect<E>>,
     {
-        self.asked.of(relation, parent);
+        self.rows.asked.of(relation, parent);
         self
     }
 
     /// The rows that meet `condition` too, whatever the filters before it.
     pub fn filter(mut self, condition: Condition<E>) -> Self {
-        self.asked.filter(condition);
+        self.rows.asked.filter(condition);
         self
     }
 
     /// The rows in `order`, those it leaves equal in the orders after it, then by the key,
     /// so that two reads answer one order.
     pub fn order_by<N: NullsSaid>(mut self, order: OrderBy<E, N>) -> Self {
-        self.asked.order_by(order);
+        self.rows.asked.order_by(order);
         self
     }
 
     /// At most `limit` rows; `None` for all of them.
     pub fn limit(mut self, limit: impl RowCount) -> Self {
-        self.asked.limit(limit.rows());
+        self.rows.asked.limit(limit.rows());
         self
     }
 
     /// Past the first `offset` rows; `None` for none skipped.
     pub fn offset(mut self, offset: impl RowCount) -> Self {
-        self.asked.offset(offset.rows());
+        self.rows.asked.offset(offset.rows());
         self
     }
 
-    fn filtered(&self) -> Result<RowFilter, RepoError> {
-        let filter = self.scope.filter(E::info())?;
-        Ok(match self.deleted {
-            true => filter.with_deleted(),
-            false => filter,
-        })
+    /// How many rows [`all`](Self::all) would answer, its bounds counted in. What is asked of each
+    /// beside them is not, and asks nothing of who reads.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Post {
+    ///     id: i64,
+    ///     draft: bool,
+    /// }
+    ///
+    /// # async fn read() -> Result<(), RepoError> {
+    /// let drafts = Repo::<Post>::unscoped().filter(Post::draft.eq(true));
+    /// let total: u64 = drafts.clone().count().await?;
+    /// let page: Vec<Post> = drafts.order_by(Post::id.desc()).limit(20).all().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn count(mut self) -> RepoAggregate<u64> {
+        self.rows.asked.bare();
+        RepoAggregate::count(self.rows)
+    }
+
+    /// Whether [`all`](Self::all) would answer a row, as [`count`](Self::count) says how many.
+    ///
+    /// ```
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct User {
+    ///     id: i64,
+    ///     email: String,
+    /// }
+    ///
+    /// # async fn taken(email: String) -> Result<bool, RepoError> {
+    /// let of_it = Repo::<User>::unscoped().filter(User::email.eq(email));
+    /// of_it.exists().await
+    /// # }
+    /// ```
+    pub fn exists(mut self) -> RepoAggregate<bool> {
+        self.rows.asked.bare();
+        RepoAggregate::exists(self.rows)
     }
 
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
-        Ok(Statement::rows(E::info(), self.filtered()?, self.asked))
-    }
-
-    /// The same, and how its answer is read: none where no row answers it whatever the table holds.
-    fn answerable(self) -> Result<Option<(Statement, ReadAs<R>)>, RepoError> {
-        let filter = self.filtered()?;
-        let answerable = !filter.is_never();
-        Ok(answerable.then(|| (Statement::rows(E::info(), filter, self.asked), self.read)))
+        self.rows.statement(None)
     }
 
     /// Every row it reads.
     pub async fn all(self) -> Result<Vec<R>, RepoError> {
-        Box::pin(self.run()).await
+        Box::pin(self.rows.all(None, self.read)).await
     }
 
     /// The first row it reads.
@@ -224,29 +345,20 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         Box::pin(self.run_keyed(id)).await
     }
 
-    async fn run(self) -> Result<Vec<R>, RepoError> {
-        let mut turn = UnitTurn::to_read().await?;
-        let Some((statement, read)) = self.answerable()? else {
-            return Ok(Vec::new());
-        };
-        let lease = turn.lease().await?;
-        Ok(lease.answered(statement, |row| read.read(row)).await?)
-    }
-
     async fn run_first(mut self) -> Result<Option<R>, RepoError> {
-        self.asked.one();
-        Ok(self.run().await?.pop())
+        self.rows.asked.one();
+        Ok(self.rows.all(None, self.read).await?.pop())
     }
 
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
-        self.asked.filter(keyed::<E>(id));
+        self.rows.asked.filter(keyed::<E>(id));
         let mut turn = UnitTurn::to_read().await?;
-        let Some((statement, read)) = self.answerable()? else {
+        let Some(statement) = self.rows.answerable(None)? else {
             return Ok(None);
         };
         let lease = turn.lease().await?;
         Ok(lease
-            .one(statement, E::info(), |row| read.read(row))
+            .one(statement, E::info(), |row| self.read.read(row))
             .await?)
     }
 }

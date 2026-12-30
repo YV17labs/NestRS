@@ -5,12 +5,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use nest_rs_authz::__private::{
-    pinned_columns, read_by_each, row_condition, visitors_read_unnamed, written_rows,
+    pinned_columns, read_by_each, row_condition, visitors_read_unnamed, withheld_columns,
+    written_rows,
 };
 use nest_rs_authz::{Ability, Action, current_ability};
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    Changeset, ColumnName, EntityInfo, ErasedCondition, Reference, RowFilter, Value,
+    AskedColumns, Changeset, ColumnName, Criteria, EntityInfo, ErasedCondition, Reference,
+    RowFilter, Value,
 };
 use nest_rs_database::{ExecutorScope, current_executor_scope};
 
@@ -26,12 +28,37 @@ pub(crate) enum RepoScope {
 }
 
 impl RepoScope {
-    /// The live rows of `entity` it reaches in the unit running here.
-    pub(crate) fn filter(self, entity: &'static EntityInfo) -> Result<RowFilter, RepoError> {
+    /// The live rows of `entity` it reaches in the unit running here, of which its statement asks
+    /// what each of `asked` does.
+    pub(crate) fn filter<'a>(
+        self,
+        entity: &'static EntityInfo,
+        asked: impl IntoIterator<Item = &'a Criteria>,
+    ) -> Result<RowFilter, RepoError> {
+        match self {
+            Self::Caller(_) => {
+                let every = AskedColumns::default();
+                let every = asked
+                    .into_iter()
+                    .fold(every, |all, one| all.asking(entity, one));
+                self.reaching(entity, &every)
+            }
+            Self::Everyone => Ok(RowFilter::unscoped()),
+        }
+    }
+
+    /// The same, its statement asking for the columns of `asked`.
+    pub(crate) fn reaching(
+        self,
+        entity: &'static EntityInfo,
+        asked: &AskedColumns,
+    ) -> Result<RowFilter, RepoError> {
         let Self::Caller(action) = self else {
             return Ok(RowFilter::unscoped());
         };
-        Ok(RowFilter::scoped(reached(action, entity)?, readable))
+        refuse_withheld(asked)?;
+        let reached = RowFilter::scoped(reached(action, entity)?, readable);
+        Ok(read_too(action, reached, entity, asked))
     }
 
     /// The rows the same caller reaches by `action`.
@@ -62,17 +89,8 @@ impl RepoScope {
             Some(ability) => written_rows(&ability, action, entity, columns, readable),
             None => Ok(None),
         };
-        let reached = reached.map_err(|columns| {
-            let columns = names(&columns);
-            tracing::warn!(
-                target: ORM,
-                entity = %entity.table,
-                action = action.as_str(),
-                columns = columns.join(","),
-                "access denied — a column the caller's grants withhold",
-            );
-            RepoError::forbidden(columns)
-        })?;
+        let reached = reached
+            .map_err(|columns| RepoError::forbidden(withholding(action, entity, &columns)))?;
         if reached.is_none() {
             denying_all_rows(action, entity);
         }
@@ -81,19 +99,29 @@ impl RepoScope {
     }
 
     /// The rows of `entity` that `changes` may be written to, as [`writing`](Self::writing) says,
-    /// refused where its values alone put a row out of its caller's scope: sent, it would meet the
-    /// unique keys first, and tell of one held there.
+    /// of which its statement asks what `asked` does and what the changes are computed from. Refused
+    /// where its values alone put a row out of its caller's scope: sent, it would meet the unique
+    /// keys first, and tell of one held there.
     pub(crate) fn changing(
         self,
         entity: &'static EntityInfo,
         changes: &Changeset,
+        asked: &Criteria,
     ) -> Result<Option<RowFilter>, RepoError> {
+        let Self::Caller(action) = self else {
+            return Ok(Some(RowFilter::unscoped()));
+        };
+        let asked = AskedColumns::of(entity, asked).and(entity, changes);
+        refuse_withheld(&asked)?;
         let columns = changes.columns();
-        let reached = self.writing(entity, &columns)?;
-        match &reached {
-            Some(reached) if reached.excludes(changes) => Err(self.outside(entity, &columns)),
-            _ => Ok(reached),
+        let Some(reached) = self.writing(entity, &columns)? else {
+            return Ok(None);
+        };
+        if reached.excludes(changes) {
+            return Err(self.outside(entity, &columns));
         }
+        let reached = read_too(action, reached, entity, &asked);
+        Ok(Some(reached).filter(|reached| !reached.is_never()))
     }
 
     /// What the grants of its caller fill of a fresh row of `entity`: the columns marked for it,
@@ -233,6 +261,52 @@ impl RepoScope {
 /// `columns` as the table names them.
 fn names(columns: &[ColumnName]) -> Vec<String> {
     columns.iter().map(ToString::to_string).collect()
+}
+
+/// Refuse the columns of `asked` that a grant of the caller's to read leaves out: which rows a
+/// statement answers, and in which order, tells what one holds.
+fn refuse_withheld(asked: &AskedColumns) -> Result<(), RepoError> {
+    let Some(ability) = (!asked.is_empty()).then(current_ability).flatten() else {
+        return Ok(());
+    };
+    let mut withheld: Vec<String> = Vec::new();
+    for (entity, columns) in asked.by_entity() {
+        let columns = withheld_columns(&ability, entity, columns);
+        if !columns.is_empty() {
+            withheld.extend(withholding(Action::Read, entity, &columns));
+        }
+    }
+    match withheld.is_empty() {
+        true => Ok(()),
+        false => Err(RepoError::forbidden(withheld)),
+    }
+}
+
+/// Of the rows of `entity` that `action` has `reached`, those its caller may read too, where
+/// `asked` asks for more of them than their key.
+fn read_too(
+    action: Action,
+    reached: RowFilter,
+    entity: &'static EntityInfo,
+    asked: &AskedColumns,
+) -> RowFilter {
+    if action == Action::Read || reached.is_never() || !asked.past_key(entity) {
+        return reached;
+    }
+    reached.also(readable(entity))
+}
+
+/// Say that a grant of the caller's withholds `columns` of `entity` from `action`, and name them.
+fn withholding(action: Action, entity: &'static EntityInfo, columns: &[ColumnName]) -> Vec<String> {
+    let columns = names(columns);
+    tracing::warn!(
+        target: ORM,
+        entity = %entity.table,
+        action = action.as_str(),
+        columns = columns.join(","),
+        "access denied — a column the caller's grants withhold",
+    );
+    columns
 }
 
 /// What a row of an entity a relation reaches is held to: what its caller may read.

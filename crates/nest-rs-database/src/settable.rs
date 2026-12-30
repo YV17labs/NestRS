@@ -102,7 +102,7 @@ where
 }
 
 macro_rules! told_apart {
-    ($($(#[$doc:meta])* $name:ident: $nullable:expr, $nulls:ty;)+) => {$(
+    ($($(#[$doc:meta])* $name:ident: $nullable:expr, $nulls:ty, $of_no_row:ty;)+) => {$(
         $(#[$doc])*
         #[derive(Clone)]
         pub struct $name<T>(T);
@@ -111,6 +111,7 @@ macro_rules! told_apart {
             type Scalar = T::Scalar;
             const NULLABLE: bool = $nullable;
             type Nulls = $nulls;
+            type OfNoRow = $of_no_row;
 
             fn into_value(self) -> Value {
                 self.0.into_value()
@@ -125,11 +126,14 @@ macro_rules! told_apart {
 
 told_apart! {
     /// The type of a column an insert alone sets: the key, and the three dates.
-    Kept: T::NULLABLE, T::Nulls;
+    Kept: T::NULLABLE, T::Nulls, T::OfNoRow;
     /// The type of a column of the key that says whose a row is, `tenant` or `granted`: an insert
     /// alone sets it, its caller's own among them, whose grants may leave it open.
-    Whose: T::NULLABLE, T::Nulls;
+    Whose: T::NULLABLE, T::Nulls, T::OfNoRow;
     /// The type of a member of a group under an `Option`: its column is null where the group is
     /// missing, and it is set to what a `T` is, since no read answers a group in part.
-    InGroup: true, Unsaid;
+    InGroup: true, Unsaid, Unsaid;
+    /// The type of what rows add up to, a `T` where there is one of them, and null where there is
+    /// none.
+    OfRows: T::NULLABLE, T::Nulls, Unsaid;
 }

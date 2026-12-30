@@ -1,0 +1,310 @@
+error[E0277]: `nest_rs_database::__private::Column<Order, i64>` is neither grouped nor aggregated
+  --> tests/integration/diagnostics/database/group_refused.rs:35:43
+   |
+35 |     orders().group_by(Order::status).with(Order::total);
+   |                                      ---- ^^^^^^^^^^^^ a group holds several of them
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::Aggregated<Order, Status>` is not implemented for `nest_rs_database::__private::Column<Order, i64>`
+   = note: write `.sum()` or `.max()` of it, or add it to `.group_by(…)`
+   = note: a group is no row, and has no relation
+note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::with`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
+...
+   |     pub fn with<A: Aggregated<E, R>>(mut self, aggregate: A) -> RepoGroupBy<E, A::Row> {
+   |                    ^^^^^^^^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::with`
+
+error[E0277]: `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>` is neither grouped nor aggregated
+  --> tests/integration/diagnostics/database/group_refused.rs:36:43
+   |
+36 |     orders().group_by(Order::status).with(Order::user);
+   |                                      ---- ^^^^^^^^^^^ a group holds several of them
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::Aggregated<Order, Status>` is not implemented for `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>`
+   = note: write `.sum()` or `.max()` of it, or add it to `.group_by(…)`
+   = note: a group is no row, and has no relation
+note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::with`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
+...
+   |     pub fn with<A: Aggregated<E, R>>(mut self, aggregate: A) -> RepoGroupBy<E, A::Row> {
+   |                    ^^^^^^^^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::with`
+
+error[E0277]: `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<User>, i64>` is neither grouped nor aggregated
+  --> tests/integration/diagnostics/database/group_refused.rs:37:43
+   |
+37 |     orders().group_by(Order::status).with(User::id.count());
+   |                                      ---- ^^^^^^^^^^^^^^^^ a group holds several of them
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = note: write `.sum()` or `.max()` of it, or add it to `.group_by(…)`
+   = note: a group is no row, and has no relation
+help: the trait `Aggregated<Order, Status>` is not implemented for `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<User>, i64>`
+      but trait `Aggregated<User, Status>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | / impl<E, T: ColumnType, R> Aggregated<E, R> for Expression<Rows<E>, T>
+   | | where
+   | |     R: RowWith<<T::Nulls as Nulls>::Of<T::Scalar>> + 'static,
+   | |_____________________________________________________________^
+   = help: for that trait implementation, expected `User`, found `Order`
+note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::with`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
+...
+   |     pub fn with<A: Aggregated<E, R>>(mut self, aggregate: A) -> RepoGroupBy<E, A::Row> {
+   |                    ^^^^^^^^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::with`
+
+error[E0277]: a `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>` is no key of a group of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:38:23
+   |
+38 |     orders().group_by(Order::user);
+   |              -------- ^^^^^^^^^^^ no key of a group of `Order`
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::Groupable<Order>` is not implemented for `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>`
+   = note: a key is a column, an expression, or a tuple of up to eight of them
+   = help: the following other types implement trait `nest_rs_database::__private::Groupable<E>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::group_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity> RepoSelect<E> {
+...
+   |     pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+   |                        ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::group_by`
+
+error[E0277]: a `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>` is no value of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:38:14
+   |
+38 |     orders().group_by(Order::user);
+   |              ^^^^^^^^ no value of `Order`
+   |
+   = help: the trait `nest_rs_database::__private::Selectable<Order>` is not implemented for `nest_rs_database::__private::Relation<Order, nest_rs_database::__private::BelongsTo<User>, User>`
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+   = help: the following other types implement trait `nest_rs_database::__private::Selectable<E>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
+
+error[E0277]: a `nest_rs_database::__private::Column<User, std::string::String>` is no key of a group of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:39:23
+   |
+39 |     orders().group_by(User::name);
+   |              -------- ^^^^^^^^^^ no key of a group of `Order`
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = note: a key is a column, an expression, or a tuple of up to eight of them
+help: the trait `Groupable<Order>` is not implemented for `nest_rs_database::__private::Column<User, std::string::String>`
+      but trait `Groupable<User>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType<Scalar: Ordered>> Groupable<E> for Column<E, T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `User`, found `Order`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::group_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity> RepoSelect<E> {
+...
+   |     pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+   |                        ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::group_by`
+
+error[E0277]: a `nest_rs_database::__private::Column<User, std::string::String>` is no value of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:39:14
+   |
+39 |     orders().group_by(User::name);
+   |              ^^^^^^^^ no value of `Order`
+   |
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+help: the trait `Selectable<Order>` is not implemented for `nest_rs_database::__private::Column<User, std::string::String>`
+      but trait `Selectable<User>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType> Selectable<E> for Column<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `User`, found `Order`
+
+error[E0277]: a `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<Order>, nest_rs_database::__private::OfRows<i64>>` is no key of a group of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:40:23
+   |
+40 |     orders().group_by(Order::total.sum());
+   |              -------- ^^^^^^^^^^^^^^^^^^ no key of a group of `Order`
+   |              |
+   |              required by a bound introduced by this call
+   |
+   = note: a key is a column, an expression, or a tuple of up to eight of them
+help: the trait `Groupable<Order>` is not implemented for `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<Order>, nest_rs_database::__private::OfRows<i64>>`
+      but trait `Groupable<nest_rs_database::__private::Rows<Order>>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType<Scalar: Ordered>> Groupable<E> for Expression<E, T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `nest_rs_database::__private::Rows<Order>`, found `Order`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::group_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity> RepoSelect<E> {
+...
+   |     pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+   |                        ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::group_by`
+help: consider removing this method call, as the receiver has type `nest_rs_database::__private::Column<Order, i64>` and `nest_rs_database::__private::Column<Order, i64>: nest_rs_database::__private::Groupable<Order>` trivially holds
+   |
+40 -     orders().group_by(Order::total.sum());
+40 +     orders().group_by(Order::total);
+   |
+
+error[E0277]: a `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<Order>, nest_rs_database::__private::OfRows<i64>>` is no value of `Order`
+  --> tests/integration/diagnostics/database/group_refused.rs:40:14
+   |
+40 |     orders().group_by(Order::total.sum());
+   |              ^^^^^^^^ no value of `Order`
+   |
+   = note: `select` takes a column, an expression, or a tuple of up to eight of them; `aggregate` takes aggregates, `Order::total.sum()`
+help: the trait `Selectable<Order>` is not implemented for `nest_rs_database::__private::Expression<nest_rs_database::__private::Rows<Order>, nest_rs_database::__private::OfRows<i64>>`
+      but trait `Selectable<nest_rs_database::__private::Rows<Order>>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/selectable.rs
+   |
+   | impl<E, T: ColumnType> Selectable<E> for Expression<E, T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `nest_rs_database::__private::Rows<Order>`, found `Order`
+
+error[E0277]: a `Secret<std::string::String>` is compared for equality alone
+  --> tests/integration/diagnostics/database/group_refused.rs:41:23
+   |
+41 |     orders().group_by(Order::pin);
+   |                       ^^^^^^^^^^ an order of it would tell it letter by letter
+   |
+   = help: the trait `nest_rs_database::__private::Ordered` is not implemented for `Secret<std::string::String>`
+   = note: ask `.eq(...)`, `.is_in(...)` or `.is_null()`
+   = help: the following other types implement trait `nest_rs_database::__private::Ordered`:
+             IpAddr
+             Status
+             Vec<u8>
+             bool
+             f32
+             f64
+             i16
+             i32
+           and $N others
+   = note: required for `nest_rs_database::__private::Column<Order, Secret<std::string::String>>` to implement `nest_rs_database::__private::Groupable<Order>`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::group_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity> RepoSelect<E> {
+...
+   |     pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+   |                        ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::group_by`
+
+error[E0277]: a `Vec<std::string::String>` is compared for equality alone
+  --> tests/integration/diagnostics/database/group_refused.rs:42:23
+   |
+42 |     orders().group_by(Order::tags);
+   |                       ^^^^^^^^^^^ an order of it would tell it letter by letter
+   |
+   = help: the trait `nest_rs_database::__private::Ordered` is not implemented for `Vec<std::string::String>`
+   = note: ask `.eq(...)`, `.is_in(...)` or `.is_null()`
+help: the trait `nest_rs_database::__private::Ordered` is implemented for `Vec<u8>`
+  --> $WORKSPACE/crates/nest-rs-database/src/value.rs
+   |
+   |           impl Ordered for $rust {}
+   |           ^^^^^^^^^^^^^^^^^^^^^^
+...
+   | / scalars! {
+   | |     Uuid => Uuid,
+   | |     String => Text,
+   | |     i8 => SmallInt,
+...  |
+   | |     LocalDateTime => LocalDateTime,
+   | | }
+   | |_- in this macro invocation
+   = note: required for `nest_rs_database::__private::Column<Order, Vec<std::string::String>>` to implement `nest_rs_database::__private::Groupable<Order>`
+note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E>::group_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
+   |
+   | impl<E: Entity> RepoSelect<E> {
+...
+   |     pub fn group_by<K: Groupable<E>>(self, keys: K) -> RepoGroupBy<E, K::Value> {
+   |                        ^^^^^^^^^^^^ required by this bound in `RepoSelect::<E>::group_by`
+   = note: this error originates in the macro `scalars` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/group_refused.rs:44:24
+   |
+44 |     by_status().having(Order::total.gt(1));
+   |                 ------ ^^^^^^^^^^^^^^^^^^ expected `Condition<Rows<Order>>`, found `Condition<Order>`
+   |                 |
+   |                 arguments to this method are incorrect
+   |
+   = note: expected struct `Condition<nest_rs_database::__private::Rows<Order>>`
+              found struct `Condition<Order>`
+note: method defined here
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   |     pub fn having(mut self, condition: Condition<Rows<E>>) -> Self {
+   |            ^^^^^^
+
+error[E0277]: the column may be null — say `.nulls_first()` or `.nulls_last()`
+  --> tests/integration/diagnostics/database/group_refused.rs:45:26
+   |
+45 |     by_status().order_by(Order::discount.sum().desc());
+   |                 -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing says where its nulls go
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+   = help: the trait `nest_rs_database::__private::NullsSaid` is not implemented for `nest_rs_database::__private::Unsaid`
+note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::order_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
+...
+   |     pub fn order_by<G: Grouped<E>, N: NullsSaid>(mut self, order: OrderBy<G, N>) -> Self {
+   |                                       ^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::order_by`
+
+error[E0277]: an order of `User` puts no group of `Order` in order
+  --> tests/integration/diagnostics/database/group_refused.rs:46:26
+   |
+46 |     by_status().order_by(User::id.asc());
+   |                 -------- ^^^^^^^^^^^^^^ of another entity
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+help: the trait `nest_rs_database::__private::Grouped<Order>` is not implemented for `User`
+  --> tests/integration/diagnostics/database/group_refused.rs:28:1
+   |
+28 | pub struct User {
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `nest_rs_orm::__private::RepoGroupBy::<E, R>::order_by`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo_group_by.rs
+   |
+   | impl<E: Entity, R: Send + 'static> RepoGroupBy<E, R> {
+...
+   |     pub fn order_by<G: Grouped<E>, N: NullsSaid>(mut self, order: OrderBy<G, N>) -> Self {
+   |                        ^^^^^^^^^^ required by this bound in `RepoGroupBy::<E, R>::order_by`
+
+error[E0277]: nothing more can be added to a `(Status, i64, i64, i64, i64, nest_rs_database::__private::Decimal, i64, i64, i64)`
+  --> tests/integration/diagnostics/database/group_refused.rs:57:11
+   |
+57 |     eight.with(Order::total.avg());
+   |           ^^^^ one member too many, or on rows that take none
+   |
+   = help: the trait `nest_rs_database::__private::RowWith<nest_rs_database::__private::Decimal>` is not implemented for `(Status, i64, i64, i64, i64, nest_rs_database::__private::Decimal, i64, i64, i64)`
+   = note: a row takes eight members: read a ninth with a second select
+   = help: the following other types implement trait `nest_rs_database::__private::RowWith<N>`:
+             (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
+
+error[E0599]: no method named `group_by` found for struct `nest_rs_orm::__private::RepoSelect<Order, (Order, std::option::Option<User>)>` in the current scope
+  --> tests/integration/diagnostics/database/group_refused.rs:58:32
+   |
+58 |     orders().with(Order::user).group_by(Order::status);
+   |                                ^^^^^^^^ method not found in `nest_rs_orm::__private::RepoSelect<Order, (Order, std::option::Option<User>)>`
+   |
+   = note: the method was found for `nest_rs_orm::__private::RepoSelect<E>`

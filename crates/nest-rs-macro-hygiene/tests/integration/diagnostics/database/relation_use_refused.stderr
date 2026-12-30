@@ -1,65 +1,59 @@
-error[E0277]: this belongs to `Comment`, and the rows it is added to are `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:33:18
+error[E0277]: a `nest_rs::database::__private::Relation<Comment, nest_rs::database::__private::BelongsTo<Post>, Post>` adds nothing to rows of `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:33:13
    |
 33 |     posts().with(Comment::post);
-   |             ---- ^^^^^^^^^^^^^ declared by `Comment`, not by `Post`
-   |             |
-   |             required by a bound introduced by this call
+   |             ^^^^ adds nothing here
    |
-help: the trait `nest_rs::database::__private::Is<Post>` is not implemented for `Comment`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:25:1
+   = note: `with` takes a relation `Post` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+help: the trait `Adds<Post>` is not implemented for `nest_rs::database::__private::Relation<Comment, nest_rs::database::__private::BelongsTo<Post>, Post>`
+      but trait `Adds<Comment>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/row_with.rs
    |
-25 | pub struct Comment {
-   | ^^^^^^^^^^^^^^^^^^
-   = note: a relation is added to rows of the entity that declares it: `User::posts` to users, `Post::tags` inside it, `User::posts.with(Post::tags)`
-note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::with`
-  --> $WORKSPACE/crates/nest-rs-orm/src/repo_select.rs
-   |
-   | impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
-...
-   |     pub fn with<M: Lengthens<R>>(mut self, member: M) -> RepoSelect<E, M::Row>
-   |     where
-   |         M::Of: Is<E>,
-   |                ^^^^^ required by this bound in `RepoSelect::<E, R>::with`
+   | impl<E: Entity, K: RelationKind, R: Send + 'static> Adds<E> for Relation<E, K, R> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Comment`, found `Post`
+   = note: required for `nest_rs::database::__private::Relation<Comment, nest_rs::database::__private::BelongsTo<Post>, Post>` to implement `nest_rs::database::__private::Lengthens<Post, Post>`
 
-error[E0277]: this belongs to `Comment`, and the rows it is added to are `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:34:59
+error[E0277]: a `nest_rs::database::__private::Relation<User, nest_rs::database::__private::HasMany<Post>, Post>` adds nothing to rows of `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:34:54
    |
-34 |     Repo::<Comment>::scoped(Read).with(Comment::post.with(Comment::post));
-   |                                                      ---- ^^^^^^^^^^^^^ declared by `Comment`, not by `Post`
-   |                                                      |
-   |                                                      required by a bound introduced by this call
+34 |     Repo::<Comment>::scoped(Read).with(Comment::post.with(User::posts));
+   |                                                      ^^^^ adds nothing here
    |
-help: the trait `nest_rs::database::__private::Is<Post>` is not implemented for `Comment`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:25:1
+   = note: `with` takes a relation `Post` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+help: the trait `Adds<Post>` is not implemented for `nest_rs::database::__private::Relation<User, nest_rs::database::__private::HasMany<Post>, Post>`
+      but trait `Adds<User>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/row_with.rs
    |
-25 | pub struct Comment {
-   | ^^^^^^^^^^^^^^^^^^
-   = note: a relation is added to rows of the entity that declares it: `User::posts` to users, `Post::tags` inside it, `User::posts.with(Post::tags)`
-note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>::with`
-  --> $WORKSPACE/crates/nest-rs-database/src/relation.rs
-   |
-   | impl<E, K: RelationKind, R: 'static> Relation<E, K, R> {
-...
-   |     pub fn with<M: Lengthens<R>>(mut self, member: M) -> Relation<E, K, M::Row>
-   |     where
-   |         M::Of: Is<K::To>,
-   |                ^^^^^^^^^ required by this bound in `Relation::<E, K, R>::with`
+   | impl<E: Entity, K: RelationKind, R: Send + 'static> Adds<E> for Relation<E, K, R> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `User`, found `Post`
+   = note: required for `nest_rs::database::__private::Relation<User, nest_rs::database::__private::HasMany<Post>, Post>` to implement `nest_rs::database::__private::Lengthens<Post, Post>`
 
-error[E0277]: a `std::string::String` adds nothing to a row
+error[E0277]: a `std::string::String` adds nothing to rows of `Post`
   --> tests/integration/diagnostics/database/relation_use_refused.rs:35:13
    |
 35 |     posts().with(String::new());
    |             ^^^^ adds nothing here
    |
-   = help: the trait `nest_rs::database::__private::Adds` is not implemented for `std::string::String`
-   = note: `with` takes a relation, `User::posts`
-   = note: required for `std::string::String` to implement `nest_rs::database::__private::Lengthens<Post>`
+   = help: the trait `nest_rs::database::__private::Adds<Post>` is not implemented for `std::string::String`
+   = note: `with` takes a relation `Post` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+   = note: required for `std::string::String` to implement `nest_rs::database::__private::Lengthens<Post, Post>`
+
+error[E0277]: a `nest_rs::database::__private::Column<Post, i64>` adds nothing to rows of `Post`
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:36:13
+   |
+36 |     posts().with(Post::author_id);
+   |             ^^^^ adds nothing here
+   |
+   = help: the trait `nest_rs::database::__private::Adds<Post>` is not implemented for `nest_rs::database::__private::Column<Post, i64>`
+   = note: `with` takes a relation `Post` declares, or what an `expression!` computes of its rows: a row holds its own columns already, which `select` chooses among
+   = note: required for `nest_rs::database::__private::Column<Post, i64>` to implement `nest_rs::database::__private::Lengthens<Post, Post>`
 
 error[E0277]: a `nest_rs::database::__private::BelongsTo<User>` is one row, never a list
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:36:31
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:37:31
    |
-36 |     posts().with(Post::author.limit(3));
+37 |     posts().with(Post::author.limit(3));
    |                               ^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<User>`
    |
    = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
@@ -74,9 +68,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>:
    |            ^^^^^^ required by this bound in `Relation::<E, K, R>::limit`
 
 error[E0277]: a `nest_rs::database::__private::BelongsTo<User>` is one row, never a list
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:37:31
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:38:31
    |
-37 |     posts().with(Post::author.order_by(User::name.asc()));
+38 |     posts().with(Post::author.order_by(User::name.asc()));
    |                               ^^^^^^^^ the trait `nest_rs::database::__private::ToMany` is not implemented for `nest_rs::database::__private::BelongsTo<User>`
    |
    = note: `order_by`, `limit` and `offset` are a `HasMany`'s; the order of a `HasOne` is said where it is declared
@@ -91,9 +85,9 @@ note: required by a bound in `nest_rs::database::__private::Relation::<E, K, R>:
    |            ^^^^^^ required by this bound in `Relation::<E, K, R>::order_by`
 
 error[E0277]: this relation reaches rows of `User`, and the select reads `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:38:16
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:39:16
    |
-38 |     posts().of(Post::author, 1);
+39 |     posts().of(Post::author, 1);
    |             -- ^^^^^^^^^^^^ reaches `User`, not `Post`
    |             |
    |             required by a bound introduced by this call
@@ -115,18 +109,18 @@ note: required by a bound in `nest_rs_orm::__private::RepoSelect::<E, R>::of`
    |                             ^^^^^^^^^^^ required by this bound in `RepoSelect::<E, R>::of`
 
 error[E0271]: type mismatch resolving `<HasMany<Post> as RelationKind>::To == (Post, Option<User>)`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:39:13
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:40:13
    |
-39 |     posts().of(User::posts.with(Post::author), 1);
+40 |     posts().of(User::posts.with(Post::author), 1);
    |             ^^ expected `(Post, Option<User>)`, found `Post`
    |
    = note: expected tuple `(Post, std::option::Option<User>)`
              found struct `Post`
 
 error[E0599]: the method `exists` exists for struct `nest_rs::database::__private::Relation<User, nest_rs::database::__private::HasMany<Post>, (Post, std::option::Option<User>)>`, but its trait bounds were not satisfied
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:40:70
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:41:70
    |
-40 |     Repo::<User>::scoped(Read).filter(User::posts.with(Post::author).exists());
+41 |     Repo::<User>::scoped(Read).filter(User::posts.with(Post::author).exists());
    |                                                                      ^^^^^^ method cannot be called due to unsatisfied trait bounds
    |
   ::: $WORKSPACE/crates/nest-rs-database/src/relation_kind.rs
@@ -138,21 +132,20 @@ error[E0599]: the method `exists` exists for struct `nest_rs::database::__privat
            `<nest_rs::database::__private::HasMany<Post> as nest_rs::database::__private::RelationKind>::To = (Post, std::option::Option<User>)`
 
 error[E0609]: no field `author` on type `Post`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:42:10
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:43:10
    |
-42 |     post.author;
+43 |     post.author;
    |          ^^^^^^ unknown field
    |
    = note: available fields are: `id`, `author_id`
 
 error[E0277]: nothing more can be added to a `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`
-  --> tests/integration/diagnostics/database/relation_use_refused.rs:57:11
+  --> tests/integration/diagnostics/database/relation_use_refused.rs:58:11
    |
-57 |     eight.with(Post::author);
+58 |     eight.with(Post::author);
    |           ^^^^ one member too many, or on rows that take none
    |
    = help: the trait `nest_rs::database::__private::RowWith<std::option::Option<User>>` is not implemented for `(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)`
    = note: a row takes eight members: read a ninth with a second select
    = help: the following other types implement trait `nest_rs::database::__private::RowWith<N>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
-   = note: required for `nest_rs::database::__private::Relation<Post, nest_rs::database::__private::BelongsTo<User>, User>` to implement `nest_rs::database::__private::Lengthens<(Post, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>, std::option::Option<User>)>`

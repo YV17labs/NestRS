@@ -422,12 +422,13 @@ Ours are held to semver from their first release: each design is settled before 
   with their tables, and `Repo` are built: its reads, its writes and its deletes, one row or many, each held to its
   caller's rules, a key a write gives to a row its writer may read, with an upsert in one statement, many rows inserted
   in one call, and `on_delete` over a row kept deleted; its relations, read beside the rows, into rows held or from one
-  parent; and so are migrations drafted from the entities. No app reaches them yet (`the-orm-opens-its-own-pool.md`,
-  `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`,
-  `the-orm-holds-every-row-to-its-caller.md`, `the-orm-loads-its-relations.md`,
-  `a-migration-is-drafted-from-the-entities.md`). Left before an app does: projections, and one migration standing for
-  many others; then views, walks and locks, the outbox and the occurrence lock over this pool, seeders and factories,
-  and rows exposed on the edges; then the change that removes SeaORM. The design:
+  parent; the values a select chooses, computes, adds up and groups; and so are migrations drafted from the entities. No
+  app reaches them yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`,
+  `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
+  `the-orm-loads-its-relations.md`, `the-orm-selects-values.md`, `a-migration-is-drafted-from-the-entities.md`). Left
+  before an app does: one migration standing for many others; then views, walks and locks, the outbox and the occurrence
+  lock over this pool, seeders and factories, and rows exposed on the edges; then the change that removes SeaORM. The
+  design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

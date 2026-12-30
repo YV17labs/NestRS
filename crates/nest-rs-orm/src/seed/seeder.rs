@@ -1,5 +1,5 @@
 //! [`Seeder`] — a provider that writes rows; [`LinkedSeeder`], what `#[seeder]` leaves of one in the
-//! binary; and [`Seeders`], those an app reaches, in their order.
+//! binary; and the ones an app reaches, in their order.
 
 use std::any::TypeId;
 

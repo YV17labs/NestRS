@@ -43,9 +43,13 @@ fn key(name: &str) -> String {
     format!("hashtextextended('{name}', 0)")
 }
 
-/// A database named as the harness names one it created `nanos` after the epoch.
+/// As the harness names a database it created `nanos` after the epoch.
+fn named_at(nanos: u128) -> String {
+    format!("nestrs_ephemeral_{}_{nanos}_test", std::process::id())
+}
+
 async fn made_at(nanos: u128, connection: &DatabaseConnection) -> String {
-    let name = format!("nestrs_ephemeral_{}_{nanos}_test", std::process::id());
+    let name = named_at(nanos);
     run(connection, &format!("CREATE DATABASE {name}")).await;
     name
 }
@@ -54,9 +58,11 @@ async fn made_at(nanos: u128, connection: &DatabaseConnection) -> String {
 async fn a_database_a_session_holds_stands_however_old() {
     let holder = database().await;
     let holder = holder.connection();
-    let old = made_at(1, &holder).await;
-    // From another database than the one the next is made from.
+    let old = named_at(1);
+    // Before it is made, or a test beside this one drops it; and from another database than
+    // the one the next is made from.
     run(&holder, &format!("SELECT pg_advisory_lock({})", key(&old))).await;
+    run(&holder, &format!("CREATE DATABASE {old}")).await;
 
     let _next = database().await;
     assert!(stands(&holder, &old).await, "dropped under its test");

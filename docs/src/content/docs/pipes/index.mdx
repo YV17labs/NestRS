@@ -74,13 +74,45 @@ The check goes down to every value the argument carries: a
 `Json<HashMap<String, CreateUserDto>>` holds each user to `CreateUserDto`'s rules,
 and each field of an `#[input]` is held to those its type declares, at any depth.
 `#[validate(skip)]` on a field runs neither its rules nor those of what it holds;
-a field breaking a rule of its own says that one alone. A rule of your own is a function
+a field breaking a rule of its own says that one alone. A `schema(function = "…")` on the
+struct judges the whole of it, once every field passed. A rule of your own is a function
 `custom(function = "…")` names, returning the `ValidationError` of
 [`nest_rs::pipes::validator`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/validator/index.html).
 
 A password is a `Secret` once decoded: its rules judge the value, and whatever
 serializes the DTO writes `<redacted>`. A `Secret` has no schema of its own, so
 `#[schemars(with = "String")]` names what the wire carries.
+
+### Holding a value of another type
+
+What a field holds is reached through an `Option`, a `Result`, a list, a map's values, a
+pointer, a `Secret`, and a tuple of scalars and of values that declare rules. Anywhere else,
+such as a map's key, a `RefCell` or a tuple holding a `DateTime` beside an address, a type that
+declares rules does not compile: give the value an `#[input]` of its own, or say
+`#[validate(skip)]`. The check reads the type as you wrote it, so an alias naming such a shape
+hides it: write the shape out.
+
+A type that declares no rule cannot be seen into: what it holds comes in unchecked. Say its
+rules, and they run wherever it is held:
+
+| The type | What to write |
+|---|---|
+| a struct | `#[input]`, in place of its serde derives |
+| an enum with a payload | `impl Validate`, each variant answering its payload's `validate()` |
+| a struct with a `#[derive(Validate)]` of its own | `#[input]`, or `nested` on each field that holds rules: the derive runs no other |
+
+```rust title="crates/features/src/orders/dto.rs"
+use nest_rs::pipes::validator::{Validate, ValidationErrors};
+
+impl Validate for Payment {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        match self {
+            Payment::Card(card) => card.validate(),
+            Payment::Cash => Ok(()),
+        }
+    }
+}
+```
 
 ### Reading the refusal
 

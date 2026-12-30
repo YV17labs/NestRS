@@ -1451,12 +1451,15 @@ A developer runs it on their own machine, like every other provider
   nowhere where it was a field, until `#[validate(nested)]` was written on it: leaving it out
   compiled, and let in what the type refuses. An `#[input]`, a `#[config]` and an `#[expose]`d
   entity's inputs now run them at any depth, through an `Option`, a list, a map, a pointer and a
-  tuple, and `#[validate(skip)]` is the line that says they do not. A `Box` around one value is
-  held to its rules as an argument too, and a `context`, which left a struct with rules no edge
-  ran, is refused.
+  tuple, and `#[validate(skip)]` is the line that says they do not. A `Box` or a `Secret`
+  around one value is held to its rules as an argument too. What would run no rule and say
+  nothing does not compile: a value written where nothing reaches it, such as an address in a
+  tuple beside a date, as a field or as an argument, and a `context`. A `schema` judges the
+  whole once every field passed, where it ran before what they hold and could read a value its
+  own rules refuse.
   ([Validating a body](https://nestrs.dev/main/pipes/#validating-a-body))
-  **Breaking**: what a client sent and was let in is refused, and `nested` is a compile error
-  (upgrading, step 51).
+  **Breaking**: what a client sent and was let in is refused, `nested` is a compile error, and
+  a refusal names the field `r#type` as `type` (upgrading, step 51).
 - **A sign-in's cookie is encrypted for your app alone.** It was a token signed with the key
   that signs access tokens, under the same issuer and audience: whoever held it read the
   flow's `state` and PKCE verifier, and a verifier that skips a token's `typ`, as RFC 8725

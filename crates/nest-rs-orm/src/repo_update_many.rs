@@ -5,7 +5,7 @@ use std::pin::Pin;
 
 use nest_rs_database::__private::{
     Changeset, Condition, Criteria, Entity, Lease, NullsSaid, OrderBy, RowCount, Settable,
-    Statement,
+    Statement, Timestamp,
 };
 
 use crate::error::RepoError;
@@ -82,7 +82,7 @@ impl<E: Entity> RepoUpdateMany<E, Set> {
         let (entity, mut changes) = (E::info(), self.changes.clone());
         let reached = self.scope.changing(entity, &changes, &self.asked)?;
         Ok(reached.filter(|_| !changes.is_empty()).map(|reached| {
-            changes.stamp(entity, entity.updated_at);
+            changes.stamp(entity, entity.updated_at, Timestamp::now());
             Statement::update_many(entity, reached, self.asked.clone(), changes)
         }))
     }

@@ -372,3 +372,14 @@ An ability narrowed by another holds both rule sets, never their product
 
 Refused: writing the product of the grants. It grows with each policy, and no bound of it leaves
 the rules what they say.
+
+## 2026-12-30 — the rows of one call are held as each alone is
+
+`insert_many`, its `.or_existing` and its `.or_update` are three more paths to a row, and
+`repo_scope.rs` runs each under two tenants as it does the others. A row of the call is judged by the
+rules its own columns call for, never by its neighbour's, and a key it gives is asked for as one alone
+is. `Forbidden` and `UnknownReference` say the `row` they are of. The line filed for the operator does
+not: a filter reads one constant message.
+
+A third random tester held calls of 0 to 60 rows, whose columns differ, to the loop of `insert` on a copy
+of the database: the same rows but for the keys the database gives, the same refusal of the same row.

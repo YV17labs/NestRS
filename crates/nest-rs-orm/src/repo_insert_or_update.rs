@@ -5,7 +5,7 @@ use std::pin::Pin;
 use nest_rs_authz::Action;
 use nest_rs_database::__private::{
     Changeset, ColumnName, Criteria, EngineError, Entity, EntityInfo, Granted, Lease, RowFilter,
-    RowReader, Settable, Statement, UniqueKey,
+    RowReader, Settable, Statement, Timestamp, UniqueKey,
 };
 
 use crate::error::RepoError;
@@ -53,10 +53,19 @@ pub struct RepoInsertOrUpdate<E, W = Granted> {
 
 impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
     pub(crate) fn new(insert: RepoInsert<E, W>, key: impl UniqueKey<E>) -> Self {
+        Self::saying(insert, key.columns(), None)
+    }
+
+    /// The same, `changes` being what `.set` says, once it said something.
+    pub(crate) fn saying(
+        insert: RepoInsert<E, W>,
+        key: Vec<ColumnName>,
+        changes: Option<Changeset>,
+    ) -> Self {
         Self {
             insert,
-            key: key.columns(),
-            changes: None,
+            key,
+            changes,
         }
     }
 
@@ -76,27 +85,8 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
 
     /// What the row it meets becomes.
     fn changes(&self) -> Changeset {
-        if let Some(said) = &self.changes {
-            return said.clone();
-        }
-        let (kept, mut given) = (kept(E::info()), Changeset::default());
-        for column in self.insert.given.chosen(E::info()) {
-            if !self.key.contains(&column) && !kept.contains(&column) {
-                given.bring(column);
-            }
-        }
-        given
-    }
-
-    /// Whom it updates a row for.
-    fn updating(&self) -> RepoScope {
-        self.insert.scope.by(Action::Update)
-    }
-
-    /// Of the rows `held` asks for, those it updates.
-    fn reached(&self, held: &Criteria, changes: &Changeset) -> Result<RowFilter, RepoError> {
-        let reached = self.updating().changing(E::info(), changes, held)?;
-        Ok(reached.unwrap_or_else(RepoScope::nothing))
+        let brought = || brought(E::info(), &self.key, &self.insert.given.chosen(E::info()));
+        self.changes.clone().unwrap_or_else(brought)
     }
 
     /// The statement that inserts it, or updates the row it meets, for a test to read: the only
@@ -111,8 +101,9 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
             ));
         }
         let (allowed, row) = self.insert.row()?;
-        let met = self.reached(&Criteria::holding(&row, &self.key), &changes)?;
-        changes.stamp(entity, entity.updated_at);
+        let held = Criteria::holding(&row, &self.key);
+        let met = updating(self.insert.scope, entity, &changes, &held)?;
+        changes.stamp(entity, entity.updated_at, Timestamp::now());
         let upsert = Statement::insert_or_update(entity, allowed, row, &self.key, met, changes);
         Ok(upsert)
     }
@@ -125,37 +116,70 @@ impl<E: Entity, W> RepoInsertOrUpdate<E, W> {
                 Insertion::Existing(row) => Upsertion::Updated(row),
             });
         }
-        let (write, entity) = (RepoWrite::begin().await?, E::info());
-        let mut upsert = self.statement()?;
+        let (write, upsert) = (RepoWrite::begin().await?, self.statement()?);
+        write
+            .run(async |lease: &mut Lease| self.sent(lease, upsert).await)
+            .await
+    }
+
+    /// The row `upsert` inserts or updates, or why it does neither.
+    pub(crate) async fn sent(
+        &self,
+        lease: &mut Lease,
+        mut upsert: Statement,
+    ) -> Result<Upsertion<E>, RepoError> {
+        let (entity, scope) = (E::info(), self.insert.scope);
         let read = |row: &mut RowReader<'_>| -> Result<_, EngineError> {
             Ok((E::read(row)?, row.read::<bool>()?, row.is_kept()?))
         };
-        let work = async |lease: &mut Lease| {
-            let asked = upsert.take_references();
-            match lease.one(upsert, entity, read).await? {
-                Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
-                Some((row, false, true)) => Ok(Upsertion::Updated(row)),
-                Some((_, false, false)) => {
-                    Err(self.updating().outside(entity, &self.changes().columns()))
-                }
-                None => {
-                    let keyed = !asked.is_empty();
-                    unwritten(lease, self.insert.scope, entity, asked, None).await?;
-                    if keyed {
-                        let held = Criteria::holding(&self.insert.row()?.1, &self.key);
-                        let met = self.reached(&held, &self.changes())?;
-                        if !hides(entity, met, held, lease).await? {
-                            return Err(lease.lost(LOST).into());
-                        }
-                    }
-                    // The plain insert says which key it broke.
-                    let plain = self.insert.statement()?;
-                    self.insert.sent(lease, plain).await.map(Upsertion::New)
-                }
+        let asked = upsert.take_references();
+        match lease.one(upsert, entity, read).await? {
+            Some((row, true, kept)) => self.insert.kept((row, kept)).map(Upsertion::New),
+            Some((row, false, true)) => Ok(Upsertion::Updated(row)),
+            Some((_, false, false)) => {
+                let scope = scope.by(Action::Update);
+                Err(scope.outside(entity, &self.changes().columns()))
             }
-        };
-        write.run(work).await
+            None => {
+                let keyed = !asked.is_empty();
+                unwritten(lease, scope, entity, asked, None).await?;
+                if keyed {
+                    let held = Criteria::holding(&self.insert.row()?.1, &self.key);
+                    let met = updating(scope, entity, &self.changes(), &held)?;
+                    if !hides(entity, met, held, lease).await? {
+                        return Err(lease.lost(LOST).into());
+                    }
+                }
+                // The plain insert says which key it broke.
+                let plain = self.insert.statement()?;
+                self.insert.sent(lease, plain).await.map(Upsertion::New)
+            }
+        }
     }
+}
+
+/// What the row met by `key` becomes where `.set` says nothing: each of the columns `chosen` for the
+/// one inserted, but those it keeps.
+pub(crate) fn brought(entity: &EntityInfo, key: &[ColumnName], chosen: &[ColumnName]) -> Changeset {
+    let (kept, mut given) = (kept(entity), Changeset::default());
+    for column in chosen {
+        if !key.contains(column) && !kept.contains(column) {
+            given.bring(*column);
+        }
+    }
+    given
+}
+
+/// Of the rows of `entity` that `held` asks for, those that may become what `changes` says, for the
+/// caller an upsert of `scope` inserts for.
+pub(crate) fn updating(
+    scope: RepoScope,
+    entity: &'static EntityInfo,
+    changes: &Changeset,
+    held: &Criteria,
+) -> Result<RowFilter, RepoError> {
+    let met = scope.by(Action::Update).changing(entity, changes, held)?;
+    Ok(met.unwrap_or_else(RepoScope::nothing))
 }
 
 /// The columns of `entity` the row met keeps, whatever the insert gives them: its key, its dates,

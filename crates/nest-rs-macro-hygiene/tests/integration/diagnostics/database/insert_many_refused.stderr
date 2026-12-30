@@ -1,0 +1,135 @@
+error[E0277]: `NewPost` is no row of `Tag` to insert here
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:24:13
+   |
+24 |     let _ = Repo::<Tag>::insert_many([post]);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such row
+   |
+help: the trait `nest_rs::database::__private::IntoNewRow<Tag, nest_rs::database::__private::Granted>` is not implemented for `NewPost`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:17:1
+   |
+17 | #[entity]
+   | ^^^^^^^^^
+   = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says; `NewPost::from(post)` copies a row
+   = note: a row that says its key or a date is inserted by `Repo::<Post>::unscoped()` alone
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert_many`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert_many<N: IntoNewRow<E, Granted>>(
+   |                           ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert_many`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `nest_rs::database::__private::NewRow<Tag, ()>` is no row of `Tag` to insert here
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:28:13
+   |
+28 |     let _ = Repo::<Tag>::insert_many([tag.set(Tag::created_at, then)]);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such row
+   |
+   = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says; `NewPost::from(post)` copies a row
+   = note: a row that says its key or a date is inserted by `Repo::<Post>::unscoped()` alone
+help: the trait `IntoNewRow<Tag, nest_rs::database::__private::Granted>` is not implemented for `nest_rs::database::__private::NewRow<Tag, ()>`
+      but trait `IntoNewRow<Tag, ()>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/new_row.rs
+   |
+   | impl<E, W> IntoNewRow<E, W> for NewRow<E, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `()`, found `nest_rs::database::__private::Granted`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert_many`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert_many<N: IntoNewRow<E, Granted>>(
+   |                           ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert_many`
+
+error[E0277]: `nest_rs::database::__private::NewRow<Tag, ()>` is no row of `Tag` to insert here
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:33:13
+   |
+33 |     let _ = Repo::<Tag>::insert_many([tag]);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such row
+   |
+   = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says; `NewPost::from(post)` copies a row
+   = note: a row that says its key or a date is inserted by `Repo::<Post>::unscoped()` alone
+help: the trait `IntoNewRow<Tag, nest_rs::database::__private::Granted>` is not implemented for `nest_rs::database::__private::NewRow<Tag, ()>`
+      but trait `IntoNewRow<Tag, ()>` is implemented for it
+  --> $WORKSPACE/crates/nest-rs-database/src/new_row.rs
+   |
+   | impl<E, W> IntoNewRow<E, W> for NewRow<E, W> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `()`, found `nest_rs::database::__private::Granted`
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert_many`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert_many<N: IntoNewRow<E, Granted>>(
+   |                           ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert_many`
+
+error[E0308]: mismatched types
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:37:74
+   |
+37 |     let _ = Repo::<Tag>::insert_many([tag.clone().set(Tag::position, 1), tag]);
+   |                                                                          ^^^ expected `NewRow<Tag, _>`, found `NewTag`
+   |
+   = note: expected struct `nest_rs::database::__private::NewRow<Tag, _>`
+              found struct `NewTag`
+
+error[E0277]: a write of `Tag` does not set a `nest_rs::database::__private::Column<Tag, i32>` to a `&str`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:41:17
+   |
+41 |     let _ = tag.set(Tag::position, "first");
+   |                 ^^^ ------------- `nest_rs::database::__private::Column<Tag, i32>` doesn't satisfy the trait bound
+   |                 |
+   |                 no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Tag, _, &str, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Tag, i32>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `NewTag::set`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ required by this bound in `NewTag::set`
+ 9 | pub struct Tag {
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a write of `Tag` does not set a `nest_rs::database::__private::Column<Tag, i32>` to a `nest_rs::database::__private::Expression<Tag, i32>`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:45:43
+   |
+45 |     let _ = Repo::<Tag>::insert_many([tag.set(Tag::position, Tag::position + 1)]);
+   |                                           ^^^ ------------- `nest_rs::database::__private::Column<Tag, i32>` doesn't satisfy the trait bound
+   |                                           |
+   |                                           no such write
+   |
+   = help: the trait `nest_rs::database::__private::Settable<Tag, nest_rs::database::__private::Granted, nest_rs::database::__private::Expression<Tag, i32>, nest_rs::database::__private::Said>` is not implemented for `nest_rs::database::__private::Column<Tag, i32>`
+   = note: a column takes a value of its own type, or one computed as it; `None`, or a column that may be null, goes only where a null may stand
+   = note: the key, but a column of it marked `tenant` or `granted`, and `created_at`, `updated_at` and `deleted_at` are set by an insert of `Repo::<Post>::unscoped()` alone; an insert computes nothing from a row, and gives a document whole; no write sets what the database computes
+note: required by a bound in `NewTag::set`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:8:1
+   |
+ 8 | #[entity]
+   | ^^^^^^^^^ required by this bound in `NewTag::set`
+ 9 | pub struct Tag {
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Tag` is no row of `Tag` to insert here
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:49:13
+   |
+49 |     let _ = Repo::<Tag>::insert_many(tags);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no such row
+   |
+help: the trait `nest_rs::database::__private::IntoNewRow<Tag, nest_rs::database::__private::Granted>` is not implemented for `Tag`
+  --> tests/integration/diagnostics/database/insert_many_refused.rs:9:1
+   |
+ 9 | pub struct Tag {
+   | ^^^^^^^^^^^^^^
+   = note: write `NewPost { title, body }`, the struct `#[entity]` makes beside `Post`, and `.set(Post::position, 1)` on it for what one row alone says; `NewPost::from(post)` copies a row
+   = note: a row that says its key or a date is inserted by `Repo::<Post>::unscoped()` alone
+note: required by a bound in `nest_rs_orm::__private::Repo::<E>::insert_many`
+  --> $WORKSPACE/crates/nest-rs-orm/src/repo.rs
+   |
+   | impl<E: Entity> Repo<E> {
+...
+   |     pub fn insert_many<N: IntoNewRow<E, Granted>>(
+   |                           ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repo::<E>::insert_many`

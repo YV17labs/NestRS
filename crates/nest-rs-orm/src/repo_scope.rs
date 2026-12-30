@@ -89,9 +89,8 @@ impl RepoScope {
             Some(ability) => written_rows(&ability, action, entity, columns, readable),
             None => Ok(None),
         };
-        let reached = reached.map_err(|columns| RepoError::Forbidden {
-            columns: withholding(action, entity, &columns),
-        })?;
+        let reached = reached
+            .map_err(|columns| RepoError::forbidden(withholding(action, entity, &columns)))?;
         if reached.is_none() {
             denying_all_rows(action, entity);
         }
@@ -179,7 +178,7 @@ impl RepoScope {
                     where none does, or two hold it apart, the insert says which with `.set`",
             "access denied — a column the caller's grants leave undecided",
         );
-        RepoError::Forbidden { columns }
+        RepoError::forbidden(columns)
     }
 
     /// That a write of `columns` left a row where its caller's rules let none be, said by the
@@ -211,9 +210,7 @@ impl RepoScope {
             ),
             _ => warned!(),
         }
-        RepoError::Forbidden {
-            columns: names(&set),
-        }
+        RepoError::forbidden(names(&set))
     }
 
     /// That a write gives a row of `entity` the keys `missing`, which point to no row its caller may
@@ -249,7 +246,7 @@ impl RepoScope {
                 columns.push(column);
             }
         }
-        RepoError::UnknownReference { columns }
+        RepoError::UnknownReference { columns, row: None }
     }
 
     /// What it reaches rows by, as a line says it.
@@ -281,7 +278,7 @@ fn refuse_withheld(asked: &AskedColumns) -> Result<(), RepoError> {
     }
     match withheld.is_empty() {
         true => Ok(()),
-        false => Err(RepoError::Forbidden { columns: withheld }),
+        false => Err(RepoError::forbidden(withheld)),
     }
 }
 

@@ -217,7 +217,8 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<IsNull, BoxDynError> {
             put(held.as_bytes(), out)?;
         }
         Value::List(item, held) => {
-            // One dimension, no null said, the type, the count, and the first index.
+            // One dimension, a word on nulls the server works out by itself, the type, the count, and
+            // the first index.
             put(&1_i32.to_be_bytes(), out)?;
             put(&0_i32.to_be_bytes(), out)?;
             put(&oids(**item).0.to_be_bytes(), out)?;

@@ -9,7 +9,7 @@ use nest_rs_authz::{Create, Delete, Read, Update};
 use nest_rs_database::__private::{
     BelongsTo, Condition, Date, Decimal, Entity as _, HasMany, Json, LocalDateTime, Time, Timestamp,
 };
-use nest_rs_orm::__private::{Answer, Outcome, Repo, RepoError, drafted};
+use nest_rs_orm::__private::{Answer, Insertion, Outcome, Repo, RepoError, Upsertion, drafted};
 use nest_rs_orm_macros::{column_enum, condition, entity, expression};
 use uuid::Uuid;
 
@@ -249,7 +249,7 @@ async fn every_type_named() -> Result<(), RepoError> {
         held: Json(serde_json::json!({ "a": 1 })),
     };
     let samples = || Repo::<Sample>::unscoped();
-    let kept = samples().insert(new).await?;
+    let kept = samples().insert(new.clone()).await?;
     let one = kept.clone();
     let asked = [
         Sample::id.eq(one.id) & Sample::id.is_in([one.id]),
@@ -276,6 +276,8 @@ async fn every_type_named() -> Result<(), RepoError> {
         assert_eq!(met.as_ref(), Some(&kept), "condition {place}");
     }
     samples().update(kept.id).set(Sample::note, "b").await?;
+    let both = samples().insert_many([new.clone(), new]).await?;
+    assert_eq!(both.len(), 2);
     Ok(())
 }
 
@@ -344,6 +346,14 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         Repo::insert(new("bag", "C"))
             .or_update(Parcel::label)
             .await?;
+        let both = [new("one", "O"), new("two", "T")];
+        let parcels = |rows| Repo::<Parcel>::insert_many(rows);
+        assert_eq!(parcels(both.clone()).await?[1].tags, ["n"]);
+        let met = parcels(both.clone()).or_existing(Parcel::label).await?;
+        assert!(matches!(&met[..], [Insertion::Existing(_), _]));
+        let met = parcels(both).or_update(Parcel::label);
+        let met = met.set(Parcel::weight, Parcel::weight + 1).await?;
+        assert!(matches!(&met[..], [Upsertion::Updated(_), _]));
         let first = Repo::<Parcel>::update_many(Parcel::code.eq("bag"));
         let first = first.set(Parcel::weight, 4).order_by(Parcel::code.asc());
         assert_eq!(first.limit(1).await?, 1);
@@ -368,7 +378,7 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         })
     };
     assert_eq!(left_live(false).await.expect("a parcel of theirs"), 0);
-    assert_eq!(left_live(true).await.expect("a parcel of theirs"), 2);
+    assert_eq!(left_live(true).await.expect("a parcel of theirs"), 4);
     let erased = unit(pool.clone(), seven(), async {
         let bags = Repo::<Parcel>::delete_many(Parcel::code.eq("bag"));
         assert_eq!(bags.limit(1).await?, 1);

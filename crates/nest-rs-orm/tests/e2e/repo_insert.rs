@@ -18,7 +18,7 @@ use crate::blog::{
 use crate::lab::Lab;
 
 /// One of org 1, who writes the posts of its authors no one banned.
-fn ada() -> For {
+pub(crate) fn ada() -> For {
     For::Caller(ability(|rules| {
         let mut org = rules.tenant(1);
         org.can(Read, (Post, Author));
@@ -545,7 +545,7 @@ async fn a_row_met_is_answered_where_its_caller_reads_it_and_else_is_a_key_held(
 
 /// Beside each insert of a post `met`, another caller holds its slug, and has let go of it by the
 /// read: this many times.
-const TAKEN: &str = "CREATE SEQUENCE takes;
+pub(crate) const TAKEN: &str = "CREATE SEQUENCE takes;
 CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 IF pg_trigger_depth() = 1 AND nextval('takes') <= TIMES THEN
 INSERT INTO post SELECT (jsonb_populate_record(post, jsonb_build_object('id', 999, 'slug', 'met'))).*

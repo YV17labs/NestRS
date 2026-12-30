@@ -288,6 +288,16 @@ impl Sql {
         self.write(format_args!("\"{name}\""));
     }
 
+    /// Write `name` and `place` after it, as a list of rows names the column there.
+    pub(crate) fn numbered(&mut self, name: &'static str, place: usize) {
+        self.write(format_args!("{name}{place}"));
+    }
+
+    /// Say that what is written becomes a `sql`.
+    pub(crate) fn cast(&mut self, sql: SqlType) {
+        self.write(format_args!("::{}", Named(sql)));
+    }
+
     /// What the rows of one more table are called, whose columns may be written before its name.
     pub(crate) fn another(&mut self) -> Row {
         self.tables += 1;

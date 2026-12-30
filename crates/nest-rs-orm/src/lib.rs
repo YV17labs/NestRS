@@ -8,6 +8,7 @@
 mod draft;
 mod ended;
 mod error;
+mod fresh_rows;
 mod insertion;
 mod migrations;
 mod process;
@@ -17,6 +18,9 @@ mod repo_delete_many;
 mod repo_deletion;
 mod repo_group_by;
 mod repo_insert;
+mod repo_insert_many;
+mod repo_insert_many_or_existing;
+mod repo_insert_many_or_update;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
 mod repo_load;
@@ -47,6 +51,9 @@ pub mod __private {
     pub use crate::repo_delete_many::RepoDeleteMany;
     pub use crate::repo_group_by::RepoGroupBy;
     pub use crate::repo_insert::RepoInsert;
+    pub use crate::repo_insert_many::RepoInsertMany;
+    pub use crate::repo_insert_many_or_existing::RepoInsertManyOrExisting;
+    pub use crate::repo_insert_many_or_update::RepoInsertManyOrUpdate;
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
     pub use crate::repo_load::RepoLoad;

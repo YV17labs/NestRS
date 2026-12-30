@@ -17,6 +17,7 @@ mod migrations;
 mod repo;
 mod repo_deletion;
 mod repo_insert;
+mod repo_insert_many;
 mod repo_scope;
 mod repo_update;
 mod testing;

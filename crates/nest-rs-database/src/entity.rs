@@ -140,6 +140,46 @@ impl EntityInfo {
         EngineError::met(ErrorClass::Refused, said)
     }
 
+    /// The fields of `key`, as a sentence says them.
+    fn fields(&self, key: &[ColumnName]) -> String {
+        let field = |name: &ColumnName| format!("`{}`", self.field(self.place(*name)));
+        key.iter().map(field).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// That the rows of a call at `one` and at `other` give one `key`, which each would update: never
+    /// what they give it.
+    pub fn given_twice(&self, key: &[ColumnName], (one, other): (usize, usize)) -> EngineError {
+        let said = format!(
+            "rows[{one}] and rows[{other}] of the call hold one {}: give each key once",
+            self.fields(key)
+        );
+        EngineError::met(ErrorClass::UniqueViolation, said)
+    }
+
+    /// `met`, or, where it is that a call updates one row twice, that two of its rows give a `key` the
+    /// table makes one of.
+    pub fn stored_twice(&self, key: &[ColumnName], met: EngineError) -> EngineError {
+        // The one violation no other row is met by.
+        if met.class() != ErrorClass::UniqueViolation || met.code() != Some("21000") {
+            return met;
+        }
+        let said = format!(
+            "two rows of the call hold one {} once stored: give each key once",
+            self.fields(key)
+        );
+        EngineError::met(ErrorClass::UniqueViolation, said).under(met)
+    }
+
+    /// That the table holds another `key` than each row of a call gives it.
+    pub fn kept_otherwise(&self, key: &[ColumnName]) -> EngineError {
+        let said = format!(
+            "the table keeps {} otherwise than the call gives it, so nothing says which row became \
+             which: give it as its column keeps it",
+            self.fields(key)
+        );
+        EngineError::met(ErrorClass::Refused, said)
+    }
+
     /// The field the column at `place` is read into, alone or with the rest of its group:
     /// `Customer.shipping.city`.
     pub(crate) fn field(&self, place: usize) -> String {
@@ -154,7 +194,7 @@ impl EntityInfo {
     }
 
     /// The place of the column `name`, one of its own.
-    pub(crate) fn place(&self, name: ColumnName) -> usize {
+    pub fn place(&self, name: ColumnName) -> usize {
         let before = self.columns.iter().take_while(|column| column.name != name);
         before.count()
     }

@@ -18,8 +18,11 @@ The dev container's database server; not a dependency of any crate.
 - **Canary** — none: the test holding our side,
   `what_is_joined_beneath_a_row_left_out_is_left_out_with_it`
   (`crates/nest-rs-orm/tests/e2e/repo_select.rs`), passes on a server without the fault.
-- **Upstream** — not filed.
-- **When fixed** — once the oldest server supported is one without it, the condition leaves
+- **Upstream** — fixed in 18.7 of 2026-11-12, "Fix incorrect dropping of outer join clauses after
+  re-associating outer joins" (<https://postgr.es/c/27a53c857>), so the ticket below is not to be
+  filed. 193,000 runs of random joins without our condition, 412 of which 18.6 answers wrongly, are
+  all answered right by 18.7.
+- **When fixed** — once the oldest server supported is 18.7, the condition leaves
   `Join::write`. An hour.
 - **Ticket** —
 

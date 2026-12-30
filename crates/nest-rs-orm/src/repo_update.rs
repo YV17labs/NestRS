@@ -3,7 +3,9 @@
 use std::marker::PhantomData;
 use std::pin::Pin;
 
-use nest_rs_database::__private::{Changeset, Criteria, Entity, Lease, Settable, Statement, keyed};
+use nest_rs_database::__private::{
+    Changeset, Criteria, Entity, Lease, Settable, Statement, Timestamp, keyed,
+};
 
 use crate::error::RepoError;
 use crate::repo_scope::RepoScope;
@@ -102,7 +104,7 @@ impl<E: Entity> RepoUpdate<E, Set> {
             if changes.is_empty() {
                 return Statement::rows(entity, reached, self.asked.clone());
             }
-            changes.stamp(entity, entity.updated_at);
+            changes.stamp(entity, entity.updated_at, Timestamp::now());
             Statement::update(entity, reached, self.asked.clone(), changes)
         }))
     }

@@ -302,8 +302,8 @@ pub mod __private {
     pub use crate::dispatch::{ClassGate, GuardStage, GuardStageFactory, Tail, dispatch};
     pub use crate::env_prefix::__private::RETIRED_VARIABLE;
     pub use crate::error_message::__private::{
-        AnswerBoundary, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
-        find_in_chain, header_refused, held_by_io, link_as,
+        AnswerBoundary, KeptCause, SaidFailure, beneath_a_boundary, claimed_link, decode_failure,
+        find_in_chain, header_refused, held_by_io, kept_links, link_as,
     };
     pub use crate::exception_filter::__private::ErasedExceptionFilter;
     pub use crate::exception_filter::{ExceptionFilterSpec, exception_filter};

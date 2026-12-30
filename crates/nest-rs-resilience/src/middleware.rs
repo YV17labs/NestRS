@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use http::Extensions;
 use nest_rs_core::{Instance, Unnamed};
+use nest_rs_database::__private::is_in_doubt;
 use nest_rs_reqwest::__private::{Resent, Traced, asked};
 use reqwest::header::HeaderName;
 use reqwest::{Request, Response, ResponseBuilderExt};
@@ -61,7 +62,10 @@ const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 /// policy a middleware below makes — sent the dependency nothing, and counts in
 /// neither direction, even where that middleware sent the request before it
 /// called the policy that refused; so does a header refused below, a middleware
-/// below writing the client's own request.
+/// below writing the client's own request. A failure holding a
+/// [commit in doubt](nest_rs_database::UnhonouredError::IN_DOUBT) — a middleware
+/// below that writes in a transaction of its own — counts, and is never sent
+/// again.
 /// The line a retry files and the `warn` of the breaker such a failure opens
 /// say it as their `error`: a transport failure by reqwest's kind and what
 /// `nest-rs-reqwest` reads of the causes beneath it, never the URL it was sent
@@ -328,7 +332,8 @@ pub(crate) struct TracedOutside;
 /// middleware's fail, whatever status or problem the latter holds, and what
 /// sent nothing counts in neither direction — a refusal unsent a policy below
 /// made, and a header refused below, of the client's request a middleware
-/// writes or of a middleware's own. What each
+/// writes or of a middleware's own. A commit in doubt below fails, and is not
+/// sent again. What each
 /// failed on is read where it is told ([`Statuses`]'s `failure`): a transport
 /// failure as its chain, without the URL it was sent to, a status by its code.
 fn judged(answer: &Result<Response>) -> Verdict {
@@ -338,10 +343,11 @@ fn judged(answer: &Result<Response>) -> Verdict {
         },
         Ok(_) => Verdict::Succeeded,
         Err(error) => match class::read(error, None) {
-            reading if reading.fails() => Verdict::Failed {
+            reading if !reading.fails() => Verdict::Ignored,
+            _ if is_in_doubt(error) => Verdict::Final,
+            reading => Verdict::Failed {
                 asked: reading.asked,
             },
-            _ => Verdict::Ignored,
         },
     }
 }
@@ -608,6 +614,28 @@ mod tests {
             assert!(failed.is_err());
             assert_eq!(judged(&failed), Verdict::Failed { asked: None });
             assert!(!Statuses.unsent(&failed));
+        }
+    }
+
+    /// A middleware below whose own write ended on a commit in doubt: the request sent
+    /// again makes that write twice.
+    #[test]
+    fn a_commit_in_doubt_below_is_a_failure_never_sent_again() {
+        use nest_rs_core::__private::OpaqueCause;
+        use nest_rs_database::{AtomicError, UnhonouredError};
+
+        for (why, verdict) in [
+            (UnhonouredError::IN_DOUBT, Verdict::Final),
+            (
+                UnhonouredError::retryable("a conflict"),
+                Verdict::Failed { asked: None },
+            ),
+        ] {
+            let block = || AtomicError::Database(Box::new(why));
+            let opaque = OpaqueCause::because("the audit was not kept", block());
+            for error in [Error::middleware(block()), Error::middleware(opaque)] {
+                assert_eq!(judged(&Err(error)), verdict);
+            }
         }
     }
 

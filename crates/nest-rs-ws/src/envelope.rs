@@ -2,8 +2,11 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
-use nest_rs_core::__private::{Sentence, Withheld, find_in_chain, sentence, withheld_over};
+use nest_rs_core::__private::{
+    KeptCause, SaidFailure, Sentence, Withheld, find_in_chain, sentence, withheld_over,
+};
 use nest_rs_core::{
     Code, DecodeError, Failure, Handler, OPAQUE_CLIENT_MESSAGE, Problem, ServedAddress, ToProblem,
     code,
@@ -170,6 +173,17 @@ pub struct WsError {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ServerFailure {
     pub(crate) withheld: Option<Withheld>,
+    /// The failure it says, for who answers nobody.
+    failure: Option<Arc<SaidFailure<Box<dyn Error + Send + Sync>>>>,
+}
+
+nest_rs_core::inventory::submit! { KeptCause::new(failure_kept) }
+
+/// The failure `.opaque()` kept beneath `link`.
+fn failure_kept<'e>(link: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    let failed = link.downcast_ref::<WsError>()?.server_failure.as_deref()?;
+    let failure = failed.failure.as_deref()?;
+    Some(failure)
 }
 
 impl WsError {
@@ -253,9 +267,11 @@ impl WsError {
         Self::from_problem(&Problem::new(500, code::INTERNAL))
     }
 
-    /// This frame, keeping `withheld` from its client for the gateway to file.
-    pub(crate) fn withholding(mut self, withheld: Withheld) -> Self {
-        self.server_failure.get_or_insert_default().withheld = Some(withheld);
+    /// This frame, keeping `failure` from its client for the gateway to file.
+    pub(crate) fn withholding(mut self, failure: Box<dyn Error + Send + Sync>) -> Self {
+        let kept = self.server_failure.get_or_insert_default();
+        kept.withheld = Some(Withheld::Failed(nest_rs_core::error_message(&*failure)));
+        kept.failure = Some(Arc::new(SaidFailure::new(failure)));
         self
     }
 

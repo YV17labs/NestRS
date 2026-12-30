@@ -306,8 +306,8 @@ Past it, the run is cut where it waits and rolled back, and reported failed:
 ERROR nest_rs::schedule: scheduled job failed host="AudioTasks" method="heartbeat" error=the attempt did not end within its 600s timeout, and was cut — the `timeout` key on its job decorator sets it retryable=true trace_id=… span_id=…
 ```
 
-A body that returned in time is never cut while it commits; a commit unanswered
-in time says `retryable=false`, since it may have landed. `#[process]` takes the
+A body that returned in time is never cut while it commits; a commit that was not
+confirmed says `retryable=false`, since it may have landed. `#[process]` takes the
 same key ([a job's timeout](/queue/#setting-a-timeout)).
 
 ### Binding layers around a tick

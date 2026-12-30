@@ -177,6 +177,8 @@ mod relation_info;
 #[cfg(feature = "postgres")]
 mod relation_kind;
 #[cfg(feature = "postgres")]
+mod row_condition;
+#[cfg(feature = "postgres")]
 mod row_count;
 #[cfg(feature = "postgres")]
 mod row_filter;
@@ -226,6 +228,7 @@ mod unit_pool;
 mod unit_transaction;
 #[cfg(feature = "postgres")]
 mod unit_turn;
+mod unseen_commits;
 #[cfg(feature = "postgres")]
 mod url;
 #[cfg(feature = "postgres")]
@@ -250,11 +253,13 @@ pub mod __private {
     //! Called by this framework's sibling crates. Not API: may change in any
     //! release.
 
+    pub use crate::error::{is_in_doubt, said_above_doubt};
     pub use crate::executor::{
         InstalledSavepoint, installed_scope, with_executor, with_job_executor,
         with_request_executor,
     };
     pub use crate::unit::run_unit_bounded;
+    pub use crate::unseen_commits::UnseenCommits;
     #[cfg(feature = "postgres")]
     pub use nest_rs_core::inventory;
 
@@ -314,6 +319,7 @@ pub mod __private {
         relation::{Finds, FoundBy, OfSelect, Relation, found, pointed, pointing, target},
         relation_info::{InverseInfo, RelationInfo},
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
+        row_condition::RowCondition,
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
         row_lock::{IfHeld, RowLock},

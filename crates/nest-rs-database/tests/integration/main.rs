@@ -33,6 +33,7 @@ mod pool;
 mod postgres_peer;
 mod reference;
 mod relation;
+mod resilience;
 mod stored_as;
 mod table;
 mod text;

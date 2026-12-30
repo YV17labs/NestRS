@@ -66,6 +66,9 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
 - **What is refused by a type is asked of the compiler** (`document_probe.rs`, `embedded_probe.rs`): a
   document of any shape, whatever list, map or `#[column_type]` keeps it, and two embedded relations
   that add the same. Security: read by its spelling, an alias opened the whole document.
+- **Two texts are compared letter by letter**, as the database does: a column whose collation finds
+  two texts equal is of another type, which the boot refuses
+  (`the-boot-holds-entities-to-the-schema.md`). Correctness.
 - **`ExposedPost` in Rust, `Post` on every wire.** The owner's, 2026-12-22.
 - **The proof, its refusals and its lines are one code for both ORMs.** Correctness: of two copies of
   a guard, one drifts.
@@ -88,8 +91,6 @@ the proof a row carries is the one of `mask-provenance.md`. The rustdoc of `#[en
   each row which grants it meets.
 - A row read by `unscoped()` under a policy whose every grant asks a relation is taken for one within
   reach: `unscoped()` is the visible line. The same answer of the statement closes it.
-- Two texts are compared letter by letter. Under a collation that is not deterministic, the database
-  finds `a` equal to `A`, and the row's judgement does not. The boot may say such a column at `warn`.
 - A `#[column_type]` whose `TryFrom` changes what it reads is judged on the value it kept, not on the
   one the column holds.
 - An infinite `f64` is `null` in JSON, which has no word for it, and the schema does not say so.

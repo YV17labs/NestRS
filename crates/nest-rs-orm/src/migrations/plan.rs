@@ -40,14 +40,11 @@ pub(crate) fn up(
             .map(|at| at + 1)
             .ok_or("no migration of that name is in this binary")?,
     };
-    let known = by_name(list);
-    as_recorded(&known, held.ours)?;
-    let records = held.ours.iter();
-    let records: Vec<&Record> = records
-        .filter(|record| !is_replaced(list, &record.name))
-        .collect();
-    let interrupted: HashMap<&str, bool> = records
+    as_recorded(&by_name(list), held.ours)?;
+    let interrupted: HashMap<&str, bool> = held
+        .ours
         .iter()
+        .filter(|record| is_told(list, held.ours, &record.name))
         .map(|record| (record.name.as_str(), record.interrupted))
         .collect();
     let last = interrupted.keys().max().copied().unwrap_or_default();
@@ -68,11 +65,9 @@ pub(crate) fn up(
             to_apply.push((migration, recorded.is_some()));
         }
     }
-    let unknown = records
-        .iter()
-        .filter(|record| !known.contains_key(record.name.as_str()))
-        .map(|record| record.name.clone())
-        .collect();
+    let names = held.ours.iter().map(|record| &record.name);
+    let unknown = names.filter(|name| is_unknown(list, held.ours, name));
+    let unknown = unknown.cloned().collect();
     Ok(Up {
         to_apply,
         alone,
@@ -81,13 +76,23 @@ pub(crate) fn up(
     })
 }
 
-/// Whether one of `list` stands for `name`.
-pub(crate) fn is_replaced(list: &[Migration], name: &str) -> bool {
-    list.iter().any(|one| one.replaces.contains(&name))
+/// Whether no file here has `name` nor stands for it, and none ever did on the database whose
+/// record holds `ours`.
+fn is_unknown(list: &[Migration], ours: &[Record], name: &str) -> bool {
+    let here = |one: &Migration| one.name == name || one.replaces.contains(&name);
+    let replaced = |record: &Record| record.name == name && record.replaced_by.is_some();
+    !list.iter().any(here) && !ours.iter().any(replaced)
+}
+
+/// Whether a command speaks of `name`, one of `ours`: not where another stands for it, unless its
+/// own file is still here.
+pub(crate) fn is_told(list: &[Migration], ours: &[Record], name: &str) -> bool {
+    list.iter().any(|one| one.name == name) || is_unknown(list, ours, name)
 }
 
 /// Whether the database holds all that `migration`, never recorded, stands for. One that holds a
-/// part of it, or none of it and what no file here knows, stopped inside it.
+/// part of it, or none of it and what no file here knows, stopped inside it. One SeaORM took further
+/// than any file here knows is refused too: once recorded, nothing would say so.
 pub(crate) fn stands_for_what_is_held(
     list: &[Migration],
     migration: &Migration,
@@ -96,30 +101,51 @@ pub(crate) fn stands_for_what_is_held(
     if migration.replaces.is_empty() {
         return Ok(false);
     }
-    let stopped = |last: &str| {
+    let inside = |stands: String| {
         Err(format!(
-            "this database stopped at {last}, inside what {} replaces: deploy the release before \
-             it first",
+            "this database {stands}, inside what {} replaces: deploy the release before it first",
             migration.name
         ))
     };
+    let stopped = |last: &str| inside(format!("stopped at {last}"));
     let mut last = None;
-    let mut missing = false;
+    let mut missing = None;
+    let mut by_seaorm = false;
     for name in migration.replaces {
         match held.ours.iter().find(|record| record.name == *name) {
             Some(record) if record.interrupted => return stopped(name),
-            None if !held.seaorm.iter().any(|one| one == name) => missing = true,
-            _ => last = Some(*name),
+            Some(_) => last = Some((name, missing)),
+            None if held.seaorm.iter().any(|one| one == name) => {
+                by_seaorm = true;
+                last = Some((name, missing));
+            }
+            None => missing = missing.or(Some(name)),
         }
     }
-    let known = |name: &str| list.iter().any(|one| one.name == name) || is_replaced(list, name);
-    let ours = held.ours.iter().map(|record| &record.name);
-    let stranger = || held.seaorm.iter().chain(ours).rfind(|name| !known(name));
-    match last {
-        Some(last) if missing => stopped(last),
-        Some(_) => Ok(true),
-        None => stranger().map_or(Ok(false), |last| stopped(last)),
+    let unknown = |name: &&String| is_unknown(list, held.ours, name);
+    match (last, missing) {
+        (Some((last, Some(before))), _) => inside(format!("holds {last} and not {before}")),
+        (Some((last, None)), Some(_)) => stopped(last),
+        (Some(_), None) => match held.seaorm.iter().rfind(unknown).filter(|_| by_seaorm) {
+            Some(ahead) => Err(format!(
+                "`seaql_migrations` lists {ahead}, which {} does not replace and no file here \
+                 knows: squash the list of the release that applied it",
+                migration.name
+            )),
+            None => Ok(true),
+        },
+        (None, _) => {
+            let ours = held.ours.iter().map(|record| &record.name);
+            let ahead = held.seaorm.iter().chain(ours).rfind(unknown);
+            ahead.map_or(Ok(false), |last| stopped(last))
+        }
     }
+}
+
+/// Those of `records` that undoing counts: none that another stands for since.
+pub(crate) fn undoable(mut records: Vec<Record>) -> Vec<Record> {
+    records.retain(|record| record.replaced_by.is_none());
+    records
 }
 
 /// The last `steps` applied, newest first.
@@ -173,6 +199,13 @@ fn as_recorded(
             continue;
         };
         let Record { name, at, .. } = record;
+        if record.interrupted
+            && let Some(by) = &record.replaced_by
+        {
+            return Err(format!(
+                "{by}, which replaces {name}, was interrupted: run the release that holds it"
+            ));
+        }
         if record.interrupted && !migration.outside {
             return Err(format!(
                 "{name} was interrupted outside a transaction and its file now runs inside \
@@ -181,7 +214,7 @@ fn as_recorded(
                  name = '{name}'"
             ));
         }
-        if !record.interrupted && migration.checksum() != record.checksum {
+        if !record.interrupted && record.changed(migration) {
             return Err(format!(
                 "{name} changed since it was applied on {at}: put the file back, and write \
                  what changes in a new migration. On a database whose rows you can lose, \
@@ -240,10 +273,11 @@ mod tests {
             .iter()
             .map(|name| Record {
                 name: (*name).to_owned(),
-                checksum: one(name, Down::Sql(part("undo"))).checksum(),
+                checksum: Some(one(name, Down::Sql(part("undo"))).checksum()),
                 interrupted: false,
                 environment: "development".to_owned(),
                 at: "2026-12-24 09:14 UTC".to_owned(),
+                replaced_by: None,
             })
             .collect()
     }
@@ -289,14 +323,31 @@ mod tests {
                  before it first"
             ))
         };
+        let hole = |last: &str, missing: &str| {
+            Err(format!(
+                "this database holds {last} and not {missing}, inside what bc replaces: deploy \
+                 the release before it first"
+            ))
+        };
+        let ahead = |name: &str| {
+            Err(format!(
+                "`seaql_migrations` lists z, which {name} does not replace and no file here \
+                 knows: squash the list of the release that applied it"
+            ))
+        };
         for (ours, seaorm, planned) in [
             (&[][..], &[][..], Ok(vec![])),
+            (&["a"], &["b", "c", "z"], ahead("bc")),
+            (&["a", "c"], &["b", "z"], ahead("bc")),
+            (&["a", "b", "c"], &["b", "c"], Ok(vec!["bc"])),
+            (&["a", "b", "c", "bc"], &["z"], stopped("z", "de")),
             (&["a"], &[], Ok(vec![])),
             (&["a", "b", "c"], &[], Ok(vec!["bc"])),
             (&["a", "c"], &["b"], Ok(vec!["bc"])),
             (&["a"], &["b", "c", "d", "e"], Ok(vec!["bc", "de"])),
             (&["a", "b", "c", "z"], &[], stopped("z", "de")),
-            (&["a", "c"], &[], stopped("c", "bc")),
+            (&["a", "c"], &[], hole("c", "b")),
+            (&["a", "b"], &[], stopped("b", "bc")),
             (&["a"], &["d"], stopped("d", "de")),
             (&["a", "y", "z"], &["x"], stopped("z", "bc")),
             (&[], &["x", "y"], stopped("y", "bc")),
@@ -308,6 +359,39 @@ mod tests {
             let plan = super::up(LIST, &held, None);
             assert_eq!(plan.map(|plan| plan.alone), planned, "{ours:?} {seaorm:?}");
         }
+    }
+
+    #[test]
+    fn what_a_file_gone_since_replaced_is_no_other_release_s() {
+        const NEVER: Down = Down::Never { why: "it stands" };
+        const AFTER: &[Migration] = &[Migration {
+            replaces: &["b_c"],
+            ..one("d", NEVER)
+        }];
+        const BESIDE: &[Migration] = &[
+            one("b_c", NEVER),
+            Migration {
+                replaces: &["d"],
+                ..one("e", NEVER)
+            },
+        ];
+        let mut records = applied(&["a", "b", "b_c"]);
+        for record in &mut records[..2] {
+            record.replaced_by = Some("b_c".to_owned());
+        }
+        for (list, run, alone) in [(AFTER, "d", vec!["d"]), (BESIDE, "e", vec![])] {
+            let plan = up(list, &records, None).expect("a plan");
+            assert_eq!(names(&plan.to_apply), [run]);
+            assert_eq!((plan.alone, plan.unknown), (alone, vec![]));
+        }
+        // Our record says what is held: what SeaORM's lists besides was there before it.
+        let seaorm = ["b_c", "z"].map(str::to_owned);
+        let held = Held {
+            ours: &records,
+            seaorm: &seaorm,
+        };
+        let plan = super::up(AFTER, &held, None).expect("a plan");
+        assert_eq!(plan.alone, ["d"]);
     }
 
     #[test]
@@ -331,7 +415,7 @@ mod tests {
     fn a_file_changed_since_it_was_applied_stops_both() {
         const WHY: &str = "a changed since it was applied on 2026-12-24 09:14 UTC: put the file back, and write what changes in a new migration. On a database whose rows you can lose, `migrate fresh` starts again";
         let mut records = applied(&["a", "c"]);
-        records[0].checksum = "another".to_owned();
+        records[0].checksum = Some("another".to_owned());
         assert_eq!(up(LIST, &records, None).expect_err("changed"), WHY);
         assert_eq!(down(LIST, &records, 2).expect_err("changed"), WHY);
         let plan = down(LIST, &records, 1).expect("it is not among the last one");
@@ -342,7 +426,7 @@ mod tests {
     fn one_cut_before_its_end_is_taken_again_whatever_its_file_says_now() {
         let mut records = applied(&["c", "a"]);
         records[0].interrupted = true;
-        records[0].checksum = "another".to_owned();
+        records[0].checksum = Some("another".to_owned());
         let plan = up(LIST, &records, None).expect("a plan");
         assert_eq!(names(&plan.to_apply), ["b", "c"]);
         assert_eq!(

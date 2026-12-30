@@ -73,10 +73,20 @@ async fn rows(lab: &mut Lab) -> Vec<(String, String)> {
     .await
 }
 
-/// Each name recorded, and where, in the order they were applied.
-async fn recorded(lab: &mut Lab) -> Vec<(String, String)> {
-    lab.rows("SELECT name, environment FROM nestrs_migrations ORDER BY place")
-        .await
+/// Each name recorded, and by which file it was replaced, once applied.
+async fn recorded(lab: &mut Lab) -> Vec<(String, Option<String>)> {
+    lab.rows(
+        "SELECT name, replaced_by FROM nestrs_migrations WHERE applied_at IS NOT NULL ORDER BY name",
+    )
+    .await
+}
+
+/// `names` as [`recorded`] reads them, once `by` replaced them.
+fn replaced(names: &[&str], by: &str) -> Vec<(String, Option<String>)> {
+    let names = names.iter();
+    names
+        .map(|name| ((*name).into(), Some(by.into())))
+        .collect()
 }
 
 fn said(name: &str, replaced: usize) -> String {
@@ -95,11 +105,15 @@ async fn a_database_that_holds_all_of_them_records_it_and_runs_nothing() {
     let printed = migrate.run("up", 0);
     assert!(printed.contains(&said(SCHEMA, 12)), "{printed}");
     assert!(!printed.contains("migration applied"), "{printed}");
+    assert!(printed.contains("applied=1 "), "{printed}");
     // It holds rows no record speaks of: whatever the process says, they are production's.
-    assert_eq!(
-        recorded(&mut lab).await,
-        [(SCHEMA.into(), "production".into())]
+    assert!(
+        lab.is("(SELECT count(*) FROM nestrs_migrations WHERE environment = 'production') = 13")
+            .await
     );
+    let mut held_now = replaced(&MADE_BY, SCHEMA);
+    held_now.insert(0, (SCHEMA.into(), None));
+    assert_eq!(recorded(&mut lab).await, held_now);
     assert_eq!(rows(&mut lab).await, held);
     assert_eq!(lab.schema().await, schema);
 
@@ -135,7 +149,9 @@ async fn a_name_is_held_by_our_record_as_by_seaorm_s() {
     for told in ["another release", "older than one already applied"] {
         assert!(!printed.contains(told), "{printed}");
     }
-    assert_eq!(lab.applied().await, ["1_a", "2_b", "0_schema"]);
+    let mut held = replaced(&["0_c", "1_a", "2_b"], "0_schema");
+    held.insert(1, ("0_schema".into(), None));
+    assert_eq!(recorded(&mut lab).await, held);
     // What stands for it runs no more than it did, once recorded.
     let printed = migrate.run("up", 0);
     assert!(printed.contains("applied=0"), "{printed}");
@@ -162,6 +178,15 @@ async fn one_that_holds_some_is_refused_and_nothing_is_written() {
     lab.execute("DELETE FROM seaql_migrations WHERE version > 'm20261016'")
         .await;
     refused(&mut lab, &migrate, MADE_BY[9], SCHEMA).await;
+    // One is missing between two.
+    lab.execute("DELETE FROM seaql_migrations WHERE version = 'm20260609_000000_create_post'")
+        .await;
+    let printed = migrate.run("up", 1);
+    let why = format!(
+        "this database holds {} and not {}, inside what {SCHEMA} replaces",
+        MADE_BY[9], MADE_BY[2]
+    );
+    assert!(printed.contains(&why), "{printed}");
     lab.execute("DELETE FROM seaql_migrations WHERE version > 'm20260526_000000z'")
         .await;
     refused(&mut lab, &migrate, MADE_BY[0], SCHEMA).await;
@@ -219,6 +244,138 @@ async fn an_empty_one_runs_it() {
 
     let printed = migrate.run("fresh", 0);
     assert!(printed.contains("applied=2"), "{printed}");
+}
+
+#[tokio::test]
+async fn a_database_seaorm_took_further_is_refused() {
+    let (mut lab, folder) = left_by_seaorm().await;
+    let migrate = folder.on(lab.url());
+    lab.execute("INSERT INTO seaql_migrations VALUES ('m20270101_000000_ahead', 1)")
+        .await;
+    for words in ["up", "up --dry-run"] {
+        let printed = migrate.run(words, 1);
+        let why = format!(
+            "nothing was run\n      why        `seaql_migrations` lists m20270101_000000_ahead, \
+             which {SCHEMA} does not replace and no file here knows: squash the list of the \
+             release that applied it"
+        );
+        assert!(printed.contains(&why), "{words}: {printed}");
+    }
+    assert!(lab.is("to_regclass('nestrs_migrations') IS NULL").await);
+
+    // A file here that has it is one to run or to record, not a stranger.
+    folder.write("m20270101_000000_ahead", &creates("1_a").1);
+    let printed = migrate.run("up", 0);
+    assert!(printed.contains(&said(SCHEMA, 12)), "{printed}");
+}
+
+#[tokio::test]
+async fn a_release_before_runs_none_of_what_a_file_replaced() {
+    let old = folder(&[creates("1_a"), creates("2_b")]);
+    let two = standing_for(&["1_a", "2_b"], &["a", "b"]);
+    let new = folder(&[("3_ab", two.clone()), creates("4_c")]);
+    let again = standing_for(&["1_a", "2_b", "3_ab", "4_c"], &["a", "b", "c"]);
+    let again = folder(&[("5_abc", again)]);
+    let nothing_to_run = |migrate: &Migrate| {
+        let printed = migrate.run("up", 0);
+        assert!(printed.contains("applied=0 "), "{printed}");
+        assert_eq!(migrate.run("up --dry-run", 0), "");
+        printed
+    };
+
+    // Made by the file, or by what it replaces.
+    for made_by in [&new, &old] {
+        let mut lab = Lab::new().await;
+        made_by.on(lab.url()).run("up", 0);
+        let migrate = new.on(lab.url());
+        migrate.run("up", 0);
+        let mut held = replaced(&["1_a", "2_b"], "3_ab");
+        held.extend([("3_ab".into(), None), ("4_c".into(), None)]);
+        assert_eq!(recorded(&mut lab).await, held);
+        assert!(!nothing_to_run(&migrate).contains("another release"));
+
+        let before = old.on(lab.url());
+        let printed = nothing_to_run(&before);
+        assert!(printed.contains("names=\"3_ab, 4_c\""), "{printed}");
+        let printed = before.run("status", 0);
+        assert!(printed.contains(", replaced by 3_ab\n"), "{printed}");
+        // Neither side counts one of them among what it undoes.
+        let printed = before.run("down 2", 1);
+        assert!(printed.contains("4_c was applied by another"), "{printed}");
+        let printed = migrate.run("down 3", 1);
+        let two = "down 3 asked, and 2 are applied";
+        assert!(printed.contains(two), "{printed}");
+
+        // Squashed once more, none of them is another release's.
+        let last = again.on(lab.url());
+        assert!(last.run("up", 0).contains(&said("5_abc", 4)));
+        let mut held = replaced(&["1_a", "2_b", "3_ab", "4_c"], "5_abc");
+        held.push(("5_abc".into(), None));
+        assert_eq!(recorded(&mut lab).await, held);
+        assert!(!nothing_to_run(&last).contains("another release"));
+        assert!(!last.run("status", 0).contains("unknown"));
+        nothing_to_run(&before);
+        nothing_to_run(&migrate);
+    }
+    let lab = Lab::new().await;
+    again.on(lab.url()).run("up", 0);
+    nothing_to_run(&old.on(lab.url()));
+    nothing_to_run(&new.on(lab.url()));
+}
+
+#[tokio::test]
+async fn a_release_before_waits_for_the_file_cut_in_the_middle() {
+    let mut lab = Lab::new().await;
+    let broken = "-- outside a transaction\n-- replaces 1_a\n-- replaces 2_b\n\nSELECT 1/0;\n\
+                  \n\n-- cannot be undone: it stands for others\n";
+    let new = folder(&[("3_ab", broken.to_owned())]);
+    new.on(lab.url()).run("up", 1);
+    assert_eq!(recorded(&mut lab).await, []);
+
+    // One that runs outside a transaction is taken again where it is its own that was cut.
+    let outside = "-- outside a transaction\nCREATE TABLE a (n int);\n\n-- down\nDROP TABLE a;\n";
+    let old = folder(&[("1_a", outside.to_owned()), creates("2_b")]);
+    let printed = old.on(lab.url()).run("up", 1);
+    let why = "nothing was run\n      why        3_ab, which replaces 1_a, was interrupted: run \
+               the release that holds it";
+    assert!(printed.contains(why), "{printed}");
+
+    new.write("3_ab", &broken.replace("SELECT 1/0", "SELECT 1"));
+    new.on(lab.url()).run("up", 0);
+    let mut held = replaced(&["1_a", "2_b"], "3_ab");
+    held.push(("3_ab".into(), None));
+    assert_eq!(recorded(&mut lab).await, held);
+}
+
+#[tokio::test]
+async fn a_seaorm_record_of_no_version_is_named() {
+    let mut lab = Lab::new().await;
+    let folder = folder(&[("2_a", standing_for(&["1_a"], &["a"]))]);
+    let migrate = folder.on(lab.url());
+    for made in [
+        "CREATE TABLE seaql_migrations (name text); INSERT INTO seaql_migrations VALUES ('1_a')",
+        "DROP TABLE seaql_migrations; CREATE TABLE seaql_migrations (version varchar);
+         INSERT INTO seaql_migrations VALUES ('1_a'), (NULL)",
+    ] {
+        lab.execute(made).await;
+        let printed = migrate.run("up", 1);
+        let why = "nothing was run\n      why        `seaql_migrations` holds a row of no \
+                   `version`: it is not as SeaORM keeps it";
+        assert!(printed.contains(why), "{printed}");
+    }
+}
+
+#[tokio::test]
+async fn once_recorded_it_reads_seaorm_no_more() {
+    let (mut lab, folder) = left_by_seaorm().await;
+    let migrate = folder.on(lab.url());
+    migrate.run("up", 0);
+    // Another role's, or one it cannot read, refuses who reads it.
+    lab.execute("ALTER TABLE seaql_migrations DROP COLUMN version")
+        .await;
+    for words in ["up", "status", "up --dry-run"] {
+        migrate.run(words, 0);
+    }
 }
 
 /// What a role that may create in the schema a run works in makes there first: reading it runs a
@@ -292,12 +449,8 @@ async fn status_and_a_dry_run_say_what_will_not_run() {
     assert!(lab.is("to_regclass('nestrs_migrations') IS NULL").await);
 
     migrate.run("up", 0);
-    lab.execute(
-        "UPDATE nestrs_migrations SET applied_at = '2026-12-30 06:28Z';
-         INSERT INTO nestrs_migrations (name, checksum, environment, applied_at)
-         VALUES ('m20260526_000000_create_org', '', 'production', '2026-12-30 06:28Z')",
-    )
-    .await;
+    lab.execute("UPDATE nestrs_migrations SET applied_at = '2026-12-30 06:28Z'")
+        .await;
     assert_eq!(
         status(&migrate),
         "  applied     20261230_000000_schema  2026-12-30 06:28 UTC, production, replaces 12\n\

@@ -21,22 +21,24 @@ impl Run {
         let mut files = plan::by_name(self.list);
         let mut lines = Vec::new();
         let mut pending = 0;
-        let of_this_list = |record: &&Record| !plan::is_replaced(self.list, &record.name);
-        for record in records.iter().filter(of_this_list) {
+        let told = |record: &&Record| plan::is_told(self.list, &records, &record.name);
+        for record in records.iter().filter(told) {
             let file = files.remove(record.name.as_str());
             let state = match file {
                 None => "unknown",
                 Some(_) if record.interrupted => "interrupted",
-                Some(file) if file.checksum() != record.checksum => "changed",
+                Some(file) if record.changed(file) => "changed",
                 Some(_) => "applied",
             };
             let more = if state == "interrupted" {
                 pending += 1;
                 format!("began {}", record.at)
             } else {
-                let stands_for = file.and_then(replaced).map(|said| format!(", {said}"));
-                let stands_for = stands_for.unwrap_or_default();
-                format!("{}, {}{stands_for}", record.at, record.environment)
+                let by = record.replaced_by.as_ref();
+                let by = by.map(|by| format!("replaced by {by}"));
+                let stands = by.or_else(|| file.and_then(replaced));
+                let stands = stands.map(|said| format!(", {said}")).unwrap_or_default();
+                format!("{}, {}{stands}", record.at, record.environment)
             };
             lines.push((record.name.as_str(), state, more));
         }
@@ -83,7 +85,8 @@ impl Run {
     }
 
     pub(crate) async fn dry_down(&mut self, steps: usize) -> Result<(), Ended> {
-        let plan = plan::down(self.list, &self.records().await?, steps).map_err(Ended::refused)?;
+        let records = plan::undoable(self.records().await?);
+        let plan = plan::down(self.list, &records, steps).map_err(Ended::refused)?;
         let undone = plan
             .into_iter()
             .filter_map(|(migration, _)| Some(as_it_runs(migration, migration.undone_by()?)));

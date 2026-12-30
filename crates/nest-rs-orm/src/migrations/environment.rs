@@ -235,10 +235,11 @@ mod tests {
         ] {
             let record = Record {
                 name: String::new(),
-                checksum: String::new(),
+                checksum: None,
                 interrupted: false,
                 environment: word.to_owned(),
                 at: String::new(),
+                replaced_by: None,
             };
             assert_eq!(record.environment(), environment, "{word}");
         }

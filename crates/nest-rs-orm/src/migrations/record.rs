@@ -1,5 +1,6 @@
-//! [`Record`] — a row of `nestrs_migrations`, one per migration the database holds, and
-//! the statements that keep it. The table is found on the session's own search path.
+//! [`Record`] — a row of `nestrs_migrations`, one per migration the database holds and one per
+//! name another stands for, and the statements that keep it. The table is found on the session's own
+//! search path.
 //!
 //! Another role may create on that path, and what it left there runs as this one where the server
 //! finds it first (CVE-2018-1058). So a text of ours says the schema of each table, function,
@@ -18,13 +19,16 @@ use crate::ended::Ended;
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
     pub(crate) name: String,
-    pub(crate) checksum: String,
+    /// None where what stands for it alone ran here.
+    pub(crate) checksum: Option<String>,
     /// Begun, and never said to be done: what runs outside a transaction alone is left so.
     pub(crate) interrupted: bool,
     /// Where it was applied, as written.
     pub(crate) environment: String,
     /// When it was applied, or begun, as an operator reads it.
     pub(crate) at: String,
+    /// What stands for it since. A release before that one finds it held.
+    pub(crate) replaced_by: Option<String>,
 }
 
 /// A row of [`READ`].
@@ -36,7 +40,16 @@ impl FromRow<'_, PgRow> for Record {
             interrupted: row.try_get("interrupted")?,
             environment: row.try_get("environment")?,
             at: row.try_get("at")?,
+            replaced_by: row.try_get("replaced_by")?,
         })
+    }
+}
+
+impl Record {
+    /// Whether `migration` is no longer what was applied. Where it never ran, nothing says so.
+    pub(crate) fn changed(&self, migration: &Migration) -> bool {
+        let applied = self.checksum.as_ref();
+        applied.is_some_and(|applied| *applied != migration.checksum())
     }
 }
 
@@ -68,8 +81,19 @@ pub(crate) const OWNER: (&str, &str) = ("nestrs_migrations", owner!("nestrs_migr
 /// The same of the one SeaORM keeps.
 pub(crate) const SEAORM_OWNER: (&str, &str) = ("seaql_migrations", owner!("seaql_migrations"));
 
-/// Each migration SeaORM applied.
-pub(crate) const SEAORM_READ: &str = "SELECT version::pg_catalog.text FROM seaql_migrations";
+/// Each migration SeaORM applied, null where its row holds no `version`, or there is no such column.
+pub(crate) const SEAORM_READ: &str = "\
+SELECT pg_catalog.to_jsonb(one.*) OPERATOR(pg_catalog.->>) 'version'::pg_catalog.text
+FROM seaql_migrations one";
+
+/// What [`SEAORM_READ`] answered, in order, or why it is no record of SeaORM's.
+pub(crate) fn seaorm_names(rows: Vec<(Option<String>,)>) -> Result<Vec<String>, String> {
+    let names: Option<Vec<String>> = rows.into_iter().map(|(name,)| name).collect();
+    let mut names = names
+        .ok_or("`seaql_migrations` holds a row of no `version`: it is not as SeaORM keeps it")?;
+    names.sort_unstable();
+    Ok(names)
+}
 
 /// That `table`, a record, is `owner`'s, and is not read: a view, a trigger or a policy of theirs
 /// would run as this role.
@@ -92,7 +116,7 @@ pub(crate) fn another_role(
 
 /// In the order they were applied.
 pub(crate) const READ: &str = "\
-SELECT name, checksum, environment, applied_at IS NULL AS interrupted,
+SELECT name, checksum, environment, replaced_by, applied_at IS NULL AS interrupted,
        pg_catalog.to_char(coalesce(applied_at, began_at) AT TIME ZONE 'UTC',
            'YYYY-MM-DD HH24:MI \"UTC\"') AS at
 FROM nestrs_migrations ORDER BY place";
@@ -106,10 +130,11 @@ BEGIN
     CREATE TABLE nestrs_migrations (
         place pg_catalog.int8 GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         name pg_catalog.text NOT NULL UNIQUE,
-        checksum pg_catalog.text NOT NULL,
+        checksum pg_catalog.text,
         environment pg_catalog.text NOT NULL,
         began_at pg_catalog.timestamptz NOT NULL DEFAULT pg_catalog.now(),
-        applied_at pg_catalog.timestamptz
+        applied_at pg_catalog.timestamptz,
+        replaced_by pg_catalog.text
     );
     -- Default privileges may have given another role the right to write it.
     FOR one IN
@@ -158,15 +183,22 @@ fn statement(text: &'static str) -> Statement {
     sqlx::query(text).persistent(false)
 }
 
-/// `migration` is the last begun, in `environment`, and applied where `applied`. One begun
-/// before takes a new place and keeps its environment.
+/// `migration` is the last begun, in `environment`, and applied where `applied`, and so is each
+/// name it stands for that is not recorded. One begun before takes a new place and keeps its
+/// environment.
 pub(crate) fn begun(
     migration: &'static Migration,
     environment: Environment,
     applied: bool,
 ) -> Statement {
     statement(
-        "INSERT INTO nestrs_migrations (name, checksum, environment, applied_at) \
+        "WITH replaced AS ( \
+             INSERT INTO nestrs_migrations (name, environment, applied_at, replaced_by) \
+             SELECT one, $3, CASE WHEN $4 THEN pg_catalog.now() END, $1 \
+             FROM pg_catalog.unnest($5) one \
+             ON CONFLICT (name) DO UPDATE SET replaced_by = excluded.replaced_by \
+         ) \
+         INSERT INTO nestrs_migrations (name, checksum, environment, applied_at) \
          VALUES ($1, $2, $3, CASE WHEN $4 THEN pg_catalog.now() END) \
          ON CONFLICT (name) DO UPDATE SET place = DEFAULT, checksum = excluded.checksum, \
          began_at = pg_catalog.now(), applied_at = excluded.applied_at",
@@ -175,13 +207,14 @@ pub(crate) fn begun(
     .bind(migration.checksum())
     .bind(environment.as_str())
     .bind(applied)
+    .bind(migration.replaces)
 }
 
-/// `migration`, begun, is applied.
+/// `migration`, begun, is applied, and what it stands for with it.
 pub(crate) fn done(migration: &'static Migration) -> Statement {
     statement(
         "UPDATE nestrs_migrations SET applied_at = pg_catalog.clock_timestamp() \
-         WHERE name OPERATOR(pg_catalog.=) $1",
+         WHERE name OPERATOR(pg_catalog.=) $1 OR replaced_by OPERATOR(pg_catalog.=) $1",
     )
     .bind(migration.name)
 }

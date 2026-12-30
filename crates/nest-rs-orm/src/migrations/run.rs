@@ -18,7 +18,7 @@ use super::migration::Migration;
 use super::plan::{self, Held, Step, Up};
 use super::record::{
     CREATE, HELD, OTHER_RECORD, OWNER, READ, Record, SEAORM_OWNER, SEAORM_READ, another_role,
-    begun, claimed,
+    begun, claimed, seaorm_names,
 };
 use super::session::{Halt, Session, Stop};
 use crate::ended::Ended;
@@ -89,7 +89,9 @@ impl Default for Waits {
 /// `--dry-run` prints the SQL `up` or `down` would run, and runs none of it.
 ///
 /// A migration that stands for others is recorded, and not run, where the database holds them all,
-/// by its own record or by the `seaql_migrations` SeaORM left. One that holds some is refused.
+/// by its own record or by the `seaql_migrations` SeaORM left. One that holds some, or that SeaORM
+/// took further, is refused. Each is then recorded as replaced, so that a release before, rolled back
+/// to, runs none of them; one over SeaORM reads its own record alone, and does.
 ///
 /// `--in <environment>` names what there is to lose: the highest environment, staging or
 /// production, that the process runs in or the database holds migrations of. `fresh`,
@@ -253,6 +255,7 @@ impl Run {
             None => FoundEnvironment::Nothing,
         };
         self.recorded = found.recorded_as(self.process);
+        let records = plan::undoable(records);
         match change {
             Change::Up { to } => self.up(to.as_deref()).await?,
             Change::Down { steps, named } => {
@@ -403,11 +406,8 @@ impl Run {
         if !self.list.iter().any(is_asked) {
             return Ok(Vec::new());
         }
-        let names: Option<Vec<(String,)>> = self.kept(SEAORM_OWNER, SEAORM_READ).await?;
-        let names = names.unwrap_or_default().into_iter();
-        let mut names: Vec<String> = names.map(|(name,)| name).collect();
-        names.sort_unstable();
-        Ok(names)
+        let rows = self.kept(SEAORM_OWNER, SEAORM_READ).await?;
+        seaorm_names(rows.unwrap_or_default()).map_err(Ended::refused)
     }
 
     /// What `read` answers of `table`, `None` where there is none. `owned` asks whose it is.

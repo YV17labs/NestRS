@@ -116,10 +116,12 @@ it holds none, and refuses the run in between.
 | A database in between is refused, not caught up: only the release before holds those migrations | correctness |
 | So is one that holds none of them and a name no file here knows: it stopped inside a squash that was squashed since | correctness |
 | One of them interrupted is not held | correctness |
+| One SeaORM took further than any file here says is refused: once the file is recorded, nothing would name the rest | correctness |
 | `seaql_migrations` is read only where it is asked for, and where this role owns it, as our record is | security |
 | It is never written, nor dropped but by `fresh`: the release before may come back | correctness |
 | Such a file cannot be undone: the names it replaces would stay recorded, and the next `up` would record it over an emptied database (run) | correctness |
-| The names replaced stay in the record: what was applied stays told | correctness |
+| Each name replaced has a row that says by which file, written with that file's own, run or recorded. A release before finds each held and runs none; one cut before its end refuses it. By the file's name alone, that release ran its list again over what the file made (run) | correctness |
+| No command counts such a row, in the release after, whichever squashes come next: a squash writes what those it takes the place of stood for | correctness |
 
 `nestrs g migration <name> --squash` writes that file, from the list applied on a scratch database, or
 from the database SeaORM made where nothing is listed.

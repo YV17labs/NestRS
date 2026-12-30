@@ -1,11 +1,9 @@
 use std::any::Any;
 use std::future::Future;
-use std::panic::resume_unwind;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nest_rs_core::{Continuation, TaskContext};
 use nest_rs_database::{AtomicBlock, AtomicError, Deferred};
 
 use crate::executor::{FinalizeOutcome, Installed, LazyTransaction, SeaOrmExecutor};
@@ -106,7 +104,9 @@ impl AtomicBlock for AtomicExecutor {
             match executor {
                 SeaOrmExecutor::Savepoint(savepoint) => savepoint.settle(ok).await,
                 SeaOrmExecutor::Lazy(own) => match on_pool {
-                    Some(on_pool) if ok && own.is_opened() => on_pool.commit(own).await,
+                    Some(on_pool) if ok && (own.is_opened() || own.holds_work()) => {
+                        on_pool.commit(own).await
+                    }
                     _ => settled(own.finalize(ok).await),
                 },
                 SeaOrmExecutor::Pool(_) => Ok(()),
@@ -116,12 +116,13 @@ impl AtomicBlock for AtomicExecutor {
 }
 
 /// Where a block of its own on a pool unit commits: on the binding's settle
-/// task, so the body's cut never drops its `COMMIT`, counted until the block
-/// sees the answer.
+/// task, so the body's cut drops neither its `COMMIT` nor the work it held,
+/// counted until the block sees the answer.
 #[derive(Clone)]
 pub(crate) struct PoolCommit {
     settles: Settles,
-    /// The pool unit's count of commits its body has not seen answered.
+    /// The pool unit's count of commits its body has not seen answered, or that
+    /// nothing confirmed.
     unseen: Arc<AtomicUsize>,
 }
 
@@ -130,21 +131,16 @@ impl PoolCommit {
         Self { settles, unseen }
     }
 
-    /// Commit `own` on the settle task, then run the work it held.
+    /// Commit `own` on the settle task, which runs the work it held.
     async fn commit(self, own: Arc<LazyTransaction>) -> Result<(), AtomicError> {
         self.unseen.fetch_add(1, Ordering::Relaxed);
-        let answering = TaskContext::capture(Continuation::Commit).carry(own.answer(true));
-        let answered = self.settles.spawn(answering).await;
-        // A body cut before here leaves the count up: its unit answers in doubt.
-        self.unseen.fetch_sub(1, Ordering::Relaxed);
-        match answered {
-            Ok((outcome, held)) => {
-                held.run().await;
-                settled(outcome)
-            }
-            Err(join) if join.is_panic() => resume_unwind(join.into_panic()),
-            Err(join) => Err(AtomicError::Database(Box::new(join))),
+        let outcome = self.settles.commit(own).await;
+        // Left up by a body cut before here and by a commit nothing confirmed:
+        // its unit answers in doubt.
+        if !matches!(outcome, FinalizeOutcome::InDoubt) {
+            self.unseen.fetch_sub(1, Ordering::Relaxed);
         }
+        settled(outcome)
     }
 }
 
@@ -158,6 +154,9 @@ fn settled(outcome: FinalizeOutcome) -> Result<(), AtomicError> {
         FinalizeOutcome::CommitFailed(err) => {
             Err(AtomicError::Database(Box::new(crate::RepoError::from(err))))
         }
+        FinalizeOutcome::InDoubt => Err(AtomicError::Database(Box::new(
+            crate::RepoError::in_doubt(),
+        ))),
         FinalizeOutcome::Poisoned { retryable } => Err(AtomicError::Poisoned { retryable }),
     }
 }

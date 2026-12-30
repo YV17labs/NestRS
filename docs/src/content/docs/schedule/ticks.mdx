@@ -23,8 +23,8 @@ ERROR nest_rs::schedule: scheduled job failed host="AudioTasks" method="heartbea
 ```
 
 A run whose body returned in time is never cut while it commits. One whose
-commit did not answer within the driver's bound is reported failed with
-`retryable=false`: what it wrote may have landed.
+commit [nothing confirmed](/database/transactions/#a-deadline-cuts-the-body-never-the-commit)
+is reported failed with `retryable=false`: what it wrote may have landed.
 
 `#[process]` takes the same key, with the same default and ceiling — see
 [How long an attempt runs](/queue/long-running-jobs/#how-long-an-attempt-runs).

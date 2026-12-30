@@ -113,13 +113,14 @@ a retry replays the whole job body, side effects included:
 
 - **`Unhonoured::retryable`** is for a failure that could end differently —
   a serialization conflict, a deadlock.
-- **`Unhonoured::deterministic`** is for a constraint violation, or a commit
-  whose outcome you do not know.
+- **`Unhonoured::deterministic`** is for a constraint violation.
+- **`Unhonoured::IN_DOUBT`** is for a commit whose outcome you do not know.
 - **A failed statement and a failed commit are not one question.** Inside an
   open transaction nothing is durable yet, so a connection lost mid-attempt
   left nothing behind: retryable. At commit the same error means the commit
-  may have landed: deterministic. SeaORM splits them as
-  `retry::is_transient_failure` against `retry::is_retryable_conflict`.
+  may have landed: in doubt, as is any but one your server answers for a
+  transaction it undid. SeaORM splits them as `retry::is_transient_failure` against
+  `retry::is_retryable_conflict`.
 
 **Say your errors without their values.** A database server words its
 refusal around the input it refused, and every framework log line, a dead

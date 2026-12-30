@@ -41,8 +41,8 @@ same code, different mode. The decision matrix:
 | `Ok(4xx)` or `Ok(5xx)`   | rollback  |
 | `Err(_)` from the handler| rollback, whatever an exception filter answered |
 | Handler past the request timeout | rollback; `503` with `Retry-After` |
-| Commit error             | response becomes `500`, rollback is implicit |
-| Commit did not answer    | response becomes `500`, no `Retry-After`: its writes may have landed |
+| Commit refused: a constraint, a conflict, a deferred trigger | response becomes `500`, rollback is implicit |
+| Commit not confirmed     | response becomes `500`, no `Retry-After`: its writes may have landed |
 
 A failed mutation never half-persists, even when the failure surfaces as
 a typed 4xx body from a `thiserror`-derived error. See
@@ -157,6 +157,18 @@ unit fails *in doubt* — never retried, a request answered `500` without
 ERROR nest_rs::orm: the unit's commit did not answer within its net; its writes may have landed transport="queue" outcome="in_doubt" net_ms=16000 trace_id=… span_id=…
 ```
 
+So does a commit that ends without Postgres saying it undid it, as it does for a
+conflict or a constraint: a connection lost on the way back, or a server stopped
+or cancelling as it answers, says nothing of what it had done:
+
+```text frame="terminal"
+ERROR nest_rs::orm: the transaction's commit was not confirmed; its writes may have landed transport="queue" outcome="in_doubt" discarded=1 error=… trace_id=… span_id=…
+```
+
+Look for the unit's rows before you run it again. `discarded` counts what
+[waited for that commit](#what-waits-for-the-commit), an event's listeners among
+it: none of it ran, whether the rows are there or not.
+
 ## What waits for the commit
 
 An [event](/events/) emitted inside the transaction is dispatched **after**
@@ -260,8 +272,11 @@ let provisioned: Result<entity::Model, ServiceError> = atomic(async {
 - **On a safe route**, where the request runs on the pool, the block is a
   transaction of its own, committed when it returns `Ok`. A block in a block
   is a savepoint of its own and rolls back alone. Its `COMMIT` runs on the
-  driver's task too: a deadline that cuts the body while it commits leaves
-  it to finish, and the unit fails *in doubt*, its writes possibly landed.
+  driver's task too, then the work it held: a deadline that cuts the body while
+  it commits leaves both to finish, and the unit fails *in doubt*, its writes
+  possibly landed. So does a unit that fails over a block's `COMMIT` nothing
+  confirmed, which the block answers as `AtomicError::Database` with
+  `Unhonoured::IN_DOUBT` in its chain.
 - **Nothing is sent until the block's first statement**: a block that never
   queries costs no round trip.
 

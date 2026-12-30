@@ -138,6 +138,7 @@ const FRAMEWORK: &[FrameworkCrate] = &[
     row("nest_rs_mail", "mail", "mail"),
     row("nest_rs_encryption", "encryption", "encryption"),
     row("nest_rs_i18n", "i18n", "i18n"),
+    row("nest_rs_geoip", "geoip", "geoip"),
 ];
 
 /// Never kept here: rust-analyzer expands every crate's macros in one process,

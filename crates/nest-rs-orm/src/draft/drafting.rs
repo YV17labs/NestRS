@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use nest_rs_core::__private::LineSafe;
 use nest_rs_database::__private::target::ORM;
 use nest_rs_database::__private::{
-    ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType, TableShape,
-    differences, leftovers,
+    Changeset, ColumnInfo, Difference, Differing, EntityInfo, IndexShape, Leftover, SqlType,
+    TableShape, differences, leftovers,
 };
 use tokio::time::timeout;
 
@@ -19,7 +19,7 @@ use super::columns;
 use super::file::files;
 use super::foreign_keys::{self, may_point};
 use super::indexes;
-use super::joined::{self, Retyped, joined};
+use super::joined::{self, Joined, joined};
 use super::labels::{self, Said};
 use super::names::Name;
 use super::object::Object;
@@ -53,6 +53,7 @@ pub async fn drafted(
     let whole = async {
         let mut drafting = Drafting::on(database, entities, answers).await?;
         drafting.answer().await?;
+        fit(entities)?;
         alike(&drafting.staged())?;
         let questions = drafting.asks();
         if !questions.is_empty() {
@@ -385,7 +386,14 @@ impl Drafting {
                 pieces.push(piece);
                 (pieces, words)
             }
-            Differing::Type(_) => return Ok(self.retyped(met, types)),
+            Differing::Rounds(_) if is_unsized(&met) => (Vec::new(), "nothing drafted".into()),
+            Differing::Rounds(_) | Differing::Size(_) if self.is_of_a_domain(&table, &met) => {
+                let words = "nothing drafted: the size is that of its domain";
+                (Vec::new(), words.into())
+            }
+            Differing::Type(_) | Differing::Rounds(_) | Differing::Size(_) => {
+                return Ok(self.retyped(met, types));
+            }
             Differing::Nullable(true) => {
                 let column = columns::name(entity, place);
                 let unfilled = self.is_unfilled(&table, &column);
@@ -492,7 +500,8 @@ impl Drafting {
         })
     }
 
-    /// What gives the column of `met` its field's type, and each one a foreign key joins to it.
+    /// What gives the column of `met` its field's type, and each one a foreign key joins to it; or its
+    /// size, which no key asks of the others.
     fn retyped(&self, met: Difference, types: &BTreeMap<Name, Said>) -> Step {
         let reading = &self.reading;
         let of = |met: &Difference| {
@@ -502,7 +511,10 @@ impl Drafting {
                 columns::name(met.entity, place),
             )
         };
-        let joined = joined(reading, of(&met));
+        let joined = match met.what {
+            Differing::Type(_) => joined(reading, of(&met)),
+            _ => Joined::default(),
+        };
         let mut also = self.differences();
         also.retain(|other| {
             let typed = matches!(other.what, Differing::Type(_));
@@ -512,20 +524,14 @@ impl Drafting {
         let changes = [&met].into_iter().chain(&also);
         // Two entities may read one column.
         let changes = changes.filter(|met| seen.insert(of(met)));
-        let changes = changes.filter_map(|met| match &met.what {
-            Differing::Type(held) => Some(Retyped {
-                entity: met.entity,
-                place: met.column?,
-                held,
-            }),
-            _ => None,
-        });
+        let changes = changes.filter_map(|met| Some((met.entity, met.column?)));
         let changes: Vec<_> = changes.collect();
-        let sql = changes.iter().map(|one| one.entity.columns[one.place].sql);
+        let sql = changes
+            .iter()
+            .map(|(entity, place)| entity.columns[*place].sql);
         let mut pieces = self.made_for(None, sql, types);
         let (changed, words) = joined::change(reading, &joined.keys, &changes);
         pieces.extend(changed);
-        drop(changes);
         Step {
             settles: met,
             also,
@@ -582,6 +588,7 @@ impl Drafting {
             | Differing::UnknownLabel(_)
             | Differing::UnknownForeignKey(_)
             | Differing::UnknownDeletedAt(_, false) => Stage::Kept,
+            Differing::Size(_) if is_unsized(met) => Stage::Kept,
             _ if self.is_read(met) => Stage::Kept,
             Differing::Nullable(false) => {
                 let place = met.column.unwrap_or_default();
@@ -603,7 +610,9 @@ impl Drafting {
                 Stage::Computed
             }
             Differing::NoColumn => Stage::Column,
-            Differing::Type(_) | Differing::View => Stage::Type,
+            Differing::Type(_) | Differing::Rounds(_) | Differing::Size(_) | Differing::View => {
+                Stage::Type
+            }
             Differing::Nullable(true) => {
                 let column = columns::name(entity, met.column.unwrap_or_default());
                 match self.is_unfilled(&self.reading.table_of(entity), &column) {
@@ -633,6 +642,13 @@ impl Drafting {
         let key: Vec<_> = columns::named(entity, entity.key);
         let of = self.reading.entities_of(&self.reading.table_of(entity));
         index.is_key(&key) && tables::keyed(of).id == entity.id
+    }
+
+    /// Whether the column of `met` is of a domain, whose checks and default would leave with it.
+    fn is_of_a_domain(&self, table: &Name, met: &Difference) -> bool {
+        let column = columns::name(met.entity, met.column.unwrap_or_default());
+        let held = self.reading.standing.column(table, &column);
+        held.is_some_and(|held| held.domain)
     }
 
     fn is_unfilled(&self, table: &Name, column: &str) -> bool {
@@ -730,6 +746,8 @@ enum Stage {
     Waiting,
 }
 
+const CORRECT: &str = "no migration changes what an entity says: correct the entity";
+
 /// Refuse what the boot refuses of the entities themselves, whatever the database holds.
 fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     let unlike = met.iter().filter(|(stage, _)| *stage == Stage::Never);
@@ -737,12 +755,30 @@ fn alike(met: &[(Stage, Difference)]) -> Result<(), Ended> {
     if unlike.is_empty() {
         return Ok(());
     }
-    let said = Ended::unwritten("no migration changes what an entity says: correct the entity");
-    Err(said.with("error", unlike.join("; ")))
+    Err(Ended::unwritten(CORRECT).with("error", unlike.join("; ")))
+}
+
+/// Refuse a default its own column does not hold, which no insert would pass.
+fn fit(entities: &[&'static EntityInfo]) -> Result<(), Ended> {
+    for entity in entities {
+        let mut row = Changeset::default();
+        (entity.constants)(&mut row);
+        row.fits(entity).map_err(|met| {
+            Ended::unwritten(CORRECT).with("error", format!("its default: {met}"))
+        })?;
+    }
+    Ok(())
 }
 
 fn key(met: &Difference) -> Key {
     (met.entity.id, met.to_string())
+}
+
+/// Whether the field of `met` says no size: a word taken off, or one never written, which the
+/// developer tells apart.
+fn is_unsized(met: &Difference) -> bool {
+    let said = met.column.and_then(|place| met.entity.columns[place].size);
+    said.is_none()
 }
 
 fn refused(met: &Difference) -> Ended {

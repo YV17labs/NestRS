@@ -12,6 +12,7 @@ use syn::{
     UnOp, Visibility,
 };
 
+use crate::column_size::ColumnSize;
 use crate::index::{List, indexes};
 use crate::relation::{self, Declaring, Relation};
 
@@ -22,7 +23,7 @@ const ENTITY: Grammar = repeating(
 );
 
 /// Every key `#[column]` takes.
-const COLUMN: Grammar = Grammar::new(
+pub(crate) const COLUMN: Grammar = Grammar::new(
     "column",
     &[
         "key",
@@ -33,6 +34,9 @@ const COLUMN: Grammar = Grammar::new(
         "generated",
         "unique",
         "index",
+        "length",
+        "precision",
+        "scale",
     ],
 );
 
@@ -467,6 +471,8 @@ pub(crate) struct Column {
     pub(crate) unique: Option<Span>,
     /// Where `index` is written.
     pub(crate) index: Option<Span>,
+    /// What makes the size it says, where it says one.
+    size: Option<TokenStream>,
 }
 
 /// Every `#[name]` of a field, taken off, each past the first refused.
@@ -550,7 +556,7 @@ impl Column {
                 ),
             ));
         }
-        let mut whole = true;
+        let (mut whole, mut size) = (true, ColumnSize::default());
         for attr in taken(&mut field.attrs, "column", refusals) {
             refusals.handle(attr.parse_args_with(|input: ParseStream<'_>| {
                 parse_each(&COLUMN, input, &mut whole, |arg| {
@@ -567,6 +573,7 @@ impl Column {
                         "generated" => generated = Some(arg.ident().span()),
                         "unique" => unique = Some(arg.ident().span()),
                         "index" => index = Some(arg.ident().span()),
+                        "length" | "precision" | "scale" => size.read(&arg)?,
                         _ => {
                             let written = arg.str_lit("ref")?;
                             name = (written.value(), written.span());
@@ -601,6 +608,7 @@ impl Column {
             generated,
             unique,
             index,
+            size: size.of(&field.ty, refusals),
         };
         Some((column, at))
     }
@@ -758,11 +766,16 @@ impl Column {
             _ => generated.to_token_stream(),
         };
         let given = self.filler().is_none();
+        let size = match &self.size {
+            Some(size) => quote_spanned!(at=> ::core::option::Option::Some(#size)),
+            None => quote_spanned!(at=> ::core::option::Option::None),
+        };
         quote_spanned! {at=>
             ::nest_rs_database::__private::FieldInfo {
                 field: #field,
                 column: #name,
                 members: <#ty as ::nest_rs_database::__private::Field>::MEMBERS,
+                size: #size,
                 nullable: <#ty as ::nest_rs_database::__private::Field>::NULLABLE,
                 generated: #generated,
                 granted: #granted,

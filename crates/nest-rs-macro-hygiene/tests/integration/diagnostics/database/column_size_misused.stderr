@@ -1,0 +1,35 @@
+error: #[column] says the `length` of a text, or the `precision` and the `scale` of a `Decimal`, together
+ --> tests/integration/diagnostics/database/column_size_misused.rs:9:14
+  |
+9 |     #[column(precision = 10)]
+  |              ^^^^^^^^^
+
+error: #[column] says the `length` of a text, or the `precision` and the `scale` of a `Decimal`, together
+  --> tests/integration/diagnostics/database/column_size_misused.rs:11:14
+   |
+11 |     #[column(scale = 2)]
+   |              ^^^^^
+
+error: #[column] says the `length` of a text, or the `precision` and the `scale` of a `Decimal`, together
+  --> tests/integration/diagnostics/database/column_size_misused.rs:13:22
+   |
+13 |     #[column(unique, length = 200, precision = 10, scale = 2)]
+   |                      ^^^^^^
+
+error: #[column] applies to a field of an entity: a group's member is named by its field
+  --> tests/integration/diagnostics/database/column_size_misused.rs:19:14
+   |
+19 |     #[column(name = "x")]
+   |              ^^^^
+
+error: #[column] says the `length` of a text, or the `precision` and the `scale` of a `Decimal`, together
+  --> tests/integration/diagnostics/database/column_size_misused.rs:21:14
+   |
+21 |     #[column(precision = 9)]
+   |              ^^^^^^^^^
+
+error: unknown #[column] argument `size`; expected `length`, `precision` or `scale`
+  --> tests/integration/diagnostics/database/column_size_misused.rs:23:14
+   |
+23 |     #[column(size = 9)]
+   |              ^^^^

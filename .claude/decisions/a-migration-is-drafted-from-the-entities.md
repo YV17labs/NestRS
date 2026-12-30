@@ -19,7 +19,7 @@ names any of it until apps are handed the ORM.
   compile until the draft answers it. After the last statement it answers what the draft said it left,
   and nothing else: a second draft of the same entities writes nothing.
 - It never says that the two agree. What it compares and the boot does not is a default. What it
-  leaves is listed as not compared: a length, a precision, a default its fields do not say or say in
+  leaves is listed as not compared: a size its fields do not say, a default they do not say or say in
   two ways, an index's method, its collation or operator class, `NULLS NOT DISTINCT`, an expression.
   Those of the tables it changes are listed and the others counted, for an app has as many as it has
   columns; a draft that changes nothing lists each.
@@ -105,10 +105,6 @@ named, each of them what stood in the way of a drop. Three hundred tables are dr
 - **One `ALTER TABLE` for several differences**, where one refused takes the others, and **one file for
   add, fill and require**, where the table is held from the first line to the last.
 - **`uuidv7()` as a default**: the key is minted by the insert.
-- **Comparing a length or a precision in the draft alone.** An entity has no word for one, so nothing
-  says which side is right. Each needs its word first, `#[column(length = 200)]` and
-  `#[column(precision = 10, scale = 2)]`, then its place in `TableShape`, so the boot warns of a write
-  Postgres will refuse, then its cast here: a longer one is quick, a shorter one fails whole.
 - **A default's text in the boot's reading.** This entry refused at first to compare a default in the
   draft alone; the boot has nothing to say of it, and the draft is where the table is made to follow.
 
@@ -136,3 +132,30 @@ named, each of them what stood in the way of a drop. Three hundred tables are dr
 - A draft reads the catalog after each statement: 300 tables take 22 s, and twice as many four times
   that. It is refused past ten minutes.
 - Not run: PgBouncer, a managed server, a `draft` binary linked on macOS.
+
+## 2026-12-30 — a size is drafted once a field says it
+
+A table or a column the draft makes has the size its field says, or that of any entity of its table,
+and one that differs is made the field's (`the-boot-holds-entities-to-the-schema.md`).
+
+- A longer length, and a larger precision of the same scale, write no row again, and keep each index of
+  plain columns. Postgres still builds again one with a condition or an expression, a live unique index
+  among them, and holds each check to every row, all under the statement's lock: the file says it. Two
+  million rows: 1061 ms against 2.
+- The size of a column of a domain is its domain's: none is drafted, for the type of the field would
+  leave the domain's checks and its default behind. Another type does leave them, and the file says it.
+- A column the database computes is cast by itself, `USING` being refused there, then its rows are
+  computed again: a cast alone keeps 1.3700 where a new row holds 1.3717. Nothing of it is lost, so
+  nothing is left to write. It takes two statements (`upstream/postgresql.md`).
+- A shorter length, or fewer digits before the point, fails on a value that does not fit, and changes
+  nothing. Postgres still cuts the spaces a text ends with past its length, so the file says it.
+- Fewer places are a line to write, for they round, and so is a precision given to a `numeric` that had
+  none. A release still running has its own writes rounded from then on, which the file says too.
+- A default its own column does not hold drafts nothing: no insert would pass, and the entity says both.
+- No length is written by a `USING`, which casts, and a cast cuts any text without a word.
+- Each way down has the size that stood.
+- What a foreign key joins changes size one column after the other, the key in place: Postgres compares
+  a `varchar(8)` with a `varchar(16)`.
+- A size no field says stays: a word taken off reads as one never written, and dropping a limit is the
+  developer's to say. It is listed with the word to write; one that rounds, which the boot refuses, has
+  a line of its own.

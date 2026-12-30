@@ -33,6 +33,7 @@ fn column(name: &'static str, sql: SqlType) -> ColumnInfo {
         field: name,
         name: ColumnName::new(name),
         sql,
+        size: None,
         nullable: false,
         generated: false,
         granted: false,

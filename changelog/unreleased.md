@@ -1830,8 +1830,19 @@ A developer runs it on their own machine, like every other provider
 - A job whose body went on past an `atomic` block failed by a connection lost on its `RELEASE` or
   its `ROLLBACK TO` is retried, as after any other statement, where it was dead-lettered.
   Also fixed in 7.2.0.
-- A `#[resilient]` method is not sent again over a commit in doubt either, SeaORM's or our own
-  ORM's, which only a version holding `#[resilient]` needs: 7.2.0 has neither.
+- A `#[resilient]` method, a call by hand and a request `ResilienceMiddleware` runs are not
+  sent again over a commit in doubt either, SeaORM's or our own ORM's, which only a version
+  holding a resilience policy needs: 7.2.0 has neither.
+- A commit in doubt is seen beneath what hides a failure's cause from a client: a
+  `ServiceError::internal_because`, an `.opaque()` on HTTP or WebSocket, a `ReqwestError`. A job
+  answering one was run again, and wrote twice. Also fixed on 7.x after 7.2.0, but for
+  `ReqwestError`, which 7.x has not.
+- An `atomic` block on the pool whose caller is cut once its `COMMIT` was answered, while what
+  the block held runs, or that sent no statement at all, is no longer told in doubt: its job is
+  retried, where it was dead-lettered. Also fixed on 7.x after 7.2.0.
+- A commit in doubt inside a unit on the pool files one `error` line, where the unit repeated
+  the commit's own. A dead-lettered job's says `its commit was not confirmed`, where `did not
+  answer in time` was untrue of a connection lost at once. Also fixed on 7.x after 7.2.0.
 - What a factory opened closes before all it declared it reads, and what a listed provider
   opened before all it injects, whatever the order of `imports`: a client could find its pool
   closed.

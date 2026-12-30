@@ -3056,16 +3056,26 @@ answered `Ok`. Correctness decided it: what may have landed is never replayed
 - **`retry_if` written sends it no more than one left out.** The one exception to
   *a key written decides its axis alone*: a predicate over an error's own variants
   cannot see it, as the queue gives up a job whose `JobError::retry` holds one.
+- **It reads beneath what hides a cause from an answer**: a `ServiceError`'s
+  internal cause, `.opaque()`'s on HTTP and WebSocket, a `ReqwestError`'s and what a
+  client's middleware failed on (`nest_rs_core::__private::kept_links`). A search for
+  what to answer stops there so that no client reads it; who decides another run
+  answers nobody. A holder that hides one submits a `KeptCause` beside it. An rmcp
+  `ErrorData` and an async-graphql `Error` have no place to keep one.
+- **`ResilienceMiddleware` asks it too**: a request whose middleware below ended a
+  write of its own in doubt is not sent again.
 - The breaker and an unfiltered fallback read the class as before: the database
   that lost the answer did fail.
 
 **Refused:** a class of its own beside `Unsent`. A class says what the dependency
 did, for three readers; this is one reader's, and a written key reads no class.
 
-**Limit, named:** an attempt the policy's own timeout cuts while its block commits
-has no `Err` to read, so an `idempotent` method is sent again after it. A
-`Repo` write on the pool in a transaction of its own is the same.
+**Limit, named:** an attempt the policy's own timeout cuts has no `Err` to read, so an
+`idempotent` method is sent again over what its block may have committed, or did: the
+timeout covers the block until its listeners have run, not only while it commits. A
+`Repo` write on the pool in a transaction of its own is the same while it commits.
 
 Held by `a_commit_in_doubt_ends_the_run_whatever_a_key_says`,
+`a_commit_in_doubt_below_is_a_failure_never_sent_again` for the middleware,
 `a_call_whose_commit_is_in_doubt_is_never_sent_again` over our own ORM and
 `a_call_whose_blocks_commit_is_in_doubt_is_never_sent_again` over SeaORM.

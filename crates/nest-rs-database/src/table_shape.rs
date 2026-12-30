@@ -35,14 +35,15 @@ pub struct ColumnShape {
     pub sql: Vec<String>,
     /// The labels of its type, where it is one of labels.
     pub labels: Vec<String>,
-    /// Whether it may be null.
+    /// Whether one of its rows may hold a null.
     pub nullable: bool,
+    /// Whether it refuses a null written now, which rows older than its constraint may hold.
+    pub required: bool,
     /// Whether the database computes it, and takes no value in its place.
     pub generated: bool,
     /// Whether the database fills it where a row is written without it.
     pub filled: bool,
-    /// Whether a null written there stands over a default; of an entity's, whether no insert is
-    /// given it.
+    /// Whether its table has a default for it; of an entity's, whether no insert is given it.
     pub defaulted: bool,
     /// Whether the app's role reads it.
     pub readable: bool,
@@ -98,6 +99,7 @@ impl From<&EntityInfo> for TableShape {
             sql: vec![column.sql.to_string()],
             labels: column.sql.labels(),
             nullable: column.nullable,
+            required: !column.nullable,
             generated: column.generated,
             filled: column.filled,
             defaulted: !column.given,

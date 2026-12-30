@@ -311,7 +311,7 @@ async fn what_may_be_null_is_what_its_field_says() {
     }
     let files = Change {
         said: &[
-            "Note.body: the column is never null, and the field is an Option: a `None` is \
+            "Note.body: the column takes no null, and the field is an Option: a `None` is \
              refused; may be null from now on. A release whose field is no Option refuses to \
              start on it: --keep note.body leaves it so",
             "Note.city: the column may be null, and the field is no Option; made never null",
@@ -340,6 +340,31 @@ async fn what_may_be_null_is_what_its_field_says() {
 }
 
 /// What another entity of the table leaves to it, `color`, keeps its default.
+/// A constraint no migration has validated yet holds what is written, and is not made again.
+#[tokio::test]
+async fn a_column_held_and_not_checked_yet_is_checked() {
+    #[entity(table = "note")]
+    struct Note {
+        id: Uuid,
+        body: String,
+    }
+    let files = Change {
+        said: &["Note.body: the column may be null, and the field is no Option; made never null"],
+        // The constraint leaves with the file that added it.
+        undone: false,
+        ..Change::of::<Note>(
+            "CREATE TABLE note (id uuid PRIMARY KEY, body text);
+             ALTER TABLE note ADD CONSTRAINT body_held NOT NULL body NOT VALID;",
+            "INSERT INTO note VALUES (gen_random_uuid(), 'a');",
+        )
+    }
+    .drafted()
+    .await;
+    assert_eq!(files.len(), 1, "{files:#?}");
+    let checked = "ALTER TABLE note VALIDATE CONSTRAINT body_held;";
+    assert!(files[0].contains(checked), "{}", files[0]);
+}
+
 #[tokio::test]
 async fn a_default_no_field_leaves_to_its_table_goes() {
     #[entity(table = "note")]

@@ -49,6 +49,8 @@ pub(super) struct StandingColumn {
     pub(super) default: Option<String>,
     /// Whether it is filled where a row is written without it, whatever a trigger does.
     pub(super) filled: bool,
+    /// The constraint refusing it a null that no row standing was held to yet.
+    pub(super) unchecked: Option<String>,
     /// What it is computed from, where it is.
     pub(super) computed: Option<String>,
     /// The sequence it owns and its type, where a `serial` made it.
@@ -232,6 +234,10 @@ THEN json_build_object(
                     'filled', a.attidentity <> '' OR a.attgenerated <> ''
                         OR coalesce(pg_get_expr(d.adbin, c.oid), t.typdefault, 'NULL::')
                             NOT LIKE 'NULL::%',
+                    'unchecked', (
+                        SELECT conname FROM pg_constraint
+                        WHERE conrelid = c.oid AND contype = 'n' AND NOT convalidated
+                            AND conkey[1] = a.attnum),
                     'computed', CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, c.oid) END,
                     'sequence', (
                         SELECT ARRAY[s.seqrelid::regclass::text, format_type(s.seqtypid, NULL)]

@@ -57,8 +57,8 @@ mod relation;
 ///   `Secret`: a row is found by its key, which closes every order.
 /// - `default`, `default = PostStatus::Draft` — an insert may leave the column out: the
 ///   table's own default fills it, or the value does, computed at each insert. A constant is
-///   also the default a drafted migration writes. A group is one value, which a default of its
-///   table's never is: it takes the second alone.
+///   also the default a drafted migration writes. A group takes a value alone,
+///   `default = Address { … }`, which none is drafted for.
 /// - `granted` — an insert leaves the column out: what its caller is granted fills it, where
 ///   their grants hold it to one value, and `.set` says it where they do not.
 /// - `tenant` — the row belongs to the tenant this column names, which an insert leaves out as
@@ -153,8 +153,10 @@ pub fn column_enum(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// An update sets it whole or by a member, `Customer::shipping.city`; a member that is no
 /// `Option` takes no `None`, the group under an `Option` does. An insert saying a member says the
-/// group whole, the others being null: grant it whole too, `Customer::shipping`, since a grant
-/// leaving out a member of one that is no `Option` refuses every insert.
+/// group whole, the others being null, or what a grant holds them to where the group is marked
+/// `granted`, one that none decides being refused by its name: grant it whole too,
+/// `Customer::shipping`, since a grant leaving out a member of one that is no `Option` refuses
+/// every insert.
 ///
 /// A group is no key, stands in no index, is not generated, and holds no group nor document.
 ///

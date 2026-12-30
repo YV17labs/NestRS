@@ -202,10 +202,18 @@ pub(super) fn fill(reading: &Reading, table: &Name, entity: &EntityInfo, place: 
 }
 
 /// `column` never null: held to each row written from the first on, then to those that stand,
-/// which the second reads while the app goes on.
-pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> [Piece; 2] {
+/// which the last reads while the app goes on.
+pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> Vec<Piece> {
     let names = reading.names();
     let (of, written) = (names.relation(table), names.one(column));
+    let validate = |constraint: &str| {
+        let name = format!("validate_{}_{column}", table.name);
+        Piece::validate(name, &of, constraint, none(column))
+    };
+    let held = reading.standing.column(table, column);
+    if let Some(unchecked) = held.and_then(|held| held.unchecked.as_ref()) {
+        return vec![validate(&names.one(unchecked))];
+    }
     let derived = derived(&table.name, &[column.to_owned()], Suffix::NotNull);
     let constraint = free(&derived, |name| reading.constrains(table, name));
     let constraint = names.one(&constraint);
@@ -221,8 +229,7 @@ pub(super) fn require(reading: &Reading, table: &Name, column: &str) -> [Piece; 
             "ALTER TABLE {of} ALTER COLUMN {written} DROP NOT NULL;"
         )],
     );
-    let name = format!("validate_{}_{column}", table.name);
-    [first, Piece::validate(name, &of, &constraint, none(column))]
+    vec![first, validate(&constraint)]
 }
 
 fn none(column: &str) -> String {

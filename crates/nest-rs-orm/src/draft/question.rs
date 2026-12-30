@@ -222,7 +222,7 @@ impl Asking<'_> {
         gone.sort_by_key(|(other, ..)| *other);
         gone.dedup();
         let alike = gone.iter().filter(|(other, ..)| !other).count();
-        let refuses = !held.nullable && !held.filled;
+        let refuses = held.required && !held.filled;
         let names: Vec<_> = gone.iter().map(|(_, name, _)| name.clone()).collect();
         if let Some(missing) = missing(&names)
             && (alike > 0 || taken.is_none())
@@ -269,11 +269,11 @@ impl Asking<'_> {
         refuses.then(|| {
             let said = match self.reading.trigger(table) {
                 None => format!(
-                    "{old} is read by no field, is never null, and nothing fills it: an insert is \
+                    "{old} is read by no field, takes no null, and nothing fills it: an insert is \
                      refused"
                 ),
                 Some(trigger) => format!(
-                    "{old} is read by no field, is never null, and has no default: an insert is \
+                    "{old} is read by no field, takes no null, and has no default: an insert is \
                      refused, unless the trigger {trigger} fills it"
                 ),
             };

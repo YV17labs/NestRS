@@ -38,7 +38,7 @@ async fn each_question_is_asked_at_once_and_nothing_is_written() {
     --rename post.title=heading   the same column, under its new name
     --keep post.title             it stays beside the new one, and may be null
     --drop post.title             it leaves, with its values
-user.legacy_email is read by no field, is never null, and nothing fills it: an insert is refused. One of:
+user.legacy_email is read by no field, takes no null, and nothing fills it: an insert is refused. One of:
     --keep user.legacy_email   it stays, and may be null
     --drop user.legacy_email   it leaves, with its values
 
@@ -379,7 +379,7 @@ async fn a_column_made_a_computed_one_leaves_with_its_values_where_that_is_answe
     assert_eq!(files, []);
     assert_eq!(
         printed,
-        "line.legacy is read by no field, is never null, and has no default: an insert is refused, \
+        "line.legacy is read by no field, takes no null, and has no default: an insert is refused, \
          unless the trigger tidy fills it. One of:
     --keep line.legacy   it stays, and may be null
     --drop line.legacy   it leaves, with its values

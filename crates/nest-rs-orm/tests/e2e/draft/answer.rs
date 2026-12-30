@@ -334,7 +334,7 @@ async fn what_is_kept_changes_no_more_than_it_has_to() {
     assert_eq!(
         printed,
         r#"Post.heading: no column "heading"; added as text, may be null
-Post: no field is "title", which is never null and which nothing fills: an insert is refused; may be null from now on
+Post: no field is "title", which takes no null and which nothing fills: an insert is refused; may be null from now on
 
 Left in place, no entity uses them:
   column post.title

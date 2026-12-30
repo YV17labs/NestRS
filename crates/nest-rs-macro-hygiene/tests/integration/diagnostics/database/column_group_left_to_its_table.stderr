@@ -1,4 +1,4 @@
-error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address { ... })]`, or take `default` off
+error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `default` off
   --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:16:15
    |
 12 | #[entity]
@@ -17,7 +17,7 @@ note: inside `nest_rs::database::__private::left_to_its_table`
    |
    | /     assert!(
    | |         members[0].name.is_none(),
-   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address {{ ... }})]`, o...
+   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `defaul...
    | |     );
    | |_____- in this macro invocation
 
@@ -29,7 +29,7 @@ note: erroneous constant encountered
    |
    = note: this note originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address { ... })]`, or take `default` off
+error[E0080]: evaluation panicked: a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `default` off
   --> tests/integration/diagnostics/database/column_group_left_to_its_table.rs:23:18
    |
 19 | #[entity]
@@ -48,7 +48,7 @@ note: inside `nest_rs::database::__private::left_to_its_table`
    |
    | /     assert!(
    | |         members[0].name.is_none(),
-   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = Address {{ ... }})]`, o...
+   | |         "a group is one value, and no default of its table's speaks for it: write it, `#[column(default = ...)]`, or take `defaul...
    | |     );
    | |_____- in this macro invocation
 

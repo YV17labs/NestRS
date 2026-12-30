@@ -368,7 +368,7 @@ impl Drafting {
                         words: None,
                     });
                 }
-                (required.into(), "made never null".into())
+                (required, "made never null".into())
             }
             Differing::Nullable(false) => {
                 let column = columns::name(entity, place);

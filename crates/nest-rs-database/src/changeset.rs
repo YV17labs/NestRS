@@ -82,7 +82,8 @@ impl Changeset {
     }
 
     /// Every field of `entity` its caller has `given` becomes what they give, over what was filled
-    /// for them: a group is one value, and the members they leave out of it are null.
+    /// for them: a group is one value, and the members they leave out of it are null, but where a
+    /// grant decides them.
     pub fn put_given(&mut self, entity: &EntityInfo, given: Self) {
         let (said, columns) = (given.said(entity), given.columns());
         self.changes.retain_mut(|filled| {
@@ -91,7 +92,7 @@ impl Changeset {
         });
         self.changes.extend(given.changes);
         for column in entity.columns {
-            if said.contains(&column.field) && !columns.contains(&column.name) {
+            if !column.granted && said.contains(&column.field) && !columns.contains(&column.name) {
                 self.fill(column.name, Value::Null(column.sql));
             }
         }

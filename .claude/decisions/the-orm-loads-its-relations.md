@@ -23,7 +23,7 @@ rustdoc of `#[entity]`, `Relation`, `RepoSelect` and `RepoLoad` says how each is
   are, and none where no row holds a key or no rule opens its entity. `load` sends that same
   statement for rows already held.
 - A row joined beneath another is joined where that one is there, and the statement says so:
-  Postgres 18 may answer it beneath one left out (`.claude/upstream/postgresql.md`).
+  Postgres 18 before 18.7 may answer it beneath one left out (`.claude/upstream/postgresql.md`).
 - A bound is each parent's own, counted on the rows its caller may read. Without one, every row is
   answered.
 - Each key is bound once, in one array. Under a bound, a row is of the key it was chosen for;

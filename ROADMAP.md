@@ -420,13 +420,13 @@ Ours are held to semver from their first release: each design is settled before 
 - **Settled on 2026-12-22**, on a design whose grammar was compiled and run against Postgres. The pool, the unit of work
   over it, the entities with every column type, the conditions, the migrations, the boot's comparison of the entities
   with their tables, and `Repo` are built: its reads, its writes and its deletes, one row or many, each held to its
-  caller's rules, a key a write gives to a row its writer may read, with an upsert in one statement and `on_delete` over
-  a row kept deleted; and its relations, read beside the rows, into rows held or from one parent. No app reaches them
-  yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`, `the-orm-types-its-writes.md`,
-  `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
-  `the-orm-loads-its-relations.md`). Left before an app does: projections, and migrations drafted from the entities;
-  then views, walks and locks, the insert of many rows, the outbox and the occurrence lock over this pool, seeders and
-  factories, and rows exposed on the edges; then the change that removes SeaORM. The design:
+  caller's rules, a key a write gives to a row its writer may read, with an upsert in one statement, many rows inserted
+  in one call, and `on_delete` over a row kept deleted; and its relations, read beside the rows, into rows held or
+  from one parent. No app reaches them yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`,
+  `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`,
+  `the-orm-holds-every-row-to-its-caller.md`, `the-orm-loads-its-relations.md`). Left before an app does: projections,
+  and migrations drafted from the entities; then views, walks and locks, the outbox and the occurrence lock over this
+  pool, seeders and factories, and rows exposed on the edges; then the change that removes SeaORM. The design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never
     reaches an edge, and `#[expose]` stays on each field;
   - a column is `Post::title`, in the field's own case;

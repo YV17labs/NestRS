@@ -123,3 +123,52 @@ columns nobody says.
   rows hold.
 - A `BEFORE UPDATE` trigger that answers null under `.or_update` leaves no row to answer, so the
   plain insert is sent and answers the unique violation.
+
+## 2026-12-30 — many rows are inserted in one call
+
+`insert_many(rows)` does what a loop of `insert(row)` does, in that order, and all of it or none.
+`Repo::insert_many` says how it is written, and its builders what each adds.
+
+**What holds:**
+
+- Each row is answered as the database keeps it, at the place it was given. `INSERT … RETURNING`
+  promises no order, so the statement is a `MERGE … ON false`, which answers the place of each and
+  costs the same.
+- A column one row says and its neighbour does not is, for the neighbour, what `insert` makes it: the
+  table's default, the entity's, or what a grant fills. So rows go together where they say the same
+  columns and their caller's rules ask the same of them, a thousand a statement at most: past that the
+  cost is linear, and the statement keeps the pool's bound.
+- A column is one array, so the text is one whatever the number of rows, and is prepared once. A row
+  holding what no list does, a value the database computes, goes alone, as `insert` sends it.
+- What the grants refuse of any row is refused before a row is sent. A key given is asked of the row it
+  points to in the write itself, once however many give it.
+- A row its statement leaves out is looked for by halves, down to one row alone, which goes as
+  `insert`, `.or_existing` or `.or_update` sends it. Each refusal is so said in one place, and has the
+  place of its row, `rows[17]`, counted from 0.
+- `.or_existing(key)` answers the row already there, and one row for all of a call that give one key.
+  `.or_update(key)` refuses a key given twice: what is left would depend on an order.
+- The rows met by a key are sent in the order of their keys, or two calls over the same rows would wait
+  for each other.
+
+**Refused:**
+
+- Drizzle's `DEFAULT` in each cell: the text grows with the rows, meets the 65,535 parameters, and is
+  prepared anew at each count.
+- Refusing rows of unequal columns, as Rails does, or writing `NULL` for what one does not say, as
+  SeaORM does.
+- An array column as text literals, which take a quoting rule for each type, or as `array_agg`, which
+  takes a join and a word to tell an empty array from none. It is a slice of one flat list.
+
+**Known limits:**
+
+- A unique key, a foreign key or a check that the server refuses of several rows names none of them: the
+  transaction is over. `.or_existing(key)` says which are there.
+- Of two bad rows, the later may be the one told, where the two say other columns, or are met by a key.
+- Rows met by a key are not written in the order given. So one that points to another of its call may be
+  refused where the loop takes it, or taken where it refuses: insert the parents first. And where
+  `.or_update` sets the very key the rows are met by, each goes in a statement of its own.
+- A key its column rounds, or a trigger rewrites, is refused by the two forms that meet a row, where
+  `insert` takes it: nothing would say which row became which.
+- `MERGE` takes neither a table with a `CREATE RULE` nor a foreign one.
+- A statement over 1 GiB is refused unsent, so a thousand documents of over a mebibyte: call in parts.
+- An array of texts is read whole for each row: 200 ms for a thousand rows of two hundred.

@@ -111,6 +111,10 @@ impl<E: Entity> Repo<E> {
     ///     position: i32,
     /// }
     ///
+    /// async fn imported(lines: Vec<NewLine>) -> Result<Vec<Line>, RepoError> {
+    ///     Repo::<Line>::insert_many(lines).await
+    /// }
+    ///
     /// async fn copied(names: Vec<(String, Option<i32>)>) -> Result<Vec<Line>, RepoError> {
     ///     let lines = names.into_iter().map(|(name, position)| {
     ///         NewLine { name }.set_if_some(Line::position, position)

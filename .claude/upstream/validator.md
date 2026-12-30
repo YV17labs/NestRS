@@ -20,7 +20,8 @@
   client can map back to what it sent (a map's key is lost).
 - **Our side** — `validation_details` reads the key as a list only when it is the
   sole entry and holds a `List`, and answers by position
-  (`crates/nest-rs-pipes/src/validate.rs`, `UNNAMED_LIST`). The shape, and the
+  (`crates/nest-rs-pipes/src/validate.rs`; `UNNAMED_LIST` is in
+  `crates/nest-rs-core/src/rules.rs`, whose walks write it). The shape, and the
   set's and map's index as a limit, are on
   `docs/src/content/docs/pipes/index.mdx`.
 - **Canary** — `nest-rs-pipes`' unit test

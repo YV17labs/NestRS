@@ -71,9 +71,10 @@ async fn create(&self, Json(input): Json<CreateUserDto>) -> Result<Created<Json<
 ```
 
 The check goes down to every value the argument carries: a
-`Json<HashMap<String, CreateUserDto>>` holds each user to `CreateUserDto`'s rules.
-Inside a struct `validator` decides, and a field reaches its own type's rules
-only through `#[validate(nested)]`. A rule of your own is a function
+`Json<HashMap<String, CreateUserDto>>` holds each user to `CreateUserDto`'s rules,
+and each field of an `#[input]` is held to those its type declares, at any depth.
+`#[validate(skip)]` on a field runs neither its rules nor those of what it holds;
+a field breaking a rule of its own says that one alone. A rule of your own is a function
 `custom(function = "…")` names, returning the `ValidationError` of
 [`nest_rs::pipes::validator`](https://docs.rs/nest-rs-pipes/latest/nest_rs_pipes/validator/index.html).
 

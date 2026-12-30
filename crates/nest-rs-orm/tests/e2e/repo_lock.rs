@@ -222,6 +222,49 @@ async fn a_row_changed_while_it_was_waited_for_is_answered_as_it_is() {
     assert_eq!(posts_of(&read.await), [100, 120, 130]);
 }
 
+/// Posts a relation chose, and the titles of those answered once one is renamed.
+type Chosen = (fn() -> RepoSelect<Post>, &'static [&'static str]);
+
+/// A relation that chooses its rows says which by their key, which neither change touches.
+#[tokio::test]
+async fn a_row_a_bounded_relation_chose_is_answered_while_it_is_one_of_them() {
+    fn posts() -> RepoSelect<Post> {
+        Repo::<Post>::scoped(Read)
+    }
+    let chosen: [Chosen; 4] = [
+        (|| posts().of(Author::latest_post, 1), &["Renamed"]),
+        (|| posts().of(Author::posts.limit(5), 1), &["Renamed"]),
+        (
+            || {
+                let titled = Author::posts.filter(Post::title.eq("Post 110"));
+                posts().of(titled.limit(5), 1)
+            },
+            &[],
+        ),
+        (
+            || {
+                let of_org = Post::author.has(Author::org_id.eq(1));
+                let renamed = Post::title.starts_with("R") & of_org;
+                posts().of(Author::posts.filter(!renamed).limit(5), 1)
+            },
+            &[],
+        ),
+    ];
+    let mut lab = Lab::holding(BLOG).await;
+    lab.execute("INSERT INTO author (id, org_id, name) VALUES (6, 1, 'zoe')")
+        .await;
+    for (place, (chosen, renamed)) in chosen.into_iter().enumerate() {
+        for (change, expected) in [("author_id = 6", &[][..]), ("title = 'Renamed'", renamed)] {
+            let change = format!("UPDATE post SET {change} WHERE id = 110");
+            let read = changed_meanwhile(&mut lab, editor(), &change, chosen).await;
+            let read: Vec<_> = read.iter().map(|post| post.title.as_str()).collect();
+            assert_eq!(read, expected, "{place}: {change}");
+            lab.execute("UPDATE post SET author_id = 1, title = 'Post 110' WHERE id = 110")
+                .await;
+        }
+    }
+}
+
 /// What is computed of a row is computed of the one it is since, where it is still one of them.
 #[tokio::test]
 async fn a_row_that_left_while_it_was_waited_for_fails_nothing() {

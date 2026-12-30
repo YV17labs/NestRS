@@ -30,8 +30,9 @@ of `RepoSelect::chunks`, `for_update` and `for_share`, of `advisory_lock` and of
 - **Any order but the key's.** Another moves under the loop, or needs a comparison over nulls and ties,
   which is a page's.
 - **A window beside the rows.** Each piece would count it from its own first row, and answer other
-  values than `all` in silence. It is told by the word `OVER` in what the source writes: a column of
-  that name, written by hand in an `expression!`, is refused with it.
+  values than `all` in silence. It is told by the word `OVER` in what the source writes, of the value
+  or of any it is computed from: a column of that name, written by hand in an `expression!`, is refused
+  with it.
 - **`a > $1 OR (a = $1 AND b > $2)`.** No range of an index: 99,960 rows were read and left out for 40.
 - **A cursor of the server.** It holds its connection, and the snapshot of its transaction, for as long
   as the loop runs.
@@ -101,6 +102,11 @@ milliseconds: it reads the authors once, hashed, as the join did.
 `soft_delete` answered that the post was deleted, and left it live: what it finds nothing of is now
 answered as deleted only where it stands deleted.
 
+A relation that chooses its rows (`Author::latest_post`, `Author::posts.limit(5)`) says which by their
+key, which a row that changed keeps. So a lock over `.of` one asks of the row itself, again, the column
+that relation goes by and what it filters. Its order and its bound are those of when the statement
+began.
+
 **Refused:**
 
 - **`OFFSET 0` in the `EXISTS`**, which locks had first. It holds as much, and looks for each row alone:
@@ -110,11 +116,19 @@ answered as deleted only where it stands deleted.
 
 **Known limits, and what closes each:**
 
+- A row whose primary key changes while it is waited for is missed by a write that locks first
+  (`soft_delete_many`, and the `.order_by(…).limit(n)` of an update, a delete, a soft delete or a
+  restore): it is left as it was, and not counted. A lock answers it under its new key. This ORM sets no
+  key of a stored row, so only SQL written elsewhere does that. Telling it takes a look, by its key,
+  for each row locked, on every such write: 144 milliseconds against 105 for 30,000 rows of 300,000.
+  A count of the rows locked beside those written is cheaper, and lies where a trigger keeps a row.
 - The other table is read as it was when the statement began: an author banned while the write waits
   does not hold it, and `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
 - A subquery written by hand in a `condition!` may be joined as above: end it in `IS TRUE`.
-- A deleted post moved, while a restore of both its authors waits for it, from one to the other: it
-  stays deleted. Restore it by its key.
+- A row that one statement of a write would have found before the change, and another only since, is
+  missed by both: each looks as it begins. A deleted post moved from one author to the other, while a
+  restore of both waits for it, stays deleted. A reply cut from a comment a `soft_delete_many` deletes,
+  as it comes to meet the condition itself, stays live. Ask for it by its key.
 
 ## A name
 
@@ -140,12 +154,13 @@ answered as deleted only where it stands deleted.
 
 **What it guarantees** (`lease.rs`, `unit_turn.rs`; `nest-rs-orm/src/retry.rs`):
 
-- The connection keeps the conflict it met since the last `SAVEPOINT` it answered, and
-  `retry_on_conflict` asks it before its block settles: an app's own error is run again though it hides
-  its cause, and a business error after a block that met one is not.
+- The connection keeps the conflict it met until it answers another statement, but the one undoing the
+  block that met it, and `retry_on_conflict` asks it before its block settles: an app's own error is run
+  again though it hides its cause, and what fails after a block that met one, gone past, is not.
 - An attempt is an `atomic`, so one that does not stand leaves neither its writes, its locks nor the
   events it held.
-- A `COMMIT` that met a conflict is run again; one nothing answered never is.
+- A `COMMIT` alone says what became of its attempt, whatever was met before: one that met a conflict is
+  run again, and one nothing answered, or refused for another reason, never is.
 - Three attempts, 5 then 10 milliseconds apart.
 
 **Refused:**

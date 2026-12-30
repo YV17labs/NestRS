@@ -665,6 +665,7 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
     let from = sql.table(&texts(entity).table);
     sql.push(" CROSS JOIN LATERAL ");
     let conditions = mem::take(&mut asked.conditions);
+    let again = sql.locks().then(|| conditions.clone());
     let holds = |sql: &mut Sql| sql.off(from, |sql| sql.column(near));
     let filtered = reachable(target, sql);
     let chosen = chosen(target, &filtered, (far, holds), conditions, asked, sql);
@@ -678,6 +679,17 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
         joint = " AND ";
     }
     sql.off(from, |sql| held(entity, &filter, keyed, joint, sql));
+    // The key says it was chosen, and a row that changed while it was waited for keeps its key.
+    if let Some(again) = again {
+        sql.push(joint);
+        sql.column(far);
+        sql.push(operator!("="));
+        sql.off(from, |sql| sql.column(near));
+        for condition in again {
+            sql.push(joint);
+            condition.write(sql);
+        }
+    }
     closed(sql);
 }
 

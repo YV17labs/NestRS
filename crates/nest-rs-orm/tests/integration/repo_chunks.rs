@@ -13,12 +13,18 @@ fn posts() -> RepoSelect<Post> {
     Repo::<Post>::unscoped().limit(None)
 }
 
+const WINDOW: &str = "a walk of `Post` computes no window, which each piece would count from its own \
+                      first row: read the rows whole with `all`";
+
 /// Sent, it would say that no server answers.
 #[tokio::test]
 async fn a_walk_of_no_row_or_in_another_order_is_refused_unsent_each_time_it_is_asked() {
     let votes = || Repo::<Vote>::unscoped().limit(None);
     let of_posts = || format!("a walk of `Post` {BY_ITS_KEY}");
     let of_votes = || format!("a walk of `Vote` {BY_ITS_KEY}");
+    let place = || expression!("row_number() over (ORDER BY {Post::id})" as i64);
+    let (next, tenfold) = (expression!("{place()} + 1" as i64), place() * 10);
+    let nested = expression!("abs({tenfold})" as i64);
     macro_rules! refused {
         ($($walk:expr => $said:expr;)+) => {$(
             let mut walk = $walk;
@@ -38,8 +44,10 @@ async fn a_walk_of_no_row_or_in_another_order_is_refused_unsent_each_time_it_is_
         posts().order_by(Post::id.asc()).order_by(Post::title.asc()).chunks(5) => of_posts();
         posts().order_by(Post::id.in_order_of([1])).chunks(5) => of_posts();
         posts().with(expression!("rank() over (ORDER BY {Post::title})" as i64)).chunks(5)
-            => "a walk of `Post` computes no window, which each piece would count from its own first \
-                row: read the rows whole with `all`";
+            => WINDOW;
+        posts().with(place() + 1).chunks(5) => WINDOW;
+        posts().select(next).chunks(5) => WINDOW;
+        posts().select((Post::id, nested)).chunks(5) => WINDOW;
         votes().order_by(Vote::author_id.asc()).chunks(5) => of_votes();
         votes().order_by(Vote::post_id.asc()).order_by(Vote::author_id.desc()).chunks(5)
             => of_votes();

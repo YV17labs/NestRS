@@ -1,5 +1,6 @@
 //! [`retry_on_conflict`] — work run again where it met another transaction.
 
+use std::error::Error;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -35,16 +36,17 @@ impl<E> From<AtomicError> for Attempt<E> {
 ///
 /// Its connection says what it met, so an app's own error is run again as [`RepoError`] is, though it
 /// hides its cause, and so is an `Ok` whose block could not be kept. A conflict that `work` went on past
-/// in an `atomic` is forgotten once the next one sends a statement. Any other `Err` is answered at once.
+/// in an `atomic` is forgotten once it sends another statement. Any other `Err` is answered at once.
 ///
 /// An attempt that does not stand leaves nothing: neither its writes, nor its locks, nor the events it
 /// held for the commit; what the unit wrote before it stands. What it did elsewhere, a mail sent or a
 /// call made, is done again: so no edge runs a unit again, and `work` holds what may be. The last
 /// attempt answers its own error, and each conflict is a line at `warn`.
 ///
-/// Around a unit without a transaction, `work` has one of its own, whose `COMMIT` is run again where it
-/// met a conflict and never where nothing answered it, since it may have landed. Inside a transaction,
-/// what was locked before `work` stays locked: take in it the locks it may meet another over.
+/// Around a unit without a transaction, `work` has one of its own, whose `COMMIT` alone says what became
+/// of it: it is run again where it met a conflict, and never where nothing answered, since it may have
+/// landed. Inside a transaction, what was locked before `work` stays locked: take in it the locks it may
+/// meet another over. One of these inside another multiplies the attempts, three times three.
 ///
 /// ```
 /// use nest_rs_orm::__private::{Repo, RepoError, retry_on_conflict};
@@ -97,7 +99,10 @@ where
             Ok(done) => return Ok(done),
             Err(Attempt::Work(failed)) => failed,
             Err(Attempt::Block(failed)) => {
-                conflict = conflict.or_else(|| at_commit(&failed));
+                // What a `COMMIT` answered says alone what became of it.
+                if let AtomicError::Database(met) = &failed {
+                    conflict = conflict_of(met.as_ref());
+                }
                 failed.into()
             }
         };
@@ -127,12 +132,9 @@ where
     }
 }
 
-/// The conflict a `COMMIT` met, where `failed` is one.
-fn at_commit(failed: &AtomicError) -> Option<EngineError> {
-    let AtomicError::Database(source) = failed else {
-        return None;
-    };
-    let met = source.downcast_ref::<EngineError>()?;
+/// The conflict `met` is, where it is one.
+fn conflict_of(met: &(dyn Error + 'static)) -> Option<EngineError> {
+    let met = met.downcast_ref::<EngineError>()?;
     (met.class() == ErrorClass::Conflict).then(|| met.clone())
 }
 

@@ -37,7 +37,7 @@ pub struct Lease {
     /// Whether a statement that may write was sent since the last `BEGIN`: else a `COMMIT` nothing
     /// answers leaves nothing to doubt.
     wrote: bool,
-    /// What it met last of another transaction, since a savepoint was set last.
+    /// What it met of another transaction, where it was told of nothing since.
     conflict: Option<EngineError>,
     /// Whether its connection came idle and nothing ran on it yet: it may have been
     /// lost since it last answered, without the pool knowing.
@@ -252,7 +252,7 @@ impl Lease {
         met
     }
 
-    /// What it met last of another transaction, since a savepoint was set last.
+    /// What it met of another transaction, where it was told of nothing since.
     pub(crate) fn conflict(&self) -> Option<EngineError> {
         self.conflict.clone()
     }
@@ -494,12 +494,12 @@ impl Lease {
 
     /// Leave the transaction where `statement` does, refused with `met` or not.
     fn settle(&mut self, statement: &Statement, met: Option<&EngineError>) {
-        match (statement.kind, met) {
-            (Kind::Savepoint, None) => self.conflict = None,
-            (_, Some(met)) if met.class() == ErrorClass::Conflict => {
-                self.conflict = Some(met.clone());
-            }
-            _ => {}
+        let undoes = statement.kind == Kind::Undo;
+        match met {
+            Some(met) if met.class() == ErrorClass::Conflict => self.conflict = Some(met.clone()),
+            // Undone or to be, the block that met it says so yet to what is around it.
+            _ if undoes || matches!(self.transaction, Transaction::Aborted { .. }) => {}
+            _ => self.conflict = None,
         }
         self.transaction = match (
             statement.kind,

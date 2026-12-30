@@ -170,6 +170,8 @@ async fn a_conflict_is_run_again_whatever_the_work_says_of_it() {
     let swallowed = runs!(2, |ran, lab| async move {
         if ran == 1 {
             assert!(deadlock(lab).await.is_err());
+            // Its transaction takes no more, which says nothing else of why.
+            assert!(title(120, "Undone").await.is_err());
         }
         Ok::<_, RepoError>(())
     });
@@ -266,52 +268,117 @@ async fn a_conflict_met_by_the_commit_of_a_block_of_its_own_is_run_again() {
     assert!(lab.is(stands).await);
 }
 
-/// What it wrote may stand.
+/// A post given the title `Conflict` meets another transaction, as the server says it, and one
+/// written stays in its `COMMIT` until the gate opens.
+const GATED: &str = "CREATE TABLE gate (n int); INSERT INTO gate VALUES (1);
+    CREATE FUNCTION met() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.title = 'Conflict' THEN RAISE 'met' USING ERRCODE = '40001'; END IF;
+        RETURN NEW;
+    END $$;
+    CREATE TRIGGER met BEFORE UPDATE ON post FOR EACH ROW EXECUTE FUNCTION met();
+    CREATE FUNCTION gated() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        WHILE EXISTS (SELECT FROM public.gate) LOOP PERFORM pg_sleep(0.02); END LOOP;
+        RETURN NULL;
+    END $$;
+    CREATE CONSTRAINT TRIGGER gated AFTER UPDATE ON post DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION gated()";
+
+/// A conflict met in a block of its own, and gone past.
+async fn gone_past() {
+    let met = atomic(title(110, "Conflict")).await;
+    assert!(
+        matches!(met, Err(RepoError::SerializationFailure(_))),
+        "{met:?}"
+    );
+}
+
+/// What it wrote may stand, whatever it met before.
 #[tokio::test]
 async fn a_commit_nothing_answers_is_never_run_again() {
-    let mut lab = Lab::holding(BLOG).await;
-    // The server ends the `COMMIT` once the gate opens.
-    lab.execute(
-        "CREATE TABLE gate (n int); INSERT INTO gate VALUES (1);
-         CREATE FUNCTION gated() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-             WHILE EXISTS (SELECT FROM public.gate) LOOP PERFORM pg_sleep(0.02); END LOOP;
-             RETURN NULL;
-         END $$;
-         CREATE CONSTRAINT TRIGGER gated AFTER UPDATE ON post DEFERRABLE INITIALLY DEFERRED
-             FOR EACH ROW EXECUTE FUNCTION gated()",
-    )
-    .await;
-    let relay = Relay::start(lab.url()).await;
-    let pool = DatabasePool::new(&DatabaseConfig {
-        url: relay.url().into(),
-        max_connections: 1,
-        ..DatabaseConfig::default()
-    });
-    let mut runs = 0;
-    let done = unit_under(
-        TransactionPolicy::Pool,
-        pool.expect("a URL it takes"),
-        For::Job,
-        async {
+    for past in [false, true] {
+        let mut lab = Lab::holding(BLOG).await;
+        lab.execute(GATED).await;
+        let relay = Relay::start(lab.url()).await;
+        let pool = DatabasePool::new(&DatabaseConfig {
+            url: relay.url().into(),
+            max_connections: 1,
+            ..DatabaseConfig::default()
+        });
+        let pool = pool.expect("a URL it takes");
+        let mut runs = 0;
+        let done = unit_under(TransactionPolicy::Pool, pool, For::Job, async {
             retry_on_conflict(|| {
                 runs += 1;
-                title(100, "Landed")
+                async move {
+                    title(100, "Landed").await?;
+                    if past {
+                        gone_past().await;
+                    }
+                    Ok::<_, RepoError>(())
+                }
             })
             .await
-        },
-    );
-    let cut = async {
-        lab.until_true("EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'PgSleep')")
+        });
+        let cut = async {
+            lab.until_true("EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'PgSleep')")
+                .await;
+            relay.cut();
+        };
+        let (done, ()) = tokio::join!(done, cut);
+        let Err(Failed::Unit(why)) = done else {
+            panic!("nothing answered: {done:?}");
+        };
+        assert_eq!(why, UnhonouredError::IN_DOUBT);
+        assert_eq!(runs, 1);
+        lab.execute("DELETE FROM gate").await;
+        lab.until_true("(SELECT title FROM post WHERE id = 100) = 'Landed'")
             .await;
-        relay.cut();
-    };
-    let (done, ()) = tokio::join!(done, cut);
-    let Err(Failed::Unit(why)) = done else {
-        panic!("nothing answered: {done:?}");
-    };
-    assert_eq!(why, UnhonouredError::IN_DOUBT);
-    assert_eq!(runs, 1);
-    lab.execute("DELETE FROM gate").await;
-    lab.until_true("(SELECT title FROM post WHERE id = 100) = 'Landed'")
+    }
+}
+
+/// A conflict gone past is not why it is refused: neither by its `COMMIT` nor by a statement.
+#[tokio::test]
+async fn what_is_refused_after_a_conflict_gone_past_is_run_once() {
+    for policy in POLICIES {
+        let mut lab = Lab::holding(BLOG).await;
+        lab.execute(GATED).await;
+        lab.execute(
+            "DELETE FROM gate;
+             ALTER TABLE post ADD FOREIGN KEY (org_id) REFERENCES author DEFERRABLE INITIALLY DEFERRED",
+        )
         .await;
+        for at_commit in [false, true] {
+            let mut runs = 0;
+            let done = unit_under(policy, lab.pool(), For::Job, async {
+                Ok(retry_on_conflict(|| {
+                    runs += 1;
+                    async move {
+                        let post = Repo::<Post>::unscoped().update(100);
+                        if at_commit {
+                            post.set(Post::org_id, 999).await?;
+                            gone_past().await;
+                            return Ok(());
+                        }
+                        gone_past().await;
+                        post.set(Post::slug, "p110").await.map(drop)
+                    }
+                })
+                .await)
+            });
+            let done = done.await;
+            assert_eq!(runs, 1, "{policy:?}, at the commit: {at_commit}, {done:?}");
+            match (at_commit, policy) {
+                // Its unit commits, not the attempt.
+                (true, TransactionPolicy::PerUnit) => assert!(done.is_err(), "{done:?}"),
+                (true, _) => assert!(
+                    matches!(done, Ok(Err(RepoError::ForeignKeyViolation(_)))),
+                    "{done:?}"
+                ),
+                (false, _) => assert!(
+                    matches!(done, Ok(Err(RepoError::UniqueViolation(_)))),
+                    "{done:?}"
+                ),
+            }
+        }
+    }
 }

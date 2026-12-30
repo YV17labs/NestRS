@@ -1473,6 +1473,42 @@ const WAYS: &[Way] = &[
         SLUG,
     ),
     (
+        "the rows of a walk",
+        |every| sent(async move { rows(every).filter(by_slug()).chunks(2).next().await }),
+        SLUG,
+    ),
+    (
+        "what a walk answers",
+        |every| sent(async move { rows::<Post>(every).select(upper()).chunks(2).next().await }),
+        SLUG,
+    ),
+    (
+        "the rows locked",
+        |every| sent(rows(every).filter(by_slug()).for_update().all()),
+        SLUG,
+    ),
+    (
+        "the order they are locked in",
+        |every| sent(rows(every).order_by(upper().asc()).for_share().one()),
+        SLUG,
+    ),
+    (
+        "what is answered of one locked",
+        |every| {
+            let named = rows::<Post>(every).select(Post::slug);
+            sent(named.for_update().skip_locked().find_by_id(110))
+        },
+        SLUG,
+    ),
+    (
+        "what a locked row is beside",
+        |every| {
+            let named = Author::posts.filter(by_slug());
+            sent(rows::<Author>(every).with(named).for_update().all())
+        },
+        SLUG,
+    ),
+    (
         "what is counted",
         |every| sent(rows(every).filter(by_slug()).count()),
         SLUG,

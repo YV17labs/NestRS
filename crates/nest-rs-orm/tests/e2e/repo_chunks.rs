@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::BLOG;
 use crate::blog::{Author, For, NewPost, Post, unit, unit_under};
 use crate::lab::Lab;
+use crate::repo_aggregate::{PLANS, sales, seller, set, shopkeeper};
 use crate::repo_select::{of, posts_of, reads};
+use crate::sales::{SALES, Sale, Shop};
 
 /// The rows every piece of `select` answers, end to end, and the size of each.
 async fn walked<E, R>(
@@ -141,6 +143,10 @@ async fn a_walk_answers_what_its_select_does() {
         alike(&logs, "chosen, and beside", titles, (9, 5)).await?;
         let twice = posts().select(expression!("{Post::id} * 2" as i64));
         alike(&logs, "computed", twice, (9, 5)).await?;
+        let twice = expression!("{Post::id} * 2" as i64);
+        let name = expression!("lower({Author::name})" as String);
+        let beside = posts().with(twice).with(Post::author.with(name));
+        alike(&logs, "values beside", beside, (9, 5)).await?;
         alike(&logs, "of one", posts().of(of_ada(), 1), (3, 3)).await?;
         let last = of_ada().limit(5);
         alike(&logs, "the last of one", posts().of(last, 1), (2, 3)).await?;
@@ -158,6 +164,44 @@ async fn a_walk_answers_what_its_select_does() {
         Ok(())
     });
     kept.await.expect("the same rows");
+}
+
+#[tokio::test]
+async fn a_row_out_of_reach_fails_no_piece_and_no_lock() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    // The sales of org 2 weigh nothing.
+    let share = || expression!("100 / {Sale::weight}" as i64);
+    for plan in PLANS {
+        set(&mut lab, plan).await;
+        for (who, shares) in [
+            (seller as fn() -> For, &[100, 50, 33, 25][..]),
+            (shopkeeper, &[100, 50, 33]),
+        ] {
+            let read = unit(lab.pool(), who(), async {
+                let walk = |rows: RepoSelect<Sale>| walked(rows.select(share()), 2);
+                assert_eq!(walk(sales()).await?.0, shares, "{plan}");
+                assert_eq!(walk(sales().filter(share().gt(30))).await?.0, [100, 50, 33]);
+                let held = sales().select(share()).for_update().all().await?;
+                assert_eq!(held, shares, "{plan}");
+                let light = sales().filter(share().gt(30)).order_by(share().asc());
+                let light = light.select(Sale::id).limit(2).for_share().all().await?;
+                assert_eq!(light, [3, 2], "{plan}");
+                Ok(())
+            });
+            read.await.expect(plan);
+        }
+        // Everyone's, by a filter of theirs alone.
+        let read = unit(lab.pool(), For::Job, async {
+            let of_org = || Sale::shop.has(Shop::org_id.eq(1));
+            let rows = || Repo::<Sale>::unscoped().limit(None).filter(of_org());
+            assert_eq!(walked(rows().select(share()), 2).await?.0, [100, 50, 33]);
+            let held = rows().select(share()).for_update().all().await?;
+            assert_eq!(held, [100, 50, 33], "{plan}");
+            Ok(())
+        });
+        read.await.expect(plan);
+    }
 }
 
 #[column_enum(type = "walked_mood")]

@@ -4,7 +4,7 @@
 use std::pin::Pin;
 
 use nest_rs_authz::__private::RowRules;
-use nest_rs_authz::{Manage, Read, Update};
+use nest_rs_authz::{Delete, Manage, Read, Update};
 use nest_rs_database::__private::Condition;
 use nest_rs_orm::__private::{Repo, RepoError};
 
@@ -248,6 +248,23 @@ async fn a_grant_reaches_the_row_that_moved_within_it() {
 async fn what_its_caller_asks_is_asked_of_the_row_as_it_is() {
     held(given_meanwhile(TO_KIM, by_condition(), of_org_one, || !banned(true)).await);
     reached(given_meanwhile(TO_ZOE, by_condition(), of_org_one, || banned(false)).await);
+}
+
+/// One who may write every post, and reads those whose author is not banned.
+fn reader_of_unbanned() -> For {
+    caller(|rules| {
+        rules.can(Read, Author);
+        rules.can((Read, Update, Delete), Post);
+        rules.cannot(Read, Post).when(banned(true));
+    })
+}
+
+/// A title is told of a post its caller reads alone, which one given to `kim` is no more.
+#[tokio::test]
+async fn what_a_write_asks_is_asked_of_a_row_its_caller_reads_still() {
+    let titled = || Post::title.starts_with("w");
+    held(given_meanwhile(TO_KIM, by_condition(), reader_of_unbanned, titled).await);
+    reached(given_meanwhile(TO_ZOE, by_condition(), reader_of_unbanned, titled).await);
 }
 
 /// The authors are read as they were when the write began, and its answer is of a post it left live.

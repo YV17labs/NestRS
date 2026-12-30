@@ -2,17 +2,19 @@
 
 use futures_util::future::try_join_all;
 use nest_rs_authz::{Delete, Read, Update};
-use nest_rs_database::__private::{DatabaseConfig, DatabasePool};
+use nest_rs_database::__private::{DatabaseConfig, DatabasePool, Writable};
 use nest_rs_database::{TransactionPolicy, atomic};
 use nest_rs_orm::__private::{Diagnostics, Repo, RepoError, RepoSelect};
-use nest_rs_orm_macros::entity;
+use nest_rs_orm_macros::{entity, expression};
 use sqlx::postgres::PgConnection;
 
 use crate::BLOG;
 use crate::blog::{Author, Comment, Failed, For, Post, ability, unit, unit_under};
 use crate::lab::{Lab, run};
+use crate::repo_aggregate::{sales, seller, shopkeeper};
 use crate::repo_chunks::{WAITS_FOR_A_LOCK, pool_of};
 use crate::repo_select::posts_of;
+use crate::sales::{SALES, Sale};
 
 #[entity]
 struct Purse {
@@ -138,11 +140,11 @@ async fn what_is_beside_a_locked_row_is_not_locked() {
 }
 
 /// What `select` answers under a lock while `change`, of another session, is not committed yet.
-async fn changed_meanwhile<R: Send + 'static>(
+async fn changed_meanwhile<E: Writable, R: Send + 'static>(
     lab: &mut Lab,
     of: For,
     change: &str,
-    select: impl FnOnce() -> RepoSelect<Post, R> + Send,
+    select: impl FnOnce() -> RepoSelect<E, R> + Send,
 ) -> Vec<R> {
     let (pool, mut other) = (lab.pool(), lab.session().await);
     run(&mut other, &format!("BEGIN; {change}")).await;
@@ -218,6 +220,27 @@ async fn a_row_changed_while_it_was_waited_for_is_answered_as_it_is() {
     let theirs = || Repo::<Post>::scoped(Update);
     let read = changed_meanwhile(&mut lab, caller, to_ban, theirs);
     assert_eq!(posts_of(&read.await), [100, 120, 130]);
+}
+
+/// What is computed of a row is computed of the one it is since, where it is still one of them.
+#[tokio::test]
+async fn a_row_that_left_while_it_was_waited_for_fails_nothing() {
+    let mut lab = Lab::new().await;
+    lab.execute(SALES).await;
+    let share = || expression!("100 / {Sale::weight}" as i64);
+    let leaves = "UPDATE sale SET org_id = 2, shop_id = 3, weight = 0 WHERE id = 2";
+    for (who, left) in [
+        (seller as fn() -> For, &[100, 33, 25][..]),
+        (shopkeeper, &[100, 33]),
+    ] {
+        let read = changed_meanwhile(&mut lab, who(), leaves, || {
+            let light = sales().filter(share().gt(1));
+            light.order_by(share().desc()).select(share())
+        });
+        assert_eq!(read.await, left);
+        lab.execute("UPDATE sale SET org_id = 1, shop_id = 1, weight = 2 WHERE id = 2")
+            .await;
+    }
 }
 
 /// Another session, holding the post 100 to write it.

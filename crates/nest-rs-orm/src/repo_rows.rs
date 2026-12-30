@@ -22,6 +22,7 @@ pub(crate) struct RepoRows {
 }
 
 /// What is answered of them.
+#[derive(Clone)]
 pub(crate) enum Told {
     /// Each.
     Rows,

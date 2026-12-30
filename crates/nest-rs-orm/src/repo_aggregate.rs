@@ -2,13 +2,16 @@
 
 use std::pin::Pin;
 
-use nest_rs_database::__private::{Criteria, ReadAs, RowReader, Statement, UnitTurn};
+use nest_rs_database::__private::{
+    Compared, Criteria, Expr, OneValue, ReadAs, RowReader, Statement, UnitTurn,
+};
 
 use crate::error::RepoError;
 use crate::repo_rows::{RepoRows, Told};
 
 /// What the rows a select asks for add up to, once it is awaited: how many they are, whether there
 /// is one, or a value computed of them all.
+#[derive(Clone)]
 #[must_use = "nothing is read until it is awaited"]
 pub struct RepoAggregate<V> {
     rows: RepoRows,
@@ -75,5 +78,22 @@ impl<V: Send + 'static> IntoFuture for RepoAggregate<V> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.run())
+    }
+}
+
+/// One value, which stands wherever one is compared, computed with or set: the statement asking it
+/// computes it once.
+impl<E, T, R: OneValue<T>> Compared<E, T> for RepoAggregate<R> {
+    type Held = R::Held;
+
+    fn compared(mut self) -> Expr {
+        let groups = match self.told {
+            Told::Groups(groups) => groups,
+            Told::Rows | Told::Any => {
+                self.rows.asked.one();
+                Criteria::standing()
+            }
+        };
+        self.rows.subquery(Some(Box::new(groups))).value()
     }
 }

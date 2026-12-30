@@ -106,6 +106,7 @@ impl FreshRows {
         if allowed.excludes(&row) {
             return Err(self.scope.outside(self.entity, chosen));
         }
+        RepoScope::inserting(self.entity, &row)?;
         row.fits(self.entity)?;
         Ok((place, row))
     }

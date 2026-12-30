@@ -45,6 +45,7 @@ error[E0277]: `nest_rs::database::__private::Column<Post, nest_rs::database::__p
    |
    = help: the trait `nest_rs::database::__private::Compared<Comment, i64>` is not implemented for `nest_rs::database::__private::Column<Post, nest_rs::database::__private::Kept<i64>>`
    = note: a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`
+   = note: a select answers several values: look in it, `.is_in(...)`, or compare with the one its rows add up to, `.aggregate(Order::total.max())`
 help: `nest_rs::database::__private::Column<E, C>` implements trait `nest_rs::database::__private::Compared<E, T>`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |

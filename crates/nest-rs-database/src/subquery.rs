@@ -62,6 +62,11 @@ impl Subquery {
         Condition::new(Node::Among(held, nullable, Box::new(self)))
     }
 
+    /// The one value it answers.
+    pub fn value(self) -> Expr {
+        Expr::Select(Box::new(self))
+    }
+
     /// What it asks for of each row, or of each group.
     fn each(&self) -> &Criteria {
         self.groups.as_deref().unwrap_or(&self.asked)

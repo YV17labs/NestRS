@@ -496,6 +496,12 @@ pub(crate) fn outside(held: Expr, select: Subquery, sql: &mut Sql) {
     });
 }
 
+/// Write the one value `select` answers.
+pub(crate) fn scalar(select: Subquery, sql: &mut Sql) {
+    inside(select, sql);
+    sql.push(")");
+}
+
 /// Write the `keys` of `groups`, which of the groups are asked for and in what order.
 fn grouped(keys: &[Expr], mut groups: Criteria, sql: &mut Sql) {
     // Written twice, what a key is computed of would be two values to the server: its place stands

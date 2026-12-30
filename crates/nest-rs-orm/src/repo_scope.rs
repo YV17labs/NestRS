@@ -49,6 +49,12 @@ impl RepoScope {
         }
     }
 
+    /// Refuse the columns the selects in `row`, which an insert of `entity` gives, ask of a caller
+    /// their grants withhold them from.
+    pub(crate) fn inserting(entity: &'static EntityInfo, row: &Changeset) -> Result<(), RepoError> {
+        refuse_withheld(&AskedColumns::of_everyones().and(entity, row))
+    }
+
     /// The same, its statement asking for the columns of `asked`.
     pub(crate) fn reaching(
         self,

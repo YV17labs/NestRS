@@ -1,8 +1,11 @@
 //! What each condition writes, always one operand, and the values bound beside it.
 
+use nest_rs_authz::Read;
 use nest_rs_core::Secret;
-use nest_rs_database::__private::{Condition, Date, Entity, SqlType, Timestamp, Value};
-use nest_rs_orm::__private::{Repo, RepoSelect, unqualified};
+use nest_rs_database::__private::{
+    Compared, Condition, Date, Entity, Expr, SqlType, Timestamp, Value,
+};
+use nest_rs_orm::__private::{Repo, RepoAggregate, RepoSelect, unqualified};
 use nest_rs_orm_macros::entity;
 
 #[expect(dead_code, reason = "its statement is read, never a row")]
@@ -463,4 +466,20 @@ fn a_select_in_a_condition_is_written_as_a_server_joins_it() {
     assert!(failing.contains(shield), "{failing}");
     let fence = r#" > $1::int8 OFFSET 0) AS t2 (v)"#;
     assert!(failing.contains(fence), "{failing}");
+}
+
+/// A value a group is told by stands for one that is the same: of the same rows, by the same caller.
+#[test]
+fn two_selects_are_one_where_their_caller_is() {
+    let of = |posts: RepoSelect<Post>| {
+        let last = posts.aggregate(Post::id.max());
+        <RepoAggregate<Option<i64>> as Compared<Post, i64>>::compared(last)
+    };
+    let own = Repo::<Post>::scoped(Read);
+    let every = || Repo::<Post>::unscoped().limit(None);
+    assert!(of(every()) == of(every()));
+    assert!(of(every()) != of(own.clone()));
+    assert!(of(every()) != of(every().filter(Post::votes.gt(1))));
+    let last: Expr = Compared::<Post, i64>::compared(own.aggregate(Post::id.max()));
+    assert!(last.clone() == last);
 }

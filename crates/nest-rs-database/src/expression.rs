@@ -9,6 +9,8 @@ use crate::column_name::ColumnName;
 use crate::entity::{ColumnInfo, EntityInfo};
 use crate::order::Nulls;
 use crate::sql::Sql;
+use crate::subquery::Subquery;
+use crate::table;
 use crate::value::{ColumnType, Value};
 
 /// A value of one row, as a statement writes it.
@@ -34,6 +36,8 @@ pub enum Expr {
     Literal(Box<Expr>),
     /// What the insert of an upsert gives a column, never sent where there is none.
     Given(ColumnName),
+    /// The one value a select answers.
+    Select(Box<Subquery>),
 }
 
 impl Expr {
@@ -54,7 +58,11 @@ impl Expr {
 
     /// Whether it is a text in lower case, as is whatever it is compared with.
     pub(crate) fn is_caseless(&self) -> bool {
-        matches!(self, Self::Caseless(_))
+        match self {
+            Self::Caseless(_) => true,
+            Self::Select(select) => select.is_caseless(),
+            _ => false,
+        }
     }
 
     /// Whether it is computed from the column `group`, or from a member of that group.
@@ -78,6 +86,7 @@ impl Expr {
             Self::Position(list, held) => list.can_fail() || held.can_fail(),
             Self::Sure(_, slots) => slots.iter().any(Self::can_fail),
             Self::Written(..) | Self::Generated(_) => true,
+            Self::Select(select) => select.can_fail(),
         }
     }
 
@@ -85,7 +94,11 @@ impl Expr {
     pub(crate) fn is_window(&self) -> bool {
         let over = |text: &&str| words(text).any(|word| word.eq_ignore_ascii_case("over"));
         match self {
-            Self::Value(_) | Self::Column(_) | Self::Generated(_) | Self::Given(_) => false,
+            Self::Value(_)
+            | Self::Column(_)
+            | Self::Generated(_)
+            | Self::Given(_)
+            | Self::Select(_) => false,
             Self::Caseless(held) | Self::Literal(held) => held.is_window(),
             Self::Position(list, held) => list.is_window() || held.is_window(),
             Self::Written(texts, slots) | Self::Sure(texts, slots) => {
@@ -106,7 +119,7 @@ impl Expr {
             Self::Written(_, slots) | Self::Sure(_, slots) => {
                 slots.iter().for_each(|slot| slot.columns(columns));
             }
-            Self::Value(_) | Self::Given(_) => {}
+            Self::Value(_) | Self::Given(_) | Self::Select(_) => {}
         }
     }
 
@@ -129,6 +142,7 @@ impl Expr {
             Self::Written(_, slots) | Self::Sure(_, slots) => {
                 slots.iter().for_each(|slot| slot.asks(entity, columns));
             }
+            Self::Select(select) => select.asks(columns),
             Self::Value(_) | Self::Given(_) => {}
         }
     }
@@ -159,6 +173,7 @@ impl Expr {
                 sql.push(after);
             }
             Self::Given(name) => sql.given(name),
+            Self::Select(select) => table::scalar(*select, sql),
             Self::Position(list, held) => {
                 sql.push("pg_catalog.array_position(");
                 list.write(sql);

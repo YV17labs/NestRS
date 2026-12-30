@@ -106,13 +106,13 @@ error: `condition!`: a placeholder: write `{value}`, or `jsonb_exists` for `?`
 25 |     let _ = condition!("tags ? 'a'");
    |                        ^^^^^^^^^^^^
 
-error: `condition!` holds no `SELECT` — a table is read by a select of the ORM alone, which carries its rows' filter: ask it with `.is_in(…)`
+error: `condition!` holds no `SELECT` — a table is read by a select of the ORM alone, which carries its rows' filter: ask it with `.is_in(…)`, or put the one value it answers in a slot, `{largest}`
   --> tests/integration/diagnostics/database/condition_literal_refused.rs:26:24
    |
 26 |     let _ = condition!("id IN (SELECT id FROM post)");
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `condition!` holds no `QUERY_TO_XML` — a table is read by a select of the ORM alone, which carries its rows' filter: ask it with `.is_in(…)`
+error: `condition!` holds no `QUERY_TO_XML` — a table is read by a select of the ORM alone, which carries its rows' filter: ask it with `.is_in(…)`, or put the one value it answers in a slot, `{largest}`
   --> tests/integration/diagnostics/database/condition_literal_refused.rs:27:24
    |
 27 |     let _ = condition!("\"query_to_xml\"('x', true, false, '') IS NULL");

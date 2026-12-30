@@ -492,6 +492,31 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
         .await,
         read(
             &lab,
+            "the value of a select",
+            posts().filter(
+                Post::author_id.eq(authors()
+                    .filter(Author::id.gt(1))
+                    .aggregate(Author::id.min())),
+            ),
+            (4, &[150]),
+        )
+        .await,
+        read(
+            &lab,
+            "how many a select answers",
+            posts().filter(Post::author_id.lt(authors().count())),
+            (4, &[110]),
+        )
+        .await,
+        read(
+            &lab,
+            "whether a select answers one",
+            authors().filter(Author::banned.eq(posts().filter(any_of([111, 210])).exists())),
+            (4, &[1]),
+        )
+        .await,
+        read(
+            &lab,
             "of everyone's, one of a caller's select",
             every().filter(Post::author_id.is_in(authors().select(Author::id))),
             (3, &[]),
@@ -1813,6 +1838,14 @@ const WAYS: &[Way] = &[
         SLUG,
     ),
     (
+        "a value of a select",
+        |every| {
+            let last = rows::<Post>(every).aggregate(Post::slug.max());
+            all_of(rows::<Author>(every).filter(Author::name.gt(last)))
+        },
+        SLUG,
+    ),
+    (
         "a select of a select",
         |every| {
             let named = rows(every).filter(by_slug()).select(Post::id);
@@ -1828,6 +1861,30 @@ const WAYS: &[Way] = &[
             all_of(rows::<Author>(every).with(Author::posts.filter(Post::id.is_in(named))))
         },
         SLUG,
+    ),
+    (
+        "which groups, by a select",
+        |every| {
+            let last = rows::<Post>(every).aggregate(Post::slug.max());
+            groups(
+                rows(every)
+                    .group_by(Post::title)
+                    .having(Post::title.max().lt(last)),
+            )
+        },
+        SLUG,
+    ),
+    (
+        "what an update sets by a select",
+        |every| {
+            let banned = rows::<Author>(every).filter(Author::banned.eq(true));
+            asked!(
+                every,
+                Post,
+                update(110).set(Post::author_id, banned.aggregate(Author::id.max()))
+            )
+        },
+        &["banned"],
     ),
     (
         "what an update of many finds by a select",
@@ -1848,6 +1905,17 @@ const WAYS: &[Way] = &[
             asked!(every, Post, delete_many(Post::title.is_in(named)))
         },
         SLUG,
+    ),
+    (
+        "what an insert sets by a select",
+        |every| {
+            let banned = rows::<Author>(every).filter(Author::banned.eq(true));
+            met!(
+                every,
+                "sel".set(Post::author_id, banned.aggregate(Author::id.max()))
+            )
+        },
+        &["banned"],
     ),
     (
         "what an update finds",
@@ -2114,26 +2182,80 @@ async fn a_column_a_grant_leaves_out_is_asked_for_by_no_statement() {
 /// What everyone's rows ask of a caller's: what that caller is refused is refused there too.
 #[tokio::test]
 async fn a_statement_of_everyones_rows_asks_a_caller_only_what_they_may_ask() {
-    type OfOther = fn(RepoSelect<Post, String>) -> Asking;
+    type Last = nest_rs_orm::__private::RepoAggregate<Option<String>>;
+    type OfOther = fn(RepoSelect<Post, String>, Last) -> Asking;
+    let last = || Repo::<Post>::scoped(Read).aggregate(Post::slug.max());
     let slugs = || Repo::<Post>::scoped(Read).select(Post::slug);
     let ways: Vec<(&str, OfOther)> = vec![
-        ("a filter", |slugs| {
+        ("a filter", |slugs, _| {
             all_of(rows::<Author>(true).filter(Author::name.is_in(slugs)))
         }),
-        ("an update of many", |slugs| {
+        ("a value", |_, last| {
+            all_of(rows::<Author>(true).filter(Author::name.eq(last)))
+        }),
+        ("an update", |_, last| {
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(Repo::<Post>::unscoped().update(110).set(Post::title, last))
+        }),
+        ("an update of many", |slugs, _| {
             sent(
                 Repo::<Post>::unscoped()
                     .update_many(Post::title.is_in(slugs))
                     .set(Post::title, "a"),
             )
         }),
-        ("a soft delete", |slugs| {
+        ("a soft delete", |slugs, _| {
             sent(Repo::<Post>::unscoped().soft_delete_many(Post::title.is_in(slugs)))
         }),
-        ("an erasure", |slugs| {
+        ("an erasure", |slugs, _| {
             sent(Repo::<Post>::unscoped().delete_many(Post::title.is_in(slugs)))
         }),
-        ("a relation loaded", |slugs| {
+        ("an insert", |_, last| {
+            let new = NewPost {
+                slug: "sel".into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(new.set(Post::author_id, 1).set(Post::title, last))
+        }),
+        ("an upsert", |_, last| {
+            let new = NewPost {
+                slug: "sel".into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert(new).set(Post::org_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(
+                new.set(Post::author_id, 1)
+                    .or_update(Post::slug)
+                    .set(Post::title, last),
+            )
+        }),
+        ("an insert of many", |_, last| {
+            let new = |slug: &str| NewPost {
+                slug: slug.into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert_many([new("sel"), new("sem")]);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(
+                new.set(Post::org_id, 1)
+                    .set(Post::author_id, 1)
+                    .set(Post::title, last),
+            )
+        }),
+        ("an upsert of many", |_, last| {
+            let new = |slug: &str| NewPost {
+                slug: slug.into(),
+                title: "New".into(),
+            };
+            let new = Repo::<Post>::unscoped().insert_many([new("sel"), new("sem")]);
+            let new = new.set(Post::org_id, 1).set(Post::author_id, 1);
+            let last = expression!("coalesce({last}, 'none')" as String);
+            sent(new.or_update(Post::slug).set(Post::title, last))
+        }),
+        ("a relation loaded", |slugs, _| {
             let author = Author {
                 id: 1,
                 org_id: 1,
@@ -2148,15 +2270,26 @@ async fn a_statement_of_everyones_rows_asks_a_caller_only_what_they_may_ask() {
         }),
     ];
     for (said, way) in &ways {
-        let asked = unit(nowhere(), For::Caller(half_told()), way(slugs())).await;
+        let asked = unit(nowhere(), For::Caller(half_told()), way(slugs(), last())).await;
         let Err(Failed::Repo(refused)) = asked else {
             panic!("{said}: {asked:?}");
         };
         assert_eq!(forbidden::<()>(Err(refused)), ["slug"], "{said}");
-        let job = unit(nowhere(), For::Job, way(slugs())).await;
+        let job = unit(nowhere(), For::Job, way(slugs(), last())).await;
         let job = format!("{job:?}");
         assert!(job.contains("a job works for no one"), "{said}: {job}");
     }
+    // One that asks no column says whose it is all the same.
+    let counted = async {
+        let many = Repo::<Post>::scoped(Read).count();
+        Repo::<Author>::unscoped()
+            .filter(Author::id.lt(many))
+            .all()
+            .await
+            .map(drop)
+    };
+    let job = format!("{:?}", unit(nowhere(), For::Job, counted).await);
+    assert!(job.contains("a job works for no one"), "{job}");
     // One no guard gave an ability reads none.
     let lab = Lab::holding(BLOG).await;
     let none = unit(lab.pool(), For::Nobody, async {
@@ -2286,7 +2419,15 @@ async fn a_rule_asks_a_select_of_everyones_rows() {
             lifted,
         ),
         (
+            opened(!Post::id.eq(votes().aggregate(Vote::post_id.max()))),
+            lifted,
+        ),
+        (
             opened(Post::id.is_in(own().select(Vote::post_id))),
+            of_everyones,
+        ),
+        (
+            opened(Post::id.eq(own().aggregate(Vote::post_id.max()))),
             of_everyones,
         ),
         (

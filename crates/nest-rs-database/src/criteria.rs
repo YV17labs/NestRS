@@ -15,7 +15,7 @@ use crate::relation_info::RelationInfo;
 use crate::relation_kind::RelationKind;
 use crate::row_lock::{IfHeld, RowLock};
 use crate::selectable::{Groupable, Grouped, Selectable};
-use crate::sql::Sql;
+use crate::sql::{Sql, operator};
 use crate::value::{ColumnType, Scalar, SqlType, Value};
 
 /// What a caller asks of the rows a statement finds, beside what filters them for it: what each
@@ -182,6 +182,16 @@ impl Criteria {
         let every = Expr::Sure(&["pg_catalog.count(*)"], Vec::new());
         Self {
             members: vec![Member::Value(every, SqlType::BigInt)],
+            chosen: true,
+            ..Self::new()
+        }
+    }
+
+    /// Whether there is a row.
+    pub fn standing() -> Self {
+        let any = Expr::Sure(&["pg_catalog.count(*)", operator!(">"), "0"], Vec::new());
+        Self {
+            members: vec![Member::Value(any, SqlType::Bool)],
             chosen: true,
             ..Self::new()
         }

@@ -7,7 +7,7 @@ error[E0277]: `nest_rs_orm::__private::RepoSelect<Order>` lists no `i64`
    |                       required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Values<i64>` is not implemented for `nest_rs_orm::__private::RepoSelect<Order>`
-   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`
+   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`; one value of all the rows is compared, `.eq(orders.aggregate(Order::total.max()))`
 note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::is_in`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |
@@ -29,7 +29,7 @@ error[E0277]: `nest_rs_orm::__private::RepoSelect<Order, (i64, i64)>` lists no `
    |                       required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Values<i64>` is not implemented for `nest_rs_orm::__private::RepoSelect<Order, (i64, i64)>`
-   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`
+   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`; one value of all the rows is compared, `.eq(orders.aggregate(Order::total.max()))`
 note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::is_in`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |
@@ -51,7 +51,7 @@ error[E0277]: `nest_rs_orm::__private::RepoSelect<Order, std::string::String>` l
    |                       required by a bound introduced by this call
    |
    = help: the trait `nest_rs::database::__private::Values<i64>` is not implemented for `nest_rs_orm::__private::RepoSelect<Order, std::string::String>`
-   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`
+   = note: `is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`; one value of all the rows is compared, `.eq(orders.aggregate(Order::total.max()))`
 note: required by a bound in `nest_rs::queue::__private::nest_rs_database::comparison::<impl nest_rs::database::__private::Column<E, T>>::not_in`
   --> $WORKSPACE/crates/nest-rs-database/src/comparison.rs
    |
@@ -74,6 +74,7 @@ error[E0277]: `nest_rs_orm::__private::RepoSelect<Order, i64>` does not compare 
    |
    = help: the trait `nest_rs::database::__private::Compared<Order, i64>` is not implemented for `nest_rs_orm::__private::RepoSelect<Order, i64>`
    = note: a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `"2026-12-24".parse::<Date>()?`; a secret is a `Secret::from(...)`
+   = note: a select answers several values: look in it, `.is_in(...)`, or compare with the one its rows add up to, `.aggregate(Order::total.max())`
    = help: the following other types implement trait `nest_rs::database::__private::Compared<E, T>`:
              `&'l Vec<I>` implements `nest_rs::database::__private::Compared<E, Vec<T>>`
              `&'l [I]` implements `nest_rs::database::__private::Compared<E, Vec<T>>`

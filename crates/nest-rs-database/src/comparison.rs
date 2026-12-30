@@ -57,7 +57,8 @@ impl Given<String> for &&str {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not compare with a `{T}`",
     label = "the column holds a `{T}`",
-    note = "a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`"
+    note = "a null is asked with `.is_null()`; a text is parsed into a date, a decimal or an id first, `\"2026-12-24\".parse::<Date>()?`; a secret is a `Secret::from(...)`",
+    note = "a select answers several values: look in it, `.is_in(...)`, or compare with the one its rows add up to, `.aggregate(Order::total.max())`"
 )]
 pub trait Compared<E, T> {
     /// What it holds, and whether it may be null.
@@ -196,7 +197,7 @@ ranges!(Range, RangeInclusive, RangeFrom, RangeTo, RangeToInclusive);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` lists no `{T}`",
     label = "neither a list of `{T}` nor a select of one",
-    note = "`is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`"
+    note = "`is_in` takes a list, `[1, 2]`, or a select of one value, `Repo::<User>::scoped(Read).select(User::id)`; one value of all the rows is compared, `.eq(orders.aggregate(Order::total.max()))`"
 )]
 pub trait Values<T> {
     /// That `held`, which may be null where `nullable`, is one of them.
@@ -210,13 +211,30 @@ impl<T: Listed, L: IntoIterator<Item: Given<T>>> Values<T> for L {
 }
 
 /// What a select of one `T` answers: it, or an `Option` where it may be null.
-pub trait OneValue<T> {}
+#[diagnostic::on_unimplemented(
+    message = "the column holds a `{T}`, and this select answers a `{Self}`",
+    label = "answers a `{Self}`",
+    note = "one value of all the rows is `.aggregate(Order::total.max())`, and how many they are `.count()`, an `i64`"
+)]
+pub trait OneValue<T> {
+    /// What it holds, and whether it may be null.
+    type Held: ColumnType;
+}
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar + Whole> OneValue<T> for T {}
+impl<T: Scalar + Whole> OneValue<T> for T {
+    type Held = T;
+}
 
 #[diagnostic::do_not_recommend]
-impl<T: Scalar + Whole> OneValue<T> for Option<T> {}
+impl<T: Scalar + Whole> OneValue<T> for Option<T> {
+    type Held = Self;
+}
+
+/// How many rows there are.
+impl OneValue<i64> for u64 {
+    type Held = i64;
+}
 
 fn compare<E>(left: impl Into<Expr>, op: Op, right: Expr) -> Condition<E> {
     Condition::new(Node::compare(left.into(), op, right))

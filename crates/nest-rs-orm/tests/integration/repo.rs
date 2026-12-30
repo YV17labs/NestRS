@@ -20,6 +20,14 @@ fn what_a_handler_awaits_is_small() {
         ("filter, all", size_of_val(&rows().all())),
         ("with, all", size_of_val(&rows().with(Post::author).all())),
         ("filter, chunks", size_of_val(&rows().chunks(5).next())),
+        (
+            "filter, for_update, all",
+            size_of_val(&rows().for_update().all()),
+        ),
+        (
+            "filter, for_update, find_by_id",
+            size_of_val(&rows().for_update().find_by_id(1)),
+        ),
         ("count", size_of_val(&rows().count().into_future())),
         ("group, all", size_of_val(&rows().group_by(Post::id).all())),
         ("group, one", size_of_val(&rows().group_by(Post::id).one())),

@@ -1,10 +1,13 @@
-# The ORM walks a table by its key
+# The ORM walks a table by its key, and holds rows until its transaction ends
 
-2026-12-30. `.chunks(500)` answers what `.all()` would, 500 rows at a time. Correctness decided what
-follows, then performance. No app is handed any of it yet.
+2026-12-30. `.chunks(500)` answers what `.all()` would, 500 rows at a time. `.for_update()` holds the
+rows a select reads until its transaction ends. Correctness decided what follows, then performance. No
+app is handed any of it yet.
 
 It stands on `the-orm-holds-every-row-to-its-caller.md` and `the-orm-selects-values.md`. The rustdoc
-of `RepoSelect::chunks` says what each does.
+of `RepoSelect::chunks`, `for_update` and `for_share` says what each does.
+
+## A walk
 
 **What it guarantees** (`nest-rs-database/src/`: `criteria.rs`, `condition.rs`, `table.rs`;
 `nest-rs-orm/src/repo_chunks.rs`):
@@ -36,3 +39,41 @@ of `RepoSelect::chunks` says what each does.
 - A loop that inserts ahead of itself never ends: go down.
 - A page by the key, or in any order, comes with the edges (`ROADMAP.md` § 11): `Criteria::after` is
   its comparison.
+
+## A lock
+
+**What it guarantees** (`row_lock.rs`, `sql.rs`, `table.rs`; `nest-rs-orm/src/repo_lock.rs`):
+
+- `FOR NO KEY UPDATE`, never `FOR UPDATE`: a child is inserted beside its locked parent, which it
+  would else wait for. There is no stronger word for a delete: a lock then a delete may meet the
+  transaction of a child, and PostgreSQL tells one of them of the deadlock.
+- It is of the rows its scope reaches, and asks for no `Update` grant, where PostgreSQL asks for the
+  right to `UPDATE`: an org's row is locked to count its seats by a caller who only reads it. A lock
+  writes nothing and tells nothing.
+- Rows are locked in the order of the key where the select says none.
+- What becomes of a row another transaction holds is said once, after a lock alone: the types refuse
+  `skip_locked` beside `no_wait`.
+- **Nothing is joined to a row that is locked.** One that changed while it was waited for is asked
+  again by PostgreSQL beside the row it was joined to before, and never beside the one it points to
+  since. Run on PostgreSQL 18.7, a post moved to a banned author meanwhile was answered and locked
+  under a rule that bars them, since `NOT EXISTS` is planned as a join; one moved between two
+  authors a rule allows was left out; and one read with its author was answered with none. So each
+  `EXISTS` of such a statement ends in `OFFSET 0`, which the planner joins to nothing and runs again
+  for the row as it now is, and what `with` adds is read by a statement of its own.
+
+**Refused:**
+
+- **`FOR UPDATE OF t1` over a joined relation**, for the reason above. With nothing joined, a lock
+  reaches the rows of the select alone and names none.
+- **An `offset`.** The rows it passes over are locked too.
+- **A lock on a row of the pool.** It ends with its statement, and would read as one that holds.
+
+**Known limits, and what closes each:**
+
+- A row that another one came to point to since the statement began is not seen by what a rule asks
+  of it: `Author::posts.has(…)` reads the posts there were. Lock the row that decides.
+- A subquery written by hand in a `condition!` may be joined as above: bound it with `OFFSET 0`.
+- A write that waits for a row and asks something of a relation, `update_many(Post::author.has(…))`,
+  is asked again the same way, in the statement of the write, which this change does not touch.
+- A window beside a lock is the server's refusal.
+- The row of another entity is locked by its own `Repo`.

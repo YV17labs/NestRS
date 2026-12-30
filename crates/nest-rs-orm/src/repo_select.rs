@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 
 use nest_rs_database::__private::{
     Condition, Criteria, Entity, Groupable, Lengthens, NullsSaid, OfSelect, OrderBy, ReadAs,
-    Relation, RelationKind, RowCount, Rows, Selectable, SoftDeletable, Statement, UnitTurn,
+    Relation, RelationKind, RowCount, RowLock, Rows, Selectable, SoftDeletable, Statement,
     Writable, keyed,
 };
 
@@ -12,6 +12,7 @@ use crate::error::RepoError;
 use crate::repo_aggregate::RepoAggregate;
 use crate::repo_chunks::RepoChunks;
 use crate::repo_group_by::RepoGroupBy;
+use crate::repo_lock::RepoLock;
 use crate::repo_rows::RepoRows;
 use crate::repo_scope::RepoScope;
 
@@ -371,6 +372,63 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
         RepoChunks::new(self, size)
     }
 
+    /// The same rows, held until the transaction ends, or the [`atomic`](fn@nest_rs_database::atomic)
+    /// they are read in is undone: a row read to be written, which nobody writes between the two.
+    ///
+    /// No other transaction changes, deletes or locks them meanwhile. Any reads them, and inserts rows
+    /// that point to them. Only the rows it answers are held, never those `with` adds nor those it did
+    /// not reach, and no grant to write them is asked for: the scope says which rows, the lock what is
+    /// held on them.
+    ///
+    /// One that another transaction holds is waited for, unless [`skip_locked`](RepoLock::skip_locked)
+    /// or [`no_wait`](RepoLock::no_wait) says otherwise, and until the bound of the statement:
+    /// [`QueryCanceled`](RepoError::QueryCanceled). One that changed meanwhile is answered as it now is,
+    /// at the place it had, or left out where it no longer meets what is asked, the next one taking its
+    /// place under a `limit`.
+    ///
+    /// They are locked in the order the select says, and in that of the key where it says none, so that
+    /// two units that lock the same rows do not each wait for the other. An `offset` is refused, since
+    /// the rows it passes over would be locked too, and so is a unit that runs without a transaction.
+    ///
+    /// ```
+    /// use nest_rs_database::__private::Timestamp;
+    /// use nest_rs_orm::__private::{Repo, RepoError};
+    /// use nest_rs_orm_macros::entity;
+    ///
+    /// #[entity]
+    /// struct Export {
+    ///     id: i64,
+    ///     started_at: Option<Timestamp>,
+    /// }
+    ///
+    /// # async fn start(id: i64, now: Timestamp) -> Result<(), RepoError> {
+    /// let exports = || Repo::<Export>::unscoped();
+    /// let export = exports().for_update().find_by_id(id).await?;
+    /// if export.is_some_and(|export| export.started_at.is_none()) {
+    ///     exports().update(id).set(Export::started_at, now).await?;
+    /// }
+    /// // The next one nobody works on.
+    /// let next = exports().filter(Export::started_at.is_null()).for_update().skip_locked();
+    /// let next: Option<Export> = next.one().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn for_update(self) -> RepoLock<E, R>
+    where
+        E: Writable,
+    {
+        RepoLock::new(self, RowLock::Update)
+    }
+
+    /// The same as [`for_update`](Self::for_update), but that others may hold them so too: they stay as
+    /// they were read, and nobody changes them.
+    pub fn for_share(self) -> RepoLock<E, R>
+    where
+        E: Writable,
+    {
+        RepoLock::new(self, RowLock::Share)
+    }
+
     /// The statement it sends from the unit running here, for a test to read.
     #[doc(hidden)]
     pub fn statement(self) -> Result<Statement, RepoError> {
@@ -405,7 +463,7 @@ impl<E: Entity, R: Send + 'static> RepoSelect<E, R> {
 
     async fn run_keyed(mut self, id: E::Key) -> Result<Option<R>, RepoError> {
         self.rows.asked.filter(keyed::<E>(id));
-        let mut turn = UnitTurn::to_read().await?;
+        let mut turn = self.rows.turn().await?;
         let Some(statement) = self.rows.answerable(None)? else {
             return Ok(None);
         };

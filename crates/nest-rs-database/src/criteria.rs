@@ -11,6 +11,7 @@ use crate::read_as::ReadAs;
 use crate::relation::{Origin, Related, Relation};
 use crate::relation_info::RelationInfo;
 use crate::relation_kind::RelationKind;
+use crate::row_lock::{IfHeld, RowLock};
 use crate::selectable::{Groupable, Grouped, Selectable};
 use crate::sql::Sql;
 use crate::value::{ColumnType, Scalar, SqlType, Value};
@@ -33,6 +34,8 @@ pub struct Criteria {
     pub(crate) keys: usize,
     /// Whether each of them tells its key, whatever it answers.
     pub(crate) walks: bool,
+    /// What is held on each of them, and what is done of one another transaction holds.
+    lock: Option<(RowLock, IfHeld)>,
 }
 
 /// What a select answers of a row, beside its own columns or in their place.
@@ -47,6 +50,8 @@ pub(crate) enum Member {
 const NOT_OF_THE_KEYS: &str = "an order of groups goes by a key of theirs, or by what they add up \
                                to: add it to `.group_by(…)`, or order by its `.max()`";
 
+const PASSED_OVER: &str = "a lock takes no `offset`: the rows it passes over would be locked too";
+
 impl Criteria {
     /// Those asking nothing.
     pub const fn new() -> Self {
@@ -60,6 +65,7 @@ impl Criteria {
             chosen: false,
             keys: 0,
             walks: false,
+            lock: None,
         }
     }
 
@@ -241,6 +247,26 @@ impl Criteria {
         self.offset = None;
     }
 
+    /// Hold `lock` on each of them, once no other transaction holds one of them against it.
+    pub fn lock(&mut self, lock: RowLock) {
+        self.lock = Some((lock, IfHeld::Wait));
+    }
+
+    /// The same, `if_held` saying what is done of one that is held.
+    pub fn if_held(&mut self, if_held: IfHeld) {
+        self.lock = self.lock.map(|(lock, _)| (lock, if_held));
+    }
+
+    /// That what it asks for may be locked alone, or why not.
+    pub fn lockable(&self) -> Result<(), &'static str> {
+        self.offset.map_or(Ok(()), |_| Err(PASSED_OVER))
+    }
+
+    /// Whether they are locked.
+    pub fn locks(&self) -> bool {
+        self.lock.is_some()
+    }
+
     /// The same, and what `said` asks where they are used: its orders come first.
     pub(crate) fn at_use(&mut self, said: Self) {
         let Self {
@@ -253,6 +279,7 @@ impl Criteria {
             chosen,
             keys: _,
             walks: _,
+            lock: _,
         } = said;
         self.conditions.extend(conditions);
         self.orders.splice(0..0, orders);
@@ -311,6 +338,7 @@ impl Criteria {
             chosen: _,
             keys: _,
             walks: _,
+            lock: _,
         } = self;
         conditions
             .iter()
@@ -331,7 +359,8 @@ impl Criteria {
     }
 
     /// Write its order, which those of `key` none of its orders names close, in the last one's
-    /// direction, then how many: nothing where neither was asked. `write` writes what it goes by.
+    /// direction, then how many, then the lock it takes, in the order of `key` where it says none:
+    /// two that take the same rows would else wait for each other. `write` writes what it goes by.
     pub(crate) fn write_order(
         mut self,
         key: impl IntoIterator<Item = Expr>,
@@ -339,7 +368,8 @@ impl Criteria {
         write: impl Fn(Expr, &mut Sql),
     ) {
         self.orders.append(&mut self.closing);
-        if let Some(descending) = self.orders.last().map(|last| last.descending) {
+        let last = self.orders.last().map(|last| last.descending);
+        if let Some(descending) = last.or(self.lock.map(|_| false)) {
             for by in key {
                 if !self.orders.iter().any(|order| order.by == by) {
                     self.orders.push(Order {
@@ -363,6 +393,10 @@ impl Criteria {
                 sql.push(word);
                 sql.bind(Value::BigInt(i64::try_from(rows).unwrap_or(i64::MAX)));
             }
+        }
+        if let Some((lock, if_held)) = self.lock {
+            sql.push(lock.sql());
+            sql.push(if_held.sql());
         }
     }
 }

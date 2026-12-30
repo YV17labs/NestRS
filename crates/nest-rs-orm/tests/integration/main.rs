@@ -19,6 +19,7 @@ mod repo_chunks;
 mod repo_deletion;
 mod repo_insert;
 mod repo_insert_many;
+mod repo_lock;
 mod repo_scope;
 mod repo_update;
 mod testing;

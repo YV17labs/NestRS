@@ -123,6 +123,7 @@ impl Statement {
     /// adds to each.
     pub fn rows(entity: &'static EntityInfo, filter: RowFilter, mut asked: Criteria) -> Self {
         let mut sql = Sql::starting(entity, entity.table.name, "SELECT ");
+        sql.locking(asked.locks());
         let joins = selecting(entity, &filter, &mut asked, &mut sql);
         sql.push(&texts(entity).from);
         finding(entity, &filter, (joins, None), asked, &mut sql);
@@ -319,7 +320,7 @@ fn beside(
             Member::Related(related) => *related,
         };
         let asked = &mut related.asked;
-        if related.many || asked.is_ordered() || asked.is_of_each_key() {
+        if related.many || asked.is_ordered() || asked.is_of_each_key() || sql.locks() {
             let near = entity.place(related.near);
             match from {
                 Some(from) => sql.reads_apart(from + near, false, related),
@@ -613,7 +614,7 @@ pub(crate) fn related(related: Related, sql: &mut Sql) {
         sql.push(" WHERE ");
         sql.off(chosen, |sql| test.write(sql));
     }
-    sql.push(")");
+    closed(sql);
 }
 
 /// Whether the row read here is one of those `origin` reaches: from one row alone, live and one
@@ -655,7 +656,7 @@ pub(crate) fn reached_from(origin: Origin, sql: &mut Sql) {
         joint = " AND ";
     }
     sql.off(from, |sql| held(entity, &filter, keyed, joint, sql));
-    sql.push(")");
+    closed(sql);
 }
 
 /// Write the rows of `entity` that `filter` reaches, that hold in a column what is written beside
@@ -715,7 +716,12 @@ fn stands(
     sql.push(" WHERE ");
     sql.off(row, |sql| holding(entity, filter, by, conditions, sql));
     sql.push(lock);
-    sql.push(")");
+    closed(sql);
+}
+
+/// Close an `EXISTS` asked of a row read, which the server does not join to one it locks.
+fn closed(sql: &mut Sql) {
+    sql.push(if sql.locks() { " OFFSET 0)" } else { ")" });
 }
 
 /// Keep to the rows `filter` reaches that hold in a column what is written beside it, and that meet

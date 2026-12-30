@@ -1,0 +1,78 @@
+error[E0599]: no method named `no_wait` found for struct `nest_rs_orm::__private::RepoLock<Export, Export, nest_rs_orm::__private::Unwaiting>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:16:42
+   |
+16 |     exports().for_update().skip_locked().no_wait();
+   |                                          ^^^^^^^ method not found in `nest_rs_orm::__private::RepoLock<Export, Export, nest_rs_orm::__private::Unwaiting>`
+   |
+   = note: the method was found for `nest_rs_orm::__private::RepoLock<E, R>`
+
+error[E0599]: no method named `skip_locked` found for struct `nest_rs_orm::__private::RepoLock<Export, Export, nest_rs_orm::__private::Unwaiting>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:17:37
+   |
+17 |     exports().for_share().no_wait().skip_locked();
+   |                                     ^^^^^^^^^^^ method not found in `nest_rs_orm::__private::RepoLock<Export, Export, nest_rs_orm::__private::Unwaiting>`
+   |
+   = note: the method was found for `nest_rs_orm::__private::RepoLock<E, R>`
+
+error[E0599]: `nest_rs_orm::__private::RepoLock<Export>` is not an iterator
+  --> tests/integration/diagnostics/database/lock_refused.rs:18:28
+   |
+18 |     exports().for_update().count();
+   |                            ^^^^^ `nest_rs_orm::__private::RepoLock<Export>` is not an iterator
+   |
+  ::: $WORKSPACE/crates/nest-rs-orm/src/repo_lock.rs
+   |
+   | pub struct RepoLock<E, R = E, W = Waiting> {
+   | ------------------------------------------ doesn't satisfy `nest_rs_orm::__private::RepoLock<Export>: Iterator`
+   |
+   = note: the following trait bounds were not satisfied:
+           `nest_rs_orm::__private::RepoLock<Export>: Iterator`
+           which is required by `&mut nest_rs_orm::__private::RepoLock<Export>: Iterator`
+
+error[E0599]: no method named `aggregate` found for struct `nest_rs_orm::__private::RepoLock<E, R, W>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:19:28
+   |
+19 |     exports().for_update().aggregate(Export::id.max());
+   |     ---------              ^^^^^^^^^ method not found in `nest_rs_orm::__private::RepoLock<Export>`
+   |     |
+   |     method `aggregate` is available on `nest_rs_orm::__private::RepoSelect<Export>`
+
+error[E0599]: no method named `group_by` found for struct `nest_rs_orm::__private::RepoLock<E, R, W>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:20:28
+   |
+20 |     exports().for_update().group_by(Export::owner_id);
+   |     ---------              ^^^^^^^^ method not found in `nest_rs_orm::__private::RepoLock<Export>`
+   |     |
+   |     method `group_by` is available on `nest_rs_orm::__private::RepoSelect<Export>`
+
+error[E0599]: no method named `chunks` found for struct `nest_rs_orm::__private::RepoLock<E, R, W>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:21:28
+   |
+21 |     exports().for_update().chunks(500);
+   |     ---------              ^^^^^^ method not found in `nest_rs_orm::__private::RepoLock<Export>`
+   |     |
+   |     method `chunks` is available on `nest_rs_orm::__private::RepoSelect<Export>`
+
+error[E0599]: no method named `for_update` found for struct `nest_rs_orm::__private::RepoAggregate<V>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:22:23
+   |
+22 |     exports().count().for_update();
+   |     ---------         ^^^^^^^^^^ method not found in `nest_rs_orm::__private::RepoAggregate<u64>`
+   |     |
+   |     method `for_update` is available on `nest_rs_orm::__private::RepoSelect<Export>`
+
+error[E0599]: no method named `for_update` found for struct `nest_rs_orm::__private::RepoGroupBy<E, R>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:23:42
+   |
+23 |     exports().group_by(Export::owner_id).for_update();
+   |     ---------                            ^^^^^^^^^^ method not found in `nest_rs_orm::__private::RepoGroupBy<Export, i64>`
+   |     |
+   |     method `for_update` is available on `nest_rs_orm::__private::RepoSelect<Export>`
+
+error[E0599]: no method named `for_update` found for struct `nest_rs_orm::__private::RepoChunks<E, R>` in the current scope
+  --> tests/integration/diagnostics/database/lock_refused.rs:24:27
+   |
+24 |     exports().chunks(500).for_update();
+   |     ---------             ^^^^^^^^^^ method not found in `nest_rs_orm::__private::RepoChunks<Export>`
+   |     |
+   |     method `for_update` is available on `nest_rs_orm::__private::RepoSelect<Export>`

@@ -16,6 +16,7 @@ use crate::repo_group_by::RepoGroupBy;
 use crate::repo_insert::RepoInsert;
 use crate::repo_insert_many::RepoInsertMany;
 use crate::repo_load::RepoLoad;
+use crate::repo_lock::RepoLock;
 use crate::repo_scope::RepoScope;
 use crate::repo_select::RepoSelect;
 use crate::repo_update::RepoUpdate;
@@ -120,6 +121,22 @@ impl<E: Entity> RepoUnscoped<E> {
         E: Writable,
     {
         self.live().chunks(size)
+    }
+
+    /// The live rows, held until the transaction ends.
+    pub fn for_update(self) -> RepoLock<E>
+    where
+        E: Writable,
+    {
+        self.live().for_update()
+    }
+
+    /// The live rows, kept as they are until the transaction ends.
+    pub fn for_share(self) -> RepoLock<E>
+    where
+        E: Writable,
+    {
+        self.live().for_share()
     }
 
     /// Every live row.

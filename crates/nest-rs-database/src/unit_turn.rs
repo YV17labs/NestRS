@@ -15,6 +15,8 @@ use crate::unit_transaction::{Installed, Stands, UnitTransaction};
 const NO_UNIT: &str = "a statement runs on the executor of the unit of work its edge runs it in \
                        (a request, a message, an operation, an attempt, a tick, a listener's \
                        call, a hook), and none runs here: a task spawned off a unit opens its own";
+const NO_TRANSACTION: &str = "a lock needs a transaction, and this unit runs without one: put the \
+                              read and its write in `atomic`";
 const FOREIGN: &str = "the unit of work running here is another driver's, whose own API alone runs \
                        on it";
 
@@ -47,6 +49,16 @@ impl UnitTurn {
     /// [`atomic`](fn@crate::atomic).
     pub async fn to_write() -> Result<Self, EngineError> {
         Self::taken(true).await
+    }
+
+    /// The turn a lock takes, whose unit runs in a transaction: one of the pool's would let it go as
+    /// its statement ends.
+    pub async fn to_lock() -> Result<Self, EngineError> {
+        let turn = Self::to_read().await?;
+        match turn.on {
+            On::Transaction { .. } => Ok(turn),
+            On::Pool { .. } => Err(EngineError::met(ErrorClass::Refused, NO_TRANSACTION)),
+        }
     }
 
     async fn taken(writing: bool) -> Result<Self, EngineError> {

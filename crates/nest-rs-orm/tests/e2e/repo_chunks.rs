@@ -312,7 +312,7 @@ async fn a_row_inserted_during_a_walk_is_answered_where_it_is_ahead() {
 }
 
 /// The pool of an app on `lab`, as `config` says it otherwise.
-fn pool_of(lab: &Lab, config: DatabaseConfig) -> DatabasePool {
+pub(crate) fn pool_of(lab: &Lab, config: DatabaseConfig) -> DatabasePool {
     let url = lab.url().into();
     DatabasePool::new(&DatabaseConfig { url, ..config }).expect("a URL it takes")
 }

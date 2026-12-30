@@ -103,6 +103,8 @@ pub(crate) struct Sql {
     voice: Voice,
     /// Where an insert gives what `.given()` reads, the columns that may be null it leaves unsaid.
     unsaid: Option<Vec<&'static ColumnInfo>>,
+    /// Whether the rows it reads are locked.
+    locks: bool,
 }
 
 const NOT_GIVEN: &str = "`.given()` is what the insert of an `.or_update` gives a column, and this \
@@ -125,6 +127,7 @@ impl Sql {
             reaches: live_alone,
             voice: Voice::Asked,
             unsaid: None,
+            locks: false,
         }
     }
 
@@ -365,6 +368,18 @@ impl Sql {
         };
         write(self);
         self.voice = around;
+    }
+
+    /// Say whether it locks the rows it reads. One that changed while it was waited for is asked again
+    /// beside the row it was joined to, and never the one it points to since: nothing is joined to it
+    /// (`.claude/decisions/the-orm-walks-and-locks.md`).
+    pub(crate) fn locking(&mut self, locks: bool) {
+        self.locks = locks;
+    }
+
+    /// Whether it does.
+    pub(crate) fn locks(&self) -> bool {
+        self.locks
     }
 
     /// Whether what is written here bars the rows meeting it.

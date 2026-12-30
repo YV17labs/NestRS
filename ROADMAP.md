@@ -422,11 +422,11 @@ Ours are held to semver from their first release: each design is settled before 
   with their tables, and `Repo` are built: its reads, its writes and its deletes, one row or many, each held to its
   caller's rules, a key a write gives to a row its writer may read, with an upsert in one statement, many rows inserted
   in one call, and `on_delete` over a row kept deleted; its relations, read beside the rows, into rows held or from one
-  parent; the values a select chooses, computes, adds up and groups; a table walked in pieces, by its key; and so are
+  parent; the values a select chooses, computes, adds up and groups; a table walked in pieces, by its key; rows held until their transaction ends; and so are
   migrations drafted from the entities. No app reaches them yet (`the-orm-opens-its-own-pool.md`, `the-orm-types-its-entities.md`,
   `the-orm-types-its-writes.md`, `the-boot-holds-entities-to-the-schema.md`, `the-orm-holds-every-row-to-its-caller.md`,
   `the-orm-loads-its-relations.md`, `the-orm-selects-values.md`, `the-orm-walks-and-locks.md`, `a-migration-is-drafted-from-the-entities.md`). Left
-  before an app does: one migration standing for many others; then views and locks, the outbox and the occurrence
+  before an app does: one migration standing for many others; then views, the outbox and the occurrence
   lock over this pool, seeders and factories, and rows exposed on the edges; then the change that removes SeaORM. The
   design:
   - an entity is one struct under the name the app writes, `Post`; what goes out is `ExposedPost`, so a stored row never

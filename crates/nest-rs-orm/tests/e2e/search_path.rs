@@ -314,6 +314,12 @@ async fn no_statement_calls_what_another_role_left_on_the_apps_path() {
         Ok(codes)
     });
     assert_eq!(walked.await.expect("one by one"), ["box", "crate"]);
+    let locked = unit(pool.clone(), seven(), async {
+        let theirs = Parcel::holder.has(Parcel::code.eq("crate"));
+        let held = Repo::<Parcel>::scoped(Read).filter(theirs).for_update();
+        held.skip_locked().all().await
+    });
+    assert_eq!(locked.await.expect("the box").len(), 1);
     let added = unit(pool.clone(), seven(), async {
         let weight = Parcel::weight;
         let of_all = (

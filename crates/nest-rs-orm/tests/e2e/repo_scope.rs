@@ -244,6 +244,28 @@ async fn every_table_a_read_names_holds_the_filter_of_its_tenant_and_of_its_live
     assert_eq!(first.expect("a piece").map(|posts| posts.len()), Some(4));
     let paths = [
         stated(&lab, "a piece", || walk.statement(), (2, &[140, 150])).await,
+        stated(
+            &lab,
+            "locked",
+            || posts().for_update().statement(),
+            (2, POSTS),
+        )
+        .await,
+        // The author is read by a statement of its own.
+        stated(
+            &lab,
+            "locked, and what is beside it",
+            || posts().with(Post::author).for_share().statement(),
+            (2, POSTS),
+        )
+        .await,
+        stated(
+            &lab,
+            "locked, a relation",
+            || posts().filter(unbanned()).for_update().statement(),
+            (4, &[110]),
+        )
+        .await,
         read(&lab, "all", posts(), (2, POSTS)).await,
         read(&lab, "one", last, (2, &[150])).await,
         read(

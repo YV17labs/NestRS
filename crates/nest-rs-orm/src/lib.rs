@@ -25,6 +25,7 @@ mod repo_insert_many_or_update;
 mod repo_insert_or_existing;
 mod repo_insert_or_update;
 mod repo_load;
+mod repo_lock;
 mod repo_rows;
 mod repo_scope;
 mod repo_select;
@@ -59,6 +60,7 @@ pub mod __private {
     pub use crate::repo_insert_or_existing::RepoInsertOrExisting;
     pub use crate::repo_insert_or_update::RepoInsertOrUpdate;
     pub use crate::repo_load::RepoLoad;
+    pub use crate::repo_lock::{RepoLock, Unwaiting, Waiting};
     pub use crate::repo_select::RepoSelect;
     pub use crate::repo_unscoped::RepoUnscoped;
     pub use crate::repo_update::{RepoUpdate, Set, Unset};

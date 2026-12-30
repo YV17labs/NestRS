@@ -37,6 +37,7 @@ mod repo_insert_many;
 mod repo_insert_many_or_existing;
 mod repo_insert_many_or_update;
 mod repo_load;
+mod repo_lock;
 mod repo_scope;
 mod repo_select;
 mod repo_update;

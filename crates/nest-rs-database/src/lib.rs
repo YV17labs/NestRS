@@ -177,6 +177,8 @@ mod row_count;
 #[cfg(feature = "postgres")]
 mod row_filter;
 #[cfg(feature = "postgres")]
+mod row_lock;
+#[cfg(feature = "postgres")]
 mod row_reader;
 #[cfg(feature = "postgres")]
 mod row_with;
@@ -309,6 +311,7 @@ pub mod __private {
         relation_kind::{BelongsTo, HasMany, HasOne, RelationKind, ToMany},
         row_count::RowCount,
         row_filter::{Reaches, ReachesByEach, RowFilter},
+        row_lock::{IfHeld, RowLock},
         row_reader::RowReader,
         row_with::{Adds, Lengthens, RowWith},
         rows::{Extreme, Rows, Summed},

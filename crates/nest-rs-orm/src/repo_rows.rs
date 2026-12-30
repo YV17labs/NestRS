@@ -68,11 +68,20 @@ impl RepoRows {
         groups: Option<Criteria>,
         read: impl FnMut(&mut RowReader<'_>) -> Result<R, EngineError>,
     ) -> Result<Vec<R>, RepoError> {
-        let mut turn = UnitTurn::to_read().await?;
+        let mut turn = self.turn().await?;
         let Some(statement) = self.answerable(groups)? else {
             return Ok(Vec::new());
         };
         let lease = turn.lease().await?;
         Ok(lease.answered(statement, read).await?)
+    }
+
+    /// The turn its statement takes.
+    pub(crate) async fn turn(&self) -> Result<UnitTurn, RepoError> {
+        if !self.asked.locks() {
+            return Ok(UnitTurn::to_read().await?);
+        }
+        self.asked.lockable().map_err(RepoError::other)?;
+        Ok(UnitTurn::to_lock().await?)
     }
 }
